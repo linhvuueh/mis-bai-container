@@ -1,0 +1,37 @@
+volumes:
+  mis_local_postgres_data: {}
+  mis_local_postgres_data_backups: {}
+  
+
+services:
+  django:
+    build:
+      context: .
+      dockerfile: ./compose/local/django/Dockerfile
+    image: mis_local_django
+    container_name: mis_local_django
+    depends_on:
+      - postgres
+    volumes:
+      - .:/app:z
+    env_file:
+      - path: ./.envs/.local/.django
+        required: false
+      - path: ./.envs/.local/.postgres
+        required: false
+    ports:
+      - '8000:8000'
+    command: /start
+
+  postgres:
+    build:
+      context: .
+      dockerfile: ./compose/production/postgres/Dockerfile
+    image: mis_production_postgres
+    container_name: mis_local_postgres
+    volumes:
+      - mis_local_postgres_data:/var/lib/postgresql/18/docker
+      - mis_local_postgres_data_backups:/backups
+    env_file:
+      - path: ./.envs/.local/.postgres
+        required: false
