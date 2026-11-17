@@ -50,6 +50,7 @@ dc up -d --build                                  # chạy nền
 dc logs -f django                                 # xem log một dịch vụ
 dc down                                           # dừng
 dc run --rm django pytest                         # test backend
+dc run --rm django lint-imports                   # luật import AD-2, AD-4
 dc run --rm django python manage.py check
 dc run --rm django python manage.py makemigrations
 dc run --rm django python manage.py createsuperuser
@@ -74,6 +75,45 @@ dc run --rm frontend npm run gen:client
 
 Commit cả `frontend/openapi/internal.json` lẫn `frontend/src/client/`. Chạy lại hai lệnh trên khi không đổi gì thì `git diff` phải rỗng.
 
+## Kiểm tra trước khi commit
+
+Luật kiến trúc được kiểm tự động bằng một script. Máy local và GitHub Actions (`.github/workflows/ci.yml`) chạy cùng các lệnh này. Chạy từ gốc repo (Windows: dùng Git Bash), khi stack đang chạy (`dc up -d`):
+
+```bash
+bash scripts/check.sh all
+```
+
+Script dừng ở lỗi đầu tiên; mọi bước qua thì in `XONG` và trả exit 0. Chạy riêng một phần: `bash scripts/check.sh backend` (hoặc `frontend`, `client`, `e2e`).
+
+| Lệnh con | Bước | Luật được kiểm |
+|---|---|---|
+| `backend` | `makemigrations --check` | Model đổi thì phải có migration |
+| | `lint-imports` | AD-2: trong mỗi app chỉ gọi xuống `api`/`schemas` → `services` → `rules` → `models`; `rules` không import django hay gói xây trên django (ninja, allauth…), kể cả gián tiếp; `api`, `schemas` không import `models`. `mis` không import `config`. AD-4, chỉ phần chiều mũi tên: module nào được import module nào (khai trong `[tool.importlinter]` của `pyproject.toml`) |
+| | `pytest` | Toàn bộ test, gồm AD-29 (`mis/common/tests/test_architecture.py`: khóa ngoại giữa hai app chỉ trỏ xuôi mũi tên, kể cả khi trỏ tới `identity`), `mis/common/tests/test_import_contracts.py` (các hợp đồng import-linter vẫn bắt được vi phạm và cấu hình nhất quán) và schema `internal.json` khớp backend |
+| `frontend` | `tsc -v` | TypeScript phải là 6.0.x |
+| | `npm run lint` | ESLint, gồm AD-27: chỉ `src/features/landing/` được import `three`, `three/*`, `three-*`, `@react-three/*` (cả `import()` động và file `.js`/`.jsx`) |
+| | `npm run build` | `tsc -b` và `vite build` qua |
+| | `git diff` route tree | `frontend/src/routeTree.gen.ts` đúng như bản plugin TanStack Router vừa sinh khi build |
+| | tự kiểm ESLint | ESLint phải chặn `three` ở vài file giả ngoài landing (import tĩnh, đường dẫn con, `import()`, file `.jsx`) và cho phép trong `src/features/landing/`, để luật không bị tắt hay thu hẹp mà không ai biết |
+| `client` | export schema, `gen:client`, `git diff` | `frontend/openapi/` và `frontend/src/client/` đúng như bản sinh lại từ backend |
+| `e2e` | `dc run --rm e2e` | Luồng chính qua Playwright; trên CI (biến `CI` được chuyển vào container) `test.only` bị cấm |
+
+import-linter chỉ thấy chiều import. Phần còn lại của AD-4 ("chỉ gọi hàm `services` hoặc hàm truy vấn công khai của module kia, không đọc ORM của module khác") không kiểm tự động, để code review.
+
+Luật chỉ áp cho code chạy thật: import-linter bỏ qua import trong `tests/`, `conftest.py`, `migrations/`. `frontend`, `client` và `e2e` tự chạy `npm ci` khi `package-lock.json` đổi, rồi khởi động lại dịch vụ `frontend` nếu nó đang chạy (để Vite nạp thư viện mới).
+
+Lỗi thường gặp:
+
+- **Hợp đồng import-linter `BROKEN`**: tên hợp đồng nêu luật bị phá (vd. `AD-4: mũi tên module, bảo vệ yard`), bên dưới là dòng import vi phạm và cách sửa. Sửa code cho đúng chiều: chuyển lời gọi về module được phép gọi, hoặc để module phía trên điều phối. Chỉ sửa `allowed_importers` khi kiến trúc AD-4 đã đổi, vì test AD-29 cũng đọc bảng này.
+- **`test_cross_app_relations_follow_arrows` fail**: thông báo nêu model và field có khóa ngoại ngược mũi tên. Thay khóa ngoại bằng `<tên>_id` bigint trơn (không FK) kèm mã nghiệp vụ (AD-29).
+- **`makemigrations --check` fail**: chạy `dc run --rm django python manage.py makemigrations` rồi commit file migration.
+- **ESLint báo `no-restricted-imports` hoặc `no-restricted-syntax` về `three`**: chuyển phần 3D vào `src/features/landing/`.
+- **`TypeScript phải là 6.0.x`**: chạy `dc run --rm frontend npm install --save-exact typescript@6.0.3` (lệnh này cập nhật cả `package.json` lẫn `package-lock.json`; không lên 7), rồi chạy lại script. Chỉ sửa `package.json` thì không đủ, vì `npm ci` cài theo lockfile.
+- **Bước route tree báo `frontend/src/routeTree.gen.ts` lệch**: đã thêm, đổi hoặc xóa route trong `src/routes/` mà chưa commit route tree mới. Build vừa sinh lại file; xem `git diff` rồi `git add frontend/src/routeTree.gen.ts`.
+- **Bước `client` báo file lệch**: script đã sinh lại các file được liệt kê. Xem bằng `git diff`; nếu đúng là thay đổi API bạn vừa làm thì `git add frontend/openapi frontend/src/client` rồi chạy lại. Bước này so với index của git (không phải commit cuối), nên cần `git add` file sinh ra trước khi chạy.
+- **E2E chờ quá 120 giây**: stack chưa lên hẳn hoặc đang `npm ci`; xem `dc logs frontend django`.
+- **Windows báo `$'\r': command not found`**: `scripts/check.sh` bị đổi sang CRLF. `.gitattributes` ép `*.sh` dùng LF; checkout lại file (`git checkout -- scripts/check.sh`).
+
 ## Cấu trúc
 
 ```text
@@ -82,6 +122,7 @@ mis/               các Django app: common, audit, identity, catalog, containers
                    yard, gate, operations, optimization, reporting
                    mỗi app: api.py, schemas.py, services.py, rules/, models.py, tests/
 compose/           Dockerfile và script khởi động của từng dịch vụ
+scripts/check.sh   kiểm tra trước khi commit, CI gọi cùng script
 frontend/          SPA React + TypeScript (Vite, TanStack Router/Query, Tailwind, shadcn/ui)
   openapi/         schema OpenAPI xuất từ Django
   src/client/      client sinh tự động

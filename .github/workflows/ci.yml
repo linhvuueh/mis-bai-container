@@ -13,6 +13,8 @@ concurrency:
   group: ${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 
+# Mọi kiểm tra nằm trong scripts/check.sh (local chạy đúng các lệnh này, xem README);
+# workflow chỉ chuẩn bị máy rồi gọi script.
 jobs:
   linter:
     runs-on: ubuntu-latest
@@ -27,8 +29,8 @@ jobs:
       - name: Run pre-commit
         uses: pre-commit/action@v3.0.1
 
-  # With no caching at all the entire ci process takes 3m to complete!
-  pytest:
+  # Migration, import-linter (AD-2, AD-4), pytest (gồm khóa ngoại AD-29).
+  backend:
     runs-on: ubuntu-latest
 
     steps:
@@ -58,14 +60,66 @@ jobs:
             postgres.cache-from=type=gha,scope=postgres-cached-tests
             postgres.cache-to=type=gha,scope=postgres-cached-tests,mode=max
 
-      - name: Check DB Migrations
-        run: docker compose -f docker-compose.local.yml run --rm django python manage.py makemigrations --check
+      - name: Check backend (migrations, import-linter, pytest)
+        run: bash scripts/check.sh backend
 
-      - name: Run DB Migrations
-        run: docker compose -f docker-compose.local.yml run --rm django python manage.py migrate
+      - name: Tear down the Stack
+        run: docker compose -f docker-compose.local.yml down
 
-      - name: Run Django Tests
-        run: docker compose -f docker-compose.local.yml run django pytest
+  # tsc 6.0.x, ESLint (AD-27), build; client sinh lại khớp schema; e2e Playwright.
+  frontend:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code Repository
+        uses: actions/checkout@v6
+
+      - name: Ensure local env files exist for Docker Compose
+        run: |
+          [ -f .envs/.local/.django ] || cp .envs/.local/.django.example .envs/.local/.django
+          [ -f .envs/.local/.postgres ] || cp .envs/.local/.postgres.example .envs/.local/.postgres
+
+      - name: Check frontend (tsc version, ESLint, build)
+        run: bash scripts/check.sh frontend
+
+      # Bước client và e2e cần stack: django xuất schema, Playwright gọi Vite và /api.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Chỉ đọc cache của job backend, không ghi, để hai job không cùng ghi một scope.
+      - name: Build local backend (reuse the backend job cache)
+        uses: docker/bake-action@v6
+        with:
+          push: false
+          load: true
+          files: docker-compose.local.yml
+          targets: django
+          set: |
+            django.cache-from=type=gha,scope=django-cached-tests
+            postgres.cache-from=type=gha,scope=postgres-cached-tests
+
+      - name: Start the Stack
+        run: docker compose -f docker-compose.local.yml up -d
+
+      - name: Check generated API client matches the backend schema
+        run: bash scripts/check.sh client
+
+      - name: Run e2e tests
+        run: bash scripts/check.sh e2e
+
+      # Lỗi thì giữ lại log các dịch vụ và trace Playwright để xem sau.
+      - name: Show service logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.local.yml logs --no-color
+
+      - name: Upload Playwright results on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Tear down the Stack
         run: docker compose -f docker-compose.local.yml down

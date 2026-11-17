@@ -38,6 +38,7 @@ dev = [
   "django-upgrade==1.33.0",
   "djlint==1.49.9",
   "factory-boy==3.3.3",
+  "import-linter==2.16",
   "ipdb==0.13.13",
   "mypy==2.4.0",
   "pre-commit==4.7.0",
@@ -123,6 +124,7 @@ lint.select = [
   "YTT",
 ]
 lint.ignore = [
+  "EXE002", # Bind mount Windows làm mọi file trông như có bit chạy; git vẫn giữ mode đúng.
   "RUF012", # Mutable class attributes should be annotated with `typing.ClassVar`
   "S101",   # Use of assert detected https://docs.astral.sh/ruff/rules/assert/
   "SIM102", # sometimes it's better to nest
@@ -175,3 +177,358 @@ python_files = [
 run.include = [ "mis/**" ]
 run.omit = [ "*/migrations/*", "*/tests/*" ]
 run.plugins = [ "django_coverage_plugin" ]
+
+# ==== import-linter ====
+# Luật kiến trúc, kiểm bằng `lint-imports` (scripts/check.sh backend).
+# Mũi tên AD-4 chỉ khai ở đây, trong các hợp đồng `protected`; test khóa ngoại AD-29
+# (mis/common/tests/test_architecture.py) đọc lại các hợp đồng đó, không chép bảng.
+# import-linter chỉ kiểm chiều mũi tên (module nào được import module nào). Luật AD-4
+# "chỉ gọi services hoặc hàm truy vấn công khai, không đọc ORM của module khác" để code review.
+# Luật chỉ áp cho code chạy thật: mọi hợp đồng bỏ qua import từ tests/, conftest.py,
+# migrations/ (cùng một danh sách `ignore_imports`; mẫu không khớp import nào thì không báo).
+# mis/common/tests/test_import_contracts.py tiêm import vi phạm để chắc các hợp đồng còn bắt lỗi.
+[tool.importlinter]
+root_packages = [ "mis" ]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "ad2-lop"
+name = "AD-2: lớp trong app chỉ gọi xuống"
+type = "layers"
+containers = [
+  "mis.common",
+  "mis.audit",
+  "mis.identity",
+  "mis.catalog",
+  "mis.containers",
+  "mis.yard",
+  "mis.gate",
+  "mis.operations",
+  "mis.optimization",
+  "mis.reporting",
+]
+layers = [ "api : schemas", "services", "rules", "models" ]
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-2: lớp dưới import lớp trên. Trong một app chỉ được gọi xuống: api/schemas -> services -> rules -> \
+  models. Chuyển phần dùng chung xuống lớp thấp hơn, hoặc để lớp trên truyền dữ liệu xuống qua tham số.\
+  """
+
+[[tool.importlinter.contracts]]
+id = "ad2-rules-khong-django"
+name = "AD-2: rules không import django và gói Django (cả gián tiếp)"
+type = "forbidden"
+source_modules = [ "mis.*.rules" ]
+forbidden_modules = [
+  "django",
+  "allauth",
+  "anymail",
+  "corsheaders",
+  "debug_toolbar",
+  "django_extensions",
+  "environ",
+  "model_utils",
+  "ninja",
+  "whitenoise",
+]
+allow_indirect_imports = false
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-2: rules/ là Python thuần: không import django hay gói xây trên django (ninja, allauth…), không truy cập \
+  CSDL, không đọc giờ hệ thống. Chuỗi import ở trên dẫn tới một gói như vậy. Để services nạp dữ liệu rồi truyền giá \
+  trị thuần (dataclass, số, chuỗi, giờ) vào hàm của rules.\
+  """
+
+[[tool.importlinter.contracts]]
+id = "ad2-api-khong-orm"
+name = "AD-2: api, schemas không import models"
+type = "forbidden"
+source_modules = [ "mis.*.api", "mis.*.schemas" ]
+forbidden_modules = [ "mis.*.models" ]
+allow_indirect_imports = true
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-2: api và schemas không truy cập ORM. Endpoint gọi một hàm của services; services truy vấn model rồi trả \
+  dữ liệu cho schema.\
+  """
+
+# `config` nằm ngoài root_packages nên grimp không thấy chuỗi import đi tiếp qua nó (vd.
+# rules -> config.settings -> environ). Cấm hẳn: `config` là gói ngoài, không có trong đồ thị
+# thì hợp đồng vẫn KEPT.
+[[tool.importlinter.contracts]]
+id = "mis-khong-import-config"
+name = "mis không import config"
+type = "forbidden"
+source_modules = [ "mis" ]
+forbidden_modules = [ "config" ]
+allow_indirect_imports = false
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật: code chạy thật trong mis không import config (settings, urls, NinjaAPI gốc). Đọc setting qua \
+  django.conf.settings ở lớp services; config ghép router bằng chuỗi đường dẫn, không để mis import ngược lại.\
+  """
+
+# AD-4: mỗi module (trừ `common`) khai đúng các module được import nó (allowed_importers).
+# Chỉ kiểm chiều import; "chỉ gọi services/hàm truy vấn công khai, không đọc ORM của module
+# khác" để code review.
+# Nhóm dùng chung common <- audit <- identity: mọi module nghiệp vụ được import cả ba;
+# audit chỉ import common; common không import module nào (không có trong danh sách nào).
+[[tool.importlinter.contracts]]
+id = "ad4-audit"
+name = "AD-4: mũi tên module, bảo vệ audit"
+type = "protected"
+protected_modules = [ "mis.audit" ]
+allowed_importers = [
+  "mis.identity",
+  "mis.catalog",
+  "mis.containers",
+  "mis.yard",
+  "mis.gate",
+  "mis.operations",
+  "mis.optimization",
+  "mis.reporting",
+]
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-4: nhóm dùng chung là common <- audit <- identity; common không import module nào. Đưa phần common cần \
+  dùng vào chính common. Module được phép import audit nằm ở allowed_importers của hợp đồng này (pyproject.toml); chỉ \
+  sửa khi kiến trúc AD-4 đổi.\
+  """
+
+[[tool.importlinter.contracts]]
+id = "ad4-identity"
+name = "AD-4: mũi tên module, bảo vệ identity"
+type = "protected"
+protected_modules = [ "mis.identity" ]
+allowed_importers = [
+  "mis.catalog",
+  "mis.containers",
+  "mis.yard",
+  "mis.gate",
+  "mis.operations",
+  "mis.optimization",
+  "mis.reporting",
+]
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-4: nhóm dùng chung là common <- audit <- identity, nên common và audit không import identity. Sổ nhật ký \
+  chỉ lưu id tác nhân (không FK, AD-29); kiểu dùng chung như Actor nằm ở common. Module được phép import identity nằm \
+  ở allowed_importers của hợp đồng này (pyproject.toml); chỉ sửa khi kiến trúc AD-4 đổi.\
+  """
+
+[[tool.importlinter.contracts]]
+id = "ad4-catalog"
+name = "AD-4: mũi tên module, bảo vệ catalog"
+type = "protected"
+protected_modules = [ "mis.catalog" ]
+allowed_importers = [
+  "mis.containers",
+  "mis.yard",
+  "mis.optimization",
+  "mis.operations",
+  "mis.gate",
+  "mis.reporting",
+]
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-4: catalog là module nghiệp vụ dưới cùng; nhóm dùng chung (common, audit, identity) không gọi catalog. \
+  Đặt phần dùng chung vào common, hoặc điều phối từ module phía trên. Module được phép import catalog nằm ở \
+  allowed_importers của hợp đồng này (pyproject.toml); chỉ sửa khi kiến trúc AD-4 đổi.\
+  """
+
+[[tool.importlinter.contracts]]
+id = "ad4-containers"
+name = "AD-4: mũi tên module, bảo vệ containers"
+type = "protected"
+protected_modules = [ "mis.containers" ]
+allowed_importers = [
+  "mis.yard",
+  "mis.optimization",
+  "mis.operations",
+  "mis.gate",
+  "mis.reporting",
+]
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-4: module dưới (catalog, nhóm dùng chung) không gọi ngược lên containers. Thao tác chạm nhiều module bắt \
+  đầu ở module cao nhất mà nó thay đổi dữ liệu và điều phối từ đó. Module được phép import containers nằm ở \
+  allowed_importers của hợp đồng này (pyproject.toml); chỉ sửa khi kiến trúc AD-4 đổi.\
+  """
+
+[[tool.importlinter.contracts]]
+id = "ad4-yard"
+name = "AD-4: mũi tên module, bảo vệ yard"
+type = "protected"
+protected_modules = [ "mis.yard" ]
+allowed_importers = [
+  "mis.optimization",
+  "mis.operations",
+  "mis.reporting",
+]
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-4: gate đi qua operations, không gọi thẳng yard; module dưới (containers, catalog, nhóm dùng chung) \
+  không gọi ngược lên yard. Module được phép import yard nằm ở allowed_importers của hợp đồng này (pyproject.toml); \
+  chỉ sửa khi kiến trúc AD-4 đổi.\
+  """
+
+[[tool.importlinter.contracts]]
+id = "ad4-optimization"
+name = "AD-4: mũi tên module, bảo vệ optimization"
+type = "protected"
+protected_modules = [ "mis.optimization" ]
+allowed_importers = [
+  "mis.operations",
+  "mis.reporting",
+]
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-4: gate đi qua operations; module dưới (yard, containers, catalog, nhóm dùng chung) không gọi ngược lên \
+  optimization. Module được phép import optimization nằm ở allowed_importers của hợp đồng này (pyproject.toml); chỉ \
+  sửa khi kiến trúc AD-4 đổi.\
+  """
+
+[[tool.importlinter.contracts]]
+id = "ad4-operations"
+name = "AD-4: mũi tên module, bảo vệ operations"
+type = "protected"
+protected_modules = [ "mis.operations" ]
+allowed_importers = [
+  "mis.gate",
+  "mis.reporting",
+]
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-4: module dưới không gọi ngược lên operations; phản ứng chéo module đặt ở điểm vào cố định của bảng \
+  AD-4. Module được phép import operations nằm ở allowed_importers của hợp đồng này (pyproject.toml); chỉ sửa khi kiến \
+  trúc AD-4 đổi.\
+  """
+
+[[tool.importlinter.contracts]]
+id = "ad4-gate"
+name = "AD-4: mũi tên module, bảo vệ gate"
+type = "protected"
+protected_modules = [ "mis.gate" ]
+allowed_importers = [
+  "mis.reporting",
+]
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-4: gate là module nghiệp vụ trên cùng; chỉ reporting được đọc gate. Danh sách nằm ở allowed_importers \
+  của hợp đồng này (pyproject.toml); chỉ sửa khi kiến trúc AD-4 đổi.\
+  """
+
+[[tool.importlinter.contracts]]
+id = "ad4-reporting"
+name = "AD-4: mũi tên module, bảo vệ reporting"
+type = "protected"
+protected_modules = [ "mis.reporting" ]
+allowed_importers = []
+ignore_imports = [
+  "mis.conftest -> **",
+  "mis.**.conftest -> **",
+  "mis.**.tests -> **",
+  "mis.**.tests.** -> **",
+  "mis.**.migrations -> **",
+  "mis.**.migrations.** -> **",
+]
+unmatched_ignore_imports_alerting = "none"
+broken_contract_guidance = """\
+  Phá luật AD-4: reporting chỉ đọc và đứng trên mọi module; không module nào được import reporting.\
+  """
