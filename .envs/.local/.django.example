@@ -1,0 +1,8 @@
+# Chép file này thành .envs/.local/.django rồi thay giá trị giả bằng giá trị thật.
+# File .django thật không được commit (đã có trong .gitignore).
+# ------------------------------------------------------------------------------
+USE_DOCKER=yes
+IPYTHONDIR=/app/.ipython
+# Chuỗi ngẫu nhiên dài, ví dụ tạo bằng:
+#   python -c "import secrets; print(secrets.token_urlsafe(50))"
+DJANGO_SECRET_KEY=thay-bang-chuoi-ngau-nhien-dai

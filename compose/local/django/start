@@ -6,4 +6,7 @@ set -o nounset
 
 
 python manage.py migrate
-exec python manage.py runserver_plus 0.0.0.0:8000
+python manage.py createcachetable
+# Reloader "stat" (polling): bind mount từ Windows không phát sự kiện inotify vào
+# container, còn reloader watchdog thì lặp "Inotify queue overflowed" và tốn CPU.
+exec python manage.py runserver_plus --reloader-type stat 0.0.0.0:8000

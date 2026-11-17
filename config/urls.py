@@ -4,24 +4,13 @@ from django.contrib import admin
 from django.urls import include
 from django.urls import path
 from django.views import defaults as default_views
-from django.views.generic import TemplateView
 
 from .api import api
 
+# Giao diện người dùng là SPA (frontend/); Django chỉ phục vụ API và admin.
 urlpatterns = [
-    path("", TemplateView.as_view(template_name="pages/home.html"), name="home"),
-    path(
-        "about/",
-        TemplateView.as_view(template_name="pages/about.html"),
-        name="about",
-    ),
     # Django Admin, use {% url 'admin:index' %}
     path(settings.ADMIN_URL, admin.site.urls),
-    # User management
-    path("users/", include("mis.users.urls", namespace="users")),
-    path("accounts/", include("allauth.urls")),
-    # Your stuff: custom urls includes go here
-    # ...
     # Media files
     *static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT),
 ]
@@ -29,7 +18,7 @@ urlpatterns = [
 
 # API URLS
 urlpatterns += [
-    # API base url
+    # API nội bộ cho SPA (AD-15)
     path("api/", api.urls),
 ]
 

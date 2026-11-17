@@ -6,5 +6,8 @@ set -o nounset
 
 
 python /app/manage.py collectstatic --noinput
+# Script này không chạy migrate; các bước triển khai production thuộc Epic 10.
+# Bảng cache của DatabaseCache được tạo ở đây, lệnh này bỏ qua nếu bảng đã có.
+python /app/manage.py createcachetable
 
 exec gunicorn config.wsgi --bind 0.0.0.0:5000 --chdir=/app

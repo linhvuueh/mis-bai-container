@@ -3,7 +3,7 @@ volumes:
   production_postgres_data_backups: {}
   production_traefik: {}
   production_django_media: {}
-  
+
 
 
 services:
@@ -16,7 +16,6 @@ services:
       - production_django_media:/app/mis/media
     depends_on:
       - postgres
-      - redis
     env_file:
       - ./.envs/.production/.django
       - ./.envs/.production/.postgres
@@ -45,10 +44,6 @@ services:
     ports:
       - '0.0.0.0:80:80'
       - '0.0.0.0:443:443'
-
-  redis:
-    image: docker.io/redis:7.2
-    
 
   nginx:
     build:

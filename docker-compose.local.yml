@@ -1,8 +1,12 @@
 volumes:
   mis_local_postgres_data: {}
   mis_local_postgres_data_backups: {}
-  
+  mis_local_frontend_node_modules: {}
+  mis_local_npm_cache: {}
 
+
+# Thiếu .envs/.local/.django hoặc .envs/.local/.postgres thì compose dừng ngay
+# (env_file bắt buộc, NFR-13). Chép từ file .example, xem README.
 services:
   django:
     build:
@@ -15,10 +19,8 @@ services:
     volumes:
       - .:/app:z
     env_file:
-      - path: ./.envs/.local/.django
-        required: false
-      - path: ./.envs/.local/.postgres
-        required: false
+      - ./.envs/.local/.django
+      - ./.envs/.local/.postgres
     ports:
       - '8000:8000'
     command: /start
@@ -33,5 +35,53 @@ services:
       - mis_local_postgres_data:/var/lib/postgresql/18/docker
       - mis_local_postgres_data_backups:/backups
     env_file:
-      - path: ./.envs/.local/.postgres
-        required: false
+      - ./.envs/.local/.postgres
+
+  # Vite dev server; mọi lệnh npm/npx chạy trong container này, không chạy trên máy host.
+  # node_modules nằm ở named volume để bản Linux không lẫn với máy host.
+  frontend:
+    image: node:26-bookworm-slim
+    container_name: mis_local_frontend
+    working_dir: /app
+    depends_on:
+      - django
+    volumes:
+      - ./frontend:/app:z
+      - mis_local_frontend_node_modules:/app/node_modules
+      - mis_local_npm_cache:/root/.npm
+    environment:
+      # Vite proxy /api tới django (cùng origin cho cookie phiên, AD-22).
+      VITE_API_PROXY_TARGET: http://django:8000
+      # File bind mount từ Windows không phát sự kiện thay đổi vào container.
+      VITE_USE_POLLING: 'true'
+    ports:
+      - '5173:5173'
+    # Chỉ chạy `npm ci` khi package-lock.json đổi so với lần cài thành công trước
+    # (sha256 lưu trong node_modules); `$$` để compose không nội suy biến.
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+        lock_hash="$$(sha256sum package-lock.json | cut -d ' ' -f 1)"
+        if [ "$$(cat node_modules/.package-lock.sha256 2>/dev/null)" != "$$lock_hash" ]; then
+          npm ci
+          echo "$$lock_hash" > node_modules/.package-lock.sha256
+        fi
+        exec npm run dev -- --host 0.0.0.0
+
+  # Test e2e Playwright, chỉ chạy khi gọi: dc run --rm e2e (cần stack đang chạy).
+  # Dùng chung mạng với `frontend` để gọi http://localhost:5173 (Host `localhost`).
+  e2e:
+    image: mcr.microsoft.com/playwright:v1.65.1-noble
+    profiles: ['e2e']
+    network_mode: 'service:frontend'
+    depends_on:
+      - frontend
+    ipc: host
+    init: true
+    working_dir: /app
+    volumes:
+      - ./frontend:/app:z
+      - mis_local_frontend_node_modules:/app/node_modules
+    command: npx playwright test

@@ -1,0 +1,21 @@
+// Định dạng hiển thị dùng chung (AD-27): luôn theo giờ Việt Nam, vi-VN, 24 giờ.
+// Máy chủ lưu và trả giờ UTC dạng ISO-8601 có múi giờ; chỉ đổi múi khi hiển thị.
+
+export const APP_LOCALE = 'vi-VN'
+export const APP_TIME_ZONE = 'Asia/Ho_Chi_Minh'
+
+const dateTimeFormatter = new Intl.DateTimeFormat(APP_LOCALE, {
+  timeZone: APP_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+})
+
+/** Ngày giờ đầy đủ, ví dụ "17:05:09 17/11/2026". */
+export function formatDateTime(value: string | Date): string {
+  return dateTimeFormatter.format(typeof value === 'string' ? new Date(value) : value)
+}

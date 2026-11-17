@@ -1,0 +1,24 @@
+{
+  "app": {
+    "name": "MIS TCTT",
+    "title": "MIS Quản lý và Điều phối Bãi Container"
+  },
+  "home": {
+    "heading": "Quản lý và điều phối bãi container",
+    "intro": "Bản khởi đầu chạy local. Giao diện lấy giờ máy chủ qua API nội bộ.",
+    "serverTime": "Giờ máy chủ",
+    "timeZoneNote": "Giờ Việt Nam ({{timeZone}})",
+    "loading": "Đang lấy giờ máy chủ…",
+    "error": "Không lấy được giờ máy chủ. Kiểm tra dịch vụ django đã chạy chưa, rồi tải lại.",
+    "reload": "Tải lại giờ máy chủ",
+    "reloading": "Đang tải lại…"
+  },
+  "notFound": {
+    "heading": "Không có trang này",
+    "backHome": "Về trang đầu"
+  },
+  "routeError": {
+    "heading": "Màn hình gặp lỗi",
+    "hint": "Tải lại trang. Nếu vẫn lỗi, báo cho người phụ trách hệ thống."
+  }
+}

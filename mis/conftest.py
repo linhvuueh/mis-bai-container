@@ -4,10 +4,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from mis.users.tests.factories import UserFactory
+from mis.identity.tests.factories import UserFactory
 
 if TYPE_CHECKING:
-    from mis.users.models import User
+    from mis.identity.models import User
 
 
 @pytest.fixture(autouse=True)

@@ -1,5 +1,6 @@
-# ruff: noqa: ERA001, E501
+# ruff: noqa: E501
 """Base settings to build other settings files upon."""
+
 import os
 from pathlib import Path
 
@@ -25,22 +26,16 @@ DEBUG = env.bool("DJANGO_DEBUG", False)
 # In Windows, this must be set to your system time zone.
 TIME_ZONE = "UTC"
 # https://docs.djangoproject.com/en/dev/ref/settings/#language-code
-LANGUAGE_CODE = "en-us"
+LANGUAGE_CODE = "vi"
 # https://docs.djangoproject.com/en/dev/ref/settings/#languages
-# from django.utils.translation import gettext_lazy as _
-# LANGUAGES = [
-#     ('en', _('English')),
-#     ('fr-fr', _('French')),
-#     ('pt-br', _('Portuguese')),
-# ]
+# Chỉ tiếng Việt, để LocaleMiddleware không theo Accept-Language của trình duyệt.
+LANGUAGES = [("vi", "Tiếng Việt")]
 # https://docs.djangoproject.com/en/dev/ref/settings/#site-id
 SITE_ID = 1
 # https://docs.djangoproject.com/en/dev/ref/settings/#use-i18n
 USE_I18N = True
 # https://docs.djangoproject.com/en/dev/ref/settings/#use-tz
 USE_TZ = True
-# https://docs.djangoproject.com/en/dev/ref/settings/#locale-paths
-LOCALE_PATHS = [str(BASE_DIR / "locale")]
 
 # DATABASES
 # ------------------------------------------------------------------------------
@@ -60,9 +55,8 @@ else:
         },
     }
 
-DATABASES["default"]["ATOMIC_REQUESTS"] = True
-# https://docs.djangoproject.com/en/stable/ref/settings/#std:setting-DEFAULT_AUTO_FIELD
-DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+# AD-28: chỉ service @entrypoint ngoài cùng mở transaction, không bọc cả request.
+DATABASES["default"]["ATOMIC_REQUESTS"] = False
 
 # URLS
 # ------------------------------------------------------------------------------
@@ -85,18 +79,26 @@ DJANGO_APPS = [
     "django.forms",
 ]
 THIRD_PARTY_APPS = [
-    "crispy_forms",
-    "crispy_bootstrap5",
     "allauth",
     "allauth.account",
-    "allauth.mfa",
-    "allauth.socialaccount",
+    "allauth.headless",
     "corsheaders",
+    # Lệnh `export_openapi_schema` để sinh client frontend (AD-15).
+    "ninja",
 ]
 
+# AD-3/AD-4: mỗi phân hệ một Django app; nhóm dùng chung common ← audit ← identity.
 LOCAL_APPS = [
-    "mis.users",
-    # Your stuff: custom apps go here
+    "mis.common",
+    "mis.audit",
+    "mis.identity",
+    "mis.catalog",
+    "mis.containers",
+    "mis.yard",
+    "mis.gate",
+    "mis.operations",
+    "mis.optimization",
+    "mis.reporting",
 ]
 # https://docs.djangoproject.com/en/dev/ref/settings/#installed-apps
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -114,11 +116,7 @@ AUTHENTICATION_BACKENDS = [
     "allauth.account.auth_backends.AuthenticationBackend",
 ]
 # https://docs.djangoproject.com/en/dev/ref/settings/#auth-user-model
-AUTH_USER_MODEL = "users.User"
-# https://docs.djangoproject.com/en/dev/ref/settings/#login-redirect-url
-LOGIN_REDIRECT_URL = "users:redirect"
-# https://docs.djangoproject.com/en/dev/ref/settings/#login-url
-LOGIN_URL = "account_login"
+AUTH_USER_MODEL = "identity.User"
 
 # PASSWORDS
 # ------------------------------------------------------------------------------
@@ -200,7 +198,6 @@ TEMPLATES = [
                 "django.template.context_processors.static",
                 "django.template.context_processors.tz",
                 "django.contrib.messages.context_processors.messages",
-                "mis.users.context_processors.allauth_settings",
             ],
         },
     },
@@ -208,10 +205,6 @@ TEMPLATES = [
 
 # https://docs.djangoproject.com/en/dev/ref/settings/#form-renderer
 FORM_RENDERER = "django.forms.renderers.TemplatesSetting"
-
-# http://django-crispy-forms.readthedocs.io/en/latest/install.html#template-packs
-CRISPY_TEMPLATE_PACK = "bootstrap5"
-CRISPY_ALLOWED_TEMPLATE_PACKS = "bootstrap5"
 
 # FIXTURES
 # ------------------------------------------------------------------------------
@@ -245,9 +238,9 @@ ADMIN_URL = "admin/"
 ADMINS = ['"MIS TCTT" <admin@mina.nentang.com>']
 # https://docs.djangoproject.com/en/dev/ref/settings/#managers
 MANAGERS = ADMINS
-# https://cookiecutter-django.readthedocs.io/en/latest/settings.html#other-environment-settings
-# Force the `admin` sign in process to go through the `django-allauth` workflow
-DJANGO_ADMIN_FORCE_ALLAUTH = env.bool("DJANGO_ADMIN_FORCE_ALLAUTH", default=False)
+# allauth chạy headless (SPA thay mọi trang HTML), nên admin giữ trang đăng nhập
+# riêng của Django, không chuyển sang luồng HTML của allauth.
+DJANGO_ADMIN_FORCE_ALLAUTH = False
 
 # LOGGING
 # ------------------------------------------------------------------------------
@@ -272,8 +265,17 @@ LOGGING = {
     "root": {"level": "INFO", "handlers": ["console"]},
 }
 
-REDIS_URL = env("REDIS_URL", default="redis://redis:6379/0")
-REDIS_SSL = REDIS_URL.startswith("rediss://")
+# CACHES
+# ------------------------------------------------------------------------------
+# AD-1/AD-17: PostgreSQL là CSDL duy nhất, không cache server. Bảng `django_cache`
+# được tạo bằng `manage.py createcachetable` (chạy trong script start).
+# https://docs.djangoproject.com/en/dev/ref/settings/#caches
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "django_cache",
+    },
+}
 
 
 # django-allauth
@@ -286,14 +288,11 @@ ACCOUNT_SIGNUP_FIELDS = ["email*", "username*", "password1*", "password2*"]
 # https://docs.allauth.org/en/latest/account/configuration.html
 ACCOUNT_EMAIL_VERIFICATION = "mandatory"
 # https://docs.allauth.org/en/latest/account/configuration.html
-ACCOUNT_ADAPTER = "mis.users.adapters.AccountAdapter"
-# https://docs.allauth.org/en/latest/account/forms.html
-ACCOUNT_FORMS = {"signup": "mis.users.forms.UserSignupForm"}
-# https://docs.allauth.org/en/latest/socialaccount/configuration.html
-SOCIALACCOUNT_ADAPTER = "mis.users.adapters.SocialAccountAdapter"
-# https://docs.allauth.org/en/latest/socialaccount/configuration.html
-SOCIALACCOUNT_FORMS = {"signup": "mis.users.forms.UserSocialSignupForm"}
+ACCOUNT_ADAPTER = "mis.identity.adapters.AccountAdapter"
 
 
-# Your stuff...
+# MIS
 # ------------------------------------------------------------------------------
+# Ngưỡng phiên (AD-17), SPA đọc qua GET /api/meta, không viết số cứng ở frontend.
+SESSION_IDLE_TIMEOUT_SECONDS = 1800
+SESSION_EXPIRY_WARNING_SECONDS = 120

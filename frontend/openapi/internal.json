@@ -1,0 +1,62 @@
+{
+  "components": {
+    "schemas": {
+      "MetaOut": {
+        "properties": {
+          "server_now": {
+            "format": "date-time",
+            "title": "Server Now",
+            "type": "string"
+          },
+          "session_expiry_warning_seconds": {
+            "title": "Session Expiry Warning Seconds",
+            "type": "integer"
+          },
+          "session_idle_timeout_seconds": {
+            "title": "Session Idle Timeout Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "server_now",
+          "session_idle_timeout_seconds",
+          "session_expiry_warning_seconds"
+        ],
+        "title": "MetaOut",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "",
+    "title": "MIS API nội bộ",
+    "version": "1.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/meta": {
+      "get": {
+        "description": "Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên).",
+        "operationId": "get_meta",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MetaOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get Meta",
+        "tags": [
+          "meta"
+        ]
+      }
+    }
+  },
+  "servers": []
+}

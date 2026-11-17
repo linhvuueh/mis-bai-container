@@ -35,26 +35,12 @@ jobs:
       - name: Checkout Code Repository
         uses: actions/checkout@v6
 
-      # When keep_local_envs_in_vcs is off, .envs/.local/* are not in the repo.
-      # Create minimal dummy files so Docker Compose / Django / Postgres work in CI.
+      # .envs/.local/.django and .postgres are not in the repo; CI uses the
+      # committed .example files (placeholder values only).
       - name: Ensure local env files exist for Docker Compose
         run: |
-          mkdir -p .envs/.local
-          if [ ! -f .envs/.local/.django ]; then
-            cat <<'EOF' > .envs/.local/.django
-          USE_DOCKER=yes
-          IPYTHONDIR=/app/.ipython
-          EOF
-          fi
-          if [ ! -f .envs/.local/.postgres ]; then
-            cat <<'EOF' > .envs/.local/.postgres
-          POSTGRES_HOST=postgres
-          POSTGRES_PORT=5432
-          POSTGRES_DB=ci
-          POSTGRES_USER=debug
-          POSTGRES_PASSWORD=debug
-          EOF
-          fi
+          [ -f .envs/.local/.django ] || cp .envs/.local/.django.example .envs/.local/.django
+          [ -f .envs/.local/.postgres ] || cp .envs/.local/.postgres.example .envs/.local/.postgres
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -71,16 +57,6 @@ jobs:
             django.cache-to=type=gha,scope=django-cached-tests,mode=max
             postgres.cache-from=type=gha,scope=postgres-cached-tests
             postgres.cache-to=type=gha,scope=postgres-cached-tests,mode=max
-
-      - name: Build and cache docs
-        uses: docker/bake-action@v6
-        with:
-          push: false
-          load: true
-          files: docker-compose.docs.yml
-          set: |
-            docs.cache-from=type=gha,scope=cached-docs
-            docs.cache-to=type=gha,scope=cached-docs,mode=max
 
       - name: Check DB Migrations
         run: docker compose -f docker-compose.local.yml run --rm django python manage.py makemigrations --check

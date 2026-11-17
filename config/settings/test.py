@@ -9,10 +9,8 @@ from .base import env
 # GENERAL
 # ------------------------------------------------------------------------------
 # https://docs.djangoproject.com/en/dev/ref/settings/#secret-key
-SECRET_KEY = env(
-    "DJANGO_SECRET_KEY",
-    default="be16pzDyTxnFOddlWRcafJjv2RoihvCqAox6VixT9uNzJjZzV4FhMhFrNKUMDyx1",
-)
+# Giá trị mặc định chỉ để chạy test/lệnh build, không phải bí mật thật.
+SECRET_KEY = env("DJANGO_SECRET_KEY", default="insecure-test-only-not-a-secret")
 # https://docs.djangoproject.com/en/dev/ref/settings/#test-runner
 TEST_RUNNER = "django.test.runner.DiscoverRunner"
 
