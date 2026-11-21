@@ -6,7 +6,7 @@ from mis.common.roles import Role
 def test_roles_are_the_five_of_the_prd_with_vietnamese_labels():
     assert {role.value: role.label for role in Role} == {
         "CUSTOMER": "Khách hàng",
-        "GATE": "GATE",
+        "GATE": "Cổng",
         "RTG_OPERATOR": "Lái RTG",
         "DISPATCHER_ADMIN": "Điều độ/Quản trị",
         "MANAGER": "Quản lý",

@@ -28,7 +28,7 @@ class Role(StrEnum):
 
 ROLE_LABELS: dict[Role, str] = {
     Role.CUSTOMER: "Khách hàng",
-    Role.GATE: "GATE",
+    Role.GATE: "Cổng",
     Role.RTG_OPERATOR: "Lái RTG",
     Role.DISPATCHER_ADMIN: "Điều độ/Quản trị",
     Role.MANAGER: "Quản lý",

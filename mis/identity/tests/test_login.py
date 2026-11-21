@@ -81,7 +81,7 @@ def test_login_returns_user_with_role_and_display_name(client, account):
     assert user["username"] == USERNAME
     assert user["display"] == "Nguyễn Văn Miko"
     assert user["role"] == "GATE"
-    assert user["role_label"] == "GATE"
+    assert user["role_label"] == "Cổng"
 
     session = client.get(SESSION_URL)
     assert session.status_code == HTTPStatus.OK

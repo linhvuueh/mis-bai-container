@@ -17,11 +17,11 @@
     "passwordRequired": "Nhập mật khẩu.",
     "submit": "Đăng nhập",
     "submitting": "Đang đăng nhập…",
-    "forgotPassword": "Quên mật khẩu? Liên hệ Điều độ/Quản trị của cảng.",
+    "forgotPassword": "Quên mật khẩu?",
     "entry": {
       "noi-bo": {
         "heading": "Đăng nhập nội bộ",
-        "lead": "Dành cho GATE, Lái RTG, Điều độ/Quản trị và Quản lý. Mỗi tài khoản mở đúng phần việc theo vai trò được cấp.",
+        "lead": "Tài khoản do cảng cấp cho bộ phận Cổng, Lái RTG, Điều độ/Quản trị và Quản lý.",
         "group": "Nhân viên cảng"
       },
       "khach-hang": {
