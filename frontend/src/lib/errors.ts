@@ -1,0 +1,113 @@
+import i18n from '@/lib/i18n'
+
+// Chuyển lỗi về một dạng chung {code, message, fields} cho mọi màn (AD-27), dù lỗi đến
+// từ allauth headless, từ API Ninja (`{code, message, fields}`) hay từ mạng.
+
+export type FieldErrors = Record<string, string[]>
+
+/** Mã lỗi phía frontend. Mã của API Ninja giữ nguyên; mã của allauth viết HOA. */
+export const ErrorCode = {
+  NOT_AUTHENTICATED: 'NOT_AUTHENTICATED',
+  USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
+  TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',
+  FORBIDDEN: 'FORBIDDEN',
+  NOT_FOUND: 'NOT_FOUND',
+  CONFLICT: 'CONFLICT',
+  RATE_LIMITED: 'RATE_LIMITED',
+  SERVER_ERROR: 'SERVER_ERROR',
+  NETWORK_ERROR: 'NETWORK_ERROR',
+  UNKNOWN_ERROR: 'UNKNOWN_ERROR',
+} as const
+
+export class ApiError extends Error {
+  readonly code: string
+  readonly fields: FieldErrors
+  /** Mã HTTP; null khi không tới được máy chủ. */
+  readonly status: number | null
+
+  constructor(init: { code: string; message: string; fields?: FieldErrors; status?: number | null }) {
+    super(init.message)
+    this.name = 'ApiError'
+    this.code = init.code
+    this.fields = init.fields ?? {}
+    this.status = init.status ?? null
+  }
+}
+
+export function networkError(): ApiError {
+  return new ApiError({ code: ErrorCode.NETWORK_ERROR, message: i18n.t('errors.network') })
+}
+
+/** Lỗi theo mã HTTP khi máy chủ không gửi kèm mã lỗi riêng. */
+export function errorForStatus(status: number): ApiError {
+  const [code, message] = ((): [string, string] => {
+    if (status === 401) return [ErrorCode.NOT_AUTHENTICATED, i18n.t('errors.notAuthenticated')]
+    if (status === 403) return [ErrorCode.FORBIDDEN, i18n.t('errors.forbidden')]
+    if (status === 404) return [ErrorCode.NOT_FOUND, i18n.t('errors.notFound')]
+    if (status === 409) return [ErrorCode.CONFLICT, i18n.t('errors.conflict')]
+    if (status === 429) return [ErrorCode.RATE_LIMITED, i18n.t('errors.rateLimited')]
+    if (status >= 500) return [ErrorCode.SERVER_ERROR, i18n.t('errors.server')]
+    return [ErrorCode.UNKNOWN_ERROR, i18n.t('errors.unknown')]
+  })()
+  return new ApiError({ code, message, status })
+}
+
+interface AllauthErrorItem {
+  message: string
+  code: string
+  param?: string
+}
+
+function allauthErrors(body: unknown): AllauthErrorItem[] {
+  if (typeof body !== 'object' || body === null || !('errors' in body)) return []
+  const { errors } = body as { errors: unknown }
+  if (!Array.isArray(errors)) return []
+  return errors.filter(
+    (item): item is AllauthErrorItem =>
+      typeof item === 'object' &&
+      item !== null &&
+      typeof item.message === 'string' &&
+      typeof item.code === 'string',
+  )
+}
+
+/** Lỗi của allauth headless: `{status, errors: [{message, code, param?}]}`. Câu tiếng Việt
+ *  do máy chủ soạn (kể cả số phút khóa tạm), nên giữ nguyên `message`. */
+export function fromAllauthResponse(status: number, body: unknown): ApiError {
+  const errors = allauthErrors(body)
+  const first = errors[0]
+  if (!first) return errorForStatus(status)
+  const fields: FieldErrors = {}
+  for (const error of errors) {
+    if (error.param) (fields[error.param] ??= []).push(error.message)
+  }
+  return new ApiError({ code: first.code.toUpperCase(), message: first.message, fields, status })
+}
+
+/** Lỗi của API Ninja: `{code, message, fields}` (mis/common/errors.py). */
+export function fromNinjaResponse(status: number, body: unknown): ApiError {
+  if (
+    typeof body === 'object' &&
+    body !== null &&
+    'code' in body &&
+    'message' in body &&
+    typeof body.code === 'string' &&
+    typeof body.message === 'string'
+  ) {
+    const fields = 'fields' in body && typeof body.fields === 'object' && body.fields !== null
+    return new ApiError({
+      code: body.code,
+      message: body.message,
+      fields: fields ? (body.fields as FieldErrors) : {},
+      status,
+    })
+  }
+  return errorForStatus(status)
+}
+
+/** Mọi lỗi bắt được (kể cả lỗi lập trình) về ApiError để màn hình chỉ xử lý một dạng. */
+export function toApiError(error: unknown): ApiError {
+  if (error instanceof ApiError) return error
+  console.error(error)
+  return new ApiError({ code: ErrorCode.UNKNOWN_ERROR, message: i18n.t('errors.unknown') })
+}

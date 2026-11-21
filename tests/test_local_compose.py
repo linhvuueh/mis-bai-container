@@ -37,6 +37,8 @@ def _env_file_entries(service: dict) -> list[dict]:
     [
         ("django", {DJANGO_ENV, POSTGRES_ENV}),
         ("postgres", {POSTGRES_ENV}),
+        # e2e đăng nhập bằng tài khoản gốc lấy từ .django (story 1.2).
+        ("e2e", {DJANGO_ENV}),
     ],
 )
 def test_service_reads_local_env_files(service_name, expected_paths):

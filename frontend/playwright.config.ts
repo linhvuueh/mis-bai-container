@@ -3,6 +3,11 @@ import { defineConfig, devices } from '@playwright/test'
 // Test e2e chạy trong image mcr.microsoft.com/playwright:v1.65.1-noble (dịch vụ `e2e`
 // của docker-compose.local.yml), dùng chung mạng với `frontend` nên gọi Vite qua
 // http://localhost:5173 (giữ Host `localhost`). Cần stack local đang chạy.
+
+// Mã của lần chạy, đặt một lần ở tiến trình chính; worker thừa hưởng biến môi trường
+// (e2e/login-failure-window.ts dùng để phân biệt lần chạy này với lần trước).
+process.env.MIS_E2E_RUN_ID ??= `${process.pid}-${Date.now()}`
+
 export default defineConfig({
   testDir: './e2e',
   globalSetup: './e2e/global-setup.ts',
@@ -12,7 +17,8 @@ export default defineConfig({
   reporter: 'list',
   use: {
     baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:5173',
-    // Trình duyệt để múi UTC: giờ hiển thị đúng Asia/Ho_Chi_Minh chứng tỏ app tự đổi múi.
+    // Trình duyệt để múi UTC, khác giờ Việt Nam: test nào kiểm giờ hiển thị sẽ bắt được
+    // chỗ quên đổi sang Asia/Ho_Chi_Minh. Hiện chưa test nào kiểm giờ.
     timezoneId: 'UTC',
     trace: 'retain-on-failure',
   },

@@ -14,6 +14,7 @@ class UserAdmin(auth_admin.UserAdmin):
     fieldsets = (
         (None, {"fields": ("username", "password")}),
         (_("Personal info"), {"fields": ("name", "email")}),
+        ("Vai trò", {"fields": ("role", "must_change_password")}),
         (
             _("Permissions"),
             {
@@ -28,5 +29,21 @@ class UserAdmin(auth_admin.UserAdmin):
         ),
         (_("Important dates"), {"fields": ("last_login", "date_joined")}),
     )
-    list_display = ["username", "name", "is_superuser"]
+    add_fieldsets = (
+        (
+            None,
+            {
+                "classes": ("wide",),
+                "fields": (
+                    "username",
+                    "role",
+                    "usable_password",
+                    "password1",
+                    "password2",
+                ),
+            },
+        ),
+    )
+    list_display = ["username", "name", "role", "is_superuser"]
+    list_filter = ["role", *auth_admin.UserAdmin.list_filter]
     search_fields = ["name"]

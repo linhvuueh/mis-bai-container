@@ -1,0 +1,50 @@
+"""Settings production giữ cookie CSRF mà SPA đọc được (AD-17).
+
+Nạp `config.settings.production` trong tiến trình con: settings test đang chạy không bị
+đổi, và production chỉ cần đủ biến môi trường bắt buộc (giá trị giả).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+
+from django.conf import settings
+
+SCRIPT = """
+import json
+import config.settings.production as p
+print(json.dumps({
+    "csrf_cookie_name": getattr(p, "CSRF_COOKIE_NAME", "csrftoken"),
+    "csrf_cookie_httponly": p.CSRF_COOKIE_HTTPONLY,
+    "trusted_proxy_count": p.ALLAUTH_TRUSTED_PROXY_COUNT,
+}))
+"""
+
+
+def test_production_csrf_cookie_is_readable_by_the_spa():
+    env = {
+        **os.environ,
+        "DJANGO_SECRET_KEY": "khong-phai-bi-mat",
+        "DJANGO_ADMIN_URL": "quan-tri/",
+        "DATABASE_URL": "postgres://u:p@localhost:5432/mis",
+    }
+    env.pop("ALLAUTH_TRUSTED_PROXY_COUNT", None)
+
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", SCRIPT],
+        cwd=settings.BASE_DIR,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    values = json.loads(result.stdout)
+    assert values["csrf_cookie_name"] == "csrftoken"
+    assert values["csrf_cookie_httponly"] is False
+    # Traefik đứng trước django ở production.
+    assert values["trusted_proxy_count"] == 1

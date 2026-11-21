@@ -78,6 +78,9 @@ services:
     network_mode: 'service:frontend'
     depends_on:
       - frontend
+    # Test đăng nhập dùng tài khoản gốc MIS_ROOT_USERNAME, MIS_ROOT_PASSWORD.
+    env_file:
+      - ./.envs/.local/.django
     ipc: host
     init: true
     working_dir: /app

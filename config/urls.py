@@ -1,9 +1,12 @@
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from django.http import Http404
 from django.urls import include
 from django.urls import path
+from django.urls import re_path
 from django.views import defaults as default_views
+from django.views.decorators.csrf import csrf_exempt
 
 from .api import api
 
@@ -16,8 +19,22 @@ urlpatterns = [
 ]
 
 
+@csrf_exempt
+def password_recovery_disabled(request, *args, **kwargs):
+    """Không khôi phục mật khẩu qua email; quên thì liên hệ Điều độ/Quản trị."""
+    raise Http404
+
+
 # API URLS
 urlpatterns += [
+    # Che hai route khôi phục mật khẩu của allauth headless (mọi client), trả 404.
+    re_path(
+        r"^api/_allauth/[^/]+/v1/auth/password/(?:request|reset)$",
+        password_recovery_disabled,
+    ),
+    # Đăng nhập, phiên, đăng xuất qua allauth headless (client `browser`). Đặt trước
+    # "api/" để NinjaAPI không giành tiền tố này.
+    path("api/_allauth/", include("allauth.headless.urls")),
     # API nội bộ cho SPA (AD-15)
     path("api/", api.urls),
 ]

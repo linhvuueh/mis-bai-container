@@ -1,23 +1,60 @@
 {
   "app": {
-    "name": "MIS TCTT",
-    "title": "MIS Quản lý và Điều phối Bãi Container"
+    "name": "Điều phối bãi container",
+    "documentTitle": "{{page}} · Điều phối bãi container"
   },
-  "home": {
-    "heading": "Quản lý và điều phối bãi container",
-    "intro": "Bản khởi đầu chạy local. Giao diện lấy giờ máy chủ qua API nội bộ.",
-    "serverTime": "Giờ máy chủ",
-    "timeZoneNote": "Giờ Việt Nam ({{timeZone}})",
-    "loading": "Đang lấy giờ máy chủ…",
-    "error": "Không lấy được giờ máy chủ. Kiểm tra dịch vụ django đã chạy chưa, rồi tải lại.",
-    "reload": "Tải lại giờ máy chủ",
-    "reloading": "Đang tải lại…"
+  "skipToContent": "Bỏ qua tới nội dung",
+  "form": {
+    "required": "(bắt buộc)",
+    "show": "Hiện",
+    "showPassword": "Hiện mật khẩu"
+  },
+  "login": {
+    "pageTitle": "Đăng nhập",
+    "username": "Tên đăng nhập",
+    "password": "Mật khẩu",
+    "usernameRequired": "Nhập tên đăng nhập.",
+    "passwordRequired": "Nhập mật khẩu.",
+    "submit": "Đăng nhập",
+    "submitting": "Đang đăng nhập…",
+    "forgotPassword": "Quên mật khẩu? Liên hệ Điều độ/Quản trị của cảng.",
+    "entry": {
+      "noi-bo": {
+        "heading": "Đăng nhập nội bộ",
+        "lead": "Dành cho GATE, Lái RTG, Điều độ/Quản trị và Quản lý. Mỗi tài khoản mở đúng phần việc theo vai trò được cấp.",
+        "group": "Nhân viên cảng"
+      },
+      "khach-hang": {
+        "heading": "Đăng nhập cổng khách hàng",
+        "lead": "Tài khoản do cảng cấp cho từng doanh nghiệp.",
+        "group": "Doanh nghiệp vận tải"
+      }
+    }
+  },
+  "welcome": {
+    "pageTitle": "Trang chào",
+    "heading": "Xin chào, {{name}}",
+    "role": "Vai trò:",
+    "logout": "Đăng xuất",
+    "loggingOut": "Đang đăng xuất…"
+  },
+  "errors": {
+    "network": "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.",
+    "notAuthenticated": "Bạn chưa đăng nhập. Đăng nhập để tiếp tục.",
+    "forbidden": "Tài khoản này không làm được thao tác này. Liên hệ Điều độ/Quản trị.",
+    "notFound": "Không tìm thấy dữ liệu yêu cầu.",
+    "conflict": "Dữ liệu vừa thay đổi. Tải lại trang rồi thử lại.",
+    "rateLimited": "Gửi quá nhiều yêu cầu. Đợi một phút rồi thử lại.",
+    "server": "Máy chủ gặp lỗi. Thử lại sau ít phút.",
+    "unknown": "Yêu cầu không thực hiện được. Thử lại."
   },
   "notFound": {
+    "pageTitle": "Không có trang này",
     "heading": "Không có trang này",
     "backHome": "Về trang đầu"
   },
   "routeError": {
+    "pageTitle": "Màn hình gặp lỗi",
     "heading": "Màn hình gặp lỗi",
     "hint": "Tải lại trang. Nếu vẫn lỗi, báo cho người phụ trách hệ thống."
   }

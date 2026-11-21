@@ -2,6 +2,8 @@ from django.contrib.admin.views.decorators import staff_member_required
 from ninja import NinjaAPI
 from ninja.security import SessionAuth
 
+from mis.common.errors import register_error_handlers
+
 # API nội bộ cho SPA, mount tại /api/ (AD-15). Schema được xuất bằng
 # `manage.py export_openapi_schema --api config.api.api` để sinh client frontend.
 api = NinjaAPI(
@@ -10,5 +12,8 @@ api = NinjaAPI(
     auth=SessionAuth(),
     docs_decorator=staff_member_required,
 )
+
+# Lỗi theo dạng chung {code, message, fields}; chưa đăng nhập là 401 NOT_AUTHENTICATED.
+register_error_handlers(api)
 
 api.add_router("", "mis.common.api.router")

@@ -7,6 +7,9 @@ set -o nounset
 
 python manage.py migrate
 python manage.py createcachetable
+# Tài khoản Điều độ/Quản trị gốc từ MIS_ROOT_USERNAME, MIS_ROOT_PASSWORD (FR-23).
+# Thiếu biến thì lệnh trả mã khác 0 và errexit dừng container (log nêu tên biến).
+python manage.py ensure_root_admin
 # Reloader "stat" (polling): bind mount từ Windows không phát sự kiện inotify vào
 # container, còn reloader watchdog thì lặp "Inotify queue overflowed" và tốn CPU.
 exec python manage.py runserver_plus --reloader-type stat 0.0.0.0:8000

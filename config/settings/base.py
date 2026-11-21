@@ -216,7 +216,9 @@ FIXTURE_DIRS = (str(APPS_DIR / "fixtures"),)
 # https://docs.djangoproject.com/en/dev/ref/settings/#session-cookie-httponly
 SESSION_COOKIE_HTTPONLY = True
 # https://docs.djangoproject.com/en/dev/ref/settings/#csrf-cookie-httponly
-CSRF_COOKIE_HTTPONLY = True
+# AD-17: SPA đọc cookie `csrftoken` để gửi header X-CSRFToken; tên cookie giữ mặc
+# định ở mọi môi trường. Cookie phiên vẫn httpOnly.
+CSRF_COOKIE_HTTPONLY = False
 # https://docs.djangoproject.com/en/dev/ref/settings/#x-frame-options
 X_FRAME_OPTIONS = "DENY"
 
@@ -280,15 +282,35 @@ CACHES = {
 
 # django-allauth
 # ------------------------------------------------------------------------------
-ACCOUNT_ALLOW_REGISTRATION = env.bool("DJANGO_ACCOUNT_ALLOW_REGISTRATION", True)
+# Không tự đăng ký (AccountAdapter.is_open_for_signup cũng trả False), không khôi phục
+# mật khẩu qua email, không bắt xác minh email: tài khoản do Điều độ/Quản trị cấp.
+ACCOUNT_ALLOW_REGISTRATION = False
 # https://docs.allauth.org/en/latest/account/configuration.html
 ACCOUNT_LOGIN_METHODS = {"username"}
 # https://docs.allauth.org/en/latest/account/configuration.html
 ACCOUNT_SIGNUP_FIELDS = ["email*", "username*", "password1*", "password2*"]
 # https://docs.allauth.org/en/latest/account/configuration.html
-ACCOUNT_EMAIL_VERIFICATION = "mandatory"
+ACCOUNT_EMAIL_VERIFICATION = "none"
 # https://docs.allauth.org/en/latest/account/configuration.html
 ACCOUNT_ADAPTER = "mis.identity.adapters.AccountAdapter"
+# Tên hiển thị trong user của allauth: tên người dùng, chưa có thì tên đăng nhập.
+ACCOUNT_USER_DISPLAY = "mis.identity.adapters.user_display"
+# NFR-15: khóa tạm sau MIS_LOGIN_FAILED_LIMIT lần sai trong 5 phút theo tên đăng nhập,
+# và 10 lần mỗi phút theo IP (mặc định của allauth). Lịch sử lần sai nằm trong CACHES
+# (DatabaseCache). Lần bị chặn bị từ chối trước khi xác thực, kể cả mật khẩu đúng.
+MIS_LOGIN_FAILED_LIMIT = 5
+ACCOUNT_RATE_LIMITS = {
+    "login_failed": f"10/m/ip,{MIS_LOGIN_FAILED_LIMIT}/5m/key",
+}
+# Số proxy tin cậy đứng trước django: IP thật lấy từ X-Forwarded-For theo số này.
+# Mặc định 0: bỏ qua X-Forwarded-For (không ai giả được IP bằng header).
+ALLAUTH_TRUSTED_PROXY_COUNT = env.int("ALLAUTH_TRUSTED_PROXY_COUNT", default=0)
+
+# allauth headless: SPA gọi /api/_allauth/browser/v1/... (client `browser`, cookie phiên).
+# https://docs.allauth.org/en/latest/headless/configuration.html
+HEADLESS_ONLY = True
+HEADLESS_CLIENTS = ("browser",)
+HEADLESS_ADAPTER = "mis.identity.adapters.HeadlessAdapter"
 
 
 # MIS

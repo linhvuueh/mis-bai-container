@@ -18,6 +18,7 @@ Repo code của MIS: backend Django + Django Ninja (sinh từ cookiecutter-djang
 
    - `DJANGO_SECRET_KEY`: một chuỗi ngẫu nhiên dài.
    - `POSTGRES_USER`, `POSTGRES_PASSWORD`: tên đăng nhập và mật khẩu tùy chọn cho CSDL local.
+   - `MIS_ROOT_USERNAME`, `MIS_ROOT_PASSWORD`: tên đăng nhập và mật khẩu của tài khoản Điều độ/Quản trị gốc (xem mục "Tài khoản gốc" bên dưới). Giá trị trong file mẫu chỉ dùng local.
 
    Thiếu một trong hai file thì `docker compose` dừng ngay và báo thiếu file.
 
@@ -37,11 +38,27 @@ Repo code của MIS: backend Django + Django Ninja (sinh từ cookiecutter-djang
    | `django` | <http://localhost:8000> | API nội bộ tại `/api/`, admin tại `/admin/` |
    | `postgres` | (chỉ trong mạng compose) | PostgreSQL 18 |
 
-   `frontend` chỉ chạy `npm ci` khi `package-lock.json` khác lần cài thành công trước (lần đầu mất khoảng một phút); các lần sau khởi động Vite ngay. `django` tự chạy `migrate` và `createcachetable` mỗi lần khởi động.
+   `frontend` chỉ chạy `npm ci` khi `package-lock.json` khác lần cài thành công trước (lần đầu mất khoảng một phút); các lần sau khởi động Vite ngay. `django` tự chạy `migrate`, `createcachetable` và `ensure_root_admin` mỗi lần khởi động.
 
-3. Mở <http://localhost:5173>: trang khởi đầu tiếng Việt hiện giờ máy chủ theo giờ Việt Nam.
+3. Mở <http://localhost:5173>: trang gốc chuyển tới màn đăng nhập (`/dang-nhap`). Đăng nhập bằng tài khoản gốc thì vào trang chào có tên, vai trò và nút "Đăng xuất".
 
 Viết tắt dùng bên dưới: `dc` = `docker compose -f docker-compose.local.yml`.
+
+## Tài khoản gốc
+
+Hệ thống không cho tự đăng ký. Tài khoản đầu tiên là tài khoản Điều độ/Quản trị gốc, tạo từ hai biến trong `.envs/.local/.django`:
+
+```bash
+MIS_ROOT_USERNAME=quantri
+MIS_ROOT_PASSWORD=<mật khẩu tạm, chỉ dùng local>
+```
+
+- Mỗi lần container `django` khởi động, `python manage.py ensure_root_admin` tạo tài khoản này nếu CSDL chưa có Điều độ/Quản trị nào. Log ghi `Đã tạo tài khoản gốc '…'`; các lần sau ghi `Đã có tài khoản Điều độ/Quản trị, không tạo tài khoản gốc.`
+- Đã có tài khoản thì đổi biến cũng không tạo thêm và không đổi mật khẩu. Muốn tạo lại từ đầu: `dc down -v` (xóa cả dữ liệu CSDL local) rồi `dc up -d`.
+- Thiếu một trong hai biến thì lệnh báo `Thiếu biến môi trường <tên biến>`, container `django` dừng lại (xem `dc logs django`).
+- Tài khoản gốc mang cờ phải đổi mật khẩu: lần đăng nhập đầu tiên phải đặt mật khẩu mới (bước này có ở story 1.3).
+- Đăng nhập sai 5 lần trong 5 phút thì tên đăng nhập đó bị khóa tạm (cả khi nhập đúng mật khẩu), hết khóa sau tối đa 5 phút; 10 lần sai mỗi phút từ cùng một IP cũng bị chặn 1 phút. Sau proxy, đặt `ALLAUTH_TRUSTED_PROXY_COUNT` bằng số proxy tin cậy để đếm theo IP thật.
+- Sửa `compose/local/django/start` thì phải dựng lại image: `dc up -d --build django`.
 
 ## Lệnh thường dùng
 
@@ -53,7 +70,7 @@ dc run --rm django pytest                         # test backend
 dc run --rm django lint-imports                   # luật import AD-2, AD-4
 dc run --rm django python manage.py check
 dc run --rm django python manage.py makemigrations
-dc run --rm django python manage.py createsuperuser
+dc run --rm django python manage.py createsuperuser  # hỏi cả vai trò (CUSTOMER, GATE, RTG_OPERATOR, DISPATCHER_ADMIN, MANAGER)
 dc run --rm frontend npm run build                # tsc + vite build
 dc run --rm frontend npm run lint
 dc run --rm frontend npm install --save-exact <gói>@<phiên bản>
@@ -62,7 +79,7 @@ dc run --rm e2e                                   # test e2e Playwright (cần s
 
 Không chạy `npm` trên máy host: `node_modules` nằm trong named volume của container `frontend` (bản Linux), không trộn với máy host.
 
-Test e2e chạy trong image `mcr.microsoft.com/playwright:v1.65.1-noble`, dùng chung mạng với `frontend` và gọi Vite tại `http://localhost:5173`. Test chờ tối đa 120 giây cho Vite và `/api/meta` sẵn sàng, nên chạy được ngay sau `dc up -d`; chỉ chạy một file: `dc run --rm e2e npx playwright test e2e/home.spec.ts`.
+Test e2e chạy trong image `mcr.microsoft.com/playwright:v1.65.1-noble`, dùng chung mạng với `frontend` và gọi Vite tại `http://localhost:5173`. Test chờ tối đa 120 giây cho Vite và `/api/meta` sẵn sàng, nên chạy được ngay sau `dc up -d`; chỉ chạy một file: `dc run --rm e2e npx playwright test e2e/home.spec.ts`. Dịch vụ `e2e` đọc `.envs/.local/.django` để đăng nhập bằng tài khoản gốc; test khóa tạm dùng tên đăng nhập ngẫu nhiên nên không khóa tài khoản gốc. Mỗi lần chạy có vài lần đăng nhập sai từ cùng một IP (container `frontend`), nên chạy lại `e2e/login.spec.ts` ngay sau lần trước thì file test đó tự chờ cho đủ một phút (in `Chờ n giây…`) để không chạm ngưỡng 10 lần sai mỗi phút theo IP.
 
 ## Sinh lại client API cho frontend
 
@@ -126,7 +143,8 @@ scripts/check.sh   kiểm tra trước khi commit, CI gọi cùng script
 frontend/          SPA React + TypeScript (Vite, TanStack Router/Query, Tailwind, shadcn/ui)
   openapi/         schema OpenAPI xuất từ Django
   src/client/      client sinh tự động
-  src/lib/         lớp vỏ dùng chung (i18n, định dạng giờ…)
+  src/lib/         lớp vỏ dùng chung (i18n, định dạng giờ, gọi allauth, chuyển lỗi…)
+  src/components/ui/  nút, ô nhập dùng chung (token màu, chữ, bo góc ở src/index.css)
   src/routes/      route theo file của TanStack Router
   src/features/    màn hình theo bề mặt
   src/i18n/vi/     chữ giao diện tiếng Việt

@@ -6,3 +6,9 @@ IPYTHONDIR=/app/.ipython
 # Chuỗi ngẫu nhiên dài, ví dụ tạo bằng:
 #   python -c "import secrets; print(secrets.token_urlsafe(50))"
 DJANGO_SECRET_KEY=thay-bang-chuoi-ngau-nhien-dai
+
+# Tài khoản Điều độ/Quản trị gốc, tạo khi container django khởi động lần đầu
+# (manage.py ensure_root_admin). Bắt buộc: thiếu thì container dừng và log nêu tên biến.
+# Giá trị dưới đây chỉ dùng local; phải đổi mật khẩu ở lần đăng nhập đầu.
+MIS_ROOT_USERNAME=quantri
+MIS_ROOT_PASSWORD=Doi-mat-khau-lan-dau-2026
