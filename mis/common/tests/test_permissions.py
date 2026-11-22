@@ -26,7 +26,6 @@ from ninja.testing import TestClient
 from config.api import api as internal_api
 from mis.common.auth import PermissionAuth
 from mis.common.auth import register_permission_matrix
-from mis.common.errors import CSRF_FAILED_MESSAGE
 from mis.common.errors import ERROR_MESSAGES
 from mis.common.errors import ErrorCode
 from mis.common.errors import register_error_handlers
@@ -474,7 +473,8 @@ def test_real_api_anonymous(client: Client, operation_id: str):
 
 @pytest.mark.django_db
 def test_anonymous_write_without_csrf_is_401_but_logged_in_is_403():
-    """Chưa đăng nhập thì 401 trước khi kiểm CSRF; đã đăng nhập, thiếu CSRF thì 403."""
+    """Chưa đăng nhập thì 401 trước khi kiểm CSRF; đã đăng nhập, thiếu CSRF thì 403
+    `CSRF_FAILED` (không phải PERMISSION_DENIED)."""
     body = {"new_password": "Mat-khau-moi-123", "new_password_confirm": "x"}
     anonymous = Client(enforce_csrf_checks=True)
     logged_in = Client(enforce_csrf_checks=True)
@@ -494,7 +494,7 @@ def test_anonymous_write_without_csrf_is_401_but_logged_in_is_403():
     assert_not_authenticated(anonymous_response)
     assert logged_in_response.status_code == HTTPStatus.FORBIDDEN
     assert logged_in_response.json() == {
-        "code": "PERMISSION_DENIED",
-        "message": CSRF_FAILED_MESSAGE,
+        "code": "CSRF_FAILED",
+        "message": ERROR_MESSAGES[ErrorCode.CSRF_FAILED],
         "fields": {},
     }

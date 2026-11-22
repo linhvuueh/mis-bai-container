@@ -161,16 +161,18 @@ check_client() {
 check_e2e() {
   ensure_node_modules
 
-  step "E2E 1/2: bật django, chờ migrate xong, tạo lại tài khoản e2e (manage.py reset_e2e_accounts)"
+  step "E2E 1/2: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (manage.py reset_e2e_accounts)"
   # Bước đặt mật khẩu mới đổi trạng thái tài khoản e2e-doi-mat-khau, nên mỗi lần chạy
-  # xóa rồi tạo lại hai tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
-  # đổi (để có MIS_E2E_PASSWORD); script /start của nó chạy migrate, nên chờ migrate xong
-  # (CSDL mới ngay sau `dc up -d`, như trên CI) rồi mới tạo tài khoản.
+  # xóa rồi tạo lại các tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
+  # đổi (để có MIS_E2E_PASSWORD). Script /start chạy migrate, createcachetable,
+  # ensure_root_admin rồi mới bật máy chủ dev, nên chờ máy chủ trả lời HTTP: tạo tài khoản
+  # e2e sớm hơn (CSDL mới, như trên CI) thì e2e-dieu-do (Điều độ/Quản trị) có trước và
+  # ensure_root_admin không tạo tài khoản gốc nữa.
   dc up -d django
   local deadline=$((SECONDS + 120))
-  until dc exec -T django python manage.py migrate --check >/dev/null 2>&1; do
+  until dc exec -T django python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/meta', timeout=3)" >/dev/null 2>&1; do
     if ((SECONDS >= deadline)); then
-      fail "Container django chưa migrate xong sau 120 giây (xem dc logs django)."
+      fail "Máy chủ django chưa trả lời /api/meta sau 120 giây: /start chưa chạy xong migrate và ensure_root_admin (xem dc logs django)."
     fi
     sleep 2
   done

@@ -7,14 +7,15 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { InputField } from '@/components/ui/input-field'
 import { AuthFrame } from '@/features/auth/auth-frame'
+import { pathAfterLogin } from '@/features/shell/screens'
 import { login } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/document-title'
 import { ErrorCode, errorForStatus, toApiError, type ApiError } from '@/lib/errors'
-import { getMe, pathAfterLogin, type Me } from '@/lib/me'
+import { getMe, type Me } from '@/lib/me'
 
 // C2 · Đăng nhập, trong khung C2 dùng chung (src/features/auth/auth-frame.tsx). Đăng nhập
 // xong thì đi theo cờ của GET /api/me: còn cờ phải đổi mật khẩu thì sang bước "Đặt mật
-// khẩu mới", không thì vào trang chào.
+// khẩu mới", không thì vào màn đầu của vai trò (src/features/shell/screens.ts).
 
 type EntryPoint = 'noi-bo' | 'khach-hang'
 

@@ -12,7 +12,7 @@ import {
 // I/O Matrix story 1.2: đăng nhập, sai thông tin, khóa tạm, đăng xuất, tiêu đề theo lối
 // vào, không cuộn ngang. Chữ giao diện đọc từ file dịch; câu lỗi do máy chủ soạn
 // (mis/identity/adapters.py) nên ghi thẳng ở đây. Bước đặt mật khẩu mới (story 1.3) nằm ở
-// e2e/mat-khau-moi.spec.ts.
+// e2e/mat-khau-moi.spec.ts; khung và màn đầu theo vai trò (story 1.4) ở e2e/shell.spec.ts.
 const common = JSON.parse(
   readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8'),
 ) as {
@@ -25,14 +25,21 @@ const common = JSON.parse(
     submit: string
     entry: Record<'noi-bo' | 'khach-hang', { heading: string; group: string }>
   }
-  welcome: { logout: string }
+  shell: {
+    screens: { cong: string }
+    fieldMenu: { open: string }
+    account: { logout: string }
+  }
+  x1: { notFound: { heading: string }; toLogin: string }
   errors: { network: string }
 }
 
 // Tài khoản e2e không mang cờ phải đổi mật khẩu, tạo lại trước mỗi lần chạy bằng
 // manage.py reset_e2e_accounts với mật khẩu MIS_E2E_PASSWORD (.envs/.local/.django).
 // Không dùng tài khoản gốc: nó mang cờ, đăng nhập là sang bước đặt mật khẩu mới.
+// Vai trò GATE: màn đầu /cong, header hiện trường có nút "Menu" (menu toàn màn).
 const DIRECT_USERNAME = 'e2e-vao-thang'
+const DIRECT_HOME = /\/cong$/
 const E2E_PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DIRECT_ROLE_LABEL = 'Cổng'
 // Tài khoản gốc do compose/local/django/start tạo từ cùng file env.
@@ -71,11 +78,24 @@ async function submitLogin(page: Page, username: string, password: string) {
   return response
 }
 
-/** Đăng nhập tài khoản e2e-vao-thang từ C2 và chờ tới trang chào. */
+/** Đăng nhập tài khoản e2e-vao-thang từ C2 và chờ tới màn đầu của GATE. */
 async function loginDirect(page: Page) {
   await page.goto('/dang-nhap')
   await submitLogin(page, DIRECT_USERNAME, E2E_PASSWORD)
-  await expect(page).toHaveURL(/\/trang-chao$/)
+  await expect(page).toHaveURL(DIRECT_HOME)
+}
+
+function fieldMenuButton(page: Page) {
+  return page.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })
+}
+
+/** Đăng xuất từ menu toàn màn của header hiện trường. */
+async function logoutFromFieldMenu(page: Page) {
+  await fieldMenuButton(page).click()
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: common.shell.account.logout, exact: true })
+    .click()
 }
 
 test.beforeAll(async () => {
@@ -87,38 +107,44 @@ test.afterAll(() => {
   recordRunEnd()
 })
 
-test('đăng nhập tài khoản không có cờ, đăng xuất, Back không hiện lại tên', async ({ page }) => {
+test('đăng nhập tài khoản không có cờ, đăng xuất từ menu toàn màn, Back không hiện lại màn cũ', async ({
+  page,
+}) => {
   expect(E2E_PASSWORD, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
 
   await page.goto('/dang-nhap')
   await submitLogin(page, DIRECT_USERNAME, E2E_PASSWORD)
 
-  await expect(page).toHaveURL(/\/trang-chao$/)
-  // Tài khoản e2e chưa có tên nên hiện tên đăng nhập.
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(DIRECT_USERNAME)
-  await expect(page.getByText(DIRECT_ROLE_LABEL, { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(DIRECT_HOME)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens.cong)
+  await expect(page.getByRole('banner').getByText(DIRECT_ROLE_LABEL, { exact: true })).toBeVisible()
 
   const cookies = await page.context().cookies()
   expect(cookies.find((c) => c.name === 'sessionid')?.httpOnly).toBe(true)
   expect(cookies.find((c) => c.name === 'csrftoken')?.httpOnly).toBe(false)
 
-  // Đã đăng nhập mà mở C2 thì chuyển sang trang chào.
+  // Đã đăng nhập mà mở C2 thì chuyển sang màn đầu.
   await page.goto('/dang-nhap')
-  await expect(page).toHaveURL(/\/trang-chao$/)
+  await expect(page).toHaveURL(DIRECT_HOME)
 
-  // Thêm một mục lịch sử mới của trang chào (URL khác thì trình duyệt mới thêm mục, tải
-  // lại cả trang): Back sau đăng xuất quay về đúng một trang đã hiện tên.
-  await page.goto('/trang-chao?lan=2')
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(DIRECT_USERNAME)
+  // Thêm một mục lịch sử mới của màn đầu (URL khác thì trình duyệt mới thêm mục, tải lại
+  // cả trang): Back sau đăng xuất quay về đúng một trang đã đăng nhập.
+  await page.goto('/cong?lan=2')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens.cong)
 
-  await page.getByRole('button', { name: common.welcome.logout }).click()
+  // Tài khoản e2e chưa có tên nên menu hiện tên đăng nhập.
+  await fieldMenuButton(page).click()
+  await expect(page.getByRole('dialog')).toContainText(DIRECT_USERNAME)
+  await page.keyboard.press('Escape')
+  await logoutFromFieldMenu(page)
   await expect(page).toHaveURL(/\/dang-nhap$/)
 
   await page.goBack()
   await expect(page).toHaveURL(/\/dang-nhap$/)
   await expect(page.getByText(DIRECT_USERNAME)).toHaveCount(0)
+  await expect(fieldMenuButton(page)).toHaveCount(0)
 
-  await page.goto('/trang-chao')
+  await page.goto('/cong')
   await expect(page).toHaveURL(/\/dang-nhap$/)
 
   // Phiên đã hủy ở máy chủ: allauth báo chưa đăng nhập, API Ninja trả 401 dạng chung.
@@ -225,11 +251,11 @@ test('trang khôi phục từ bfcache sau khi đăng xuất ở tab khác thì v
   page,
 }) => {
   await loginDirect(page)
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(DIRECT_USERNAME)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens.cong)
 
   const other = await context.newPage()
-  await other.goto('/trang-chao')
-  await other.getByRole('button', { name: common.welcome.logout }).click()
+  await other.goto('/cong')
+  await logoutFromFieldMenu(other)
   await expect(other).toHaveURL(/\/dang-nhap$/)
 
   // Playwright chạy Chromium với --disable-back-forward-cache, nên phát sự kiện bằng tay.
@@ -237,10 +263,10 @@ test('trang khôi phục từ bfcache sau khi đăng xuất ở tab khác thì v
     "window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))",
   )
   await expect(page).toHaveURL(/\/dang-nhap$/)
-  await expect(page.getByText(DIRECT_USERNAME)).toHaveCount(0)
+  await expect(fieldMenuButton(page)).toHaveCount(0)
 })
 
-test('đã đăng nhập ở tab khác thì gửi form C2 vào thẳng trang chào', async ({
+test('đã đăng nhập ở tab khác thì gửi form C2 vào thẳng màn đầu', async ({
   context,
   page,
 }) => {
@@ -251,12 +277,23 @@ test('đã đăng nhập ở tab khác thì gửi form C2 vào thẳng trang ch�
 
   // allauth trả 409 (đã đăng nhập); src/lib/auth.ts dùng luôn phiên đó.
   await submitLogin(page, DIRECT_USERNAME, E2E_PASSWORD)
-  await expect(page).toHaveURL(/\/trang-chao$/)
+  await expect(page).toHaveURL(DIRECT_HOME)
 })
 
-test('máy chủ không trả lời: C2 vẫn hiện, gửi form báo lỗi mạng', async ({ page }) => {
-  // Chặn mọi API, cả GET /api/me trong beforeLoad của /dang-nhap.
+test('máy chủ không trả lời: trang gốc về C2, X1 bản chưa đăng nhập, gửi form báo lỗi mạng', async ({
+  page,
+}) => {
+  // Chặn mọi API, cả GET /api/me trong beforeLoad của / và /dang-nhap.
   await page.route('**/api/**', (route) => route.abort())
+  await page.goto('/')
+  await expect(page).toHaveURL(/\/dang-nhap$/)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    common.login.entry['noi-bo'].heading,
+  )
+  await page.goto('/khong-co')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.x1.notFound.heading)
+  await expect(page.getByRole('link', { name: common.x1.toLogin })).toBeVisible()
+
   await page.goto('/dang-nhap')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     common.login.entry['noi-bo'].heading,

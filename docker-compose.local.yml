@@ -78,7 +78,7 @@ services:
     network_mode: 'service:frontend'
     depends_on:
       - frontend
-    # Test đăng nhập dùng hai tài khoản e2e với mật khẩu MIS_E2E_PASSWORD (tạo lại bằng
+    # Test đăng nhập dùng các tài khoản e2e với mật khẩu MIS_E2E_PASSWORD (tạo lại bằng
     # manage.py reset_e2e_accounts trước mỗi lần chạy), không dùng tài khoản gốc.
     env_file:
       - ./.envs/.local/.django

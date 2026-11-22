@@ -1,4 +1,5 @@
 from .base import *  # noqa: F403
+from .base import ACCOUNT_RATE_LIMITS
 from .base import INSTALLED_APPS
 from .base import MIDDLEWARE
 from .base import env
@@ -55,6 +56,14 @@ if env("USE_DOCKER") == "yes":
 # ------------------------------------------------------------------------------
 # https://django-extensions.readthedocs.io/en/latest/installation_instructions.html#configuration
 INSTALLED_APPS += ["django_extensions"]
+
+# allauth
+# ------------------------------------------------------------------------------
+# Mọi lần đăng nhập của e2e (khoảng 27 lần mỗi lượt chạy) đi từ cùng một IP (container
+# `frontend`), nên mức mặc định "login" 30/m/ip của allauth làm lượt chạy lại ngay bị
+# chặn. Chỉ nới ở local; production giữ mặc định của allauth. Giữ nguyên `login_failed`
+# của base (NFR-15).
+ACCOUNT_RATE_LIMITS = {**ACCOUNT_RATE_LIMITS, "login": "300/m/ip"}
 
 # Your stuff...
 # ------------------------------------------------------------------------------

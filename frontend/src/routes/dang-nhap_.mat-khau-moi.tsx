@@ -8,11 +8,12 @@ import { setInitialPassword } from '@/client'
 import { Button } from '@/components/ui/button'
 import { InputField } from '@/components/ui/input-field'
 import { AuthFrame } from '@/features/auth/auth-frame'
+import { homePathFor } from '@/features/shell/screens'
 import { unwrap } from '@/lib/api'
 import { logout } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/document-title'
 import { ErrorCode, toApiError } from '@/lib/errors'
-import { getMe, WELCOME_PATH } from '@/lib/me'
+import { getMe } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
 
 // C2 · bước "Đặt mật khẩu mới" ở lần đăng nhập đầu (FR-23, UX-DR31), cùng khung C2 với
@@ -34,11 +35,12 @@ const FIELD_IDS: Record<Field, string> = {
 }
 
 export const Route = createFileRoute('/dang-nhap_/mat-khau-moi')({
-  // Hỏi máy chủ mỗi lần vào: chưa đăng nhập thì về C2, không còn cờ thì vào trang chào.
+  // Hỏi máy chủ mỗi lần vào: chưa đăng nhập thì về C2, không còn cờ thì vào màn đầu của
+  // vai trò.
   beforeLoad: async () => {
     const me = await getMe()
     if (!me) throw redirect({ to: '/dang-nhap', replace: true })
-    if (!me.must_change_password) throw redirect({ to: WELCOME_PATH, replace: true })
+    if (!me.must_change_password) throw redirect({ to: homePathFor(me.role), replace: true })
     return { me }
   },
   // Số ký tự tối thiểu lấy từ GET /api/meta, không viết số cứng (AD-19).
@@ -93,12 +95,13 @@ function InitialPasswordPage() {
 
   const save = useMutation({
     mutationFn: (body: Record<Field, string>) => unwrap(setInitialPassword({ body })),
-    onSuccess: () => navigate({ to: WELCOME_PATH, replace: true }),
+    onSuccess: () => navigate({ to: homePathFor(me.role), replace: true }),
     onError: async (error) => {
       const apiError = toApiError(error)
-      // Cờ đã tắt (ví dụ đã lưu ở tab khác): trang chào tự định tuyến tiếp.
+      // Cờ đã tắt (ví dụ đã lưu ở tab khác): vào màn đầu của vai trò. Chỉ PERMISSION_DENIED;
+      // CSRF_FAILED (cũng 403) hiện message "tải lại trang" trong dòng tổng như lỗi khác.
       if (apiError.code === ErrorCode.PERMISSION_DENIED) {
-        await navigate({ to: WELCOME_PATH, replace: true })
+        await navigate({ to: homePathFor(me.role), replace: true })
         return
       }
       // Phiên đã hết hoặc bị hủy (401: NOT_AUTHENTICATED, SESSION_EXPIRED): đăng nhập lại.

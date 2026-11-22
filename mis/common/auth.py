@@ -16,7 +16,7 @@ router bị đóng băng: gọi `register_permission_matrix` muộn hơn thì Ni
 Thứ tự từ chối:
 1. dòng công khai (chỉ GET/HEAD/OPTIONS) thì qua luôn, không nạp phiên;
 2. chưa đăng nhập thì 401 `NOT_AUTHENTICATED`, kể cả lệnh ghi thiếu CSRF;
-3. đã đăng nhập mà CSRF sai thì 403;
+3. đã đăng nhập mà CSRF sai thì 403 `CSRF_FAILED`;
 4. vai trò không có trong dòng, hoặc operation không có dòng nào, thì 403
    `PERMISSION_DENIED`.
 Ma trận được kiểm trước khi Ninja đọc body, nên vai trò không có quyền không nhận

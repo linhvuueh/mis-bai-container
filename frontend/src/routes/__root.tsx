@@ -1,9 +1,11 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { createRootRouteWithContext, Link, Outlet, useRouter } from '@tanstack/react-router'
+import { createRootRouteWithContext, Outlet, useRouter, useRouterState } from '@tanstack/react-router'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { NotFoundPage } from '@/features/shell/x1'
 import { useDocumentTitle } from '@/lib/document-title'
+import { useThemeForPath } from '@/lib/theme'
 
 export interface RouterContext {
   queryClient: QueryClient
@@ -11,12 +13,19 @@ export interface RouterContext {
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   component: RootLayout,
-  notFoundComponent: NotFound,
+  // X1 bản "không tìm thấy" (src/features/shell/x1.tsx).
+  notFoundComponent: NotFoundPage,
   errorComponent: RouteError,
 })
 
 function RootLayout() {
   const router = useRouter()
+  // Đường dẫn của màn đang hiển thị (sau khi route tải xong): C2 ép sáng, màn khác theo
+  // lựa chọn Sáng/Tối (src/lib/theme.ts).
+  const pathname = useRouterState({
+    select: (state) => (state.resolvedLocation ?? state.location).pathname,
+  })
+  useThemeForPath(pathname)
 
   // Trang được trình duyệt khôi phục từ bộ nhớ đệm khi bấm Back (bfcache): chạy lại
   // beforeLoad của các route để không hiện dữ liệu của phiên đã đăng xuất.
@@ -29,22 +38,6 @@ function RootLayout() {
   }, [router])
 
   return <Outlet />
-}
-
-function NotFound() {
-  const { t } = useTranslation()
-  useDocumentTitle(t('notFound.pageTitle'))
-
-  return (
-    <main className="mx-auto flex min-h-svh max-w-2xl flex-col justify-center gap-4 px-4 py-12">
-      <h1 className="heading">{t('notFound.heading')}</h1>
-      <p>
-        <Link to="/" className="font-medium underline decoration-1 underline-offset-3 hover:decoration-2">
-          {t('notFound.backHome')}
-        </Link>
-      </p>
-    </main>
-  )
 }
 
 function RouteError() {

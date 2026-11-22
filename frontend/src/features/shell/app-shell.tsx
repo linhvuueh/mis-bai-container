@@ -1,0 +1,88 @@
+import type { ReactNode, RefObject } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { FieldHeader } from '@/features/shell/field-header'
+import { frameFor } from '@/features/shell/screens'
+import { TopBar } from '@/features/shell/top-bar'
+import { useScreenHeading } from '@/features/shell/use-screen-heading'
+import type { Me } from '@/lib/me'
+import { cn } from '@/lib/utils'
+
+// Khung mọi màn sau đăng nhập. Bề mặt: Vận hành (top bar, máy tính) hoặc Hiện trường
+// (header, điện thoại) theo vai trò · Theme: theo nút Sáng/Tối. Gồm link "Bỏ qua tới nội
+// dung", header của vai trò, <main id="noi-dung"> mở đầu bằng h1 nhận focus khi đổi màn.
+
+interface AppShellProps {
+  me: Me
+  /** h1 của màn, cũng là `document.title`. */
+  heading: string
+  /** Màn máy tính: `page` tối đa 1240px (cổng khách hàng), `full` rộng hết khung, lề 24px. */
+  width?: 'page' | 'full'
+  children: ReactNode
+}
+
+export function AppShell({ me, heading, width = 'full', children }: AppShellProps) {
+  const headingRef = useScreenHeading(heading)
+  const field = frameFor(me.role) === 'field'
+
+  return (
+    <div className={cn('min-h-svh text-ink', field ? 'bg-panel' : 'bg-canvas')}>
+      <SkipLink headingRef={headingRef} />
+      {field ? <FieldHeader me={me} /> : <TopBar me={me} />}
+      <main
+        id="noi-dung"
+        className={cn(
+          'flex flex-col gap-4',
+          field ? 'px-4 pt-6 pb-8' : 'px-4 pt-8 pb-12 sm:px-6',
+          !field && width === 'page' && 'mx-auto box-content max-w-page-max',
+        )}
+      >
+        <h1 ref={headingRef} tabIndex={-1} className={cn('break-words', field ? 'title' : 'heading')}>
+          {heading}
+        </h1>
+        {children}
+      </main>
+    </div>
+  )
+}
+
+/** Khung trần cho màn không có người dùng đăng nhập (X1 khi chưa đăng nhập): tên sản phẩm,
+ *  h1, nội dung; theo theme đã chọn. */
+export function BareFrame({ heading, children }: { heading: string; children: ReactNode }) {
+  const { t } = useTranslation()
+  const headingRef = useScreenHeading(heading)
+
+  return (
+    <div className="min-h-svh bg-canvas text-ink">
+      <SkipLink headingRef={headingRef} />
+      <header className="mx-auto flex h-16 max-w-page-max items-center px-4 sm:px-6">
+        <p className="text-base leading-[1.25] font-semibold">{t('app.name')}</p>
+      </header>
+      <main id="noi-dung" className="mx-auto flex max-w-page-max flex-col gap-4 px-4 pt-8 pb-12 sm:px-6">
+        <h1 ref={headingRef} tabIndex={-1} className="heading break-words">
+          {heading}
+        </h1>
+        {children}
+      </main>
+    </div>
+  )
+}
+
+/** Link đầu trang, chỉ hiện khi có focus. Đưa focus thẳng tới h1 (không đổi hash của URL,
+ *  vì router quản lý URL). */
+function SkipLink({ headingRef }: { headingRef: RefObject<HTMLHeadingElement | null> }) {
+  const { t } = useTranslation()
+
+  return (
+    <a
+      href="#noi-dung"
+      onClick={(event) => {
+        event.preventDefault()
+        headingRef.current?.focus()
+      }}
+      className="sr-only rounded-md bg-ink px-4 py-3 font-medium text-panel no-underline focus:not-sr-only focus:fixed focus:top-2 focus:left-4 focus:z-40"
+    >
+      {t('skipToContent')}
+    </a>
+  )
+}

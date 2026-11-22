@@ -47,12 +47,43 @@
     "logout": "Đăng xuất",
     "loggingOut": "Đang đăng xuất…"
   },
-  "welcome": {
-    "pageTitle": "Trang chào",
-    "heading": "Xin chào, {{name}}",
-    "role": "Vai trò:",
-    "logout": "Đăng xuất",
-    "loggingOut": "Đang đăng xuất…"
+  "shell": {
+    "demoEnvironment": "Môi trường demo",
+    "mainNav": "Điều hướng chính",
+    "screens": {
+      "giao-dich": "Giao dịch",
+      "cong": "Cổng",
+      "cabin": "Cabin RTG",
+      "bai": "Tổng quan bãi",
+      "bao-cao": "Báo cáo"
+    },
+    "emptyState": "Chức năng này chưa có trong bản hiện tại.",
+    "theme": {
+      "group": "Giao diện",
+      "light": "Sáng",
+      "dark": "Tối"
+    },
+    "account": {
+      "logout": "Đăng xuất",
+      "loggingOut": "Đang đăng xuất…"
+    },
+    "fieldMenu": {
+      "open": "Menu",
+      "title": "Menu",
+      "close": "Đóng"
+    }
+  },
+  "x1": {
+    "forbidden": {
+      "heading": "Tài khoản này không xem được trang này",
+      "hint": "Liên hệ Điều độ/Quản trị."
+    },
+    "notFound": {
+      "heading": "Không tìm thấy trang này",
+      "hint": "Kiểm tra lại đường dẫn."
+    },
+    "backTo": "Về {{page}}",
+    "toLogin": "Về trang đăng nhập"
   },
   "errors": {
     "network": "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.",
@@ -63,11 +94,6 @@
     "rateLimited": "Gửi quá nhiều yêu cầu. Đợi một phút rồi thử lại.",
     "server": "Máy chủ gặp lỗi. Thử lại sau ít phút.",
     "unknown": "Yêu cầu không thực hiện được. Thử lại."
-  },
-  "notFound": {
-    "pageTitle": "Không có trang này",
-    "heading": "Không có trang này",
-    "backHome": "Về trang đầu"
   },
   "routeError": {
     "pageTitle": "Màn hình gặp lỗi",

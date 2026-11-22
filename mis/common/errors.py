@@ -1,9 +1,9 @@
 """Dạng lỗi chung của API: JSON `{code, message, fields}`, message tiếng Việt.
 
-`ErrorCode` là danh mục mã duy nhất của hệ thống (bảng "Danh mục `code`" trong spine);
-mã mới thêm vào enum này, kèm message mặc định và mã HTTP mặc định. Service từ chối
-một thao tác bằng `DomainError(code)` (không ghi gì); lỗi schema và HttpError 4xx của
-Ninja cũng trả cùng dạng.
+`ErrorCode` là danh mục mã duy nhất của hệ thống (bảng "Danh mục `code`" trong spine,
+cộng các mã thêm sau spine ghi ở cuối enum); mã mới thêm vào enum này, kèm message mặc
+định và mã HTTP mặc định. Service từ chối một thao tác bằng `DomainError(code)` (không
+ghi gì); lỗi schema và HttpError 4xx của Ninja cũng trả cùng dạng.
 Handler được đăng ký qua `register_error_handlers` để test dựng được NinjaAPI tạm với
 cùng handler.
 """
@@ -50,6 +50,10 @@ class ErrorCode(StrEnum):
     IDEMPOTENCY_MISMATCH = "IDEMPOTENCY_MISMATCH"
     RATE_LIMITED = "RATE_LIMITED"
     ACCOUNT_LOCKED = "ACCOUNT_LOCKED"
+    # Mã thêm sau spine (đứng sau 24 mã của spine, mỗi mã ghi story thêm vào):
+    # - CSRF_FAILED (story 1.4 phần B): token CSRF thiếu hoặc sai. Tách khỏi
+    #   PERMISSION_DENIED, mã này chỉ còn nghĩa "vai trò không có quyền".
+    CSRF_FAILED = "CSRF_FAILED"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -82,6 +86,7 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.IDEMPOTENCY_MISMATCH: "Yêu cầu gửi lại khác yêu cầu ban đầu.",
     ErrorCode.RATE_LIMITED: "Gửi quá nhiều yêu cầu. Đợi một lát rồi thử lại.",
     ErrorCode.ACCOUNT_LOCKED: "Tài khoản đang bị khóa. Liên hệ Điều độ/Quản trị.",
+    ErrorCode.CSRF_FAILED: "Phiên không hợp lệ. Tải lại trang rồi thử lại.",
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -92,6 +97,7 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.PASSWORD_CHANGE_REQUIRED: HTTPStatus.FORBIDDEN,
     ErrorCode.PERMISSION_DENIED: HTTPStatus.FORBIDDEN,
     ErrorCode.ACCOUNT_LOCKED: HTTPStatus.FORBIDDEN,
+    ErrorCode.CSRF_FAILED: HTTPStatus.FORBIDDEN,
     ErrorCode.NOT_FOUND: HTTPStatus.NOT_FOUND,
     ErrorCode.VALIDATION_ERROR: HTTPStatus.UNPROCESSABLE_ENTITY,
     ErrorCode.REASON_REQUIRED: HTTPStatus.UNPROCESSABLE_ENTITY,
@@ -203,9 +209,9 @@ def validation_fields(errors: list[dict[str, Any]]) -> dict[str, list[str]]:
     return fields
 
 
-# HttpError của Ninja (ninja/security/apikey.py) khi SessionAuth kiểm CSRF thất bại.
+# HttpError của Ninja (ninja/security/apikey.py) khi SessionAuth kiểm CSRF thất bại:
+# trả CSRF_FAILED. Ninja 1.8 chỉ ném HttpError 403 ở chỗ này.
 NINJA_CSRF_FAILED = "CSRF check Failed"
-CSRF_FAILED_MESSAGE = "Phiên không hợp lệ. Tải lại trang rồi thử lại."
 
 # Mã HTTP của HttpError -> mã lỗi chung; 4xx khác (vd. 400 body không đọc được) là 422.
 HTTP_ERROR_CODES: dict[int, ErrorCode] = {
@@ -252,11 +258,13 @@ def register_error_handlers(api: NinjaAPI) -> None:
                 {"detail": str(exc)},
                 status=exc.status_code,
             )
-        code = HTTP_ERROR_CODES.get(exc.status_code, ErrorCode.VALIDATION_ERROR)
-        message = CSRF_FAILED_MESSAGE if exc.message == NINJA_CSRF_FAILED else None
+        if exc.message == NINJA_CSRF_FAILED:
+            code = ErrorCode.CSRF_FAILED
+        else:
+            code = HTTP_ERROR_CODES.get(exc.status_code, ErrorCode.VALIDATION_ERROR)
         return api.create_response(
             request,
-            error_body(code, message),
+            error_body(code),
             status=ERROR_STATUS[code],
         )
 

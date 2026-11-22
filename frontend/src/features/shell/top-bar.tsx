@@ -1,0 +1,125 @@
+import { Link } from '@tanstack/react-router'
+import { ChevronDown, LogOut, OctagonX } from 'lucide-react'
+import { DropdownMenu } from 'radix-ui'
+import { useTranslation } from 'react-i18next'
+
+import { navItemsFor, SCREENS } from '@/features/shell/screens'
+import { ThemeToggle } from '@/features/shell/theme-toggle'
+import { useSignOut } from '@/features/shell/use-sign-out'
+import { toApiError } from '@/lib/errors'
+import type { Me } from '@/lib/me'
+import { cn } from '@/lib/utils'
+
+// Top bar máy tính (UX-DR7, mock ke-hoach-tau.html): tên sản phẩm kèm nhãn "Môi trường
+// demo", nav-pill, Sáng/Tối, nút tài khoản mở menu có "Đăng xuất". Dính trên cùng, nền
+// canvas đặc, viền dưới 1px line. Chưa có ô tìm kiếm, dòng độ mới (Epic 2), nút "Thêm" và
+// "Menu" (mỗi vai trò mới có một mục; xem deferred-work.md). Hẹp thì các nhóm xuống dòng
+// theo đúng thứ tự đọc, không cuộn ngang.
+
+export function TopBar({ me }: { me: Me }) {
+  const { t } = useTranslation()
+
+  return (
+    <header className="sticky top-0 z-20 border-b border-line bg-canvas">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6">
+        <div className="min-w-0">
+          <p className="text-base leading-[1.25] font-semibold">{t('app.name')}</p>
+          <p className="label text-muted-foreground">{t('shell.demoEnvironment')}</p>
+        </div>
+
+        <nav aria-label={t('shell.mainNav')} className="min-w-0">
+          <ul className="inline-flex max-w-full gap-0.5 rounded-full bg-panel p-1">
+            {navItemsFor(me.role).map((path) => (
+              <li key={path} className="min-w-0">
+                {/* Router tự đặt aria-current="page" cho mục của màn đang mở. */}
+                <Link
+                  to={path}
+                  className={cn(
+                    'inline-flex h-11 items-center rounded-full px-4 text-sm leading-[1.25] font-medium text-slate',
+                    'transition-[background-color,color] duration-(--m-out) ease-control motion-reduce:transition-none',
+                    'not-aria-[current=page]:hover:bg-mist not-aria-[current=page]:hover:text-ink hover:duration-(--m-in)',
+                    'aria-[current=page]:bg-mint aria-[current=page]:font-semibold aria-[current=page]:text-on-mint',
+                  )}
+                >
+                  {t(SCREENS[path].titleKey)}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
+          <ThemeToggle />
+          <AccountMenu me={me} />
+        </div>
+      </div>
+    </header>
+  )
+}
+
+/** Nút tài khoản và menu (Radix DropdownMenu: aria-haspopup="menu", aria-expanded, phím
+ *  mũi tên; Esc đóng và trả focus về nút). Popover phẳng: nền panel, viền 1px ash. */
+function AccountMenu({ me }: { me: Me }) {
+  const { t } = useTranslation()
+  const signOut = useSignOut()
+
+  return (
+    <DropdownMenu.Root modal={false}>
+      <DropdownMenu.Trigger asChild>
+        <button
+          type="button"
+          title={`${me.display_name} · ${me.role_label}`}
+          className={cn(
+            'inline-flex h-11 max-w-60 min-w-0 cursor-pointer items-center gap-1.5 rounded-full bg-panel pr-3 pl-4',
+            'text-sm leading-[1.25] font-medium text-ink',
+            'transition-[background-color] duration-(--m-out) ease-control hover:bg-mist hover:duration-(--m-in)',
+            'motion-reduce:transition-none data-[state=open]:bg-mist',
+          )}
+        >
+          <span className="truncate">{me.display_name}</span>
+          <span className="sr-only">, {me.role_label}</span>
+          <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-slate" />
+        </button>
+      </DropdownMenu.Trigger>
+
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align="end"
+          sideOffset={6}
+          collisionPadding={16}
+          // Menu nhận focus khi mở bằng chuột; vòng focus chỉ vẽ ở mục (bàn phím).
+          className="z-30 w-64 max-w-[calc(100vw-2rem)] rounded-md border border-ash bg-panel p-1 text-ink outline-none"
+        >
+          {/* Label của menu để trình đọc màn hình đọc được ở chế độ menu. */}
+          <DropdownMenu.Label className="px-3 pt-2 pb-3">
+            <span className="block text-sm leading-normal font-medium break-words">{me.display_name}</span>
+            <span className="label block text-muted-foreground">{me.role_label}</span>
+          </DropdownMenu.Label>
+          <DropdownMenu.Separator className="-mx-1 mb-1 h-px bg-line" />
+          <DropdownMenu.Item
+            // Giữ menu mở để thấy "Đang đăng xuất…" và lỗi (nếu có); xong thì sang C2.
+            onSelect={(event) => {
+              event.preventDefault()
+              if (!signOut.isPending) signOut.mutate()
+            }}
+            aria-busy={signOut.isPending || undefined}
+            className={cn(
+              'flex h-11 cursor-pointer items-center gap-2 rounded-sm px-3 text-sm leading-[1.25] font-medium select-none',
+              // Vòng focus chung (index.css) vẽ vào trong mục để không chạm viền menu.
+              'focus-visible:-outline-offset-2 data-highlighted:bg-mist aria-busy:cursor-progress',
+            )}
+          >
+            <LogOut aria-hidden="true" className="size-4 shrink-0 text-slate" />
+            {signOut.isPending ? t('shell.account.loggingOut') : t('shell.account.logout')}
+          </DropdownMenu.Item>
+          {signOut.isError && (
+            <p role="alert" className="flex items-start gap-2 px-3 py-2 text-sm leading-normal font-medium text-destructive">
+              <OctagonX aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+              <span>{toApiError(signOut.error).message}</span>
+            </p>
+          )}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  )
+}

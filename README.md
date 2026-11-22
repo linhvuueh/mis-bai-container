@@ -19,7 +19,7 @@ Repo code của MIS: backend Django + Django Ninja (sinh từ cookiecutter-djang
    - `DJANGO_SECRET_KEY`: một chuỗi ngẫu nhiên dài.
    - `POSTGRES_USER`, `POSTGRES_PASSWORD`: tên đăng nhập và mật khẩu tùy chọn cho CSDL local.
    - `MIS_ROOT_USERNAME`, `MIS_ROOT_PASSWORD`: tên đăng nhập và mật khẩu của tài khoản Điều độ/Quản trị gốc (xem mục "Tài khoản gốc" bên dưới). Giá trị trong file mẫu chỉ dùng local.
-   - `MIS_E2E_PASSWORD`: mật khẩu của hai tài khoản test e2e (xem mục "Lệnh thường dùng"). Chỉ dùng local.
+   - `MIS_E2E_PASSWORD`: mật khẩu của các tài khoản test e2e (xem mục "Lệnh thường dùng"). Chỉ dùng local.
 
    Thiếu một trong hai file thì `docker compose` dừng ngay và báo thiếu file.
 
@@ -41,7 +41,7 @@ Repo code của MIS: backend Django + Django Ninja (sinh từ cookiecutter-djang
 
    `frontend` chỉ chạy `npm ci` khi `package-lock.json` khác lần cài thành công trước (lần đầu mất khoảng một phút); các lần sau khởi động Vite ngay. `django` tự chạy `migrate`, `createcachetable` và `ensure_root_admin` mỗi lần khởi động.
 
-3. Mở <http://localhost:5173>: trang gốc chuyển tới màn đăng nhập (`/dang-nhap`). Đăng nhập lần đầu bằng tài khoản gốc thì sang bước "Đặt mật khẩu mới" (`/dang-nhap/mat-khau-moi`); lưu xong thì vào trang chào có tên, vai trò và nút "Đăng xuất".
+3. Mở <http://localhost:5173>: trang gốc chuyển tới màn đăng nhập (`/dang-nhap`). Đăng nhập lần đầu bằng tài khoản gốc thì sang bước "Đặt mật khẩu mới" (`/dang-nhap/mat-khau-moi`); lưu xong thì vào màn đầu của vai trò (tài khoản gốc là Điều độ/Quản trị: `/bai`, top bar có nút Sáng/Tối và menu tài khoản có "Đăng xuất").
 
 Viết tắt dùng bên dưới: `dc` = `docker compose -f docker-compose.local.yml`.
 
@@ -83,7 +83,7 @@ Không chạy `npm` trên máy host: `node_modules` nằm trong named volume c�
 
 Test e2e chạy trong image `mcr.microsoft.com/playwright:v1.65.1-noble`, dùng chung mạng với `frontend` và gọi Vite tại `http://localhost:5173`. Test chờ tối đa 120 giây cho Vite và `/api/meta` sẵn sàng. `bash scripts/check.sh e2e` chạy được ngay sau `dc up -d`: nó chờ container `django` migrate xong (tối đa 120 giây) rồi mới tạo lại tài khoản e2e. Chạy tay thì đợi `django` lên hẳn (`dc logs django` có dòng của `runserver_plus`), chạy lệnh tạo lại tài khoản bên dưới, rồi mới `dc run --rm e2e`; chỉ chạy một file: `dc run --rm e2e npx playwright test e2e/home.spec.ts`.
 
-Test e2e không dùng tài khoản gốc (bước đặt mật khẩu mới sẽ đổi mật khẩu của nó trong CSDL local). Thay vào đó có hai tài khoản cố định, cùng mật khẩu `MIS_E2E_PASSWORD`: `e2e-vao-thang` (vai trò Cổng, đăng nhập là vào trang chào) và `e2e-doi-mat-khau` (vai trò Quản lý, mang cờ phải đổi mật khẩu). Test lưu mật khẩu mới cho `e2e-doi-mat-khau`, nên trước mỗi lần chạy phải tạo lại hai tài khoản bằng `dc exec django python manage.py reset_e2e_accounts` (xóa rồi tạo, chỉ chạy khi `DEBUG=True`; thiếu biến hoặc mật khẩu ngắn hơn `PASSWORD_MIN_LENGTH` thì báo lỗi). Vừa thêm biến vào `.envs/.local/.django` thì chạy `dc up -d django` trước để container nhận biến mới. `bash scripts/check.sh e2e` tự chạy lệnh này; chạy `dc run --rm e2e` bằng tay thì chạy lệnh này trước. Dịch vụ `e2e` đọc `.envs/.local/.django` để lấy `MIS_E2E_PASSWORD`; test khóa tạm dùng tên đăng nhập ngẫu nhiên nên không khóa tài khoản nào. Mỗi lần chạy có vài lần đăng nhập sai từ cùng một IP (container `frontend`), nên chạy lại `e2e/login.spec.ts` ngay sau lần trước thì file test đó tự chờ cho đủ một phút (in `Chờ n giây…`) để không chạm ngưỡng 10 lần sai mỗi phút theo IP.
+Test e2e không dùng tài khoản gốc (bước đặt mật khẩu mới sẽ đổi mật khẩu của nó trong CSDL local). Thay vào đó có sáu tài khoản cố định, cùng mật khẩu `MIS_E2E_PASSWORD`: năm tài khoản không có cờ, mỗi vai trò một, đăng nhập là vào màn đầu của vai trò (`e2e-khach-hang`, `e2e-vao-thang` vai trò Cổng, `e2e-rtg`, `e2e-dieu-do`, `e2e-quan-ly`), và `e2e-doi-mat-khau` (vai trò Quản lý, mang cờ phải đổi mật khẩu). Test lưu mật khẩu mới cho `e2e-doi-mat-khau`, nên trước mỗi lần chạy phải tạo lại các tài khoản bằng `dc exec django python manage.py reset_e2e_accounts` (xóa rồi tạo, chỉ chạy khi `DEBUG=True`; thiếu biến hoặc mật khẩu ngắn hơn `PASSWORD_MIN_LENGTH` thì báo lỗi). Vừa thêm biến vào `.envs/.local/.django` thì chạy `dc up -d django` trước để container nhận biến mới. `bash scripts/check.sh e2e` tự chạy lệnh này; chạy `dc run --rm e2e` bằng tay thì chạy lệnh này trước. Dịch vụ `e2e` đọc `.envs/.local/.django` để lấy `MIS_E2E_PASSWORD`; test khóa tạm dùng tên đăng nhập ngẫu nhiên nên không khóa tài khoản nào. Mỗi lần chạy có vài lần đăng nhập sai từ cùng một IP (container `frontend`), nên chạy lại `e2e/login.spec.ts` ngay sau lần trước thì file test đó tự chờ cho đủ một phút (in `Chờ n giây…`) để không chạm ngưỡng 10 lần sai mỗi phút theo IP. allauth còn giới hạn tổng số lần đăng nhập (đúng hay sai) theo IP: mặc định 30 lần mỗi phút, mà mỗi lượt e2e đã có khoảng 27 lần, nên `config/settings/local.py` nới lên 300 lần mỗi phút (chỉ ở local; production giữ mặc định 30). `e2e/shell.spec.ts` vẫn chỉ đăng nhập mỗi vai trò một lần rồi dùng lại phiên; test mới nên làm tương tự thay vì đăng nhập lại ở từng test.
 
 ## Sinh lại client API cho frontend
 

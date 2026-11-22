@@ -33,6 +33,10 @@ export const ErrorCode = {
   IDEMPOTENCY_MISMATCH: 'IDEMPOTENCY_MISMATCH',
   RATE_LIMITED: 'RATE_LIMITED',
   ACCOUNT_LOCKED: 'ACCOUNT_LOCKED',
+  // Mã thêm sau spine (cuối enum ở backend). CSRF_FAILED: token CSRF thiếu hoặc sai, hiện
+  // nguyên message của máy chủ ("tải lại trang"); PERMISSION_DENIED chỉ còn nghĩa vai trò
+  // không có quyền.
+  CSRF_FAILED: 'CSRF_FAILED',
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',

@@ -1,4 +1,4 @@
-"""Lệnh dev `reset_e2e_accounts`: tạo lại hai tài khoản e2e, chỉ khi DEBUG=True."""
+"""Lệnh dev `reset_e2e_accounts`: tạo lại các tài khoản e2e, chỉ khi DEBUG=True."""
 
 from __future__ import annotations
 
@@ -18,6 +18,16 @@ pytestmark = pytest.mark.django_db
 
 PASSWORD = "E2e-mat-khau-test-1"  # noqa: S105
 
+# Tên đăng nhập -> (vai trò, cờ phải đổi mật khẩu). e2e dựa vào đúng các tên này.
+EXPECTED_ACCOUNTS = {
+    "e2e-vao-thang": (Role.GATE, False),
+    "e2e-khach-hang": (Role.CUSTOMER, False),
+    "e2e-rtg": (Role.RTG_OPERATOR, False),
+    "e2e-dieu-do": (Role.DISPATCHER_ADMIN, False),
+    "e2e-quan-ly": (Role.MANAGER, False),
+    "e2e-doi-mat-khau": (Role.MANAGER, True),
+}
+
 
 @pytest.fixture
 def e2e_env(monkeypatch, settings):
@@ -31,16 +41,28 @@ def _run() -> str:
     return out.getvalue()
 
 
-def test_creates_the_two_fixed_accounts(e2e_env):
+def test_creates_the_fixed_accounts(e2e_env):
     output = _run()
 
-    direct = User.objects.get(username="e2e-vao-thang")
-    flagged = User.objects.get(username="e2e-doi-mat-khau")
-    assert (direct.role, direct.must_change_password) == (Role.GATE, False)
-    assert (flagged.role, flagged.must_change_password) == (Role.MANAGER, True)
-    assert direct.check_password(PASSWORD)
-    assert flagged.check_password(PASSWORD)
+    users = User.objects.filter(username__startswith="e2e-")
+    assert {
+        user.username: (user.role, user.must_change_password) for user in users
+    } == EXPECTED_ACCOUNTS
+    assert all(user.check_password(PASSWORD) for user in users)
     assert "Đã tạo lại tài khoản e2e" in output
+
+
+def test_every_role_has_an_account_without_the_flag(e2e_env):
+    """e2e kiểm màn đầu của từng vai trò bằng tài khoản không có cờ."""
+    _run()
+
+    roles = set(
+        User.objects.filter(
+            username__startswith="e2e-",
+            must_change_password=False,
+        ).values_list("role", flat=True),
+    )
+    assert roles == {role.value for role in Role}
 
 
 def test_rerun_restores_state_changed_by_a_previous_run(e2e_env):
@@ -55,7 +77,9 @@ def test_rerun_restores_state_changed_by_a_previous_run(e2e_env):
     flagged = User.objects.get(username="e2e-doi-mat-khau")
     assert flagged.must_change_password is True
     assert flagged.check_password(PASSWORD)
-    assert User.objects.filter(username__startswith="e2e-").count() == 2  # noqa: PLR2004
+    assert User.objects.filter(username__startswith="e2e-").count() == len(
+        EXPECTED_ACCOUNTS,
+    )
 
 
 def test_other_accounts_are_untouched(e2e_env):

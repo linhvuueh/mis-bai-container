@@ -315,6 +315,14 @@
   line-height: 1.3;
 }
 
+/* Chữ thân màn hiện trường (GATE, cabin RTG). */
+@utility body-field {
+  font-family: var(--font-sans);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
 /* Nhãn ô nhập cỡ hiện trường, cũng dùng ở C2 (ô nhập cao 48px). */
 @utility label-field {
   font-family: var(--font-sans);

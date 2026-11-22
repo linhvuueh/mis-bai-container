@@ -27,14 +27,21 @@ const common = JSON.parse(
     submit: string
     logout: string
   }
-  welcome: { logout: string }
+  shell: {
+    screens: { 'bao-cao': string }
+    account: { logout: string }
+  }
+  x1: { notFound: { heading: string }; backTo: string }
 }
 
 const USERNAME = 'e2e-doi-mat-khau'
 const TEMPORARY_PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const NEW_PASSWORD = `Mat-khau-moi-${TEMPORARY_PASSWORD}`
 const SAME_AS_TEMPORARY = 'Mật khẩu mới phải khác mật khẩu tạm.'
+const CSRF_FAILED_MESSAGE = 'Phiên không hợp lệ. Tải lại trang rồi thử lại.'
 const STEP_URL = /\/dang-nhap\/mat-khau-moi$/
+// Vai trò Quản lý: màn đầu S1 (/bao-cao), top bar có menu tài khoản.
+const HOME_URL = /\/bao-cao$/
 
 /** Thay biến `{{tên}}` trong chuỗi dịch. */
 function fill(template: string, values: Record<string, string | number>): string {
@@ -70,9 +77,18 @@ test.beforeAll(() => {
   expect(TEMPORARY_PASSWORD, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
 })
 
-test('đăng nhập khi có cờ: sang bước đặt mật khẩu mới, luật hiện sẵn dưới ô', async ({
+/** C2 luôn sáng dù đã chọn tối: không có class `dark`, color-scheme sáng, theme-color sáng. */
+async function expectLightTheme(page: Page) {
+  await expect(page.locator('html')).not.toHaveClass(/(^|\s)dark(\s|$)/)
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#e5e5e5')
+}
+
+test('đăng nhập khi có cờ: sang bước đặt mật khẩu mới, luật hiện sẵn dưới ô, luôn sáng', async ({
   page,
 }) => {
+  // Thiết bị đã chọn theme tối: bước này (thuộc C2) vẫn sáng.
+  await page.context().addInitScript("window.localStorage.setItem('mis-theme', 'dark')")
   await login(page, TEMPORARY_PASSWORD)
 
   await expect(page).toHaveURL(STEP_URL)
@@ -90,6 +106,12 @@ test('đăng nhập khi có cờ: sang bước đặt mật khẩu mới, luật
   await expect(newPasswordInput(page)).toHaveAccessibleDescription(rules)
   await expect(confirmInput(page)).toHaveValue('')
   await expect(submitButton(page)).toBeVisible()
+
+  // Sáng cả sau khi chuyển trong app từ màn đăng nhập lẫn khi tải lại (script inline).
+  await expectLightTheme(page)
+  await page.reload()
+  await expect(heading).toHaveText(common.initialPassword.heading)
+  await expectLightTheme(page)
 })
 
 test('không khớp, quá ngắn, trùng mật khẩu tạm: lỗi dưới ô, giữ giá trị, focus dòng tổng', async ({
@@ -142,9 +164,20 @@ test('không khớp, quá ngắn, trùng mật khẩu tạm: lỗi dưới ô, g
   await expect(page.getByText(SAME_AS_TEMPORARY, { exact: true })).toBeVisible()
   await expect(newPasswordInput(page)).toHaveValue(TEMPORARY_PASSWORD)
   await expect(page).toHaveURL(STEP_URL)
+
+  // Token CSRF sai: 403 CSRF_FAILED (không phải PERMISSION_DENIED "cờ đã tắt"), dòng tổng
+  // hiện câu của máy chủ, vẫn ở bước này và chưa lưu gì.
+  await page.route('**/api/password/initial', (route, request) =>
+    route.continue({ headers: { ...request.headers(), 'x-csrftoken': 'sai' } }),
+  )
+  expect(await submitValid(page)).toBe(403)
+  await expect(summary).toBeFocused()
+  await expect(summary).toHaveText(CSRF_FAILED_MESSAGE)
+  await expect(page).toHaveURL(STEP_URL)
+  await page.unroute('**/api/password/initial')
 })
 
-test('rời trang khi còn cờ: tải lại, vào thẳng trang chào, đăng nhập lại đều về bước này', async ({
+test('rời trang khi còn cờ: tải lại, vào thẳng màn đầu, đăng nhập lại đều về bước này', async ({
   page,
 }) => {
   await login(page, TEMPORARY_PASSWORD)
@@ -152,9 +185,22 @@ test('rời trang khi còn cờ: tải lại, vào thẳng trang chào, đăng n
 
   await page.reload()
   await expect(page).toHaveURL(STEP_URL)
-  await page.goto('/trang-chao')
+  await page.goto('/bao-cao')
+  await expect(page).toHaveURL(STEP_URL)
+  await page.goto('/')
   await expect(page).toHaveURL(STEP_URL)
   await page.goto('/dang-nhap')
+  await expect(page).toHaveURL(STEP_URL)
+
+  // Đường dẫn không có khi còn cờ: X1 khung trần (không menu, không tài khoản), link về
+  // bước này.
+  await page.goto('/khong-co')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.x1.notFound.heading)
+  await expect(page.getByRole('navigation')).toHaveCount(0)
+  await expect(page.locator('[aria-haspopup="menu"]')).toHaveCount(0)
+  await page
+    .getByRole('link', { name: fill(common.x1.backTo, { page: common.initialPassword.pageTitle }) })
+    .click()
   await expect(page).toHaveURL(STEP_URL)
 
   // Máy chủ chặn API ngoài danh sách cho phép; /api/me vẫn đọc được.
@@ -206,7 +252,7 @@ async function submitValid(page: Page): Promise<number> {
   return (await response).status()
 }
 
-test('lưu mật khẩu hợp lệ: vào trang chào; tab và phiên cũ tự thoát khỏi bước này', async ({
+test('lưu mật khẩu hợp lệ: vào màn đầu; tab và phiên cũ tự thoát khỏi bước này', async ({
   browser,
   context,
   page,
@@ -224,12 +270,12 @@ test('lưu mật khẩu hợp lệ: vào trang chào; tab và phiên cũ tự th
   await expect(otherSession).toHaveURL(STEP_URL)
 
   expect(await submitValid(page)).toBe(204)
-  await expect(page).toHaveURL(/\/trang-chao$/)
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(USERNAME)
+  await expect(page).toHaveURL(HOME_URL)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens['bao-cao'])
 
-  // Tab cùng phiên: cờ đã tắt, máy chủ trả 403 PERMISSION_DENIED, trang sang trang chào.
+  // Tab cùng phiên: cờ đã tắt, máy chủ trả 403 PERMISSION_DENIED, trang sang màn đầu.
   expect(await submitValid(sameSession)).toBe(403)
-  await expect(sameSession).toHaveURL(/\/trang-chao$/)
+  await expect(sameSession).toHaveURL(HOME_URL)
 
   // Phiên khác đã bị hủy khi lưu: máy chủ trả 401, trang về C2.
   expect(await submitValid(otherSession)).toBe(401)
@@ -238,11 +284,12 @@ test('lưu mật khẩu hợp lệ: vào trang chào; tab và phiên cũ tự th
 
   // Bước này không mở lại được khi cờ đã tắt.
   await page.goto('/dang-nhap/mat-khau-moi')
-  await expect(page).toHaveURL(/\/trang-chao$/)
+  await expect(page).toHaveURL(HOME_URL)
 
-  // Đăng nhập lại bằng mật khẩu mới thì vào thẳng trang chào.
-  await page.getByRole('button', { name: common.welcome.logout }).click()
+  // Đăng xuất từ menu tài khoản; đăng nhập lại bằng mật khẩu mới thì vào thẳng màn đầu.
+  await page.getByRole('banner').getByRole('button', { name: new RegExp(USERNAME) }).click()
+  await page.getByRole('menuitem', { name: common.shell.account.logout }).click()
   await expect(page).toHaveURL(/\/dang-nhap$/)
   await login(page, NEW_PASSWORD)
-  await expect(page).toHaveURL(/\/trang-chao$/)
+  await expect(page).toHaveURL(HOME_URL)
 })

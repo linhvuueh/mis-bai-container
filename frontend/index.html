@@ -5,6 +5,23 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#e5e5e5" />
+    <!-- Áp theme đã lưu trước lần vẽ đầu (UX-DR4): class `dark`, color-scheme, theme-color.
+         Mặc định sáng; localStorage bị chặn thì sáng; C2 (/dang-nhap…) luôn sáng. Khóa, màu
+         và đường dẫn phải trùng src/lib/theme.ts. -->
+    <script>
+      ;(function () {
+        var theme = 'light'
+        try {
+          if (window.localStorage.getItem('mis-theme') === 'dark') theme = 'dark'
+        } catch (error) {}
+        if (/^\/dang-nhap(\/|$)/i.test(window.location.pathname)) theme = 'light'
+        var root = document.documentElement
+        if (theme === 'dark') root.classList.add('dark')
+        root.style.colorScheme = theme
+        var meta = document.querySelector('meta[name="theme-color"]')
+        if (meta) meta.setAttribute('content', theme === 'dark' ? '#121212' : '#e5e5e5')
+      })()
+    </script>
     <title>Điều phối bãi container</title>
   </head>
   <body>

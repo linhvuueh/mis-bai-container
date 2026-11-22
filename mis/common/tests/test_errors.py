@@ -24,9 +24,9 @@ from ninja.security import SessionAuth
 from ninja.testing import TestClient
 
 from config.api import api as internal_api
-from mis.common.errors import CSRF_FAILED_MESSAGE
 from mis.common.errors import ERROR_MESSAGES
 from mis.common.errors import ERROR_STATUS
+from mis.common.errors import NINJA_CSRF_FAILED
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.errors import error_body
@@ -120,13 +120,18 @@ SPINE_CODES = [
     "RATE_LIMITED",
     "ACCOUNT_LOCKED",
 ]
+# Mã thêm sau spine, đứng sau các mã của spine (chú thích cuối enum `ErrorCode`).
+ADDED_AFTER_SPINE = [
+    "CSRF_FAILED",  # story 1.4 phần B
+]
 # Spine, dòng "Dạng lỗi": chỉ dùng các mã HTTP này.
 ALLOWED_STATUSES = {401, 403, 404, 409, 422, 429}
 
 
 def test_error_code_enum_is_exactly_the_spine_catalogue():
-    assert [code.value for code in ErrorCode] == SPINE_CODES
-    assert len(ErrorCode) == 24  # noqa: PLR2004
+    assert [code.value for code in ErrorCode] == SPINE_CODES + ADDED_AFTER_SPINE
+    assert len(SPINE_CODES) == 24  # noqa: PLR2004
+    assert len(ErrorCode) == 25  # noqa: PLR2004
 
 
 @pytest.mark.parametrize("code", list(ErrorCode), ids=str)
@@ -141,6 +146,7 @@ def test_status_of_codes_this_story_uses():
     assert ERROR_STATUS[ErrorCode.NOT_AUTHENTICATED] == HTTPStatus.UNAUTHORIZED
     assert ERROR_STATUS[ErrorCode.PASSWORD_CHANGE_REQUIRED] == HTTPStatus.FORBIDDEN
     assert ERROR_STATUS[ErrorCode.PERMISSION_DENIED] == HTTPStatus.FORBIDDEN
+    assert ERROR_STATUS[ErrorCode.CSRF_FAILED] == HTTPStatus.FORBIDDEN
     assert ERROR_STATUS[ErrorCode.VALIDATION_ERROR] == HTTPStatus.UNPROCESSABLE_ENTITY
 
 
@@ -267,6 +273,22 @@ def test_ninja_http_error_returns_common_body(status, code, expected_status):
     }
 
 
+def test_ninja_csrf_http_error_is_csrf_failed_not_permission_denied():
+    """HttpError CSRF của Ninja có mã riêng; 403 khác vẫn là PERMISSION_DENIED."""
+    error = HttpError(403, NINJA_CSRF_FAILED)
+    handler = internal_api._lookup_exception_handler(error)  # noqa: SLF001
+    assert handler is not None
+
+    response = handler(RequestFactory().post("/api/x"), error)
+
+    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert json.loads(response.content) == {
+        "code": "CSRF_FAILED",
+        "message": "Phiên không hợp lệ. Tải lại trang rồi thử lại.",
+        "fields": {},
+    }
+
+
 @pytest.mark.django_db
 def test_csrf_failure_on_a_real_endpoint_returns_common_403():
     browser = Client(enforce_csrf_checks=True)
@@ -280,8 +302,8 @@ def test_csrf_failure_on_a_real_endpoint_returns_common_403():
 
     assert response.status_code == HTTPStatus.FORBIDDEN
     assert response.json() == {
-        "code": "PERMISSION_DENIED",
-        "message": CSRF_FAILED_MESSAGE,
+        "code": "CSRF_FAILED",
+        "message": ERROR_MESSAGES[ErrorCode.CSRF_FAILED],
         "fields": {},
     }
 

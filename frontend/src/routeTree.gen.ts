@@ -10,8 +10,12 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as BaiRouteImport } from './routes/bai'
+import { Route as BaoCaoRouteImport } from './routes/bao-cao'
+import { Route as CabinRouteImport } from './routes/cabin'
+import { Route as CongRouteImport } from './routes/cong'
 import { Route as DangNhapRouteImport } from './routes/dang-nhap'
-import { Route as TrangChaoRouteImport } from './routes/trang-chao'
+import { Route as GiaoDichRouteImport } from './routes/giao-dich'
 import { Route as DangNhapMatKhauMoiRouteImport } from './routes/dang-nhap_.mat-khau-moi'
 
 const IndexRoute = IndexRouteImport.update({
@@ -19,14 +23,34 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BaiRoute = BaiRouteImport.update({
+  id: '/bai',
+  path: '/bai',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BaoCaoRoute = BaoCaoRouteImport.update({
+  id: '/bao-cao',
+  path: '/bao-cao',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CabinRoute = CabinRouteImport.update({
+  id: '/cabin',
+  path: '/cabin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CongRoute = CongRouteImport.update({
+  id: '/cong',
+  path: '/cong',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DangNhapRoute = DangNhapRouteImport.update({
   id: '/dang-nhap',
   path: '/dang-nhap',
   getParentRoute: () => rootRouteImport,
 } as any)
-const TrangChaoRoute = TrangChaoRouteImport.update({
-  id: '/trang-chao',
-  path: '/trang-chao',
+const GiaoDichRoute = GiaoDichRouteImport.update({
+  id: '/giao-dich',
+  path: '/giao-dich',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DangNhapMatKhauMoiRoute = DangNhapMatKhauMoiRouteImport.update({
@@ -37,36 +61,76 @@ const DangNhapMatKhauMoiRoute = DangNhapMatKhauMoiRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/bai': typeof BaiRoute
+  '/bao-cao': typeof BaoCaoRoute
+  '/cabin': typeof CabinRoute
+  '/cong': typeof CongRoute
   '/dang-nhap': typeof DangNhapRoute
-  '/trang-chao': typeof TrangChaoRoute
+  '/giao-dich': typeof GiaoDichRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/bai': typeof BaiRoute
+  '/bao-cao': typeof BaoCaoRoute
+  '/cabin': typeof CabinRoute
+  '/cong': typeof CongRoute
   '/dang-nhap': typeof DangNhapRoute
-  '/trang-chao': typeof TrangChaoRoute
+  '/giao-dich': typeof GiaoDichRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/bai': typeof BaiRoute
+  '/bao-cao': typeof BaoCaoRoute
+  '/cabin': typeof CabinRoute
+  '/cong': typeof CongRoute
   '/dang-nhap': typeof DangNhapRoute
-  '/trang-chao': typeof TrangChaoRoute
+  '/giao-dich': typeof GiaoDichRoute
   '/dang-nhap_/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/dang-nhap' | '/trang-chao' | '/dang-nhap/mat-khau-moi'
+  fullPaths:
+    | '/'
+    | '/bai'
+    | '/bao-cao'
+    | '/cabin'
+    | '/cong'
+    | '/dang-nhap'
+    | '/giao-dich'
+    | '/dang-nhap/mat-khau-moi'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/dang-nhap' | '/trang-chao' | '/dang-nhap/mat-khau-moi'
+  to:
+    | '/'
+    | '/bai'
+    | '/bao-cao'
+    | '/cabin'
+    | '/cong'
+    | '/dang-nhap'
+    | '/giao-dich'
+    | '/dang-nhap/mat-khau-moi'
   id:
-    '__root__' | '/' | '/dang-nhap' | '/trang-chao' | '/dang-nhap_/mat-khau-moi'
+    | '__root__'
+    | '/'
+    | '/bai'
+    | '/bao-cao'
+    | '/cabin'
+    | '/cong'
+    | '/dang-nhap'
+    | '/giao-dich'
+    | '/dang-nhap_/mat-khau-moi'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  BaiRoute: typeof BaiRoute
+  BaoCaoRoute: typeof BaoCaoRoute
+  CabinRoute: typeof CabinRoute
+  CongRoute: typeof CongRoute
   DangNhapRoute: typeof DangNhapRoute
-  TrangChaoRoute: typeof TrangChaoRoute
+  GiaoDichRoute: typeof GiaoDichRoute
   DangNhapMatKhauMoiRoute: typeof DangNhapMatKhauMoiRoute
 }
 
@@ -79,6 +143,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/bai': {
+      id: '/bai'
+      path: '/bai'
+      fullPath: '/bai'
+      preLoaderRoute: typeof BaiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/bao-cao': {
+      id: '/bao-cao'
+      path: '/bao-cao'
+      fullPath: '/bao-cao'
+      preLoaderRoute: typeof BaoCaoRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cabin': {
+      id: '/cabin'
+      path: '/cabin'
+      fullPath: '/cabin'
+      preLoaderRoute: typeof CabinRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cong': {
+      id: '/cong'
+      path: '/cong'
+      fullPath: '/cong'
+      preLoaderRoute: typeof CongRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/dang-nhap': {
       id: '/dang-nhap'
       path: '/dang-nhap'
@@ -86,11 +178,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DangNhapRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/trang-chao': {
-      id: '/trang-chao'
-      path: '/trang-chao'
-      fullPath: '/trang-chao'
-      preLoaderRoute: typeof TrangChaoRouteImport
+    '/giao-dich': {
+      id: '/giao-dich'
+      path: '/giao-dich'
+      fullPath: '/giao-dich'
+      preLoaderRoute: typeof GiaoDichRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dang-nhap_/mat-khau-moi': {
@@ -105,8 +197,12 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  BaiRoute: BaiRoute,
+  BaoCaoRoute: BaoCaoRoute,
+  CabinRoute: CabinRoute,
+  CongRoute: CongRoute,
   DangNhapRoute: DangNhapRoute,
-  TrangChaoRoute: TrangChaoRoute,
+  GiaoDichRoute: GiaoDichRoute,
   DangNhapMatKhauMoiRoute: DangNhapMatKhauMoiRoute,
 }
 export const routeTree = rootRouteImport
