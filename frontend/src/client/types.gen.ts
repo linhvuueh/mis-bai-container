@@ -64,6 +64,10 @@ export type MetaOut = {
      */
     session_expiry_warning_seconds: number;
     /**
+     * Session Heartbeat Interval Seconds
+     */
+    session_heartbeat_interval_seconds: number;
+    /**
      * Session Idle Timeout Seconds
      */
     session_idle_timeout_seconds: number;
@@ -73,6 +77,23 @@ export type MetaOut = {
  * Role
  */
 export type Role = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANAGER';
+
+/**
+ * SessionOut
+ *
+ * Hạn phiên: SPA tính giờ còn lại theo `expires_at` trừ `server_now` (không lấy
+ * đồng hồ máy khách làm mốc).
+ */
+export type SessionOut = {
+    /**
+     * Expires At
+     */
+    expires_at: string;
+    /**
+     * Server Now
+     */
+    server_now: string;
+};
 
 export type GetMeData = {
     body?: never;
@@ -121,3 +142,35 @@ export type SetInitialPasswordResponses = {
 };
 
 export type SetInitialPasswordResponse = SetInitialPasswordResponses[keyof SetInitialPasswordResponses];
+
+export type GetSessionData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/session';
+};
+
+export type GetSessionResponses = {
+    /**
+     * OK
+     */
+    200: SessionOut;
+};
+
+export type GetSessionResponse = GetSessionResponses[keyof GetSessionResponses];
+
+export type ExtendSessionData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/session/extend';
+};
+
+export type ExtendSessionResponses = {
+    /**
+     * OK
+     */
+    200: SessionOut;
+};
+
+export type ExtendSessionResponse = ExtendSessionResponses[keyof ExtendSessionResponses];

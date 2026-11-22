@@ -27,10 +27,12 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
         "server_now",
         "session_idle_timeout_seconds",
         "session_expiry_warning_seconds",
+        "session_heartbeat_interval_seconds",
         "password_min_length",
     }
     assert body["session_idle_timeout_seconds"] == 1800  # noqa: PLR2004
     assert body["session_expiry_warning_seconds"] == 120  # noqa: PLR2004
+    assert body["session_heartbeat_interval_seconds"] == 60  # noqa: PLR2004
     assert body["password_min_length"] == 10  # noqa: PLR2004
 
     server_now = datetime.fromisoformat(body["server_now"])
@@ -48,12 +50,14 @@ def test_meta_sets_no_session_cookie(client: Client):
 def test_meta_reads_thresholds_from_settings(client: Client, settings):
     settings.SESSION_IDLE_TIMEOUT_SECONDS = 600
     settings.SESSION_EXPIRY_WARNING_SECONDS = 30
+    settings.SESSION_HEARTBEAT_INTERVAL_SECONDS = 15
     settings.PASSWORD_MIN_LENGTH = 12
 
     body = client.get(META_URL).json()
 
     assert body["session_idle_timeout_seconds"] == 600  # noqa: PLR2004
     assert body["session_expiry_warning_seconds"] == 30  # noqa: PLR2004
+    assert body["session_heartbeat_interval_seconds"] == 15  # noqa: PLR2004
     assert body["password_min_length"] == 12  # noqa: PLR2004
 
 

@@ -152,7 +152,13 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
-    # AD-17: cờ bắt đổi mật khẩu chặn API (cần request.user, nên đứng sau dòng trên).
+    # AD-17: đo thời gian không hoạt động của phiên, kết thúc phiên quá hạn; request poll
+    # (`X-MIS-Poll: 1`) không gia hạn. Cần request.user nên đứng sau dòng trên; đứng trước
+    # dòng dưới để phiên quá hạn không bị coi là còn cờ đổi mật khẩu.
+    "mis.common.middleware.SessionActivityMiddleware",
+    # AD-17: cờ bắt đổi mật khẩu chặn API. Cần request.user nên đứng sau
+    # AuthenticationMiddleware; đứng sau SessionActivityMiddleware để phiên quá hạn đã bị
+    # kết thúc trước khi xét cờ.
     "mis.common.middleware.PasswordChangeRequiredMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -320,5 +326,11 @@ HEADLESS_ADAPTER = "mis.identity.adapters.HeadlessAdapter"
 # MIS
 # ------------------------------------------------------------------------------
 # Ngưỡng phiên (AD-17), SPA đọc qua GET /api/meta, không viết số cứng ở frontend.
+# Hết phiên sau SESSION_IDLE_TIMEOUT_SECONDS không có request thường (request mang
+# `X-MIS-Poll: 1` không tính, mis/common/middleware.py SessionActivityMiddleware); SPA báo
+# trước SESSION_EXPIRY_WARNING_SECONDS. Màn hiện trường (GATE, Lái RTG) có tương tác thì
+# gửi heartbeat POST /api/session/extend tối đa một lần mỗi
+# SESSION_HEARTBEAT_INTERVAL_SECONDS.
 SESSION_IDLE_TIMEOUT_SECONDS = 1800
 SESSION_EXPIRY_WARNING_SECONDS = 120
+SESSION_HEARTBEAT_INTERVAL_SECONDS = 60

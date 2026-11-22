@@ -110,11 +110,12 @@ def test_flagged_session_reaches_the_initial_password_endpoint(flagged):
     ("method", "path"),
     [("get", "/api/session"), ("post", "/api/session/extend")],
 )
-def test_session_endpoints_are_allowed_before_they_exist(flagged, method, path):
-    """Story 1.5 dựng hai endpoint này; khi có cờ chúng đã nằm sẵn trong danh sách."""
+def test_flagged_session_can_track_and_extend_the_session(flagged, method, path):
+    """Theo dõi và gia hạn phiên (story 1.5) vẫn gọi được khi còn cờ."""
     response = getattr(flagged, method)(path, content_type="application/json")
 
-    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert response.status_code == HTTPStatus.OK
+    assert set(response.json()) == {"expires_at", "server_now"}
 
 
 def test_flagged_session_can_view_session_and_log_out_through_allauth(flagged):

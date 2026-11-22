@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { createFileRoute, Link, redirect, useNavigate } from '@tanstack/react-router'
-import { ArrowRight, Lock, OctagonX } from 'lucide-react'
+import { ArrowRight, Info, Lock, OctagonX } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -12,35 +12,62 @@ import { login } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/document-title'
 import { ErrorCode, errorForStatus, toApiError, type ApiError } from '@/lib/errors'
 import { getMe, type Me } from '@/lib/me'
+import { metaQuery } from '@/lib/meta'
+import { internalNextPath, wholeMinutes } from '@/lib/session'
 
 // C2 · Đăng nhập, trong khung C2 dùng chung (src/features/auth/auth-frame.tsx). Đăng nhập
 // xong thì đi theo cờ của GET /api/me: còn cờ phải đổi mật khẩu thì sang bước "Đặt mật
-// khẩu mới", không thì vào màn đầu của vai trò (src/features/shell/screens.ts).
+// khẩu mới", không thì về `next` (nếu vai trò xem được) hoặc màn đầu của vai trò
+// (src/features/shell/screens.ts). Sau khi hết phiên (story 1.5), bộ theo dõi phiên mở C2
+// với `?next=<màn đang mở>&het-phien=1`: C2 hiện thông điệp hết phiên (mock trạng thái d).
 
 type EntryPoint = 'noi-bo' | 'khach-hang'
 
 interface LoginSearch {
   'loi-vao'?: EntryPoint
+  /** Màn quay lại sau khi đăng nhập; chỉ nhận đường dẫn nội bộ (`internalNextPath`). */
+  next?: string
+  /** 1: về đây vì phiên đã hết sau thời gian không hoạt động. */
+  'het-phien'?: 1
 }
 
 const HEADING_ID = 'dang-nhap-tieu-de'
 const MESSAGE_ID = 'dang-nhap-thong-bao'
+const EXPIRED_ID = 'dang-nhap-het-phien'
 
 export const Route = createFileRoute('/dang-nhap')({
-  // Không có `loi-vao` hoặc giá trị lạ thì là lối nội bộ.
+  // Không có `loi-vao` hoặc giá trị lạ thì là lối nội bộ. `next` ngoài (khác origin, `//`,
+  // scheme, C2) bị bỏ ngay ở đây.
   validateSearch: (search: Record<string, unknown>): LoginSearch => {
     const value = search['loi-vao']
+    const expired = search['het-phien']
     // Ghi rõ undefined: khóa bị bỏ đi thì router giữ lại giá trị thô của URL.
-    return { 'loi-vao': value === 'khach-hang' || value === 'noi-bo' ? value : undefined }
+    return {
+      'loi-vao': value === 'khach-hang' || value === 'noi-bo' ? value : undefined,
+      next: internalNextPath(search.next) ?? undefined,
+      'het-phien': expired === 1 || expired === '1' ? 1 : undefined,
+    }
   },
-  beforeLoad: async () => {
+  beforeLoad: async ({ search }) => {
     let me: Me | null = null
     try {
       me = await getMe()
     } catch {
       // Máy chủ chưa trả lời: vẫn hiện form, lỗi hiện khi bấm Đăng nhập.
     }
-    if (me) throw redirect({ to: pathAfterLogin(me), replace: true })
+    if (me) throw redirect(pathAfterLogin(me, search.next))
+  },
+  // Thông điệp hết phiên nêu số phút của SESSION_IDLE_TIMEOUT_SECONDS (GET /api/meta, không
+  // viết số cứng). Không đọc được meta thì dùng câu không có số phút.
+  loaderDeps: ({ search }) => ({ expired: search['het-phien'] === 1 }),
+  loader: async ({ context, deps }): Promise<{ idleMinutes: number | null }> => {
+    if (!deps.expired) return { idleMinutes: null }
+    try {
+      const meta = await context.queryClient.ensureQueryData(metaQuery)
+      return { idleMinutes: wholeMinutes(meta.session_idle_timeout_seconds) }
+    } catch {
+      return { idleMinutes: null }
+    }
   },
   component: LoginPage,
 })
@@ -53,8 +80,11 @@ interface FieldErrors {
 function LoginPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const entry: EntryPoint = Route.useSearch()['loi-vao'] === 'khach-hang' ? 'khach-hang' : 'noi-bo'
+  const search = Route.useSearch()
+  const { idleMinutes } = Route.useLoaderData()
+  const entry: EntryPoint = search['loi-vao'] === 'khach-hang' ? 'khach-hang' : 'noi-bo'
   const other: EntryPoint = entry === 'noi-bo' ? 'khach-hang' : 'noi-bo'
+  const expired = search['het-phien'] === 1
 
   const headingRef = useRef<HTMLHeadingElement>(null)
   const messageRef = useRef<HTMLParagraphElement>(null)
@@ -94,7 +124,7 @@ function LoginPage() {
       if (!me) throw errorForStatus(401)
       return me
     },
-    onSuccess: (me) => navigate({ to: pathAfterLogin(me), replace: true }),
+    onSuccess: (me) => navigate(pathAfterLogin(me, search.next)),
     onError: (error, credentials) => {
       const apiError = toApiError(error)
       // Giữ tên đăng nhập, xóa mật khẩu (mock trạng thái a).
@@ -153,9 +183,27 @@ function LoginPage() {
       <form
         noValidate
         aria-labelledby={HEADING_ID}
+        // Thông điệp hết phiên có sẵn từ lần vẽ đầu (focus ở h1), nên gắn làm mô tả của form
+        // để trình đọc màn hình đọc nó cùng form.
+        aria-describedby={expired ? EXPIRED_ID : undefined}
         onSubmit={handleSubmit}
         className="my-8 flex flex-col"
       >
+        {/* Hết phiên: banner-info bản gọn (mock dang-nhap.html trạng thái d), role="status". */}
+        {expired && (
+          <p
+            id={EXPIRED_ID}
+            role="status"
+            className="body mb-6 flex items-start gap-2 rounded-lg bg-status-info px-3 py-2 text-on-status"
+          >
+            <Info aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+            <span>
+              {idleMinutes === null
+                ? t('login.sessionExpiredNoMinutes')
+                : t('login.sessionExpired', { minutes: idleMinutes })}
+            </span>
+          </p>
+        )}
         {formError && (
           <p
             ref={messageRef}
@@ -227,7 +275,8 @@ function LoginPage() {
         <p className="body-sm mb-1 text-slate">{t(`login.entry.${other}.group`)}</p>
         <Link
           to="/dang-nhap"
-          search={{ 'loi-vao': other }}
+          // Đổi lối vào vẫn giữ `next` và thông điệp hết phiên.
+          search={(previous) => ({ ...previous, 'loi-vao': other })}
           className="group inline rounded-md py-3 text-base leading-normal font-medium underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2"
         >
           {switchWords.join(' ')}{' '}

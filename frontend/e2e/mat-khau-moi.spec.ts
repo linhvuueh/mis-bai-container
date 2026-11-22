@@ -64,8 +64,9 @@ async function minPasswordLength(page: Page): Promise<number> {
   return meta.password_min_length
 }
 
-async function login(page: Page, password: string) {
-  await page.goto('/dang-nhap')
+/** Đăng nhập từ C2; `next`: màn quay lại sau khi xong (story 1.5). */
+async function login(page: Page, password: string, next?: string) {
+  await page.goto(next ? `/dang-nhap?next=${encodeURIComponent(next)}` : '/dang-nhap')
   await label(page, common.login.username).fill(USERNAME)
   await label(page, common.login.password).fill(password)
   const response = page.waitForResponse((r) => r.url().endsWith('/auth/login'))
@@ -252,13 +253,14 @@ async function submitValid(page: Page): Promise<number> {
   return (await response).status()
 }
 
-test('lưu mật khẩu hợp lệ: vào màn đầu; tab và phiên cũ tự thoát khỏi bước này', async ({
+test('lưu mật khẩu hợp lệ: vào màn `next` mang từ C2; tab và phiên cũ tự thoát khỏi bước này', async ({
   browser,
   context,
   page,
 }) => {
-  await login(page, TEMPORARY_PASSWORD)
-  await expect(page).toHaveURL(STEP_URL)
+  // Đăng nhập kèm `next` (story 1.5): vẫn qua bước này trước, lưu xong mới về `next`.
+  await login(page, TEMPORARY_PASSWORD, '/bao-cao?lan=5')
+  await expect(page).toHaveURL(/\/dang-nhap\/mat-khau-moi\?next=%2Fbao-cao%3Flan%3D5$/)
   // Cùng phiên, tab thứ hai đang mở bước này.
   const sameSession = await context.newPage()
   await sameSession.goto('/dang-nhap/mat-khau-moi')
@@ -270,7 +272,7 @@ test('lưu mật khẩu hợp lệ: vào màn đầu; tab và phiên cũ tự th
   await expect(otherSession).toHaveURL(STEP_URL)
 
   expect(await submitValid(page)).toBe(204)
-  await expect(page).toHaveURL(HOME_URL)
+  await expect(page).toHaveURL(/\/bao-cao\?lan=5$/)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens['bao-cao'])
 
   // Tab cùng phiên: cờ đã tắt, máy chủ trả 403 PERMISSION_DENIED, trang sang màn đầu.

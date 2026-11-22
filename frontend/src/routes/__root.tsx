@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 
 import { NotFoundPage } from '@/features/shell/x1'
 import { useDocumentTitle } from '@/lib/document-title'
+import { useSessionEndRedirect } from '@/lib/session'
 import { useThemeForPath } from '@/lib/theme'
 
 export interface RouterContext {
@@ -26,6 +27,9 @@ function RootLayout() {
     select: (state) => (state.resolvedLocation ?? state.location).pathname,
   })
   useThemeForPath(pathname)
+  // Phiên kết thúc (hết hạn vì không hoạt động, hoặc đăng xuất ở nơi khác): xóa cache rồi về
+  // C2, kèm `?next=` và `het-phien=1` khi hết hạn (src/lib/session.ts).
+  useSessionEndRedirect()
 
   // Trang được trình duyệt khôi phục từ bộ nhớ đệm khi bấm Back (bfcache): chạy lại
   // beforeLoad của các route để không hiện dữ liệu của phiên đã đăng xuất.

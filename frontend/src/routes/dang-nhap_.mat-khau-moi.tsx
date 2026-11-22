@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
+import { createFileRoute, redirect, useNavigate, useRouter } from '@tanstack/react-router'
 import { OctagonX } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,13 +8,14 @@ import { setInitialPassword } from '@/client'
 import { Button } from '@/components/ui/button'
 import { InputField } from '@/components/ui/input-field'
 import { AuthFrame } from '@/features/auth/auth-frame'
-import { homePathFor } from '@/features/shell/screens'
+import { pathAfterLogin } from '@/features/shell/screens'
 import { unwrap } from '@/lib/api'
 import { logout } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/document-title'
 import { ErrorCode, toApiError } from '@/lib/errors'
 import { getMe } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
+import { internalNextPath, loginTarget } from '@/lib/session'
 
 // C2 · bước "Đặt mật khẩu mới" ở lần đăng nhập đầu (FR-23, UX-DR31), cùng khung C2 với
 // màn đăng nhập. Route riêng `/dang-nhap/mat-khau-moi` (dấu `_` trong tên file: không lồng
@@ -34,13 +35,21 @@ const FIELD_IDS: Record<Field, string> = {
   new_password_confirm: 'mat-khau-moi-nhap-lai',
 }
 
+interface InitialPasswordSearch {
+  /** Màn quay lại sau khi lưu (mang từ C2, story 1.5); chỉ nhận đường dẫn nội bộ. */
+  next?: string
+}
+
 export const Route = createFileRoute('/dang-nhap_/mat-khau-moi')({
-  // Hỏi máy chủ mỗi lần vào: chưa đăng nhập thì về C2, không còn cờ thì vào màn đầu của
-  // vai trò.
-  beforeLoad: async () => {
+  validateSearch: (search: Record<string, unknown>): InitialPasswordSearch => ({
+    next: internalNextPath(search.next) ?? undefined,
+  }),
+  // Hỏi máy chủ mỗi lần vào: chưa đăng nhập thì về C2, không còn cờ thì vào `next` (nếu
+  // vai trò xem được) hoặc màn đầu của vai trò.
+  beforeLoad: async ({ location, search }) => {
     const me = await getMe()
-    if (!me) throw redirect({ to: '/dang-nhap', replace: true })
-    if (!me.must_change_password) throw redirect({ to: homePathFor(me.role), replace: true })
+    if (!me) throw redirect(loginTarget(location))
+    if (!me.must_change_password) throw redirect(pathAfterLogin(me, search.next))
     return { me }
   },
   // Số ký tự tối thiểu lấy từ GET /api/meta, không viết số cứng (AD-19).
@@ -57,8 +66,13 @@ function InitialPasswordPage() {
   const { t } = useTranslation()
   const { me } = Route.useRouteContext()
   const minLength = Route.useLoaderData().password_min_length
+  const { next } = Route.useSearch()
   const navigate = useNavigate()
+  const router = useRouter()
   const queryClient = useQueryClient()
+  // Cờ đã tắt (vừa lưu, hoặc đã lưu ở tab khác): về `next` nếu vai trò xem được, không thì
+  // màn đầu.
+  const afterSave = pathAfterLogin({ ...me, must_change_password: false }, next)
 
   const headingRef = useRef<HTMLHeadingElement>(null)
   const summaryRef = useRef<HTMLDivElement>(null)
@@ -95,18 +109,19 @@ function InitialPasswordPage() {
 
   const save = useMutation({
     mutationFn: (body: Record<Field, string>) => unwrap(setInitialPassword({ body })),
-    onSuccess: () => navigate({ to: homePathFor(me.role), replace: true }),
+    onSuccess: () => navigate(afterSave),
     onError: async (error) => {
       const apiError = toApiError(error)
-      // Cờ đã tắt (ví dụ đã lưu ở tab khác): vào màn đầu của vai trò. Chỉ PERMISSION_DENIED;
+      // Cờ đã tắt (ví dụ đã lưu ở tab khác): vào màn sau đăng nhập. Chỉ PERMISSION_DENIED;
       // CSRF_FAILED (cũng 403) hiện message "tải lại trang" trong dòng tổng như lỗi khác.
       if (apiError.code === ErrorCode.PERMISSION_DENIED) {
-        await navigate({ to: homePathFor(me.role), replace: true })
+        await navigate(afterSave)
         return
       }
-      // Phiên đã hết hoặc bị hủy (401: NOT_AUTHENTICATED, SESSION_EXPIRED): đăng nhập lại.
+      // Phiên đã hết hoặc bị hủy (401: NOT_AUTHENTICATED, SESSION_EXPIRED): đăng nhập lại;
+      // hết phiên thì C2 kèm thông điệp và `next` đang mang (`loginTarget`).
       if (apiError.status === 401) {
-        await navigate({ to: '/dang-nhap', replace: true })
+        await navigate(loginTarget(router.state.location))
         return
       }
       // 422: lỗi theo ô do máy chủ soạn (gồm "trùng mật khẩu tạm", chỉ máy chủ kiểm được).

@@ -46,6 +46,10 @@ PERMISSIONS: dict[str, Rule] = {
     "get_me": ALL_ROLES,
     # FR-22, FR-23: đặt mật khẩu mới ở lần đăng nhập đầu.
     "set_initial_password": ALL_ROLES,
+    # NFR-07, AD-17 (mọi vai trò): hạn phiên cho bộ theo dõi phiên; gia hạn phiên (nút
+    # "Gia hạn", heartbeat màn hiện trường).
+    "get_session": ALL_ROLES,
+    "extend_session": ALL_ROLES,
 }
 
 

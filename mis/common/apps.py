@@ -5,3 +5,21 @@ class CommonConfig(AppConfig):
     name = "mis.common"
     label = "common"
     verbose_name = "Dùng chung"
+
+    def ready(self) -> None:
+        from django.contrib.auth.signals import user_logged_in  # noqa: PLC0415
+
+        # AD-17: phiên mới có mốc hoạt động ngay lúc đăng nhập (allauth, admin, cả
+        # Client.force_login trong test), để phiên chỉ nhận request poll vẫn hết hạn.
+        user_logged_in.connect(
+            record_login_activity,
+            dispatch_uid="mis.common.record_login_activity",
+        )
+
+
+def record_login_activity(sender, request, user, **kwargs) -> None:
+    from mis.common.services import record_activity  # noqa: PLC0415
+
+    session = getattr(request, "session", None)
+    if session is not None:
+        record_activity(session)

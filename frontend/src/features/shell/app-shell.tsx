@@ -6,11 +6,14 @@ import { frameFor } from '@/features/shell/screens'
 import { TopBar } from '@/features/shell/top-bar'
 import { useScreenHeading } from '@/features/shell/use-screen-heading'
 import type { Me } from '@/lib/me'
+import { useSessionTracker } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
 // Khung mọi màn sau đăng nhập. Bề mặt: Vận hành (top bar, máy tính) hoặc Hiện trường
 // (header, điện thoại) theo vai trò · Theme: theo nút Sáng/Tối. Gồm link "Bỏ qua tới nội
 // dung", header của vai trò, <main id="noi-dung"> mở đầu bằng h1 nhận focus khi đổi màn.
+// Bộ theo dõi phiên (src/lib/session.ts) chạy khi khung đang mở; khung hiện trường gửi
+// heartbeat theo tương tác.
 
 interface AppShellProps {
   me: Me
@@ -24,6 +27,7 @@ interface AppShellProps {
 export function AppShell({ me, heading, width = 'full', children }: AppShellProps) {
   const headingRef = useScreenHeading(heading)
   const field = frameFor(me.role) === 'field'
+  useSessionTracker({ heartbeat: field })
 
   return (
     <div className={cn('min-h-svh text-ink', field ? 'bg-panel' : 'bg-canvas')}>

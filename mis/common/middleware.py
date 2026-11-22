@@ -9,11 +9,16 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from django.conf import settings
+from django.contrib.auth import logout
 from django.http import JsonResponse
+from django.utils import timezone
 
+from mis.common import services
 from mis.common.errors import ERROR_STATUS
 from mis.common.errors import ErrorCode
 from mis.common.errors import error_body
+from mis.common.errors import mark_session_expired
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -23,6 +28,74 @@ if TYPE_CHECKING:
 
 API_PREFIX = "/api/"
 
+# AD-17: request tự cập nhật của SPA (poll) gửi header này; nó không tính là hoạt động.
+POLL_HEADER = "X-MIS-Poll"
+POLL_HEADER_VALUE = "1"
+SESSION_STATUS_PATH = "/api/session"
+SESSION_EXTEND_PATH = "/api/session/extend"
+
+
+def is_poll_request(request: HttpRequest) -> bool:
+    """Request không gia hạn phiên: có `X-MIS-Poll: 1`, hoặc là GET /api/session (xem
+    hạn phiên không bao giờ tự gia hạn). POST /api/session/extend không bao giờ là
+    poll."""
+    path = request.path_info
+    if path == SESSION_EXTEND_PATH:
+        return False
+    if path == SESSION_STATUS_PATH and request.method == "GET":
+        return True
+    return request.headers.get(POLL_HEADER) == POLL_HEADER_VALUE
+
+
+class SessionActivityMiddleware:
+    """Đo thời gian không hoạt động của phiên đăng nhập (AD-17, NFR-07).
+
+    Chạy cho mọi request mang cookie phiên của người đã đăng nhập, kể cả allauth
+    headless. Đặt sau AuthenticationMiddleware, trước PasswordChangeRequiredMiddleware.
+    - Quá SESSION_IDLE_TIMEOUT_SECONDS từ mốc hoạt động cuối: kết thúc phiên ở máy chủ
+      và đánh dấu request; 401 của request này (API Ninja, kể cả GET /api/session) mang
+      SESSION_EXPIRED (mis/common/errors.py), request sau là chưa đăng nhập.
+    - Request thường: ghi mốc hoạt động (phiên được lưu, cookie được gia hạn).
+    - Request poll (`is_poll_request`): không ghi mốc, không lưu phiên, không gia hạn
+      cookie.
+    Mốc được ghi lần đầu lúc đăng nhập (tín hiệu `user_logged_in`, mis/common/apps.py).
+    Phiên chưa có mốc (tạo trước story 1.5) được ghi mốc ở request đầu tiên thấy nó, kể
+    cả request poll: đó là lần duy nhất một request poll lưu phiên, để phiên chỉ nhận
+    poll vẫn hết hạn tính từ đó.
+    Không dùng thời hạn cookie của Django để đo không hoạt động.
+    """
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        poll = False
+        # Chỉ nạp phiên khi có cookie phiên: request ẩn danh (vd. /api/meta trước khi
+        # đăng nhập) không chạm vào phiên.
+        if (
+            settings.SESSION_COOKIE_NAME in request.COOKIES
+            and request.user.is_authenticated
+        ):
+            now = timezone.now()
+            if services.is_expired(request.session, now):
+                logout(request)
+                mark_session_expired(request)
+            elif services.last_activity(request.session) is None:
+                services.record_activity(request.session, now)
+            elif is_poll_request(request):
+                poll = True
+            else:
+                services.record_activity(request.session, now)
+
+        response = self.get_response(request)
+
+        if poll:
+            # Không lưu phiên dù view có chạm vào nó: SessionMiddleware chỉ lưu (và gửi
+            # lại cookie với hạn mới) khi phiên `modified`.
+            request.session.modified = False
+        return response
+
+
 # AD-17: khi cờ bắt đổi mật khẩu bật, chỉ các API này được gọi (phương thức, đường dẫn).
 # Mọi đường dẫn khác dưới /api/ trả 403 PASSWORD_CHANGE_REQUIRED.
 PASSWORD_CHANGE_ALLOWED: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
@@ -31,7 +104,7 @@ PASSWORD_CHANGE_ALLOWED: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
     # Hồ sơ người dùng và cấu hình runtime.
     (frozenset({"GET"}), re.compile(r"^/api/me$")),
     (frozenset({"GET"}), re.compile(r"^/api/meta$")),
-    # Theo dõi và gia hạn phiên (story 1.5 dựng; để sẵn trong danh sách).
+    # Theo dõi và gia hạn phiên (story 1.5).
     (frozenset({"GET"}), re.compile(r"^/api/session$")),
     (frozenset({"POST"}), re.compile(r"^/api/session/extend$")),
     # allauth headless: xem phiên, đăng xuất, đăng nhập (đăng nhập lại khi đã có phiên

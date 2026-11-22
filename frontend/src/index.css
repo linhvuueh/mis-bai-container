@@ -69,6 +69,8 @@
   --c-on-primary: var(--c-panel); /* button-primary chữ */
   --c-primary-hover: var(--c-graphite);
   --c-focus: var(--c-ink); /* vòng focus trên nền sáng */
+  /* Lớp phủ sau dialog: đen 50% ở cả hai theme (DESIGN.md Elevation) */
+  --c-overlay: rgb(0 0 0 / 0.5);
 }
 
 .dark {
@@ -204,6 +206,7 @@
   --color-status-info: var(--c-status-info);
   --color-on-status: var(--c-on-status);
   --color-primary-hover: var(--c-primary-hover);
+  --color-overlay: var(--c-overlay);
   --color-voltage: var(--c-voltage);
   --color-cargo-dg: var(--c-cargo-dg);
   --color-cargo-dg-mark: var(--c-cargo-dg-mark);
@@ -321,6 +324,14 @@
   font-size: 17px;
   font-weight: 500;
   line-height: 1.5;
+}
+
+/* Dòng đầu của dải trạng thái hiện trường (banner-blocked, banner-success, banner-warning). */
+@utility banner-title {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
 }
 
 /* Nhãn ô nhập cỡ hiện trường, cũng dùng ở C2 (ô nhập cao 48px). */

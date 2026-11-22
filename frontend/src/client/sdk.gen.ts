@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, SetInitialPasswordData, SetInitialPasswordResponses } from './types.gen';
+import type { ExtendSessionData, ExtendSessionResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, SetInitialPasswordData, SetInitialPasswordResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -67,4 +67,34 @@ export const setInitialPassword = <ThrowOnError extends boolean = false>(options
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Get Session
+ *
+ * Hạn phiên hiện tại, không gia hạn. Phiên vừa quá hạn: 401 SESSION_EXPIRED.
+ */
+export const getSession = <ThrowOnError extends boolean = false>(options?: Options<GetSessionData, ThrowOnError>): RequestResult<GetSessionResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetSessionResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/session',
+    ...options
+});
+
+/**
+ * Extend Session
+ *
+ * Gia hạn phiên (nút "Gia hạn", heartbeat màn hiện trường) rồi trả hạn mới.
+ */
+export const extendSession = <ThrowOnError extends boolean = false>(options?: Options<ExtendSessionData, ThrowOnError>): RequestResult<ExtendSessionResponses, unknown, ThrowOnError> => (options?.client ?? client).post<ExtendSessionResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/session/extend',
+    ...options
 });

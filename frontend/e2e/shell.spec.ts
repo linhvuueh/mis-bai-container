@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs'
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test'
 
 // I/O Matrix story 1.4 phần B: khung giao diện, menu và màn đầu theo vai trò, theme Sáng/Tối,
 // X1, nền tiếp cận, không cuộn ngang (dòng CSRF kiểm bằng pytest). Đăng xuất từ menu toàn
-// màn nằm ở e2e/login.spec.ts; X1 khi chưa đăng nhập ở e2e/home.spec.ts.
+// màn nằm ở e2e/login.spec.ts; X1 khi chưa đăng nhập ở e2e/home.spec.ts. Cuối file là các
+// dòng frontend của I/O Matrix story 1.5 (hết phiên, báo trước, gia hạn, quay lại đúng chỗ).
 //
 // Mỗi vai trò chỉ đăng nhập một lần (test đầu tiên), các test sau dùng lại phiên đó: máy
 // chủ chặn khi có hơn 30 lần đăng nhập mỗi phút theo IP (mặc định của allauth), và mọi file
@@ -18,7 +19,13 @@ const common = JSON.parse(
   app: { name: string; documentTitle: string }
   skipToContent: string
   form: { required: string }
-  login: { username: string; password: string; submit: string; entry: Record<'noi-bo', { heading: string }> }
+  login: {
+    username: string
+    password: string
+    submit: string
+    sessionExpired: string
+    entry: Record<'noi-bo' | 'khach-hang', { heading: string }>
+  }
   shell: {
     demoEnvironment: string
     mainNav: string
@@ -27,12 +34,14 @@ const common = JSON.parse(
     theme: { group: string; light: string; dark: string }
     account: { logout: string }
     fieldMenu: { open: string; title: string; close: string }
+    sessionWarning: { title: string; message: string; extend: string }
   }
   x1: {
     forbidden: { heading: string; hint: string }
     notFound: { heading: string; hint: string }
     backTo: string
   }
+  errors: { network: string }
 }
 
 type Screen = 'giao-dich' | 'cong' | 'cabin' | 'bai' | 'bao-cao'
@@ -435,6 +444,455 @@ test('không cuộn ngang ở 320, 390, 1024, 1280, 1440 px (màn đầu, X1, me
     }
     await context.close()
   }
+})
+
+// ---------------------------------------------------------------------------------------
+// Story 1.5: hết phiên, báo trước, gia hạn, quay lại đúng chỗ (các dòng frontend của I/O
+// Matrix; phần đo thời gian thật kiểm bằng pytest, mis/common/tests/test_session.py). Không
+// chờ 30 phút thật: GET /api/session được giả bằng page.route (hạn gần, hoặc 401
+// SESSION_EXPIRED), giờ trình duyệt được tua bằng page.clock. Gia hạn đi tới máy chủ thật.
+// ---------------------------------------------------------------------------------------
+
+const SESSION_API = '**/api/session'
+const EXTEND_API = '**/api/session/extend'
+/** Hạn giả: còn 60 giây, dưới ngưỡng báo trước (120 giây). */
+const NEAR_EXPIRY_SECONDS = 60
+const SESSION_EXPIRED_BODY = {
+  code: 'SESSION_EXPIRED',
+  message: 'Phiên làm việc đã hết hạn. Đăng nhập lại để tiếp tục.',
+  fields: {},
+}
+
+interface Meta {
+  session_idle_timeout_seconds: number
+  session_expiry_warning_seconds: number
+  session_heartbeat_interval_seconds: number
+}
+
+async function readMeta(page: Page): Promise<Meta> {
+  return (await (await page.request.get('/api/meta')).json()) as Meta
+}
+
+/** Câu cảnh báo theo ngưỡng của máy chủ (GET /api/meta). */
+async function warningMessage(page: Page): Promise<string> {
+  const minutes = Math.round((await readMeta(page)).session_expiry_warning_seconds / 60)
+  return fill(common.shell.sessionWarning.message, { minutes: String(minutes) })
+}
+
+/** Hạn phiên giả còn `seconds` giây (cùng dạng GET /api/session). */
+function sessionBody(seconds: number) {
+  const now = Date.now()
+  return { expires_at: new Date(now + seconds * 1000).toISOString(), server_now: new Date(now).toISOString() }
+}
+
+/** GET /api/session trả hạn gần cho tới khi `state.extended`, sau đó đi tới máy chủ thật. */
+async function mockNearExpiry(target: Page | BrowserContext, state: { extended: boolean }) {
+  await target.route(SESSION_API, (route) =>
+    state.extended ? route.continue() : route.fulfill({ json: sessionBody(NEAR_EXPIRY_SECONDS) }),
+  )
+}
+
+/** Mở màn và chờ bộ theo dõi phiên bật (lần hỏi GET /api/session đầu tiên), rồi dừng đồng hồ
+ *  của trang (đã `page.clock.install()`): từ đó chỉ `runFor`/`fastForward` làm giờ trôi. */
+async function openTracked(page: Page, path: string) {
+  const tracked = page.waitForRequest((request) => request.url().endsWith('/api/session'))
+  await page.goto(path)
+  await tracked
+  const now = await page.evaluate<number>('Date.now()')
+  await page.clock.pauseAt(new Date(now + 1000))
+}
+
+function warningDialog(page: Page) {
+  return page.getByRole('dialog', { name: common.shell.sessionWarning.title })
+}
+
+function extendButton(scope: Page | Locator) {
+  return scope.getByRole('button', { name: common.shell.sessionWarning.extend, exact: true })
+}
+
+test('sắp hết phiên trên máy tính: dialog, thông điệp role="alert", "Gia hạn" gửi extend rồi đóng; lỗi mạng hiện trong dialog', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const message = await warningMessage(page)
+  const state = { extended: false }
+  await mockNearExpiry(page, state)
+  const sessionRequest = page.waitForRequest((request) => request.url().endsWith('/api/session'))
+  await page.goto('/bai')
+  // Bộ theo dõi hỏi hạn phiên bằng request poll (không gia hạn phiên).
+  expect((await sessionRequest).headers()['x-mis-poll']).toBe('1')
+
+  const dialog = warningDialog(page)
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toHaveAttribute('aria-modal', 'true')
+  await expect(dialog.getByRole('alert')).toHaveText(message)
+  await expect(extendButton(dialog)).toBeFocused()
+  await expect(dialog.getByRole('button', { name: common.shell.account.logout, exact: true })).toBeVisible()
+  // Bấm ra ngoài không đóng dialog.
+  await page.mouse.click(5, 5)
+  await expect(dialog).toBeVisible()
+
+  // Gia hạn lỗi mạng: dialog vẫn mở, lỗi hiện trong dialog.
+  await page.route(EXTEND_API, (route) => route.abort())
+  await extendButton(dialog).click()
+  await expect(dialog.getByRole('alert').filter({ hasText: common.errors.network })).toBeVisible()
+  await expect(dialog).toBeVisible()
+
+  // Gia hạn được: request extend tới máy chủ, dialog đóng, focus về chỗ cũ (h1 có focus từ
+  // lúc mở màn, trước khi dialog hiện).
+  await page.unroute(EXTEND_API)
+  state.extended = true
+  const extend = page.waitForResponse((response) => response.url().endsWith('/api/session/extend'))
+  await extendButton(dialog).click()
+  expect((await extend).status()).toBe(200)
+  await expect(dialog).toHaveCount(0)
+  await expect(heading(page)).toHaveText(common.shell.screens.bai)
+  await expect(heading(page)).toBeFocused()
+
+  // Esc cũng là gia hạn: gửi extend (200) rồi đóng.
+  state.extended = false
+  await page.reload()
+  await expect(dialog).toBeVisible()
+  state.extended = true
+  const escExtend = page.waitForResponse((response) => response.url().endsWith('/api/session/extend'))
+  await page.keyboard.press('Escape')
+  expect((await escExtend).status()).toBe(200)
+  await expect(dialog).toHaveCount(0)
+  await context.close()
+})
+
+test('sắp hết phiên ở hiện trường: banner-warning role="alert" trong header, không dialog; "Gia hạn" đóng banner; lỗi mạng hiện dưới banner', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'GATE')
+  const message = await warningMessage(page)
+  const state = { extended: false }
+  await mockNearExpiry(page, state)
+  await page.goto('/cong')
+
+  // Không tương tác: banner vẫn hiện.
+  const header = page.getByRole('banner')
+  const banner = header.getByRole('alert')
+  await expect(banner).toContainText(common.shell.sessionWarning.title)
+  await expect(banner).toContainText(message)
+  await expect(banner).toHaveCSS('background-color', 'rgb(122, 73, 6)')
+  await expect(banner).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(await horizontalOverflow(page)).toBe(0)
+
+  await page.route(EXTEND_API, (route) => route.abort())
+  await extendButton(header).click()
+  await expect(header.getByRole('alert').filter({ hasText: common.errors.network })).toBeVisible()
+
+  await page.unroute(EXTEND_API)
+  state.extended = true
+  await extendButton(header).click()
+  await expect(header.getByRole('alert')).toHaveCount(0)
+  await expect(extendButton(header)).toHaveCount(0)
+  await context.close()
+})
+
+test('menu toàn màn hiện trường đang mở thì tự đóng khi cảnh báo bật, banner hiện, focus về nút "Menu"', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'GATE')
+  const phase = { near: false }
+  const body = () => sessionBody(phase.near ? NEAR_EXPIRY_SECONDS : 600)
+  await page.route(SESSION_API, (route) => route.fulfill({ json: body() }))
+  // Bấm "Menu" là một tương tác (heartbeat): gia hạn giả trả cùng hạn với GET /api/session.
+  await page.route(EXTEND_API, (route) => route.fulfill({ json: body() }))
+  await page.goto('/cong')
+  await expect(heading(page)).toHaveText(common.shell.screens.cong)
+
+  const header = page.getByRole('banner')
+  const menuButton = header.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })
+  await menuButton.click()
+  const menu = page.getByRole('dialog', { name: common.shell.fieldMenu.title })
+  await expect(menu).toBeVisible()
+
+  // Tab hiện lại thì bộ theo dõi hỏi lại hạn phiên ngay; lần này còn dưới ngưỡng báo trước.
+  phase.near = true
+  await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+  await expect(menu).toHaveCount(0)
+  await expect(header.getByRole('alert')).toContainText(common.shell.sessionWarning.title)
+  await expect(menuButton).toBeFocused()
+  await context.close()
+})
+
+test('gia hạn ở một tab thì cảnh báo ở tab kia cùng đóng', async ({ browser }) => {
+  const { context, page: first } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const state = { extended: false }
+  await mockNearExpiry(context, state)
+  await context.route(EXTEND_API, (route) => {
+    state.extended = true
+    return route.continue()
+  })
+  const second = await context.newPage()
+  await first.goto('/bai')
+  await second.goto('/bai')
+  await expect(warningDialog(first)).toBeVisible()
+  await expect(warningDialog(second)).toBeVisible()
+
+  await extendButton(warningDialog(first)).click()
+
+  await expect(warningDialog(first)).toHaveCount(0)
+  await expect(warningDialog(second)).toHaveCount(0)
+  await context.close()
+})
+
+test('heartbeat ở hiện trường: tương tác gửi extend tối đa 1 lần mỗi khoảng heartbeat, không cảnh báo; máy tính không gửi', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'GATE')
+  const interval = (await readMeta(page)).session_heartbeat_interval_seconds * 1000
+  await page.clock.install()
+  let heartbeats = 0
+  await page.route(EXTEND_API, (route) => {
+    heartbeats += 1
+    return route.continue()
+  })
+  await openTracked(page, '/cong')
+  await expect(heading(page)).toHaveText(common.shell.screens.cong)
+  expect(heartbeats).toBe(0)
+
+  // Một loạt chạm và phím: một heartbeat.
+  const main = page.getByRole('main')
+  await main.click()
+  await main.click()
+  await page.keyboard.press('Shift')
+  await expect.poll(() => heartbeats).toBe(1)
+  await main.click()
+
+  // Còn trong khoảng chờ: tương tác tiếp không gửi thêm.
+  await page.clock.runFor(interval / 2)
+  await main.click()
+  await page.keyboard.press('Shift')
+  await page.clock.runFor(interval / 2 - 5000)
+  expect(heartbeats).toBe(1)
+
+  // Hết khoảng chờ: các tương tác vừa rồi được gửi đúng một lần.
+  await page.clock.runFor(10_000)
+  await expect.poll(() => heartbeats).toBe(2)
+
+  // Không tương tác nữa thì không gửi; không có cảnh báo.
+  await page.clock.runFor(interval * 3)
+  expect(heartbeats).toBe(2)
+  await expect(page.getByRole('banner').getByRole('alert')).toHaveCount(0)
+  await context.close()
+
+  // Máy tính (Điều độ/Quản trị): tương tác không gửi heartbeat.
+  const desktop = await openAs(browser, 'DISPATCHER_ADMIN')
+  await desktop.page.clock.install()
+  let desktopExtends = 0
+  await desktop.page.route(EXTEND_API, (route) => {
+    desktopExtends += 1
+    return route.continue()
+  })
+  await openTracked(desktop.page, '/bai')
+  await expect(heading(desktop.page)).toHaveText(common.shell.screens.bai)
+  await desktop.page.getByRole('main').click()
+  await desktop.page.keyboard.press('Shift')
+  await desktop.page.clock.runFor(interval * 2)
+  expect(desktopExtends).toBe(0)
+  await desktop.context.close()
+})
+
+test('next: ngoài, C2 hoặc màn vai trò không xem được thì bỏ, về màn đầu; next nội bộ hợp lệ thì về đúng màn', async ({
+  browser,
+}) => {
+  // Đã đăng nhập mở C2 thì đi theo cùng luật với lúc vừa đăng nhập xong (pathAfterLogin).
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  for (const next of [
+    'https://x.com',
+    '//x.com',
+    '/\\x.com',
+    '/bai//x.com',
+    'javascript:alert(1)',
+    'bai',
+    '/dang-nhap',
+    '/cong',
+    '/khong-co',
+  ]) {
+    await page.goto(`/dang-nhap?next=${encodeURIComponent(next)}`)
+    await expect(page, `next=${next}`).toHaveURL(/\/bai$/)
+  }
+  await page.goto(`/dang-nhap?next=${encodeURIComponent('/bai?lan=3')}`)
+  await expect(page).toHaveURL(/\/bai\?lan=3$/)
+  await context.close()
+})
+
+test('C2 có het-phien=1: thông điệp role="status" theo số phút của máy chủ; đổi lối vào vẫn giữ; không có thì không hiện', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ viewport: DESKTOP })
+  const page = await context.newPage()
+  const minutes = Math.round((await readMeta(page)).session_idle_timeout_seconds / 60)
+  const expected = fill(common.login.sessionExpired, { minutes: String(minutes) })
+
+  await page.goto(`/dang-nhap?next=${encodeURIComponent('/bai')}&het-phien=1`)
+  const status = page.getByRole('status')
+  await expect(status).toHaveText(expected)
+  await expect(status).toHaveCSS('background-color', 'rgb(62, 66, 71)')
+  await expect(heading(page)).toBeFocused()
+
+  await page.getByRole('link', { name: common.login.entry['khach-hang'].heading }).click()
+  await expect(heading(page)).toHaveText(common.login.entry['khach-hang'].heading)
+  await expect(page.getByRole('status')).toHaveText(expected)
+  expect(new URL(page.url()).searchParams.get('next')).toBe('/bai')
+
+  await page.goto('/dang-nhap')
+  await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading)
+  await expect(page.getByRole('status')).toHaveCount(0)
+  await context.close()
+})
+
+/** Câu hết phiên ở C2 theo thời hạn của máy chủ. */
+async function expiredMessage(page: Page): Promise<string> {
+  const minutes = Math.round((await readMeta(page)).session_idle_timeout_seconds / 60)
+  return fill(common.login.sessionExpired, { minutes: String(minutes) })
+}
+
+test('route guard: GET /api/me trả 401 SESSION_EXPIRED thì về C2 kèm next (giữ query) và thông điệp', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const message = await expiredMessage(page)
+  await page.route('**/api/me', (route) => route.fulfill({ status: 401, json: SESSION_EXPIRED_BODY }))
+
+  await page.goto('/bai?lan=7')
+
+  await expect(page).toHaveURL(/\/dang-nhap\?next=%2Fbai%3Flan%3D7&het-phien=1$/)
+  await expect(page.getByRole('status')).toHaveText(message)
+  await context.close()
+})
+
+const NOT_AUTHENTICATED_BODY = {
+  code: 'NOT_AUTHENTICATED',
+  message: 'Bạn chưa đăng nhập. Đăng nhập để tiếp tục.',
+  fields: {},
+}
+
+for (const [label, answer] of [
+  ['không tới được máy chủ', (route: Route) => route.abort()],
+  ['máy chủ báo chưa đăng nhập', (route: Route) => route.fulfill({ status: 401, json: NOT_AUTHENTICATED_BODY })],
+] as const) {
+  test(`tới hạn mà ${label}: bộ theo dõi tự kết luận hết phiên, về C2 kèm next và thông điệp`, async ({ browser }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const message = await expiredMessage(page)
+    await page.clock.install()
+    const server = { failing: false }
+    await page.route(SESSION_API, (route) =>
+      server.failing ? answer(route) : route.fulfill({ json: sessionBody(NEAR_EXPIRY_SECONDS) }),
+    )
+    await page.goto('/bai')
+    await expect(warningDialog(page)).toBeVisible()
+
+    // Phiên ở máy chủ coi như đã hết (mất cookie), lần hỏi sau lúc hết hạn thì lỗi.
+    server.failing = true
+    await context.clearCookies()
+    await page.clock.fastForward((NEAR_EXPIRY_SECONDS + 5) * 1000)
+
+    await expect(page).toHaveURL(/\/dang-nhap\?next=%2Fbai&het-phien=1$/)
+    await expect(page.getByRole('status')).toHaveText(message)
+    await context.close()
+  })
+}
+
+test('tới hạn mà máy chủ lỗi 5xx: giữ cảnh báo và hỏi lại; máy chủ trả lời lại thì cảnh báo đóng', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await page.clock.install()
+  const server = { mode: 'near' as 'near' | 'error' | 'real', errors: 0 }
+  await page.route(SESSION_API, (route) => {
+    if (server.mode === 'real') return route.continue()
+    if (server.mode === 'near') return route.fulfill({ json: sessionBody(NEAR_EXPIRY_SECONDS) })
+    server.errors += 1
+    return route.fulfill({ status: 503, json: { detail: 'Service Unavailable' } })
+  })
+  await page.goto('/bai')
+  const dialog = warningDialog(page)
+  await expect(dialog).toBeVisible()
+
+  server.mode = 'error'
+  await page.clock.fastForward((NEAR_EXPIRY_SECONDS + 5) * 1000)
+  await expect.poll(() => server.errors).toBe(1)
+  await expect(page).toHaveURL(/\/bai$/)
+  await expect(dialog).toBeVisible()
+
+  // Máy chủ trả lời lại (phiên thật còn 30 phút): lần hỏi lại kế tiếp đóng cảnh báo.
+  server.mode = 'real'
+  await expect(async () => {
+    await page.clock.fastForward(31_000)
+    await expect(dialog).toHaveCount(0, { timeout: 1000 })
+  }).toPass()
+  await expect(page).toHaveURL(/\/bai$/)
+  await context.close()
+})
+
+test('lệch đồng hồ: server_now lệch giờ trình duyệt 5 giờ, cảnh báo bật đúng lúc expires_at − server_now − ngưỡng', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const warningMs = (await readMeta(page)).session_expiry_warning_seconds * 1000
+  await page.clock.install()
+  // Máy chủ chậm hơn trình duyệt 5 giờ; phiên còn ngưỡng báo trước + 30 giây.
+  const serverStart = Date.now() - 5 * 3_600_000
+  const expiresAt = new Date(serverStart + warningMs + 30_000).toISOString()
+  const server = { elapsed: 0 }
+  await page.route(SESSION_API, (route) =>
+    route.fulfill({ json: { expires_at: expiresAt, server_now: new Date(serverStart + server.elapsed).toISOString() } }),
+  )
+  const tracked = page.waitForRequest((request) => request.url().endsWith('/api/session'))
+  await page.goto('/bai')
+  await tracked
+  await expect(heading(page)).toHaveText(common.shell.screens.bai)
+
+  // So thẳng expires_at với giờ trình duyệt thì phiên đã quá hạn 5 giờ. Đúng ra còn 30 giây
+  // mới tới lúc báo trước.
+  await page.clock.fastForward(25_000)
+  await expect(warningDialog(page)).toHaveCount(0)
+
+  // Đồng hồ máy chủ trôi cùng nhịp: tới lúc báo trước, bộ theo dõi hỏi lại và bật cảnh báo.
+  server.elapsed = 35_000
+  await page.clock.fastForward(10_000)
+  await expect(warningDialog(page)).toBeVisible()
+  await context.close()
+})
+
+// Lượt đăng nhập thêm duy nhất của story 1.5 (ca "đăng nhập lại về đúng màn").
+test('hết phiên ở /bai: về C2 kèm next và thông điệp, đăng nhập lại thì về /bai', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await page.clock.install()
+  const server = { ended: false }
+  await page.route(SESSION_API, (route) =>
+    server.ended
+      ? route.fulfill({ status: 401, json: SESSION_EXPIRED_BODY })
+      : route.fulfill({ json: sessionBody(NEAR_EXPIRY_SECONDS) }),
+  )
+  await page.goto('/bai')
+  await expect(warningDialog(page)).toBeVisible()
+
+  // Không gia hạn; máy chủ kết thúc phiên lúc hết hạn (giả: mất cookie phiên, GET /api/session
+  // trả 401 SESSION_EXPIRED). Tua qua lúc hết hạn: bộ theo dõi hỏi máy chủ lần cuối.
+  server.ended = true
+  await context.clearCookies()
+  await page.clock.fastForward((NEAR_EXPIRY_SECONDS + 5) * 1000)
+
+  await expect(page).toHaveURL(/\/dang-nhap\?next=%2Fbai&het-phien=1$/)
+  const minutes = Math.round((await readMeta(page)).session_idle_timeout_seconds / 60)
+  await expect(page.getByRole('status')).toHaveText(fill(common.login.sessionExpired, { minutes: String(minutes) }))
+  await expect(warningDialog(page)).toHaveCount(0)
+
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
+  await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(ROLES.DISPATCHER_ADMIN.username)
+  await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
+  await page.getByRole('button', { name: common.login.submit, exact: true }).click()
+
+  await expect(page).toHaveURL(/\/bai$/)
+  await expect(heading(page)).toHaveText(common.shell.screens.bai)
+  await context.close()
 })
 
 // Phải đứng cuối: hủy phiên của Điều độ/Quản trị mà các test trên dùng lại.

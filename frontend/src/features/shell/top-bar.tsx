@@ -4,6 +4,7 @@ import { DropdownMenu } from 'radix-ui'
 import { useTranslation } from 'react-i18next'
 
 import { navItemsFor, SCREENS } from '@/features/shell/screens'
+import { SessionWarningDialog } from '@/features/shell/session-warning'
 import { ThemeToggle } from '@/features/shell/theme-toggle'
 import { useSignOut } from '@/features/shell/use-sign-out'
 import { toApiError } from '@/lib/errors'
@@ -14,7 +15,8 @@ import { cn } from '@/lib/utils'
 // demo", nav-pill, Sáng/Tối, nút tài khoản mở menu có "Đăng xuất". Dính trên cùng, nền
 // canvas đặc, viền dưới 1px line. Chưa có ô tìm kiếm, dòng độ mới (Epic 2), nút "Thêm" và
 // "Menu" (mỗi vai trò mới có một mục; xem deferred-work.md). Hẹp thì các nhóm xuống dòng
-// theo đúng thứ tự đọc, không cuộn ngang.
+// theo đúng thứ tự đọc, không cuộn ngang. Dialog cảnh báo sắp hết phiên (story 1.5) thuộc
+// top bar.
 
 export function TopBar({ me }: { me: Me }) {
   const { t } = useTranslation()
@@ -53,6 +55,7 @@ export function TopBar({ me }: { me: Me }) {
           <AccountMenu me={me} />
         </div>
       </div>
+      <SessionWarningDialog />
     </header>
   )
 }

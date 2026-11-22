@@ -18,6 +18,8 @@
     "submit": "Đăng nhập",
     "submitting": "Đang đăng nhập…",
     "forgotPassword": "Quên mật khẩu?",
+    "sessionExpired": "Phiên đã hết sau {{minutes}} phút không hoạt động. Đăng nhập lại.",
+    "sessionExpiredNoMinutes": "Phiên đã hết vì không hoạt động. Đăng nhập lại.",
     "entry": {
       "noi-bo": {
         "heading": "Đăng nhập nội bộ",
@@ -70,6 +72,13 @@
       "open": "Menu",
       "title": "Menu",
       "close": "Đóng"
+    },
+    "sessionWarning": {
+      "title": "Phiên sắp hết",
+      "message": "Phiên sẽ hết trong vòng {{minutes}} phút vì không có thao tác.",
+      "messageNoMinutes": "Phiên sẽ hết trong ít phút nữa vì không có thao tác.",
+      "extend": "Gia hạn",
+      "extending": "Đang gia hạn…"
     }
   },
   "x1": {

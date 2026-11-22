@@ -1,5 +1,6 @@
 import type { Role } from '@/client'
 import { INITIAL_PASSWORD_PATH, type Me } from '@/lib/me'
+import { internalNextPath } from '@/lib/session'
 
 // Nguồn sự thật duy nhất cho màn đầu theo vai trò (UX-DR8, story 1.4): đường dẫn, h1, khung
 // và mục menu. Đây là cấu hình giao diện, không phải bản chép ma trận quyền: các màn này
@@ -44,9 +45,34 @@ export function homePathFor(role: Role): HomePath {
   return ROLE_SHELLS[role].home
 }
 
-/** Màn sau đăng nhập: còn cờ thì bước "Đặt mật khẩu mới", không thì màn đầu của vai trò. */
-export function pathAfterLogin(me: Me): typeof INITIAL_PASSWORD_PATH | HomePath {
-  return me.must_change_password ? INITIAL_PASSWORD_PATH : homePathFor(me.role)
+/** Nơi đến sau đăng nhập, dùng được cho cả `navigate()` lẫn `redirect()`. Về `next`: router
+ *  đi theo `href` (giữ cả query), `to` là màn của nó (kiểu của router đòi có `to`). */
+export type LoginDestination =
+  | { to: typeof INITIAL_PASSWORD_PATH; search: { next?: string }; replace: true }
+  | { to: ScreenPath; href?: string; replace: true }
+
+/** `next` (story 1.5, quay lại đúng chỗ sau khi hết phiên) dùng được cho vai trò này: đường
+ *  dẫn nội bộ (`internalNextPath`) của một màn đã có mà vai trò xem được. Không thì null. */
+export function nextScreenFor(next: unknown, role: Role): { to: ScreenPath; href: string } | null {
+  const href = internalNextPath(next)
+  if (!href) return null
+  const pathname = href.split(/[?#]/, 1)[0]
+  return isScreenPath(pathname) && canView(pathname, role) ? { to: pathname, href } : null
+}
+
+function isScreenPath(path: string): path is ScreenPath {
+  return Object.hasOwn(SCREENS, path)
+}
+
+/** Màn sau đăng nhập: còn cờ thì bước "Đặt mật khẩu mới" (mang theo `next` để lưu xong thì
+ *  về đó); không thì `next` nếu vai trò xem được (`nextScreenFor`), còn lại là màn đầu của
+ *  vai trò. */
+export function pathAfterLogin(me: Me, next?: unknown): LoginDestination {
+  if (me.must_change_password) {
+    return { to: INITIAL_PASSWORD_PATH, search: { next: internalNextPath(next) ?? undefined }, replace: true }
+  }
+  const screen = nextScreenFor(next, me.role)
+  return screen ? { ...screen, replace: true } : { to: homePathFor(me.role), replace: true }
 }
 
 export function frameFor(role: Role): Frame {

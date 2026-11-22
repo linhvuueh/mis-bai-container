@@ -75,6 +75,10 @@
             "title": "Session Expiry Warning Seconds",
             "type": "integer"
           },
+          "session_heartbeat_interval_seconds": {
+            "title": "Session Heartbeat Interval Seconds",
+            "type": "integer"
+          },
           "session_idle_timeout_seconds": {
             "title": "Session Idle Timeout Seconds",
             "type": "integer"
@@ -84,6 +88,7 @@
           "server_now",
           "session_idle_timeout_seconds",
           "session_expiry_warning_seconds",
+          "session_heartbeat_interval_seconds",
           "password_min_length"
         ],
         "title": "MetaOut",
@@ -99,6 +104,27 @@
         ],
         "title": "Role",
         "type": "string"
+      },
+      "SessionOut": {
+        "description": "Hạn phiên: SPA tính giờ còn lại theo `expires_at` trừ `server_now` (không lấy\nđồng hồ máy khách làm mốc).",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "server_now": {
+            "format": "date-time",
+            "title": "Server Now",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expires_at",
+          "server_now"
+        ],
+        "title": "SessionOut",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -200,6 +226,62 @@
         "summary": "Set Initial Password",
         "tags": [
           "password"
+        ]
+      }
+    },
+    "/api/session": {
+      "get": {
+        "description": "Hạn phiên hiện tại, không gia hạn. Phiên vừa quá hạn: 401 SESSION_EXPIRED.",
+        "operationId": "get_session",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Session",
+        "tags": [
+          "session"
+        ]
+      }
+    },
+    "/api/session/extend": {
+      "post": {
+        "description": "Gia hạn phiên (nút \"Gia hạn\", heartbeat màn hiện trường) rồi trả hạn mới.",
+        "operationId": "extend_session",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Extend Session",
+        "tags": [
+          "session"
         ]
       }
     }

@@ -209,6 +209,25 @@ def validation_fields(errors: list[dict[str, Any]]) -> dict[str, list[str]]:
     return fields
 
 
+# Thuộc tính request do SessionActivityMiddleware (mis/common/middleware.py) đặt khi vừa
+# kết thúc một phiên quá hạn trong chính request này: 401 của request đó mang
+# SESSION_EXPIRED thay cho NOT_AUTHENTICATED. Request sau (phiên đã hủy) là chưa đăng
+# nhập.
+SESSION_EXPIRED_ATTR = "_mis_session_expired"
+
+
+def mark_session_expired(request: HttpRequest) -> None:
+    setattr(request, SESSION_EXPIRED_ATTR, True)
+
+
+def unauthenticated_code(request: HttpRequest) -> ErrorCode:
+    """Mã của 401: SESSION_EXPIRED nếu phiên vừa hết ở request này, không thì
+    NOT_AUTHENTICATED."""
+    if getattr(request, SESSION_EXPIRED_ATTR, False):
+        return ErrorCode.SESSION_EXPIRED
+    return ErrorCode.NOT_AUTHENTICATED
+
+
 # HttpError của Ninja (ninja/security/apikey.py) khi SessionAuth kiểm CSRF thất bại:
 # trả CSRF_FAILED. Ninja 1.8 chỉ ném HttpError 403 ở chỗ này.
 NINJA_CSRF_FAILED = "CSRF check Failed"
@@ -229,11 +248,10 @@ def register_error_handlers(api: NinjaAPI) -> None:
         request: HttpRequest,
         exc: AuthenticationError,
     ) -> HttpResponse:
-        return api.create_response(
-            request,
-            error_body(ErrorCode.NOT_AUTHENTICATED),
-            status=ERROR_STATUS[ErrorCode.NOT_AUTHENTICATED],
-        )
+        """Chưa đăng nhập: NOT_AUTHENTICATED; phiên vừa hết vì không hoạt động (kể cả
+        GET /api/session): SESSION_EXPIRED."""
+        code = unauthenticated_code(request)
+        return api.create_response(request, error_body(code), status=ERROR_STATUS[code])
 
     def on_domain_error(request: HttpRequest, exc: DomainError) -> HttpResponse:
         return api.create_response(request, exc.body(), status=exc.status)
@@ -260,6 +278,8 @@ def register_error_handlers(api: NinjaAPI) -> None:
             )
         if exc.message == NINJA_CSRF_FAILED:
             code = ErrorCode.CSRF_FAILED
+        elif exc.status_code == HTTPStatus.UNAUTHORIZED:
+            code = unauthenticated_code(request)
         else:
             code = HTTP_ERROR_CODES.get(exc.status_code, ErrorCode.VALIDATION_ERROR)
         return api.create_response(
