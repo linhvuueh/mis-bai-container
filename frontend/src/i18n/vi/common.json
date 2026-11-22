@@ -34,16 +34,15 @@
   "initialPassword": {
     "pageTitle": "Đặt mật khẩu mới",
     "heading": "Đặt mật khẩu mới",
-    "lead": "Tài khoản {{name}} đang dùng mật khẩu tạm. Đặt mật khẩu mới để vào hệ thống.",
+    "lead": "Tài khoản dành cho {{role}} hiện đang dùng mật khẩu tạm thời. Đặt mật khẩu mới để đăng nhập vào hệ thống.",
     "newPassword": "Mật khẩu mới",
     "confirm": "Nhập lại",
-    "rules": "Ít nhất {{min}} ký tự, khác mật khẩu tạm.",
+    "rules": "Tối thiểu {{min}} ký tự",
     "tooShort": "Mật khẩu mới cần ít nhất {{min}} ký tự.",
     "mismatch": "Mật khẩu nhập lại chưa khớp.",
     "summary": "Chưa lưu được mật khẩu. Sửa lỗi ở:",
     "submit": "Lưu mật khẩu và vào hệ thống",
     "submitting": "Đang lưu mật khẩu…",
-    "logoutHint": "Đăng xuất thì lần đăng nhập sau vẫn quay lại bước này.",
     "logout": "Đăng xuất",
     "loggingOut": "Đang đăng xuất…"
   },

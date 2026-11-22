@@ -172,7 +172,7 @@ function InitialPasswordPage() {
           {t('initialPassword.heading')}
         </h1>
         <p className="lead mt-4 max-w-[52ch] break-words text-slate">
-          {t('initialPassword.lead', { name: me.display_name })}
+          {t('initialPassword.lead', { role: me.role_label })}
         </p>
       </div>
 
@@ -250,7 +250,6 @@ function InitialPasswordPage() {
       </form>
 
       <div className="border-t border-line pt-6">
-        <p className="body-sm mb-3 text-pretty text-slate">{t('initialPassword.logoutHint')}</p>
         {signOut.isError && (
           <p role="alert" className="mb-3 flex items-start gap-2 font-medium text-destructive">
             <OctagonX aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
