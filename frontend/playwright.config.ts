@@ -18,7 +18,8 @@ export default defineConfig({
   use: {
     baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:5173',
     // Trình duyệt để múi UTC, khác giờ Việt Nam: test nào kiểm giờ hiển thị sẽ bắt được
-    // chỗ quên đổi sang Asia/Ho_Chi_Minh. Hiện chưa test nào kiểm giờ.
+    // chỗ quên đổi sang Asia/Ho_Chi_Minh (e2e/nhat-ky.spec.ts kiểm giờ của nhật ký). Ngày lịch
+    // (`formatCalendarDate`) được kiểm thêm ở múi khác UTC (timezoneId của context).
     timezoneId: 'UTC',
     trace: 'retain-on-failure',
   },

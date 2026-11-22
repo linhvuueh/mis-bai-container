@@ -1,0 +1,148 @@
+import { ArrowDown, ArrowUp } from 'lucide-react'
+import type { Key, ReactNode, Ref } from 'react'
+
+import { cn } from '@/lib/utils'
+
+// Bảng dữ liệu dùng chung (DESIGN.md data-table, UX-DR12). Header dính dưới top bar, nền
+// panel, chữ `label` màu muted, kẻ dưới 1px ash. Dòng cao tối thiểu 40px, chữ `body-sm`, kẻ
+// 1px line, ô đệm 6px 10px; hover nền mist. Không sọc vằn, không tô cả hàng. Cột đang sắp
+// mang `aria-sort` (không bấm để sắp: màn tự quyết thứ tự).
+//
+// Vùng bảng là `role="region"` có nhãn, nhận focus (tabIndex 0) để cuộn bằng phím. Dưới
+// 1024px bảng giữ độ rộng tối thiểu và cuộn ngang trong vùng này, trang không cuộn ngang.
+// Từ 1024px vùng chỉ cắt (`overflow-x: clip`, không thành khung cuộn) để header dính theo
+// cửa sổ; ô xuống dòng nên bảng vừa khung.
+
+export interface DataTableColumn<Row> {
+  id: string
+  header: ReactNode
+  cell: (row: Row) => ReactNode
+  /** Cột đang sắp theo chiều này (`aria-sort`, mũi tên cạnh tên cột). */
+  sort?: 'ascending' | 'descending'
+  /** Lớp thêm cho `th` và `td` của cột. Độ rộng tối thiểu chỉ đặt dưới 1024px (`max-lg:`):
+   *  từ 1024px vùng bảng chỉ cắt, không cuộn, nên không cột nào được đẩy bảng rộng hơn vùng. */
+  className?: string
+}
+
+interface DataTableProps<Row> {
+  /** Nhãn của vùng bảng (đọc khi focus vào vùng) và caption của bảng. */
+  label: string
+  columns: readonly DataTableColumn<Row>[]
+  rows: readonly Row[]
+  rowKey: (row: Row) => Key
+  /** Lần tải đầu: skeleton đúng hình bảng thay cho các dòng. */
+  loading?: boolean
+  /** Đang tải lại (đổi trang, đổi lọc): giữ dòng cũ, vùng bảng mang `aria-busy`. */
+  busy?: boolean
+  /** Số dòng skeleton. */
+  skeletonRows?: number
+  /** Độ rộng tối thiểu của bảng dưới 1024px (hẹp hơn thì cuộn ngang trong vùng). */
+  minWidthClassName?: string
+  className?: string
+  /** Ref của vùng bảng, ví dụ để đưa focus về bảng khi nút vừa bấm biến mất. */
+  ref?: Ref<HTMLDivElement>
+}
+
+const CELL = 'h-10 px-2.5 py-1.5 text-left align-top'
+
+function DataTable<Row>({
+  label,
+  columns,
+  rows,
+  rowKey,
+  loading = false,
+  busy = false,
+  skeletonRows = 6,
+  minWidthClassName = 'min-w-240',
+  className,
+  ref,
+}: DataTableProps<Row>) {
+  return (
+    <div
+      ref={ref}
+      role="region"
+      aria-label={label}
+      aria-busy={loading || busy || undefined}
+      tabIndex={0}
+      data-slot="data-table"
+      className={cn(
+        'max-w-full overflow-x-auto rounded-xl bg-panel lg:overflow-x-clip',
+        'aria-busy:cursor-progress',
+        className,
+      )}
+    >
+      <table className={cn('w-full border-separate border-spacing-0 lg:min-w-0', minWidthClassName)}>
+        <caption className="sr-only">{label}</caption>
+        <thead>
+          <tr>
+            {columns.map((column) => (
+              <th
+                key={column.id}
+                scope="col"
+                aria-sort={column.sort}
+                className={cn(
+                  CELL,
+                  'label border-b border-ash bg-panel align-bottom text-muted-foreground first:rounded-tl-xl last:rounded-tr-xl',
+                  // Dính theo cửa sổ, ngay dưới top bar (biến của src/features/shell/top-bar.tsx).
+                  'lg:sticky lg:top-[var(--top-bar-height,0px)] lg:z-10',
+                  column.sort && 'text-ink',
+                  column.className,
+                )}
+              >
+                {column.sort ? (
+                  <span className="inline-flex items-center gap-1">
+                    {column.header}
+                    {column.sort === 'descending' ? (
+                      <ArrowDown aria-hidden="true" className="size-3.5 shrink-0" />
+                    ) : (
+                      <ArrowUp aria-hidden="true" className="size-3.5 shrink-0" />
+                    )}
+                  </span>
+                ) : (
+                  column.header
+                )}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="body-sm text-ink">
+          {loading
+            ? Array.from({ length: skeletonRows }, (_, index) => (
+                <tr key={index} aria-hidden="true" data-slot="skeleton-row" className="group">
+                  {columns.map((column) => (
+                    <td key={column.id} className={cn(CELL, 'border-b border-line', lastRowCorners, column.className)}>
+                      <span className="my-1 block h-3.5 w-3/4 rounded-sm bg-mist motion-safe:animate-pulse" />
+                    </td>
+                  ))}
+                </tr>
+              ))
+            : rows.map((row) => (
+                <tr key={rowKey(row)} className="group">
+                  {columns.map((column) => (
+                    <td
+                      key={column.id}
+                      className={cn(
+                        CELL,
+                        'border-b border-line [overflow-wrap:anywhere]',
+                        'transition-[background-color] duration-(--m-out) ease-control group-hover:bg-mist group-hover:duration-(--m-in) motion-reduce:transition-none',
+                        lastRowCorners,
+                        column.className,
+                      )}
+                    >
+                      {column.cell(row)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+/** Dòng cuối: bỏ kẻ dưới, bo hai góc dưới theo vùng bảng (nền hover không lòi góc vuông). */
+const lastRowCorners =
+  'group-last:border-b-0 group-last:first:rounded-bl-xl group-last:last:rounded-br-xl'
+
+export { DataTable }
+export type { DataTableProps }

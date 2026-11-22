@@ -29,7 +29,7 @@ const common = JSON.parse(
   shell: {
     demoEnvironment: string
     mainNav: string
-    screens: Record<Screen, string>
+    screens: Record<Screen | 'nhat-ky', string>
     emptyState: string
     theme: { group: string; light: string; dark: string }
     account: { logout: string }
@@ -60,6 +60,14 @@ const ROLES: Record<
   MANAGER: { username: 'e2e-quan-ly', screen: 'bao-cao', frame: 'top-bar', label: 'Quản lý' },
 }
 const ROLE_KEYS = Object.keys(ROLES) as RoleKey[]
+/** Vai trò có thêm mục "Nhật ký" (S3, story 1.6) sau màn đầu. */
+const AUDIT_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
+
+/** Nhãn các mục menu của vai trò, theo thứ tự. */
+function navLabels(role: RoleKey): string[] {
+  const home = common.shell.screens[ROLES[role].screen]
+  return AUDIT_ROLES.includes(role) ? [home, common.shell.screens['nhat-ky']] : [home]
+}
 const DESKTOP_ROLES = ROLE_KEYS.filter((role) => ROLES[role].frame === 'top-bar')
 const FIELD_ROLES = ROLE_KEYS.filter((role) => ROLES[role].frame === 'field')
 
@@ -172,14 +180,15 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
     await expect(banner).toHaveCSS('border-bottom-width', '1px')
     await expect(banner).toHaveCSS('border-bottom-color', 'rgb(220, 220, 215)')
 
-    // Menu chỉ có màn đã có mà vai trò được xem (hiện mỗi vai trò một màn); mục đang chọn
-    // nền mint, chữ 600, aria-current="page".
+    // Menu chỉ có màn đã có mà vai trò được xem: màn đầu, thêm "Nhật ký" với Điều độ/Quản
+    // trị và Quản lý (story 1.6). Mục đang chọn nền mint, chữ 600, aria-current="page".
     const nav = page.getByRole('navigation', { name: common.shell.mainNav })
     const items = nav.getByRole('link')
-    await expect(items, role).toHaveText([common.shell.screens[screen]])
+    await expect(items, role).toHaveText(navLabels(role))
     await expect(items.first()).toHaveAttribute('aria-current', 'page')
     await expect(items.first()).toHaveCSS('background-color', 'rgb(209, 255, 202)')
     await expect(items.first()).toHaveCSS('font-weight', '600')
+    if (AUDIT_ROLES.includes(role)) await expect(items.nth(1)).not.toHaveAttribute('aria-current', 'page')
     // Không có ô tìm kiếm, không có dòng độ mới ở bản này.
     await expect(page.getByRole('searchbox')).toHaveCount(0)
 
@@ -390,11 +399,13 @@ test('tiếp cận: "Bỏ qua tới nội dung", focus h1, document.title, thứ
   await expect(heading(page)).toBeFocused()
   await expect(page).toHaveURL(/\/bai$/)
 
-  // Thứ tự Tab của top bar: link bỏ qua, mục menu, Sáng, Tối, tài khoản.
+  // Thứ tự Tab của top bar: link bỏ qua, các mục menu, Sáng, Tối, tài khoản.
   await tabOutOfPage(page)
+  const navLinks = page.getByRole('navigation', { name: common.shell.mainNav }).getByRole('link')
   const order = [
     skip,
-    page.getByRole('navigation', { name: common.shell.mainNav }).getByRole('link'),
+    navLinks.nth(0),
+    navLinks.nth(1),
     page.getByRole('button', { name: common.shell.theme.light }),
     page.getByRole('button', { name: common.shell.theme.dark }),
     page.getByRole('banner').getByRole('button', { name: new RegExp(ROLES.DISPATCHER_ADMIN.username) }),

@@ -19,3 +19,19 @@ const dateTimeFormatter = new Intl.DateTimeFormat(APP_LOCALE, {
 export function formatDateTime(value: string | Date): string {
   return dateTimeFormatter.format(typeof value === 'string' ? new Date(value) : value)
 }
+
+// Ngày lịch (YYYY-MM-DD, không có giờ) đã là ngày theo giờ Việt Nam: chỉ định dạng, không
+// đổi múi. Dựng mốc 00:00 UTC của ngày đó rồi in theo UTC, nên múi của trình duyệt không
+// làm lệch ngày.
+const calendarDateFormatter = new Intl.DateTimeFormat(APP_LOCALE, {
+  timeZone: 'UTC',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
+/** Ngày lịch dạng YYYY-MM-DD, ví dụ "2026-11-17" → "17/11/2026". */
+export function formatCalendarDate(value: string): string {
+  const [year, month, day] = value.split('-').map(Number)
+  return calendarDateFormatter.format(new Date(Date.UTC(year, month - 1, day)))
+}

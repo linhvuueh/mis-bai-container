@@ -1,6 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { ChevronDown, LogOut, OctagonX } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
+import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { navItemsFor, SCREENS } from '@/features/shell/screens'
@@ -14,15 +15,16 @@ import { cn } from '@/lib/utils'
 // Top bar máy tính (UX-DR7, mock ke-hoach-tau.html): tên sản phẩm kèm nhãn "Môi trường
 // demo", nav-pill, Sáng/Tối, nút tài khoản mở menu có "Đăng xuất". Dính trên cùng, nền
 // canvas đặc, viền dưới 1px line. Chưa có ô tìm kiếm, dòng độ mới (Epic 2), nút "Thêm" và
-// "Menu" (mỗi vai trò mới có một mục; xem deferred-work.md). Hẹp thì các nhóm xuống dòng
-// theo đúng thứ tự đọc, không cuộn ngang. Dialog cảnh báo sắp hết phiên (story 1.5) thuộc
-// top bar.
+// "Menu" (mỗi vai trò mới có tối đa hai mục; hoãn sang story 1.7, xem deferred-work.md).
+// Hẹp thì các nhóm xuống dòng theo đúng thứ tự đọc, không cuộn ngang. Dialog cảnh báo sắp
+// hết phiên (story 1.5) thuộc top bar.
 
 export function TopBar({ me }: { me: Me }) {
   const { t } = useTranslation()
+  const headerRef = useTopBarHeight()
 
   return (
-    <header className="sticky top-0 z-20 border-b border-line bg-canvas">
+    <header ref={headerRef} className="sticky top-0 z-20 border-b border-line bg-canvas">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6">
         <div className="min-w-0">
           <p className="text-base leading-[1.25] font-semibold">{t('app.name')}</p>
@@ -59,6 +61,31 @@ export function TopBar({ me }: { me: Me }) {
     </header>
   )
 }
+
+/** Ghi chiều cao top bar (kể cả viền) vào biến CSS `--top-bar-height` của <html>, cập nhật
+ *  khi top bar xuống dòng: header dính của `data-table` dừng ngay dưới top bar thay vì nằm
+ *  khuất sau nó. */
+function useTopBarHeight() {
+  const headerRef = useRef<HTMLElement>(null)
+
+  useLayoutEffect(() => {
+    const header = headerRef.current
+    if (!header) return
+    const root = document.documentElement
+    const update = () => root.style.setProperty(TOP_BAR_HEIGHT_VAR, `${header.offsetHeight}px`)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(header)
+    return () => {
+      observer.disconnect()
+      root.style.removeProperty(TOP_BAR_HEIGHT_VAR)
+    }
+  }, [])
+
+  return headerRef
+}
+
+const TOP_BAR_HEIGHT_VAR = '--top-bar-height'
 
 /** Nút tài khoản và menu (Radix DropdownMenu: aria-haspopup="menu", aria-expanded, phím
  *  mũi tên; Esc đóng và trả focus về nút). Popover phẳng: nền panel, viền 1px ash. */

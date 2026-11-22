@@ -9,6 +9,9 @@
     "show": "Hiện",
     "showPassword": "Hiện mật khẩu"
   },
+  "chipFilter": {
+    "clear": "Xóa lọc {{label}}: {{value}}"
+  },
   "login": {
     "pageTitle": "Đăng nhập",
     "username": "Tên đăng nhập",
@@ -56,7 +59,8 @@
       "cong": "Cổng",
       "cabin": "Cabin RTG",
       "bai": "Tổng quan bãi",
-      "bao-cao": "Báo cáo"
+      "bao-cao": "Báo cáo",
+      "nhat-ky": "Nhật ký"
     },
     "emptyState": "Chức năng này chưa có trong bản hiện tại.",
     "theme": {
@@ -80,6 +84,81 @@
       "extend": "Gia hạn",
       "extending": "Đang gia hạn…"
     }
+  },
+  "audit": {
+    "tableLabel": "Bảng nhật ký, mới nhất trước",
+    "columns": {
+      "actor": "Ai",
+      "time": "Lúc nào",
+      "action": "Làm gì",
+      "object": "Đối tượng",
+      "change": "Trước → sau",
+      "reason": "Lý do"
+    },
+    "filterByActor": "Lọc theo {{name}}",
+    "onBehalfOf": "Làm thay tài khoản #{{id}}",
+    "objectId": "#{{id}}",
+    "empty": "—",
+    "yes": "Có",
+    "no": "Không",
+    "actions": {
+      "USER_CREATE": "Tạo tài khoản",
+      "USER_INITIAL_PASSWORD_SET": "Đặt mật khẩu lần đầu"
+    },
+    "objectTypes": {
+      "User": "Tài khoản"
+    },
+    "fields": {
+      "role": "Vai trò",
+      "must_change_password": "Phải đổi mật khẩu"
+    },
+    "roles": {
+      "CUSTOMER": "Khách hàng",
+      "GATE": "Cổng",
+      "RTG_OPERATOR": "Lái RTG",
+      "DISPATCHER_ADMIN": "Điều độ/Quản trị",
+      "MANAGER": "Quản lý"
+    },
+    "actorKinds": {
+      "USER": "Người dùng",
+      "API_KEY": "Khóa API",
+      "SYSTEM": "Hệ thống"
+    },
+    "filters": {
+      "group": "Bộ lọc nhật ký",
+      "actor": "Tác nhân",
+      "object": "Đối tượng",
+      "time": "Thời gian",
+      "actorWithId": "{{kind}} #{{id}}",
+      "objectWithCode": "{{type}} {{code}}",
+      "objectWithId": "{{type}} #{{id}}",
+      "today": "Hôm nay",
+      "last7": "7 ngày qua",
+      "last30": "30 ngày qua",
+      "custom": "Tự chọn",
+      "from": "Từ ngày",
+      "to": "Đến ngày",
+      "apply": "Áp dụng",
+      "pickDate": "Chọn từ ngày, đến ngày hoặc cả hai.",
+      "toBeforeFrom": "Đến ngày phải từ {{from}} trở đi.",
+      "rangeFrom": "Từ {{from}}",
+      "rangeTo": "Đến {{to}}",
+      "range": "{{from}} – {{to}}"
+    },
+    "history": "Lịch sử",
+    "historyLabel": "Lịch sử: {{object}}",
+    "loading": "Đang tải nhật ký…",
+    "refreshing": "Đang tải…",
+    "error": "Không tải được nhật ký.",
+    "invalidRequest": "Bộ lọc hoặc trang trên đường dẫn không hợp lệ.",
+    "retry": "Thử lại",
+    "retrying": "Đang thử lại…",
+    "emptyFiltered": "Không có bản ghi nào khớp bộ lọc.",
+    "emptyAll": "Chưa có bản ghi nào.",
+    "clearFilters": "Xóa bộ lọc",
+    "pagination": "Trang nhật ký",
+    "nextPage": "Trang sau",
+    "latestPage": "Về trang mới nhất"
   },
   "x1": {
     "forbidden": {

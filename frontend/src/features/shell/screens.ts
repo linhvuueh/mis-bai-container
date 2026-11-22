@@ -2,10 +2,11 @@ import type { Role } from '@/client'
 import { INITIAL_PASSWORD_PATH, type Me } from '@/lib/me'
 import { internalNextPath } from '@/lib/session'
 
-// Nguồn sự thật duy nhất cho màn đầu theo vai trò (UX-DR8, story 1.4): đường dẫn, h1, khung
-// và mục menu. Đây là cấu hình giao diện, không phải bản chép ma trận quyền: các màn này
-// chưa gọi API nào nên chưa có operation_id để tra `permissions`. Epic dựng màn thật thì
-// thêm màn vào SCREENS (kèm vai trò được xem) và ẩn/hiện hành động theo `permissions`.
+// Nguồn sự thật duy nhất cho các màn theo vai trò (UX-DR8, story 1.4): đường dẫn, h1, khung
+// và mục menu. Đây là cấu hình giao diện, không phải bản chép ma trận quyền: màn đầu chưa
+// gọi API nào nên chưa có operation_id để tra `permissions`. Epic dựng màn thật thì thêm
+// màn vào SCREENS (kèm vai trò được xem, khớp ma trận quyền của API màn đó gọi) và ẩn/hiện
+// hành động theo `permissions`.
 
 /** Khung của vai trò: top bar máy tính (UX-DR7) hoặc header hiện trường (GATE, Lái RTG). */
 export type Frame = 'top-bar' | 'field'
@@ -26,6 +27,8 @@ export const SCREENS = {
   '/cabin': { titleKey: 'shell.screens.cabin', roles: ['RTG_OPERATOR'] },
   '/bai': { titleKey: 'shell.screens.bai', roles: ['DISPATCHER_ADMIN'], width: 'full' },
   '/bao-cao': { titleKey: 'shell.screens.bao-cao', roles: ['MANAGER'], width: 'full' },
+  // S3 · Nhật ký (story 1.6): cùng tập vai trò với dòng `list_audit_entries` của ma trận quyền.
+  '/nhat-ky': { titleKey: 'shell.screens.nhat-ky', roles: ['DISPATCHER_ADMIN', 'MANAGER'], width: 'full' },
 } as const satisfies Record<string, Screen>
 
 export type ScreenPath = keyof typeof SCREENS
