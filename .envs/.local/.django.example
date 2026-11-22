@@ -12,3 +12,8 @@ DJANGO_SECRET_KEY=thay-bang-chuoi-ngau-nhien-dai
 # Giá trị dưới đây chỉ dùng local; phải đổi mật khẩu ở lần đăng nhập đầu.
 MIS_ROOT_USERNAME=quantri
 MIS_ROOT_PASSWORD=Doi-mat-khau-lan-dau-2026
+
+# Mật khẩu của hai tài khoản test e2e (e2e-vao-thang, e2e-doi-mat-khau). Chỉ dùng local:
+# scripts/check.sh e2e chạy manage.py reset_e2e_accounts để xóa rồi tạo lại hai tài khoản
+# này trước mỗi lần chạy Playwright (lệnh chỉ chạy khi DEBUG=True).
+MIS_E2E_PASSWORD=E2e-mat-khau-local-2026

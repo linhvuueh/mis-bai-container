@@ -22,6 +22,8 @@ class Meta:
     server_now: datetime
     session_idle_timeout_seconds: int
     session_expiry_warning_seconds: int
+    # Luật mật khẩu mới hiện trên màn hình (story 1.3).
+    password_min_length: int
 
 
 def get_meta() -> Meta:
@@ -30,4 +32,5 @@ def get_meta() -> Meta:
         server_now=timezone.now(),
         session_idle_timeout_seconds=settings.SESSION_IDLE_TIMEOUT_SECONDS,
         session_expiry_warning_seconds=settings.SESSION_EXPIRY_WARNING_SECONDS,
+        password_min_length=settings.PASSWORD_MIN_LENGTH,
     )

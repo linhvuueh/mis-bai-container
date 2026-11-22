@@ -13,7 +13,10 @@ api = NinjaAPI(
     docs_decorator=staff_member_required,
 )
 
-# Lỗi theo dạng chung {code, message, fields}; chưa đăng nhập là 401 NOT_AUTHENTICATED.
+# Lỗi theo dạng chung {code, message, fields}: chưa đăng nhập là 401 NOT_AUTHENTICATED,
+# service từ chối (DomainError) theo mã của nó, sai schema là 422 VALIDATION_ERROR.
 register_error_handlers(api)
 
 api.add_router("", "mis.common.api.router")
+api.add_router("", "mis.identity.api.router")
+api.add_router("", "mis.reporting.api.router")

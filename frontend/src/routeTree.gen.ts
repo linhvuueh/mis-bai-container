@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as DangNhapRouteImport } from './routes/dang-nhap'
 import { Route as TrangChaoRouteImport } from './routes/trang-chao'
+import { Route as DangNhapMatKhauMoiRouteImport } from './routes/dang-nhap_.mat-khau-moi'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -28,35 +29,45 @@ const TrangChaoRoute = TrangChaoRouteImport.update({
   path: '/trang-chao',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DangNhapMatKhauMoiRoute = DangNhapMatKhauMoiRouteImport.update({
+  id: '/dang-nhap_/mat-khau-moi',
+  path: '/dang-nhap/mat-khau-moi',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/dang-nhap': typeof DangNhapRoute
   '/trang-chao': typeof TrangChaoRoute
+  '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/dang-nhap': typeof DangNhapRoute
   '/trang-chao': typeof TrangChaoRoute
+  '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/dang-nhap': typeof DangNhapRoute
   '/trang-chao': typeof TrangChaoRoute
+  '/dang-nhap_/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/dang-nhap' | '/trang-chao'
+  fullPaths: '/' | '/dang-nhap' | '/trang-chao' | '/dang-nhap/mat-khau-moi'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/dang-nhap' | '/trang-chao'
-  id: '__root__' | '/' | '/dang-nhap' | '/trang-chao'
+  to: '/' | '/dang-nhap' | '/trang-chao' | '/dang-nhap/mat-khau-moi'
+  id:
+    '__root__' | '/' | '/dang-nhap' | '/trang-chao' | '/dang-nhap_/mat-khau-moi'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DangNhapRoute: typeof DangNhapRoute
   TrangChaoRoute: typeof TrangChaoRoute
+  DangNhapMatKhauMoiRoute: typeof DangNhapMatKhauMoiRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -82,6 +93,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TrangChaoRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/dang-nhap_/mat-khau-moi': {
+      id: '/dang-nhap_/mat-khau-moi'
+      path: '/dang-nhap/mat-khau-moi'
+      fullPath: '/dang-nhap/mat-khau-moi'
+      preLoaderRoute: typeof DangNhapMatKhauMoiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -89,6 +107,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DangNhapRoute: DangNhapRoute,
   TrangChaoRoute: TrangChaoRoute,
+  DangNhapMatKhauMoiRoute: DangNhapMatKhauMoiRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

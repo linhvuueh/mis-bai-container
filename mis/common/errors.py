@@ -1,7 +1,11 @@
-"""Dạng lỗi chung của API Ninja: JSON `{code, message, fields}`, message tiếng Việt.
+"""Dạng lỗi chung của API: JSON `{code, message, fields}`, message tiếng Việt.
 
-Story này chỉ cần `NOT_AUTHENTICATED`; story 1.3 dựng đủ enum mã lỗi. Handler được đăng
-ký qua `register_error_handlers` để test dựng được NinjaAPI tạm với cùng handler.
+`ErrorCode` là danh mục mã duy nhất của hệ thống (bảng "Danh mục `code`" trong spine);
+mã mới thêm vào enum này, kèm message mặc định và mã HTTP mặc định. Service từ chối
+một thao tác bằng `DomainError(code)` (không ghi gì); lỗi schema và HttpError 4xx của
+Ninja cũng trả cùng dạng.
+Handler được đăng ký qua `register_error_handlers` để test dựng được NinjaAPI tạm với
+cùng handler.
 """
 
 from __future__ import annotations
@@ -9,8 +13,11 @@ from __future__ import annotations
 from enum import StrEnum
 from http import HTTPStatus
 from typing import TYPE_CHECKING
+from typing import Any
 
 from ninja.errors import AuthenticationError
+from ninja.errors import HttpError
+from ninja.errors import ValidationError
 
 if TYPE_CHECKING:
     from django.http import HttpRequest
@@ -20,11 +27,109 @@ if TYPE_CHECKING:
 
 class ErrorCode(StrEnum):
     NOT_AUTHENTICATED = "NOT_AUTHENTICATED"
+    SESSION_EXPIRED = "SESSION_EXPIRED"
+    PASSWORD_CHANGE_REQUIRED = "PASSWORD_CHANGE_REQUIRED"  # noqa: S105 (mã lỗi)
+    PERMISSION_DENIED = "PERMISSION_DENIED"
+    NOT_FOUND = "NOT_FOUND"
+    VALIDATION_ERROR = "VALIDATION_ERROR"
+    REASON_REQUIRED = "REASON_REQUIRED"
+    HC_VIOLATION = "HC_VIOLATION"
+    SLOT_TAKEN = "SLOT_TAKEN"
+    INVALID_TRANSITION = "INVALID_TRANSITION"
+    STALE_VERSION = "STALE_VERSION"
+    TARGET_CHANGED = "TARGET_CHANGED"
+    CONTAINER_HELD = "CONTAINER_HELD"
+    VISIT_CONFLICT = "VISIT_CONFLICT"
+    NO_FEASIBLE_SLOT = "NO_FEASIBLE_SLOT"
+    JOB_EXPIRED = "JOB_EXPIRED"
+    JOB_TOKEN_INVALID = "JOB_TOKEN_INVALID"  # noqa: S105 (mã lỗi)
+    JOB_PAYLOAD_MISMATCH = "JOB_PAYLOAD_MISMATCH"
+    UNDO_NOT_ALLOWED = "UNDO_NOT_ALLOWED"
+    BLOCKS_BUSY = "BLOCKS_BUSY"
+    CONFLICT_RETRY = "CONFLICT_RETRY"
+    IDEMPOTENCY_MISMATCH = "IDEMPOTENCY_MISMATCH"
+    RATE_LIMITED = "RATE_LIMITED"
+    ACCOUNT_LOCKED = "ACCOUNT_LOCKED"
 
 
+# Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
 ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.NOT_AUTHENTICATED: "Bạn chưa đăng nhập. Đăng nhập để tiếp tục.",
+    ErrorCode.SESSION_EXPIRED: "Phiên làm việc đã hết hạn. Đăng nhập lại để tiếp tục.",
+    ErrorCode.PASSWORD_CHANGE_REQUIRED: (
+        "Cần đặt mật khẩu mới trước khi dùng hệ thống."
+    ),
+    ErrorCode.PERMISSION_DENIED: (
+        "Tài khoản này không làm được thao tác này. Liên hệ Điều độ/Quản trị."
+    ),
+    ErrorCode.NOT_FOUND: "Không tìm thấy dữ liệu yêu cầu.",
+    ErrorCode.VALIDATION_ERROR: "Dữ liệu chưa hợp lệ. Kiểm lại các ô được đánh dấu.",
+    ErrorCode.REASON_REQUIRED: "Cần nhập lý do cho thao tác này.",
+    ErrorCode.HC_VIOLATION: "Thao tác vi phạm ràng buộc cứng của bãi.",
+    ErrorCode.SLOT_TAKEN: "Ô này vừa được gán cho lệnh khác. Chọn ô khác.",
+    ErrorCode.INVALID_TRANSITION: "Trạng thái hiện tại không cho phép thao tác này.",
+    ErrorCode.STALE_VERSION: "Dữ liệu vừa được người khác sửa. Tải lại rồi thử lại.",
+    ErrorCode.TARGET_CHANGED: "Ô đích của lệnh vừa đổi. Xem lại lệnh rồi làm tiếp.",
+    ErrorCode.CONTAINER_HELD: "Container đang bị giữ, chưa thao tác được.",
+    ErrorCode.VISIT_CONFLICT: "Container đang có một lượt khác chưa xong.",
+    ErrorCode.NO_FEASIBLE_SLOT: "Không còn ô hợp lệ cho container này.",
+    ErrorCode.JOB_EXPIRED: "Job tối ưu đã quá hạn.",
+    ErrorCode.JOB_TOKEN_INVALID: "Mã nhận job không đúng hoặc đã hết hiệu lực.",
+    ErrorCode.JOB_PAYLOAD_MISMATCH: "Kết quả gửi lại khác kết quả đã nộp cho job này.",
+    ErrorCode.UNDO_NOT_ALLOWED: "Thao tác này không hoàn tác được nữa.",
+    ErrorCode.BLOCKS_BUSY: "Block đang có lệnh chưa xong, chưa thực hiện được.",
+    ErrorCode.CONFLICT_RETRY: "Dữ liệu đang được thao tác khác dùng. Thử lại.",
+    ErrorCode.IDEMPOTENCY_MISMATCH: "Yêu cầu gửi lại khác yêu cầu ban đầu.",
+    ErrorCode.RATE_LIMITED: "Gửi quá nhiều yêu cầu. Đợi một lát rồi thử lại.",
+    ErrorCode.ACCOUNT_LOCKED: "Tài khoản đang bị khóa. Liên hệ Điều độ/Quản trị.",
 }
+
+# Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
+# 422 sai đầu vào hoặc thiếu lý do, 429.
+ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
+    ErrorCode.NOT_AUTHENTICATED: HTTPStatus.UNAUTHORIZED,
+    ErrorCode.SESSION_EXPIRED: HTTPStatus.UNAUTHORIZED,
+    ErrorCode.PASSWORD_CHANGE_REQUIRED: HTTPStatus.FORBIDDEN,
+    ErrorCode.PERMISSION_DENIED: HTTPStatus.FORBIDDEN,
+    ErrorCode.ACCOUNT_LOCKED: HTTPStatus.FORBIDDEN,
+    ErrorCode.NOT_FOUND: HTTPStatus.NOT_FOUND,
+    ErrorCode.VALIDATION_ERROR: HTTPStatus.UNPROCESSABLE_ENTITY,
+    ErrorCode.REASON_REQUIRED: HTTPStatus.UNPROCESSABLE_ENTITY,
+    ErrorCode.IDEMPOTENCY_MISMATCH: HTTPStatus.UNPROCESSABLE_ENTITY,
+    ErrorCode.HC_VIOLATION: HTTPStatus.CONFLICT,
+    ErrorCode.SLOT_TAKEN: HTTPStatus.CONFLICT,
+    ErrorCode.INVALID_TRANSITION: HTTPStatus.CONFLICT,
+    ErrorCode.STALE_VERSION: HTTPStatus.CONFLICT,
+    ErrorCode.TARGET_CHANGED: HTTPStatus.CONFLICT,
+    ErrorCode.CONTAINER_HELD: HTTPStatus.CONFLICT,
+    ErrorCode.VISIT_CONFLICT: HTTPStatus.CONFLICT,
+    ErrorCode.NO_FEASIBLE_SLOT: HTTPStatus.CONFLICT,
+    ErrorCode.JOB_EXPIRED: HTTPStatus.CONFLICT,
+    ErrorCode.JOB_TOKEN_INVALID: HTTPStatus.CONFLICT,
+    ErrorCode.JOB_PAYLOAD_MISMATCH: HTTPStatus.CONFLICT,
+    ErrorCode.UNDO_NOT_ALLOWED: HTTPStatus.CONFLICT,
+    ErrorCode.BLOCKS_BUSY: HTTPStatus.CONFLICT,
+    ErrorCode.CONFLICT_RETRY: HTTPStatus.CONFLICT,
+    ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
+}
+
+# Câu tiếng Việt cho lỗi schema của Ninja (pydantic), theo `type` của lỗi; loại khác
+# dùng câu chung. `{...}` lấy từ `ctx` của lỗi.
+FIELD_MESSAGES: dict[str, str] = {
+    "missing": "Bắt buộc nhập.",
+    "string_type": "Phải là chuỗi ký tự.",
+    "string_too_short": "Cần ít nhất {min_length} ký tự.",
+    "string_too_long": "Tối đa {max_length} ký tự.",
+    "int_type": "Phải là số nguyên.",
+    "int_parsing": "Phải là số nguyên.",
+    "float_type": "Phải là số.",
+    "float_parsing": "Phải là số.",
+    "bool_type": "Phải là đúng hoặc sai.",
+    "bool_parsing": "Phải là đúng hoặc sai.",
+    "enum": "Giá trị không nằm trong danh sách cho phép.",
+    "literal_error": "Giá trị không nằm trong danh sách cho phép.",
+}
+FIELD_MESSAGE_FALLBACK = "Giá trị không hợp lệ."
 
 
 def error_body(
@@ -40,8 +145,79 @@ def error_body(
     }
 
 
+class DomainError(Exception):
+    """Service từ chối thao tác: không ghi gì, API trả 4xx theo `ERROR_STATUS[code]`."""
+
+    def __init__(
+        self,
+        code: ErrorCode,
+        message: str | None = None,
+        fields: dict[str, list[str]] | None = None,
+    ) -> None:
+        self.code = code
+        self.message = message if message is not None else ERROR_MESSAGES[code]
+        self.fields = fields or {}
+        super().__init__(self.message)
+
+    @property
+    def status(self) -> HTTPStatus:
+        return ERROR_STATUS[self.code]
+
+    def body(self) -> dict:
+        return error_body(self.code, self.message, self.fields)
+
+
+def _field_name(loc: tuple | list) -> str:
+    """Tên trường từ `loc` của Ninja: (nguồn, tham số, trường...) hoặc (nguồn, tham số).
+
+    Body schema `payload` có loc ("body", "payload", "new_password") -> "new_password";
+    tham số query đơn ("query", "limit") -> "limit"; trường lồng nối bằng dấu chấm.
+    """
+    parts = [str(part) for part in loc[1:]]
+    if len(parts) > 1:
+        parts = parts[1:]
+    return ".".join(parts)
+
+
+def _field_message(error: dict[str, Any]) -> str:
+    template = FIELD_MESSAGES.get(str(error.get("type", "")))
+    if template is None:
+        return FIELD_MESSAGE_FALLBACK
+    try:
+        return template.format(**error.get("ctx", {}))
+    except KeyError, IndexError:
+        return FIELD_MESSAGE_FALLBACK
+
+
+def validation_fields(errors: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """Gom lỗi schema của Ninja theo tên trường (giữ thứ tự, bỏ câu trùng)."""
+    fields: dict[str, list[str]] = {}
+    for error in errors:
+        loc = error.get("loc")
+        if not loc:
+            continue
+        messages = fields.setdefault(_field_name(loc), [])
+        message = _field_message(error)
+        if message not in messages:
+            messages.append(message)
+    return fields
+
+
+# HttpError của Ninja (ninja/security/apikey.py) khi SessionAuth kiểm CSRF thất bại.
+NINJA_CSRF_FAILED = "CSRF check Failed"
+CSRF_FAILED_MESSAGE = "Phiên không hợp lệ. Tải lại trang rồi thử lại."
+
+# Mã HTTP của HttpError -> mã lỗi chung; 4xx khác (vd. 400 body không đọc được) là 422.
+HTTP_ERROR_CODES: dict[int, ErrorCode] = {
+    HTTPStatus.UNAUTHORIZED: ErrorCode.NOT_AUTHENTICATED,
+    HTTPStatus.FORBIDDEN: ErrorCode.PERMISSION_DENIED,
+    HTTPStatus.NOT_FOUND: ErrorCode.NOT_FOUND,
+    HTTPStatus.TOO_MANY_REQUESTS: ErrorCode.RATE_LIMITED,
+}
+
+
 def register_error_handlers(api: NinjaAPI) -> None:
-    """Gắn handler lỗi chung vào một NinjaAPI (thay `{"detail": "Unauthorized"}`)."""
+    """Gắn handler lỗi chung vào một NinjaAPI (thay `{"detail": ...}` của Ninja)."""
 
     def on_not_authenticated(
         request: HttpRequest,
@@ -50,7 +226,43 @@ def register_error_handlers(api: NinjaAPI) -> None:
         return api.create_response(
             request,
             error_body(ErrorCode.NOT_AUTHENTICATED),
-            status=HTTPStatus.UNAUTHORIZED,
+            status=ERROR_STATUS[ErrorCode.NOT_AUTHENTICATED],
         )
 
+    def on_domain_error(request: HttpRequest, exc: DomainError) -> HttpResponse:
+        return api.create_response(request, exc.body(), status=exc.status)
+
+    def on_validation_error(
+        request: HttpRequest,
+        exc: ValidationError,
+    ) -> HttpResponse:
+        code = ErrorCode.VALIDATION_ERROR
+        return api.create_response(
+            request,
+            error_body(code, fields=validation_fields(exc.errors)),
+            status=ERROR_STATUS[code],
+        )
+
+    def on_http_error(request: HttpRequest, exc: HttpError) -> HttpResponse:
+        """HttpError của Ninja (CSRF sai, body không đọc được...) về dạng chung."""
+        if exc.status_code >= HTTPStatus.INTERNAL_SERVER_ERROR:
+            # Không có mã chung cho lỗi máy chủ: giữ dạng mặc định của Ninja.
+            return api.create_response(
+                request,
+                {"detail": str(exc)},
+                status=exc.status_code,
+            )
+        code = HTTP_ERROR_CODES.get(exc.status_code, ErrorCode.VALIDATION_ERROR)
+        message = CSRF_FAILED_MESSAGE if exc.message == NINJA_CSRF_FAILED else None
+        return api.create_response(
+            request,
+            error_body(code, message),
+            status=ERROR_STATUS[code],
+        )
+
+    # Ninja tra handler theo MRO: AuthenticationError (lớp con của HttpError) vẫn dùng
+    # handler riêng ở trên.
     api.add_exception_handler(AuthenticationError, on_not_authenticated)
+    api.add_exception_handler(DomainError, on_domain_error)
+    api.add_exception_handler(ValidationError, on_validation_error)
+    api.add_exception_handler(HttpError, on_http_error)

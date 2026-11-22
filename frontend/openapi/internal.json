@@ -1,8 +1,63 @@
 {
   "components": {
     "schemas": {
+      "InitialPasswordIn": {
+        "description": "Bước \"Đặt mật khẩu mới\" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.",
+        "properties": {
+          "new_password": {
+            "title": "New Password",
+            "type": "string"
+          },
+          "new_password_confirm": {
+            "title": "New Password Confirm",
+            "type": "string"
+          }
+        },
+        "required": [
+          "new_password",
+          "new_password_confirm"
+        ],
+        "title": "InitialPasswordIn",
+        "type": "object"
+      },
+      "MeOut": {
+        "properties": {
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "must_change_password": {
+            "title": "Must Change Password",
+            "type": "boolean"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "role_label": {
+            "title": "Role Label",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "display_name",
+          "role",
+          "role_label",
+          "must_change_password"
+        ],
+        "title": "MeOut",
+        "type": "object"
+      },
       "MetaOut": {
         "properties": {
+          "password_min_length": {
+            "title": "Password Min Length",
+            "type": "integer"
+          },
           "server_now": {
             "format": "date-time",
             "title": "Server Now",
@@ -20,10 +75,29 @@
         "required": [
           "server_now",
           "session_idle_timeout_seconds",
-          "session_expiry_warning_seconds"
+          "session_expiry_warning_seconds",
+          "password_min_length"
         ],
         "title": "MetaOut",
         "type": "object"
+      },
+      "Role": {
+        "enum": [
+          "CUSTOMER",
+          "GATE",
+          "RTG_OPERATOR",
+          "DISPATCHER_ADMIN",
+          "MANAGER"
+        ],
+        "title": "Role",
+        "type": "string"
+      }
+    },
+    "securitySchemes": {
+      "SessionAuth": {
+        "in": "cookie",
+        "name": "sessionid",
+        "type": "apiKey"
       }
     }
   },
@@ -34,9 +108,37 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/me": {
+      "get": {
+        "description": "Người dùng đang đăng nhập: tên, vai trò, cờ phải đặt mật khẩu mới.",
+        "operationId": "get_me",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "SessionAuth": []
+          }
+        ],
+        "summary": "Get Me",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/meta": {
       "get": {
-        "description": "Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên).",
+        "description": "Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên, luật mật khẩu).",
         "operationId": "get_meta",
         "parameters": [],
         "responses": {
@@ -54,6 +156,37 @@
         "summary": "Get Meta",
         "tags": [
           "meta"
+        ]
+      }
+    },
+    "/api/password/initial": {
+      "post": {
+        "description": "Đặt mật khẩu mới ở lần đăng nhập đầu (chỉ khi tài khoản còn cờ phải đổi).\n\nLưu xong thì cờ tắt; phiên này vẫn dùng được, các phiên khác của tài khoản bị hủy.",
+        "operationId": "set_initial_password",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InitialPasswordIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "security": [
+          {
+            "SessionAuth": []
+          }
+        ],
+        "summary": "Set Initial Password",
+        "tags": [
+          "password"
         ]
       }
     }

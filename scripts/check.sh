@@ -5,7 +5,7 @@
 #   bash scripts/check.sh backend    migration, import-linter (AD-2, AD-4), pytest (gồm AD-29)
 #   bash scripts/check.sh frontend   tsc 6.0.x, ESLint (gồm AD-27), build, route tree, tự kiểm luật three
 #   bash scripts/check.sh client     schema OpenAPI và src/client đã commit khớp backend
-#   bash scripts/check.sh e2e        Playwright
+#   bash scripts/check.sh e2e        tạo lại tài khoản e2e (reset_e2e_accounts), Playwright
 #   bash scripts/check.sh all        cả bốn, theo thứ tự trên
 #
 # Mọi lệnh Python/Node chạy qua docker compose, không cần cài trên máy. Dừng ở lỗi đầu tiên.
@@ -161,7 +161,23 @@ check_client() {
 check_e2e() {
   ensure_node_modules
 
-  step "E2E: Playwright (dịch vụ e2e; tự bật frontend, django, postgres nếu chưa chạy)"
+  step "E2E 1/2: bật django, chờ migrate xong, tạo lại tài khoản e2e (manage.py reset_e2e_accounts)"
+  # Bước đặt mật khẩu mới đổi trạng thái tài khoản e2e-doi-mat-khau, nên mỗi lần chạy
+  # xóa rồi tạo lại hai tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
+  # đổi (để có MIS_E2E_PASSWORD); script /start của nó chạy migrate, nên chờ migrate xong
+  # (CSDL mới ngay sau `dc up -d`, như trên CI) rồi mới tạo tài khoản.
+  dc up -d django
+  local deadline=$((SECONDS + 120))
+  until dc exec -T django python manage.py migrate --check >/dev/null 2>&1; do
+    if ((SECONDS >= deadline)); then
+      fail "Container django chưa migrate xong sau 120 giây (xem dc logs django)."
+    fi
+    sleep 2
+  done
+  dc exec -T django python manage.py reset_e2e_accounts ||
+    fail "Không tạo lại được tài khoản e2e. Kiểm MIS_E2E_PASSWORD trong .envs/.local/.django (xem file .example; ít nhất PASSWORD_MIN_LENGTH ký tự)."
+
+  step "E2E 2/2: Playwright (dịch vụ e2e; tự bật frontend, django, postgres nếu chưa chạy)"
   # Chuyển biến CI vào container để `forbidOnly: !!process.env.CI` có hiệu lực trên CI
   # (test.only bị cấm); ở máy local CI rỗng, `!!""` là false.
   dc run --rm -T -e CI="${CI:-}" e2e ||

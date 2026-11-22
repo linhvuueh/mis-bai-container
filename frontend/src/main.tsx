@@ -4,6 +4,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import '@/lib/i18n'
+// Cấu hình client sinh (header X-CSRFToken, no-store) trước lời gọi API đầu tiên.
+import '@/lib/api'
 import './index.css'
 import { routeTree } from './routeTree.gen'
 

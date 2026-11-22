@@ -1,0 +1,131 @@
+"""Lệnh dev `reset_e2e_accounts`: tạo lại hai tài khoản e2e, chỉ khi DEBUG=True."""
+
+from __future__ import annotations
+
+from io import StringIO
+
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+
+from mis.common.actors import SYSTEM
+from mis.common.roles import Role
+from mis.identity import services
+from mis.identity.models import User
+from mis.identity.tests.factories import UserFactory
+
+pytestmark = pytest.mark.django_db
+
+PASSWORD = "E2e-mat-khau-test-1"  # noqa: S105
+
+
+@pytest.fixture
+def e2e_env(monkeypatch, settings):
+    settings.DEBUG = True
+    monkeypatch.setenv("MIS_E2E_PASSWORD", PASSWORD)
+
+
+def _run() -> str:
+    out = StringIO()
+    call_command("reset_e2e_accounts", stdout=out)
+    return out.getvalue()
+
+
+def test_creates_the_two_fixed_accounts(e2e_env):
+    output = _run()
+
+    direct = User.objects.get(username="e2e-vao-thang")
+    flagged = User.objects.get(username="e2e-doi-mat-khau")
+    assert (direct.role, direct.must_change_password) == (Role.GATE, False)
+    assert (flagged.role, flagged.must_change_password) == (Role.MANAGER, True)
+    assert direct.check_password(PASSWORD)
+    assert flagged.check_password(PASSWORD)
+    assert "Đã tạo lại tài khoản e2e" in output
+
+
+def test_rerun_restores_state_changed_by_a_previous_run(e2e_env):
+    _run()
+    flagged = User.objects.get(username="e2e-doi-mat-khau")
+    flagged.set_password("Da-doi-o-lan-truoc-1")
+    flagged.must_change_password = False
+    flagged.save()
+
+    _run()
+
+    flagged = User.objects.get(username="e2e-doi-mat-khau")
+    assert flagged.must_change_password is True
+    assert flagged.check_password(PASSWORD)
+    assert User.objects.filter(username__startswith="e2e-").count() == 2  # noqa: PLR2004
+
+
+def test_other_accounts_are_untouched(e2e_env):
+    root = UserFactory.create(username="quantri", must_change_password=True)
+
+    _run()
+
+    root.refresh_from_db()
+    assert root.must_change_password is True
+
+
+def test_refuses_when_debug_is_false(monkeypatch, settings):
+    settings.DEBUG = False
+    monkeypatch.setenv("MIS_E2E_PASSWORD", PASSWORD)
+    existing = UserFactory.create(
+        username="e2e-doi-mat-khau",
+        must_change_password=False,
+    )
+
+    with pytest.raises(CommandError) as excinfo:
+        _run()
+
+    assert "DEBUG=True" in str(excinfo.value)
+    existing.refresh_from_db()
+    assert existing.must_change_password is False
+    assert not User.objects.filter(username="e2e-vao-thang").exists()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "", "   "],
+    ids=["thieu", "rong", "khoang-trang"],
+)
+def test_refuses_without_password_variable(monkeypatch, settings, value):
+    settings.DEBUG = True
+    monkeypatch.delenv("MIS_E2E_PASSWORD", raising=False)
+    if value is not None:
+        monkeypatch.setenv("MIS_E2E_PASSWORD", value)
+
+    with pytest.raises(CommandError) as excinfo:
+        _run()
+
+    assert str(excinfo.value) == "Thiếu biến môi trường MIS_E2E_PASSWORD"
+    assert not User.objects.exists()
+
+
+def test_refuses_password_shorter_than_the_minimum(monkeypatch, settings):
+    settings.DEBUG = True
+    monkeypatch.setenv("MIS_E2E_PASSWORD", "x" * (settings.PASSWORD_MIN_LENGTH - 1))
+
+    with pytest.raises(CommandError) as excinfo:
+        _run()
+
+    message = str(excinfo.value)
+    assert "MIS_E2E_PASSWORD" in message
+    assert f"ít nhất {settings.PASSWORD_MIN_LENGTH} ký tự" in message
+    assert not User.objects.exists()
+
+
+def test_service_refuses_when_debug_is_false(settings):
+    """Service xóa hẳn user, nên tự chặn khi DEBUG=False (không chỉ nhờ lệnh)."""
+    settings.DEBUG = False
+    existing = UserFactory.create(username="e2e-vao-thang", role=Role.GATE)
+    spec = services.AccountSpec(
+        username="e2e-vao-thang",
+        role=Role.GATE,
+        must_change_password=False,
+    )
+
+    with pytest.raises(RuntimeError, match="DEBUG=True"):
+        services.recreate_accounts(SYSTEM, [spec], PASSWORD)
+
+    assert User.objects.get(username="e2e-vao-thang").pk == existing.pk

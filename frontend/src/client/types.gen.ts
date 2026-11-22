@@ -5,9 +5,52 @@ export type ClientOptions = {
 };
 
 /**
+ * InitialPasswordIn
+ *
+ * Bước "Đặt mật khẩu mới" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.
+ */
+export type InitialPasswordIn = {
+    /**
+     * New Password
+     */
+    new_password: string;
+    /**
+     * New Password Confirm
+     */
+    new_password_confirm: string;
+};
+
+/**
+ * MeOut
+ */
+export type MeOut = {
+    /**
+     * Display Name
+     */
+    display_name: string;
+    /**
+     * Must Change Password
+     */
+    must_change_password: boolean;
+    role: Role;
+    /**
+     * Role Label
+     */
+    role_label: string;
+    /**
+     * Username
+     */
+    username: string;
+};
+
+/**
  * MetaOut
  */
 export type MetaOut = {
+    /**
+     * Password Min Length
+     */
+    password_min_length: number;
     /**
      * Server Now
      */
@@ -21,6 +64,27 @@ export type MetaOut = {
      */
     session_idle_timeout_seconds: number;
 };
+
+/**
+ * Role
+ */
+export type Role = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANAGER';
+
+export type GetMeData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/me';
+};
+
+export type GetMeResponses = {
+    /**
+     * OK
+     */
+    200: MeOut;
+};
+
+export type GetMeResponse = GetMeResponses[keyof GetMeResponses];
 
 export type GetMetaData = {
     body?: never;
@@ -37,3 +101,19 @@ export type GetMetaResponses = {
 };
 
 export type GetMetaResponse = GetMetaResponses[keyof GetMetaResponses];
+
+export type SetInitialPasswordData = {
+    body: InitialPasswordIn;
+    path?: never;
+    query?: never;
+    url: '/api/password/initial';
+};
+
+export type SetInitialPasswordResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type SetInitialPasswordResponse = SetInitialPasswordResponses[keyof SetInitialPasswordResponses];

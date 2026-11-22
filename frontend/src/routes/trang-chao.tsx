@@ -5,26 +5,29 @@ import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
-import { getSession, logout } from '@/lib/auth'
+import { logout } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/document-title'
 import { toApiError } from '@/lib/errors'
+import { getMe, INITIAL_PASSWORD_PATH } from '@/lib/me'
 
 // Trang chào tạm sau đăng nhập: tên và vai trò, nút Đăng xuất. Story 1.4 thay bằng khung
 // và màn đầu theo vai trò.
 
 export const Route = createFileRoute('/trang-chao')({
-  // Hỏi máy chủ mỗi lần vào (không cache): đã đăng xuất thì về C2, kể cả khi bấm Back.
+  // Hỏi máy chủ mỗi lần vào (không cache): đã đăng xuất thì về C2, kể cả khi bấm Back;
+  // còn cờ phải đổi mật khẩu thì về bước "Đặt mật khẩu mới".
   beforeLoad: async () => {
-    const user = await getSession()
-    if (!user) throw redirect({ to: '/dang-nhap', replace: true })
-    return { user }
+    const me = await getMe()
+    if (!me) throw redirect({ to: '/dang-nhap', replace: true })
+    if (me.must_change_password) throw redirect({ to: INITIAL_PASSWORD_PATH, replace: true })
+    return { me }
   },
   component: WelcomePage,
 })
 
 function WelcomePage() {
   const { t } = useTranslation()
-  const { user } = Route.useRouteContext()
+  const { me } = Route.useRouteContext()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -61,10 +64,10 @@ function WelcomePage() {
             tabIndex={-1}
             className="heading break-words"
           >
-            {t('welcome.heading', { name: user.display })}
+            {t('welcome.heading', { name: me.display_name })}
           </h1>
           <p className="body text-slate">
-            {t('welcome.role')} <span className="font-semibold text-ink">{user.role_label}</span>
+            {t('welcome.role')} <span className="font-semibold text-ink">{me.role_label}</span>
           </p>
 
           {signOut.isError && (

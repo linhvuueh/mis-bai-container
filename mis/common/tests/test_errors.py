@@ -1,7 +1,9 @@
-"""Lỗi chung của API Ninja: chưa đăng nhập là 401 `{code, message, fields}`.
+"""Lỗi chung của API Ninja: `{code, message, fields}` cho 401, DomainError, lỗi schema
+và HttpError.
 
-Chưa có endpoint thật nào cần đăng nhập (story 1.3/1.4 thêm), nên test dựng một
-NinjaAPI tạm có route cần đăng nhập và gắn cùng handler qua `register_error_handlers`.
+Test dựng một NinjaAPI tạm với route giả (cần đăng nhập, ném DomainError, nhận body
+schema) và gắn cùng handler qua `register_error_handlers`, để không phụ thuộc endpoint
+thật. Enum mã lỗi được so với bảng "Danh mục `code`" của spine.
 """
 
 from __future__ import annotations
@@ -11,16 +13,26 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
+from django.test import Client
 from django.test import RequestFactory
 from ninja import NinjaAPI
+from ninja import Schema
 from ninja.errors import AuthenticationError
+from ninja.errors import HttpError
+from ninja.errors import ValidationError
 from ninja.security import SessionAuth
 from ninja.testing import TestClient
 
 from config.api import api as internal_api
+from mis.common.errors import CSRF_FAILED_MESSAGE
+from mis.common.errors import ERROR_MESSAGES
+from mis.common.errors import ERROR_STATUS
+from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.errors import error_body
 from mis.common.errors import register_error_handlers
+from mis.common.errors import validation_fields
+from mis.identity.tests.factories import UserFactory
 
 if TYPE_CHECKING:
     from mis.identity.models import User
@@ -79,3 +91,211 @@ def test_error_body_shape():
         "message": "Khác",
         "fields": {"username": ["Bắt buộc."]},
     }
+
+
+# Bảng "Danh mục `code`" trong spine (quy ước nhất quán), đúng thứ tự.
+SPINE_CODES = [
+    "NOT_AUTHENTICATED",
+    "SESSION_EXPIRED",
+    "PASSWORD_CHANGE_REQUIRED",
+    "PERMISSION_DENIED",
+    "NOT_FOUND",
+    "VALIDATION_ERROR",
+    "REASON_REQUIRED",
+    "HC_VIOLATION",
+    "SLOT_TAKEN",
+    "INVALID_TRANSITION",
+    "STALE_VERSION",
+    "TARGET_CHANGED",
+    "CONTAINER_HELD",
+    "VISIT_CONFLICT",
+    "NO_FEASIBLE_SLOT",
+    "JOB_EXPIRED",
+    "JOB_TOKEN_INVALID",
+    "JOB_PAYLOAD_MISMATCH",
+    "UNDO_NOT_ALLOWED",
+    "BLOCKS_BUSY",
+    "CONFLICT_RETRY",
+    "IDEMPOTENCY_MISMATCH",
+    "RATE_LIMITED",
+    "ACCOUNT_LOCKED",
+]
+# Spine, dòng "Dạng lỗi": chỉ dùng các mã HTTP này.
+ALLOWED_STATUSES = {401, 403, 404, 409, 422, 429}
+
+
+def test_error_code_enum_is_exactly_the_spine_catalogue():
+    assert [code.value for code in ErrorCode] == SPINE_CODES
+    assert len(ErrorCode) == 24  # noqa: PLR2004
+
+
+@pytest.mark.parametrize("code", list(ErrorCode), ids=str)
+def test_every_code_has_a_vietnamese_message_and_an_allowed_status(code: ErrorCode):
+    message = ERROR_MESSAGES[code]
+    assert message.strip()
+    assert message.endswith(".")
+    assert ERROR_STATUS[code] in ALLOWED_STATUSES
+
+
+def test_status_of_codes_this_story_uses():
+    assert ERROR_STATUS[ErrorCode.NOT_AUTHENTICATED] == HTTPStatus.UNAUTHORIZED
+    assert ERROR_STATUS[ErrorCode.PASSWORD_CHANGE_REQUIRED] == HTTPStatus.FORBIDDEN
+    assert ERROR_STATUS[ErrorCode.PERMISSION_DENIED] == HTTPStatus.FORBIDDEN
+    assert ERROR_STATUS[ErrorCode.VALIDATION_ERROR] == HTTPStatus.UNPROCESSABLE_ENTITY
+
+
+class EchoIn(Schema):
+    name: str
+    count: int
+
+
+@temp_api.post("/tu-choi")
+def refuse(request, payload: EchoIn):
+    if payload.name == "trung":
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={"name": ["Tên đã có."]},
+        )
+    if payload.name == "khoa":
+        raise DomainError(ErrorCode.SLOT_TAKEN, message="Ô F5-31-2-1 vừa được gán.")
+    raise DomainError(ErrorCode.PERMISSION_DENIED)
+
+
+@pytest.mark.django_db
+def test_domain_error_returns_common_body_with_default_message_and_status(user: User):
+    response = client.post("/tu-choi", json={"name": "a", "count": 1}, user=user)
+
+    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert response.json() == {
+        "code": "PERMISSION_DENIED",
+        "message": ERROR_MESSAGES[ErrorCode.PERMISSION_DENIED],
+        "fields": {},
+    }
+
+
+@pytest.mark.django_db
+def test_domain_error_keeps_custom_message_and_fields(user: User):
+    conflict = client.post("/tu-choi", json={"name": "khoa", "count": 1}, user=user)
+    invalid = client.post("/tu-choi", json={"name": "trung", "count": 1}, user=user)
+
+    assert conflict.status_code == HTTPStatus.CONFLICT
+    assert conflict.json() == {
+        "code": "SLOT_TAKEN",
+        "message": "Ô F5-31-2-1 vừa được gán.",
+        "fields": {},
+    }
+    assert invalid.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert invalid.json() == {
+        "code": "VALIDATION_ERROR",
+        "message": ERROR_MESSAGES[ErrorCode.VALIDATION_ERROR],
+        "fields": {"name": ["Tên đã có."]},
+    }
+
+
+@pytest.mark.django_db
+def test_ninja_schema_error_is_422_validation_error_by_field_name(user: User):
+    response = client.post("/tu-choi", json={"count": "nhieu"}, user=user)
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json() == {
+        "code": "VALIDATION_ERROR",
+        "message": ERROR_MESSAGES[ErrorCode.VALIDATION_ERROR],
+        "fields": {
+            "name": ["Bắt buộc nhập."],
+            "count": ["Phải là số nguyên."],
+        },
+    }
+
+
+def test_validation_fields_names_and_fallback():
+    errors = [
+        # Tham số query đơn: (nguồn, tên).
+        {"type": "int_parsing", "loc": ("query", "limit"), "msg": "x"},
+        # Trường lồng trong body schema.
+        {"type": "missing", "loc": ("body", "payload", "items", 0, "name"), "msg": "x"},
+        {
+            "type": "string_too_short",
+            "loc": ("body", "payload", "code"),
+            "ctx": {"min_length": 3},
+        },
+        # Loại lạ dùng câu chung; câu trùng chỉ giữ một.
+        {"type": "la", "loc": ("body", "payload", "code"), "msg": "x"},
+        {"type": "khac", "loc": ("body", "payload", "code"), "msg": "x"},
+        # Lỗi không có loc (vd. phân trang của Ninja) không gắn vào trường nào.
+        {"cursor": "Invalid Cursor"},
+    ]
+
+    assert validation_fields(errors) == {
+        "limit": ["Phải là số nguyên."],
+        "items.0.name": ["Bắt buộc nhập."],
+        "code": ["Cần ít nhất 3 ký tự.", "Giá trị không hợp lệ."],
+    }
+
+
+def test_internal_api_registers_domain_and_validation_handlers():
+    assert internal_api._lookup_exception_handler(  # noqa: SLF001
+        DomainError(ErrorCode.NOT_FOUND),
+    )
+    assert internal_api._lookup_exception_handler(ValidationError([]))  # noqa: SLF001
+
+
+@temp_api.get("/http-error/{status}", auth=None)
+def raise_http_error(request, status: int):
+    raise HttpError(status, "Lỗi của Ninja")
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "expected_status"),
+    [
+        (401, "NOT_AUTHENTICATED", 401),
+        (403, "PERMISSION_DENIED", 403),
+        (404, "NOT_FOUND", 404),
+        (429, "RATE_LIMITED", 429),
+        # 4xx khác, gồm 400 (body không đọc được), là sai đầu vào.
+        (400, "VALIDATION_ERROR", 422),
+        (405, "VALIDATION_ERROR", 422),
+    ],
+)
+def test_ninja_http_error_returns_common_body(status, code, expected_status):
+    response = client.get(f"/http-error/{status}")
+
+    assert response.status_code == expected_status
+    assert response.json() == {
+        "code": code,
+        "message": ERROR_MESSAGES[ErrorCode(code)],
+        "fields": {},
+    }
+
+
+@pytest.mark.django_db
+def test_csrf_failure_on_a_real_endpoint_returns_common_403():
+    browser = Client(enforce_csrf_checks=True)
+    browser.force_login(UserFactory.create(must_change_password=True))
+
+    response = browser.post(
+        "/api/password/initial",
+        data={"new_password": "Mat-khau-moi-123", "new_password_confirm": "x"},
+        content_type="application/json",
+    )
+
+    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert response.json() == {
+        "code": "PERMISSION_DENIED",
+        "message": CSRF_FAILED_MESSAGE,
+        "fields": {},
+    }
+
+
+@pytest.mark.django_db
+def test_unparseable_body_on_a_real_endpoint_is_422_validation_error():
+    browser = Client()
+    browser.force_login(UserFactory.create(must_change_password=True))
+
+    response = browser.post(
+        "/api/password/initial",
+        data="{khong-phai-json",
+        content_type="application/json",
+    )
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["code"] == "VALIDATION_ERROR"

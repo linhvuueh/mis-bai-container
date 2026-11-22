@@ -9,3 +9,4 @@ class MetaOut(Schema):
     server_now: datetime
     session_idle_timeout_seconds: int
     session_expiry_warning_seconds: int
+    password_min_length: int

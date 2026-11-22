@@ -1,5 +1,5 @@
 import { Eye, EyeOff, OctagonX } from 'lucide-react'
-import { useId, useState, type ComponentProps } from 'react'
+import { useId, useState, type ComponentProps, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { cn } from '@/lib/utils'
@@ -15,6 +15,8 @@ type InputFieldProps = Omit<ComponentProps<'input'>, 'size'> & {
   size?: 'default' | 'field'
   /** id khác cần đọc kèm, ví dụ thông điệp chung của form. */
   describedBy?: string
+  /** Gợi ý luôn hiện dưới ô (ví dụ luật mật khẩu), đọc kèm sau dòng lỗi. */
+  hint?: ReactNode
   /** Lớp cho khối bao (nhãn + ô + dòng lỗi). */
   className?: string
 }
@@ -24,6 +26,7 @@ function InputField({
   error,
   size = 'default',
   describedBy,
+  hint,
   className,
   id,
   type = 'text',
@@ -34,10 +37,13 @@ function InputField({
   const autoId = useId()
   const inputId = id ?? autoId
   const errorId = `${inputId}-loi`
+  const hintId = `${inputId}-goi-y`
   const [revealed, setRevealed] = useState(false)
   const isPassword = type === 'password'
   const isField = size === 'field'
-  const describedByIds = [describedBy, error ? errorId : undefined].filter(Boolean).join(' ')
+  const describedByIds = [describedBy, error ? errorId : undefined, hint ? hintId : undefined]
+    .filter(Boolean)
+    .join(' ')
 
   return (
     <div className={cn('flex min-w-0 flex-col', className)}>
@@ -92,6 +98,11 @@ function InputField({
           <OctagonX aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{error}</span>
         </p>
+      )}
+      {hint && (
+        <div id={hintId} className="body-sm mt-2 text-pretty text-slate">
+          {hint}
+        </div>
       )}
     </div>
   )

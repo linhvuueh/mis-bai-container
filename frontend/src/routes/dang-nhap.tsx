@@ -4,16 +4,17 @@ import { ArrowRight, Lock, OctagonX } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import ctaPort from '@/assets/cta-port.jpg'
 import { Button } from '@/components/ui/button'
 import { InputField } from '@/components/ui/input-field'
-import { getSession, login } from '@/lib/auth'
+import { AuthFrame } from '@/features/auth/auth-frame'
+import { login } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/document-title'
-import { ErrorCode, toApiError, type ApiError } from '@/lib/errors'
+import { ErrorCode, errorForStatus, toApiError, type ApiError } from '@/lib/errors'
+import { getMe, pathAfterLogin, type Me } from '@/lib/me'
 
-// C2 · Đăng nhập. Bề mặt: Đăng nhập · Chế độ: Thuyết phục nhẹ · Núm 3/2/3 · Theme: luôn
-// sáng (class `light`). Bố cục theo mock dang-nhap.html: thẻ form bên trái, ảnh cảng
-// đặt trơn bên phải; dưới 900px một cột, bỏ ảnh.
+// C2 · Đăng nhập, trong khung C2 dùng chung (src/features/auth/auth-frame.tsx). Đăng nhập
+// xong thì đi theo cờ của GET /api/me: còn cờ phải đổi mật khẩu thì sang bước "Đặt mật
+// khẩu mới", không thì vào trang chào.
 
 type EntryPoint = 'noi-bo' | 'khach-hang'
 
@@ -32,13 +33,13 @@ export const Route = createFileRoute('/dang-nhap')({
     return { 'loi-vao': value === 'khach-hang' || value === 'noi-bo' ? value : undefined }
   },
   beforeLoad: async () => {
-    let signedIn = false
+    let me: Me | null = null
     try {
-      signedIn = (await getSession()) !== null
+      me = await getMe()
     } catch {
       // Máy chủ chưa trả lời: vẫn hiện form, lỗi hiện khi bấm Đăng nhập.
     }
-    if (signedIn) throw redirect({ to: '/trang-chao', replace: true })
+    if (me) throw redirect({ to: pathAfterLogin(me), replace: true })
   },
   component: LoginPage,
 })
@@ -85,9 +86,14 @@ function LoginPage() {
   }, [lock])
 
   const signIn = useMutation({
-    mutationFn: (credentials: { username: string; password: string }) =>
-      login(credentials.username, credentials.password),
-    onSuccess: () => navigate({ to: '/trang-chao', replace: true }),
+    mutationFn: async (credentials: { username: string; password: string }) => {
+      await login(credentials.username, credentials.password)
+      // Cờ phải đổi mật khẩu chỉ có ở /api/me (user của allauth không mang cờ này).
+      const me = await getMe()
+      if (!me) throw errorForStatus(401)
+      return me
+    },
+    onSuccess: (me) => navigate({ to: pathAfterLogin(me), replace: true }),
     onError: (error, credentials) => {
       const apiError = toApiError(error)
       // Giữ tên đăng nhập, xóa mật khẩu (mock trạng thái a).
@@ -135,141 +141,104 @@ function LoginPage() {
   const switchLastWord = switchWords.pop()
 
   return (
-    <div className="light min-h-svh bg-canvas text-ink">
-      <a
-        href="#noi-dung"
-        className="sr-only rounded-md bg-ink px-4 py-3 font-medium text-panel no-underline focus:not-sr-only focus:absolute focus:top-4 focus:left-4 focus:z-10"
-      >
-        {t('skipToContent')}
-      </a>
-
-      <div className="mx-auto box-content max-w-[560px] px-[clamp(16px,4vw,48px)] landing:max-w-page-max">
-        <header className="flex h-16 items-center justify-between gap-4 landing:h-24">
-          <p className="text-base leading-[1.25] font-medium">{t('app.name')}</p>
-          {/* Nút "Về trang chủ" ẩn cho tới khi có landing (Epic 9). */}
-        </header>
-
-        <main id="noi-dung" className="pb-6 landing:pb-12">
-          <div className="grid grid-cols-1 gap-6 landing:min-h-[max(37.5rem,calc(100svh-9rem))] landing:grid-cols-2">
-            <section
-              aria-labelledby={HEADING_ID}
-              className="flex min-w-0 flex-col justify-between rounded-2xl bg-panel p-6 landing:rounded-3xl landing:p-8"
-            >
-              <div>
-                <h1 id={HEADING_ID} ref={headingRef} tabIndex={-1} className="display-section">
-                  {t(`login.entry.${entry}.heading`)}
-                </h1>
-                <p className="lead mt-4 max-w-[52ch] text-slate">{t(`login.entry.${entry}.lead`)}</p>
-              </div>
-
-              <form
-                noValidate
-                aria-labelledby={HEADING_ID}
-                onSubmit={handleSubmit}
-                className="my-8 flex flex-col"
-              >
-                {formError && (
-                  <p
-                    ref={messageRef}
-                    id={MESSAGE_ID}
-                    role="alert"
-                    tabIndex={-1}
-                    className="mb-6 flex items-start gap-2 rounded-sm text-base leading-normal font-medium text-destructive focus-visible:outline-offset-4"
-                  >
-                    {formError.code === ErrorCode.TOO_MANY_LOGIN_ATTEMPTS ? (
-                      <Lock aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
-                    ) : (
-                      <OctagonX aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
-                    )}
-                    <span>{formError.message}</span>
-                  </p>
-                )}
-
-                <div className="flex flex-col gap-6">
-                  <InputField
-                    ref={usernameRef}
-                    label={t('login.username')}
-                    size="field"
-                    required
-                    name="username"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    value={username}
-                    onChange={(event) => {
-                      setUsername(event.target.value)
-                      setFieldErrors((errors) => ({ ...errors, username: undefined }))
-                    }}
-                    error={fieldErrors.username}
-                    describedBy={formError ? MESSAGE_ID : undefined}
-                  />
-                  <InputField
-                    ref={passwordRef}
-                    label={t('login.password')}
-                    size="field"
-                    type="password"
-                    required
-                    name="password"
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(event) => {
-                      setPassword(event.target.value)
-                      setFieldErrors((errors) => ({ ...errors, password: undefined }))
-                    }}
-                    error={fieldErrors.password}
-                    describedBy={formError ? MESSAGE_ID : undefined}
-                  />
-                </div>
-
-                <Button
-                  type="submit"
-                  size="landing"
-                  className="mt-8 w-full"
-                  pending={signIn.isPending}
-                  aria-disabled={isLocked || undefined}
-                  aria-describedby={isLocked ? MESSAGE_ID : undefined}
-                >
-                  {signIn.isPending ? t('login.submitting') : t('login.submit')}
-                </Button>
-                <p className="body-sm mt-4 text-pretty text-slate">{t('login.forgotPassword')}</p>
-              </form>
-
-              <div className="border-t border-line pt-6">
-                <p className="body-sm mb-1 text-slate">{t(`login.entry.${other}.group`)}</p>
-                <Link
-                  to="/dang-nhap"
-                  search={{ 'loi-vao': other }}
-                  className="group inline rounded-md py-3 text-base leading-normal font-medium underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2"
-                >
-                  {switchWords.join(' ')}{' '}
-                  <span className="whitespace-nowrap">
-                    {switchLastWord}
-                    <ArrowRight
-                      aria-hidden="true"
-                      className="ml-2 inline-block size-5 align-[-4px] transition-transform duration-(--m-out) ease-control group-hover:translate-x-0.5 group-hover:duration-(--m-in) motion-reduce:transition-none motion-reduce:group-hover:translate-x-0"
-                    />
-                  </span>
-                </Link>
-              </div>
-            </section>
-
-            {/* Ảnh render cảnh 0 của landing, đặt trơn: không phủ, không chữ đè.
-                Dưới 900px bị ẩn; `lazy` để điện thoại không tải ảnh. */}
-            <figure className="m-0 hidden min-w-0 overflow-hidden rounded-3xl bg-mist landing:block">
-              <img
-                src={ctaPort}
-                alt=""
-                width={1920}
-                height={1080}
-                loading="lazy"
-                decoding="async"
-                className="block size-full object-cover object-[58%_50%]"
-              />
-            </figure>
-          </div>
-        </main>
+    <AuthFrame labelledBy={HEADING_ID}>
+      <div>
+        <h1 id={HEADING_ID} ref={headingRef} tabIndex={-1} className="display-section">
+          {t(`login.entry.${entry}.heading`)}
+        </h1>
+        <p className="lead mt-4 max-w-[52ch] text-slate">{t(`login.entry.${entry}.lead`)}</p>
       </div>
-    </div>
+
+      <form
+        noValidate
+        aria-labelledby={HEADING_ID}
+        onSubmit={handleSubmit}
+        className="my-8 flex flex-col"
+      >
+        {formError && (
+          <p
+            ref={messageRef}
+            id={MESSAGE_ID}
+            role="alert"
+            tabIndex={-1}
+            className="mb-6 flex items-start gap-2 rounded-sm text-base leading-normal font-medium text-destructive focus-visible:outline-offset-4"
+          >
+            {formError.code === ErrorCode.TOO_MANY_LOGIN_ATTEMPTS ? (
+              <Lock aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+            ) : (
+              <OctagonX aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+            )}
+            <span>{formError.message}</span>
+          </p>
+        )}
+
+        <div className="flex flex-col gap-6">
+          <InputField
+            ref={usernameRef}
+            label={t('login.username')}
+            size="field"
+            required
+            name="username"
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={username}
+            onChange={(event) => {
+              setUsername(event.target.value)
+              setFieldErrors((errors) => ({ ...errors, username: undefined }))
+            }}
+            error={fieldErrors.username}
+            describedBy={formError ? MESSAGE_ID : undefined}
+          />
+          <InputField
+            ref={passwordRef}
+            label={t('login.password')}
+            size="field"
+            type="password"
+            required
+            name="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => {
+              setPassword(event.target.value)
+              setFieldErrors((errors) => ({ ...errors, password: undefined }))
+            }}
+            error={fieldErrors.password}
+            describedBy={formError ? MESSAGE_ID : undefined}
+          />
+        </div>
+
+        <Button
+          type="submit"
+          size="landing"
+          className="mt-8 w-full"
+          pending={signIn.isPending}
+          aria-disabled={isLocked || undefined}
+          aria-describedby={isLocked ? MESSAGE_ID : undefined}
+        >
+          {signIn.isPending ? t('login.submitting') : t('login.submit')}
+        </Button>
+        <p className="body-sm mt-4 text-pretty text-slate">{t('login.forgotPassword')}</p>
+      </form>
+
+      <div className="border-t border-line pt-6">
+        <p className="body-sm mb-1 text-slate">{t(`login.entry.${other}.group`)}</p>
+        <Link
+          to="/dang-nhap"
+          search={{ 'loi-vao': other }}
+          className="group inline rounded-md py-3 text-base leading-normal font-medium underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2"
+        >
+          {switchWords.join(' ')}{' '}
+          <span className="whitespace-nowrap">
+            {switchLastWord}
+            <ArrowRight
+              aria-hidden="true"
+              className="ml-2 inline-block size-5 align-[-4px] transition-transform duration-(--m-out) ease-control group-hover:translate-x-0.5 group-hover:duration-(--m-in) motion-reduce:transition-none motion-reduce:group-hover:translate-x-0"
+            />
+          </span>
+        </Link>
+      </div>
+    </AuthFrame>
   )
 }

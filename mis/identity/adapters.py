@@ -15,6 +15,7 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError
 
 from mis.common.roles import Role
+from mis.identity import services
 
 if typing.TYPE_CHECKING:
     from typing import Any
@@ -31,8 +32,8 @@ LOCKED_MESSAGE = (
 
 
 def user_display(user: User) -> str:
-    """Tên hiển thị (ACCOUNT_USER_DISPLAY): tên, chưa có tên thì tên đăng nhập."""
-    return user.name or user.username
+    """Tên hiển thị (ACCOUNT_USER_DISPLAY), cùng cách với GET /api/me."""
+    return services.display_name(user)
 
 
 def login_lock_minutes(request: HttpRequest, key: str, now: float | None = None) -> int:

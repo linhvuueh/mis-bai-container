@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { GetMetaData, GetMetaResponses } from './types.gen';
+import type { GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, SetInitialPasswordData, SetInitialPasswordResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -19,8 +19,44 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
 };
 
 /**
+ * Get Me
+ *
+ * Người dùng đang đăng nhập: tên, vai trò, cờ phải đặt mật khẩu mới.
+ */
+export const getMe = <ThrowOnError extends boolean = false>(options?: Options<GetMeData, ThrowOnError>): RequestResult<GetMeResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetMeResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/me',
+    ...options
+});
+
+/**
  * Get Meta
  *
- * Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên).
+ * Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên, luật mật khẩu).
  */
 export const getMeta = <ThrowOnError extends boolean = false>(options?: Options<GetMetaData, ThrowOnError>): RequestResult<GetMetaResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetMetaResponses, unknown, ThrowOnError>({ url: '/api/meta', ...options });
+
+/**
+ * Set Initial Password
+ *
+ * Đặt mật khẩu mới ở lần đăng nhập đầu (chỉ khi tài khoản còn cờ phải đổi).
+ *
+ * Lưu xong thì cờ tắt; phiên này vẫn dùng được, các phiên khác của tài khoản bị hủy.
+ */
+export const setInitialPassword = <ThrowOnError extends boolean = false>(options: Options<SetInitialPasswordData, ThrowOnError>): RequestResult<SetInitialPasswordResponses, unknown, ThrowOnError> => (options.client ?? client).post<SetInitialPasswordResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/password/initial',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
