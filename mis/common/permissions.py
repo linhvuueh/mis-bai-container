@@ -1,0 +1,90 @@
+"""Ma trận quyền của API nội bộ (AD-18, NFR-07): chép PRD §6, tra theo operation_id.
+
+MỖI API MỚI của NinjaAPI nội bộ (`config/api.py`) PHẢI thêm đúng một dòng vào
+`PERMISSIONS`, lấy theo cột vai trò của FR tương ứng trong bảng "Ma trận quyền"
+ở PRD §6. Giá trị của dòng là một trong hai:
+- `PUBLIC`: gọi được khi chưa đăng nhập;
+- một tập `Role`: chỉ các vai trò này được gọi, vai trò khác nhận 403
+  `PERMISSION_DENIED`.
+
+Operation không có dòng bị từ chối (403) với mọi vai trò, và test
+`mis/common/tests/test_permissions.py` fail, nêu tên operation thiếu dòng hoặc
+dòng thừa. Phạm vi "(r)" (chỉ dữ liệu của doanh nghiệp mình / RTG mình) không nằm
+ở đây: services lọc theo tác nhân.
+
+Python thuần, không import django, để `rules/` cũng dùng được. `common` không
+import `identity`: nơi gọi đọc vai trò của user bằng `getattr(user, "role", None)`.
+Kiểm quyền lúc chạy nằm ở `mis/common/auth.py`; `GET /api/me` trả
+`permissions_for(role)`.
+"""
+
+from __future__ import annotations
+
+from enum import Enum
+from typing import Final
+
+from mis.common.roles import Role
+
+
+class Public(Enum):
+    """Dòng công khai: không cần đăng nhập."""
+
+    PUBLIC = "PUBLIC"
+
+
+PUBLIC: Final = Public.PUBLIC
+ALL_ROLES: Final = frozenset(Role)
+
+type Rule = Public | frozenset[Role]
+
+# operation_id -> PUBLIC hoặc tập vai trò được gọi. Dict literal: ruff (F601, chạy trong
+# pre-commit và CI) báo khi một operation_id được khai hai lần.
+PERMISSIONS: dict[str, Rule] = {
+    # Cấu hình runtime SPA đọc trước khi đăng nhập (ngưỡng phiên, luật mật khẩu).
+    "get_meta": PUBLIC,
+    # FR-22 (áp dụng cho mọi vai trò): người dùng đang đăng nhập, vai trò, quyền.
+    "get_me": ALL_ROLES,
+    # FR-22, FR-23: đặt mật khẩu mới ở lần đăng nhập đầu.
+    "set_initial_password": ALL_ROLES,
+}
+
+
+def _as_role(value: object) -> Role | None:
+    """Vai trò đọc từ user (chuỗi chữ HOA hoặc `Role`); giá trị lạ thì None."""
+    try:
+        return Role(value)
+    except ValueError:
+        return None
+
+
+def is_public(operation_id: str) -> bool:
+    return PERMISSIONS.get(operation_id) is PUBLIC
+
+
+def allowed(operation_id: str, role: object) -> bool:
+    """Người dùng có vai trò `role` có được gọi operation này không.
+
+    Operation không có dòng thì False. Dòng công khai thì True với mọi vai trò.
+    """
+    rule = PERMISSIONS.get(operation_id)
+    if rule is None:
+        return False
+    if rule is PUBLIC:
+        return True
+    return _as_role(role) in rule
+
+
+def permissions_for(role: object) -> list[str]:
+    """Các `operation_id` (sắp xếp) mà vai trò được gọi, không gồm dòng công khai.
+
+    Cho `permissions` của `GET /api/me`: frontend ẩn hành động và chặn route chỉ
+    theo danh sách này, không chép ma trận.
+    """
+    current = _as_role(role)
+    if current is None:
+        return []
+    return sorted(
+        operation_id
+        for operation_id, rule in PERMISSIONS.items()
+        if rule is not PUBLIC and current in rule
+    )

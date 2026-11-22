@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from mis.common.permissions import permissions_for
 from mis.identity import services as identity_services
 
 if TYPE_CHECKING:
@@ -19,8 +20,9 @@ if TYPE_CHECKING:
 class Me:
     """Người dùng đang đăng nhập, cho GET /api/me (AD-15, AD-18).
 
-    `reporting` gộp dữ liệu của nhiều module; hiện chỉ có phần của `identity`. Story 1.4
-    thêm doanh nghiệp và `permissions`; Epic 4, 5 thêm phân công ca và làn đang chọn.
+    `reporting` gộp dữ liệu của nhiều module; hiện có phần của `identity` và
+    `permissions` sinh từ ma trận quyền của `common`. Story 1.7 thêm doanh nghiệp;
+    Epic 4, 5 thêm phân công ca và làn đang chọn.
     """
 
     username: str
@@ -28,6 +30,8 @@ class Me:
     role: Role
     role_label: str
     must_change_password: bool
+    # operation_id (sắp xếp) vai trò được gọi, không gồm API công khai.
+    permissions: list[str]
 
 
 def get_me(user: User) -> Me:
@@ -39,4 +43,5 @@ def get_me(user: User) -> Me:
         role=account.role,
         role_label=account.role.label,
         must_change_password=account.must_change_password,
+        permissions=permissions_for(account.role),
     )

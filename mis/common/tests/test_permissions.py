@@ -1,0 +1,500 @@
+"""I/O Matrix story 1.4: ma trận quyền theo `operation_id` (AD-18, NFR-07).
+
+- Ma trận khớp OpenAPI nội bộ: mỗi operation có đúng một dòng, không có dòng thừa.
+- NinjaAPI tạm, gắn cùng `PermissionAuth`, decorator ma trận và handler lỗi như API
+  thật: một operation chỉ cho GATE, một operation thiếu dòng, một operation công
+  khai; gọi bằng phiên của từng vai trò trong 5 vai trò và khi chưa đăng nhập.
+- API thật: gọi mọi operation bằng phiên của cả 5 vai trò, qua chuỗi middleware thật;
+  kết quả khớp ma trận.
+"""
+
+from __future__ import annotations
+
+from http import HTTPStatus
+from typing import Any
+
+import pytest
+from asgiref.sync import async_to_sync
+from django.test import Client
+from ninja import NinjaAPI
+from ninja import Schema
+from ninja.errors import ConfigError
+from ninja.security import SessionAuth
+from ninja.testing import TestAsyncClient
+from ninja.testing import TestClient
+
+from config.api import api as internal_api
+from mis.common.auth import PermissionAuth
+from mis.common.auth import register_permission_matrix
+from mis.common.errors import CSRF_FAILED_MESSAGE
+from mis.common.errors import ERROR_MESSAGES
+from mis.common.errors import ErrorCode
+from mis.common.errors import register_error_handlers
+from mis.common.permissions import ALL_ROLES
+from mis.common.permissions import PERMISSIONS
+from mis.common.permissions import PUBLIC
+from mis.common.permissions import allowed
+from mis.common.permissions import is_public
+from mis.common.permissions import permissions_for
+from mis.common.roles import Role
+from mis.identity.tests.factories import UserFactory
+
+PERMISSION_DENIED_BODY = {
+    "code": "PERMISSION_DENIED",
+    "message": ERROR_MESSAGES[ErrorCode.PERMISSION_DENIED],
+    "fields": {},
+}
+NOT_AUTHENTICATED_BODY = {
+    "code": "NOT_AUTHENTICATED",
+    "message": ERROR_MESSAGES[ErrorCode.NOT_AUTHENTICATED],
+    "fields": {},
+}
+
+
+def assert_denied(response) -> None:
+    assert response.status_code == HTTPStatus.FORBIDDEN
+    assert response.json() == PERMISSION_DENIED_BODY
+
+
+def assert_not_authenticated(response) -> None:
+    assert response.status_code == HTTPStatus.UNAUTHORIZED
+    assert response.json() == NOT_AUTHENTICATED_BODY
+
+
+def expected_permissions(role: Role) -> list[str]:
+    """Đọc thẳng từ `PERMISSIONS`: dòng không công khai có vai trò này, sắp xếp."""
+    return sorted(
+        operation_id
+        for operation_id, rule in PERMISSIONS.items()
+        if rule is not PUBLIC and role in rule
+    )
+
+
+# ---------------------------------------------------------------------------
+# Ma trận khớp OpenAPI nội bộ.
+# ---------------------------------------------------------------------------
+
+
+def operation_ids(schema: dict[str, Any]) -> list[str]:
+    return [
+        operation["operationId"]
+        for path_item in schema["paths"].values()
+        for operation in path_item.values()
+    ]
+
+
+def check_matrix_matches(schema: dict[str, Any]) -> None:
+    """Mỗi operation của schema có đúng một dòng ma trận; không có dòng thừa."""
+    ids = operation_ids(schema)
+    duplicates = sorted(
+        {operation_id for operation_id in ids if ids.count(operation_id) > 1},
+    )
+    missing = sorted(set(ids) - set(PERMISSIONS))
+    extra = sorted(set(PERMISSIONS) - set(ids))
+    assert not duplicates, (
+        "Nhiều operation dùng chung operation_id (mỗi operation cần một dòng riêng): "
+        + ", ".join(duplicates)
+    )
+    assert not missing, (
+        "Operation chưa có dòng trong ma trận quyền; thêm dòng theo PRD §6 vào "
+        "mis/common/permissions.py: " + ", ".join(missing)
+    )
+    assert not extra, (
+        "Ma trận quyền còn dòng của operation không có trong API nội bộ; xóa dòng ở "
+        "mis/common/permissions.py: " + ", ".join(extra)
+    )
+
+
+def test_every_internal_operation_has_exactly_one_matrix_row():
+    check_matrix_matches(internal_api.get_openapi_schema())
+
+
+def test_check_names_a_row_left_for_a_removed_operation(monkeypatch):
+    monkeypatch.setitem(PERMISSIONS, "list_da_xoa", ALL_ROLES)
+
+    with pytest.raises(AssertionError, match="list_da_xoa"):
+        check_matrix_matches(internal_api.get_openapi_schema())
+
+
+def test_current_rows():
+    assert PERMISSIONS == {
+        "get_meta": PUBLIC,
+        "get_me": ALL_ROLES,
+        "set_initial_password": ALL_ROLES,
+    }
+    assert frozenset(Role) == ALL_ROLES
+
+
+def test_every_row_is_public_or_a_non_empty_set_of_roles():
+    for operation_id, rule in PERMISSIONS.items():
+        if rule is PUBLIC:
+            continue
+        assert isinstance(rule, frozenset), operation_id
+        assert rule, operation_id
+        assert all(isinstance(role, Role) for role in rule), operation_id
+
+
+# ---------------------------------------------------------------------------
+# Hàm tra ma trận (Python thuần).
+# ---------------------------------------------------------------------------
+
+
+def test_allowed_reads_the_row(monkeypatch):
+    monkeypatch.setitem(PERMISSIONS, "chi_cong", frozenset({Role.GATE}))
+    monkeypatch.setitem(PERMISSIONS, "cong_khai", PUBLIC)
+
+    assert allowed("chi_cong", Role.GATE)
+    # Vai trò đọc từ user là chuỗi chữ HOA.
+    assert allowed("chi_cong", "GATE")
+    assert not allowed("chi_cong", Role.MANAGER)
+    assert not allowed("chi_cong", None)
+    assert not allowed("chi_cong", "KHONG_CO")
+    # Dòng công khai: mọi vai trò.
+    assert allowed("cong_khai", Role.CUSTOMER)
+    assert allowed("cong_khai", None)
+    assert is_public("cong_khai")
+    assert not is_public("chi_cong")
+
+
+@pytest.mark.parametrize("role", [*Role, None], ids=str)
+def test_operation_without_a_row_is_never_allowed(role):
+    assert not allowed("khong_co_dong", role)
+    assert not is_public("khong_co_dong")
+
+
+def test_permissions_for_lists_sorted_non_public_rows_of_the_role(monkeypatch):
+    monkeypatch.setitem(PERMISSIONS, "a_chi_cong", frozenset({Role.GATE}))
+    monkeypatch.setitem(PERMISSIONS, "b_cong_khai", PUBLIC)
+
+    gate = permissions_for(Role.GATE)
+    manager = permissions_for("MANAGER")
+
+    assert gate == expected_permissions(Role.GATE)
+    assert manager == expected_permissions(Role.MANAGER)
+    assert "a_chi_cong" in gate
+    assert "a_chi_cong" not in manager
+    assert "b_cong_khai" not in gate + manager
+    assert permissions_for(None) == []
+    assert permissions_for("KHONG_CO") == []
+
+
+# ---------------------------------------------------------------------------
+# NinjaAPI tạm, gắn ma trận giống API thật.
+# ---------------------------------------------------------------------------
+
+temp_api = NinjaAPI(urls_namespace="test-common-permissions", auth=PermissionAuth())
+register_error_handlers(temp_api)
+register_permission_matrix(temp_api)
+
+
+class NoteIn(Schema):
+    note: str
+
+
+@temp_api.get("/chi-cong", operation_id="test_chi_cong")
+def gate_only(request):
+    return {"ok": True}
+
+
+@temp_api.post("/chi-cong/ghi", operation_id="test_chi_cong_ghi")
+def gate_only_write(request, payload: NoteIn):
+    return {"ok": True}
+
+
+@temp_api.get("/thieu-dong", operation_id="test_thieu_dong")
+def missing_row(request):
+    return {"ok": True}
+
+
+@temp_api.get("/cong-khai", operation_id="test_cong_khai")
+def public(request):
+    return {"ok": True}
+
+
+@temp_api.get("/chi-cong/bat-dong-bo", operation_id="test_chi_cong_async")
+async def gate_only_async(request):
+    return {"ok": True}
+
+
+temp_client = TestClient(temp_api)
+temp_async_client = TestAsyncClient(temp_api)
+
+
+@pytest.fixture
+def temp_rows(monkeypatch) -> None:
+    """Dòng ma trận cho operation của API tạm (test_thieu_dong cố ý không có dòng)."""
+    monkeypatch.setitem(PERMISSIONS, "test_chi_cong", frozenset({Role.GATE}))
+    monkeypatch.setitem(PERMISSIONS, "test_chi_cong_ghi", frozenset({Role.GATE}))
+    monkeypatch.setitem(PERMISSIONS, "test_chi_cong_async", frozenset({Role.GATE}))
+    monkeypatch.setitem(PERMISSIONS, "test_cong_khai", PUBLIC)
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("temp_rows")
+@pytest.mark.parametrize("role", list(Role), ids=str)
+def test_only_the_listed_role_passes(role: Role):
+    response = temp_client.get("/chi-cong", user=UserFactory.create(role=role))
+
+    if role is Role.GATE:
+        assert response.status_code == HTTPStatus.OK
+    else:
+        assert_denied(response)
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("temp_rows")
+@pytest.mark.parametrize("role", list(Role), ids=str)
+def test_operation_without_a_row_is_403_for_every_role(role: Role):
+    assert_denied(temp_client.get("/thieu-dong", user=UserFactory.create(role=role)))
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("temp_rows")
+@pytest.mark.parametrize("role", list(Role), ids=str)
+def test_public_operation_passes_for_every_role(role: Role):
+    response = temp_client.get("/cong-khai", user=UserFactory.create(role=role))
+
+    assert response.status_code == HTTPStatus.OK
+
+
+@pytest.mark.usefixtures("temp_rows")
+@pytest.mark.parametrize("path", ["/chi-cong", "/thieu-dong"])
+def test_anonymous_is_401_not_403(path: str):
+    assert_not_authenticated(temp_client.get(path))
+
+
+@pytest.mark.usefixtures("temp_rows")
+def test_anonymous_can_call_a_public_operation():
+    assert temp_client.get("/cong-khai").status_code == HTTPStatus.OK
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("temp_rows")
+def test_matrix_is_checked_before_the_body_schema():
+    """Vai trò không có quyền nhận 403, không phải lỗi 422 của body."""
+    manager = temp_client.post(
+        "/chi-cong/ghi",
+        json={},
+        user=UserFactory.create(role=Role.MANAGER),
+    )
+    gate = temp_client.post(
+        "/chi-cong/ghi",
+        json={},
+        user=UserFactory.create(role=Role.GATE),
+    )
+    anonymous = temp_client.post("/chi-cong/ghi", json={})
+
+    assert_denied(manager)
+    assert gate.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert_not_authenticated(anonymous)
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("temp_rows")
+def test_async_operation_is_checked_too():
+    get = async_to_sync(temp_async_client.get)
+    path = "/chi-cong/bat-dong-bo"
+
+    gate = get(path, user=UserFactory.create(role=Role.GATE))
+    manager = get(path, user=UserFactory.create(role=Role.MANAGER))
+    anonymous = get(path)
+
+    assert gate.status_code == HTTPStatus.OK
+    assert_denied(manager)
+    assert_not_authenticated(anonymous)
+
+
+def test_check_names_a_new_operation_without_a_row():
+    """Operation mới thêm vào router mà chưa có dòng: test lệch OpenAPI nêu tên nó."""
+    with pytest.raises(AssertionError, match="test_thieu_dong"):
+        check_matrix_matches(temp_api.get_openapi_schema(path_prefix=""))
+
+
+@pytest.mark.django_db
+@pytest.mark.usefixtures("temp_rows")
+def test_without_the_decorator_every_call_is_denied():
+    """Quên `register_permission_matrix`: không biết operation nào nên từ chối hết,
+    kể cả operation có dòng công khai."""
+    bare_api = NinjaAPI(
+        urls_namespace="test-common-permissions-bare",
+        auth=PermissionAuth(),
+    )
+    register_error_handlers(bare_api)
+
+    @bare_api.get("/cong-khai", operation_id="test_cong_khai")
+    def bare_public(request):
+        return {"ok": True}
+
+    response = TestClient(bare_api).get("/cong-khai", user=UserFactory.create())
+
+    assert_denied(response)
+
+
+def test_endpoint_overriding_auth_is_a_config_error():
+    """Endpoint tự đặt `auth=None` (hay auth khác) là lách ma trận: lỗi lúc sinh URL."""
+    api = NinjaAPI(
+        urls_namespace="test-common-permissions-auth-none",
+        auth=PermissionAuth(),
+    )
+    register_permission_matrix(api)
+
+    @api.get("/lach", operation_id="test_lach", auth=None)
+    def bypass(request):
+        return {"ok": True}
+
+    with pytest.raises(ConfigError, match="test_lach"):
+        api.get_openapi_schema(path_prefix="")
+
+
+def test_endpoint_with_its_own_permission_auth_is_a_config_error():
+    """`auth=PermissionAuth(csrf=False)` ở endpoint bỏ kiểm CSRF: lỗi cấu hình."""
+    api = NinjaAPI(
+        urls_namespace="test-common-permissions-no-csrf",
+        auth=PermissionAuth(),
+    )
+    register_permission_matrix(api)
+
+    @api.post(
+        "/khong-csrf",
+        operation_id="test_khong_csrf",
+        auth=PermissionAuth(csrf=False),
+    )
+    def no_csrf(request):
+        return {"ok": True}
+
+    with pytest.raises(ConfigError, match="test_khong_csrf"):
+        api.get_openapi_schema(path_prefix="")
+
+
+def test_api_without_permission_auth_is_a_config_error():
+    api = NinjaAPI(urls_namespace="test-common-permissions-session", auth=SessionAuth())
+    register_permission_matrix(api)
+
+    @api.get("/phien", operation_id="test_phien")
+    def session_only(request):
+        return {"ok": True}
+
+    with pytest.raises(ConfigError, match="test_phien"):
+        api.get_openapi_schema(path_prefix="")
+
+
+def test_endpoint_without_operation_id_is_a_config_error():
+    """Không dùng id mặc định của Ninja (đường dẫn module + tên hàm) làm khóa quyền."""
+    api = NinjaAPI(
+        urls_namespace="test-common-permissions-no-id",
+        auth=PermissionAuth(),
+    )
+    register_permission_matrix(api)
+
+    @api.get("/khong-id")
+    def without_operation_id(request):
+        return {"ok": True}
+
+    with pytest.raises(ConfigError, match="without_operation_id"):
+        api.get_openapi_schema(path_prefix="")
+
+
+def test_public_row_on_a_write_method_is_a_config_error(monkeypatch):
+    """Dòng công khai không kiểm CSRF, nên chỉ được cho GET/HEAD/OPTIONS."""
+    monkeypatch.setitem(PERMISSIONS, "test_ghi_cong_khai", PUBLIC)
+    api = NinjaAPI(
+        urls_namespace="test-common-permissions-public-post",
+        auth=PermissionAuth(),
+    )
+    register_permission_matrix(api)
+
+    @api.post("/ghi-cong-khai", operation_id="test_ghi_cong_khai")
+    def public_write(request):
+        return {"ok": True}
+
+    with pytest.raises(ConfigError, match="test_ghi_cong_khai"):
+        api.get_openapi_schema(path_prefix="")
+
+
+# ---------------------------------------------------------------------------
+# API thật, qua chuỗi middleware thật (Client của Django).
+# ---------------------------------------------------------------------------
+
+# Cách gọi từng operation của API thật và mã HTTP khi ma trận cho qua. Lệnh ghi gửi body
+# sai schema: 422 nghĩa là đã qua ma trận (ma trận kiểm trước schema) mà không ghi gì.
+REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
+    "get_meta": ("get", "/api/meta", None, HTTPStatus.OK),
+    "get_me": ("get", "/api/me", None, HTTPStatus.OK),
+    "set_initial_password": (
+        "post",
+        "/api/password/initial",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+}
+
+
+def call_real(client: Client, operation_id: str):
+    method, path, body, _ = REAL_CALLS[operation_id]
+    if body is None:
+        return getattr(client, method)(path)
+    return getattr(client, method)(path, data=body, content_type="application/json")
+
+
+def test_real_calls_cover_every_matrix_row():
+    assert set(REAL_CALLS) == set(PERMISSIONS), (
+        "Thêm cách gọi operation mới vào REAL_CALLS để test gọi nó bằng phiên của cả 5 "
+        "vai trò (NFR-07)."
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("role", list(Role), ids=str)
+@pytest.mark.parametrize("operation_id", sorted(REAL_CALLS))
+def test_real_api_follows_the_matrix_for_each_role(
+    client: Client,
+    operation_id: str,
+    role: Role,
+):
+    client.force_login(UserFactory.create(role=role))
+
+    response = call_real(client, operation_id)
+
+    if allowed(operation_id, role):
+        assert response.status_code == REAL_CALLS[operation_id][3]
+    else:
+        assert_denied(response)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("operation_id", sorted(REAL_CALLS))
+def test_real_api_anonymous(client: Client, operation_id: str):
+    response = call_real(client, operation_id)
+
+    if is_public(operation_id):
+        assert response.status_code == REAL_CALLS[operation_id][3]
+    else:
+        assert_not_authenticated(response)
+
+
+@pytest.mark.django_db
+def test_anonymous_write_without_csrf_is_401_but_logged_in_is_403():
+    """Chưa đăng nhập thì 401 trước khi kiểm CSRF; đã đăng nhập, thiếu CSRF thì 403."""
+    body = {"new_password": "Mat-khau-moi-123", "new_password_confirm": "x"}
+    anonymous = Client(enforce_csrf_checks=True)
+    logged_in = Client(enforce_csrf_checks=True)
+    logged_in.force_login(UserFactory.create(must_change_password=True))
+
+    anonymous_response = anonymous.post(
+        "/api/password/initial",
+        data=body,
+        content_type="application/json",
+    )
+    logged_in_response = logged_in.post(
+        "/api/password/initial",
+        data=body,
+        content_type="application/json",
+    )
+
+    assert_not_authenticated(anonymous_response)
+    assert logged_in_response.status_code == HTTPStatus.FORBIDDEN
+    assert logged_in_response.json() == {
+        "code": "PERMISSION_DENIED",
+        "message": CSRF_FAILED_MESSAGE,
+        "fields": {},
+    }

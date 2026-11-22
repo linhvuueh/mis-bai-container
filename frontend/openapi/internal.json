@@ -30,6 +30,13 @@
             "title": "Must Change Password",
             "type": "boolean"
           },
+          "permissions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Permissions",
+            "type": "array"
+          },
           "role": {
             "$ref": "#/components/schemas/Role"
           },
@@ -47,7 +54,8 @@
           "display_name",
           "role",
           "role_label",
-          "must_change_password"
+          "must_change_password",
+          "permissions"
         ],
         "title": "MeOut",
         "type": "object"
@@ -94,7 +102,7 @@
       }
     },
     "securitySchemes": {
-      "SessionAuth": {
+      "PermissionAuth": {
         "in": "cookie",
         "name": "sessionid",
         "type": "apiKey"
@@ -110,7 +118,7 @@
   "paths": {
     "/api/me": {
       "get": {
-        "description": "Người dùng đang đăng nhập: tên, vai trò, cờ phải đặt mật khẩu mới.",
+        "description": "Người dùng đang đăng nhập: tên, vai trò, cờ phải đặt mật khẩu mới, quyền.",
         "operationId": "get_me",
         "parameters": [],
         "responses": {
@@ -127,7 +135,7 @@
         },
         "security": [
           {
-            "SessionAuth": []
+            "PermissionAuth": []
           }
         ],
         "summary": "Get Me",
@@ -153,6 +161,11 @@
             "description": "OK"
           }
         },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
         "summary": "Get Meta",
         "tags": [
           "meta"
@@ -181,7 +194,7 @@
         },
         "security": [
           {
-            "SessionAuth": []
+            "PermissionAuth": []
           }
         ],
         "summary": "Set Initial Password",

@@ -11,7 +11,8 @@ from mis.common.schemas import MetaOut
 router = Router(tags=["meta"])
 
 
-@router.get("/meta", response=MetaOut, operation_id="get_meta", auth=None)
+# Công khai vì ma trận quyền khai `get_meta` là PUBLIC (mis/common/permissions.py).
+@router.get("/meta", response=MetaOut, operation_id="get_meta")
 def get_meta(request):
     """Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên, luật mật khẩu)."""
     return services.get_meta()

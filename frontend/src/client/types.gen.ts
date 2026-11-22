@@ -32,6 +32,10 @@ export type MeOut = {
      * Must Change Password
      */
     must_change_password: boolean;
+    /**
+     * Permissions
+     */
+    permissions: Array<string>;
     role: Role;
     /**
      * Role Label
