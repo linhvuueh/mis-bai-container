@@ -1,13 +1,19 @@
-"""I/O Matrix story 1.2: tạo tài khoản gốc (Tạo gốc, Chạy lại, Thiếu biến)."""
+"""I/O Matrix story 1.2: tạo tài khoản gốc (Tạo gốc, Chạy lại, Thiếu biến).
+
+Story 1.6: tạo tài khoản gốc ghi đúng một bản ghi nhật ký `USER_CREATE`, tác nhân
+SYSTEM, không có mật khẩu.
+"""
 
 from __future__ import annotations
 
+import json
 from io import StringIO
 
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
+from mis.audit.models import AuditEntry
 from mis.common.actors import SYSTEM
 from mis.common.roles import Role
 from mis.identity import services
@@ -65,6 +71,53 @@ def test_existing_admin_with_other_username_blocks_root(root_env):
     _run()
 
     assert list(User.objects.values_list("username", flat=True)) == ["misu"]
+    assert not AuditEntry.objects.exists()
+
+
+def test_fresh_db_writes_one_user_create_entry_by_system(root_env):
+    _run()
+
+    user = User.objects.get()
+    entry = AuditEntry.objects.get()
+    assert entry.action == "USER_CREATE"
+    assert (entry.actor_kind, entry.actor_id, entry.actor_label) == (
+        "SYSTEM",
+        None,
+        "Hệ thống",
+    )
+    assert entry.on_behalf_of is None
+    assert (entry.object_type, entry.object_id, entry.object_code) == (
+        "User",
+        user.pk,
+        USERNAME,
+    )
+    assert entry.before is None
+    assert entry.after == {"role": "DISPATCHER_ADMIN", "must_change_password": True}
+    assert entry.reason == ""
+
+
+def test_user_create_entry_has_no_password(root_env):
+    _run()
+
+    stored = json.dumps(AuditEntry.objects.values().get(), default=str)
+    assert PASSWORD not in stored
+    assert User.objects.get().password not in stored
+    assert '"password"' not in stored
+
+
+def test_rerun_writes_no_second_entry(root_env):
+    _run()
+    _run()
+
+    assert AuditEntry.objects.count() == 1
+
+
+def test_core_function_needs_the_entrypoint_transaction():
+    """Hàm lõi không tự mở transaction (AD-28): gọi thẳng là lỗi lập trình."""
+    with pytest.raises(AssertionError, match="@entrypoint"):
+        services.ensure_root_admin_core(SYSTEM, username=USERNAME, password=PASSWORD)
+
+    assert not User.objects.exists()
 
 
 def test_non_admin_accounts_do_not_count_as_root(root_env):

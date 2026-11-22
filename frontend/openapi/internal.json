@@ -1,6 +1,264 @@
 {
   "components": {
     "schemas": {
+      "ActorKind": {
+        "enum": [
+          "USER",
+          "API_KEY",
+          "SYSTEM"
+        ],
+        "title": "ActorKind",
+        "type": "string"
+      },
+      "AuditEntryOut": {
+        "properties": {
+          "action": {
+            "description": "Hành động dạng ENTITY_VERB chữ HOA, vd. USER_CREATE.",
+            "title": "Action",
+            "type": "string"
+          },
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id tác nhân; null với SYSTEM.",
+            "title": "Actor Id"
+          },
+          "actor_kind": {
+            "$ref": "#/components/schemas/ActorKind"
+          },
+          "actor_label": {
+            "description": "Tên đăng nhập (hoặc tên khóa API) của tác nhân lúc ghi; SYSTEM là \"Hệ thống\".",
+            "title": "Actor Label",
+            "type": "string"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Giá trị sau; null nếu không có.",
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Giá trị trước; null nếu không có.",
+            "title": "Before"
+          },
+          "correlation_id": {
+            "description": "Chung cho mọi bản ghi của một lời gọi thao tác.",
+            "format": "uuid",
+            "title": "Correlation Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "object_code": {
+            "description": "Mã nghiệp vụ của đối tượng lúc ghi (vd. tên đăng nhập), giữ nguyên dù đối tượng đổi mã sau đó.",
+            "title": "Object Code",
+            "type": "string"
+          },
+          "object_id": {
+            "title": "Object Id",
+            "type": "integer"
+          },
+          "object_type": {
+            "description": "Loại đối tượng bị đổi (tên model, vd. User).",
+            "title": "Object Type",
+            "type": "string"
+          },
+          "occurred_at": {
+            "description": "Lúc transaction ghi bắt đầu (`now()` của CSDL), không phải lúc commit.",
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "on_behalf_of": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id User mà tác nhân làm thay (vd. worker SYSTEM); null nếu không.",
+            "title": "On Behalf Of"
+          },
+          "reason": {
+            "description": "Lý do; chuỗi rỗng nếu thao tác không cần lý do.",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "occurred_at",
+          "actor_kind",
+          "actor_id",
+          "actor_label",
+          "on_behalf_of",
+          "action",
+          "object_type",
+          "object_id",
+          "object_code",
+          "before",
+          "after",
+          "reason",
+          "correlation_id"
+        ],
+        "title": "AuditEntryOut",
+        "type": "object"
+      },
+      "AuditEntryPageOut": {
+        "description": "Một trang nhật ký, mới nhất trước.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEntryOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Truyền lại làm `cursor` để lấy trang sau; null khi đã hết.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AuditEntryPageOut",
+        "type": "object"
+      },
+      "AuditEntryQuery": {
+        "description": "Tham số query của `GET /api/audit-entries`: trang và bộ lọc (AND với nhau).\n\nTham số để trống (`cursor=`, `object_type=`...) coi như không gửi.",
+        "properties": {
+          "actor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id tác nhân; phải gửi kèm `actor_kind`.",
+            "title": "Actor Id"
+          },
+          "actor_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActorKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Loại tác nhân."
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`next_cursor` của trang trước; bỏ trống để lấy trang đầu.",
+            "title": "Cursor"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+            "title": "From"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "object_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id đối tượng; phải gửi kèm `object_type`.",
+            "title": "Object Id"
+          },
+          "object_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Loại đối tượng (tên model, vd. `User`).",
+            "title": "Object Type"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`.",
+            "title": "To"
+          }
+        },
+        "title": "AuditEntryQuery",
+        "type": "object"
+      },
       "InitialPasswordIn": {
         "description": "Bước \"Đặt mật khẩu mới\" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.",
         "properties": {
@@ -142,6 +400,174 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/audit-entries": {
+      "get": {
+        "description": "Nhật ký kiểm toán, mới nhất trước, phân trang keyset theo (thời điểm, id).",
+        "operationId": "list_audit_entries",
+        "parameters": [
+          {
+            "description": "`next_cursor` của trang trước; bỏ trống để lấy trang đầu.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` của trang trước; bỏ trống để lấy trang đầu.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Loại tác nhân.",
+            "in": "query",
+            "name": "actor_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ActorKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Loại tác nhân."
+            }
+          },
+          {
+            "description": "Id tác nhân; phải gửi kèm `actor_kind`.",
+            "in": "query",
+            "name": "actor_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Id tác nhân; phải gửi kèm `actor_kind`.",
+              "title": "Actor Id"
+            }
+          },
+          {
+            "description": "Loại đối tượng (tên model, vd. `User`).",
+            "in": "query",
+            "name": "object_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Loại đối tượng (tên model, vd. `User`).",
+              "title": "Object Type"
+            }
+          },
+          {
+            "description": "Id đối tượng; phải gửi kèm `object_type`.",
+            "in": "query",
+            "name": "object_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Id đối tượng; phải gửi kèm `object_type`.",
+              "title": "Object Id"
+            }
+          },
+          {
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+              "title": "From"
+            }
+          },
+          {
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`.",
+              "title": "To"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEntryPageOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Audit Entries",
+        "tags": [
+          "audit"
+        ]
+      }
+    },
     "/api/me": {
       "get": {
         "description": "Người dùng đang đăng nhập: tên, vai trò, cờ phải đặt mật khẩu mới, quyền.",

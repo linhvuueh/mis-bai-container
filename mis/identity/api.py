@@ -9,8 +9,7 @@ from django.contrib.auth import update_session_auth_hash
 from ninja import Router
 from ninja import Status
 
-from mis.common.actors import Actor
-from mis.common.actors import ActorKind
+from mis.common.actors import user_actor
 from mis.identity import services
 from mis.identity.schemas import InitialPasswordIn  # noqa: TC001 (Ninja đọc lúc chạy)
 
@@ -28,7 +27,7 @@ def set_initial_password(request, payload: InitialPasswordIn):
     Lưu xong thì cờ tắt; phiên này vẫn dùng được, các phiên khác của tài khoản bị hủy.
     """
     user = services.set_initial_password(
-        Actor(kind=ActorKind.USER, id=request.user.pk),
+        user_actor(request.user),
         new_password=payload.new_password,
         new_password_confirm=payload.new_password_confirm,
     )

@@ -2,16 +2,21 @@
 
 Đăng nhập thật qua allauth headless (client `browser`) để phiên có hash mật khẩu như khi
 chạy thật; nhờ vậy kiểm được phiên hiện tại còn sống và phiên khác bị hủy.
+
+Story 1.6: lưu thành công ghi đúng một bản ghi nhật ký `USER_INITIAL_PASSWORD_SET`
+(tác nhân là chính người đó, trước/sau chỉ có cờ); bị từ chối (422, 403) thì không ghi.
 """
 
 from __future__ import annotations
 
+import json
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
 from django.test import Client
 
+from mis.audit.models import AuditEntry
 from mis.common.actors import Actor
 from mis.common.actors import ActorKind
 from mis.common.errors import ERROR_MESSAGES
@@ -77,6 +82,57 @@ def test_valid_password_turns_the_flag_off_and_swaps_the_password(session, accou
     assert account.must_change_password is False
     assert account.check_password(NEW)
     assert not account.check_password(TEMPORARY)
+
+
+def test_valid_password_writes_one_entry_by_the_account_itself(session, account):
+    submit(session, NEW)
+
+    entry = AuditEntry.objects.get()
+    assert entry.action == "USER_INITIAL_PASSWORD_SET"
+    assert (entry.actor_kind, entry.actor_id, entry.actor_label) == (
+        "USER",
+        account.pk,
+        USERNAME,
+    )
+    assert entry.on_behalf_of is None
+    assert (entry.object_type, entry.object_id, entry.object_code) == (
+        "User",
+        account.pk,
+        USERNAME,
+    )
+    assert entry.before == {"must_change_password": True}
+    assert entry.after == {"must_change_password": False}
+    assert entry.reason == ""
+
+
+def test_entry_has_no_password_nor_personal_data(session, account):
+    submit(session, NEW)
+
+    account.refresh_from_db()
+    stored = json.dumps(AuditEntry.objects.values().get(), default=str)
+    for secret in (NEW, TEMPORARY, account.password, account.name, account.email):
+        assert secret not in stored
+
+
+@pytest.mark.parametrize(
+    ("new_password", "confirm"),
+    [(NEW, NEW + "x"), ("Ngan-9", "Ngan-9"), (TEMPORARY, TEMPORARY)],
+    ids=["khong-khop", "qua-ngan", "trung-mat-khau-tam"],
+)
+def test_refused_password_writes_no_entry(session, new_password, confirm):
+    response = submit(session, new_password, confirm)
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert not AuditEntry.objects.exists()
+
+
+def test_permission_denied_writes_no_entry(session):
+    submit(session, NEW)
+
+    again = submit(session, "Mat-khau-khac-nua-1")
+
+    assert again.status_code == HTTPStatus.FORBIDDEN
+    assert AuditEntry.objects.count() == 1
 
 
 def test_temporary_password_no_longer_logs_in_but_the_new_one_does(session):

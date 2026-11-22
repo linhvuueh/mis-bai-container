@@ -5,6 +5,168 @@ export type ClientOptions = {
 };
 
 /**
+ * ActorKind
+ */
+export type ActorKind = 'USER' | 'API_KEY' | 'SYSTEM';
+
+/**
+ * AuditEntryOut
+ */
+export type AuditEntryOut = {
+    /**
+     * Action
+     *
+     * Hành động dạng ENTITY_VERB chữ HOA, vd. USER_CREATE.
+     */
+    action: string;
+    /**
+     * Actor Id
+     *
+     * Id tác nhân; null với SYSTEM.
+     */
+    actor_id: number | null;
+    actor_kind: ActorKind;
+    /**
+     * Actor Label
+     *
+     * Tên đăng nhập (hoặc tên khóa API) của tác nhân lúc ghi; SYSTEM là "Hệ thống".
+     */
+    actor_label: string;
+    /**
+     * After
+     *
+     * Giá trị sau; null nếu không có.
+     */
+    after: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Before
+     *
+     * Giá trị trước; null nếu không có.
+     */
+    before: {
+        [key: string]: unknown;
+    } | null;
+    /**
+     * Correlation Id
+     *
+     * Chung cho mọi bản ghi của một lời gọi thao tác.
+     */
+    correlation_id: string;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Object Code
+     *
+     * Mã nghiệp vụ của đối tượng lúc ghi (vd. tên đăng nhập), giữ nguyên dù đối tượng đổi mã sau đó.
+     */
+    object_code: string;
+    /**
+     * Object Id
+     */
+    object_id: number;
+    /**
+     * Object Type
+     *
+     * Loại đối tượng bị đổi (tên model, vd. User).
+     */
+    object_type: string;
+    /**
+     * Occurred At
+     *
+     * Lúc transaction ghi bắt đầu (`now()` của CSDL), không phải lúc commit.
+     */
+    occurred_at: string;
+    /**
+     * On Behalf Of
+     *
+     * Id User mà tác nhân làm thay (vd. worker SYSTEM); null nếu không.
+     */
+    on_behalf_of: number | null;
+    /**
+     * Reason
+     *
+     * Lý do; chuỗi rỗng nếu thao tác không cần lý do.
+     */
+    reason: string;
+};
+
+/**
+ * AuditEntryPageOut
+ *
+ * Một trang nhật ký, mới nhất trước.
+ */
+export type AuditEntryPageOut = {
+    /**
+     * Items
+     */
+    items: Array<AuditEntryOut>;
+    /**
+     * Next Cursor
+     *
+     * Truyền lại làm `cursor` để lấy trang sau; null khi đã hết.
+     */
+    next_cursor: string | null;
+};
+
+/**
+ * AuditEntryQuery
+ *
+ * Tham số query của `GET /api/audit-entries`: trang và bộ lọc (AND với nhau).
+ *
+ * Tham số để trống (`cursor=`, `object_type=`...) coi như không gửi.
+ */
+export type AuditEntryQuery = {
+    /**
+     * Actor Id
+     *
+     * Id tác nhân; phải gửi kèm `actor_kind`.
+     */
+    actor_id?: number | null;
+    /**
+     * Loại tác nhân.
+     */
+    actor_kind?: ActorKind | null;
+    /**
+     * Cursor
+     *
+     * `next_cursor` của trang trước; bỏ trống để lấy trang đầu.
+     */
+    cursor?: string | null;
+    /**
+     * From
+     *
+     * Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).
+     */
+    from?: string | null;
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Object Id
+     *
+     * Id đối tượng; phải gửi kèm `object_type`.
+     */
+    object_id?: number | null;
+    /**
+     * Object Type
+     *
+     * Loại đối tượng (tên model, vd. `User`).
+     */
+    object_type?: string | null;
+    /**
+     * To
+     *
+     * Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`.
+     */
+    to?: string | null;
+};
+
+/**
  * InitialPasswordIn
  *
  * Bước "Đặt mật khẩu mới" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.
@@ -94,6 +256,67 @@ export type SessionOut = {
      */
     server_now: string;
 };
+
+export type ListAuditEntriesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Cursor
+         *
+         * `next_cursor` của trang trước; bỏ trống để lấy trang đầu.
+         */
+        cursor?: string | null;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Loại tác nhân.
+         */
+        actor_kind?: ActorKind | null;
+        /**
+         * Actor Id
+         *
+         * Id tác nhân; phải gửi kèm `actor_kind`.
+         */
+        actor_id?: number | null;
+        /**
+         * Object Type
+         *
+         * Loại đối tượng (tên model, vd. `User`).
+         */
+        object_type?: string | null;
+        /**
+         * Object Id
+         *
+         * Id đối tượng; phải gửi kèm `object_type`.
+         */
+        object_id?: number | null;
+        /**
+         * From
+         *
+         * Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).
+         */
+        from?: string | null;
+        /**
+         * To
+         *
+         * Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`.
+         */
+        to?: string | null;
+    };
+    url: '/api/audit-entries';
+};
+
+export type ListAuditEntriesResponses = {
+    /**
+     * OK
+     */
+    200: AuditEntryPageOut;
+};
+
+export type ListAuditEntriesResponse = ListAuditEntriesResponses[keyof ListAuditEntriesResponses];
 
 export type GetMeData = {
     body?: never;

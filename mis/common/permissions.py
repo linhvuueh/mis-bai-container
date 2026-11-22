@@ -50,6 +50,8 @@ PERMISSIONS: dict[str, Rule] = {
     # "Gia hạn", heartbeat màn hiện trường).
     "get_session": ALL_ROLES,
     "extend_session": ALL_ROLES,
+    # FR-24 (PRD §6, NFR-09): xem nhật ký kiểm toán, chỉ đọc.
+    "list_audit_entries": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
 }
 
 

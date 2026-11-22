@@ -116,12 +116,13 @@ def test_check_names_a_row_left_for_a_removed_operation(monkeypatch):
 
 
 def test_current_rows():
-    assert PERMISSIONS == {
+    assert dict(PERMISSIONS) == {
         "get_meta": PUBLIC,
         "get_me": ALL_ROLES,
         "set_initial_password": ALL_ROLES,
         "get_session": ALL_ROLES,
         "extend_session": ALL_ROLES,
+        "list_audit_entries": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -429,6 +430,7 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     ),
     "get_session": ("get", "/api/session", None, HTTPStatus.OK),
     "extend_session": ("post", "/api/session/extend", None, HTTPStatus.OK),
+    "list_audit_entries": ("get", "/api/audit-entries", None, HTTPStatus.OK),
 }
 
 
