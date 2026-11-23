@@ -76,7 +76,10 @@ FORBIDDEN_KEYS = frozenset(
 )
 # Ngoại lệ tường minh: khóa trông giống khóa cấm nhưng không chứa bí mật hay dữ liệu
 # cá nhân.
-ALLOWED_KEYS = frozenset({"must_change_password"})
+# - `must_change_password`: cờ, không phải mật khẩu.
+# - `vessel_name`: tên tàu (story 2.3), là định danh của chuyến cùng số chuyến, không
+#   phải tên người.
+ALLOWED_KEYS = frozenset({"must_change_password", "vessel_name"})
 
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _SEPARATORS = re.compile(r"[\s\-]+")

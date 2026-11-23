@@ -28,6 +28,16 @@ Thiết bị và nhóm trường "RTG phụ trách" của Block (story 2.2):
     id tăng; `common/locks.py`), rồi `write_rtg_assignment_core`.
   Mỗi lần ghi có nhật ký kiểm toán (`EQUIPMENT_CREATE`, `EQUIPMENT_UPDATE`,
   `EQUIPMENT_STATUS`, `EQUIPMENT_BLOCKS`).
+
+Tàu/chuyến (story 2.3):
+- Đọc: `list_vessel_visits` (`GET /api/vessel-visits`, mount ở router `operations` vì
+  cùng đường dẫn với lệnh thêm), `get_vessel_visit`, `vessel_visit_taken` (không cần
+  transaction).
+- Ghi: chỉ `operations.services` gọi (AD-4), trong transaction của `@entrypoint` bên
+  `operations`, sau khi đã khóa và kiểm:
+  - thêm: `create_vessel_visit_core`;
+  - sửa: `lock_vessel_visit_row` rồi `write_vessel_visit_core`.
+  Mỗi lần ghi có nhật ký kiểm toán (`VESSEL_VISIT_CREATE`, `VESSEL_VISIT_UPDATE`).
 """
 
 from __future__ import annotations
@@ -46,17 +56,21 @@ from django.db import transaction
 from mis.audit import services as audit_services
 from mis.catalog.models import Block
 from mis.catalog.models import Equipment
+from mis.catalog.models import VesselVisit
 from mis.catalog.rules import equipment as equipment_rules
 from mis.catalog.rules import layout as layout_rules
+from mis.catalog.rules import vessel_visit as visit_rules
 from mis.common.entrypoint import require_transaction
 from mis.common.entrypoint import sqlstate
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
+from mis.common.pagination import MAX_LIMIT
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Iterator
     from collections.abc import Sequence
+    from datetime import datetime
 
     from mis.common.actors import Actor
 
@@ -85,6 +99,13 @@ ACTION_EQUIPMENT_BLOCKS = "EQUIPMENT_BLOCKS"
 UNIQUE_VIOLATION = "23505"
 CODE_UNIQUE_CONSTRAINT = "catalog_block_code_unique"
 EQUIPMENT_CODE_UNIQUE_CONSTRAINT = "catalog_equipment_code_unique"
+VESSEL_VISIT_UNIQUE_CONSTRAINT = "catalog_vesselvisit_vessel_voyage_unique"
+
+# Nhật ký kiểm toán của chuyến (AD-10): `object_type` là VesselVisit, `object_code` là
+# `TÊN TÀU / SỐ CHUYẾN` lúc ghi (cặp mới khi sửa tên tàu hay số chuyến).
+AUDIT_OBJECT_VESSEL_VISIT = "VesselVisit"
+ACTION_VESSEL_VISIT_CREATE = "VESSEL_VISIT_CREATE"
+ACTION_VESSEL_VISIT_UPDATE = "VESSEL_VISIT_UPDATE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -707,3 +728,220 @@ def write_rtg_assignment_core(
             before=before,
             after=after,
         )
+
+
+# ---------------------------------------------------------------------------
+# Tàu/chuyến (FR-01; story 2.3).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class VesselVisitView:
+    """Một chuyến cho API (`GET /api/vessel-visits` và phản hồi của các lệnh ghi).
+    Thời điểm UTC."""
+
+    id: int
+    vessel_name: str
+    voyage_no: str
+    line: str
+    berth: int
+    eta: datetime
+    etb: datetime
+    etd: datetime
+    cutoff: datetime
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
+class VesselVisitPage:
+    items: list[VesselVisitView]
+    # Tổng số chuyến, không chỉ trang này.
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class LockedVesselVisit:
+    """Một chuyến đã khóa dòng (`select_for_update`) trong transaction hiện tại."""
+
+    id: int
+    data: visit_rules.VesselVisitData
+    version: int
+
+
+def _visit_data(visit: VesselVisit) -> visit_rules.VesselVisitData:
+    return visit_rules.VesselVisitData(
+        vessel_name=visit.vessel_name,
+        voyage_no=visit.voyage_no,
+        line=visit.line,
+        berth=visit.berth,
+        eta=visit.eta,
+        etb=visit.etb,
+        etd=visit.etd,
+        cutoff=visit.cutoff,
+    )
+
+
+def _visit_view(visit: VesselVisit) -> VesselVisitView:
+    return VesselVisitView(
+        id=visit.pk,
+        vessel_name=visit.vessel_name,
+        voyage_no=visit.voyage_no,
+        line=visit.line,
+        berth=visit.berth,
+        eta=visit.eta,
+        etb=visit.etb,
+        etd=visit.etd,
+        cutoff=visit.cutoff,
+        version=visit.version,
+    )
+
+
+def list_vessel_visits(*, limit: int = MAX_LIMIT, offset: int = 0) -> VesselVisitPage:
+    """Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến (cặp duy nhất, nên thứ tự
+    không đổi giữa các trang); phân trang `limit`/`offset`. Chỉ đọc.
+
+    `limit` (1..MAX_LIMIT) và `offset` (>= 0) đã được schema kiểm; giá trị ngoài khoảng
+    là lỗi lập trình. Không lọc chuyến còn mở (Epic 3).
+    """
+    if not 1 <= limit <= MAX_LIMIT or offset < 0:
+        msg = f"limit phải trong 1..{MAX_LIMIT} và offset >= 0, nhận {limit}, {offset}."
+        raise ValueError(msg)
+    visits = VesselVisit.objects.order_by("eta", "vessel_name", "voyage_no")
+    return VesselVisitPage(
+        items=[_visit_view(visit) for visit in visits[offset : offset + limit]],
+        count=visits.count(),
+    )
+
+
+def get_vessel_visit(visit_id: int) -> VesselVisitView:
+    """Một chuyến theo id; không có thì DomainError 404 `NOT_FOUND`. Chỉ đọc."""
+    visit = VesselVisit.objects.filter(pk=visit_id).first()
+    if visit is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return _visit_view(visit)
+
+
+def vessel_visit_taken(
+    vessel_name: str,
+    voyage_no: str,
+    *,
+    except_id: int | None = None,
+) -> bool:
+    """Đã có chuyến (khác `except_id`) mang cặp (tên tàu, số chuyến) này (đã làm sạch,
+    nên so đúng chữ hoa là không phân biệt hoa thường). Chỉ đọc."""
+    visits = VesselVisit.objects.filter(vessel_name=vessel_name, voyage_no=voyage_no)
+    if except_id is not None:
+        visits = visits.exclude(pk=except_id)
+    return visits.exists()
+
+
+@contextmanager
+def _visit_taken_as_field_error() -> Iterator[None]:
+    """Ghi trong một savepoint; trùng cặp (tên tàu, số chuyến) do yêu cầu đồng thời
+    (đã qua bước kiểm trùng) thành DomainError 422 ở `voyage_no`, không thành 500."""
+    try:
+        with transaction.atomic():
+            yield
+    except IntegrityError as error:
+        if not _violates_unique(error, VESSEL_VISIT_UNIQUE_CONSTRAINT):
+            raise
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={visit_rules.VOYAGE_NO: [visit_rules.VISIT_TAKEN]},
+        ) from error
+
+
+def create_vessel_visit_core(actor: Actor, data: visit_rules.VesselVisitData) -> int:
+    """Thêm một chuyến (đã qua luật và bước kiểm trùng): `version` 1, nhật ký
+    `VESSEL_VISIT_CREATE` (`after` là mọi trường, thời điểm ISO UTC). Trả id.
+
+    Chỉ `operations.services` gọi, trong transaction của nó. Cặp (tên tàu, số chuyến)
+    đã có (thường do một lần thêm khác chạy đồng thời vừa commit) thì 422
+    `VALIDATION_ERROR` ở `voyage_no` và không tạo gì.
+    """
+    require_transaction()
+    with _visit_taken_as_field_error():
+        visit = VesselVisit.objects.create(
+            vessel_name=data.vessel_name,
+            voyage_no=data.voyage_no,
+            line=data.line,
+            berth=data.berth,
+            eta=data.eta,
+            etb=data.etb,
+            etd=data.etd,
+            cutoff=data.cutoff,
+        )
+    audit_services.record(
+        actor,
+        action=ACTION_VESSEL_VISIT_CREATE,
+        object_type=AUDIT_OBJECT_VESSEL_VISIT,
+        object_id=visit.pk,
+        object_code=visit_rules.visit_code(data.vessel_name, data.voyage_no),
+        after=visit_rules.creation_audit(data),
+    )
+    return visit.pk
+
+
+def lock_vessel_visit_row(visit_id: int) -> LockedVesselVisit | None:
+    """Khóa dòng chuyến (`select_for_update`) rồi trả dữ liệu và version hiện tại;
+    None nếu không có.
+
+    Chỉ `operations.services` gọi. Thứ tự khóa ở `common/locks.py`: dòng VesselVisit
+    thuộc bước khóa dòng `catalog`, sau mọi khóa dòng VesselPlan/WorkOrder (Epic 6).
+    """
+    require_transaction()
+    visit = VesselVisit.objects.select_for_update().filter(pk=visit_id).first()
+    if visit is None:
+        return None
+    return LockedVesselVisit(
+        id=visit.pk,
+        data=_visit_data(visit),
+        version=visit.version,
+    )
+
+
+def write_vessel_visit_core(
+    actor: Actor,
+    visit: LockedVesselVisit,
+    data: visit_rules.VesselVisitData,
+) -> None:
+    """Ghi dữ liệu mới (đã qua luật và bước kiểm trùng) của một chuyến đã khóa bằng
+    `lock_vessel_visit_row`: `version` + 1, nhật ký `VESSEL_VISIT_UPDATE` với trước/sau
+    các khóa đã đổi (`object_code` là cặp mới).
+
+    Chỉ `operations.services` gọi, sau khi đã kiểm version và luật. Không có gì thay đổi
+    thì không ghi gì (version giữ nguyên, không nhật ký). Cặp (tên tàu, số chuyến) đã có
+    ở chuyến khác (lần thêm hay sửa khác chạy đồng thời) thì 422 `VALIDATION_ERROR` ở
+    `voyage_no`. Dòng đã đổi version so với lúc khóa (gọi sai thứ tự) thì 409
+    `STALE_VERSION`.
+    """
+    require_transaction()
+    if data == visit.data:
+        return
+    with _visit_taken_as_field_error():
+        updated = VesselVisit.objects.filter(
+            pk=visit.id,
+            version=visit.version,
+        ).update(
+            vessel_name=data.vessel_name,
+            voyage_no=data.voyage_no,
+            line=data.line,
+            berth=data.berth,
+            eta=data.eta,
+            etb=data.etb,
+            etd=data.etd,
+            cutoff=data.cutoff,
+            version=visit.version + 1,
+        )
+    if updated != 1:
+        raise DomainError(ErrorCode.STALE_VERSION)
+    before, after = visit_rules.update_audit(visit.data, data)
+    audit_services.record(
+        actor,
+        action=ACTION_VESSEL_VISIT_UPDATE,
+        object_type=AUDIT_OBJECT_VESSEL_VISIT,
+        object_id=visit.id,
+        object_code=visit_rules.visit_code(data.vessel_name, data.voyage_no),
+        before=before,
+        after=after,
+    )

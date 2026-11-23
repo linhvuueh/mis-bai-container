@@ -2,9 +2,23 @@
 
 from __future__ import annotations
 
+from datetime import UTC
+from datetime import datetime
+from typing import Any
+
 from mis.catalog import services
 from mis.catalog.models import Block
 from mis.catalog.models import Equipment
+from mis.catalog.models import VesselVisit
+
+# Lịch mẫu hợp lệ (UTC): ETA 15/11 05:00, ETB 15/11 07:00 (14:00 giờ Việt Nam), ETD
+# 16/11 01:00, cut-off 15/11 01:00.
+SAMPLE_SCHEDULE: dict[str, datetime] = {
+    "eta": datetime(2026, 11, 15, 5, 0, tzinfo=UTC),
+    "etb": datetime(2026, 11, 15, 7, 0, tzinfo=UTC),
+    "etd": datetime(2026, 11, 16, 1, 0, tzinfo=UTC),
+    "cutoff": datetime(2026, 11, 15, 1, 0, tzinfo=UTC),
+}
 
 
 def create_default_blocks() -> list[Block]:
@@ -38,3 +52,19 @@ def create_equipment(
     if blocks:
         Block.objects.filter(code__in=blocks).update(rtg=equipment)
     return equipment
+
+
+def create_vessel_visit(
+    vessel_name: str = "MSC ANNA",
+    voyage_no: str = "245N",
+    **values: Any,
+) -> VesselVisit:
+    """Một chuyến ghi thẳng bằng ORM (không nhật ký), lịch mặc định `SAMPLE_SCHEDULE`.
+    Tên tàu, số chuyến truyền đúng dạng đã lưu (chữ hoa). Test lệnh thêm gọi API
+    thật."""
+    fields: dict[str, Any] = {"line": "MSC", "berth": 1, **SAMPLE_SCHEDULE, **values}
+    return VesselVisit.objects.create(
+        vessel_name=vessel_name,
+        voyage_no=voyage_no,
+        **fields,
+    )

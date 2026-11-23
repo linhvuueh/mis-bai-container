@@ -154,6 +154,7 @@ def test_forbidden_key_variants_are_refused(key):
     "key",
     [
         "must_change_password",  # ALLOWED_KEYS
+        "vessel_name",  # ALLOWED_KEYS: tên tàu, không phải tên người
         "username",  # tên đăng nhập là định danh
         "role",
         "user_id",
@@ -166,8 +167,10 @@ def test_allowed_keys_pass(key):
 
 
 def test_allowlist_is_explicit():
-    assert set(entries.ALLOWED_KEYS) == {"must_change_password"}
+    assert set(entries.ALLOWED_KEYS) == {"must_change_password", "vessel_name"}
     assert entries.is_forbidden_key("must_change_passwords")
+    # Ngoại lệ đúng khóa, không mở cả đuôi `_name`.
+    assert entries.is_forbidden_key("vessel_owner_name")
 
 
 @pytest.mark.parametrize(

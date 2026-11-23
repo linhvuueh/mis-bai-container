@@ -1171,6 +1171,11 @@
       },
       "MetaOut": {
         "properties": {
+          "cutoff_warning_hours": {
+            "description": "Cut-off của chuyến còn ≤ chừng này giờ thì màn Tàu/chuyến cảnh báo (setting MIS_CUTOFF_WARNING_HOURS).",
+            "title": "Cutoff Warning Hours",
+            "type": "integer"
+          },
           "password_min_length": {
             "title": "Password Min Length",
             "type": "integer"
@@ -1198,7 +1203,8 @@
           "session_idle_timeout_seconds",
           "session_expiry_warning_seconds",
           "session_heartbeat_interval_seconds",
-          "password_min_length"
+          "password_min_length",
+          "cutoff_warning_hours"
         ],
         "title": "MetaOut",
         "type": "object"
@@ -1270,6 +1276,299 @@
         ],
         "title": "SpecialZone",
         "type": "string"
+      },
+      "VesselVisitCreateIn": {
+        "description": "Thêm một chuyến: mọi trường bắt buộc. Không cần lý do.",
+        "properties": {
+          "berth": {
+            "description": "Bến: 1 (QC15-QC17, phía F) hoặc 2 (QC18-QC21, phía H).",
+            "title": "Berth",
+            "type": "integer"
+          },
+          "cutoff": {
+            "description": "Cut-off nhận hàng xuất: trước ETB (bằng hoặc sau ETB thì 422 ở `cutoff`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).",
+            "format": "date-time",
+            "title": "Cutoff",
+            "type": "string"
+          },
+          "eta": {
+            "description": "ETA, giờ tàu dự kiến đến. Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).",
+            "format": "date-time",
+            "title": "Eta",
+            "type": "string"
+          },
+          "etb": {
+            "description": "ETB, giờ tàu dự kiến cập bến: bằng hoặc sau ETA (sai thì 422 ở `etb`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).",
+            "format": "date-time",
+            "title": "Etb",
+            "type": "string"
+          },
+          "etd": {
+            "description": "ETD, giờ tàu dự kiến rời bến: bằng hoặc sau ETB (sai thì 422 ở `etd`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).",
+            "format": "date-time",
+            "title": "Etd",
+            "type": "string"
+          },
+          "line": {
+            "description": "Hãng tàu, 1-60 ký tự; bỏ khoảng trắng đầu/cuối, giữ nguyên chữ.",
+            "title": "Line",
+            "type": "string"
+          },
+          "vessel_name": {
+            "description": "Tên tàu, 1-60 ký tự (vd. MSC ANNA). Bỏ khoảng trắng đầu/cuối, gộp khoảng trắng giữa, lưu chữ hoa.",
+            "title": "Vessel Name",
+            "type": "string"
+          },
+          "voyage_no": {
+            "description": "Số chuyến, 1-20 ký tự: chữ không dấu, số, `-`, `/`, có ít nhất một chữ hoặc số (vd. 245N). Bỏ khoảng trắng đầu/cuối, lưu chữ hoa. Tàu đã có chuyến cùng số chuyến (kể cả khác hoa thường): 422 ở `voyage_no`.",
+            "title": "Voyage No",
+            "type": "string"
+          }
+        },
+        "required": [
+          "vessel_name",
+          "voyage_no",
+          "line",
+          "berth",
+          "eta",
+          "etb",
+          "etd",
+          "cutoff"
+        ],
+        "title": "VesselVisitCreateIn",
+        "type": "object"
+      },
+      "VesselVisitListQuery": {
+        "description": "Tham số query của `GET /api/vessel-visits`.",
+        "properties": {
+          "limit": {
+            "default": 200,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "maximum": 9223372036854775607,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "title": "VesselVisitListQuery",
+        "type": "object"
+      },
+      "VesselVisitOut": {
+        "description": "Một chuyến tàu: tên tàu, số chuyến, hãng tàu, bến và lịch (UTC).",
+        "properties": {
+          "berth": {
+            "description": "Bến: 1 hoặc 2.",
+            "title": "Berth",
+            "type": "integer"
+          },
+          "cutoff": {
+            "description": "Cut-off nhận hàng xuất (UTC), trước ETB. Còn ≤ `cutoff_warning_hours` của GET /api/meta thì màn Tàu/chuyến cảnh báo.",
+            "format": "date-time",
+            "title": "Cutoff",
+            "type": "string"
+          },
+          "eta": {
+            "description": "ETA, giờ tàu dự kiến đến (UTC).",
+            "format": "date-time",
+            "title": "Eta",
+            "type": "string"
+          },
+          "etb": {
+            "description": "ETB, giờ tàu dự kiến cập bến (UTC).",
+            "format": "date-time",
+            "title": "Etb",
+            "type": "string"
+          },
+          "etd": {
+            "description": "ETD, giờ tàu dự kiến rời bến (UTC).",
+            "format": "date-time",
+            "title": "Etd",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id của chuyến; dùng trên đường dẫn khi sửa.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "line": {
+            "description": "Hãng tàu.",
+            "title": "Line",
+            "type": "string"
+          },
+          "version": {
+            "description": "Gửi lại khi sửa (PATCH); tăng mỗi lần chuyến đổi.",
+            "title": "Version",
+            "type": "integer"
+          },
+          "vessel_name": {
+            "description": "Tên tàu, chữ hoa (vd. MSC ANNA).",
+            "title": "Vessel Name",
+            "type": "string"
+          },
+          "voyage_no": {
+            "description": "Số chuyến, chữ hoa (vd. 245N). Cặp tên tàu + số chuyến là duy nhất.",
+            "title": "Voyage No",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "vessel_name",
+          "voyage_no",
+          "line",
+          "berth",
+          "eta",
+          "etb",
+          "etd",
+          "cutoff",
+          "version"
+        ],
+        "title": "VesselVisitOut",
+        "type": "object"
+      },
+      "VesselVisitPageOut": {
+        "description": "Một trang chuyến, theo ETA tăng, rồi tên tàu, số chuyến.",
+        "properties": {
+          "count": {
+            "description": "Tổng số chuyến (mọi trang).",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VesselVisitOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "VesselVisitPageOut",
+        "type": "object"
+      },
+      "VesselVisitUpdateIn": {
+        "description": "Sửa một chuyến: chỉ gửi trường muốn đổi; bỏ qua (hoặc null) là giữ nguyên. Luật\nkiểm trên bản sau khi sửa. Trường lạ (vd. `id`) gửi kèm bị bỏ qua. Không cần lý\ndo.",
+        "properties": {
+          "berth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bến: 1 (QC15-QC17, phía F) hoặc 2 (QC18-QC21, phía H).",
+            "title": "Berth"
+          },
+          "cutoff": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cut-off nhận hàng xuất: trước ETB (bằng hoặc sau ETB thì 422 ở `cutoff`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).",
+            "title": "Cutoff"
+          },
+          "eta": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ETA, giờ tàu dự kiến đến. Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).",
+            "title": "Eta"
+          },
+          "etb": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ETB, giờ tàu dự kiến cập bến: bằng hoặc sau ETA (sai thì 422 ở `etb`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).",
+            "title": "Etb"
+          },
+          "etd": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ETD, giờ tàu dự kiến rời bến: bằng hoặc sau ETB (sai thì 422 ở `etd`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).",
+            "title": "Etd"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hãng tàu, 1-60 ký tự; bỏ khoảng trắng đầu/cuối, giữ nguyên chữ.",
+            "title": "Line"
+          },
+          "version": {
+            "description": "`version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.",
+            "title": "Version",
+            "type": "integer"
+          },
+          "vessel_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tên tàu, 1-60 ký tự (vd. MSC ANNA). Bỏ khoảng trắng đầu/cuối, gộp khoảng trắng giữa, lưu chữ hoa.",
+            "title": "Vessel Name"
+          },
+          "voyage_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số chuyến, 1-20 ký tự: chữ không dấu, số, `-`, `/`, có ít nhất một chữ hoặc số (vd. 245N). Bỏ khoảng trắng đầu/cuối, lưu chữ hoa. Tàu đã có chuyến cùng số chuyến (kể cả khác hoa thường): 422 ở `voyage_no`.",
+            "title": "Voyage No"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "VesselVisitUpdateIn",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -2185,7 +2484,7 @@
     },
     "/api/meta": {
       "get": {
-        "description": "Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên, luật mật khẩu).",
+        "description": "Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên, luật mật khẩu,\nngưỡng cảnh báo cut-off `cutoff_warning_hours` của màn Tàu/chuyến).",
         "operationId": "get_meta",
         "parameters": [],
         "responses": {
@@ -2295,6 +2594,145 @@
         "summary": "Extend Session",
         "tags": [
           "session"
+        ]
+      }
+    },
+    "/api/vessel-visits": {
+      "get": {
+        "description": "Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến; phân trang `limit`/`offset`.\nChưa có chuyến thì danh sách rỗng.",
+        "operationId": "list_vessel_visits",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775607,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VesselVisitPageOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Vessel Visits",
+        "tags": [
+          "vessel-visits"
+        ]
+      },
+      "post": {
+        "description": "Thêm một chuyến; `version` bắt đầu là 1. Không cần lý do.\n\nThiếu trường, sai định dạng (kể cả thời điểm không có múi giờ) hay sai thứ tự thời\ngian (ETA ≤ ETB ≤ ETD, cut-off trước ETB): 422 VALIDATION_ERROR theo trường. Tàu đã\ncó chuyến cùng số chuyến (kể cả khác hoa thường): 422 ở `voyage_no`.",
+        "operationId": "create_vessel_visit",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VesselVisitCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VesselVisitOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Create Vessel Visit",
+        "tags": [
+          "vessel-visits"
+        ]
+      }
+    },
+    "/api/vessel-visits/{vessel_visit_id}": {
+      "patch": {
+        "description": "Sửa một chuyến: gửi các trường muốn đổi kèm `version`; không cần lý do. Luật\nkiểm trên bản sau khi sửa.\n\nKhông có chuyến: 404. `version` cũ: 409 STALE_VERSION. Sai luật hay trùng: 422\nVALIDATION_ERROR theo trường. Không có gì thay đổi: 200, `version` giữ nguyên.",
+        "operationId": "update_vessel_visit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vessel_visit_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Vessel Visit Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VesselVisitUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VesselVisitOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Update Vessel Visit",
+        "tags": [
+          "vessel-visits"
         ]
       }
     }

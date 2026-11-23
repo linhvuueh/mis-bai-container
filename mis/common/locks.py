@@ -10,16 +10,22 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
 2. khóa block `(BLOCK, block_id)`, nhiều block thì theo id tăng dần
    (`yard.services.lock_blocks`);
 3. khóa dòng Container (`select_for_update`);
-4. khóa dòng của `catalog`: dòng Equipment trước dòng Block, mỗi loại theo id tăng
-   dần (`catalog.services.lock_equipment_rows`, `lock_block_rtg_rows`; AD-28);
+4. khóa dòng của `catalog`: dòng Equipment, rồi dòng Block, rồi dòng VesselVisit, mỗi
+   loại theo id tăng dần (`catalog.services.lock_equipment_rows`,
+   `lock_block_rtg_rows`, `lock_vessel_visit_row`; AD-28);
 5. khóa `ADMIN_SET` sau cùng.
-Khóa dòng khác (vd. dòng User) đứng trước `ADMIN_SET`.
+Khóa dòng khác (vd. dòng User) đứng trước `ADMIN_SET`. Khóa dòng VesselPlan, WorkOrder
+(Epic 6) đứng trước khóa block (AD-28), nên cũng trước bước 4.
 
-Hook phản ứng (vd. `operations.services.after_rtg_status_change`,
-`after_rtg_blocks_change` cho story 4.10) chạy khi đang giữ khóa dòng Equipment (bước
-4), nên không được lấy khóa nào ở bước 1-3: `(RTG_ASSIGNMENT, 0)`, `(BLOCK, id)`, khóa
-dòng lệnh / Container. Cần các khóa đó thì lấy trong hàm lõi, trước
-`catalog.services.lock_equipment_rows`.
+Hook phản ứng chạy khi đang giữ khóa dòng `catalog` (bước 4), nên không được lấy khóa
+nào đứng trước nó: `(RTG_ASSIGNMENT, 0)`, `(BLOCK, id)`, khóa dòng lệnh / Container,
+VesselPlan, WorkOrder. Cần các khóa đó thì lấy trong hàm lõi, trước khóa dòng
+`catalog`:
+- `operations.services.after_rtg_status_change`, `after_rtg_blocks_change` (story
+  4.10): trước `catalog.services.lock_equipment_rows`;
+- `operations.services.after_vessel_schedule_change` (story 6.6): khóa VesselPlan,
+  WorkOrder trong `update_vessel_visit_core`, trước
+  `catalog.services.lock_vessel_visit_row`.
 
 Hai ngoại lệ có chủ ý:
 - bản ghi `IdempotencyRecord` (AD-26) được giành bằng câu lệnh đầu tiên của

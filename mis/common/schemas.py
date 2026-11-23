@@ -2,6 +2,7 @@
 
 from datetime import datetime
 
+from ninja import Field
 from ninja import Schema
 
 
@@ -11,6 +12,12 @@ class MetaOut(Schema):
     session_expiry_warning_seconds: int
     session_heartbeat_interval_seconds: int
     password_min_length: int
+    cutoff_warning_hours: int = Field(
+        description=(
+            "Cut-off của chuyến còn ≤ chừng này giờ thì màn Tàu/chuyến cảnh báo "
+            "(setting MIS_CUTOFF_WARNING_HOURS)."
+        ),
+    )
 
 
 class SessionOut(Schema):

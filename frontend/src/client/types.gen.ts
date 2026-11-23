@@ -819,6 +819,12 @@ export type MeOut = {
  */
 export type MetaOut = {
     /**
+     * Cutoff Warning Hours
+     *
+     * Cut-off của chuyến còn ≤ chừng này giờ thì màn Tàu/chuyến cảnh báo (setting MIS_CUTOFF_WARNING_HOURS).
+     */
+    cutoff_warning_hours: number;
+    /**
      * Password Min Length
      */
     password_min_length: number;
@@ -888,6 +894,228 @@ export type SessionOut = {
  * Khu đặc biệt của block.
  */
 export type SpecialZone = 'NONE' | 'REEFER' | 'DG';
+
+/**
+ * VesselVisitCreateIn
+ *
+ * Thêm một chuyến: mọi trường bắt buộc. Không cần lý do.
+ */
+export type VesselVisitCreateIn = {
+    /**
+     * Berth
+     *
+     * Bến: 1 (QC15-QC17, phía F) hoặc 2 (QC18-QC21, phía H).
+     */
+    berth: number;
+    /**
+     * Cutoff
+     *
+     * Cut-off nhận hàng xuất: trước ETB (bằng hoặc sau ETB thì 422 ở `cutoff`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).
+     */
+    cutoff: string;
+    /**
+     * Eta
+     *
+     * ETA, giờ tàu dự kiến đến. Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).
+     */
+    eta: string;
+    /**
+     * Etb
+     *
+     * ETB, giờ tàu dự kiến cập bến: bằng hoặc sau ETA (sai thì 422 ở `etb`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).
+     */
+    etb: string;
+    /**
+     * Etd
+     *
+     * ETD, giờ tàu dự kiến rời bến: bằng hoặc sau ETB (sai thì 422 ở `etd`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).
+     */
+    etd: string;
+    /**
+     * Line
+     *
+     * Hãng tàu, 1-60 ký tự; bỏ khoảng trắng đầu/cuối, giữ nguyên chữ.
+     */
+    line: string;
+    /**
+     * Vessel Name
+     *
+     * Tên tàu, 1-60 ký tự (vd. MSC ANNA). Bỏ khoảng trắng đầu/cuối, gộp khoảng trắng giữa, lưu chữ hoa.
+     */
+    vessel_name: string;
+    /**
+     * Voyage No
+     *
+     * Số chuyến, 1-20 ký tự: chữ không dấu, số, `-`, `/`, có ít nhất một chữ hoặc số (vd. 245N). Bỏ khoảng trắng đầu/cuối, lưu chữ hoa. Tàu đã có chuyến cùng số chuyến (kể cả khác hoa thường): 422 ở `voyage_no`.
+     */
+    voyage_no: string;
+};
+
+/**
+ * VesselVisitListQuery
+ *
+ * Tham số query của `GET /api/vessel-visits`.
+ */
+export type VesselVisitListQuery = {
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Offset
+     */
+    offset?: number;
+};
+
+/**
+ * VesselVisitOut
+ *
+ * Một chuyến tàu: tên tàu, số chuyến, hãng tàu, bến và lịch (UTC).
+ */
+export type VesselVisitOut = {
+    /**
+     * Berth
+     *
+     * Bến: 1 hoặc 2.
+     */
+    berth: number;
+    /**
+     * Cutoff
+     *
+     * Cut-off nhận hàng xuất (UTC), trước ETB. Còn ≤ `cutoff_warning_hours` của GET /api/meta thì màn Tàu/chuyến cảnh báo.
+     */
+    cutoff: string;
+    /**
+     * Eta
+     *
+     * ETA, giờ tàu dự kiến đến (UTC).
+     */
+    eta: string;
+    /**
+     * Etb
+     *
+     * ETB, giờ tàu dự kiến cập bến (UTC).
+     */
+    etb: string;
+    /**
+     * Etd
+     *
+     * ETD, giờ tàu dự kiến rời bến (UTC).
+     */
+    etd: string;
+    /**
+     * Id
+     *
+     * Id của chuyến; dùng trên đường dẫn khi sửa.
+     */
+    id: number;
+    /**
+     * Line
+     *
+     * Hãng tàu.
+     */
+    line: string;
+    /**
+     * Version
+     *
+     * Gửi lại khi sửa (PATCH); tăng mỗi lần chuyến đổi.
+     */
+    version: number;
+    /**
+     * Vessel Name
+     *
+     * Tên tàu, chữ hoa (vd. MSC ANNA).
+     */
+    vessel_name: string;
+    /**
+     * Voyage No
+     *
+     * Số chuyến, chữ hoa (vd. 245N). Cặp tên tàu + số chuyến là duy nhất.
+     */
+    voyage_no: string;
+};
+
+/**
+ * VesselVisitPageOut
+ *
+ * Một trang chuyến, theo ETA tăng, rồi tên tàu, số chuyến.
+ */
+export type VesselVisitPageOut = {
+    /**
+     * Count
+     *
+     * Tổng số chuyến (mọi trang).
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<VesselVisitOut>;
+};
+
+/**
+ * VesselVisitUpdateIn
+ *
+ * Sửa một chuyến: chỉ gửi trường muốn đổi; bỏ qua (hoặc null) là giữ nguyên. Luật
+ * kiểm trên bản sau khi sửa. Trường lạ (vd. `id`) gửi kèm bị bỏ qua. Không cần lý
+ * do.
+ */
+export type VesselVisitUpdateIn = {
+    /**
+     * Berth
+     *
+     * Bến: 1 (QC15-QC17, phía F) hoặc 2 (QC18-QC21, phía H).
+     */
+    berth?: number | null;
+    /**
+     * Cutoff
+     *
+     * Cut-off nhận hàng xuất: trước ETB (bằng hoặc sau ETB thì 422 ở `cutoff`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).
+     */
+    cutoff?: string | null;
+    /**
+     * Eta
+     *
+     * ETA, giờ tàu dự kiến đến. Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).
+     */
+    eta?: string | null;
+    /**
+     * Etb
+     *
+     * ETB, giờ tàu dự kiến cập bến: bằng hoặc sau ETA (sai thì 422 ở `etb`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).
+     */
+    etb?: string | null;
+    /**
+     * Etd
+     *
+     * ETD, giờ tàu dự kiến rời bến: bằng hoặc sau ETB (sai thì 422 ở `etd`). Ngày giờ ISO-8601 có múi giờ (vd. 2026-11-15T14:00:00+07:00); không có múi giờ thì 422. Lưu và trả về theo UTC, tới mili-giây (phần lẻ nhỏ hơn bị cắt).
+     */
+    etd?: string | null;
+    /**
+     * Line
+     *
+     * Hãng tàu, 1-60 ký tự; bỏ khoảng trắng đầu/cuối, giữ nguyên chữ.
+     */
+    line?: string | null;
+    /**
+     * Version
+     *
+     * `version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.
+     */
+    version: number;
+    /**
+     * Vessel Name
+     *
+     * Tên tàu, 1-60 ký tự (vd. MSC ANNA). Bỏ khoảng trắng đầu/cuối, gộp khoảng trắng giữa, lưu chữ hoa.
+     */
+    vessel_name?: string | null;
+    /**
+     * Voyage No
+     *
+     * Số chuyến, 1-20 ký tự: chữ không dấu, số, `-`, `/`, có ít nhất một chữ hoặc số (vd. 245N). Bỏ khoảng trắng đầu/cuối, lưu chữ hoa. Tàu đã có chuyến cùng số chuyến (kể cả khác hoa thường): 422 ở `voyage_no`.
+     */
+    voyage_no?: string | null;
+};
 
 export type ListAccountsData = {
     body?: never;
@@ -1363,3 +1591,65 @@ export type ExtendSessionResponses = {
 };
 
 export type ExtendSessionResponse = ExtendSessionResponses[keyof ExtendSessionResponses];
+
+export type ListVesselVisitsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+    };
+    url: '/api/vessel-visits';
+};
+
+export type ListVesselVisitsResponses = {
+    /**
+     * OK
+     */
+    200: VesselVisitPageOut;
+};
+
+export type ListVesselVisitsResponse = ListVesselVisitsResponses[keyof ListVesselVisitsResponses];
+
+export type CreateVesselVisitData = {
+    body: VesselVisitCreateIn;
+    path?: never;
+    query?: never;
+    url: '/api/vessel-visits';
+};
+
+export type CreateVesselVisitResponses = {
+    /**
+     * OK
+     */
+    200: VesselVisitOut;
+};
+
+export type CreateVesselVisitResponse = CreateVesselVisitResponses[keyof CreateVesselVisitResponses];
+
+export type UpdateVesselVisitData = {
+    body: VesselVisitUpdateIn;
+    path: {
+        /**
+         * Vessel Visit Id
+         */
+        vessel_visit_id: number;
+    };
+    query?: never;
+    url: '/api/vessel-visits/{vessel_visit_id}';
+};
+
+export type UpdateVesselVisitResponses = {
+    /**
+     * OK
+     */
+    200: VesselVisitOut;
+};
+
+export type UpdateVesselVisitResponse = UpdateVesselVisitResponses[keyof UpdateVesselVisitResponses];

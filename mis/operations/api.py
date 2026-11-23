@@ -6,14 +6,19 @@ Không chứa luật nghiệp vụ, không mở transaction, không truy vấn O
 from typing import TYPE_CHECKING
 from typing import Any
 
+from ninja import Query
 from ninja import Router
 from ninja import Status
 
 from mis.catalog.rules.equipment import BlockAssignment
 from mis.catalog.rules.equipment import EquipmentChanges
 from mis.catalog.rules.equipment import NewEquipment
+from mis.catalog.rules.vessel_visit import NewVesselVisit
+from mis.catalog.rules.vessel_visit import VesselVisitChanges
 from mis.catalog.schemas import EquipmentListOut
 from mis.catalog.schemas import EquipmentOut
+from mis.catalog.schemas import VesselVisitOut
+from mis.catalog.schemas import VesselVisitPageOut
 from mis.common.actors import user_actor
 from mis.common.api import IdempotencyKeyHeader
 from mis.common.api import idempotency
@@ -24,6 +29,10 @@ from mis.operations.schemas import EquipmentCreateIn  # noqa: TC001
 from mis.operations.schemas import EquipmentStatusIn  # noqa: TC001
 from mis.operations.schemas import EquipmentUpdateIn  # noqa: TC001
 from mis.operations.schemas import RtgBlocksIn  # noqa: TC001
+from mis.operations.schemas import VesselVisitCreateIn  # noqa: TC001
+from mis.operations.schemas import VesselVisitIdPath  # noqa: TC001
+from mis.operations.schemas import VesselVisitListQuery  # noqa: TC001
+from mis.operations.schemas import VesselVisitUpdateIn  # noqa: TC001
 
 if TYPE_CHECKING:
     from mis.catalog.services import EquipmentView
@@ -140,4 +149,70 @@ def assign_rtg_blocks(request, code: str, payload: RtgBlocksIn):
         user_actor(request.user),
         code,
         BlockAssignment(version=payload.version, blocks=tuple(payload.blocks)),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tàu/chuyến (FR-01; story 2.3): danh sách (Điều độ/Quản trị, Quản lý, Khách hàng,
+# GATE); thêm, sửa (chỉ Điều độ/Quản trị, ma trận quyền). Không có chuyến: 404. Không
+# xóa, không hủy chuyến (Epic 6).
+#
+# Danh sách mount ở router này (cùng đường dẫn với lệnh thêm), như danh sách thiết bị.
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/vessel-visits",
+    response=VesselVisitPageOut,
+    operation_id="list_vessel_visits",
+    tags=["vessel-visits"],
+)
+def list_vessel_visits(request, query: Query[VesselVisitListQuery]):
+    """Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến; phân trang `limit`/`offset`.
+    Chưa có chuyến thì danh sách rỗng."""
+    return services.list_vessel_visits(limit=query.limit, offset=query.offset)
+
+
+@router.post(
+    "/vessel-visits",
+    response=VesselVisitOut,
+    operation_id="create_vessel_visit",
+    tags=["vessel-visits"],
+)
+def create_vessel_visit(request, payload: VesselVisitCreateIn):
+    """Thêm một chuyến; `version` bắt đầu là 1. Không cần lý do.
+
+    Thiếu trường, sai định dạng (kể cả thời điểm không có múi giờ) hay sai thứ tự thời
+    gian (ETA ≤ ETB ≤ ETD, cut-off trước ETB): 422 VALIDATION_ERROR theo trường. Tàu đã
+    có chuyến cùng số chuyến (kể cả khác hoa thường): 422 ở `voyage_no`.
+    """
+    # Schema và `NewVesselVisit` có cùng tập trường (test giữ khớp).
+    return services.create_vessel_visit(
+        user_actor(request.user),
+        NewVesselVisit(**payload.model_dump()),
+    )
+
+
+@router.patch(
+    "/vessel-visits/{vessel_visit_id}",
+    response=VesselVisitOut,
+    operation_id="update_vessel_visit",
+    tags=["vessel-visits"],
+)
+def update_vessel_visit(
+    request,
+    vessel_visit_id: VesselVisitIdPath,
+    payload: VesselVisitUpdateIn,
+):
+    """Sửa một chuyến: gửi các trường muốn đổi kèm `version`; không cần lý do. Luật
+    kiểm trên bản sau khi sửa.
+
+    Không có chuyến: 404. `version` cũ: 409 STALE_VERSION. Sai luật hay trùng: 422
+    VALIDATION_ERROR theo trường. Không có gì thay đổi: 200, `version` giữ nguyên.
+    """
+    # Schema và `VesselVisitChanges` có cùng tập trường (test giữ khớp).
+    return services.update_vessel_visit(
+        user_actor(request.user),
+        vessel_visit_id,
+        VesselVisitChanges(**payload.model_dump()),
     )

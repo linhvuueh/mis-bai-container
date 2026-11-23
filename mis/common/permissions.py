@@ -75,6 +75,13 @@ PERMISSIONS: dict[str, Rule] = {
     "update_equipment": frozenset({Role.DISPATCHER_ADMIN}),
     "set_equipment_status": frozenset({Role.DISPATCHER_ADMIN}),
     "assign_rtg_blocks": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-01 (PRD §6): xem tàu/chuyến (Khách hàng, GATE, Điều độ/Quản trị, Quản lý);
+    # thêm, sửa chỉ Điều độ/Quản trị. Lái RTG không có quyền.
+    "list_vessel_visits": frozenset(
+        {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
+    ),
+    "create_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
+    "update_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

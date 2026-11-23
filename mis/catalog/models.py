@@ -4,6 +4,7 @@ from django.db.models import PROTECT
 from django.db.models import AutoField
 from django.db.models import CharField
 from django.db.models import CheckConstraint
+from django.db.models import DateTimeField
 from django.db.models import F
 from django.db.models import ForeignKey
 from django.db.models import IntegerField
@@ -13,10 +14,12 @@ from django.db.models import PositiveSmallIntegerField
 from django.db.models import Q
 from django.db.models import UniqueConstraint
 from django.db.models.functions import Cast
+from django.db.models.functions import Upper
 
 # Giá trị chép từ `catalog/rules/layout.py` (`BLOCK_CODES`, `BlockDirection`,
-# `SpecialZone`) và `catalog/rules/equipment.py` (`EquipmentType`, `EquipmentStatus`,
-# `CODE_PATTERN`): models là lớp dưới cùng nên không import rules (AD-2).
+# `SpecialZone`), `catalog/rules/equipment.py` (`EquipmentType`, `EquipmentStatus`,
+# `CODE_PATTERN`) và `catalog/rules/vessel_visit.py` (độ dài, `VOYAGE_NO_PATTERN`,
+# `BERTHS`): models là lớp dưới cùng nên không import rules (AD-2).
 # `catalog/tests/test_models.py` giữ hai bên khớp nhau.
 BLOCK_CODES = tuple(f"{side}{number}" for side in ("F", "H") for number in range(1, 13))
 DIRECTIONS = ("EXPORT", "IMPORT", "EMPTY")
@@ -26,6 +29,15 @@ EQUIPMENT_STATUSES = ("ACTIVE", "MAINTENANCE")
 # Regex POSIX của PostgreSQL: `$` chỉ khớp cuối chuỗi (không khớp trước dấu xuống dòng).
 EQUIPMENT_CODE_REGEX = r"^[A-Z0-9-]{2,20}$"
 EQUIPMENT_RTG = "RTG"
+VESSEL_NAME_MAX_LENGTH = 60
+VOYAGE_NO_MAX_LENGTH = 20
+LINE_MAX_LENGTH = 60
+VOYAGE_NO_REGEX = r"^(?=.*[A-Z0-9])[A-Z0-9/-]{1,20}$"
+# Tên tàu đã làm sạch thì không có khoảng trắng đầu/cuối hay hai khoảng trắng liền;
+# chuỗi chỉ có khoảng trắng (kể cả rỗng) là rỗng.
+SPACES_NOT_CLEANED_REGEX = r"^\s|\s$|\s\s"
+BLANK_REGEX = r"^\s*$"
+BERTHS = (1, 2)
 
 
 class Equipment(Model):
@@ -183,3 +195,85 @@ class Block(Model):
 
     def __str__(self) -> str:
         return self.code
+
+
+class VesselVisit(Model):
+    """Một chuyến tàu ghé cảng (FR-01; story 2.3): tên tàu, số chuyến, hãng tàu, bến,
+    ETA, ETB, ETD, cut-off.
+
+    Chỉ `operations.services` gọi ghi (thêm, sửa lịch), qua hàm của `catalog.services`
+    (AD-4). Không xóa chuyến; hủy chuyến và số lệnh thuộc Epic 6. Chuyến nhận diện bằng
+    cặp (tên tàu, số chuyến); API dùng `id` vì cặp này sửa được.
+
+    Luật ở `catalog/rules/vessel_visit.py`. CSDL giữ phần không được sai dù ghi không
+    qua service (seed, factory, import):
+    - tên tàu bằng `upper()` của chính nó (theo PostgreSQL), không có khoảng trắng
+      đầu/cuối hay hai khoảng trắng liền; số chuyến chỉ gồm chữ hoa, số, `-`, `/`, có ít
+      nhất một chữ hoặc số. Nhờ vậy unique của cặp (tên tàu, số chuyến) cũng là unique
+      không phân biệt hoa thường;
+    - tên tàu và hãng tàu không rỗng, không chỉ có khoảng trắng;
+    - bến 1 hoặc 2; ETA ≤ ETB ≤ ETD và cut-off trước ETB.
+    CSDL không kiểm chuẩn hóa Unicode NFC, ký tự điều khiển hay độ dài tính sau chuẩn
+    hóa: chỉ rules kiểm, nên ghi thẳng phải đưa giá trị đã qua các hàm `clean_*` của
+    rules.
+    Thời điểm lưu UTC (`timestamptz`).
+    """
+
+    vessel_name = CharField("Tên tàu", max_length=VESSEL_NAME_MAX_LENGTH)
+    voyage_no = CharField("Số chuyến", max_length=VOYAGE_NO_MAX_LENGTH)
+    line = CharField("Hãng tàu", max_length=LINE_MAX_LENGTH)
+    berth = PositiveSmallIntegerField(
+        "Bến",
+        choices=[(value, str(value)) for value in BERTHS],
+    )
+    eta = DateTimeField("ETA")
+    etb = DateTimeField("ETB")
+    etd = DateTimeField("ETD")
+    cutoff = DateTimeField("Cut-off")
+    # Sửa đồng thời (AD-17): tăng ở mỗi lần sửa có thay đổi; lưu với version cũ thì 409
+    # STALE_VERSION.
+    version = PositiveIntegerField("Phiên bản", default=1)
+
+    class Meta:
+        verbose_name = "Tàu/chuyến"
+        verbose_name_plural = "Tàu/chuyến"
+        constraints = [
+            # Tên ràng buộc được services đọc khi hai lần thêm hay sửa đồng thời cùng
+            # ghi một cặp (lần ghi sau trả 422 ở `voyage_no`, không 500).
+            UniqueConstraint(
+                fields=["vessel_name", "voyage_no"],
+                name="catalog_vesselvisit_vessel_voyage_unique",
+            ),
+            CheckConstraint(
+                condition=Q(voyage_no__regex=VOYAGE_NO_REGEX),
+                name="catalog_vesselvisit_voyage_no_valid",
+            ),
+            CheckConstraint(
+                condition=Q(vessel_name=Upper("vessel_name")),
+                name="catalog_vesselvisit_vessel_name_upper",
+            ),
+            CheckConstraint(
+                condition=~Q(vessel_name__regex=SPACES_NOT_CLEANED_REGEX),
+                name="catalog_vesselvisit_vessel_name_spaces",
+            ),
+            CheckConstraint(
+                condition=~Q(vessel_name__regex=BLANK_REGEX)
+                & ~Q(line__regex=BLANK_REGEX),
+                name="catalog_vesselvisit_names_not_empty",
+            ),
+            CheckConstraint(
+                condition=Q(berth__in=BERTHS),
+                name="catalog_vesselvisit_berth_valid",
+            ),
+            CheckConstraint(
+                condition=Q(
+                    eta__lte=F("etb"),
+                    etb__lte=F("etd"),
+                    cutoff__lt=F("etb"),
+                ),
+                name="catalog_vesselvisit_schedule_order",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.vessel_name} / {self.voyage_no}"

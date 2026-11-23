@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListEquipmentData, ListEquipmentResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses } from './types.gen';
+import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateVesselVisitData, CreateVesselVisitResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListEquipmentData, ListEquipmentResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -356,7 +356,8 @@ export const getMe = <ThrowOnError extends boolean = false>(options?: Options<Ge
 /**
  * Get Meta
  *
- * Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên, luật mật khẩu).
+ * Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên, luật mật khẩu,
+ * ngưỡng cảnh báo cut-off `cutoff_warning_hours` của màn Tàu/chuyến).
  */
 export const getMeta = <ThrowOnError extends boolean = false>(options?: Options<GetMetaData, ThrowOnError>): RequestResult<GetMetaResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetMetaResponses, unknown, ThrowOnError>({
     security: [{
@@ -417,4 +418,66 @@ export const extendSession = <ThrowOnError extends boolean = false>(options?: Op
         }],
     url: '/api/session/extend',
     ...options
+});
+
+/**
+ * List Vessel Visits
+ *
+ * Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến; phân trang `limit`/`offset`.
+ * Chưa có chuyến thì danh sách rỗng.
+ */
+export const listVesselVisits = <ThrowOnError extends boolean = false>(options?: Options<ListVesselVisitsData, ThrowOnError>): RequestResult<ListVesselVisitsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListVesselVisitsResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/vessel-visits',
+    ...options
+});
+
+/**
+ * Create Vessel Visit
+ *
+ * Thêm một chuyến; `version` bắt đầu là 1. Không cần lý do.
+ *
+ * Thiếu trường, sai định dạng (kể cả thời điểm không có múi giờ) hay sai thứ tự thời
+ * gian (ETA ≤ ETB ≤ ETD, cut-off trước ETB): 422 VALIDATION_ERROR theo trường. Tàu đã
+ * có chuyến cùng số chuyến (kể cả khác hoa thường): 422 ở `voyage_no`.
+ */
+export const createVesselVisit = <ThrowOnError extends boolean = false>(options: Options<CreateVesselVisitData, ThrowOnError>): RequestResult<CreateVesselVisitResponses, unknown, ThrowOnError> => (options.client ?? client).post<CreateVesselVisitResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/vessel-visits',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Update Vessel Visit
+ *
+ * Sửa một chuyến: gửi các trường muốn đổi kèm `version`; không cần lý do. Luật
+ * kiểm trên bản sau khi sửa.
+ *
+ * Không có chuyến: 404. `version` cũ: 409 STALE_VERSION. Sai luật hay trùng: 422
+ * VALIDATION_ERROR theo trường. Không có gì thay đổi: 200, `version` giữ nguyên.
+ */
+export const updateVesselVisit = <ThrowOnError extends boolean = false>(options: Options<UpdateVesselVisitData, ThrowOnError>): RequestResult<UpdateVesselVisitResponses, unknown, ThrowOnError> => (options.client ?? client).patch<UpdateVesselVisitResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/vessel-visits/{vessel_visit_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });

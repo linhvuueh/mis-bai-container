@@ -10,6 +10,9 @@ Thiết bị (story 2.2): `operations` là điểm vào ghi Equipment và nhóm 
 trách" của Block (AD-4). Hai bảng thuộc `catalog`: `operations` chỉ gọi hàm của
 `catalog.services`, không đọc ORM của `catalog`. Mỗi lần ghi có nhật ký kiểm toán (tác
 nhân là người gọi).
+
+Tàu/chuyến (story 2.3): `operations` là điểm vào thêm và sửa VesselVisit (bảng của
+`catalog`, AD-4), cùng cách như thiết bị.
 """
 
 from __future__ import annotations
@@ -18,12 +21,14 @@ from typing import TYPE_CHECKING
 
 from mis.catalog import services as catalog_services
 from mis.catalog.rules import equipment as equipment_rules
+from mis.catalog.rules import vessel_visit as visit_rules
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.locks import LockNamespace
 from mis.common.locks import advisory_xact_lock
+from mis.common.pagination import MAX_LIMIT
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -345,3 +350,143 @@ def assign_rtg_blocks(
     """Vỏ `@entrypoint` của `assign_rtg_blocks_core`
     (PUT /api/equipment/{code}/blocks)."""
     return assign_rtg_blocks_core(actor, code, assignment)
+
+
+# ---------------------------------------------------------------------------
+# Tàu/chuyến (FR-01; story 2.3).
+# ---------------------------------------------------------------------------
+
+
+def list_vessel_visits(
+    *,
+    limit: int = MAX_LIMIT,
+    offset: int = 0,
+) -> catalog_services.VesselVisitPage:
+    """Danh sách chuyến của `catalog` (`GET /api/vessel-visits`). Chỉ đọc."""
+    return catalog_services.list_vessel_visits(limit=limit, offset=offset)
+
+
+def _refuse_taken_visit(
+    data: visit_rules.VesselVisitData,
+    *,
+    except_id: int | None = None,
+) -> None:
+    if catalog_services.vessel_visit_taken(
+        data.vessel_name,
+        data.voyage_no,
+        except_id=except_id,
+    ):
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={visit_rules.VOYAGE_NO: [visit_rules.VISIT_TAKEN]},
+        )
+
+
+def create_vessel_visit_core(
+    actor: Actor,
+    new: visit_rules.NewVesselVisit,
+) -> catalog_services.VesselVisitView:
+    """Thêm một chuyến (FR-01): `version` 1. Không cần lý do.
+
+    Tên tàu, số chuyến được bỏ khoảng trắng đầu/cuối, gộp khoảng trắng giữa, viết hoa;
+    thời điểm (ISO-8601 có múi giờ) đổi về UTC. Thiếu trường, sai định dạng hay sai thứ
+    tự thời gian thì 422 `VALIDATION_ERROR` theo trường. Cặp (tên tàu, số chuyến) đã có
+    (kể cả khác hoa thường, kể cả do một lần thêm khác chạy đồng thời) thì 422 ở
+    `voyage_no`. Bị từ chối thì không tạo gì. Ghi qua `catalog.services`, kèm nhật ký
+    `VESSEL_VISIT_CREATE`.
+    """
+    require_transaction()
+    data, errors = visit_rules.new_visit(new)
+    if data is None:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    _refuse_taken_visit(data)
+    visit_id = catalog_services.create_vessel_visit_core(actor, data)
+    return catalog_services.get_vessel_visit(visit_id)
+
+
+@entrypoint
+def create_vessel_visit(
+    actor: Actor,
+    new: visit_rules.NewVesselVisit,
+) -> catalog_services.VesselVisitView:
+    """Vỏ `@entrypoint` của `create_vessel_visit_core` (POST /api/vessel-visits)."""
+    return create_vessel_visit_core(actor, new)
+
+
+def after_vessel_schedule_change(
+    visit_id: int,
+    before: visit_rules.VesselSchedule,
+    after: visit_rules.VesselSchedule,
+) -> None:
+    """Chỗ gắn phản ứng của Epic 6 (story 6.6, FR-17) khi lịch một chuyến đổi.
+
+    `update_vessel_visit_core` gọi hàm này sau khi đã ghi chuyến `visit_id`, cùng
+    transaction, chỉ khi ETA, ETB, ETD hay cut-off đổi; `before`, `after` là lịch trước
+    và sau (UTC). Phản ứng của 6.6: sinh kế hoạch thay thế cho kế hoạch tàu của chuyến.
+    Ném DomainError thì cả lần sửa rollback.
+
+    Khóa: lúc gọi hook, transaction đang giữ khóa dòng VesselVisit (bước khóa dòng
+    `catalog` trong thứ tự khóa ở `common/locks.py`). Khóa dòng VesselPlan, WorkOrder
+    đứng trước khóa dòng `catalog` (AD-28), nên story 6.6 phải lấy chúng trong
+    `update_vessel_visit_core`, trước `lock_vessel_visit_row`, KHÔNG lấy trong hook
+    (đảo thứ tự là deadlock); hook chỉ dùng các khóa đã có.
+
+    Story 2.3 chưa có kế hoạch tàu nên không làm gì: sửa lịch chỉ lưu lịch.
+    """
+
+
+def update_vessel_visit_core(
+    actor: Actor,
+    visit_id: int,
+    changes: visit_rules.VesselVisitChanges,
+) -> catalog_services.VesselVisitView:
+    """Sửa một chuyến (kèm `version`): gửi các trường muốn đổi. Không cần lý do.
+
+    Thứ tự:
+    1. khóa dòng VesselVisit (story 6.6 lấy khóa VesselPlan/WorkOrder trước bước này);
+       không có chuyến thì 404 `NOT_FOUND`;
+    2. `version` khác bản hiện tại thì 409 `STALE_VERSION`;
+    3. bản sau khi sửa thiếu trường, sai định dạng hay sai thứ tự thời gian thì 422
+       `VALIDATION_ERROR` theo trường (lỗi thứ tự gắn vào trường đứng sau trong cặp so
+       sánh, kể cả khi trường đó không gửi);
+    4. không có gì thay đổi (kể cả chỉ khác hoa thường, khoảng trắng hay cách viết múi
+       giờ của cùng khoảnh khắc) thì trả chuyến như cũ: `version` giữ nguyên, không
+       nhật ký;
+    5. cặp (tên tàu, số chuyến) mới đã có ở chuyến khác thì 422 ở `voyage_no`;
+    6. ghi qua `catalog.services`: `version` + 1, nhật ký `VESSEL_VISIT_UPDATE` với
+       trước/sau các khóa đã đổi;
+    7. lịch (ETA, ETB, ETD, cut-off) đổi thì gọi `after_vessel_schedule_change`.
+
+    Hai lần sửa đồng thời cùng chuyến đi lần lượt nhờ khóa dòng: lần sau thấy version
+    mới nên nhận 409 `STALE_VERSION`. Bị từ chối thì không ghi gì.
+    """
+    require_transaction()
+    visit = catalog_services.lock_vessel_visit_row(visit_id)
+    if visit is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if visit.version != changes.version:
+        raise DomainError(ErrorCode.STALE_VERSION)
+    data, errors = visit_rules.apply_changes(visit.data, changes)
+    if data is None:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    if data != visit.data:
+        _refuse_taken_visit(data, except_id=visit.id)
+        catalog_services.write_vessel_visit_core(actor, visit, data)
+        if data.schedule != visit.data.schedule:
+            after_vessel_schedule_change(
+                visit.id,
+                visit.data.schedule,
+                data.schedule,
+            )
+    return catalog_services.get_vessel_visit(visit.id)
+
+
+@entrypoint
+def update_vessel_visit(
+    actor: Actor,
+    visit_id: int,
+    changes: visit_rules.VesselVisitChanges,
+) -> catalog_services.VesselVisitView:
+    """Vỏ `@entrypoint` của `update_vessel_visit_core`
+    (PATCH /api/vessel-visits/{vessel_visit_id})."""
+    return update_vessel_visit_core(actor, visit_id, changes)

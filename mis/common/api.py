@@ -92,7 +92,8 @@ def idempotency[R](  # noqa: PLR0913 (mỗi phần của Idempotency một tham 
 # Công khai vì ma trận quyền khai `get_meta` là PUBLIC (mis/common/permissions.py).
 @router.get("/meta", response=MetaOut, operation_id="get_meta")
 def get_meta(request):
-    """Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên, luật mật khẩu)."""
+    """Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên, luật mật khẩu,
+    ngưỡng cảnh báo cut-off `cutoff_warning_hours` của màn Tàu/chuyến)."""
     return services.get_meta()
 
 

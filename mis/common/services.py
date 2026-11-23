@@ -41,6 +41,8 @@ class Meta:
     session_heartbeat_interval_seconds: int
     # Luật mật khẩu mới hiện trên màn hình (story 1.3).
     password_min_length: int
+    # Cut-off còn ≤ chừng này giờ thì màn Tàu/chuyến cảnh báo (story 2.3).
+    cutoff_warning_hours: int
 
 
 def get_meta() -> Meta:
@@ -51,6 +53,7 @@ def get_meta() -> Meta:
         session_expiry_warning_seconds=settings.SESSION_EXPIRY_WARNING_SECONDS,
         session_heartbeat_interval_seconds=settings.SESSION_HEARTBEAT_INTERVAL_SECONDS,
         password_min_length=settings.PASSWORD_MIN_LENGTH,
+        cutoff_warning_hours=settings.MIS_CUTOFF_WARNING_HOURS,
     )
 
 

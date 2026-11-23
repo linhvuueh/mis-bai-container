@@ -1,5 +1,5 @@
-"""Bảng Block (story 2.1) và Equipment (story 2.2): ràng buộc CSDL giữ dữ liệu đúng cả
-khi ghi không qua service.
+"""Bảng Block (story 2.1), Equipment (story 2.2) và VesselVisit (story 2.3): ràng buộc
+CSDL giữ dữ liệu đúng cả khi ghi không qua service.
 
 Giá trị chép trong `catalog/models.py` (models không import rules, AD-2) phải khớp luật.
 """
@@ -7,6 +7,7 @@ Giá trị chép trong `catalog/models.py` (models không import rules, AD-2) ph
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -17,10 +18,14 @@ from django.db.models import ProtectedError
 from mis.catalog import models
 from mis.catalog.models import Block
 from mis.catalog.models import Equipment
+from mis.catalog.models import VesselVisit
 from mis.catalog.rules import equipment as equipment_rules
 from mis.catalog.rules import layout as rules
+from mis.catalog.rules import vessel_visit as visit_rules
+from mis.catalog.tests.factories import SAMPLE_SCHEDULE
 from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_equipment
+from mis.catalog.tests.factories import create_vessel_visit
 
 pytestmark = pytest.mark.django_db
 
@@ -204,3 +209,120 @@ def test_an_rtg_with_blocks_cannot_be_deleted():
         rtg.delete()
 
     assert set(rtg.blocks.values_list("code", flat=True)) == {"F5", "F6"}
+
+
+# ---------------------------------------------------------------------------
+# VesselVisit (story 2.3).
+# ---------------------------------------------------------------------------
+
+
+def test_vessel_visit_literals_match_the_rules():
+    assert f"^{visit_rules.VOYAGE_NO_PATTERN.pattern}$" == models.VOYAGE_NO_REGEX
+    assert visit_rules.BERTHS == models.BERTHS
+    lengths = {
+        name: VesselVisit._meta.get_field(name).max_length  # noqa: SLF001
+        for name in ("vessel_name", "voyage_no", "line")
+    }
+    assert lengths == {
+        "vessel_name": visit_rules.VESSEL_NAME_MAX_LENGTH,
+        "voyage_no": visit_rules.VOYAGE_NO_MAX_LENGTH,
+        "line": visit_rules.LINE_MAX_LENGTH,
+    }
+
+
+def test_a_valid_vessel_visit_is_saved_with_version_1():
+    visit = create_vessel_visit()
+
+    visit.refresh_from_db()
+    assert visit.version == 1
+    assert visit.eta == SAMPLE_SCHEDULE["eta"]
+    assert str(visit) == "MSC ANNA / 245N"
+
+
+HOUR = timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    ("values", "constraint"),
+    [
+        ({"voyage_no": "245n"}, "catalog_vesselvisit_voyage_no_valid"),
+        ({"voyage_no": "245 N"}, "catalog_vesselvisit_voyage_no_valid"),
+        ({"voyage_no": ""}, "catalog_vesselvisit_voyage_no_valid"),
+        ({"voyage_no": "-"}, "catalog_vesselvisit_voyage_no_valid"),
+        ({"voyage_no": "--//"}, "catalog_vesselvisit_voyage_no_valid"),
+        ({"vessel_name": "msc anna"}, "catalog_vesselvisit_vessel_name_upper"),
+        ({"vessel_name": "MSC anna"}, "catalog_vesselvisit_vessel_name_upper"),
+        ({"vessel_name": " MSC ANNA"}, "catalog_vesselvisit_vessel_name_spaces"),
+        ({"vessel_name": "MSC ANNA "}, "catalog_vesselvisit_vessel_name_spaces"),
+        ({"vessel_name": "MSC  ANNA"}, "catalog_vesselvisit_vessel_name_spaces"),
+        ({"vessel_name": ""}, "catalog_vesselvisit_names_not_empty"),
+        ({"line": ""}, "catalog_vesselvisit_names_not_empty"),
+        ({"line": "   "}, "catalog_vesselvisit_names_not_empty"),
+        ({"berth": 3}, "catalog_vesselvisit_berth_valid"),
+        ({"berth": 0}, "catalog_vesselvisit_berth_valid"),
+        (
+            {"eta": SAMPLE_SCHEDULE["etb"] + HOUR},
+            "catalog_vesselvisit_schedule_order",
+        ),
+        (
+            {"etd": SAMPLE_SCHEDULE["etb"] - HOUR},
+            "catalog_vesselvisit_schedule_order",
+        ),
+        ({"cutoff": SAMPLE_SCHEDULE["etb"]}, "catalog_vesselvisit_schedule_order"),
+    ],
+    ids=[
+        "so-chuyen-chu-thuong",
+        "so-chuyen-dau-cach",
+        "so-chuyen-rong",
+        "so-chuyen-chi-gach-ngang",
+        "so-chuyen-chi-dau",
+        "ten-tau-chu-thuong",
+        "ten-tau-chu-hoa-lan-thuong",
+        "ten-tau-khoang-trang-dau",
+        "ten-tau-khoang-trang-cuoi",
+        "ten-tau-hai-khoang-trang",
+        "ten-tau-rong",
+        "hang-tau-rong",
+        "hang-tau-chi-khoang-trang",
+        "ben-3",
+        "ben-0",
+        "eta-sau-etb",
+        "etd-truoc-etb",
+        "cutoff-bang-etb",
+    ],
+)
+def test_database_rejects_an_invalid_vessel_visit(values, constraint):
+    with (
+        pytest.raises(IntegrityError, match=violates(constraint)),
+        transaction.atomic(),
+    ):
+        create_vessel_visit(**values)
+
+    assert not VesselVisit.objects.exists()
+
+
+def test_vessel_and_voyage_pair_is_unique():
+    create_vessel_visit("MSC ANNA", "245N")
+    # Cùng tên tàu khác số chuyến, cùng số chuyến khác tàu: được.
+    create_vessel_visit("MSC ANNA", "246N")
+    create_vessel_visit("MSC BELLA", "245N")
+
+    with (
+        pytest.raises(
+            IntegrityError,
+            match=violates("catalog_vesselvisit_vessel_voyage_unique"),
+        ),
+        transaction.atomic(),
+    ):
+        create_vessel_visit("MSC ANNA", "245N", line="Khác")
+
+
+def test_a_cleaned_vietnamese_vessel_name_passes_the_database_checks():
+    """Tên đã qua `clean_vessel_name` (chữ hoa có dấu, một khoảng trắng giữa) thỏa
+    `upper()` của PostgreSQL và luật khoảng trắng."""
+    name = visit_rules.clean_vessel_name("  tân   cảng 68 ")
+
+    visit = create_vessel_visit(name, "1")
+
+    visit.refresh_from_db()
+    assert visit.vessel_name == "TÂN CẢNG 68"

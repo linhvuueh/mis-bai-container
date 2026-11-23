@@ -138,6 +138,11 @@ def test_current_rows():
         "update_equipment": frozenset({Role.DISPATCHER_ADMIN}),
         "set_equipment_status": frozenset({Role.DISPATCHER_ADMIN}),
         "assign_rtg_blocks": frozenset({Role.DISPATCHER_ADMIN}),
+        "list_vessel_visits": frozenset(
+            {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
+        ),
+        "create_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
+        "update_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -513,6 +518,22 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "assign_rtg_blocks": (
         "put",
         "/api/equipment/RTG-07/blocks",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Chưa có chuyến: danh sách rỗng.
+    "list_vessel_visits": ("get", "/api/vessel-visits", None, HTTPStatus.OK),
+    # Thiếu mọi trường: 422, không thêm gì.
+    "create_vessel_visit": (
+        "post",
+        "/api/vessel-visits",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Thiếu `version`: 422, không sửa gì.
+    "update_vessel_visit": (
+        "patch",
+        "/api/vessel-visits/999999999",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
