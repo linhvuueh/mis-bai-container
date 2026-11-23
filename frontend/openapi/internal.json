@@ -659,6 +659,203 @@
         "title": "AuditEntryQuery",
         "type": "object"
       },
+      "BlockDirection": {
+        "description": "Hướng hàng của block.",
+        "enum": [
+          "EXPORT",
+          "IMPORT",
+          "EMPTY"
+        ],
+        "title": "BlockDirection",
+        "type": "string"
+      },
+      "BlockLayoutPatchIn": {
+        "description": "Sửa bố cục một block: chỉ gửi trường muốn đổi; bỏ qua (hoặc null) là giữ\nnguyên. Không cần lý do.\n\nKhông sửa được mã block: trường `code` (hay trường lạ khác) gửi kèm bị bỏ qua. Số\nphải là số nguyên JSON (`\"4\"`, `4.0`, `true` là 422).",
+        "properties": {
+          "bays": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số bay (1-99).",
+            "title": "Bays"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlockDirection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hướng hàng."
+          },
+          "layout_version": {
+            "description": "`layout_version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.",
+            "title": "Layout Version",
+            "type": "integer"
+          },
+          "reefer_plugs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số ổ cắm reefer: 0 khi khu đặc biệt (sau khi sửa) khác REEFER; với REEFER từ 0 đến rows x bays x tier_limit.",
+            "title": "Reefer Plugs"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số row (1-99).",
+            "title": "Rows"
+          },
+          "special_zone": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SpecialZone"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Khu đặc biệt."
+          },
+          "tier_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Giới hạn tier, từ 1 đến số tier sau khi sửa.",
+            "title": "Tier Limit"
+          },
+          "tiers": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số tier (1-99).",
+            "title": "Tiers"
+          }
+        },
+        "required": [
+          "layout_version"
+        ],
+        "title": "BlockLayoutPatchIn",
+        "type": "object"
+      },
+      "BlockListOut": {
+        "description": "Mọi block của bãi, sắp theo vị trí: F1…F12 rồi H1…H12.",
+        "properties": {
+          "count": {
+            "description": "Số block.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BlockOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "BlockListOut",
+        "type": "object"
+      },
+      "BlockOut": {
+        "description": "Một block của bãi với nhóm trường bố cục. Ô là giá trị ảo (block, bay, row,\ntier đánh số từ 1), không có danh sách ô.",
+        "properties": {
+          "bays": {
+            "description": "Số bay (1-99).",
+            "title": "Bays",
+            "type": "integer"
+          },
+          "code": {
+            "description": "Mã block: F1-F12, H1-H12. Không sửa được.",
+            "title": "Code",
+            "type": "string"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/BlockDirection",
+            "description": "Hướng hàng: xuất, nhập, rỗng."
+          },
+          "is_code_locked": {
+            "description": "Đã có claim hay sự kiện tham chiếu tới mã block này. Mã block không bao giờ sửa được qua API; cờ chỉ để biết mã đã được dùng. Luôn false cho tới khi có sổ chiếm ô (story 2.5).",
+            "title": "Is Code Locked",
+            "type": "boolean"
+          },
+          "layout_version": {
+            "description": "Gửi lại khi sửa bố cục (PATCH); tăng mỗi lần bố cục đổi.",
+            "title": "Layout Version",
+            "type": "integer"
+          },
+          "reefer_plugs": {
+            "description": "Số ổ cắm reefer: 0 khi khu đặc biệt khác REEFER; tối đa rows x bays x tier_limit.",
+            "title": "Reefer Plugs",
+            "type": "integer"
+          },
+          "rows": {
+            "description": "Số row (1-99).",
+            "title": "Rows",
+            "type": "integer"
+          },
+          "special_zone": {
+            "$ref": "#/components/schemas/SpecialZone",
+            "description": "Khu đặc biệt: không, Reefer, DG."
+          },
+          "tier_limit": {
+            "description": "Giới hạn tier: không xếp cao hơn tier này (1 đến `tiers`).",
+            "title": "Tier Limit",
+            "type": "integer"
+          },
+          "tiers": {
+            "description": "Số tier (1-99).",
+            "title": "Tiers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "rows",
+          "bays",
+          "tiers",
+          "tier_limit",
+          "direction",
+          "special_zone",
+          "reefer_plugs",
+          "layout_version",
+          "is_code_locked"
+        ],
+        "title": "BlockOut",
+        "type": "object"
+      },
       "CompanyIn": {
         "description": "Doanh nghiệp của tài khoản Khách hàng; bốn trường đều bắt buộc.",
         "properties": {
@@ -895,6 +1092,16 @@
         ],
         "title": "SessionOut",
         "type": "object"
+      },
+      "SpecialZone": {
+        "description": "Khu đặc biệt của block.",
+        "enum": [
+          "NONE",
+          "REEFER",
+          "DG"
+        ],
+        "title": "SpecialZone",
+        "type": "string"
       }
     },
     "securitySchemes": {
@@ -1102,12 +1309,12 @@
             }
           },
           {
-            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
               "format": "uuid",
               "title": "Idempotency-Key",
               "type": "string"
@@ -1171,12 +1378,12 @@
             }
           },
           {
-            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
               "format": "uuid",
               "title": "Idempotency-Key",
               "type": "string"
@@ -1223,12 +1430,12 @@
             }
           },
           {
-            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
             "in": "header",
             "name": "Idempotency-Key",
             "required": true,
             "schema": {
-              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
               "format": "uuid",
               "title": "Idempotency-Key",
               "type": "string"
@@ -1440,6 +1647,123 @@
         "summary": "List Audit Entries",
         "tags": [
           "audit"
+        ]
+      }
+    },
+    "/api/blocks": {
+      "get": {
+        "description": "Mọi block của bãi kèm bố cục, sắp theo vị trí F1…F12 rồi H1…H12. Bãi chưa nạp\ncấu hình thì danh sách rỗng.",
+        "operationId": "list_blocks",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockListOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Blocks",
+        "tags": [
+          "blocks"
+        ]
+      }
+    },
+    "/api/blocks/load-defaults": {
+      "post": {
+        "description": "Nạp cấu hình mặc định: 24 block F1-F12, H1-H12, mỗi block 6 row x 75 bay x 4\ntier, loại khu theo bảng mặc định; trả danh sách block như GET /api/blocks.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông nạp lần hai. Bãi đã có block: 409 INVALID_TRANSITION.",
+        "operationId": "load_default_blocks",
+        "parameters": [
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockListOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Load Default Blocks",
+        "tags": [
+          "blocks"
+        ]
+      }
+    },
+    "/api/blocks/{code}": {
+      "patch": {
+        "description": "Sửa bố cục một block (kèm `layout_version`); không cần lý do, không sửa được mã.\n\nKhông có block: 404. `layout_version` cũ: 409 STALE_VERSION. Giá trị sai luật: 422\nVALIDATION_ERROR theo trường. Không có gì thay đổi: 200, `layout_version` giữ\nnguyên.",
+        "operationId": "update_block_layout",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BlockLayoutPatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BlockOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Update Block Layout",
+        "tags": [
+          "blocks"
         ]
       }
     },

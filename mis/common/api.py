@@ -38,9 +38,9 @@ IdempotencyKeyHeader = HeaderEx[
         alias=IDEMPOTENCY_KEY_HEADER,
         description=(
             "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ "
-            "nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng "
-            "key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm "
-            "lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH."
+            "nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): "
+            "cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không "
+            "làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH."
         ),
     ),
 ]

@@ -130,6 +130,9 @@ def test_current_rows():
         "lock_account": frozenset({Role.DISPATCHER_ADMIN}),
         "unlock_account": frozenset({Role.DISPATCHER_ADMIN}),
         "reset_account_password": frozenset({Role.DISPATCHER_ADMIN}),
+        "list_blocks": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "load_default_blocks": frozenset({Role.DISPATCHER_ADMIN}),
+        "update_block_layout": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -464,6 +467,22 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "reset_account_password": (
         "post",
         "/api/accounts/999999999/reset-password",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Bãi chưa có block: danh sách rỗng.
+    "list_blocks": ("get", "/api/blocks", None, HTTPStatus.OK),
+    # Không gửi Idempotency-Key: 422 ở header, không nạp gì.
+    "load_default_blocks": (
+        "post",
+        "/api/blocks/load-defaults",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Thiếu `layout_version`: 422, không sửa gì.
+    "update_block_layout": (
+        "patch",
+        "/api/blocks/F1",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),

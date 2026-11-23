@@ -431,6 +431,152 @@ export type AuditEntryQuery = {
 };
 
 /**
+ * BlockDirection
+ *
+ * Hướng hàng của block.
+ */
+export type BlockDirection = 'EXPORT' | 'IMPORT' | 'EMPTY';
+
+/**
+ * BlockLayoutPatchIn
+ *
+ * Sửa bố cục một block: chỉ gửi trường muốn đổi; bỏ qua (hoặc null) là giữ
+ * nguyên. Không cần lý do.
+ *
+ * Không sửa được mã block: trường `code` (hay trường lạ khác) gửi kèm bị bỏ qua. Số
+ * phải là số nguyên JSON (`"4"`, `4.0`, `true` là 422).
+ */
+export type BlockLayoutPatchIn = {
+    /**
+     * Bays
+     *
+     * Số bay (1-99).
+     */
+    bays?: number | null;
+    /**
+     * Hướng hàng.
+     */
+    direction?: BlockDirection | null;
+    /**
+     * Layout Version
+     *
+     * `layout_version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.
+     */
+    layout_version: number;
+    /**
+     * Reefer Plugs
+     *
+     * Số ổ cắm reefer: 0 khi khu đặc biệt (sau khi sửa) khác REEFER; với REEFER từ 0 đến rows x bays x tier_limit.
+     */
+    reefer_plugs?: number | null;
+    /**
+     * Rows
+     *
+     * Số row (1-99).
+     */
+    rows?: number | null;
+    /**
+     * Khu đặc biệt.
+     */
+    special_zone?: SpecialZone | null;
+    /**
+     * Tier Limit
+     *
+     * Giới hạn tier, từ 1 đến số tier sau khi sửa.
+     */
+    tier_limit?: number | null;
+    /**
+     * Tiers
+     *
+     * Số tier (1-99).
+     */
+    tiers?: number | null;
+};
+
+/**
+ * BlockListOut
+ *
+ * Mọi block của bãi, sắp theo vị trí: F1…F12 rồi H1…H12.
+ */
+export type BlockListOut = {
+    /**
+     * Count
+     *
+     * Số block.
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<BlockOut>;
+};
+
+/**
+ * BlockOut
+ *
+ * Một block của bãi với nhóm trường bố cục. Ô là giá trị ảo (block, bay, row,
+ * tier đánh số từ 1), không có danh sách ô.
+ */
+export type BlockOut = {
+    /**
+     * Bays
+     *
+     * Số bay (1-99).
+     */
+    bays: number;
+    /**
+     * Code
+     *
+     * Mã block: F1-F12, H1-H12. Không sửa được.
+     */
+    code: string;
+    /**
+     * Hướng hàng: xuất, nhập, rỗng.
+     */
+    direction: BlockDirection;
+    /**
+     * Is Code Locked
+     *
+     * Đã có claim hay sự kiện tham chiếu tới mã block này. Mã block không bao giờ sửa được qua API; cờ chỉ để biết mã đã được dùng. Luôn false cho tới khi có sổ chiếm ô (story 2.5).
+     */
+    is_code_locked: boolean;
+    /**
+     * Layout Version
+     *
+     * Gửi lại khi sửa bố cục (PATCH); tăng mỗi lần bố cục đổi.
+     */
+    layout_version: number;
+    /**
+     * Reefer Plugs
+     *
+     * Số ổ cắm reefer: 0 khi khu đặc biệt khác REEFER; tối đa rows x bays x tier_limit.
+     */
+    reefer_plugs: number;
+    /**
+     * Rows
+     *
+     * Số row (1-99).
+     */
+    rows: number;
+    /**
+     * Khu đặc biệt: không, Reefer, DG.
+     */
+    special_zone: SpecialZone;
+    /**
+     * Tier Limit
+     *
+     * Giới hạn tier: không xếp cao hơn tier này (1 đến `tiers`).
+     */
+    tier_limit: number;
+    /**
+     * Tiers
+     *
+     * Số tier (1-99).
+     */
+    tiers: number;
+};
+
+/**
  * CompanyIn
  *
  * Doanh nghiệp của tài khoản Khách hàng; bốn trường đều bắt buộc.
@@ -599,6 +745,13 @@ export type SessionOut = {
     server_now: string;
 };
 
+/**
+ * SpecialZone
+ *
+ * Khu đặc biệt của block.
+ */
+export type SpecialZone = 'NONE' | 'REEFER' | 'DG';
+
 export type ListAccountsData = {
     body?: never;
     path?: never;
@@ -688,7 +841,7 @@ export type LockAccountData = {
         /**
          * Idempotency-Key
          *
-         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
          */
         'Idempotency-Key': string;
     };
@@ -717,7 +870,7 @@ export type ResetAccountPasswordData = {
         /**
          * Idempotency-Key
          *
-         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
          */
         'Idempotency-Key': string;
     };
@@ -746,7 +899,7 @@ export type UnlockAccountData = {
         /**
          * Idempotency-Key
          *
-         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
          */
         'Idempotency-Key': string;
     };
@@ -829,6 +982,67 @@ export type ListAuditEntriesResponses = {
 };
 
 export type ListAuditEntriesResponse = ListAuditEntriesResponses[keyof ListAuditEntriesResponses];
+
+export type ListBlocksData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/blocks';
+};
+
+export type ListBlocksResponses = {
+    /**
+     * OK
+     */
+    200: BlockListOut;
+};
+
+export type ListBlocksResponse = ListBlocksResponses[keyof ListBlocksResponses];
+
+export type LoadDefaultBlocksData = {
+    body?: never;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/blocks/load-defaults';
+};
+
+export type LoadDefaultBlocksResponses = {
+    /**
+     * OK
+     */
+    200: BlockListOut;
+};
+
+export type LoadDefaultBlocksResponse = LoadDefaultBlocksResponses[keyof LoadDefaultBlocksResponses];
+
+export type UpdateBlockLayoutData = {
+    body: BlockLayoutPatchIn;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/blocks/{code}';
+};
+
+export type UpdateBlockLayoutResponses = {
+    /**
+     * OK
+     */
+    200: BlockOut;
+};
+
+export type UpdateBlockLayoutResponse = UpdateBlockLayoutResponses[keyof UpdateBlockLayoutResponses];
 
 export type GetMeData = {
     body?: never;

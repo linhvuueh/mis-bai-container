@@ -48,9 +48,15 @@ def other_connection_can_take(namespace: int, key: int) -> bool:
     return result[0]
 
 
-def test_admin_set_namespace_is_stable():
-    """Số của namespace là một phần của khóa trong PostgreSQL: không đổi số đã dùng."""
-    assert int(LockNamespace.ADMIN_SET) == 1
+def test_namespace_numbers_are_stable_and_unique():
+    """Số của namespace là một phần của khóa trong PostgreSQL: không đổi số đã dùng,
+    không hai tên một số (bí danh có trong `__members__` nhưng không có khi duyệt
+    enum)."""
+    assert {namespace.name: int(namespace) for namespace in LockNamespace} == {
+        "ADMIN_SET": 1,
+        "BLOCK": 2,
+    }
+    assert len(LockNamespace.__members__) == len(LockNamespace)
 
 
 def test_outside_a_transaction_is_an_assertion_error():

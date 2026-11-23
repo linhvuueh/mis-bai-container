@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateAccountData, CreateAccountResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses } from './types.gen';
+import type { CreateAccountData, CreateAccountResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -168,6 +168,64 @@ export const listAuditEntries = <ThrowOnError extends boolean = false>(options?:
         }],
     url: '/api/audit-entries',
     ...options
+});
+
+/**
+ * List Blocks
+ *
+ * Mọi block của bãi kèm bố cục, sắp theo vị trí F1…F12 rồi H1…H12. Bãi chưa nạp
+ * cấu hình thì danh sách rỗng.
+ */
+export const listBlocks = <ThrowOnError extends boolean = false>(options?: Options<ListBlocksData, ThrowOnError>): RequestResult<ListBlocksResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListBlocksResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/blocks',
+    ...options
+});
+
+/**
+ * Load Default Blocks
+ *
+ * Nạp cấu hình mặc định: 24 block F1-F12, H1-H12, mỗi block 6 row x 75 bay x 4
+ * tier, loại khu theo bảng mặc định; trả danh sách block như GET /api/blocks.
+ *
+ * Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
+ * không nạp lần hai. Bãi đã có block: 409 INVALID_TRANSITION.
+ */
+export const loadDefaultBlocks = <ThrowOnError extends boolean = false>(options: Options<LoadDefaultBlocksData, ThrowOnError>): RequestResult<LoadDefaultBlocksResponses, unknown, ThrowOnError> => (options.client ?? client).post<LoadDefaultBlocksResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/blocks/load-defaults',
+    ...options
+});
+
+/**
+ * Update Block Layout
+ *
+ * Sửa bố cục một block (kèm `layout_version`); không cần lý do, không sửa được mã.
+ *
+ * Không có block: 404. `layout_version` cũ: 409 STALE_VERSION. Giá trị sai luật: 422
+ * VALIDATION_ERROR theo trường. Không có gì thay đổi: 200, `layout_version` giữ
+ * nguyên.
+ */
+export const updateBlockLayout = <ThrowOnError extends boolean = false>(options: Options<UpdateBlockLayoutData, ThrowOnError>): RequestResult<UpdateBlockLayoutResponses, unknown, ThrowOnError> => (options.client ?? client).patch<UpdateBlockLayoutResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/blocks/{code}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**

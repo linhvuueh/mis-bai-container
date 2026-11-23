@@ -61,6 +61,11 @@ PERMISSIONS: dict[str, Rule] = {
     "lock_account": frozenset({Role.DISPATCHER_ADMIN}),
     "unlock_account": frozenset({Role.DISPATCHER_ADMIN}),
     "reset_account_password": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-02 (PRD §6): xem cấu hình bãi (Điều độ/Quản trị, Quản lý); nạp cấu hình mặc
+    # định và sửa bố cục block chỉ Điều độ/Quản trị.
+    "list_blocks": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    "load_default_blocks": frozenset({Role.DISPATCHER_ADMIN}),
+    "update_block_layout": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

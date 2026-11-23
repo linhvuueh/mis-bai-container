@@ -1,1 +1,48 @@
-"""Schema vào/ra của API `catalog` (JSON snake_case, enum chữ HOA)."""
+"""Schema vào/ra của API `catalog` (JSON snake_case, enum chữ HOA).
+
+Nghĩa của trường ghi trong `description` để OpenAPI và client sinh ra mang theo.
+"""
+
+from ninja import Field
+from ninja import Schema
+
+from mis.catalog.rules.layout import BlockDirection
+from mis.catalog.rules.layout import SpecialZone
+
+
+class BlockOut(Schema):
+    """Một block của bãi với nhóm trường bố cục. Ô là giá trị ảo (block, bay, row,
+    tier đánh số từ 1), không có danh sách ô."""
+
+    code: str = Field(description="Mã block: F1-F12, H1-H12. Không sửa được.")
+    rows: int = Field(description="Số row (1-99).")
+    bays: int = Field(description="Số bay (1-99).")
+    tiers: int = Field(description="Số tier (1-99).")
+    tier_limit: int = Field(
+        description="Giới hạn tier: không xếp cao hơn tier này (1 đến `tiers`).",
+    )
+    direction: BlockDirection = Field(description="Hướng hàng: xuất, nhập, rỗng.")
+    special_zone: SpecialZone = Field(description="Khu đặc biệt: không, Reefer, DG.")
+    reefer_plugs: int = Field(
+        description=(
+            "Số ổ cắm reefer: 0 khi khu đặc biệt khác REEFER; tối đa rows x bays x "
+            "tier_limit."
+        ),
+    )
+    layout_version: int = Field(
+        description="Gửi lại khi sửa bố cục (PATCH); tăng mỗi lần bố cục đổi.",
+    )
+    is_code_locked: bool = Field(
+        description=(
+            "Đã có claim hay sự kiện tham chiếu tới mã block này. Mã block không bao "
+            "giờ sửa được qua API; cờ chỉ để biết mã đã được dùng. Luôn false cho tới "
+            "khi có sổ chiếm ô (story 2.5)."
+        ),
+    )
+
+
+class BlockListOut(Schema):
+    """Mọi block của bãi, sắp theo vị trí: F1…F12 rồi H1…H12."""
+
+    items: list[BlockOut]
+    count: int = Field(description="Số block.")
