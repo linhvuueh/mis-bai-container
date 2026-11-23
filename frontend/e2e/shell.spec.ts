@@ -63,9 +63,9 @@ const ROLES: Record<
 const ROLE_KEYS = Object.keys(ROLES) as RoleKey[]
 /** Vai trò có thêm mục "Nhật ký" (S3, story 1.6) sau màn đầu. */
 const AUDIT_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
-/** Vai trò có thêm mục "Quản trị" (D11 · Tài khoản, story 1.7) sau "Nhật ký". Quản lý chưa có
- *  mục nào trong Quản trị nên không có mục này. */
-const ADMIN_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN']
+/** Vai trò có thêm mục "Quản trị" sau "Nhật ký": Điều độ/Quản trị (D9 · Cấu hình bãi, D11 · Tài
+ *  khoản) và Quản lý (D9 chỉ xem, story 2.1). */
+const ADMIN_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 
 /** Nhãn các mục menu của vai trò, theo thứ tự. */
 function navLabels(role: RoleKey): string[] {
@@ -192,8 +192,8 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
     await expect(banner).toHaveCSS('border-bottom-width', '1px')
     await expect(banner).toHaveCSS('border-bottom-color', 'rgb(220, 220, 215)')
 
-    // Menu chỉ có màn đã có mà vai trò được xem: màn đầu, thêm "Nhật ký" với Điều độ/Quản
-    // trị và Quản lý (story 1.6), "Quản trị" với Điều độ/Quản trị (story 1.7). Mục đang chọn
+    // Menu chỉ có màn đã có mà vai trò được xem: màn đầu, thêm "Nhật ký" (story 1.6) và "Quản
+    // trị" (story 1.7, Quản lý từ story 2.1) với Điều độ/Quản trị và Quản lý. Mục đang chọn
     // nền mint, chữ 600, aria-current="page"; các mục khác không.
     const nav = page.getByRole('navigation', { name: common.shell.mainNav })
     const items = nav.getByRole('link')

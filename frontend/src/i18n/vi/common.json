@@ -73,6 +73,7 @@
       "bai": "Tổng quan bãi",
       "bao-cao": "Báo cáo",
       "nhat-ky": "Nhật ký",
+      "cau-hinh-bai": "Cấu hình bãi",
       "tai-khoan": "Tài khoản"
     },
     "groups": {
@@ -123,10 +124,13 @@
       "USER_INITIAL_PASSWORD_SET": "Đặt mật khẩu lần đầu",
       "USER_LOCK": "Khóa tài khoản",
       "USER_UNLOCK": "Mở khóa tài khoản",
-      "USER_PASSWORD_RESET": "Đặt lại mật khẩu"
+      "USER_PASSWORD_RESET": "Đặt lại mật khẩu",
+      "BLOCK_CREATE": "Tạo block",
+      "BLOCK_UPDATE": "Sửa bố cục block"
     },
     "objectTypes": {
-      "User": "Tài khoản"
+      "User": "Tài khoản",
+      "Block": "Block"
     },
     "fields": {
       "role": "Vai trò",
@@ -134,7 +138,14 @@
       "company": "Doanh nghiệp",
       "tax_code": "Mã số thuế",
       "changed_personal_fields": "Thông tin cá nhân đã đổi",
-      "is_active": "Đang hoạt động"
+      "is_active": "Đang hoạt động",
+      "rows": "Số row",
+      "bays": "Số bay",
+      "tiers": "Số tier",
+      "tier_limit": "Giới hạn tier",
+      "direction": "Hướng hàng",
+      "special_zone": "Khu đặc biệt",
+      "reefer_plugs": "Số ổ cắm reefer"
     },
     "personalFields": {
       "name": "Họ tên",
@@ -185,6 +196,105 @@
   "admin": {
     "subnav": "Mục Quản trị",
     "subnavHint": "Chọn mục khác là mở trang của mục đó."
+  },
+  "blocks": {
+    "directions": {
+      "EXPORT": "Xuất",
+      "IMPORT": "Nhập",
+      "EMPTY": "Rỗng"
+    },
+    "zones": {
+      "NONE": "Không",
+      "REEFER": "Reefer",
+      "DG": "DG"
+    },
+    "tableLabel": "Bảng block, theo vị trí F1 đến F12 rồi H1 đến H12",
+    "columns": {
+      "code": "Mã block",
+      "rows": "Row",
+      "bays": "Bay",
+      "tiers": "Tier",
+      "tierLimit": "Giới hạn tier",
+      "direction": "Hướng hàng",
+      "specialZone": "Khu đặc biệt",
+      "reeferPlugs": "Số ổ reefer",
+      "actions": "Thao tác"
+    },
+    "edit": "Sửa",
+    "editLabel": "Sửa block {{code}}",
+    "loadDefaults": "Nạp cấu hình mặc định",
+    "loadingDefaults": "Đang nạp cấu hình mặc định…",
+    "hasBlocks": "Bãi đã có block. Sửa từng block trong bảng.",
+    "loadDefaultsFailed": "Chưa nạp được cấu hình mặc định.",
+    "empty": "Bãi chưa có block nào.",
+    "emptyReadOnly": "Bãi chưa có block nào. Điều độ/Quản trị nạp cấu hình mặc định.",
+    "loading": "Đang tải cấu hình bãi…",
+    "refreshing": "Đang tải…",
+    "error": "Không tải được cấu hình bãi.",
+    "retry": "Thử lại",
+    "retrying": "Đang thử lại…",
+    "toast": {
+      "loaded": "Đã nạp {{count}} block mặc định.",
+      "saved": "Đã lưu cấu hình block {{code}}."
+    },
+    "preview": {
+      "heading": "Xem trước layout",
+      "lead": "Theo cấu hình đã lưu. Mỗi ô ghi mã block, hướng hàng và khu đặc biệt nếu có.",
+      "berth": "Cầu tàu",
+      "gate": "Cổng",
+      "sideF": "Cột F, bên trái, F1 sát cầu tàu",
+      "sideH": "Cột H, bên phải, H1 sát cầu tàu",
+      "zone": "Khu {{zone}}",
+      "missing": "Chưa có"
+    },
+    "form": {
+      "heading": "Sửa block {{code}}",
+      "code": "Mã block",
+      "codeReadOnly": "Không sửa được mã block.",
+      "rows": "Số row",
+      "bays": "Số bay",
+      "tiers": "Số tier",
+      "tierLimit": "Giới hạn tier",
+      "direction": "Hướng hàng",
+      "specialZone": "Khu đặc biệt",
+      "reeferPlugs": "Số ổ cắm reefer",
+      "placeholders": {
+        "rows": "Ví dụ: 6",
+        "bays": "Ví dụ: 75",
+        "tiers": "Ví dụ: 4",
+        "tierLimit": "Ví dụ: 4",
+        "reeferPlugs": "Ví dụ: 150"
+      },
+      "dimensionHint": "Số nguyên từ 1 đến 99.",
+      "tierLimitHint": "Không xếp cao hơn tier này. Từ 1 đến số tier.",
+      "reeferPlugsHint": "Từ 0 đến {{max}} (số row nhân số bay nhân giới hạn tier).",
+      "reeferPlugsHintNoMax": "Từ 0 đến số row nhân số bay nhân giới hạn tier.",
+      "reeferOnly": "Chỉ khu Reefer có ổ cắm reefer.",
+      "submit": "Lưu cấu hình bãi",
+      "submitting": "Đang lưu cấu hình bãi…",
+      "cancel": "Hủy",
+      "summary": "Chưa lưu được cấu hình block. Sửa lỗi ở:",
+      "reload": "Tải lại",
+      "reloading": "Đang tải lại…",
+      "loading": "Đang tải block…",
+      "loadError": "Không tải được block.",
+      "notFound": "Không tìm thấy block {{code}}. Bãi chưa có block này: nạp cấu hình mặc định ở trang Cấu hình bãi.",
+      "backToList": "Về cấu hình bãi",
+      "errors": {
+        "rowsRequired": "Nhập số row.",
+        "baysRequired": "Nhập số bay.",
+        "tiersRequired": "Nhập số tier.",
+        "tierLimitRequired": "Nhập giới hạn tier.",
+        "reeferPlugsRequired": "Nhập số ổ cắm reefer.",
+        "dimensionRange": "Nhập số nguyên từ 1 đến 99.",
+        "tierLimitRange": "Giới hạn tier phải từ 1 đến số tier ({{tiers}}).",
+        "notInteger": "Nhập số nguyên.",
+        "notInList": "Chọn một giá trị trong danh sách.",
+        "reeferPlugsNegative": "Số ổ cắm reefer không được âm.",
+        "reeferPlugsRange": "Số ổ cắm reefer phải từ 0 đến {{max}} (số row nhân số bay nhân giới hạn tier).",
+        "reeferPlugsNotReefer": "Chỉ block khu Reefer có ổ cắm reefer. Nhập 0, hoặc đổi khu đặc biệt sang Reefer."
+      }
+    }
   },
   "accounts": {
     "tableLabel": "Bảng tài khoản, theo tên đăng nhập",

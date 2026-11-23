@@ -42,6 +42,16 @@ export const SCREENS = {
   '/bao-cao': { titleKey: 'shell.screens.bao-cao', roles: ['MANAGER'], width: 'full' },
   // S3 · Nhật ký (story 1.6): cùng tập vai trò với dòng `list_audit_entries` của ma trận quyền.
   '/nhat-ky': { titleKey: 'shell.screens.nhat-ky', roles: ['DISPATCHER_ADMIN', 'MANAGER'], width: 'full' },
+  // D9 · Cấu hình bãi (story 2.1), mục đầu của Quản trị (trước "Tài khoản" theo thứ tự UX):
+  // cùng tập vai trò với dòng `list_blocks` của ma trận quyền. Quản lý chỉ xem; nút nạp, link
+  // "Sửa" và trang sửa theo `me.permissions` (`load_default_blocks`, `update_block_layout`).
+  '/quan-tri/cau-hinh-bai': {
+    titleKey: 'shell.screens.cau-hinh-bai',
+    roles: ['DISPATCHER_ADMIN', 'MANAGER'],
+    width: 'full',
+    group: 'quan-tri',
+    nested: true,
+  },
   // D11 · Tài khoản (story 1.7), trong Quản trị: cùng tập vai trò với các dòng
   // `list_accounts`, `get_account`, `create_account`, `update_account` của ma trận quyền.
   '/quan-tri/tai-khoan': {

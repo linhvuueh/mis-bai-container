@@ -23,6 +23,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   login: { username: string; password: string; submit: string }
   initialPassword: { newPassword: string; confirm: string; submit: string }
   shell: { theme: { light: string; dark: string }; mainNav: string; screens: LabelMap; groups: LabelMap }
+  admin: { subnav: string }
   errors: { server: string; network: string }
   reasonField: { label: string; hint: string; missing: string }
   audit: { tableLabel: string; actions: LabelMap; fields: LabelMap; yes: string; no: string; empty: string }
@@ -1047,8 +1048,14 @@ test('đặt lại rồi rời bảng khi máy chủ chưa trả lời: quay l�
   gate.resolve()
   await expect(toast(page, fill(accounts.toast.passwordReset, { username: account.username }))).toBeVisible()
 
-  // Quay lại bảng: dải mật khẩu tạm của lần đặt lại vẫn hiện (một lần).
+  // Quay lại bảng ("Quản trị" mở mục đầu D9 · Cấu hình bãi, rồi subnav "Tài khoản"): dải mật
+  // khẩu tạm của lần đặt lại vẫn hiện (một lần).
   await mainNav.getByRole('link', { name: common.shell.groups['quan-tri'], exact: true }).click()
+  await expect(page).toHaveURL(/\/quan-tri\/cau-hinh-bai$/)
+  await page
+    .getByRole('navigation', { name: common.admin.subnav })
+    .getByRole('link', { name: common.shell.screens['tai-khoan'], exact: true })
+    .click()
   await expect(page).toHaveURL(LIST_URL)
   await expect(banners(page)).toHaveCount(1)
   await expect(banners(page)).toContainText(fill(accounts.temporaryPassword.title, { username: account.username }))

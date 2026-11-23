@@ -48,7 +48,7 @@ export function AuditFilters({ search, onChange, ref }: AuditFiltersProps) {
 
       <ChipFilter label={t('audit.filters.object')} value={objectValue(search, t)} onClear={() => onChange(NO_OBJECT_FILTER)}>
         <ChipFilterOptions>
-          {/* Loại đối tượng có nhãn trong file dịch (hiện chỉ có "Tài khoản"). */}
+          {/* Loại đối tượng có nhãn trong file dịch (hiện có "Tài khoản", "Block"). */}
           {Object.keys(objectTypes).map((type) => (
             <ChipFilterOption key={type} onSelect={() => onChange({ ...NO_OBJECT_FILTER, 'loai-doi-tuong': type })}>
               {objectTypes[type]}

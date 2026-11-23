@@ -1,3 +1,5 @@
+import { formatInteger } from '@/lib/format'
+
 // Chữ của một bản ghi nhật ký (S3): nhãn hành động, loại đối tượng, dòng "trước → sau".
 // Hàm thuần; nhãn lấy từ file dịch (nhóm `audit.*`) và được truyền vào.
 
@@ -13,8 +15,10 @@ export function labelOf(labels: LabelMap, code: string): string {
 export interface ChangeLabels {
   /** Nhãn khóa của `before`/`after`, ví dụ `role` → "Vai trò". */
   fields: LabelMap
-  /** Nhãn vai trò, cho giá trị của khóa `role`. */
-  roles: LabelMap
+  /** Nhãn giá trị (mã enum) theo khóa, ví dụ `role` → nhãn vai trò, `direction` → nhãn hướng
+   *  hàng (Xuất, Nhập, Rỗng), `special_zone` → nhãn khu đặc biệt. Khóa không có ở đây giữ
+   *  nguyên giá trị. */
+  values: Readonly<Record<string, LabelMap>>
   /** Nhãn tên trường cá nhân, cho giá trị của khóa `changed_personal_fields`. */
   personalFields: LabelMap
   yes: string
@@ -68,12 +72,16 @@ function valueAt(snapshot: Snapshot, key: string): unknown {
   return snapshot && Object.hasOwn(snapshot, key) ? snapshot[key] : undefined
 }
 
-/** Boolean là Có/Không; thiếu, null hoặc chuỗi rỗng là "—"; vai trò theo nhãn vai trò;
- *  chuỗi và số giữ nguyên; giá trị khác (object, mảng) là JSON gọn. */
+/** Boolean là Có/Không; thiếu, null hoặc chuỗi rỗng là "—"; mã enum của khóa có nhãn giá trị
+ *  (vai trò, hướng hàng, khu đặc biệt) theo nhãn tiếng Việt; chuỗi giữ nguyên; số nguyên có dấu
+ *  chấm ngăn hàng nghìn (1.800), số khác giữ nguyên; giá trị khác (object, mảng) là JSON gọn. */
 function formatValue(key: string, value: unknown, labels: ChangeLabels): string {
   if (value === undefined || value === null || value === '') return labels.empty
   if (typeof value === 'boolean') return value ? labels.yes : labels.no
-  if (typeof value === 'string') return key === 'role' ? labelOf(labels.roles, value) : value
-  if (typeof value === 'number') return String(value)
+  if (typeof value === 'string') {
+    return Object.hasOwn(labels.values, key) ? labelOf(labels.values[key], value) : value
+  }
+  // Số nguyên theo vi-VN như trên màn (1.800), cùng cách hiện với D9.
+  if (typeof value === 'number') return Number.isInteger(value) ? formatInteger(value) : String(value)
   return JSON.stringify(value)
 }

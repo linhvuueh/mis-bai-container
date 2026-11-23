@@ -35,3 +35,10 @@ export function formatCalendarDate(value: string): string {
   const [year, month, day] = value.split('-').map(Number)
   return calendarDateFormatter.format(new Date(Date.UTC(year, month - 1, day)))
 }
+
+const integerFormatter = new Intl.NumberFormat(APP_LOCALE, { maximumFractionDigits: 0 })
+
+/** Số nguyên theo vi-VN, dấu chấm ngăn hàng nghìn, ví dụ 1800 → "1.800". */
+export function formatInteger(value: number): string {
+  return integerFormatter.format(value)
+}

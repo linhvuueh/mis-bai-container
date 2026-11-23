@@ -93,6 +93,8 @@ const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DESKTOP = { width: 1440, height: 900 }
 const LIST_URL = /\/quan-tri\/tai-khoan$/
 const CREATE_URL = /\/quan-tri\/tai-khoan\/tao$/
+/** Mục đầu của Quản trị, nơi /quan-tri chuyển tới (D9 · Cấu hình bãi, story 2.1). */
+const ADMIN_HOME_URL = /\/quan-tri\/cau-hinh-bai$/
 
 // Câu của máy chủ.
 const USERNAME_TAKEN = 'Tên đăng nhập đã có. Chọn tên khác.'
@@ -253,6 +255,15 @@ const toast = (page: Page, text: string) => page.locator('[data-slot=toast]').fi
 const summary = (page: Page) => page.getByRole('alert')
 const auditRows = (page: Page) => page.getByRole('region', { name: common.audit.tableLabel }).locator('tbody tr')
 
+/** Mở bảng tài khoản bằng menu: mục "Quản trị" mở mục đầu (D9 · Cấu hình bãi, story 2.1), rồi
+ *  mục subnav "Tài khoản". */
+async function openAccountsFromMenu(page: Page) {
+  await adminNavLink(page).click()
+  await expect(page).toHaveURL(ADMIN_HOME_URL)
+  await subnav(page).getByRole('link', { name: common.shell.screens['tai-khoan'], exact: true }).click()
+  await expect(page).toHaveURL(LIST_URL)
+}
+
 async function horizontalOverflow(page: Page): Promise<number> {
   return page.evaluate<number>('document.documentElement.scrollWidth - document.documentElement.clientWidth')
 }
@@ -360,8 +371,11 @@ test('mở Quản trị: /quan-tri/tai-khoan, h1 "Tài khoản" nhận focus, m�
   ])
   await expect(adminNavLink(page)).not.toHaveAttribute('aria-current', 'page')
 
-  const listRequest = page.waitForRequest((request) => isListRequest(new URL(request.url())))
+  // "Quản trị" mở mục đầu (D9 · Cấu hình bãi, story 2.1); "Tài khoản" là mục thứ hai của subnav.
   await adminNavLink(page).click()
+  await expect(page).toHaveURL(ADMIN_HOME_URL)
+  const listRequest = page.waitForRequest((request) => isListRequest(new URL(request.url())))
+  await subnav(page).getByRole('link', { name: common.shell.screens['tai-khoan'], exact: true }).click()
   expect(new URL((await listRequest).url()).searchParams.get('limit')).toBe('200')
 
   await expect(page).toHaveURL(LIST_URL)
@@ -370,10 +384,12 @@ test('mở Quản trị: /quan-tri/tai-khoan, h1 "Tài khoản" nhận focus, m�
   await expect(page).toHaveTitle(fill(common.app.documentTitle, { page: common.shell.screens['tai-khoan'] }))
   await expect(adminNavLink(page)).toHaveAttribute('aria-current', 'page')
 
-  // Subnav: panel 240px bo 16px đệm 8px; chỉ mục "Tài khoản", đang chọn nền mint chữ 600.
+  // Subnav: panel 240px bo 16px đệm 8px; mục "Cấu hình bãi" rồi "Tài khoản" (đang chọn: nền
+  // mint chữ 600).
   const subnavItems = subnav(page).getByRole('link')
-  await expect(subnavItems).toHaveText([common.shell.screens['tai-khoan']])
-  const item = subnavItems.first()
+  await expect(subnavItems).toHaveText([common.shell.screens['cau-hinh-bai'], common.shell.screens['tai-khoan']])
+  await expect(subnavItems.first()).not.toHaveAttribute('aria-current', 'page')
+  const item = subnavItems.nth(1)
   await expect(item).toHaveAttribute('aria-current', 'page')
   await expect(item).toHaveCSS('background-color', 'rgb(209, 255, 202)')
   await expect(item).toHaveCSS('font-weight', '600')
@@ -397,10 +413,10 @@ test('mở Quản trị: /quan-tri/tai-khoan, h1 "Tài khoản" nhận focus, m�
   await expect(table(page)).not.toHaveAttribute('aria-busy', 'true')
   await expect(page.getByRole('link', { name: accounts.create, exact: true })).toBeVisible()
 
-  // /quan-tri chuyển tới mục đầu tiên xem được.
+  // /quan-tri chuyển tới mục đầu tiên xem được (D9 · Cấu hình bãi).
   await page.goto('/quan-tri')
-  await expect(page).toHaveURL(LIST_URL)
-  await expect(heading(page)).toHaveText(common.shell.screens['tai-khoan'])
+  await expect(page).toHaveURL(ADMIN_HOME_URL)
+  await expect(heading(page)).toHaveText(common.shell.screens['cau-hinh-bai'])
   expect((await page.request.get('/api/accounts')).status()).toBe(200)
   await context.close()
 })
@@ -492,20 +508,32 @@ test('bảng: chip đúng trạng thái, tên trống chỉ hiện tên đăng n
   await context.close()
 })
 
-test('sai vai trò: Quản lý, Cổng, Lái RTG, Khách hàng mở /quan-tri/* thấy X1, không có mục "Quản trị", không gọi API tài khoản; API thật 403', async ({
+test('sai vai trò: Quản lý, Cổng, Lái RTG, Khách hàng mở /quan-tri/tai-khoan* thấy X1, không gọi API tài khoản; API thật 403; Quản lý có mục "Quản trị" (D9), vai trò khác không', async ({
   browser,
 }) => {
   for (const role of OTHER_ROLES) {
     const { context, page } = await openAs(browser, role)
+    // Quản lý xem được D9 · Cấu hình bãi (story 2.1): có mục "Quản trị", /quan-tri chuyển tới
+    // D9, subnav không có "Tài khoản". Vai trò khác không có mục nào của Quản trị.
+    const manager = role === 'MANAGER'
     const seen: string[] = []
     page.on('request', (request) => {
       if (isAccountsApi(request)) seen.push(request.url())
     })
-    for (const path of ['/quan-tri', '/quan-tri/tai-khoan', '/quan-tri/tai-khoan/tao', '/quan-tri/tai-khoan/1']) {
+    await page.goto('/quan-tri')
+    if (manager) {
+      await expect(page, role).toHaveURL(ADMIN_HOME_URL)
+      await expect(heading(page), role).toHaveText(common.shell.screens['cau-hinh-bai'])
+      await expect(subnav(page).getByRole('link')).toHaveText([common.shell.screens['cau-hinh-bai']])
+    } else {
+      await expect(heading(page), `${role} /quan-tri`).toHaveText(common.x1.forbidden.heading)
+      await expect(page).toHaveURL(/\/quan-tri$/)
+    }
+    for (const path of ['/quan-tri/tai-khoan', '/quan-tri/tai-khoan/tao', '/quan-tri/tai-khoan/1']) {
       await page.goto(path)
       await expect(heading(page), `${role} ${path}`).toHaveText(common.x1.forbidden.heading)
       await expect(page).toHaveURL(new RegExp(`${path}$`))
-      await expect(page.getByRole('link', { name: common.shell.groups['quan-tri'], exact: true })).toHaveCount(0)
+      await expect(page.getByRole('link', { name: common.shell.groups['quan-tri'], exact: true })).toHaveCount(manager ? 1 : 0)
       await expect(table(page)).toHaveCount(0)
     }
     await page.waitForLoadState('networkidle')
@@ -931,11 +959,12 @@ test('mất mật khẩu tạm: "Đóng", tải lại, hoặc rời rồi quay l
   // Chờ màn Nhật ký hiện hẳn (bảng tài khoản đã gỡ khỏi trang).
   await expect(heading(page)).toHaveText(common.shell.screens['nhat-ky'])
   await expect(banner(page)).toHaveCount(0)
-  await adminNavLink(page).click()
-  await expect(page).toHaveURL(LIST_URL)
+  await openAccountsFromMenu(page)
   await expect(rowOf(page, left.username)).toBeVisible()
   await expect(banner(page)).toHaveCount(0)
-  // Back của trình duyệt về bảng cũ (nơi dải đã hiện) cũng không còn.
+  // Back của trình duyệt (qua D9, Nhật ký) về bảng cũ (nơi dải đã hiện) cũng không còn.
+  await page.goBack()
+  await expect(heading(page)).toHaveText(common.shell.screens['cau-hinh-bai'])
   await page.goBack()
   await expect(heading(page)).toHaveText(common.shell.screens['nhat-ky'])
   await page.goBack()
@@ -1125,7 +1154,10 @@ test('hẹp: dưới 1024px subnav thành ô chọn ở đầu trang; bảng cu�
       await expect(subnav(page)).toBeHidden()
       await expect(picker).toBeVisible()
       await expect(picker).toHaveValue('/quan-tri/tai-khoan')
-      await expect(picker.locator('option')).toHaveText([common.shell.screens['tai-khoan']])
+      await expect(picker.locator('option')).toHaveText([
+        common.shell.screens['cau-hinh-bai'],
+        common.shell.screens['tai-khoan'],
+      ])
       await expect(picker).toHaveAccessibleDescription(common.admin.subnavHint)
       // Ô chọn ở đầu trang, trên h1.
       expect((await picker.boundingBox())?.y ?? 0).toBeLessThan((await heading(page).boundingBox())?.y ?? 0)
@@ -1256,12 +1288,13 @@ test('toast: tối đa 3 cái, cái cũ nhất nhường chỗ, tự ẩn sau 5 
   await context.close()
 })
 
-test('next sau đăng nhập: /quan-tri/tai-khoan/tao và /quan-tri dùng được với Điều độ/Quản trị; Quản lý thì về màn đầu', async ({
+test('next sau đăng nhập: /quan-tri/tai-khoan/tao và /quan-tri dùng được với Điều độ/Quản trị; Quản lý mở /quan-tri/tai-khoan thì về màn đầu', async ({
   browser,
 }) => {
   const cases: [RoleKey, string, RegExp][] = [
     ['DISPATCHER_ADMIN', '/quan-tri/tai-khoan/tao', CREATE_URL],
-    ['DISPATCHER_ADMIN', '/quan-tri', LIST_URL],
+    // /quan-tri là mục đầu của Quản trị mà vai trò xem được: D9 · Cấu hình bãi (story 2.1).
+    ['DISPATCHER_ADMIN', '/quan-tri', ADMIN_HOME_URL],
     ['MANAGER', '/quan-tri/tai-khoan', new RegExp(`${SESSIONS.MANAGER.home}$`)],
   ]
   for (const [role, next, expected] of cases) {
@@ -1342,8 +1375,7 @@ test('dải mật khẩu: không về được bảng (bị chuyển hướng) t
 
   // Quá thời hạn chờ (30 giây) rồi mới mở bảng: không còn dải mật khẩu.
   await page.clock.runFor(31_000)
-  await adminNavLink(page).click()
-  await expect(page).toHaveURL(LIST_URL)
+  await openAccountsFromMenu(page)
   await expect(rowOf(page, username)).toBeVisible()
   await expect(banner(page)).toHaveCount(0)
   await context.close()
@@ -1376,7 +1408,13 @@ test('Điều độ/Quản trị tự đổi vai trò của mình sang Quản l�
   await expect(page).toHaveURL(new RegExp(`${SESSIONS.MANAGER.home}$`))
   await expect(heading(page)).toHaveText(common.shell.screens['bao-cao'])
   await expect(toast(page, fill(accounts.toast.updated, { username: self.username }))).toBeVisible()
-  await expect(page.getByRole('link', { name: common.shell.groups['quan-tri'], exact: true })).toHaveCount(0)
+  // Menu của Quản lý: "Quản trị" chỉ mở D9 · Cấu hình bãi (story 2.1), không có "Tài khoản".
+  await expect(mainNav(page).getByRole('link')).toHaveText([
+    common.shell.screens['bao-cao'],
+    common.shell.screens['nhat-ky'],
+    common.shell.groups['quan-tri'],
+  ])
+  await expect(adminNavLink(page)).toHaveAttribute('href', '/quan-tri/cau-hinh-bai')
   await context.close()
 })
 

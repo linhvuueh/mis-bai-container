@@ -185,7 +185,11 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
   const objectTypes = t('audit.objectTypes', { returnObjects: true }) as LabelMap
   const changeLabels: ChangeLabels = {
     fields: t('audit.fields', { returnObjects: true }) as LabelMap,
-    roles: t('roles', { returnObjects: true }) as LabelMap,
+    values: {
+      role: t('roles', { returnObjects: true }) as LabelMap,
+      direction: t('blocks.directions', { returnObjects: true }) as LabelMap,
+      special_zone: t('blocks.zones', { returnObjects: true }) as LabelMap,
+    },
     personalFields: t('audit.personalFields', { returnObjects: true }) as LabelMap,
     yes: t('audit.yes'),
     no: t('audit.no'),

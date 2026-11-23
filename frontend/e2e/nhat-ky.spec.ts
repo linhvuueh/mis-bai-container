@@ -124,9 +124,10 @@ const UNKNOWN_BY_KEY: Entry = {
   actor_label: 'khoa-tich-hop',
   on_behalf_of: 9,
   action: 'BLOCK_PAUSE',
-  object_type: 'Block',
+  // Loại chưa có nhãn trong file dịch (Block đã có nhãn từ story 2.1).
+  object_type: 'Vessel',
   object_id: 5,
-  object_code: 'F5',
+  object_code: 'VSL-05',
   before: { status: 'OPEN', limits: { tier: 4, zones: ['DG'] } },
   after: { status: null },
   reason: 'Bảo trì cẩu.\nMở lại sau ca.',
@@ -473,7 +474,7 @@ test('lọc: chip, tên ở cột Ai, "Hôm nay", "Tự chọn"; URL đổi, b�
   expect(sent(await request)).toEqual({ actor_kind: 'SYSTEM' })
   await expect(clearChip(page, audit.filters.actor, audit.actorKinds.SYSTEM)).toBeVisible()
 
-  // Đối tượng: loại đối tượng (hiện chỉ có "Tài khoản"); AND với tác nhân.
+  // Đối tượng: loại đối tượng có nhãn trong file dịch ("Tài khoản", "Block"); AND với tác nhân.
   await chip(page, audit.filters.object).click()
   request = nextAuditQuery(page)
   await page.getByRole('dialog', { name: audit.filters.object }).getByRole('button', { name: 'Tài khoản' }).click()
@@ -750,7 +751,7 @@ test('dữ liệu dài: lý do 500 ký tự và nhiều khóa xuống dòng tron
   ])
   // Hành động, loại đối tượng chưa có nhãn: hiện mã gốc; làm thay tài khoản: dòng phụ.
   await expect(cells.nth(2)).toHaveText('BLOCK_PAUSE')
-  await expect(cells.nth(3)).toContainText(`Block ${longCode}`)
+  await expect(cells.nth(3)).toContainText(`Vessel ${longCode}`)
   await expect(cells.nth(0)).toContainText(fill(audit.onBehalfOf, { id: 9 }))
 
   for (const width of [1440, 1024, 390]) {
