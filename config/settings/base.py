@@ -334,3 +334,8 @@ HEADLESS_ADAPTER = "mis.identity.adapters.HeadlessAdapter"
 SESSION_IDLE_TIMEOUT_SECONDS = 1800
 SESSION_EXPIRY_WARNING_SECONDS = 120
 SESSION_HEARTBEAT_INTERVAL_SECONDS = 60
+# Các phần dữ liệu mẫu của lệnh `manage.py seed_demo` (story 1.9), ghi theo đúng thứ tự
+# này trong một transaction. Mỗi mục là đường dẫn tới một `SeedPart`
+# (mis/common/services.py) nằm trong module sở hữu dữ liệu đó. Epic sau thêm phần của
+# module mình vào cuối danh sách, không sửa phần đã có.
+MIS_SEED_PARTS = ("mis.identity.seed.DEMO_ACCOUNTS",)

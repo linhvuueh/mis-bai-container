@@ -20,6 +20,7 @@ Repo code của MIS: backend Django + Django Ninja (sinh từ cookiecutter-djang
    - `POSTGRES_USER`, `POSTGRES_PASSWORD`: tên đăng nhập và mật khẩu tùy chọn cho CSDL local.
    - `MIS_ROOT_USERNAME`, `MIS_ROOT_PASSWORD`: tên đăng nhập và mật khẩu của tài khoản Điều độ/Quản trị gốc (xem mục "Tài khoản gốc" bên dưới). Giá trị trong file mẫu chỉ dùng local.
    - `MIS_E2E_PASSWORD`: mật khẩu của các tài khoản test e2e (xem mục "Lệnh thường dùng"). Chỉ dùng local.
+   - `MIS_DEMO_PASSWORD`: mật khẩu chung của 5 tài khoản demo (xem mục "Dữ liệu demo"), ít nhất `PASSWORD_MIN_LENGTH` = 10 ký tự. Chỉ cần khi chạy `seed_demo`. Thêm biến này khi stack đang chạy thì chạy `dc up -d django` để container nhận biến mới.
 
    Thiếu một trong hai file thì `docker compose` dừng ngay và báo thiếu file.
 
@@ -60,6 +61,56 @@ MIS_ROOT_PASSWORD=<mật khẩu tạm, chỉ dùng local>
 - Tài khoản gốc mang cờ phải đổi mật khẩu: đăng nhập lần đầu thì sang bước "Đặt mật khẩu mới" (ít nhất `PASSWORD_MIN_LENGTH` = 10 ký tự, khác mật khẩu tạm). Khi cờ còn bật, máy chủ chỉ cho gọi: `POST /api/password/initial` (bước này), `GET /api/me`, `GET /api/meta`, `GET /api/session`, `POST /api/session/extend`, và của allauth `GET`/`DELETE …/auth/session` (xem phiên, đăng xuất), `POST …/auth/login`. Mọi API khác dưới `/api/` trả 403 `PASSWORD_CHANGE_REQUIRED`. Lưu xong thì `MIS_ROOT_PASSWORD` không đăng nhập được nữa; muốn trả lại mật khẩu trong env thì `dc down -v` rồi `dc up -d` (xóa cả dữ liệu CSDL local).
 - Đăng nhập sai 5 lần trong 5 phút thì tên đăng nhập đó bị khóa tạm (cả khi nhập đúng mật khẩu), hết khóa sau tối đa 5 phút; 10 lần sai mỗi phút từ cùng một IP cũng bị chặn 1 phút. Sau proxy, đặt `ALLAUTH_TRUSTED_PROXY_COUNT` bằng số proxy tin cậy để đếm theo IP thật.
 - Sửa `compose/local/django/start` thì phải dựng lại image: `dc up -d --build django`.
+- Quên mật khẩu và không còn Điều độ/Quản trị nào đăng nhập được: xem mục "Đặt lại mật khẩu khẩn cấp".
+
+## Dữ liệu demo
+
+`python manage.py seed_demo` sinh dữ liệu mẫu để demo. Lệnh chỉ chạy tay, không chạy khi container khởi động. Bản hiện tại tạo 5 tài khoản demo, mỗi vai trò một, cùng mật khẩu `MIS_DEMO_PASSWORD` và không phải đổi mật khẩu ở lần đăng nhập đầu:
+
+| Tên đăng nhập | Tên hiển thị | Vai trò | Màn đầu |
+|---|---|---|---|
+| `milu` | Milu (giả lập) | Khách hàng | Giao dịch (`/giao-dich`) |
+| `miko` | Miko | Cổng | Cổng (`/cong`) |
+| `milo` | Milo | Lái RTG | Cabin RTG (`/cabin`) |
+| `misu` | Misu | Điều độ/Quản trị | Tổng quan bãi (`/bai`) |
+| `mina` | Mina | Quản lý | Báo cáo (`/bao-cao`) |
+
+- `milu` thuộc doanh nghiệp "Milu (giả lập)" (mã số thuế `0000000001`, người liên hệ "Người liên hệ giả lập", số điện thoại `0900000001`). Tài khoản Khách hàng lấy tên doanh nghiệp làm tên hiển thị (luật của màn Tài khoản).
+- Dữ liệu giả lập được đánh dấu bằng chữ "(giả lập)" ở tên doanh nghiệp, người liên hệ, và lý do "Dữ liệu mẫu (giả lập)" của bản ghi nhật ký `USER_CREATE` mỗi tài khoản (tác nhân "Hệ thống"). Bảng không có cột riêng cho việc này.
+- Chỉ chạy khi CSDL rỗng: chưa có tài khoản nào ngoài tài khoản gốc (Điều độ/Quản trị tạo đầu tiên) và chưa có doanh nghiệp nào; nhật ký kiểm toán không được xét. Có dữ liệu khác (kể cả tài khoản e2e, hoặc chạy lần hai) thì lệnh in đã có gì, trả mã khác 0 và không ghi gì. Vì vậy CSDL local đang dùng hằng ngày sẽ bị từ chối; demo chạy trên CSDL mới (cách dựng ở dưới).
+- CSDL chưa có Điều độ/Quản trị nào (chưa chạy `ensure_root_admin`) thì lệnh tạo tài khoản gốc trước, từ `MIS_ROOT_USERNAME`, `MIS_ROOT_PASSWORD`, trong cùng transaction; thiếu biến thì báo lỗi nêu tên biến và không ghi gì. Nhờ vậy `misu` không thành Điều độ/Quản trị duy nhất (khi đó `ensure_root_admin` sẽ không bao giờ tạo tài khoản gốc).
+- Chỉ chạy khi `DEBUG=True` (local), vì tài khoản demo dùng chung một mật khẩu và không phải đổi mật khẩu. Ở môi trường khác (vd. một máy demo chạy settings production) phải thêm cờ `--allow-non-local`; chỉ dùng cờ này cho CSDL demo.
+- Thiếu `MIS_DEMO_PASSWORD` hoặc ngắn hơn `PASSWORD_MIN_LENGTH` thì báo lỗi nêu tên biến và không ghi gì. Mọi thứ ghi trong một transaction: lỗi giữa chừng thì không còn tài khoản demo nào. `MIS_ROOT_USERNAME` trùng một tên demo (vd. `misu`) thì lệnh nêu tên đó và bảo đổi `MIS_ROOT_USERNAME`, vì tên tài khoản demo cố định.
+- Chạy e2e (`bash scripts/check.sh e2e` hay `reset_e2e_accounts`) trên CSDL demo sẽ thêm 6 tài khoản e2e vào đó; muốn CSDL demo sạch thì dựng lại.
+- Epic 2 trở đi thêm dữ liệu mẫu của module mình (bãi, container…): đặt một `SeedPart` trong module đó (xem `mis/identity/seed.py`) rồi thêm đường dẫn vào cuối `MIS_SEED_PARTS` trong `config/settings/base.py`.
+
+Dựng một CSDL demo mới. Các bước này xóa CSDL local đang dùng, nên sao lưu trước; muốn quay lại dữ liệu cũ thì `bash scripts/restore.sh <tên file vừa sao lưu>`:
+
+```bash
+bash scripts/backup.sh          # giữ lại dữ liệu đang có, ghi lại tên file in ra
+dc stop django
+# Xóa rồi tạo lại CSDL đang dùng (rỗng); kết nối như các script sao lưu
+dc exec postgres sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD"; dropdb --host="$POSTGRES_HOST" --port="$POSTGRES_PORT" --username="$POSTGRES_USER" "$POSTGRES_DB" && createdb --host="$POSTGRES_HOST" --port="$POSTGRES_PORT" --username="$POSTGRES_USER" --owner="$POSTGRES_USER" "$POSTGRES_DB"'
+# /start chạy migrate, createcachetable, ensure_root_admin (tạo tài khoản gốc)
+dc up -d django
+# Đợi dc logs django có dòng "Đã tạo tài khoản gốc" và dòng của runserver_plus, rồi:
+dc exec django python manage.py seed_demo
+```
+
+Lệnh `seed_demo` in `Đã tạo Tài khoản demo: milu (Khách hàng), miko (Cổng), milo (Lái RTG), misu (Điều độ/Quản trị), mina (Quản lý).` Đăng nhập `misu` bằng `MIS_DEMO_PASSWORD` thì vào thẳng Tổng quan bãi; màn Quản trị → Tài khoản có 5 tài khoản demo và tài khoản gốc (còn "Chờ đổi mật khẩu"). Đã chạy thử ngày 23/11/2026 trên một CSDL tạm (migrate, `ensure_root_admin`, `seed_demo`): cả 5 tài khoản demo đăng nhập được qua API, `GET /api/me` trả đúng vai trò, `must_change_password` là `false`.
+
+## Đặt lại mật khẩu khẩn cấp
+
+Lối cứu khi không còn Điều độ/Quản trị nào đăng nhập được. Chỉ chạy bằng lệnh trên máy chủ, không có API:
+
+```bash
+dc exec django python manage.py emergency_reset_password <tên đăng nhập>
+# django không chạy thì: dc run --rm django python manage.py emergency_reset_password <tên đăng nhập>
+```
+
+- Chỉ nhận tài khoản Điều độ/Quản trị đang mở khóa. Tên đăng nhập không phân biệt hoa thường, như lúc đăng nhập. Tài khoản không có, không phải Điều độ/Quản trị, hoặc đang bị khóa thì báo lỗi, mã thoát khác 0 và không đổi gì; thiếu tên đăng nhập thì báo cách dùng. Lệnh không mở khóa tài khoản; đặt lại được cả Điều độ/Quản trị cuối cùng.
+- Làm như nút "Đặt lại mật khẩu" trên màn Tài khoản, với tác nhân "Hệ thống": sinh mật khẩu tạm mới, bật cờ phải đổi mật khẩu, hủy mọi phiên của tài khoản, xóa bộ đếm khóa tạm do nhập sai, ghi nhật ký `USER_PASSWORD_RESET` (không chứa mật khẩu) với lý do "Đặt lại khẩn cấp bằng lệnh emergency_reset_password" để phân biệt với đặt lại trên màn Tài khoản.
+- Mật khẩu tạm in đúng một lần trên màn hình (`Mật khẩu tạm (chỉ hiện một lần): …`), không ghi vào log hay nhật ký. Đăng nhập bằng mật khẩu này thì sang bước "Đặt mật khẩu mới".
 
 ## Lệnh thường dùng
 
@@ -77,6 +128,10 @@ dc run --rm frontend npm run lint
 dc run --rm frontend npm install --save-exact <gói>@<phiên bản>
 dc exec django python manage.py reset_e2e_accounts  # tạo lại tài khoản e2e, chạy trước mỗi lần e2e
 dc run --rm e2e                                   # test e2e Playwright (cần stack đang chạy: dc up -d)
+dc exec django python manage.py seed_demo         # 5 tài khoản demo, chỉ trên CSDL mới, chỉ khi DEBUG=True (mục "Dữ liệu demo")
+dc exec django python manage.py emergency_reset_password <tên>  # mục "Đặt lại mật khẩu khẩn cấp"
+bash scripts/backup.sh                            # sao lưu CSDL local (mục "Sao lưu và khôi phục")
+bash scripts/restore.sh <file> --db mis_restore_check  # khôi phục thử vào CSDL tạm
 ```
 
 Không chạy `npm` trên máy host: `node_modules` nằm trong named volume của container `frontend` (bản Linux), không trộn với máy host.
@@ -84,6 +139,44 @@ Không chạy `npm` trên máy host: `node_modules` nằm trong named volume c�
 Test e2e chạy trong image `mcr.microsoft.com/playwright:v1.65.1-noble`, dùng chung mạng với `frontend` và gọi Vite tại `http://localhost:5173`. Test chờ tối đa 120 giây cho Vite và `/api/meta` sẵn sàng. `bash scripts/check.sh e2e` chạy được ngay sau `dc up -d`: nó chờ container `django` migrate xong (tối đa 120 giây) rồi mới tạo lại tài khoản e2e. Chạy tay thì đợi `django` lên hẳn (`dc logs django` có dòng của `runserver_plus`), chạy lệnh tạo lại tài khoản bên dưới, rồi mới `dc run --rm e2e`; chỉ chạy một file: `dc run --rm e2e npx playwright test e2e/home.spec.ts`.
 
 Test e2e không dùng tài khoản gốc (bước đặt mật khẩu mới sẽ đổi mật khẩu của nó trong CSDL local). Thay vào đó có sáu tài khoản cố định, cùng mật khẩu `MIS_E2E_PASSWORD`: năm tài khoản không có cờ, mỗi vai trò một, đăng nhập là vào màn đầu của vai trò (`e2e-khach-hang`, `e2e-vao-thang` vai trò Cổng, `e2e-rtg`, `e2e-dieu-do`, `e2e-quan-ly`), và `e2e-doi-mat-khau` (vai trò Quản lý, mang cờ phải đổi mật khẩu). Test lưu mật khẩu mới cho `e2e-doi-mat-khau`, nên trước mỗi lần chạy phải tạo lại các tài khoản bằng `dc exec django python manage.py reset_e2e_accounts` (xóa rồi tạo, chỉ chạy khi `DEBUG=True`; thiếu biến hoặc mật khẩu ngắn hơn `PASSWORD_MIN_LENGTH` thì báo lỗi). Vừa thêm biến vào `.envs/.local/.django` thì chạy `dc up -d django` trước để container nhận biến mới. `bash scripts/check.sh e2e` tự chạy lệnh này; chạy `dc run --rm e2e` bằng tay thì chạy lệnh này trước. Dịch vụ `e2e` đọc `.envs/.local/.django` để lấy `MIS_E2E_PASSWORD`; test khóa tạm dùng tên đăng nhập ngẫu nhiên nên không khóa tài khoản nào. Mỗi lần chạy có vài lần đăng nhập sai từ cùng một IP (container `frontend`), nên chạy lại `e2e/login.spec.ts` ngay sau lần trước thì file test đó tự chờ cho đủ một phút (in `Chờ n giây…`) để không chạm ngưỡng 10 lần sai mỗi phút theo IP. allauth còn giới hạn tổng số lần đăng nhập (đúng hay sai) theo IP: mặc định 30 lần mỗi phút, mà mỗi lượt e2e đã có khoảng 27 lần, nên `config/settings/local.py` nới lên 300 lần mỗi phút (chỉ ở local; production giữ mặc định 30). `e2e/shell.spec.ts` vẫn chỉ đăng nhập mỗi vai trò một lần rồi dùng lại phiên; test mới nên làm tương tự thay vì đăng nhập lại ở từng test.
+
+## Sao lưu và khôi phục
+
+Hai script dựa trên lệnh bảo trì PostgreSQL của starter (`compose/production/postgres/maintenance/`: `backup`, `backups`, `restore`, `rmbackup`), chạy trong container `postgres`. Bản sao lưu nằm trong volume `mis_local_postgres_data_backups`, gắn ở `/backups` trong container. Chạy từ gốc repo (Windows: Git Bash) khi stack đang chạy (`dc up -d`). Chỉ sao lưu CSDL local: file đính kèm (`private_files`) thêm ở Epic 5, sao lưu production ở Epic 10.
+
+1. Sao lưu: `bash scripts/backup.sh`. Script chạy `backup` của starter (`pg_dump` nén gzip), lấy tên file từ dòng starter in ra (dạng `backup_<năm>_<tháng>_<ngày>T<giờ>_<phút>_<giây>.sql.gz`, giờ UTC), kiểm file bằng `gzip -t`, rồi in tên file và số tài khoản, số bản ghi nhật ký của CSDL:
+
+   ```text
+   Bản sao lưu: backup_2026_11_23T09_22_16.sql.gz
+   CSDL 'mis': 179 tài khoản, 323 bản ghi nhật ký kiểm toán.
+   ```
+
+2. Xem các bản sao lưu: `dc exec postgres backups`. Xóa một bản: `dc exec postgres rmbackup <tên file>`. Chép một bản ra máy: `docker cp mis_local_postgres:/backups/<tên file> .`. `dc down -v` xóa cả volume sao lưu, nên chép ra ngoài những bản cần giữ trước khi chạy lệnh đó.
+
+3. Khôi phục thử vào một CSDL tạm, không đụng CSDL đang dùng: `bash scripts/restore.sh <tên file> --db mis_restore_check`. Script tạo CSDL tạm nếu chưa có, chạy `restore` của starter vào đó (xóa, tạo lại, nạp bản sao lưu), rồi in số tài khoản và số bản ghi nhật ký của CSDL tạm và của CSDL đang dùng. Xong thì xóa CSDL tạm (kết nối như các script):
+
+   ```bash
+   dc exec postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" dropdb --host="$POSTGRES_HOST" --port="$POSTGRES_PORT" --username="$POSTGRES_USER" mis_restore_check'
+   ```
+
+4. Khôi phục CSDL đang dùng: `bash scripts/restore.sh <tên file>`. Toàn bộ dữ liệu hiện tại bị thay bằng bản sao lưu. Trước đó script tự sao lưu an toàn CSDL đang dùng và in `Bản sao an toàn: <tên file> (hoàn tác: bash scripts/restore.sh <tên file>)`. Rồi script tạm dừng `django` (`dropdb` lỗi khi còn kết nối), chạy `restore` của starter, và bật lại `django` (`/start` chạy `migrate`, `ensure_root_admin`).
+
+Trước khi đổi gì, script kiểm: tên file chỉ là tên trong `/backups` và file có thật; file nén đọc được (`gzip -t`, vì `restore` của starter xóa CSDL rồi mới giải nén); tên CSDL đúng dạng, không rỗng (`--db=` hay `--db ""` là lỗi cách dùng, không rơi về CSDL đang dùng), không phải CSDL hệ thống (`postgres`, `template0`, `template1`). Sai thì báo lỗi và không đổi gì.
+
+Bước nạp dừng ở lỗi SQL đầu tiên và trả mã khác 0 (script đưa cho `psql` của starter một file `PSQLRC` có `\set ON_ERROR_STOP on`). Khi đó script in CSDL đích đang ở đâu: chưa bị đổi (lỗi trước bước xóa), đã xóa mà chưa tạo lại, hoặc đã tạo lại nhưng nạp dở (dữ liệu không đầy đủ). Với CSDL đang dùng, script còn in lệnh lấy lại dữ liệu từ bản sao an toàn và lệnh bật lại `django`. Lỗi của lệnh starter hiện nguyên.
+
+**Kết quả khôi phục thử, 23/11/2026** (CSDL local đang dùng sau các lần chạy e2e):
+
+| Bước | Kết quả |
+|---|---|
+| `bash scripts/backup.sh` | `backup_2026_11_23T08_50_04.sql.gz` (291 KB); CSDL `mis`: 155 tài khoản, 273 bản ghi nhật ký |
+| `bash scripts/restore.sh backup_2026_11_23T08_50_04.sql.gz --db mis_restore_check` | Thành công, không lỗi SQL; CSDL `mis_restore_check`: 155 tài khoản, 273 bản ghi nhật ký; CSDL `mis` vẫn 155 và 273 |
+| So thêm hai CSDL | Cùng mã băm md5 của danh sách tài khoản (tên, vai trò, `is_active`) và của nhật ký (id, `action`, `object_code`); id nhật ký lớn nhất đều là 273; trigger chặn sửa/xóa nhật ký `audit_auditentry_append_only` có ở cả hai |
+| `dropdb mis_restore_check` | Đã xóa CSDL tạm |
+| Lần hai, sau khi thêm `gzip -t` và `ON_ERROR_STOP`: `bash scripts/backup.sh` | `backup_2026_11_23T09_22_16.sql.gz`; CSDL `mis`: 179 tài khoản, 323 bản ghi nhật ký |
+| `bash scripts/restore.sh backup_2026_11_23T09_22_16.sql.gz --db mis_restore_check` | Thành công, không lỗi SQL; CSDL tạm và CSDL `mis` đều 179 tài khoản, 323 bản ghi nhật ký, cùng mã băm md5 như trên, trigger có ở cả hai; đã xóa CSDL tạm |
+| Thử lỗi | File không phải gzip: báo hỏng, không đổi gì. File có câu SQL lỗi ở giữa: dừng ở lỗi đó (bảng sau lỗi không được tạo), mã thoát 1, báo CSDL tạm "đã bị xóa, tạo lại, rồi nạp … dừng ở lỗi đầu tiên" |
+| Khôi phục vào CSDL đang dùng: `bash scripts/restore.sh backup_2026_11_23T09_22_16.sql.gz` | Trước khi chạy, CSDL `mis` có 191 tài khoản và 348 bản ghi nhật ký (nhiều hơn bản sao lưu vì các lượt e2e sau 09:22). Script tự tạo bản sao an toàn `backup_2026_11_23T09_33_23.sql.gz`, dừng django, khôi phục, bật lại django; mã thoát 0. Sau đó CSDL `mis` có 179 tài khoản và 323 bản ghi nhật ký, đúng bằng bản sao lưu. `/api/meta` trả 200; `e2e-dieu-do` đăng nhập được, `/api/me` trả `DISPATCHER_ADMIN`. Hoàn tác (lấy lại 191/348): `bash scripts/restore.sh backup_2026_11_23T09_33_23.sql.gz` |
 
 ## Sinh lại client API cho frontend
 
@@ -145,6 +238,7 @@ mis/               các Django app: common, audit, identity, catalog, containers
                    mỗi app: api.py, schemas.py, services.py, rules/, models.py, tests/
 compose/           Dockerfile và script khởi động của từng dịch vụ
 scripts/check.sh   kiểm tra trước khi commit, CI gọi cùng script
+scripts/backup.sh, scripts/restore.sh  sao lưu và khôi phục CSDL local (_postgres.sh: hàm dùng chung)
 frontend/          SPA React + TypeScript (Vite, TanStack Router/Query, Tailwind, shadcn/ui)
   openapi/         schema OpenAPI xuất từ Django
   src/client/      client sinh tự động

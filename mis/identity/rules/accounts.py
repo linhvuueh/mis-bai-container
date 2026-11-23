@@ -8,6 +8,7 @@
   mã số thuế, cờ phải đổi mật khẩu, `is_active`; họ tên, người liên hệ, số điện thoại
   chỉ ghi tên trường trong `changed_personal_fields`.
 - Lý do của khóa, mở khóa (story 1.8): bắt buộc, tối đa 500 ký tự.
+- Đặt lại mật khẩu khẩn cấp (story 1.9): chỉ Điều độ/Quản trị đang mở khóa.
 
 Với Khách hàng, `name` của tài khoản luôn là tên doanh nghiệp. Mỗi tài khoản Khách hàng
 có doanh nghiệp riêng; không đổi được giữa Khách hàng và nhân viên.
@@ -19,9 +20,13 @@ import re
 from dataclasses import dataclass
 from dataclasses import replace
 from enum import StrEnum
+from typing import TYPE_CHECKING
 from typing import Any
 
 from mis.common.roles import Role
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 # Tên trường của API.
 USERNAME = "username"
@@ -413,6 +418,54 @@ def resets_own_admin_password(
     """Một Điều độ/Quản trị tự đặt lại mật khẩu của chính mình: phải kiểm quản trị cuối
     cùng (mất phản hồi thì không còn ai đăng nhập được)."""
     return actor_id == account_id and role == Role.DISPATCHER_ADMIN
+
+
+# ---------------------------------------------------------------------------
+# Đặt lại mật khẩu khẩn cấp bằng lệnh `manage.py emergency_reset_password` (FR-23;
+# story 1.9). Không có API.
+# ---------------------------------------------------------------------------
+
+EMERGENCY_RESET_NOT_FOUND = "Không có tài khoản '{username}'. Không đổi gì."
+EMERGENCY_RESET_NOT_ADMIN = (
+    "Tài khoản '{username}' không phải Điều độ/Quản trị. Lệnh đặt lại khẩn cấp chỉ "
+    "dành cho Điều độ/Quản trị; tài khoản khác do Điều độ/Quản trị đặt lại trên màn "
+    "Tài khoản. Không đổi gì."
+)
+EMERGENCY_RESET_LOCKED = (
+    "Tài khoản '{username}' đang bị khóa. Lệnh không mở khóa tài khoản; chọn một "
+    "Điều độ/Quản trị khác đang mở khóa. Không đổi gì."
+)
+EMERGENCY_RESET_AMBIGUOUS = (
+    "Có nhiều tài khoản tên '{username}' khi không phân biệt hoa thường. Ghi đúng chữ "
+    "hoa, chữ thường của tài khoản cần đặt lại. Không đổi gì."
+)
+# `reason` của nhật ký `USER_PASSWORD_RESET` do lệnh khẩn cấp ghi, để phân biệt với
+# đặt lại trên màn Tài khoản (không có lý do).
+EMERGENCY_RESET_REASON = "Đặt lại khẩn cấp bằng lệnh emergency_reset_password"
+
+# Tài khoản gốc và tài khoản dữ liệu mẫu (lệnh `ensure_root_admin`, `seed_demo`).
+ROOT_USERNAME_VAR = "MIS_ROOT_USERNAME"
+ROOT_PASSWORD_VAR = "MIS_ROOT_PASSWORD"  # noqa: S105 (tên biến, không phải mật khẩu)
+SEED_ACCOUNT_INVALID = "Không tạo được tài khoản mẫu '{username}'."
+SEED_USERNAME_TAKEN = (
+    "Không tạo được tài khoản mẫu '{username}': tên đăng nhập này đã có, thường là "
+    "tài khoản gốc đặt bằng MIS_ROOT_USERNAME. Tên tài khoản mẫu cố định, nên đổi "
+    "MIS_ROOT_USERNAME sang tên khác rồi chạy seed_demo trên một CSDL mới."
+)
+SEED_ROOT_MISSING = (
+    "CSDL chưa có tài khoản Điều độ/Quản trị gốc nên seed_demo tạo nó trước, nhưng "
+    "thiếu biến môi trường {names}."
+)
+
+
+def missing_root_variables(environ: Mapping[str, str]) -> list[str]:
+    """Tên các biến của tài khoản gốc còn thiếu trong `environ`; chỉ có khoảng trắng
+    cũng tính là thiếu."""
+    return [
+        name
+        for name in (ROOT_USERNAME_VAR, ROOT_PASSWORD_VAR)
+        if not environ.get(name, "").strip()
+    ]
 
 
 def active_audit(*, is_active: bool) -> dict[str, Any]:

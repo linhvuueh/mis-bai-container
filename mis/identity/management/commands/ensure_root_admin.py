@@ -14,9 +14,10 @@ from django.core.management.base import CommandError
 
 from mis.common.actors import SYSTEM
 from mis.identity import services
+from mis.identity.rules import accounts as account_rules
 
-USERNAME_VAR = "MIS_ROOT_USERNAME"
-PASSWORD_VAR = "MIS_ROOT_PASSWORD"  # noqa: S105 (tên biến, không phải mật khẩu)
+USERNAME_VAR = account_rules.ROOT_USERNAME_VAR
+PASSWORD_VAR = account_rules.ROOT_PASSWORD_VAR
 
 
 class Command(BaseCommand):
@@ -30,7 +31,7 @@ class Command(BaseCommand):
             name: os.environ.get(name, "") for name in (USERNAME_VAR, PASSWORD_VAR)
         }
         # Chỉ khoảng trắng cũng coi là thiếu; mật khẩu giữ nguyên như đã đặt.
-        missing = [name for name, value in values.items() if not value.strip()]
+        missing = account_rules.missing_root_variables(os.environ)
         if missing:
             msg = f"Thiếu biến môi trường {', '.join(missing)}"
             raise CommandError(msg)

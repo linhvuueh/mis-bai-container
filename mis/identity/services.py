@@ -432,16 +432,9 @@ def get_account(account_id: int) -> AccountView:
     return _view(user, _active_admin_count())
 
 
-def create_account_core(actor: Actor, new: account_rules.NewAccount) -> CreatedAccount:
-    """Tạo tài khoản nhân viên hoặc Khách hàng (kèm doanh nghiệp riêng), mang cờ phải
-    đổi mật khẩu và một mật khẩu tạm mới sinh (FR-23).
-
-    Mật khẩu tạm chỉ trả trong kết quả, chỉ lưu băm, không ghi log hay nhật ký. Khách
-    hàng: `name` của tài khoản là tên doanh nghiệp. Dữ liệu sai hoặc trùng (kể cả trùng
-    do hai yêu cầu đồng thời) là 422 `VALIDATION_ERROR` theo trường và không tạo gì.
-    Ghi nhật ký `USER_CREATE` (tác nhân là người gọi).
-    """
-    require_transaction()
+def _checked_new_account(new: account_rules.NewAccount) -> account_rules.NewAccount:
+    """Dữ liệu tạo tài khoản đã chuẩn hóa và đã kiểm: luật của `account_rules`, trùng
+    tên đăng nhập, trùng mã số thuế. Sai thì 422 `VALIDATION_ERROR` theo trường."""
     new = account_rules.normalize_new_account(new)
     errors = account_rules.check_new_account(new)
     # Không phân biệt hoa thường: allauth tìm tài khoản lúc đăng nhập bằng `iexact`, nên
@@ -459,10 +452,17 @@ def create_account_core(actor: Actor, new: account_rules.NewAccount) -> CreatedA
         errors[account_rules.TAX_CODE] = [account_rules.TAX_CODE_TAKEN]
     if errors:
         raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    return new
 
-    temporary_password = passwords.generate_temporary_password(
-        min_length=settings.PASSWORD_MIN_LENGTH,
-    )
+
+def _insert_account(
+    new: account_rules.NewAccount,
+    *,
+    password: str,
+    must_change_password: bool,
+) -> User:
+    """Ghi doanh nghiệp (Khách hàng) và user từ dữ liệu đã qua `_checked_new_account`.
+    Khách hàng: `name` của tài khoản là tên doanh nghiệp."""
     with _duplicates_as_field_errors():
         company = None
         if new.company is not None:
@@ -477,11 +477,22 @@ def create_account_core(actor: Actor, new: account_rules.NewAccount) -> CreatedA
             name=company.name if company is not None else new.name or "",
             role=new.role,
             company=company,
-            must_change_password=True,
+            must_change_password=must_change_password,
         )
-        user.set_password(temporary_password)
+        user.set_password(password)
         user.save()
+    return user
 
+
+def _record_user_create(
+    actor: Actor,
+    user: User,
+    new: account_rules.NewAccount,
+    *,
+    reason: str = "",
+) -> None:
+    """Nhật ký `USER_CREATE` của tài khoản vừa tạo (không mật khẩu, không dữ liệu cá
+    nhân: xem `account_rules.creation_audit`)."""
     audit_services.record(
         actor,
         action=ACTION_USER_CREATE,
@@ -493,7 +504,30 @@ def create_account_core(actor: Actor, new: account_rules.NewAccount) -> CreatedA
             company=new.company,
             must_change_password=user.must_change_password,
         ),
+        reason=reason,
     )
+
+
+def create_account_core(actor: Actor, new: account_rules.NewAccount) -> CreatedAccount:
+    """Tạo tài khoản nhân viên hoặc Khách hàng (kèm doanh nghiệp riêng), mang cờ phải
+    đổi mật khẩu và một mật khẩu tạm mới sinh (FR-23).
+
+    Mật khẩu tạm chỉ trả trong kết quả, chỉ lưu băm, không ghi log hay nhật ký. Khách
+    hàng: `name` của tài khoản là tên doanh nghiệp. Dữ liệu sai hoặc trùng (kể cả trùng
+    do hai yêu cầu đồng thời) là 422 `VALIDATION_ERROR` theo trường và không tạo gì.
+    Ghi nhật ký `USER_CREATE` (tác nhân là người gọi).
+    """
+    require_transaction()
+    new = _checked_new_account(new)
+    temporary_password = passwords.generate_temporary_password(
+        min_length=settings.PASSWORD_MIN_LENGTH,
+    )
+    user = _insert_account(
+        new,
+        password=temporary_password,
+        must_change_password=True,
+    )
+    _record_user_create(actor, user, new)
     return CreatedAccount(
         **_view_fields(user, _active_admin_count()),
         temporary_password=temporary_password,
@@ -748,9 +782,11 @@ def unlock_account(actor: Actor, account_id: int, reason: str | None) -> Account
 def reset_account_password_core(
     actor: Actor,
     account_id: int,
+    reason: str = "",
 ) -> PasswordResetAccount:
     """Đặt lại mật khẩu: sinh mật khẩu tạm mới (cùng luật lúc tạo), bật cờ phải đổi mật
-    khẩu, hủy mọi phiên đang mở; mật khẩu cũ hết hiệu lực. Không cần lý do.
+    khẩu, hủy mọi phiên đang mở; mật khẩu cũ hết hiệu lực. Không cần lý do: API không
+    gửi `reason`; lệnh đặt lại khẩn cấp truyền lý do cố định để ghi vào nhật ký.
 
     Làm được cả khi tài khoản đang khóa, và không mở khóa. Không có tài khoản thì 404.
     Điều độ/Quản trị cuối cùng còn hoạt động tự đặt lại của chính mình thì 409
@@ -788,6 +824,7 @@ def reset_account_password_core(
         after=account_rules.password_reset_audit(
             must_change_password=user.must_change_password,
         ),
+        reason=reason,
     )
     username = user.username
     transaction.on_commit(lambda: _clear_login_failures(username))
@@ -802,3 +839,162 @@ def reset_account_password(actor: Actor, account_id: int) -> PasswordResetAccoun
     """Vỏ `@entrypoint` của `reset_account_password_core`
     (POST /api/accounts/{id}/reset-password)."""
     return reset_account_password_core(actor, account_id)
+
+
+# ---------------------------------------------------------------------------
+# Dữ liệu mẫu (lệnh `manage.py seed_demo`, story 1.9). Phần dữ liệu của `identity`
+# nằm ở `identity/seed.py`; lệnh gom các phần rồi ghi trong một `@entrypoint`
+# (`common.services.seed_demo`).
+# ---------------------------------------------------------------------------
+
+# Số tên đăng nhập nêu trong thông báo "CSDL đã có dữ liệu".
+SEED_LISTED_USERNAMES = 5
+
+
+def has_dispatcher_admin() -> bool:
+    """Đã có ít nhất một Điều độ/Quản trị: điều kiện `ensure_root_admin_core` dùng để
+    bỏ qua việc tạo tài khoản gốc. Chỉ đọc."""
+    return User.objects.filter(role=Role.DISPATCHER_ADMIN).exists()
+
+
+def seed_existing_data() -> list[str]:
+    """Dữ liệu của `identity` đã có, mỗi mục một câu; rỗng là chưa có gì ngoài tài khoản
+    gốc. Đếm mọi tài khoản ngoài tài khoản gốc, và mọi doanh nghiệp. Chỉ đọc.
+
+    Tài khoản gốc ở đây là Điều độ/Quản trị có id nhỏ nhất. `ensure_root_admin_core`
+    không đánh dấu tài khoản gốc, chỉ bỏ qua khi đã có Điều độ/Quản trị nào đó; trên
+    CSDL mới, Điều độ/Quản trị đầu tiên chính là tài khoản gốc nó tạo. Nhật ký kiểm
+    toán không được xét.
+    """
+    root_id = (
+        User.objects.filter(role=Role.DISPATCHER_ADMIN)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+    others = User.objects.all()
+    if root_id is not None:
+        others = others.exclude(pk=root_id)
+    found: list[str] = []
+    if other_count := others.count():
+        names = list(
+            others.order_by("username").values_list("username", flat=True)[
+                :SEED_LISTED_USERNAMES
+            ],
+        )
+        more = ", …" if other_count > len(names) else ""
+        found.append(
+            f"{other_count} tài khoản ngoài tài khoản gốc ({', '.join(names)}{more})",
+        )
+    if company_count := Company.objects.count():
+        found.append(f"{company_count} doanh nghiệp")
+    return found
+
+
+def create_seed_account_core(
+    actor: Actor,
+    new: account_rules.NewAccount,
+    *,
+    password: str,
+    reason: str,
+) -> AccountView:
+    """Tạo một tài khoản dữ liệu mẫu: cùng luật và cùng nhật ký `USER_CREATE` như
+    `create_account_core`, nhưng mật khẩu cho trước và không bật cờ phải đổi mật khẩu
+    (tài khoản demo được miễn cờ, quyết định 17/11/2026). Nhật ký ghi `reason`, không
+    chứa mật khẩu. Mật khẩu chỉ lưu băm.
+
+    Dữ liệu sai hoặc trùng (cả trùng do ghi đồng thời) thì 422 `VALIDATION_ERROR`,
+    message nêu tài khoản mẫu nào. Trùng tên đăng nhập (thường với tài khoản gốc) thì
+    message nêu cách sửa (đổi MIS_ROOT_USERNAME) và không kèm lỗi theo trường; lỗi khác
+    giữ lỗi theo trường. Transaction của lệnh rollback nên không còn tài khoản mẫu nào.
+    """
+    require_transaction()
+    try:
+        checked = _checked_new_account(new)
+        user = _insert_account(checked, password=password, must_change_password=False)
+    except DomainError as error:
+        username_errors = error.fields.get(account_rules.USERNAME, [])
+        if account_rules.USERNAME_TAKEN in username_errors:
+            raise DomainError(
+                error.code,
+                message=account_rules.SEED_USERNAME_TAKEN.format(username=new.username),
+            ) from error
+        raise DomainError(
+            error.code,
+            message=account_rules.SEED_ACCOUNT_INVALID.format(username=new.username),
+            fields=error.fields,
+        ) from error
+    _record_user_create(actor, user, checked, reason=reason)
+    return _view(user, _active_admin_count())
+
+
+# ---------------------------------------------------------------------------
+# Đặt lại mật khẩu khẩn cấp (FR-23; story 1.9): chỉ bằng lệnh `manage.py
+# emergency_reset_password`, không có API.
+# ---------------------------------------------------------------------------
+
+
+def emergency_reset_password_core(actor: Actor, username: str) -> PasswordResetAccount:
+    """Lối cứu khi không còn Điều độ/Quản trị nào đăng nhập được: đặt lại mật khẩu của
+    một Điều độ/Quản trị đang mở khóa.
+
+    Tìm tên đăng nhập không phân biệt hoa thường, như lúc đăng nhập và lúc kiểm trùng.
+    Tên trùng nhau khi bỏ hoa thường chỉ có thể do ghi không qua services (admin,
+    createsuperuser): khi đó lấy tài khoản ghi đúng chữ, không có thì từ chối.
+
+    Thứ tự từ chối (không đổi gì): không có tài khoản thì 404 `NOT_FOUND`; nhiều tài
+    khoản khớp thì 422 `VALIDATION_ERROR`; không phải Điều độ/Quản trị thì 422
+    `VALIDATION_ERROR`; đang khóa thì 409 `INVALID_TRANSITION` (lệnh không tự mở khóa).
+    Message nêu tên đăng nhập.
+
+    Còn lại làm đúng như `reset_account_password_core`: mật khẩu tạm mới, bật cờ phải
+    đổi mật khẩu, hủy mọi phiên, ghi `USER_PASSWORD_RESET` (tác nhân là `actor`, lý do
+    `EMERGENCY_RESET_REASON`), xóa bộ đếm khóa tạm sau commit. Lệnh gọi với tác nhân
+    SYSTEM (không có id), nên luật "quản trị cuối tự đặt lại" không áp: đặt lại được cả
+    Điều độ/Quản trị cuối cùng.
+    """
+    require_transaction()
+    matches = list(
+        User.objects.select_for_update(of=("self",))
+        .filter(username__iexact=username)
+        .order_by("pk")[:2],
+    )
+    if len(matches) > 1:
+        matches = [user for user in matches if user.username == username]
+        if len(matches) != 1:
+            raise DomainError(
+                ErrorCode.VALIDATION_ERROR,
+                message=account_rules.EMERGENCY_RESET_AMBIGUOUS.format(
+                    username=username,
+                ),
+            )
+    user = matches[0] if matches else None
+    if user is None:
+        raise DomainError(
+            ErrorCode.NOT_FOUND,
+            message=account_rules.EMERGENCY_RESET_NOT_FOUND.format(username=username),
+        )
+    if Role(user.role) != Role.DISPATCHER_ADMIN:
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            message=account_rules.EMERGENCY_RESET_NOT_ADMIN.format(
+                username=user.username,
+            ),
+        )
+    if not user.is_active:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            message=account_rules.EMERGENCY_RESET_LOCKED.format(username=user.username),
+        )
+    return reset_account_password_core(
+        actor,
+        user.pk,
+        reason=account_rules.EMERGENCY_RESET_REASON,
+    )
+
+
+@entrypoint
+def emergency_reset_password(actor: Actor, username: str) -> PasswordResetAccount:
+    """Vỏ `@entrypoint` của `emergency_reset_password_core` (lệnh
+    `emergency_reset_password`)."""
+    return emergency_reset_password_core(actor, username)

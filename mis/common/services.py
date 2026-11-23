@@ -6,6 +6,7 @@ Transaction, khóa, nạp dữ liệu, gọi rules, ghi ORM.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from dataclasses import field
 from datetime import UTC
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -15,12 +16,18 @@ from django.contrib.auth import SESSION_KEY
 from django.contrib.sessions.models import Session
 from django.utils import timezone
 
+from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
 from mis.common.rules.sessions import is_session_expired
 from mis.common.rules.sessions import session_expires_at
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+    from collections.abc import Sequence
+
     from django.contrib.sessions.backends.base import SessionBase
+
+    from mis.common.actors import Actor
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,3 +143,85 @@ def end_user_sessions(user_id: int) -> int:
     ]
     deleted, _ = Session.objects.filter(session_key__in=keys).delete()
     return deleted
+
+
+# ------------------------------------------------------------------------------------
+# Dữ liệu mẫu (lệnh `manage.py seed_demo`, FR-23; story 1.9). Mỗi module góp một hay
+# nhiều "phần dữ liệu" (`SeedPart`) đặt trong chính module đó (vd. `identity/seed.py`);
+# `config/settings/base.py` liệt kê các phần theo thứ tự ở `MIS_SEED_PARTS` (chuỗi
+# đường dẫn, như config ghép router), nên `common` không import module nào. Epic sau
+# thêm phần mới vào cuối danh sách, không sửa phần cũ.
+# ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class SeedOptions:
+    """Giá trị lệnh truyền cho mọi phần dữ liệu."""
+
+    # Mật khẩu chung của các tài khoản demo (MIS_DEMO_PASSWORD). Không vào repr, để
+    # không lọt vào log hay traceback.
+    demo_password: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SeedPart:
+    """Một phần dữ liệu mẫu.
+
+    - `existing_data()`: dữ liệu của phần này đã có trong CSDL, mỗi mục một câu tiếng
+      Việt; rỗng là chưa có. Chỉ đọc.
+    - `write(actor, options)`: ghi dữ liệu của phần này bằng hàm lõi của services
+      (đang ở trong transaction của `seed_demo`, không gọi vỏ `@entrypoint`); trả mỗi
+      mục đã tạo một câu ngắn để lệnh in ra (không mật khẩu).
+    """
+
+    label: str
+    existing_data: Callable[[], Sequence[str]]
+    write: Callable[[Actor, SeedOptions], Sequence[str]]
+
+
+@dataclass(frozen=True, slots=True)
+class SeedResult:
+    label: str
+    created: tuple[str, ...]
+
+
+class SeedError(Exception):
+    """Một phần dữ liệu không ghi được vì thiếu cấu hình (vd. biến môi trường); message
+    tiếng Việt cho người chạy lệnh. Transaction rollback nên không ghi gì."""
+
+
+class DatabaseNotEmptyError(Exception):
+    """CSDL đã có dữ liệu: `seed_demo` không ghi gì."""
+
+    def __init__(self, existing: Sequence[str]) -> None:
+        self.existing = tuple(existing)
+        super().__init__("; ".join(self.existing))
+
+
+def seed_demo_core(
+    actor: Actor,
+    parts: Sequence[SeedPart],
+    options: SeedOptions,
+) -> list[SeedResult]:
+    """Kiểm mọi phần trước (có phần nào đã có dữ liệu thì ném `DatabaseNotEmptyError`
+    với đủ các mục đã có, không ghi gì), rồi ghi lần lượt từng phần theo thứ tự.
+    Lỗi giữa chừng thì transaction của `@entrypoint` rollback cả các phần đã ghi."""
+    require_transaction()
+    existing = [item for part in parts for item in part.existing_data()]
+    if existing:
+        raise DatabaseNotEmptyError(existing)
+    return [
+        SeedResult(label=part.label, created=tuple(part.write(actor, options)))
+        for part in parts
+    ]
+
+
+@entrypoint
+def seed_demo(
+    actor: Actor,
+    parts: Sequence[SeedPart],
+    options: SeedOptions,
+) -> list[SeedResult]:
+    """Vỏ `@entrypoint` của `seed_demo_core` (lệnh `seed_demo`). `parts` là tuple:
+    `@entrypoint` có thể chạy lại hàm với cùng tham số."""
+    return seed_demo_core(actor, parts, options)
