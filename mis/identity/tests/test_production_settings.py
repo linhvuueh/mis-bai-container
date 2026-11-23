@@ -1,4 +1,4 @@
-"""Settings production giữ cookie CSRF mà SPA đọc được (AD-17).
+"""Settings production giữ cookie CSRF mà SPA đọc được (AD-17), và phiên lưu ở CSDL.
 
 Nạp `config.settings.production` trong tiến trình con: settings test đang chạy không bị
 đổi, và production chỉ cần đủ biến môi trường bắt buộc (giá trị giả).
@@ -15,11 +15,13 @@ from django.conf import settings
 
 SCRIPT = """
 import json
+from django.conf import global_settings as g
 import config.settings.production as p
 print(json.dumps({
     "csrf_cookie_name": getattr(p, "CSRF_COOKIE_NAME", "csrftoken"),
     "csrf_cookie_httponly": p.CSRF_COOKIE_HTTPONLY,
     "trusted_proxy_count": p.ALLAUTH_TRUSTED_PROXY_COUNT,
+    "session_engine": getattr(p, "SESSION_ENGINE", g.SESSION_ENGINE),
 }))
 """
 
@@ -48,3 +50,7 @@ def test_production_csrf_cookie_is_readable_by_the_spa():
     assert values["csrf_cookie_httponly"] is False
     # Traefik đứng trước django ở production.
     assert values["trusted_proxy_count"] == 1
+    # Khóa tài khoản, đặt lại mật khẩu xóa phiên trong bảng django_session
+    # (`end_user_sessions`); engine có cache sẽ còn giữ phiên đã xóa, mở khóa làm phiên
+    # cũ sống lại.
+    assert values["session_engine"] == "django.contrib.sessions.backends.db"

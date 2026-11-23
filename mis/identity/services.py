@@ -16,14 +16,19 @@ from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Any
 
+from allauth.core.internal import ratelimit as allauth_ratelimit
 from django.conf import settings
+from django.contrib.sites.models import Site
+from django.core.cache import cache
 from django.db import IntegrityError
 from django.db import transaction
 
 from mis.audit import services as audit_services
+from mis.common import services as common_services
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
 from mis.common.entrypoint import sqlstate
+from mis.common.errors import ERROR_MESSAGES
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.locks import LockNamespace
@@ -51,6 +56,9 @@ AUDIT_OBJECT_USER = "User"
 ACTION_USER_CREATE = "USER_CREATE"
 ACTION_USER_UPDATE = "USER_UPDATE"
 ACTION_USER_INITIAL_PASSWORD_SET = "USER_INITIAL_PASSWORD_SET"  # noqa: S105 (tên action)
+ACTION_USER_LOCK = "USER_LOCK"
+ACTION_USER_UNLOCK = "USER_UNLOCK"
+ACTION_USER_PASSWORD_RESET = "USER_PASSWORD_RESET"  # noqa: S105 (tên action)
 
 # SQLSTATE unique_violation và tên ràng buộc duy nhất -> lỗi theo trường của API: hai
 # yêu cầu đồng thời cùng qua bước kiểm trùng thì yêu cầu ghi sau gặp lỗi này.
@@ -107,6 +115,14 @@ class AccountView:
 @dataclass(frozen=True, slots=True)
 class CreatedAccount(AccountView):
     """Tài khoản vừa tạo, kèm mật khẩu tạm (chỉ có ở kết quả tạo, không lưu)."""
+
+    # Không vào repr, để mật khẩu tạm không lọt vào log hay traceback.
+    temporary_password: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PasswordResetAccount(AccountView):
+    """Tài khoản vừa đặt lại mật khẩu, kèm mật khẩu tạm mới (chỉ có ở kết quả này)."""
 
     # Không vào repr, để mật khẩu tạm không lọt vào log hay traceback.
     temporary_password: str = field(repr=False)
@@ -372,11 +388,12 @@ def _tax_code_taken(tax_code: str, *, except_company_id: int | None = None) -> b
     return companies.exists()
 
 
-def _refuse_if_last_active_admin(user: User) -> None:
-    """Trước khi đổi vai trò một Điều độ/Quản trị (AD-17): lấy khóa `(ADMIN_SET, 0)`
-    (đứng cuối thứ tự khóa) rồi đếm lại trong transaction; không còn Điều độ/Quản trị
-    nào khác `is_active` thì 409 `LAST_ACTIVE_ADMIN`. Tài khoản còn cờ đổi mật khẩu
-    vẫn tính là còn hoạt động."""
+def _refuse_if_last_active_admin(user: User, message: str | None = None) -> None:
+    """Trước khi đổi vai trò hay khóa một Điều độ/Quản trị (AD-17): lấy khóa
+    `(ADMIN_SET, 0)` (đứng cuối thứ tự khóa) rồi đếm lại trong transaction; không còn
+    Điều độ/Quản trị nào khác `is_active` thì 409 `LAST_ACTIVE_ADMIN` (câu `message`,
+    mặc định là câu của mã). Tài khoản còn cờ đổi mật khẩu vẫn tính là còn hoạt
+    động."""
     advisory_xact_lock(LockNamespace.ADMIN_SET, ADMIN_SET_KEY)
     other_active_admins = (
         User.objects.filter(role=Role.DISPATCHER_ADMIN, is_active=True)
@@ -384,7 +401,7 @@ def _refuse_if_last_active_admin(user: User) -> None:
         .count()
     )
     if other_active_admins == 0:
-        raise DomainError(ErrorCode.LAST_ACTIVE_ADMIN)
+        raise DomainError(ErrorCode.LAST_ACTIVE_ADMIN, message=message)
 
 
 def list_accounts(*, limit: int = DEFAULT_LIMIT, offset: int = 0) -> AccountPage:
@@ -573,3 +590,215 @@ def update_account(
 ) -> AccountView:
     """Vỏ `@entrypoint` của `update_account_core` (PATCH /api/accounts/{id})."""
     return update_account_core(actor, account_id, changes)
+
+
+# ---------------------------------------------------------------------------
+# Khóa, mở khóa, đặt lại mật khẩu (FR-23, AD-17; story 1.8). Lớp api gọi vỏ kèm
+# `Idempotency-Key` (`vỏ.idempotent(...)`, AD-26); hàm lõi không biết tới idempotency.
+# ---------------------------------------------------------------------------
+
+
+def _clean_reason(reason: str | None) -> str:
+    """Lý do đã chuẩn hóa. Thiếu, rỗng hay chỉ có khoảng trắng: 422 `REASON_REQUIRED`;
+    quá 500 ký tự hay có ký tự NUL: 422 `VALIDATION_ERROR` ở trường `reason`."""
+    reason = account_rules.normalize_reason(reason)
+    if not reason:
+        raise DomainError(
+            ErrorCode.REASON_REQUIRED,
+            fields={account_rules.REASON: [ERROR_MESSAGES[ErrorCode.REASON_REQUIRED]]},
+        )
+    if errors := account_rules.check_reason(reason):
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={account_rules.REASON: errors},
+        )
+    return reason
+
+
+# Hành động allauth đếm lần đăng nhập sai (ACCOUNT_RATE_LIMITS, NFR-15).
+LOGIN_FAILED_ACTION = "login_failed"
+
+
+def _clear_login_failures(username: str) -> None:
+    """Xóa bộ đếm đăng nhập sai theo tên đăng nhập (các mức `.../key` của allauth
+    `login_failed`); mức theo IP giữ nguyên. Khóa cache tính đúng như allauth
+    (`DefaultAccountAdapter._get_login_attempts_cache_key`: "<domain site>:<tên đăng
+    nhập chữ thường>"), cùng cách `adapters.login_lock_minutes` đọc."""
+    key = f"{Site.objects.get_current().domain}:{username.lower()}"
+    for rate in allauth_ratelimit.get_rates(
+        app="allauth.account",
+        action=LOGIN_FAILED_ACTION,
+    ):
+        if rate.per != "key":
+            continue
+        cache.delete(
+            allauth_ratelimit.get_cache_key(
+                None,  # type: ignore[arg-type] (mức theo key không đọc request)
+                app="allauth.account",
+                action=LOGIN_FAILED_ACTION,
+                rate=rate,
+                key=key,
+            ),
+        )
+
+
+def _lock_account_row(account_id: int) -> User:
+    """Khóa dòng user (kèm doanh nghiệp đã nạp); không có thì 404 `NOT_FOUND`."""
+    user = (
+        User.objects.select_for_update(of=("self",))
+        .select_related("company")
+        .filter(pk=account_id)
+        .first()
+    )
+    if user is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return user
+
+
+def lock_account_core(actor: Actor, account_id: int, reason: str | None) -> AccountView:
+    """Khóa tài khoản: `is_active` sai, giữ nguyên cờ phải đổi mật khẩu; hủy mọi phiên
+    đang mở của tài khoản (request tiếp theo của người đó là 401).
+
+    Thứ tự từ chối (không ghi gì): thiếu lý do thì 422 `REASON_REQUIRED`, lý do quá dài
+    thì 422 `VALIDATION_ERROR` ở `reason`; không có tài khoản thì 404; đã khóa thì 409
+    `INVALID_TRANSITION`; Điều độ/Quản trị cuối cùng còn hoạt động thì 409
+    `LAST_ACTIVE_ADMIN`.
+
+    Khóa dòng user trước, khóa `(ADMIN_SET, 0)` sau cùng (AD-17) rồi mới đếm lại, nên
+    hai yêu cầu đồng thời khóa hai quản trị cuối cùng chỉ một yêu cầu qua. Thành công
+    thì `version` + 1 và ghi `USER_LOCK` kèm lý do.
+    """
+    require_transaction()
+    reason = _clean_reason(reason)
+    user = _lock_account_row(account_id)
+    if not user.is_active:
+        raise DomainError(ErrorCode.INVALID_TRANSITION)
+    if account_rules.locks_admin(Role(user.role)):
+        _refuse_if_last_active_admin(user, account_rules.LOCK_LAST_ACTIVE_ADMIN)
+
+    user.is_active = False
+    user.version += 1
+    user.save(update_fields=["is_active", "version"])
+    # Xóa dòng phiên sau khóa ADMIN_SET vẫn không tạo vòng chờ: dòng phiên chỉ bị chính
+    # request của phiên đó ghi, bằng một câu lệnh ngắn không chờ khóa nào khác.
+    common_services.end_user_sessions(user.pk)
+    audit_services.record(
+        actor,
+        action=ACTION_USER_LOCK,
+        object_type=AUDIT_OBJECT_USER,
+        object_id=user.pk,
+        object_code=user.username,
+        before=account_rules.active_audit(is_active=True),
+        after=account_rules.active_audit(is_active=False),
+        reason=reason,
+    )
+    return _view(user, _active_admin_count())
+
+
+@entrypoint
+def lock_account(actor: Actor, account_id: int, reason: str | None) -> AccountView:
+    """Vỏ `@entrypoint` của `lock_account_core` (POST /api/accounts/{id}/lock)."""
+    return lock_account_core(actor, account_id, reason)
+
+
+def unlock_account_core(
+    actor: Actor,
+    account_id: int,
+    reason: str | None,
+) -> AccountView:
+    """Mở khóa: `is_active` đúng, tức về đúng trạng thái trước khi khóa (còn cờ phải đổi
+    mật khẩu thì vẫn "Chờ đổi mật khẩu"). Phiên nào còn lại của tài khoản bị xóa, phải
+    đăng nhập lại.
+
+    Thứ tự từ chối (không ghi gì): lý do như `lock_account_core`; không có tài khoản
+    thì 404; chưa khóa thì 409 `INVALID_TRANSITION`. Thành công thì `version` + 1 và
+    ghi `USER_UNLOCK` kèm lý do.
+    """
+    require_transaction()
+    reason = _clean_reason(reason)
+    user = _lock_account_row(account_id)
+    if user.is_active:
+        raise DomainError(ErrorCode.INVALID_TRANSITION)
+
+    # Xóa cả phiên tạo đúng lúc đang khóa (lần đăng nhập đã xác thực trước khi khóa
+    # commit, lưu phiên sau lần xóa của khóa), để mở khóa không làm phiên nào sống lại.
+    common_services.end_user_sessions(user.pk)
+    user.is_active = True
+    user.version += 1
+    user.save(update_fields=["is_active", "version"])
+    audit_services.record(
+        actor,
+        action=ACTION_USER_UNLOCK,
+        object_type=AUDIT_OBJECT_USER,
+        object_id=user.pk,
+        object_code=user.username,
+        before=account_rules.active_audit(is_active=False),
+        after=account_rules.active_audit(is_active=True),
+        reason=reason,
+    )
+    return _view(user, _active_admin_count())
+
+
+@entrypoint
+def unlock_account(actor: Actor, account_id: int, reason: str | None) -> AccountView:
+    """Vỏ `@entrypoint` của `unlock_account_core` (POST /api/accounts/{id}/unlock)."""
+    return unlock_account_core(actor, account_id, reason)
+
+
+def reset_account_password_core(
+    actor: Actor,
+    account_id: int,
+) -> PasswordResetAccount:
+    """Đặt lại mật khẩu: sinh mật khẩu tạm mới (cùng luật lúc tạo), bật cờ phải đổi mật
+    khẩu, hủy mọi phiên đang mở; mật khẩu cũ hết hiệu lực. Không cần lý do.
+
+    Làm được cả khi tài khoản đang khóa, và không mở khóa. Không có tài khoản thì 404.
+    Điều độ/Quản trị cuối cùng còn hoạt động tự đặt lại của chính mình thì 409
+    `LAST_ACTIVE_ADMIN` (mất phản hồi thì không còn ai đăng nhập được); kiểm theo cùng
+    thứ tự khóa: dòng user, rồi `(ADMIN_SET, 0)`, rồi đếm lại. Quản trị khác vẫn tự
+    đặt lại được.
+
+    Mật khẩu tạm chỉ trả trong kết quả, chỉ lưu băm. Thành công thì `version` + 1, ghi
+    `USER_PASSWORD_RESET` (`after` chỉ có cờ, không mật khẩu), và sau khi commit xóa bộ
+    đếm đăng nhập sai theo tên đăng nhập, để người đang bị khóa tạm vì nhập sai nhiều
+    lần đăng nhập được ngay bằng mật khẩu tạm.
+    """
+    require_transaction()
+    user = _lock_account_row(account_id)
+    if account_rules.resets_own_admin_password(
+        actor_id=actor.id,
+        account_id=user.pk,
+        role=Role(user.role),
+    ):
+        _refuse_if_last_active_admin(user, account_rules.RESET_OWN_LAST_ACTIVE_ADMIN)
+    temporary_password = passwords.generate_temporary_password(
+        min_length=settings.PASSWORD_MIN_LENGTH,
+    )
+    user.set_password(temporary_password)
+    user.must_change_password = True
+    user.version += 1
+    user.save(update_fields=["password", "must_change_password", "version"])
+    common_services.end_user_sessions(user.pk)
+    audit_services.record(
+        actor,
+        action=ACTION_USER_PASSWORD_RESET,
+        object_type=AUDIT_OBJECT_USER,
+        object_id=user.pk,
+        object_code=user.username,
+        after=account_rules.password_reset_audit(
+            must_change_password=user.must_change_password,
+        ),
+    )
+    username = user.username
+    transaction.on_commit(lambda: _clear_login_failures(username))
+    return PasswordResetAccount(
+        **_view_fields(user, _active_admin_count()),
+        temporary_password=temporary_password,
+    )
+
+
+@entrypoint
+def reset_account_password(actor: Actor, account_id: int) -> PasswordResetAccount:
+    """Vỏ `@entrypoint` của `reset_account_password_core`
+    (POST /api/accounts/{id}/reset-password)."""
+    return reset_account_password_core(actor, account_id)

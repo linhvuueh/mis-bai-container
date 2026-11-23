@@ -4,13 +4,18 @@ Không chứa luật nghiệp vụ, không mở transaction, không truy vấn O
 """
 
 from http import HTTPStatus
+from typing import TYPE_CHECKING
+from typing import Any
 
+from django.contrib.auth import logout
 from django.contrib.auth import update_session_auth_hash
 from ninja import Query
 from ninja import Router
 from ninja import Status
 
 from mis.common.actors import user_actor
+from mis.common.api import IdempotencyKeyHeader
+from mis.common.api import idempotency
 from mis.identity import services
 from mis.identity.rules.accounts import AccountChanges
 from mis.identity.rules.accounts import CompanyChanges
@@ -18,11 +23,17 @@ from mis.identity.rules.accounts import CompanyData
 from mis.identity.rules.accounts import NewAccount
 from mis.identity.schemas import AccountCreatedOut
 from mis.identity.schemas import AccountCreateIn
+from mis.identity.schemas import AccountIdPath
 from mis.identity.schemas import AccountListQuery
 from mis.identity.schemas import AccountOut
 from mis.identity.schemas import AccountPageOut
+from mis.identity.schemas import AccountPasswordResetOut
+from mis.identity.schemas import AccountReasonIn
 from mis.identity.schemas import AccountUpdateIn
 from mis.identity.schemas import InitialPasswordIn
+
+if TYPE_CHECKING:
+    from mis.common.idempotency import Reply
 
 router = Router(tags=["password"])
 
@@ -131,3 +142,134 @@ def update_account(request, account_id: int, payload: AccountUpdateIn):
         ),
     )
     return services.update_account(user_actor(request.user), account_id, changes)
+
+
+# ---------------------------------------------------------------------------
+# Khóa, mở khóa, đặt lại mật khẩu (FR-23; story 1.8). Bắt buộc header
+# `Idempotency-Key` (AD-26): gửi lại cùng key, cùng body thì nhận lại đúng phản hồi đã
+# lưu, thao tác không chạy lần hai.
+# ---------------------------------------------------------------------------
+
+
+def _account_body(account: services.AccountView) -> dict[str, Any]:
+    """Body JSON của `AccountOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return AccountOut.model_validate(account).model_dump(mode="json")
+
+
+def _reset_body(account: services.PasswordResetAccount) -> dict[str, Any]:
+    return {
+        **_account_body(account),
+        "temporary_password": account.temporary_password,
+        "replayed": False,
+    }
+
+
+def _reset_replay_body(account: services.PasswordResetAccount) -> dict[str, Any]:
+    """Phản hồi lưu cho lần gửi lại: không có mật khẩu tạm (CSDL chỉ giữ bản băm)."""
+    return {**_account_body(account), "temporary_password": None, "replayed": True}
+
+
+def _logout_if_own_account(request, account_id: int, reply: Reply) -> None:
+    """Tự khóa hay tự đặt lại mật khẩu: service vừa xóa mọi phiên của chính người gọi,
+    nên đăng xuất luôn phiên của request này (xóa cookie), không để cuối request lưu lại
+    một phiên đã bị xóa."""
+    if not reply.replayed and request.user.pk == account_id:
+        logout(request)
+
+
+@router.post(
+    "/accounts/{account_id}/lock",
+    response=AccountOut,
+    operation_id="lock_account",
+    tags=["accounts"],
+)
+def lock_account(
+    request,
+    account_id: AccountIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: AccountReasonIn | None = None,
+):
+    """Khóa tài khoản (kèm lý do): người đó bị đăng xuất ngay và không đăng nhập được
+    tới khi mở khóa.
+
+    Thiếu lý do: 422 REASON_REQUIRED. Đã khóa: 409 INVALID_TRANSITION. Điều độ/Quản trị
+    cuối cùng còn hoạt động: 409 LAST_ACTIVE_ADMIN. Không có tài khoản: 404.
+    """
+    reply = services.lock_account.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=account_id,
+            body=_account_body,
+        ),
+        user_actor(request.user),
+        account_id,
+        None if payload is None else payload.reason,
+    )
+    _logout_if_own_account(request, account_id, reply)
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/accounts/{account_id}/unlock",
+    response=AccountOut,
+    operation_id="unlock_account",
+    tags=["accounts"],
+)
+def unlock_account(
+    request,
+    account_id: AccountIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: AccountReasonIn | None = None,
+):
+    """Mở khóa tài khoản (kèm lý do): về đúng trạng thái trước khi khóa.
+
+    Thiếu lý do: 422 REASON_REQUIRED. Chưa khóa: 409 INVALID_TRANSITION. Không có tài
+    khoản: 404.
+    """
+    reply = services.unlock_account.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=account_id,
+            body=_account_body,
+        ),
+        user_actor(request.user),
+        account_id,
+        None if payload is None else payload.reason,
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/accounts/{account_id}/reset-password",
+    response=AccountPasswordResetOut,
+    operation_id="reset_account_password",
+    tags=["accounts"],
+)
+def reset_account_password(
+    request,
+    account_id: AccountIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """Đặt lại mật khẩu (không cần lý do): trả mật khẩu tạm mới đúng một lần, bật cờ
+    phải đổi mật khẩu, đăng xuất người đó ngay. Làm được cả khi tài khoản đang khóa
+    (không mở khóa). Điều độ/Quản trị cuối cùng còn hoạt động tự đặt lại của chính mình:
+    409 LAST_ACTIVE_ADMIN. Không có tài khoản: 404.
+    """
+    reply = services.reset_account_password.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            None,
+            target=account_id,
+            body=_reset_body,
+            replay_body=_reset_replay_body,
+        ),
+        user_actor(request.user),
+        account_id,
+    )
+    _logout_if_own_account(request, account_id, reply)
+    return Status(reply.status, reply.body)

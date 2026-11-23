@@ -60,7 +60,7 @@
             "type": "integer"
           },
           "is_last_active_admin": {
-            "description": "Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò.",
+            "description": "Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò, không khóa được, và không tự đặt lại mật khẩu của chính mình được.",
             "title": "Is Last Active Admin",
             "type": "boolean"
           },
@@ -158,7 +158,7 @@
             "type": "integer"
           },
           "is_last_active_admin": {
-            "description": "Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò.",
+            "description": "Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò, không khóa được, và không tự đặt lại mật khẩu của chính mình được.",
             "title": "Is Last Active Admin",
             "type": "boolean"
           },
@@ -232,6 +232,115 @@
           "count"
         ],
         "title": "AccountPageOut",
+        "type": "object"
+      },
+      "AccountPasswordResetOut": {
+        "properties": {
+          "company": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanyOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Doanh nghiệp của tài khoản Khách hàng; null với nhân viên."
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_last_active_admin": {
+            "description": "Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò, không khóa được, và không tự đặt lại mật khẩu của chính mình được.",
+            "title": "Is Last Active Admin",
+            "type": "boolean"
+          },
+          "last_login": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lần đăng nhập cuối; null nếu chưa đăng nhập lần nào.",
+            "title": "Last Login"
+          },
+          "name": {
+            "description": "Họ tên (Khách hàng: tên doanh nghiệp); chuỗi rỗng nếu tài khoản chưa có tên.",
+            "title": "Name",
+            "type": "string"
+          },
+          "replayed": {
+            "description": "true nếu đây là phản hồi đã lưu của một lần gửi trước cùng Idempotency-Key (không đặt lại lần nữa).",
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AccountStatus",
+            "description": "LOCKED nếu bị khóa; PENDING_PASSWORD_CHANGE nếu chưa đặt mật khẩu mới; còn lại ACTIVE."
+          },
+          "temporary_password": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mật khẩu tạm mới, chỉ có ở phản hồi đầu tiên (không lưu, không lấy lại được). Phản hồi gửi lại cùng Idempotency-Key có null: đặt lại lần nữa để có mật khẩu mới.",
+            "title": "Temporary Password"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          },
+          "version": {
+            "description": "Gửi lại khi sửa (PATCH).",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "name",
+          "role",
+          "company",
+          "status",
+          "last_login",
+          "version",
+          "is_last_active_admin",
+          "temporary_password",
+          "replayed"
+        ],
+        "title": "AccountPasswordResetOut",
+        "type": "object"
+      },
+      "AccountReasonIn": {
+        "description": "Body của khóa và mở khóa tài khoản. Không gửi body (hoặc body null) cũng là thiếu\nlý do: 422 REASON_REQUIRED.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.",
+            "title": "Reason"
+          }
+        },
+        "title": "AccountReasonIn",
         "type": "object"
       },
       "AccountStatus": {
@@ -971,6 +1080,196 @@
           }
         ],
         "summary": "Update Account",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
+    "/api/accounts/{account_id}/lock": {
+      "post": {
+        "description": "Khóa tài khoản (kèm lý do): người đó bị đăng xuất ngay và không đăng nhập được\ntới khi mở khóa.\n\nThiếu lý do: 422 REASON_REQUIRED. Đã khóa: 409 INVALID_TRANSITION. Điều độ/Quản trị\ncuối cùng còn hoạt động: 409 LAST_ACTIVE_ADMIN. Không có tài khoản: 404.",
+        "operationId": "lock_account",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Account Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AccountReasonIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Lock Account",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
+    "/api/accounts/{account_id}/reset-password": {
+      "post": {
+        "description": "Đặt lại mật khẩu (không cần lý do): trả mật khẩu tạm mới đúng một lần, bật cờ\nphải đổi mật khẩu, đăng xuất người đó ngay. Làm được cả khi tài khoản đang khóa\n(không mở khóa). Điều độ/Quản trị cuối cùng còn hoạt động tự đặt lại của chính mình:\n409 LAST_ACTIVE_ADMIN. Không có tài khoản: 404.",
+        "operationId": "reset_account_password",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Account Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountPasswordResetOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Reset Account Password",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
+    "/api/accounts/{account_id}/unlock": {
+      "post": {
+        "description": "Mở khóa tài khoản (kèm lý do): về đúng trạng thái trước khi khóa.\n\nThiếu lý do: 422 REASON_REQUIRED. Chưa khóa: 409 INVALID_TRANSITION. Không có tài\nkhoản: 404.",
+        "operationId": "unlock_account",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Account Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AccountReasonIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Unlock Account",
         "tags": [
           "accounts"
         ]

@@ -5,8 +5,9 @@
   Việc trùng tên đăng nhập hay mã số thuế cần CSDL, nên services kiểm.
 - Trạng thái hiển thị của tài khoản, "Điều độ/Quản trị cuối cùng còn hoạt động".
 - Giá trị `before`/`after` của nhật ký: chỉ vai trò, tên doanh nghiệp (khóa `company`),
-  mã số thuế, cờ phải đổi mật khẩu; họ tên, người liên hệ, số điện thoại chỉ ghi tên
-  trường trong `changed_personal_fields`.
+  mã số thuế, cờ phải đổi mật khẩu, `is_active`; họ tên, người liên hệ, số điện thoại
+  chỉ ghi tên trường trong `changed_personal_fields`.
+- Lý do của khóa, mở khóa (story 1.8): bắt buộc, tối đa 500 ký tự.
 
 Với Khách hàng, `name` của tài khoản luôn là tên doanh nghiệp. Mỗi tài khoản Khách hàng
 có doanh nghiệp riêng; không đổi được giữa Khách hàng và nhân viên.
@@ -365,6 +366,64 @@ def is_last_active_admin(
 def demotes_admin(current_role: Role, new_role: Role) -> bool:
     """Đổi một Điều độ/Quản trị sang vai trò khác: phải kiểm quản trị cuối cùng."""
     return current_role == Role.DISPATCHER_ADMIN and new_role != Role.DISPATCHER_ADMIN
+
+
+# ---------------------------------------------------------------------------
+# Khóa, mở khóa, đặt lại mật khẩu (FR-23, AD-17; story 1.8).
+# ---------------------------------------------------------------------------
+
+REASON = "reason"
+# Bằng độ dài cột `AuditEntry.reason`.
+REASON_MAX_LENGTH = 500
+LOCK_LAST_ACTIVE_ADMIN = (
+    "Không khóa được: đây là tài khoản Điều độ/Quản trị cuối cùng còn hoạt động."
+)
+RESET_OWN_LAST_ACTIVE_ADMIN = (
+    "Không tự đặt lại mật khẩu được: đây là tài khoản Điều độ/Quản trị cuối cùng còn "
+    "hoạt động."
+)
+
+
+def normalize_reason(reason: str | None) -> str:
+    """Lý do bỏ khoảng trắng đầu/cuối; không gửi thì chuỗi rỗng."""
+    return (reason or "").strip()
+
+
+def check_reason(reason: str) -> list[str]:
+    """Lỗi của một lý do đã chuẩn hóa và không rỗng (lý do rỗng là `REASON_REQUIRED`,
+    services kiểm trước): tối đa `REASON_MAX_LENGTH` ký tự, không có ký tự NUL."""
+    if NUL in reason:
+        return [INVALID_CHARACTER]
+    if len(reason) > REASON_MAX_LENGTH:
+        return [TOO_LONG.format(max_length=REASON_MAX_LENGTH)]
+    return []
+
+
+def locks_admin(role: Role) -> bool:
+    """Khóa một Điều độ/Quản trị (đang hoạt động): phải kiểm quản trị cuối cùng."""
+    return role == Role.DISPATCHER_ADMIN
+
+
+def resets_own_admin_password(
+    *,
+    actor_id: int | None,
+    account_id: int,
+    role: Role,
+) -> bool:
+    """Một Điều độ/Quản trị tự đặt lại mật khẩu của chính mình: phải kiểm quản trị cuối
+    cùng (mất phản hồi thì không còn ai đăng nhập được)."""
+    return actor_id == account_id and role == Role.DISPATCHER_ADMIN
+
+
+def active_audit(*, is_active: bool) -> dict[str, Any]:
+    """`before`/`after` của nhật ký `USER_LOCK`, `USER_UNLOCK`: chỉ `is_active`."""
+    return {"is_active": is_active}
+
+
+def password_reset_audit(*, must_change_password: bool) -> dict[str, Any]:
+    """`after` của nhật ký `USER_PASSWORD_RESET`: chỉ cờ phải đổi mật khẩu, không mật
+    khẩu."""
+    return {"must_change_password": must_change_password}
 
 
 def creation_audit(

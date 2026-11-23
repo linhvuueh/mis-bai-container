@@ -16,7 +16,14 @@
    rollback hết); lần hai vẫn gặp thì ném `DomainError(CONFLICT_RETRY)` (409).
 
 `DomainError` đi qua nguyên vẹn; transaction rollback nên không có gì được ghi, kể cả
-nhật ký. Idempotency (`Idempotency-Key`) story 1.8 thêm vào đây.
+nhật ký.
+
+Idempotency (AD-26, story 1.8): lớp api gọi `vỏ.idempotent(idem, *tham_số)` thay cho
+`vỏ(*tham_số)`, với `idem` dựng bằng `mis.common.idempotency.idempotency(...)`. Khi đó
+câu lệnh đầu tiên trong transaction là bước giành `Idempotency-Key`
+(`run_idempotent`); gửi lại cùng key thì không chạy hàm mà trả phản hồi đã lưu. Kết quả
+là `Reply` (mã HTTP, body JSON) thay cho DTO. Thử lại khi deadlock/khóa bận chạy lại cả
+bước giành key. Gọi `vỏ(*tham_số)` như cũ thì không có idempotency.
 
 Vì có thể chạy lại, hàm được bọc phải an toàn khi chạy hai lần với cùng tham số:
 - tham số đọc lại được (list, tuple, `Sequence`; không truyền generator hay iterator,
@@ -42,9 +49,13 @@ from django.db import transaction
 from mis.common.correlation import correlation_scope
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
+from mis.common.idempotency import run_idempotent
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from mis.common.idempotency import Idempotency
+    from mis.common.idempotency import Reply
 
 logger = logging.getLogger(__name__)
 
@@ -94,37 +105,64 @@ def _is_retryable(error: DatabaseError) -> bool:
     return sqlstate(error) in RETRYABLE_SQLSTATES
 
 
-def entrypoint[**P, R](func: Callable[P, R]) -> Callable[P, R]:
-    """Đánh dấu hàm service ngoài cùng của một thao tác (xem docstring của module)."""
-
-    @functools.wraps(func)
-    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        if in_transaction():
-            msg = (
-                f"@entrypoint {func.__qualname__} được gọi khi đã ở trong transaction "
-                "(trong @entrypoint khác hoặc transaction.atomic). Service điều phối "
-                "gọi hàm lõi, không gọi vỏ @entrypoint (AD-28)."
+def _run[R](name: str, body: Callable[[], R]) -> R:
+    """Bước 1-4 của docstring module, cho lời gọi `body` (thao tác `name`)."""
+    if in_transaction():
+        msg = (
+            f"@entrypoint {name} được gọi khi đã ở trong transaction "
+            "(trong @entrypoint khác hoặc transaction.atomic). Service điều phối "
+            "gọi hàm lõi, không gọi vỏ @entrypoint (AD-28)."
+        )
+        raise AssertionError(msg)
+    with correlation_scope(uuid4()):
+        try:
+            with transaction.atomic():
+                return body()
+        except DatabaseError as error:
+            if not _is_retryable(error):
+                raise
+            logger.warning(
+                "%s gặp SQLSTATE %s, chạy lại một lần.",
+                name,
+                sqlstate(error),
             )
-            raise AssertionError(msg)
-        with correlation_scope(uuid4()):
-            try:
-                with transaction.atomic():
-                    return func(*args, **kwargs)
-            except DatabaseError as error:
-                if not _is_retryable(error):
-                    raise
-                logger.warning(
-                    "%s gặp SQLSTATE %s, chạy lại một lần.",
-                    func.__qualname__,
-                    sqlstate(error),
-                )
-            # Lần đầu đã rollback hết: chạy lại cả hàm, cùng correlation_id.
-            try:
-                with transaction.atomic():
-                    return func(*args, **kwargs)
-            except DatabaseError as error:
-                if not _is_retryable(error):
-                    raise
-                raise DomainError(ErrorCode.CONFLICT_RETRY) from error
+        # Lần đầu đã rollback hết: chạy lại cả hàm, cùng correlation_id.
+        try:
+            with transaction.atomic():
+                return body()
+        except DatabaseError as error:
+            if not _is_retryable(error):
+                raise
+            raise DomainError(ErrorCode.CONFLICT_RETRY) from error
 
-    return wrapper
+
+class Entrypoint[**P, R]:
+    """Vỏ `@entrypoint` của một thao tác: gọi như hàm được bọc (xem docstring module).
+
+    `idempotent(idem, *tham_số)` chạy cùng thao tác kèm `Idempotency-Key` (AD-26) và
+    trả `Reply` đã tuần tự hóa.
+    """
+
+    def __init__(self, func: Callable[P, R]) -> None:
+        self._func = func
+        functools.update_wrapper(self, func)
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> R:
+        return _run(self._func.__qualname__, lambda: self._func(*args, **kwargs))
+
+    def idempotent(
+        self,
+        idempotency: Idempotency[R],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> Reply:
+        return _run(
+            self._func.__qualname__,
+            lambda: run_idempotent(idempotency, lambda: self._func(*args, **kwargs)),
+        )
+
+
+def entrypoint[**P, R](func: Callable[P, R]) -> Entrypoint[P, R]:
+    """Đánh dấu hàm service ngoài cùng của một thao tác (xem docstring của module)."""
+    return Entrypoint(func)

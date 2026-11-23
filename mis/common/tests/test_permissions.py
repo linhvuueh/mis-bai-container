@@ -127,6 +127,9 @@ def test_current_rows():
         "get_account": frozenset({Role.DISPATCHER_ADMIN}),
         "create_account": frozenset({Role.DISPATCHER_ADMIN}),
         "update_account": frozenset({Role.DISPATCHER_ADMIN}),
+        "lock_account": frozenset({Role.DISPATCHER_ADMIN}),
+        "unlock_account": frozenset({Role.DISPATCHER_ADMIN}),
+        "reset_account_password": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -442,6 +445,25 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "update_account": (
         "patch",
         "/api/accounts/999999999",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Không gửi Idempotency-Key: 422 ở header, không ghi gì.
+    "lock_account": (
+        "post",
+        "/api/accounts/999999999/lock",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "unlock_account": (
+        "post",
+        "/api/accounts/999999999/unlock",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "reset_account_password": (
+        "post",
+        "/api/accounts/999999999/reset-password",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),

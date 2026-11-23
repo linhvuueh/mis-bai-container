@@ -57,6 +57,10 @@ PERMISSIONS: dict[str, Rule] = {
     "get_account": frozenset({Role.DISPATCHER_ADMIN}),
     "create_account": frozenset({Role.DISPATCHER_ADMIN}),
     "update_account": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-23 (PRD §6): khóa, mở khóa, đặt lại mật khẩu tài khoản; chỉ Điều độ/Quản trị.
+    "lock_account": frozenset({Role.DISPATCHER_ADMIN}),
+    "unlock_account": frozenset({Role.DISPATCHER_ADMIN}),
+    "reset_account_password": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateAccountData, CreateAccountResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, SetInitialPasswordData, SetInitialPasswordResponses, UpdateAccountData, UpdateAccountResponses } from './types.gen';
+import type { CreateAccountData, CreateAccountResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -85,6 +85,69 @@ export const updateAccount = <ThrowOnError extends boolean = false>(options: Opt
             type: 'apiKey'
         }],
     url: '/api/accounts/{account_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Lock Account
+ *
+ * Khóa tài khoản (kèm lý do): người đó bị đăng xuất ngay và không đăng nhập được
+ * tới khi mở khóa.
+ *
+ * Thiếu lý do: 422 REASON_REQUIRED. Đã khóa: 409 INVALID_TRANSITION. Điều độ/Quản trị
+ * cuối cùng còn hoạt động: 409 LAST_ACTIVE_ADMIN. Không có tài khoản: 404.
+ */
+export const lockAccount = <ThrowOnError extends boolean = false>(options: Options<LockAccountData, ThrowOnError>): RequestResult<LockAccountResponses, unknown, ThrowOnError> => (options.client ?? client).post<LockAccountResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/accounts/{account_id}/lock',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Reset Account Password
+ *
+ * Đặt lại mật khẩu (không cần lý do): trả mật khẩu tạm mới đúng một lần, bật cờ
+ * phải đổi mật khẩu, đăng xuất người đó ngay. Làm được cả khi tài khoản đang khóa
+ * (không mở khóa). Điều độ/Quản trị cuối cùng còn hoạt động tự đặt lại của chính mình:
+ * 409 LAST_ACTIVE_ADMIN. Không có tài khoản: 404.
+ */
+export const resetAccountPassword = <ThrowOnError extends boolean = false>(options: Options<ResetAccountPasswordData, ThrowOnError>): RequestResult<ResetAccountPasswordResponses, unknown, ThrowOnError> => (options.client ?? client).post<ResetAccountPasswordResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/accounts/{account_id}/reset-password',
+    ...options
+});
+
+/**
+ * Unlock Account
+ *
+ * Mở khóa tài khoản (kèm lý do): về đúng trạng thái trước khi khóa.
+ *
+ * Thiếu lý do: 422 REASON_REQUIRED. Chưa khóa: 409 INVALID_TRANSITION. Không có tài
+ * khoản: 404.
+ */
+export const unlockAccount = <ThrowOnError extends boolean = false>(options: Options<UnlockAccountData, ThrowOnError>): RequestResult<UnlockAccountResponses, unknown, ThrowOnError> => (options.client ?? client).post<UnlockAccountResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/accounts/{account_id}/unlock',
     ...options,
     headers: {
         'Content-Type': 'application/json',

@@ -8,6 +8,8 @@ Nghĩa của trường ghi trong `description` để OpenAPI và client sinh ra 
 from datetime import datetime
 
 from ninja import Field
+from ninja import P
+from ninja import PathEx
 from ninja import Schema
 
 from mis.common.pagination import DEFAULT_LIMIT
@@ -16,6 +18,12 @@ from mis.common.roles import Role
 from mis.identity.rules.accounts import AccountStatus
 
 MAX_OFFSET = 2**63 - 1 - MAX_LIMIT
+
+# Id tài khoản trong đường dẫn của khóa, mở khóa, đặt lại: số dương vừa bigint của
+# PostgreSQL. Ngoài khoảng thì 422 (không 500), nên `route` của Idempotency-Key luôn
+# ngắn.
+MAX_ACCOUNT_ID = 2**63 - 1
+AccountIdPath = PathEx[int, P(ge=1, le=MAX_ACCOUNT_ID)]
 
 
 class InitialPasswordIn(Schema):
@@ -144,7 +152,8 @@ class AccountOut(Schema):
     version: int = Field(description="Gửi lại khi sửa (PATCH).")
     is_last_active_admin: bool = Field(
         description=(
-            "Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò."
+            "Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò, không "
+            "khóa được, và không tự đặt lại mật khẩu của chính mình được."
         ),
     )
 
@@ -163,3 +172,40 @@ class AccountPageOut(Schema):
 
     items: list[AccountOut]
     count: int = Field(description="Tổng số tài khoản (mọi trang).")
+
+
+# ---------------------------------------------------------------------------
+# Khóa, mở khóa, đặt lại mật khẩu (story 1.8).
+# ---------------------------------------------------------------------------
+
+
+class AccountReasonIn(Schema):
+    """Body của khóa và mở khóa tài khoản. Không gửi body (hoặc body null) cũng là thiếu
+    lý do: 422 REASON_REQUIRED."""
+
+    # Không đặt ràng buộc ở schema: thiếu hay rỗng là 422 REASON_REQUIRED, quá dài là
+    # 422 VALIDATION_ERROR ở `reason`, cả hai do services kiểm, sau bước giành
+    # Idempotency-Key.
+    reason: str | None = Field(
+        None,
+        description=(
+            "Lý do, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc "
+            "rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán."
+        ),
+    )
+
+
+class AccountPasswordResetOut(AccountOut):
+    temporary_password: str | None = Field(
+        description=(
+            "Mật khẩu tạm mới, chỉ có ở phản hồi đầu tiên (không lưu, không lấy lại "
+            "được). Phản hồi gửi lại cùng Idempotency-Key có null: đặt lại lần nữa để "
+            "có mật khẩu mới."
+        ),
+    )
+    replayed: bool = Field(
+        description=(
+            "true nếu đây là phản hồi đã lưu của một lần gửi trước cùng "
+            "Idempotency-Key (không đặt lại lần nữa)."
+        ),
+    )

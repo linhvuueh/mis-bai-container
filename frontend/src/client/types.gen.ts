@@ -42,7 +42,7 @@ export type AccountCreatedOut = {
     /**
      * Is Last Active Admin
      *
-     * Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò.
+     * Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò, không khóa được, và không tự đặt lại mật khẩu của chính mình được.
      */
     is_last_active_admin: boolean;
     /**
@@ -111,7 +111,7 @@ export type AccountOut = {
     /**
      * Is Last Active Admin
      *
-     * Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò.
+     * Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò, không khóa được, và không tự đặt lại mật khẩu của chính mình được.
      */
     is_last_active_admin: boolean;
     /**
@@ -159,6 +159,80 @@ export type AccountPageOut = {
      * Items
      */
     items: Array<AccountOut>;
+};
+
+/**
+ * AccountPasswordResetOut
+ */
+export type AccountPasswordResetOut = {
+    /**
+     * Doanh nghiệp của tài khoản Khách hàng; null với nhân viên.
+     */
+    company: CompanyOut | null;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Is Last Active Admin
+     *
+     * Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò, không khóa được, và không tự đặt lại mật khẩu của chính mình được.
+     */
+    is_last_active_admin: boolean;
+    /**
+     * Last Login
+     *
+     * Lần đăng nhập cuối; null nếu chưa đăng nhập lần nào.
+     */
+    last_login: string | null;
+    /**
+     * Name
+     *
+     * Họ tên (Khách hàng: tên doanh nghiệp); chuỗi rỗng nếu tài khoản chưa có tên.
+     */
+    name: string;
+    /**
+     * Replayed
+     *
+     * true nếu đây là phản hồi đã lưu của một lần gửi trước cùng Idempotency-Key (không đặt lại lần nữa).
+     */
+    replayed: boolean;
+    role: Role;
+    /**
+     * LOCKED nếu bị khóa; PENDING_PASSWORD_CHANGE nếu chưa đặt mật khẩu mới; còn lại ACTIVE.
+     */
+    status: AccountStatus;
+    /**
+     * Temporary Password
+     *
+     * Mật khẩu tạm mới, chỉ có ở phản hồi đầu tiên (không lưu, không lấy lại được). Phản hồi gửi lại cùng Idempotency-Key có null: đặt lại lần nữa để có mật khẩu mới.
+     */
+    temporary_password: string | null;
+    /**
+     * Username
+     */
+    username: string;
+    /**
+     * Version
+     *
+     * Gửi lại khi sửa (PATCH).
+     */
+    version: number;
+};
+
+/**
+ * AccountReasonIn
+ *
+ * Body của khóa và mở khóa tài khoản. Không gửi body (hoặc body null) cũng là thiếu
+ * lý do: 422 REASON_REQUIRED.
+ */
+export type AccountReasonIn = {
+    /**
+     * Reason
+     *
+     * Lý do, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
 };
 
 /**
@@ -607,6 +681,93 @@ export type UpdateAccountResponses = {
 };
 
 export type UpdateAccountResponse = UpdateAccountResponses[keyof UpdateAccountResponses];
+
+export type LockAccountData = {
+    body?: AccountReasonIn | null;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Account Id
+         */
+        account_id: number;
+    };
+    query?: never;
+    url: '/api/accounts/{account_id}/lock';
+};
+
+export type LockAccountResponses = {
+    /**
+     * OK
+     */
+    200: AccountOut;
+};
+
+export type LockAccountResponse = LockAccountResponses[keyof LockAccountResponses];
+
+export type ResetAccountPasswordData = {
+    body?: never;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Account Id
+         */
+        account_id: number;
+    };
+    query?: never;
+    url: '/api/accounts/{account_id}/reset-password';
+};
+
+export type ResetAccountPasswordResponses = {
+    /**
+     * OK
+     */
+    200: AccountPasswordResetOut;
+};
+
+export type ResetAccountPasswordResponse = ResetAccountPasswordResponses[keyof ResetAccountPasswordResponses];
+
+export type UnlockAccountData = {
+    body?: AccountReasonIn | null;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Account Id
+         */
+        account_id: number;
+    };
+    query?: never;
+    url: '/api/accounts/{account_id}/unlock';
+};
+
+export type UnlockAccountResponses = {
+    /**
+     * OK
+     */
+    200: AccountOut;
+};
+
+export type UnlockAccountResponse = UnlockAccountResponses[keyof UnlockAccountResponses];
 
 export type ListAuditEntriesData = {
     body?: never;

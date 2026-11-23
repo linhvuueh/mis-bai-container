@@ -11,8 +11,11 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from django.conf import settings
+from django.contrib.auth import SESSION_KEY
+from django.contrib.sessions.models import Session
 from django.utils import timezone
 
+from mis.common.entrypoint import require_transaction
 from mis.common.rules.sessions import is_session_expired
 from mis.common.rules.sessions import session_expires_at
 
@@ -110,3 +113,26 @@ def extend_session(session: SessionBase) -> SessionStatus:
     """Nút "Gia hạn" và heartbeat màn hiện trường: ghi mốc hoạt động rồi trả hạn mới."""
     now = record_activity(session)
     return _status(now, now)
+
+
+def end_user_sessions(user_id: int) -> int:
+    """Xóa mọi phiên đăng nhập còn hạn của một người dùng; trả số phiên đã xóa.
+
+    Dùng khi khóa tài khoản hay đặt lại mật khẩu (FR-23): request tiếp theo mang cookie
+    của phiên đã xóa là chưa đăng nhập (401 `NOT_AUTHENTICATED`); mở khóa sau đó cũng
+    không làm phiên cũ sống lại. Chạy trong transaction của `@entrypoint`: thao tác bị
+    từ chối thì phiên còn nguyên.
+
+    Phiên nằm trong bảng `django_session` (SESSION_ENGINE mặc định `db`; engine có cache
+    sẽ còn giữ phiên đã xóa). Dữ liệu phiên đã mã hóa, không lọc được bằng SQL, nên
+    giải mã từng phiên còn hạn để tìm id người dùng (`SESSION_KEY` của Django).
+    """
+    require_transaction()
+    owner = str(user_id)
+    keys = [
+        session.session_key
+        for session in Session.objects.filter(expire_date__gt=timezone.now()).iterator()
+        if session.get_decoded().get(SESSION_KEY) == owner
+    ]
+    deleted, _ = Session.objects.filter(session_key__in=keys).delete()
+    return deleted
