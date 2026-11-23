@@ -1068,12 +1068,37 @@ test('sửa trùng lúc: 409 STALE_VERSION hiện thông điệp máy chủ ở 
   await expect(summary(page)).toHaveCount(0)
   // Nút vừa bấm đã mất: focus vào ô sửa được đầu tiên.
   await expect(roleSelect(page)).toBeFocused()
+  // "Tải lại" chỉ nạp lại, không gửi lại PATCH cũ (nút nằm trong form nên phải là type="button").
+  await page.waitForTimeout(300)
+  expect(patches).toHaveLength(1)
 
   // Lưu lại: gửi version mới.
   await input(page, form.name).fill('Tên sau khi tải lại')
   await submitUpdate(page).click()
   await expect(page).toHaveURL(LIST_URL)
   expect(patches[1]).toEqual({ version: 5, name: 'Tên sau khi tải lại' })
+  await context.close()
+})
+
+test('sửa rồi "Hủy": về bảng, không gửi PATCH, thay đổi đang nhập bị bỏ', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const original = accountJson({ id: 990202, username: 'huy-khong-luu', name: 'Tên giữ nguyên', role: 'GATE', version: 2 })
+  const patches: unknown[] = []
+  await page.route('**/api/accounts/990202', async (route) => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: original })
+    patches.push(route.request().postDataJSON())
+    return route.fulfill({ json: { ...original, name: 'Không được lưu', version: 3 } })
+  })
+
+  await page.goto('/quan-tri/tai-khoan/990202')
+  await expect(input(page, form.name)).toHaveValue('Tên giữ nguyên')
+  // Form hợp lệ: nếu "Hủy" là nút gửi thì thay đổi này sẽ bị lưu.
+  await input(page, form.name).fill('Không được lưu')
+  await page.getByRole('button', { name: form.cancel, exact: true }).click()
+  await expect(page).toHaveURL(LIST_URL)
+  // Kiểm sự vắng mặt: chờ đủ lâu cho một request.
+  await page.waitForTimeout(300)
+  expect(patches).toEqual([])
   await context.close()
 })
 

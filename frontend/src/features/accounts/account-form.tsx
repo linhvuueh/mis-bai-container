@@ -455,7 +455,14 @@ export function AccountForm(props: AccountFormProps) {
             </div>
           </div>
           {formError?.reload && (
-            <Button variant="secondary" className="min-w-40" pending={reloading} onClick={() => void reload()}>
+            <Button
+              // Nút trong form mặc định là nút gửi: "Tải lại" chỉ nạp lại, không gửi form.
+              type="button"
+              variant="secondary"
+              className="min-w-40"
+              pending={reloading}
+              onClick={() => void reload()}
+            >
               {reloading ? t('accounts.form.reloading') : t('accounts.form.reload')}
             </Button>
           )}
@@ -475,6 +482,8 @@ export function AccountForm(props: AccountFormProps) {
               : t('accounts.form.submitUpdate')}
         </Button>
         <Button
+          // Nút trong form mặc định là nút gửi: "Hủy" không được gửi form (lưu thay đổi).
+          type="button"
           variant="secondary"
           // Đang gửi: không rời trang (tài khoản có thể vừa được tạo, mật khẩu tạm sẽ mất).
           aria-disabled={busy || undefined}
