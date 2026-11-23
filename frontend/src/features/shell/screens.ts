@@ -52,6 +52,17 @@ export const SCREENS = {
     group: 'quan-tri',
     nested: true,
   },
+  // D10 · Thiết bị (story 2.2), sau "Cấu hình bãi", trước "Tài khoản": cùng tập vai trò với dòng
+  // `list_equipment` của ma trận quyền. Quản lý chỉ xem; nút thao tác và trang con theo
+  // `me.permissions` (`create_equipment`, `update_equipment`, `set_equipment_status`,
+  // `assign_rtg_blocks`).
+  '/quan-tri/thiet-bi': {
+    titleKey: 'shell.screens.thiet-bi',
+    roles: ['DISPATCHER_ADMIN', 'MANAGER'],
+    width: 'full',
+    group: 'quan-tri',
+    nested: true,
+  },
   // D11 · Tài khoản (story 1.7), trong Quản trị: cùng tập vai trò với các dòng
   // `list_accounts`, `get_account`, `create_account`, `update_account` của ma trận quyền.
   '/quan-tri/tai-khoan': {

@@ -63,8 +63,8 @@ const ROLES: Record<
 const ROLE_KEYS = Object.keys(ROLES) as RoleKey[]
 /** Vai trò có thêm mục "Nhật ký" (S3, story 1.6) sau màn đầu. */
 const AUDIT_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
-/** Vai trò có thêm mục "Quản trị" sau "Nhật ký": Điều độ/Quản trị (D9 · Cấu hình bãi, D11 · Tài
- *  khoản) và Quản lý (D9 chỉ xem, story 2.1). */
+/** Vai trò có thêm mục "Quản trị" sau "Nhật ký": Điều độ/Quản trị (D9 · Cấu hình bãi, D10 · Thiết
+ *  bị, D11 · Tài khoản) và Quản lý (D9, D10 chỉ xem, story 2.1, 2.2). */
 const ADMIN_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 
 /** Nhãn các mục menu của vai trò, theo thứ tự. */

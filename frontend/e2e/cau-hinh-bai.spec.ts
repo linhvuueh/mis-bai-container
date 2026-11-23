@@ -324,7 +324,7 @@ test.beforeAll(async ({ browser }) => {
 // I/O Matrix
 // ---------------------------------------------------------------------------------------
 
-test('mở D9: "Cấu hình bãi" là mục subnav đầu (trước "Tài khoản"), /quan-tri chuyển tới D9, bảng đủ cột 24 block, nút nạp aria-disabled kèm lý do', async ({
+test('mở D9: "Cấu hình bãi" là mục subnav đầu (trước "Thiết bị", "Tài khoản"), /quan-tri chuyển tới D9, bảng đủ cột 24 block, nút nạp aria-disabled kèm lý do', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
@@ -340,9 +340,10 @@ test('mở D9: "Cấu hình bãi" là mục subnav đầu (trước "Tài khoả
   await expect(page).toHaveTitle(fill(common.app.documentTitle, { page: screens['cau-hinh-bai'] }))
   await expect(adminNavLink(page)).toHaveAttribute('aria-current', 'page')
   const subnavItems = subnav(page).getByRole('link')
-  await expect(subnavItems).toHaveText([screens['cau-hinh-bai'], screens['tai-khoan']])
+  await expect(subnavItems).toHaveText([screens['cau-hinh-bai'], screens['thiet-bi'], screens['tai-khoan']])
   await expect(subnavItems.first()).toHaveAttribute('aria-current', 'page')
   await expect(subnavItems.nth(1)).not.toHaveAttribute('aria-current', 'page')
+  await expect(subnavItems.nth(2)).not.toHaveAttribute('aria-current', 'page')
 
   // Bảng thật: đủ cột theo thứ tự, 24 block theo vị trí; hướng hàng, khu đặc biệt là nhãn
   // tiếng Việt (không hiện mã enum).
@@ -846,7 +847,7 @@ test('Quản lý: có mục "Quản trị", /quan-tri về D9 chỉ xem (không 
   await adminNavLink(page).click()
   await expect(page).toHaveURL(LIST_URL)
   await expect(heading(page)).toHaveText(screens['cau-hinh-bai'])
-  await expect(subnav(page).getByRole('link')).toHaveText([screens['cau-hinh-bai']])
+  await expect(subnav(page).getByRole('link')).toHaveText([screens['cau-hinh-bai'], screens['thiet-bi']])
   await page.goto('/quan-tri')
   await expect(page).toHaveURL(LIST_URL)
 

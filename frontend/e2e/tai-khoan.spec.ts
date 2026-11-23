@@ -384,12 +384,17 @@ test('mở Quản trị: /quan-tri/tai-khoan, h1 "Tài khoản" nhận focus, m�
   await expect(page).toHaveTitle(fill(common.app.documentTitle, { page: common.shell.screens['tai-khoan'] }))
   await expect(adminNavLink(page)).toHaveAttribute('aria-current', 'page')
 
-  // Subnav: panel 240px bo 16px đệm 8px; mục "Cấu hình bãi" rồi "Tài khoản" (đang chọn: nền
-  // mint chữ 600).
+  // Subnav: panel 240px bo 16px đệm 8px; mục "Cấu hình bãi", "Thiết bị" rồi "Tài khoản" (đang
+  // chọn: nền mint chữ 600).
   const subnavItems = subnav(page).getByRole('link')
-  await expect(subnavItems).toHaveText([common.shell.screens['cau-hinh-bai'], common.shell.screens['tai-khoan']])
+  await expect(subnavItems).toHaveText([
+    common.shell.screens['cau-hinh-bai'],
+    common.shell.screens['thiet-bi'],
+    common.shell.screens['tai-khoan'],
+  ])
   await expect(subnavItems.first()).not.toHaveAttribute('aria-current', 'page')
-  const item = subnavItems.nth(1)
+  await expect(subnavItems.nth(1)).not.toHaveAttribute('aria-current', 'page')
+  const item = subnavItems.nth(2)
   await expect(item).toHaveAttribute('aria-current', 'page')
   await expect(item).toHaveCSS('background-color', 'rgb(209, 255, 202)')
   await expect(item).toHaveCSS('font-weight', '600')
@@ -513,8 +518,9 @@ test('sai vai trò: Quản lý, Cổng, Lái RTG, Khách hàng mở /quan-tri/ta
 }) => {
   for (const role of OTHER_ROLES) {
     const { context, page } = await openAs(browser, role)
-    // Quản lý xem được D9 · Cấu hình bãi (story 2.1): có mục "Quản trị", /quan-tri chuyển tới
-    // D9, subnav không có "Tài khoản". Vai trò khác không có mục nào của Quản trị.
+    // Quản lý xem được D9 · Cấu hình bãi (story 2.1) và D10 · Thiết bị (story 2.2): có mục "Quản
+    // trị", /quan-tri chuyển tới D9, subnav không có "Tài khoản". Vai trò khác không có mục nào
+    // của Quản trị.
     const manager = role === 'MANAGER'
     const seen: string[] = []
     page.on('request', (request) => {
@@ -524,7 +530,10 @@ test('sai vai trò: Quản lý, Cổng, Lái RTG, Khách hàng mở /quan-tri/ta
     if (manager) {
       await expect(page, role).toHaveURL(ADMIN_HOME_URL)
       await expect(heading(page), role).toHaveText(common.shell.screens['cau-hinh-bai'])
-      await expect(subnav(page).getByRole('link')).toHaveText([common.shell.screens['cau-hinh-bai']])
+      await expect(subnav(page).getByRole('link')).toHaveText([
+        common.shell.screens['cau-hinh-bai'],
+        common.shell.screens['thiet-bi'],
+      ])
     } else {
       await expect(heading(page), `${role} /quan-tri`).toHaveText(common.x1.forbidden.heading)
       await expect(page).toHaveURL(/\/quan-tri$/)
@@ -1181,6 +1190,7 @@ test('hẹp: dưới 1024px subnav thành ô chọn ở đầu trang; bảng cu�
       await expect(picker).toHaveValue('/quan-tri/tai-khoan')
       await expect(picker.locator('option')).toHaveText([
         common.shell.screens['cau-hinh-bai'],
+        common.shell.screens['thiet-bi'],
         common.shell.screens['tai-khoan'],
       ])
       await expect(picker).toHaveAccessibleDescription(common.admin.subnavHint)

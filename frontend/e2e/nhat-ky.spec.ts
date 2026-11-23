@@ -128,8 +128,9 @@ const UNKNOWN_BY_KEY: Entry = {
   object_type: 'Vessel',
   object_id: 5,
   object_code: 'VSL-05',
-  before: { status: 'OPEN', limits: { tier: 4, zones: ['DG'] } },
-  after: { status: null },
+  // Khóa `state` chưa có nhãn (`status` đã có nhãn từ story 2.2, nhật ký thiết bị).
+  before: { state: 'OPEN', limits: { tier: 4, zones: ['DG'] } },
+  after: { state: null },
   reason: 'Bảo trì cẩu.\nMở lại sau ca.',
   correlation_id: CORRELATION,
 }
@@ -720,14 +721,14 @@ test('dữ liệu dài: lý do 500 ký tự và nhiều khóa xuống dòng tron
     before: {
       role: 'GATE',
       must_change_password: true,
-      status: 'OPEN',
+      state: 'OPEN',
       slot: 'F5-31-2-1',
       vessel: null,
       tags: ['DG', 'RF', 'OOG'],
       limits: { tier: 4, weight_kg: 30480, zones: ['F1', 'F2', 'F3', 'F4', 'F5', 'F6'] },
       note: longCode,
     },
-    after: { role: 'DISPATCHER_ADMIN', must_change_password: false, status: 'PAUSED', slot: 'H2-07-1-3', extra: 1 },
+    after: { role: 'DISPATCHER_ADMIN', must_change_password: false, state: 'PAUSED', slot: 'H2-07-1-3', extra: 1 },
     reason,
   }
   expect(reason).toHaveLength(500)
@@ -741,10 +742,12 @@ test('dữ liệu dài: lý do 500 ký tự và nhiều khóa xuống dòng tron
   await expect(changes).toHaveText([
     'Vai trò: Cổng → Điều độ/Quản trị',
     'Phải đổi mật khẩu: Có → Không',
-    'status: OPEN → PAUSED',
+    'state: OPEN → PAUSED',
     'slot: F5-31-2-1 → H2-07-1-3',
     'vessel: — → —',
-    'tags: ["DG","RF","OOG"] → —',
+    // Danh sách chuỗi nối bằng dấu phẩy (như block phụ trách của RTG, story 2.2); object vẫn
+    // là JSON gọn.
+    'tags: DG, RF, OOG → —',
     'limits: {"tier":4,"weight_kg":30480,"zones":["F1","F2","F3","F4","F5","F6"]} → —',
     `note: ${longCode} → —`,
     'extra: — → 1',

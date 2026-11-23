@@ -189,6 +189,9 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
       role: t('roles', { returnObjects: true }) as LabelMap,
       direction: t('blocks.directions', { returnObjects: true }) as LabelMap,
       special_zone: t('blocks.zones', { returnObjects: true }) as LabelMap,
+      // Nhật ký thiết bị (story 2.2): loại (STS, RTG) và trạng thái (Hoạt động, Bảo trì).
+      type: t('equipment.types', { returnObjects: true }) as LabelMap,
+      status: t('equipment.status', { returnObjects: true }) as LabelMap,
     },
     personalFields: t('audit.personalFields', { returnObjects: true }) as LabelMap,
     yes: t('audit.yes'),

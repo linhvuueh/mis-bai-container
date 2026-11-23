@@ -5,7 +5,8 @@
 #   bash scripts/check.sh backend    migration, import-linter (AD-2, AD-4), pytest (gồm AD-29)
 #   bash scripts/check.sh frontend   tsc 6.0.x, ESLint (gồm AD-27), build, route tree, tự kiểm luật three
 #   bash scripts/check.sh client     schema OpenAPI và src/client đã commit khớp backend
-#   bash scripts/check.sh e2e        tạo lại tài khoản e2e (reset_e2e_accounts), Playwright
+#   bash scripts/check.sh e2e        tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị
+#                                    e2e (reset_e2e_equipment), Playwright, dọn lại thiết bị e2e
 #   bash scripts/check.sh all        cả bốn, theo thứ tự trên
 #
 # Mọi lệnh Python/Node chạy qua docker compose, không cần cài trên máy. Dừng ở lỗi đầu tiên.
@@ -161,7 +162,7 @@ check_client() {
 check_e2e() {
   ensure_node_modules
 
-  step "E2E 1/2: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (manage.py reset_e2e_accounts)"
+  step "E2E 1/3: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị e2e (reset_e2e_equipment)"
   # Bước đặt mật khẩu mới đổi trạng thái tài khoản e2e-doi-mat-khau, nên mỗi lần chạy
   # xóa rồi tạo lại các tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
   # đổi (để có MIS_E2E_PASSWORD). Script /start chạy migrate, createcachetable,
@@ -178,12 +179,31 @@ check_e2e() {
   done
   dc exec -T django python manage.py reset_e2e_accounts ||
     fail "Không tạo lại được tài khoản e2e. Kiểm MIS_E2E_PASSWORD trong .envs/.local/.django (xem file .example; ít nhất PASSWORD_MIN_LENGTH ký tự)."
+  # API không xóa được thiết bị: test của D10 thêm thiết bị E2E-… vào CSDL dev thật. Xóa thiết
+  # bị còn sót của lần chạy trước (lần đó bị ngắt giữa chừng) trước khi chạy.
+  dc exec -T django python manage.py reset_e2e_equipment ||
+    fail "Không dọn được thiết bị e2e (manage.py reset_e2e_equipment, xem lỗi ở trên)."
 
-  step "E2E 2/2: Playwright (dịch vụ e2e; tự bật frontend, django, postgres nếu chưa chạy)"
+  step "E2E 2/3: Playwright (dịch vụ e2e; tự bật frontend, django, postgres nếu chưa chạy)"
   # Chuyển biến CI vào container để `forbidOnly: !!process.env.CI` có hiệu lực trên CI
-  # (test.only bị cấm); ở máy local CI rỗng, `!!""` là false.
-  dc run --rm -T -e CI="${CI:-}" e2e ||
+  # (test.only bị cấm); ở máy local CI rỗng, `!!""` là false. Test fail vẫn đi tiếp bước dọn
+  # thiết bị, rồi mới báo lỗi.
+  local e2e_status=0
+  dc run --rm -T -e CI="${CI:-}" e2e || e2e_status=$?
+
+  step "E2E 3/3: dọn thiết bị e2e sau Playwright (reset_e2e_equipment, kể cả khi test fail)"
+  local cleanup_status=0
+  dc exec -T django python manage.py reset_e2e_equipment || cleanup_status=$?
+
+  if ((e2e_status != 0)); then
+    if ((cleanup_status != 0)); then
+      echo "Thêm nữa: không dọn được thiết bị e2e (manage.py reset_e2e_equipment, xem lỗi ở trên)." >&2
+    fi
     fail "Test e2e fail (tên test ở trên; trace của test fail nằm trong frontend/test-results/)."
+  fi
+  if ((cleanup_status != 0)); then
+    fail "Không dọn được thiết bị e2e sau Playwright (manage.py reset_e2e_equipment, xem lỗi ở trên)."
+  fi
 }
 
 usage() {

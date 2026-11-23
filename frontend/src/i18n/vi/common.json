@@ -74,6 +74,7 @@
       "bao-cao": "Báo cáo",
       "nhat-ky": "Nhật ký",
       "cau-hinh-bai": "Cấu hình bãi",
+      "thiet-bi": "Thiết bị",
       "tai-khoan": "Tài khoản"
     },
     "groups": {
@@ -126,11 +127,16 @@
       "USER_UNLOCK": "Mở khóa tài khoản",
       "USER_PASSWORD_RESET": "Đặt lại mật khẩu",
       "BLOCK_CREATE": "Tạo block",
-      "BLOCK_UPDATE": "Sửa bố cục block"
+      "BLOCK_UPDATE": "Sửa bố cục block",
+      "EQUIPMENT_CREATE": "Thêm thiết bị",
+      "EQUIPMENT_UPDATE": "Sửa thiết bị",
+      "EQUIPMENT_STATUS": "Đổi trạng thái thiết bị",
+      "EQUIPMENT_BLOCKS": "Gán block"
     },
     "objectTypes": {
       "User": "Tài khoản",
-      "Block": "Block"
+      "Block": "Block",
+      "Equipment": "Thiết bị"
     },
     "fields": {
       "role": "Vai trò",
@@ -145,7 +151,11 @@
       "tier_limit": "Giới hạn tier",
       "direction": "Hướng hàng",
       "special_zone": "Khu đặc biệt",
-      "reefer_plugs": "Số ổ cắm reefer"
+      "reefer_plugs": "Số ổ cắm reefer",
+      "code": "Mã",
+      "type": "Loại",
+      "status": "Trạng thái",
+      "blocks": "Block phụ trách"
     },
     "personalFields": {
       "name": "Họ tên",
@@ -294,6 +304,112 @@
         "reeferPlugsRange": "Số ổ cắm reefer phải từ 0 đến {{max}} (số row nhân số bay nhân giới hạn tier).",
         "reeferPlugsNotReefer": "Chỉ block khu Reefer có ổ cắm reefer. Nhập 0, hoặc đổi khu đặc biệt sang Reefer."
       }
+    }
+  },
+  "equipment": {
+    "types": {
+      "STS": "STS (cẩu bờ)",
+      "RTG": "RTG (cẩu bãi)"
+    },
+    "status": {
+      "ACTIVE": "Hoạt động",
+      "MAINTENANCE": "Bảo trì"
+    },
+    "tableLabel": "Bảng thiết bị, STS trước RTG, theo mã",
+    "columns": {
+      "code": "Mã thiết bị",
+      "type": "Loại",
+      "status": "Trạng thái",
+      "blocks": "Block phụ trách",
+      "actions": "Thao tác"
+    },
+    "noBlocks": "—",
+    "create": "Thêm thiết bị",
+    "edit": "Sửa",
+    "editLabel": "Sửa thiết bị {{code}}",
+    "assign": "Gán block",
+    "assignLabel": "Gán block cho {{code}}",
+    "toMaintenance": "Chuyển bảo trì",
+    "toMaintenanceLabel": "Chuyển bảo trì {{code}}",
+    "toActive": "Chuyển hoạt động",
+    "toActiveLabel": "Chuyển hoạt động {{code}}",
+    "statusActions": {
+      "MAINTENANCE": {
+        "question": "Chuyển {{code}} sang bảo trì?",
+        "submit": "Chuyển bảo trì",
+        "submitting": "Đang chuyển bảo trì…"
+      },
+      "ACTIVE": {
+        "question": "Chuyển {{code}} về hoạt động?",
+        "submit": "Chuyển hoạt động",
+        "submitting": "Đang chuyển hoạt động…"
+      },
+      "rtgQueue": "Lệnh chưa làm của RTG này sẽ trả về hàng đợi.",
+      "keep": "Giữ nguyên",
+      "retry": "Thử lại"
+    },
+    "loading": "Đang tải danh sách thiết bị…",
+    "refreshing": "Đang tải…",
+    "refreshError": "Không tải lại được danh sách. Dữ liệu có thể chưa mới.",
+    "error": "Không tải được danh sách thiết bị.",
+    "retry": "Thử lại",
+    "retrying": "Đang thử lại…",
+    "empty": "Chưa có thiết bị nào.",
+    "toast": {
+      "created": "Đã thêm thiết bị {{code}}.",
+      "updated": "Đã lưu thiết bị {{code}}.",
+      "maintenance": "Đã chuyển {{code}} sang bảo trì.",
+      "active": "Đã chuyển {{code}} về hoạt động.",
+      "blocks": "Đã lưu gán block cho {{code}}."
+    },
+    "form": {
+      "createHeading": "Thêm thiết bị",
+      "editHeading": "Sửa thiết bị {{code}}",
+      "code": "Mã thiết bị",
+      "codePlaceholder": "Ví dụ: RTG-07",
+      "codeHint": "{{min}} đến {{max}} ký tự: chữ không dấu, số, dấu gạch ngang.",
+      "codeUppercase": "Chữ thường được lưu thành chữ hoa.",
+      "type": "Loại",
+      "typePlaceholder": "Chọn loại",
+      "typeHint": "Không đổi được sau khi thêm.",
+      "typeReadOnly": "Không đổi được loại thiết bị.",
+      "submitCreate": "Thêm thiết bị",
+      "submittingCreate": "Đang thêm thiết bị…",
+      "submitUpdate": "Lưu thiết bị",
+      "submittingUpdate": "Đang lưu thiết bị…",
+      "cancel": "Hủy",
+      "summaryCreate": "Chưa thêm được thiết bị. Sửa lỗi ở:",
+      "summaryUpdate": "Chưa lưu được thiết bị. Sửa lỗi ở:",
+      "reload": "Tải lại",
+      "reloading": "Đang tải lại…",
+      "loading": "Đang tải thiết bị…",
+      "loadError": "Không tải được thiết bị.",
+      "notFound": "Không tìm thấy thiết bị {{code}}. Mã có thể vừa được đổi: mở lại từ danh sách thiết bị.",
+      "backToList": "Về danh sách thiết bị",
+      "errors": {
+        "codeRequired": "Nhập mã thiết bị.",
+        "codeInvalid": "Mã thiết bị dài {{min}} đến {{max}} ký tự, chỉ gồm chữ không dấu, số và dấu gạch ngang (vd. QC15, RTG-07).",
+        "typeRequired": "Chọn loại thiết bị."
+      }
+    },
+    "assignForm": {
+      "heading": "Gán block cho {{code}}",
+      "legend": "Block {{code}} phụ trách",
+      "lead": "Xếp như sơ đồ bãi: cột F bên trái, cột H bên phải, F1 và H1 sát cầu tàu. Chọn block đang do RTG khác phụ trách thì lưu xong block đó chuyển sang {{code}}.",
+      "owner": "đang do {{rtg}} phụ trách",
+      "missing": "Chưa có",
+      "selected": "Đã chọn {{count}} block.",
+      "selectedNone": "Chưa chọn block nào. Lưu thì {{code}} không còn phụ trách block nào.",
+      "submit": "Lưu gán block",
+      "submitting": "Đang lưu gán block…",
+      "cancel": "Hủy",
+      "reload": "Tải lại",
+      "reloading": "Đang tải lại…",
+      "loading": "Đang tải block và thiết bị…",
+      "loadError": "Không tải được block và thiết bị.",
+      "notRtg": "{{code}} là STS. Chỉ RTG phụ trách block.",
+      "noBlocks": "Bãi chưa có block nào để gán. Nạp cấu hình mặc định ở trang Cấu hình bãi trước.",
+      "toBlocks": "Mở Cấu hình bãi"
     }
   },
   "accounts": {

@@ -16,8 +16,9 @@ export interface ChangeLabels {
   /** Nhãn khóa của `before`/`after`, ví dụ `role` → "Vai trò". */
   fields: LabelMap
   /** Nhãn giá trị (mã enum) theo khóa, ví dụ `role` → nhãn vai trò, `direction` → nhãn hướng
-   *  hàng (Xuất, Nhập, Rỗng), `special_zone` → nhãn khu đặc biệt. Khóa không có ở đây giữ
-   *  nguyên giá trị. */
+   *  hàng (Xuất, Nhập, Rỗng), `special_zone` → nhãn khu đặc biệt, `type` → loại thiết bị,
+   *  `status` → trạng thái thiết bị (Hoạt động, Bảo trì). Khóa không có ở đây giữ nguyên giá
+   *  trị. */
   values: Readonly<Record<string, LabelMap>>
   /** Nhãn tên trường cá nhân, cho giá trị của khóa `changed_personal_fields`. */
   personalFields: LabelMap
@@ -73,15 +74,23 @@ function valueAt(snapshot: Snapshot, key: string): unknown {
 }
 
 /** Boolean là Có/Không; thiếu, null hoặc chuỗi rỗng là "—"; mã enum của khóa có nhãn giá trị
- *  (vai trò, hướng hàng, khu đặc biệt) theo nhãn tiếng Việt; chuỗi giữ nguyên; số nguyên có dấu
- *  chấm ngăn hàng nghìn (1.800), số khác giữ nguyên; giá trị khác (object, mảng) là JSON gọn. */
+ *  (vai trò, hướng hàng, khu đặc biệt, loại và trạng thái thiết bị) theo nhãn tiếng Việt; chuỗi
+ *  giữ nguyên; số nguyên có dấu chấm ngăn hàng nghìn (1.800), số khác giữ nguyên; danh sách
+ *  chuỗi (block phụ trách của RTG) nối bằng dấu phẩy như cột của D10 ("F5, F6"), danh sách rỗng
+ *  là "—"; giá trị khác (object, mảng lẫn kiểu) là JSON gọn. */
 function formatValue(key: string, value: unknown, labels: ChangeLabels): string {
   if (value === undefined || value === null || value === '') return labels.empty
   if (typeof value === 'boolean') return value ? labels.yes : labels.no
-  if (typeof value === 'string') {
-    return Object.hasOwn(labels.values, key) ? labelOf(labels.values[key], value) : value
-  }
+  if (typeof value === 'string') return stringValue(key, value, labels)
   // Số nguyên theo vi-VN như trên màn (1.800), cùng cách hiện với D9.
   if (typeof value === 'number') return Number.isInteger(value) ? formatInteger(value) : String(value)
+  if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
+    return value.length === 0 ? labels.empty : value.map((item: string) => stringValue(key, item, labels)).join(', ')
+  }
   return JSON.stringify(value)
+}
+
+/** Chuỗi theo nhãn giá trị của khóa nếu có, không thì giữ nguyên. */
+function stringValue(key: string, value: string, labels: ChangeLabels): string {
+  return Object.hasOwn(labels.values, key) ? labelOf(labels.values[key], value) : value
 }
