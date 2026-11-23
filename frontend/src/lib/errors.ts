@@ -37,6 +37,8 @@ export const ErrorCode = {
   // nguyên message của máy chủ ("tải lại trang"); PERMISSION_DENIED chỉ còn nghĩa vai trò
   // không có quyền.
   CSRF_FAILED: 'CSRF_FAILED',
+  // LAST_ACTIVE_ADMIN (409): thao tác làm hệ thống không còn Điều độ/Quản trị nào hoạt động.
+  LAST_ACTIVE_ADMIN: 'LAST_ACTIVE_ADMIN',
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',

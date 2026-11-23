@@ -1,6 +1,297 @@
 {
   "components": {
     "schemas": {
+      "AccountCreateIn": {
+        "properties": {
+          "company": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanyIn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bắt buộc với Khách hàng (`role` CUSTOMER); nhân viên không gửi."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Họ tên, bắt buộc với nhân viên. Khách hàng không gửi: tên tài khoản là tên doanh nghiệp.",
+            "title": "Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "username": {
+            "description": "Tên đăng nhập: 3 đến 30 ký tự, chữ thường không dấu, số, `.`, `_`, `-`, bắt đầu bằng chữ; duy nhất; không sửa được sau khi tạo.",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "role"
+        ],
+        "title": "AccountCreateIn",
+        "type": "object"
+      },
+      "AccountCreatedOut": {
+        "properties": {
+          "company": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanyOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Doanh nghiệp của tài khoản Khách hàng; null với nhân viên."
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_last_active_admin": {
+            "description": "Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò.",
+            "title": "Is Last Active Admin",
+            "type": "boolean"
+          },
+          "last_login": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lần đăng nhập cuối; null nếu chưa đăng nhập lần nào.",
+            "title": "Last Login"
+          },
+          "name": {
+            "description": "Họ tên (Khách hàng: tên doanh nghiệp); chuỗi rỗng nếu tài khoản chưa có tên.",
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AccountStatus",
+            "description": "LOCKED nếu bị khóa; PENDING_PASSWORD_CHANGE nếu chưa đặt mật khẩu mới; còn lại ACTIVE."
+          },
+          "temporary_password": {
+            "description": "Mật khẩu tạm, chỉ có ở phản hồi này (không lưu, không lấy lại được). Đăng nhập lần đầu phải đặt mật khẩu mới.",
+            "title": "Temporary Password",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          },
+          "version": {
+            "description": "Gửi lại khi sửa (PATCH).",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "name",
+          "role",
+          "company",
+          "status",
+          "last_login",
+          "version",
+          "is_last_active_admin",
+          "temporary_password"
+        ],
+        "title": "AccountCreatedOut",
+        "type": "object"
+      },
+      "AccountListQuery": {
+        "description": "Tham số query của `GET /api/accounts`.",
+        "properties": {
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "maximum": 9223372036854775607,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "title": "AccountListQuery",
+        "type": "object"
+      },
+      "AccountOut": {
+        "properties": {
+          "company": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanyOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Doanh nghiệp của tài khoản Khách hàng; null với nhân viên."
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "is_last_active_admin": {
+            "description": "Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò.",
+            "title": "Is Last Active Admin",
+            "type": "boolean"
+          },
+          "last_login": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lần đăng nhập cuối; null nếu chưa đăng nhập lần nào.",
+            "title": "Last Login"
+          },
+          "name": {
+            "description": "Họ tên (Khách hàng: tên doanh nghiệp); chuỗi rỗng nếu tài khoản chưa có tên.",
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AccountStatus",
+            "description": "LOCKED nếu bị khóa; PENDING_PASSWORD_CHANGE nếu chưa đặt mật khẩu mới; còn lại ACTIVE."
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          },
+          "version": {
+            "description": "Gửi lại khi sửa (PATCH).",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "name",
+          "role",
+          "company",
+          "status",
+          "last_login",
+          "version",
+          "is_last_active_admin"
+        ],
+        "title": "AccountOut",
+        "type": "object"
+      },
+      "AccountPageOut": {
+        "description": "Một trang tài khoản, sắp theo tên đăng nhập.",
+        "properties": {
+          "count": {
+            "description": "Tổng số tài khoản (mọi trang).",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AccountOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "AccountPageOut",
+        "type": "object"
+      },
+      "AccountStatus": {
+        "enum": [
+          "ACTIVE",
+          "PENDING_PASSWORD_CHANGE",
+          "LOCKED"
+        ],
+        "title": "AccountStatus",
+        "type": "string"
+      },
+      "AccountUpdateIn": {
+        "description": "Sửa tài khoản: chỉ gửi trường muốn đổi. Không sửa được tên đăng nhập.",
+        "properties": {
+          "company": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanyPatchIn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chỉ với tài khoản Khách hàng."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Họ tên của nhân viên. Tên của Khách hàng sửa ở `company.name`.",
+            "title": "Name"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Đổi được giữa các vai trò nhân viên; không đổi được giữa Khách hàng và nhân viên."
+          },
+          "version": {
+            "description": "`version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "AccountUpdateIn",
+        "type": "object"
+      },
       "ActorKind": {
         "enum": [
           "USER",
@@ -259,6 +550,118 @@
         "title": "AuditEntryQuery",
         "type": "object"
       },
+      "CompanyIn": {
+        "description": "Doanh nghiệp của tài khoản Khách hàng; bốn trường đều bắt buộc.",
+        "properties": {
+          "contact_person": {
+            "description": "Người liên hệ.",
+            "title": "Contact Person",
+            "type": "string"
+          },
+          "contact_phone": {
+            "description": "Số điện thoại liên hệ: chỉ chữ số, khoảng trắng, `+`, `.`; có 9 đến 15 chữ số.",
+            "title": "Contact Phone",
+            "type": "string"
+          },
+          "name": {
+            "description": "Tên doanh nghiệp; cũng là tên của tài khoản.",
+            "title": "Name",
+            "type": "string"
+          },
+          "tax_code": {
+            "description": "Mã số thuế: 10 chữ số, hoặc 10 chữ số + `-` + 3 chữ số; duy nhất.",
+            "title": "Tax Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "tax_code",
+          "contact_person",
+          "contact_phone"
+        ],
+        "title": "CompanyIn",
+        "type": "object"
+      },
+      "CompanyOut": {
+        "properties": {
+          "contact_person": {
+            "title": "Contact Person",
+            "type": "string"
+          },
+          "contact_phone": {
+            "title": "Contact Phone",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tax_code": {
+            "title": "Tax Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "tax_code",
+          "contact_person",
+          "contact_phone"
+        ],
+        "title": "CompanyOut",
+        "type": "object"
+      },
+      "CompanyPatchIn": {
+        "description": "Các trường doanh nghiệp muốn sửa; bỏ qua (hoặc null) là giữ nguyên.",
+        "properties": {
+          "contact_person": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Person"
+          },
+          "contact_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact Phone"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "tax_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Code"
+          }
+        },
+        "title": "CompanyPatchIn",
+        "type": "object"
+      },
       "InitialPasswordIn": {
         "description": "Bước \"Đặt mật khẩu mới\" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.",
         "properties": {
@@ -400,6 +803,179 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/accounts": {
+      "get": {
+        "description": "Danh sách tài khoản, sắp theo tên đăng nhập, phân trang `limit`/`offset`.",
+        "operationId": "list_accounts",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775607,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountPageOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Accounts",
+        "tags": [
+          "accounts"
+        ]
+      },
+      "post": {
+        "description": "Tạo tài khoản (mang cờ phải đổi mật khẩu); trả mật khẩu tạm đúng một lần.\n\nDữ liệu sai hoặc trùng (tên đăng nhập, mã số thuế) là 422 VALIDATION_ERROR theo\ntrường.",
+        "operationId": "create_account",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountCreatedOut"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Create Account",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
+    "/api/accounts/{account_id}": {
+      "get": {
+        "description": "Một tài khoản; không có thì 404 NOT_FOUND.",
+        "operationId": "get_account",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Account",
+        "tags": [
+          "accounts"
+        ]
+      },
+      "patch": {
+        "description": "Sửa họ tên, vai trò, thông tin doanh nghiệp (kèm `version`); không cần lý do.\n\n`version` cũ: 409 STALE_VERSION. Hạ vai trò Điều độ/Quản trị cuối cùng còn hoạt\nđộng: 409 LAST_ACTIVE_ADMIN. Không có gì thay đổi: 200, `version` giữ nguyên.",
+        "operationId": "update_account",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Update Account",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
     "/api/audit-entries": {
       "get": {
         "description": "Nhật ký kiểm toán, mới nhất trước, phân trang keyset theo (thời điểm, id).",

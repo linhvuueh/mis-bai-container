@@ -5,6 +5,196 @@ export type ClientOptions = {
 };
 
 /**
+ * AccountCreateIn
+ */
+export type AccountCreateIn = {
+    /**
+     * Bắt buộc với Khách hàng (`role` CUSTOMER); nhân viên không gửi.
+     */
+    company?: CompanyIn | null;
+    /**
+     * Name
+     *
+     * Họ tên, bắt buộc với nhân viên. Khách hàng không gửi: tên tài khoản là tên doanh nghiệp.
+     */
+    name?: string | null;
+    role: Role;
+    /**
+     * Username
+     *
+     * Tên đăng nhập: 3 đến 30 ký tự, chữ thường không dấu, số, `.`, `_`, `-`, bắt đầu bằng chữ; duy nhất; không sửa được sau khi tạo.
+     */
+    username: string;
+};
+
+/**
+ * AccountCreatedOut
+ */
+export type AccountCreatedOut = {
+    /**
+     * Doanh nghiệp của tài khoản Khách hàng; null với nhân viên.
+     */
+    company: CompanyOut | null;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Is Last Active Admin
+     *
+     * Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò.
+     */
+    is_last_active_admin: boolean;
+    /**
+     * Last Login
+     *
+     * Lần đăng nhập cuối; null nếu chưa đăng nhập lần nào.
+     */
+    last_login: string | null;
+    /**
+     * Name
+     *
+     * Họ tên (Khách hàng: tên doanh nghiệp); chuỗi rỗng nếu tài khoản chưa có tên.
+     */
+    name: string;
+    role: Role;
+    /**
+     * LOCKED nếu bị khóa; PENDING_PASSWORD_CHANGE nếu chưa đặt mật khẩu mới; còn lại ACTIVE.
+     */
+    status: AccountStatus;
+    /**
+     * Temporary Password
+     *
+     * Mật khẩu tạm, chỉ có ở phản hồi này (không lưu, không lấy lại được). Đăng nhập lần đầu phải đặt mật khẩu mới.
+     */
+    temporary_password: string;
+    /**
+     * Username
+     */
+    username: string;
+    /**
+     * Version
+     *
+     * Gửi lại khi sửa (PATCH).
+     */
+    version: number;
+};
+
+/**
+ * AccountListQuery
+ *
+ * Tham số query của `GET /api/accounts`.
+ */
+export type AccountListQuery = {
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Offset
+     */
+    offset?: number;
+};
+
+/**
+ * AccountOut
+ */
+export type AccountOut = {
+    /**
+     * Doanh nghiệp của tài khoản Khách hàng; null với nhân viên.
+     */
+    company: CompanyOut | null;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Is Last Active Admin
+     *
+     * Là Điều độ/Quản trị duy nhất còn hoạt động: không đổi được vai trò.
+     */
+    is_last_active_admin: boolean;
+    /**
+     * Last Login
+     *
+     * Lần đăng nhập cuối; null nếu chưa đăng nhập lần nào.
+     */
+    last_login: string | null;
+    /**
+     * Name
+     *
+     * Họ tên (Khách hàng: tên doanh nghiệp); chuỗi rỗng nếu tài khoản chưa có tên.
+     */
+    name: string;
+    role: Role;
+    /**
+     * LOCKED nếu bị khóa; PENDING_PASSWORD_CHANGE nếu chưa đặt mật khẩu mới; còn lại ACTIVE.
+     */
+    status: AccountStatus;
+    /**
+     * Username
+     */
+    username: string;
+    /**
+     * Version
+     *
+     * Gửi lại khi sửa (PATCH).
+     */
+    version: number;
+};
+
+/**
+ * AccountPageOut
+ *
+ * Một trang tài khoản, sắp theo tên đăng nhập.
+ */
+export type AccountPageOut = {
+    /**
+     * Count
+     *
+     * Tổng số tài khoản (mọi trang).
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<AccountOut>;
+};
+
+/**
+ * AccountStatus
+ */
+export type AccountStatus = 'ACTIVE' | 'PENDING_PASSWORD_CHANGE' | 'LOCKED';
+
+/**
+ * AccountUpdateIn
+ *
+ * Sửa tài khoản: chỉ gửi trường muốn đổi. Không sửa được tên đăng nhập.
+ */
+export type AccountUpdateIn = {
+    /**
+     * Chỉ với tài khoản Khách hàng.
+     */
+    company?: CompanyPatchIn | null;
+    /**
+     * Name
+     *
+     * Họ tên của nhân viên. Tên của Khách hàng sửa ở `company.name`.
+     */
+    name?: string | null;
+    /**
+     * Đổi được giữa các vai trò nhân viên; không đổi được giữa Khách hàng và nhân viên.
+     */
+    role?: Role | null;
+    /**
+     * Version
+     *
+     * `version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.
+     */
+    version: number;
+};
+
+/**
  * ActorKind
  */
 export type ActorKind = 'USER' | 'API_KEY' | 'SYSTEM';
@@ -167,6 +357,84 @@ export type AuditEntryQuery = {
 };
 
 /**
+ * CompanyIn
+ *
+ * Doanh nghiệp của tài khoản Khách hàng; bốn trường đều bắt buộc.
+ */
+export type CompanyIn = {
+    /**
+     * Contact Person
+     *
+     * Người liên hệ.
+     */
+    contact_person: string;
+    /**
+     * Contact Phone
+     *
+     * Số điện thoại liên hệ: chỉ chữ số, khoảng trắng, `+`, `.`; có 9 đến 15 chữ số.
+     */
+    contact_phone: string;
+    /**
+     * Name
+     *
+     * Tên doanh nghiệp; cũng là tên của tài khoản.
+     */
+    name: string;
+    /**
+     * Tax Code
+     *
+     * Mã số thuế: 10 chữ số, hoặc 10 chữ số + `-` + 3 chữ số; duy nhất.
+     */
+    tax_code: string;
+};
+
+/**
+ * CompanyOut
+ */
+export type CompanyOut = {
+    /**
+     * Contact Person
+     */
+    contact_person: string;
+    /**
+     * Contact Phone
+     */
+    contact_phone: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Tax Code
+     */
+    tax_code: string;
+};
+
+/**
+ * CompanyPatchIn
+ *
+ * Các trường doanh nghiệp muốn sửa; bỏ qua (hoặc null) là giữ nguyên.
+ */
+export type CompanyPatchIn = {
+    /**
+     * Contact Person
+     */
+    contact_person?: string | null;
+    /**
+     * Contact Phone
+     */
+    contact_phone?: string | null;
+    /**
+     * Name
+     */
+    name?: string | null;
+    /**
+     * Tax Code
+     */
+    tax_code?: string | null;
+};
+
+/**
  * InitialPasswordIn
  *
  * Bước "Đặt mật khẩu mới" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.
@@ -256,6 +524,89 @@ export type SessionOut = {
      */
     server_now: string;
 };
+
+export type ListAccountsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+    };
+    url: '/api/accounts';
+};
+
+export type ListAccountsResponses = {
+    /**
+     * OK
+     */
+    200: AccountPageOut;
+};
+
+export type ListAccountsResponse = ListAccountsResponses[keyof ListAccountsResponses];
+
+export type CreateAccountData = {
+    body: AccountCreateIn;
+    path?: never;
+    query?: never;
+    url: '/api/accounts';
+};
+
+export type CreateAccountResponses = {
+    /**
+     * Created
+     */
+    201: AccountCreatedOut;
+};
+
+export type CreateAccountResponse = CreateAccountResponses[keyof CreateAccountResponses];
+
+export type GetAccountData = {
+    body?: never;
+    path: {
+        /**
+         * Account Id
+         */
+        account_id: number;
+    };
+    query?: never;
+    url: '/api/accounts/{account_id}';
+};
+
+export type GetAccountResponses = {
+    /**
+     * OK
+     */
+    200: AccountOut;
+};
+
+export type GetAccountResponse = GetAccountResponses[keyof GetAccountResponses];
+
+export type UpdateAccountData = {
+    body: AccountUpdateIn;
+    path: {
+        /**
+         * Account Id
+         */
+        account_id: number;
+    };
+    query?: never;
+    url: '/api/accounts/{account_id}';
+};
+
+export type UpdateAccountResponses = {
+    /**
+     * OK
+     */
+    200: AccountOut;
+};
+
+export type UpdateAccountResponse = UpdateAccountResponses[keyof UpdateAccountResponses];
 
 export type ListAuditEntriesData = {
     body?: never;

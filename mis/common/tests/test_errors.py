@@ -123,6 +123,7 @@ SPINE_CODES = [
 # Mã thêm sau spine, đứng sau các mã của spine (chú thích cuối enum `ErrorCode`).
 ADDED_AFTER_SPINE = [
     "CSRF_FAILED",  # story 1.4 phần B
+    "LAST_ACTIVE_ADMIN",  # story 1.7 phần A
 ]
 # Spine, dòng "Dạng lỗi": chỉ dùng các mã HTTP này.
 ALLOWED_STATUSES = {401, 403, 404, 409, 422, 429}
@@ -131,7 +132,7 @@ ALLOWED_STATUSES = {401, 403, 404, 409, 422, 429}
 def test_error_code_enum_is_exactly_the_spine_catalogue():
     assert [code.value for code in ErrorCode] == SPINE_CODES + ADDED_AFTER_SPINE
     assert len(SPINE_CODES) == 24  # noqa: PLR2004
-    assert len(ErrorCode) == 25  # noqa: PLR2004
+    assert len(ErrorCode) == 26  # noqa: PLR2004
 
 
 @pytest.mark.parametrize("code", list(ErrorCode), ids=str)
@@ -148,6 +149,8 @@ def test_status_of_codes_this_story_uses():
     assert ERROR_STATUS[ErrorCode.PERMISSION_DENIED] == HTTPStatus.FORBIDDEN
     assert ERROR_STATUS[ErrorCode.CSRF_FAILED] == HTTPStatus.FORBIDDEN
     assert ERROR_STATUS[ErrorCode.VALIDATION_ERROR] == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert ERROR_STATUS[ErrorCode.STALE_VERSION] == HTTPStatus.CONFLICT
+    assert ERROR_STATUS[ErrorCode.LAST_ACTIVE_ADMIN] == HTTPStatus.CONFLICT
 
 
 class EchoIn(Schema):

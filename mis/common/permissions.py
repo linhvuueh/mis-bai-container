@@ -52,6 +52,11 @@ PERMISSIONS: dict[str, Rule] = {
     "extend_session": ALL_ROLES,
     # FR-24 (PRD §6, NFR-09): xem nhật ký kiểm toán, chỉ đọc.
     "list_audit_entries": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    # FR-22, FR-23 (PRD §6): xem, tạo, sửa tài khoản; chỉ Điều độ/Quản trị.
+    "list_accounts": frozenset({Role.DISPATCHER_ADMIN}),
+    "get_account": frozenset({Role.DISPATCHER_ADMIN}),
+    "create_account": frozenset({Role.DISPATCHER_ADMIN}),
+    "update_account": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

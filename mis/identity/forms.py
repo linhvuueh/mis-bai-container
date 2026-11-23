@@ -16,8 +16,9 @@ class UserAdminCreationForm(admin_forms.AdminUserCreationForm):
 
     class Meta(admin_forms.UserCreationForm.Meta):
         model = User
-        # Mỗi tài khoản có đúng một vai trò, không mặc định (FR-22).
-        fields = ("username", "role")
+        # Mỗi tài khoản có đúng một vai trò, không mặc định (FR-22); Khách hàng chọn
+        # thêm doanh nghiệp.
+        fields = ("username", "role", "company")
         error_messages = {
             "username": {"unique": _("This username has already been taken.")},
         }

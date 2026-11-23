@@ -4,7 +4,14 @@ from django.utils.translation import gettext_lazy as _
 
 from .forms import UserAdminChangeForm
 from .forms import UserAdminCreationForm
+from .models import Company
 from .models import User
+
+
+@admin.register(Company)
+class CompanyAdmin(admin.ModelAdmin):
+    list_display = ["name", "tax_code"]
+    search_fields = ["name", "tax_code"]
 
 
 @admin.register(User)
@@ -14,7 +21,8 @@ class UserAdmin(auth_admin.UserAdmin):
     fieldsets = (
         (None, {"fields": ("username", "password")}),
         (_("Personal info"), {"fields": ("name", "email")}),
-        ("Vai trò", {"fields": ("role", "must_change_password")}),
+        # Khách hàng khi và chỉ khi có doanh nghiệp (CheckConstraint).
+        ("Vai trò", {"fields": ("role", "company", "must_change_password")}),
         (
             _("Permissions"),
             {
@@ -37,6 +45,7 @@ class UserAdmin(auth_admin.UserAdmin):
                 "fields": (
                     "username",
                     "role",
+                    "company",
                     "usable_password",
                     "password1",
                     "password2",

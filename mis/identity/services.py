@@ -4,35 +4,70 @@ Transaction, khóa, nạp dữ liệu, gọi rules, ghi ORM, ghi nhật ký ki�
 
 Mỗi thao tác ghi có một hàm lõi (`..._core`: kiểm đang ở trong transaction, không tự
 mở) và một vỏ `@entrypoint` mỏng cùng tên thao tác; lớp api và lệnh `manage.py` gọi
-vỏ, service điều phối gọi hàm lõi.
+vỏ, service điều phối gọi hàm lõi. Hàm chỉ đọc (`list_accounts`, `get_account`) không
+cần transaction.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
+from dataclasses import field
 from typing import TYPE_CHECKING
+from typing import Any
 
 from django.conf import settings
+from django.db import IntegrityError
+from django.db import transaction
 
 from mis.audit import services as audit_services
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
+from mis.common.entrypoint import sqlstate
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
+from mis.common.locks import LockNamespace
+from mis.common.locks import advisory_xact_lock
+from mis.common.pagination import DEFAULT_LIMIT
+from mis.common.pagination import MAX_LIMIT
 from mis.common.roles import Role
+from mis.identity.models import Company
 from mis.identity.models import User
+from mis.identity.rules import accounts as account_rules
 from mis.identity.rules import passwords
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from collections.abc import Sequence
+    from datetime import datetime
 
     from mis.common.actors import Actor
 
 # Nhật ký kiểm toán của tài khoản (AD-10): `object_type` là User, `object_code` là tên
-# đăng nhập. `before`/`after` chỉ có vai trò và cờ, không mật khẩu, không tên hay email.
+# đăng nhập. `before`/`after` chỉ có vai trò, cờ, tên doanh nghiệp và mã số thuế; không
+# mật khẩu, không họ tên, email, người liên hệ hay số điện thoại (chỉ tên trường, xem
+# `identity/rules/accounts.py`).
 AUDIT_OBJECT_USER = "User"
 ACTION_USER_CREATE = "USER_CREATE"
+ACTION_USER_UPDATE = "USER_UPDATE"
 ACTION_USER_INITIAL_PASSWORD_SET = "USER_INITIAL_PASSWORD_SET"  # noqa: S105 (tên action)
+
+# SQLSTATE unique_violation và tên ràng buộc duy nhất -> lỗi theo trường của API: hai
+# yêu cầu đồng thời cùng qua bước kiểm trùng thì yêu cầu ghi sau gặp lỗi này.
+UNIQUE_VIOLATION = "23505"
+DUPLICATE_FIELDS: dict[str, tuple[str, str]] = {
+    "identity_user_username_key": (
+        account_rules.USERNAME,
+        account_rules.USERNAME_TAKEN,
+    ),
+    "identity_company_tax_code_unique": (
+        account_rules.TAX_CODE,
+        account_rules.TAX_CODE_TAKEN,
+    ),
+}
+
+# Khóa advisory của tập Điều độ/Quản trị (AD-17): `(ADMIN_SET, 0)`.
+ADMIN_SET_KEY = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +87,36 @@ class AccountSpec:
     username: str
     role: Role
     must_change_password: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AccountView:
+    """Một tài khoản trên màn Tài khoản (D11), cho API tài khoản."""
+
+    id: int
+    username: str
+    name: str
+    role: Role
+    company: account_rules.CompanyData | None
+    status: account_rules.AccountStatus
+    last_login: datetime | None
+    version: int
+    is_last_active_admin: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CreatedAccount(AccountView):
+    """Tài khoản vừa tạo, kèm mật khẩu tạm (chỉ có ở kết quả tạo, không lưu)."""
+
+    # Không vào repr, để mật khẩu tạm không lọt vào log hay traceback.
+    temporary_password: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class AccountPage:
+    items: list[AccountView]
+    # Tổng số tài khoản, không chỉ trang này.
+    count: int
 
 
 def display_name(user: User) -> str:
@@ -172,18 +237,33 @@ def recreate_accounts_core(
 
     Chỉ dùng cho dữ liệu test local: xóa hẳn user, nên từ chối (không xóa gì) khi
     DEBUG=False, kể cả khi được gọi không qua lệnh `reset_e2e_accounts`. Tài khoản tạo
-    mới không có tên riêng, nên tên hiển thị là tên đăng nhập. Không ghi nhật ký kiểm
-    toán (chỉ dùng ở dev).
+    mới không có tên riêng, nên tên hiển thị là tên đăng nhập. Tài khoản Khách hàng có
+    một doanh nghiệp giả lập riêng (xóa theo user cũ, tạo lại cùng user mới). Không ghi
+    nhật ký kiểm toán (chỉ dùng ở dev).
     """
     require_transaction()
     if not settings.DEBUG:
         msg = "recreate_accounts chỉ chạy khi DEBUG=True (môi trường local)."
         raise RuntimeError(msg)
-    User.objects.filter(username__in=[a.username for a in accounts]).delete()
-    for account in accounts:
+    old_users = User.objects.filter(username__in=[a.username for a in accounts])
+    old_company_ids = list(
+        old_users.filter(company__isnull=False).values_list("company_id", flat=True),
+    )
+    old_users.delete()
+    Company.objects.filter(pk__in=old_company_ids).delete()
+    for index, account in enumerate(accounts, start=1):
+        company = None
+        if account.role == Role.CUSTOMER:
+            company = Company.objects.create(
+                name=f"Doanh nghiệp giả lập {account.username}",
+                tax_code=f"9999999999-{index:03d}",
+                contact_person="Người liên hệ giả lập",
+                contact_phone="0900000000",
+            )
         user = User(
             username=account.username,
             role=account.role,
+            company=company,
             must_change_password=account.must_change_password,
         )
         user.set_password(password)
@@ -201,3 +281,295 @@ def recreate_accounts(
     `accounts` là `Sequence`: `@entrypoint` có thể chạy lại hàm với cùng tham số.
     """
     recreate_accounts_core(actor, accounts, password)
+
+
+# ---------------------------------------------------------------------------
+# API tài khoản (FR-22, FR-23; story 1.7): danh sách, xem, tạo, sửa.
+# ---------------------------------------------------------------------------
+
+
+def _company_data(company: Company | None) -> account_rules.CompanyData | None:
+    if company is None:
+        return None
+    return account_rules.CompanyData(
+        name=company.name,
+        tax_code=company.tax_code,
+        contact_person=company.contact_person,
+        contact_phone=company.contact_phone,
+    )
+
+
+def _snapshot(user: User) -> account_rules.AccountSnapshot:
+    return account_rules.AccountSnapshot(
+        name=user.name,
+        role=Role(user.role),
+        company=_company_data(user.company),
+    )
+
+
+def _active_admin_count() -> int:
+    """Số Điều độ/Quản trị còn `is_active` (kể cả tài khoản còn cờ đổi mật khẩu)."""
+    return User.objects.filter(role=Role.DISPATCHER_ADMIN, is_active=True).count()
+
+
+def _view_fields(user: User, active_admin_count: int) -> dict[str, Any]:
+    """Các trường của `AccountView`; `user.company` phải đã nạp (select_related)."""
+    role = Role(user.role)
+    return {
+        "id": user.pk,
+        "username": user.username,
+        "name": user.name,
+        "role": role,
+        "company": _company_data(user.company),
+        "status": account_rules.account_status(
+            is_active=user.is_active,
+            must_change_password=user.must_change_password,
+        ),
+        "last_login": user.last_login,
+        "version": user.version,
+        "is_last_active_admin": account_rules.is_last_active_admin(
+            role=role,
+            is_active=user.is_active,
+            active_admin_count=active_admin_count,
+        ),
+    }
+
+
+def _view(user: User, active_admin_count: int) -> AccountView:
+    return AccountView(**_view_fields(user, active_admin_count))
+
+
+def _duplicate_error(error: IntegrityError) -> DomainError | None:
+    """Lỗi trùng do yêu cầu đồng thời -> 422 theo trường; lỗi khác thì None."""
+    if sqlstate(error) != UNIQUE_VIOLATION:
+        return None
+    diag = getattr(error.__cause__, "diag", None)
+    duplicate = DUPLICATE_FIELDS.get(getattr(diag, "constraint_name", None) or "")
+    if duplicate is None:
+        return None
+    name, message = duplicate
+    return DomainError(ErrorCode.VALIDATION_ERROR, fields={name: [message]})
+
+
+@contextmanager
+def _duplicates_as_field_errors() -> Iterator[None]:
+    """Ghi trong một savepoint; trùng tên đăng nhập hay mã số thuế do yêu cầu đồng thời
+    (đã qua bước kiểm trùng) thành DomainError 422 theo trường, không thành 500."""
+    try:
+        with transaction.atomic():
+            yield
+    except IntegrityError as error:
+        duplicate = _duplicate_error(error)
+        if duplicate is None:
+            raise
+        raise duplicate from error
+
+
+def _tax_code_taken(tax_code: str, *, except_company_id: int | None = None) -> bool:
+    companies = Company.objects.filter(tax_code=tax_code)
+    if except_company_id is not None:
+        companies = companies.exclude(pk=except_company_id)
+    return companies.exists()
+
+
+def _refuse_if_last_active_admin(user: User) -> None:
+    """Trước khi đổi vai trò một Điều độ/Quản trị (AD-17): lấy khóa `(ADMIN_SET, 0)`
+    (đứng cuối thứ tự khóa) rồi đếm lại trong transaction; không còn Điều độ/Quản trị
+    nào khác `is_active` thì 409 `LAST_ACTIVE_ADMIN`. Tài khoản còn cờ đổi mật khẩu
+    vẫn tính là còn hoạt động."""
+    advisory_xact_lock(LockNamespace.ADMIN_SET, ADMIN_SET_KEY)
+    other_active_admins = (
+        User.objects.filter(role=Role.DISPATCHER_ADMIN, is_active=True)
+        .exclude(pk=user.pk)
+        .count()
+    )
+    if other_active_admins == 0:
+        raise DomainError(ErrorCode.LAST_ACTIVE_ADMIN)
+
+
+def list_accounts(*, limit: int = DEFAULT_LIMIT, offset: int = 0) -> AccountPage:
+    """Mọi tài khoản, sắp theo tên đăng nhập, phân trang `limit`/`offset`. Chỉ đọc.
+
+    `limit` (1..MAX_LIMIT) và `offset` (>= 0) đã được schema kiểm; giá trị ngoài khoảng
+    là lỗi lập trình.
+    """
+    if not 1 <= limit <= MAX_LIMIT or offset < 0:
+        msg = f"limit phải trong 1..{MAX_LIMIT} và offset >= 0, nhận {limit}, {offset}."
+        raise ValueError(msg)
+    queryset = User.objects.select_related("company").order_by("username")
+    active_admin_count = _active_admin_count()
+    return AccountPage(
+        items=[
+            _view(user, active_admin_count)
+            for user in queryset[offset : offset + limit]
+        ],
+        count=queryset.count(),
+    )
+
+
+def get_account(account_id: int) -> AccountView:
+    """Một tài khoản; không có thì DomainError 404 `NOT_FOUND`. Chỉ đọc."""
+    user = User.objects.select_related("company").filter(pk=account_id).first()
+    if user is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return _view(user, _active_admin_count())
+
+
+def create_account_core(actor: Actor, new: account_rules.NewAccount) -> CreatedAccount:
+    """Tạo tài khoản nhân viên hoặc Khách hàng (kèm doanh nghiệp riêng), mang cờ phải
+    đổi mật khẩu và một mật khẩu tạm mới sinh (FR-23).
+
+    Mật khẩu tạm chỉ trả trong kết quả, chỉ lưu băm, không ghi log hay nhật ký. Khách
+    hàng: `name` của tài khoản là tên doanh nghiệp. Dữ liệu sai hoặc trùng (kể cả trùng
+    do hai yêu cầu đồng thời) là 422 `VALIDATION_ERROR` theo trường và không tạo gì.
+    Ghi nhật ký `USER_CREATE` (tác nhân là người gọi).
+    """
+    require_transaction()
+    new = account_rules.normalize_new_account(new)
+    errors = account_rules.check_new_account(new)
+    # Không phân biệt hoa thường: allauth tìm tài khoản lúc đăng nhập bằng `iexact`, nên
+    # `quantri` mới tạo không được trùng `QuanTri` có sẵn (tài khoản gốc, admin).
+    if (
+        account_rules.USERNAME not in errors
+        and User.objects.filter(username__iexact=new.username).exists()
+    ):
+        errors[account_rules.USERNAME] = [account_rules.USERNAME_TAKEN]
+    if (
+        new.company is not None
+        and account_rules.TAX_CODE not in errors
+        and _tax_code_taken(new.company.tax_code)
+    ):
+        errors[account_rules.TAX_CODE] = [account_rules.TAX_CODE_TAKEN]
+    if errors:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+
+    temporary_password = passwords.generate_temporary_password(
+        min_length=settings.PASSWORD_MIN_LENGTH,
+    )
+    with _duplicates_as_field_errors():
+        company = None
+        if new.company is not None:
+            company = Company.objects.create(
+                name=new.company.name,
+                tax_code=new.company.tax_code,
+                contact_person=new.company.contact_person,
+                contact_phone=new.company.contact_phone,
+            )
+        user = User(
+            username=new.username,
+            name=company.name if company is not None else new.name or "",
+            role=new.role,
+            company=company,
+            must_change_password=True,
+        )
+        user.set_password(temporary_password)
+        user.save()
+
+    audit_services.record(
+        actor,
+        action=ACTION_USER_CREATE,
+        object_type=AUDIT_OBJECT_USER,
+        object_id=user.pk,
+        object_code=user.username,
+        after=account_rules.creation_audit(
+            role=new.role,
+            company=new.company,
+            must_change_password=user.must_change_password,
+        ),
+    )
+    return CreatedAccount(
+        **_view_fields(user, _active_admin_count()),
+        temporary_password=temporary_password,
+    )
+
+
+@entrypoint
+def create_account(actor: Actor, new: account_rules.NewAccount) -> CreatedAccount:
+    """Vỏ `@entrypoint` của `create_account_core` (POST /api/accounts)."""
+    return create_account_core(actor, new)
+
+
+def update_account_core(
+    actor: Actor,
+    account_id: int,
+    changes: account_rules.AccountChanges,
+) -> AccountView:
+    """Sửa họ tên, vai trò, thông tin doanh nghiệp của một tài khoản. Không cần lý do.
+
+    Thứ tự từ chối (không ghi gì): không có tài khoản thì 404 `NOT_FOUND`; `version`
+    khác bản hiện tại thì 409 `STALE_VERSION`; dữ liệu sai, trùng mã số thuế hoặc đổi
+    giữa Khách hàng và nhân viên thì 422 `VALIDATION_ERROR` theo trường; hạ vai trò
+    Điều độ/Quản trị cuối cùng còn hoạt động thì 409 `LAST_ACTIVE_ADMIN`.
+
+    Không có gì thay đổi: trả tài khoản như cũ, `version` giữ nguyên, không ghi nhật
+    ký. Có thay đổi: `version` + 1 và ghi `USER_UPDATE` chỉ với các khóa đã đổi.
+
+    Khóa dòng user trước (sửa đồng thời cùng tài khoản đi lần lượt, bản sau thấy
+    `version` mới), khóa `(ADMIN_SET, 0)` sau cùng (AD-17) rồi mới đếm lại Điều độ/Quản
+    trị còn hoạt động, nên hai yêu cầu hạ hai quản trị cuối cùng chỉ một yêu cầu qua.
+    """
+    require_transaction()
+    user = (
+        User.objects.select_for_update(of=("self",))
+        .select_related("company")
+        .filter(pk=account_id)
+        .first()
+    )
+    if user is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if user.version != changes.version:
+        raise DomainError(ErrorCode.STALE_VERSION)
+
+    changes = account_rules.normalize_changes(changes)
+    current = _snapshot(user)
+    errors = account_rules.check_account_changes(current, changes)
+    new_tax_code = changes.company.tax_code if changes.company is not None else None
+    if (
+        new_tax_code is not None
+        and user.company is not None
+        and account_rules.TAX_CODE not in errors
+        and _tax_code_taken(new_tax_code, except_company_id=user.company.pk)
+    ):
+        errors[account_rules.TAX_CODE] = [account_rules.TAX_CODE_TAKEN]
+    if errors:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+
+    updated = account_rules.apply_changes(current, changes)
+    if updated == current:
+        return _view(user, _active_admin_count())
+    if account_rules.demotes_admin(current.role, updated.role):
+        _refuse_if_last_active_admin(user)
+
+    user.name = updated.name
+    user.role = updated.role
+    user.version += 1
+    with _duplicates_as_field_errors():
+        if user.company is not None and updated.company is not None:
+            user.company.name = updated.company.name
+            user.company.tax_code = updated.company.tax_code
+            user.company.contact_person = updated.company.contact_person
+            user.company.contact_phone = updated.company.contact_phone
+            user.company.save()
+        user.save(update_fields=["name", "role", "version"])
+
+    before, after = account_rules.update_audit(current, updated)
+    audit_services.record(
+        actor,
+        action=ACTION_USER_UPDATE,
+        object_type=AUDIT_OBJECT_USER,
+        object_id=user.pk,
+        object_code=user.username,
+        before=before or None,
+        after=after,
+    )
+    return _view(user, _active_admin_count())
+
+
+@entrypoint
+def update_account(
+    actor: Actor,
+    account_id: int,
+    changes: account_rules.AccountChanges,
+) -> AccountView:
+    """Vỏ `@entrypoint` của `update_account_core` (PATCH /api/accounts/{id})."""
+    return update_account_core(actor, account_id, changes)

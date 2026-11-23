@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { ExtendSessionData, ExtendSessionResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, ListAuditEntriesData, ListAuditEntriesResponses, SetInitialPasswordData, SetInitialPasswordResponses } from './types.gen';
+import type { CreateAccountData, CreateAccountResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, SetInitialPasswordData, SetInitialPasswordResponses, UpdateAccountData, UpdateAccountResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -17,6 +17,80 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
      */
     meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
 };
+
+/**
+ * List Accounts
+ *
+ * Danh sách tài khoản, sắp theo tên đăng nhập, phân trang `limit`/`offset`.
+ */
+export const listAccounts = <ThrowOnError extends boolean = false>(options?: Options<ListAccountsData, ThrowOnError>): RequestResult<ListAccountsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListAccountsResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/accounts',
+    ...options
+});
+
+/**
+ * Create Account
+ *
+ * Tạo tài khoản (mang cờ phải đổi mật khẩu); trả mật khẩu tạm đúng một lần.
+ *
+ * Dữ liệu sai hoặc trùng (tên đăng nhập, mã số thuế) là 422 VALIDATION_ERROR theo
+ * trường.
+ */
+export const createAccount = <ThrowOnError extends boolean = false>(options: Options<CreateAccountData, ThrowOnError>): RequestResult<CreateAccountResponses, unknown, ThrowOnError> => (options.client ?? client).post<CreateAccountResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/accounts',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Get Account
+ *
+ * Một tài khoản; không có thì 404 NOT_FOUND.
+ */
+export const getAccount = <ThrowOnError extends boolean = false>(options: Options<GetAccountData, ThrowOnError>): RequestResult<GetAccountResponses, unknown, ThrowOnError> => (options.client ?? client).get<GetAccountResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/accounts/{account_id}',
+    ...options
+});
+
+/**
+ * Update Account
+ *
+ * Sửa họ tên, vai trò, thông tin doanh nghiệp (kèm `version`); không cần lý do.
+ *
+ * `version` cũ: 409 STALE_VERSION. Hạ vai trò Điều độ/Quản trị cuối cùng còn hoạt
+ * động: 409 LAST_ACTIVE_ADMIN. Không có gì thay đổi: 200, `version` giữ nguyên.
+ */
+export const updateAccount = <ThrowOnError extends boolean = false>(options: Options<UpdateAccountData, ThrowOnError>): RequestResult<UpdateAccountResponses, unknown, ThrowOnError> => (options.client ?? client).patch<UpdateAccountResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/accounts/{account_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
 
 /**
  * List Audit Entries

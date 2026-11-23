@@ -53,7 +53,10 @@ class ErrorCode(StrEnum):
     # Mã thêm sau spine (đứng sau 24 mã của spine, mỗi mã ghi story thêm vào):
     # - CSRF_FAILED (story 1.4 phần B): token CSRF thiếu hoặc sai. Tách khỏi
     #   PERMISSION_DENIED, mã này chỉ còn nghĩa "vai trò không có quyền".
+    # - LAST_ACTIVE_ADMIN (story 1.7): thao tác làm hệ thống không còn Điều độ/Quản trị
+    #   nào hoạt động (AD-17); 409.
     CSRF_FAILED = "CSRF_FAILED"
+    LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -87,6 +90,9 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.RATE_LIMITED: "Gửi quá nhiều yêu cầu. Đợi một lát rồi thử lại.",
     ErrorCode.ACCOUNT_LOCKED: "Tài khoản đang bị khóa. Liên hệ Điều độ/Quản trị.",
     ErrorCode.CSRF_FAILED: "Phiên không hợp lệ. Tải lại trang rồi thử lại.",
+    ErrorCode.LAST_ACTIVE_ADMIN: (
+        "Đây là Điều độ/Quản trị cuối cùng còn hoạt động. Không đổi được vai trò."
+    ),
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -116,6 +122,7 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.UNDO_NOT_ALLOWED: HTTPStatus.CONFLICT,
     ErrorCode.BLOCKS_BUSY: HTTPStatus.CONFLICT,
     ErrorCode.CONFLICT_RETRY: HTTPStatus.CONFLICT,
+    ErrorCode.LAST_ACTIVE_ADMIN: HTTPStatus.CONFLICT,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 

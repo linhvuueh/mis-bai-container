@@ -71,7 +71,7 @@ dc run --rm django pytest                         # test backend
 dc run --rm django lint-imports                   # luật import AD-2, AD-4
 dc run --rm django python manage.py check
 dc run --rm django python manage.py makemigrations
-dc run --rm django python manage.py createsuperuser  # hỏi cả vai trò (CUSTOMER, GATE, RTG_OPERATOR, DISPATCHER_ADMIN, MANAGER)
+dc run --rm django python manage.py createsuperuser  # hỏi cả vai trò: chỉ nhân viên (GATE, RTG_OPERATOR, DISPATCHER_ADMIN, MANAGER); Khách hàng cần doanh nghiệp nên tạo qua API tài khoản (POST /api/accounts) hoặc trang admin kèm doanh nghiệp
 dc run --rm frontend npm run build                # tsc + vite build
 dc run --rm frontend npm run lint
 dc run --rm frontend npm install --save-exact <gói>@<phiên bản>
