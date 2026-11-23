@@ -968,6 +968,148 @@
         "title": "CompanyPatchIn",
         "type": "object"
       },
+      "EquipmentCreateIn": {
+        "description": "Thêm một thiết bị: mã và loại. Trạng thái bắt đầu là ACTIVE.",
+        "properties": {
+          "code": {
+            "description": "Mã thiết bị: chữ, số, `-`, 2-20 ký tự (vd. QC15, RTG-07). Nhận chữ thường và khoảng trắng đầu/cuối; lưu chữ hoa. Trùng mã đã có (kể cả khác hoa thường): 422 ở `code`.",
+            "title": "Code",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/EquipmentType",
+            "description": "Loại: STS hoặc RTG. Chọn khi thêm, không đổi được sau."
+          }
+        },
+        "required": [
+          "code",
+          "type"
+        ],
+        "title": "EquipmentCreateIn",
+        "type": "object"
+      },
+      "EquipmentListOut": {
+        "description": "Mọi thiết bị: STS trước RTG, trong mỗi loại theo mã.",
+        "properties": {
+          "count": {
+            "description": "Số thiết bị.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EquipmentOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "EquipmentListOut",
+        "type": "object"
+      },
+      "EquipmentOut": {
+        "description": "Một thiết bị (STS hoặc RTG) kèm các block RTG phụ trách.",
+        "properties": {
+          "blocks": {
+            "description": "Mã các block RTG này phụ trách, theo vị trí F1…F12 rồi H1…H12. STS luôn rỗng. RTG bảo trì vẫn giữ block.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "code": {
+            "description": "Mã thiết bị, duy nhất: chữ hoa, số, `-`, 2-20 ký tự (vd. QC15, RTG-07).",
+            "title": "Code",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/EquipmentStatus",
+            "description": "Trạng thái: hoạt động hoặc bảo trì."
+          },
+          "type": {
+            "$ref": "#/components/schemas/EquipmentType",
+            "description": "Loại: STS (cẩu bờ) hoặc RTG (cẩu bãi). Không đổi được."
+          },
+          "version": {
+            "description": "Gửi lại khi sửa mã (PATCH) hay gán block (PUT …/blocks); tăng mỗi lần mã, trạng thái hoặc tập block phụ trách đổi.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "type",
+          "status",
+          "version",
+          "blocks"
+        ],
+        "title": "EquipmentOut",
+        "type": "object"
+      },
+      "EquipmentStatus": {
+        "description": "Trạng thái thiết bị.",
+        "enum": [
+          "ACTIVE",
+          "MAINTENANCE"
+        ],
+        "title": "EquipmentStatus",
+        "type": "string"
+      },
+      "EquipmentStatusIn": {
+        "description": "Chuyển trạng thái thiết bị. Không cần lý do.",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/EquipmentStatus",
+            "description": "Trạng thái mới. Đang ở đúng trạng thái này thì 409 INVALID_TRANSITION."
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "EquipmentStatusIn",
+        "type": "object"
+      },
+      "EquipmentType": {
+        "description": "Loại thiết bị. Thứ tự khai báo là thứ tự trong danh sách: STS trước RTG.",
+        "enum": [
+          "STS",
+          "RTG"
+        ],
+        "title": "EquipmentType",
+        "type": "string"
+      },
+      "EquipmentUpdateIn": {
+        "description": "Sửa mã một thiết bị. Không đổi được loại: trường `type` (hay trường lạ khác)\ngửi kèm bị bỏ qua. Không cần lý do.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã thiết bị: chữ, số, `-`, 2-20 ký tự (vd. QC15, RTG-07). Nhận chữ thường và khoảng trắng đầu/cuối; lưu chữ hoa. Trùng mã đã có (kể cả khác hoa thường): 422 ở `code`. Bỏ qua (hoặc null) là giữ nguyên.",
+            "title": "Code"
+          },
+          "version": {
+            "description": "`version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "EquipmentUpdateIn",
+        "type": "object"
+      },
       "InitialPasswordIn": {
         "description": "Bước \"Đặt mật khẩu mới\" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.",
         "properties": {
@@ -1071,6 +1213,32 @@
         ],
         "title": "Role",
         "type": "string"
+      },
+      "RtgBlocksIn": {
+        "description": "Tập block mới của một RTG, thay hẳn tập cũ.",
+        "properties": {
+          "blocks": {
+            "description": "Mã block, đúng như danh sách block (vd. F5). Mã trùng tính một lần; rỗng là bỏ gán hết. Block đang do RTG khác phụ trách thì chuyển sang RTG này. Mã không có trong bãi: 422 ở `blocks`. Tối đa 100 mã, mỗi mã tối đa 10 ký tự.",
+            "items": {
+              "maxLength": 10,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Blocks",
+            "type": "array"
+          },
+          "version": {
+            "description": "`version` của RTG đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "blocks"
+        ],
+        "title": "RtgBlocksIn",
+        "type": "object"
       },
       "SessionOut": {
         "description": "Hạn phiên: SPA tính giờ còn lại theo `expires_at` trừ `server_now` (không lấy\nđồng hồ máy khách làm mốc).",
@@ -1764,6 +1932,226 @@
         "summary": "Update Block Layout",
         "tags": [
           "blocks"
+        ]
+      }
+    },
+    "/api/equipment": {
+      "get": {
+        "description": "Mọi thiết bị: STS trước RTG, trong mỗi loại theo mã; mỗi mục kèm mã các block\nRTG phụ trách theo vị trí F1…H12 (STS rỗng; RTG bảo trì vẫn giữ block). Chưa có\nthiết bị thì danh sách rỗng.",
+        "operationId": "list_equipment",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EquipmentListOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Equipment",
+        "tags": [
+          "equipment"
+        ]
+      },
+      "post": {
+        "description": "Thêm một STS hoặc RTG; trạng thái bắt đầu là ACTIVE, `version` 1, chưa phụ trách\nblock nào. Không cần lý do.\n\nMã sai định dạng, hoặc đã có (kể cả khác hoa thường): 422 VALIDATION_ERROR ở `code`.",
+        "operationId": "create_equipment",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EquipmentCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EquipmentOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Create Equipment",
+        "tags": [
+          "equipment"
+        ]
+      }
+    },
+    "/api/equipment/{code}": {
+      "patch": {
+        "description": "Sửa mã một thiết bị (kèm `version`); không cần lý do, không đổi được loại.\n\nKhông có thiết bị: 404. `version` cũ: 409 STALE_VERSION. Mã sai định dạng hoặc đã\ncó: 422 VALIDATION_ERROR ở `code`. Không có gì thay đổi: 200, `version` giữ nguyên.",
+        "operationId": "update_equipment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EquipmentUpdateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EquipmentOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Update Equipment",
+        "tags": [
+          "equipment"
+        ]
+      }
+    },
+    "/api/equipment/{code}/blocks": {
+      "put": {
+        "description": "Đặt tập block RTG này phụ trách (thay hẳn tập cũ), kèm `version` của RTG; trả\ndanh sách thiết bị như GET /api/equipment.\n\nBlock đang do RTG khác phụ trách thì chuyển sang RTG này (version của RTG kia cũng\ntăng). Tập rỗng là bỏ gán hết. Không có thiết bị: 404. STS: 409\nINVALID_TRANSITION. `version` cũ: 409 STALE_VERSION. Mã block không có trong bãi:\n422 VALIDATION_ERROR ở `blocks`.",
+        "operationId": "assign_rtg_blocks",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RtgBlocksIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EquipmentListOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Assign Rtg Blocks",
+        "tags": [
+          "equipment"
+        ]
+      }
+    },
+    "/api/equipment/{code}/status": {
+      "post": {
+        "description": "Chuyển thiết bị sang ACTIVE hoặc MAINTENANCE; không cần lý do. RTG bảo trì vẫn\ngiữ block phụ trách.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông đổi lần hai. Đang ở đúng trạng thái này: 409 INVALID_TRANSITION. Không có\nthiết bị: 404.",
+        "operationId": "set_equipment_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EquipmentStatusIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EquipmentOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Set Equipment Status",
+        "tags": [
+          "equipment"
         ]
       }
     },

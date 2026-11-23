@@ -655,6 +655,123 @@ export type CompanyPatchIn = {
 };
 
 /**
+ * EquipmentCreateIn
+ *
+ * Thêm một thiết bị: mã và loại. Trạng thái bắt đầu là ACTIVE.
+ */
+export type EquipmentCreateIn = {
+    /**
+     * Code
+     *
+     * Mã thiết bị: chữ, số, `-`, 2-20 ký tự (vd. QC15, RTG-07). Nhận chữ thường và khoảng trắng đầu/cuối; lưu chữ hoa. Trùng mã đã có (kể cả khác hoa thường): 422 ở `code`.
+     */
+    code: string;
+    /**
+     * Loại: STS hoặc RTG. Chọn khi thêm, không đổi được sau.
+     */
+    type: EquipmentType;
+};
+
+/**
+ * EquipmentListOut
+ *
+ * Mọi thiết bị: STS trước RTG, trong mỗi loại theo mã.
+ */
+export type EquipmentListOut = {
+    /**
+     * Count
+     *
+     * Số thiết bị.
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<EquipmentOut>;
+};
+
+/**
+ * EquipmentOut
+ *
+ * Một thiết bị (STS hoặc RTG) kèm các block RTG phụ trách.
+ */
+export type EquipmentOut = {
+    /**
+     * Blocks
+     *
+     * Mã các block RTG này phụ trách, theo vị trí F1…F12 rồi H1…H12. STS luôn rỗng. RTG bảo trì vẫn giữ block.
+     */
+    blocks: Array<string>;
+    /**
+     * Code
+     *
+     * Mã thiết bị, duy nhất: chữ hoa, số, `-`, 2-20 ký tự (vd. QC15, RTG-07).
+     */
+    code: string;
+    /**
+     * Trạng thái: hoạt động hoặc bảo trì.
+     */
+    status: EquipmentStatus;
+    /**
+     * Loại: STS (cẩu bờ) hoặc RTG (cẩu bãi). Không đổi được.
+     */
+    type: EquipmentType;
+    /**
+     * Version
+     *
+     * Gửi lại khi sửa mã (PATCH) hay gán block (PUT …/blocks); tăng mỗi lần mã, trạng thái hoặc tập block phụ trách đổi.
+     */
+    version: number;
+};
+
+/**
+ * EquipmentStatus
+ *
+ * Trạng thái thiết bị.
+ */
+export type EquipmentStatus = 'ACTIVE' | 'MAINTENANCE';
+
+/**
+ * EquipmentStatusIn
+ *
+ * Chuyển trạng thái thiết bị. Không cần lý do.
+ */
+export type EquipmentStatusIn = {
+    /**
+     * Trạng thái mới. Đang ở đúng trạng thái này thì 409 INVALID_TRANSITION.
+     */
+    status: EquipmentStatus;
+};
+
+/**
+ * EquipmentType
+ *
+ * Loại thiết bị. Thứ tự khai báo là thứ tự trong danh sách: STS trước RTG.
+ */
+export type EquipmentType = 'STS' | 'RTG';
+
+/**
+ * EquipmentUpdateIn
+ *
+ * Sửa mã một thiết bị. Không đổi được loại: trường `type` (hay trường lạ khác)
+ * gửi kèm bị bỏ qua. Không cần lý do.
+ */
+export type EquipmentUpdateIn = {
+    /**
+     * Code
+     *
+     * Mã thiết bị: chữ, số, `-`, 2-20 ký tự (vd. QC15, RTG-07). Nhận chữ thường và khoảng trắng đầu/cuối; lưu chữ hoa. Trùng mã đã có (kể cả khác hoa thường): 422 ở `code`. Bỏ qua (hoặc null) là giữ nguyên.
+     */
+    code?: string | null;
+    /**
+     * Version
+     *
+     * `version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.
+     */
+    version: number;
+};
+
+/**
  * InitialPasswordIn
  *
  * Bước "Đặt mật khẩu mới" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.
@@ -727,6 +844,26 @@ export type MetaOut = {
  * Role
  */
 export type Role = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANAGER';
+
+/**
+ * RtgBlocksIn
+ *
+ * Tập block mới của một RTG, thay hẳn tập cũ.
+ */
+export type RtgBlocksIn = {
+    /**
+     * Blocks
+     *
+     * Mã block, đúng như danh sách block (vd. F5). Mã trùng tính một lần; rỗng là bỏ gán hết. Block đang do RTG khác phụ trách thì chuyển sang RTG này. Mã không có trong bãi: 422 ở `blocks`. Tối đa 100 mã, mỗi mã tối đa 10 ký tự.
+     */
+    blocks: Array<string>;
+    /**
+     * Version
+     *
+     * `version` của RTG đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.
+     */
+    version: number;
+};
 
 /**
  * SessionOut
@@ -1043,6 +1180,109 @@ export type UpdateBlockLayoutResponses = {
 };
 
 export type UpdateBlockLayoutResponse = UpdateBlockLayoutResponses[keyof UpdateBlockLayoutResponses];
+
+export type ListEquipmentData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/equipment';
+};
+
+export type ListEquipmentResponses = {
+    /**
+     * OK
+     */
+    200: EquipmentListOut;
+};
+
+export type ListEquipmentResponse = ListEquipmentResponses[keyof ListEquipmentResponses];
+
+export type CreateEquipmentData = {
+    body: EquipmentCreateIn;
+    path?: never;
+    query?: never;
+    url: '/api/equipment';
+};
+
+export type CreateEquipmentResponses = {
+    /**
+     * OK
+     */
+    200: EquipmentOut;
+};
+
+export type CreateEquipmentResponse = CreateEquipmentResponses[keyof CreateEquipmentResponses];
+
+export type UpdateEquipmentData = {
+    body: EquipmentUpdateIn;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/equipment/{code}';
+};
+
+export type UpdateEquipmentResponses = {
+    /**
+     * OK
+     */
+    200: EquipmentOut;
+};
+
+export type UpdateEquipmentResponse = UpdateEquipmentResponses[keyof UpdateEquipmentResponses];
+
+export type AssignRtgBlocksData = {
+    body: RtgBlocksIn;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/equipment/{code}/blocks';
+};
+
+export type AssignRtgBlocksResponses = {
+    /**
+     * OK
+     */
+    200: EquipmentListOut;
+};
+
+export type AssignRtgBlocksResponse = AssignRtgBlocksResponses[keyof AssignRtgBlocksResponses];
+
+export type SetEquipmentStatusData = {
+    body: EquipmentStatusIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/equipment/{code}/status';
+};
+
+export type SetEquipmentStatusResponses = {
+    /**
+     * OK
+     */
+    200: EquipmentOut;
+};
+
+export type SetEquipmentStatusResponse = SetEquipmentStatusResponses[keyof SetEquipmentStatusResponses];
 
 export type GetMeData = {
     body?: never;

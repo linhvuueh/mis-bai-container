@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from mis.catalog import services
 from mis.catalog.models import Block
+from mis.catalog.models import Equipment
 
 
 def create_default_blocks() -> list[Block]:
@@ -22,3 +23,18 @@ def create_default_blocks() -> list[Block]:
         )
         for block in services.default_blocks()
     )
+
+
+def create_equipment(
+    code: str,
+    kind: str = "RTG",
+    *,
+    status: str = "ACTIVE",
+    blocks: tuple[str, ...] = (),
+) -> Equipment:
+    """Một thiết bị ghi thẳng bằng ORM (không nhật ký), kèm các block (đã có) nó phụ
+    trách. Test lệnh thêm và gán block gọi API thật."""
+    equipment = Equipment.objects.create(code=code, type=kind, status=status)
+    if blocks:
+        Block.objects.filter(code__in=blocks).update(rtg=equipment)
+    return equipment

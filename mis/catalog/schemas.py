@@ -6,6 +6,8 @@ Nghĩa của trường ghi trong `description` để OpenAPI và client sinh ra 
 from ninja import Field
 from ninja import Schema
 
+from mis.catalog.rules.equipment import EquipmentStatus
+from mis.catalog.rules.equipment import EquipmentType
 from mis.catalog.rules.layout import BlockDirection
 from mis.catalog.rules.layout import SpecialZone
 
@@ -46,3 +48,36 @@ class BlockListOut(Schema):
 
     items: list[BlockOut]
     count: int = Field(description="Số block.")
+
+
+class EquipmentOut(Schema):
+    """Một thiết bị (STS hoặc RTG) kèm các block RTG phụ trách."""
+
+    code: str = Field(
+        description=(
+            "Mã thiết bị, duy nhất: chữ hoa, số, `-`, 2-20 ký tự (vd. QC15, RTG-07)."
+        ),
+    )
+    type: EquipmentType = Field(
+        description="Loại: STS (cẩu bờ) hoặc RTG (cẩu bãi). Không đổi được.",
+    )
+    status: EquipmentStatus = Field(description="Trạng thái: hoạt động hoặc bảo trì.")
+    version: int = Field(
+        description=(
+            "Gửi lại khi sửa mã (PATCH) hay gán block (PUT …/blocks); tăng mỗi lần mã, "
+            "trạng thái hoặc tập block phụ trách đổi."
+        ),
+    )
+    blocks: list[str] = Field(
+        description=(
+            "Mã các block RTG này phụ trách, theo vị trí F1…F12 rồi H1…H12. STS luôn "
+            "rỗng. RTG bảo trì vẫn giữ block."
+        ),
+    )
+
+
+class EquipmentListOut(Schema):
+    """Mọi thiết bị: STS trước RTG, trong mỗi loại theo mã."""
+
+    items: list[EquipmentOut]
+    count: int = Field(description="Số thiết bị.")

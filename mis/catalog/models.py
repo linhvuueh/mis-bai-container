@@ -1,9 +1,11 @@
 """Bảng của `catalog`. Story nào cần bảng thì mới tạo (AD-3)."""
 
+from django.db.models import PROTECT
 from django.db.models import AutoField
 from django.db.models import CharField
 from django.db.models import CheckConstraint
 from django.db.models import F
+from django.db.models import ForeignKey
 from django.db.models import IntegerField
 from django.db.models import Model
 from django.db.models import PositiveIntegerField
@@ -13,19 +15,83 @@ from django.db.models import UniqueConstraint
 from django.db.models.functions import Cast
 
 # Giá trị chép từ `catalog/rules/layout.py` (`BLOCK_CODES`, `BlockDirection`,
-# `SpecialZone`): models là lớp dưới cùng nên không import rules (AD-2).
+# `SpecialZone`) và `catalog/rules/equipment.py` (`EquipmentType`, `EquipmentStatus`,
+# `CODE_PATTERN`): models là lớp dưới cùng nên không import rules (AD-2).
 # `catalog/tests/test_models.py` giữ hai bên khớp nhau.
 BLOCK_CODES = tuple(f"{side}{number}" for side in ("F", "H") for number in range(1, 13))
 DIRECTIONS = ("EXPORT", "IMPORT", "EMPTY")
 SPECIAL_ZONES = ("NONE", "REEFER", "DG")
+EQUIPMENT_TYPES = ("STS", "RTG")
+EQUIPMENT_STATUSES = ("ACTIVE", "MAINTENANCE")
+# Regex POSIX của PostgreSQL: `$` chỉ khớp cuối chuỗi (không khớp trước dấu xuống dòng).
+EQUIPMENT_CODE_REGEX = r"^[A-Z0-9-]{2,20}$"
+EQUIPMENT_RTG = "RTG"
+
+
+class Equipment(Model):
+    """Một thiết bị: cẩu bờ STS hoặc cẩu bãi RTG (FR-03; story 2.2).
+
+    Chỉ `operations.services` gọi ghi, qua hàm của `catalog.services` (AD-4). Luật mã
+    ở `catalog/rules/equipment.py`; CSDL giữ phần không được sai dù ghi không qua
+    service: mã duy nhất, đúng định dạng (chữ hoa, nên duy nhất cũng là duy nhất không
+    phân biệt hoa thường), loại và trạng thái trong enum. Không xóa thiết bị, không
+    đổi loại.
+    """
+
+    code = CharField("Mã thiết bị", max_length=20)
+    type = CharField(
+        "Loại",
+        max_length=8,
+        choices=[(value, value) for value in EQUIPMENT_TYPES],
+    )
+    status = CharField(
+        "Trạng thái",
+        max_length=16,
+        choices=[(value, value) for value in EQUIPMENT_STATUSES],
+        default="ACTIVE",
+    )
+    # Sửa đồng thời (AD-17): tăng khi mã, trạng thái hoặc tập block phụ trách đổi; lưu
+    # (sửa mã, gán block) với version cũ thì 409 STALE_VERSION.
+    version = PositiveIntegerField("Phiên bản", default=1)
+
+    class Meta:
+        verbose_name = "Thiết bị"
+        verbose_name_plural = "Thiết bị"
+        constraints = [
+            # Tên ràng buộc được services đọc khi hai lần thêm hay sửa mã đồng thời
+            # cùng ghi một mã (lần ghi sau trả 422 ở `code`, không 500).
+            UniqueConstraint(fields=["code"], name="catalog_equipment_code_unique"),
+            CheckConstraint(
+                condition=Q(code__regex=EQUIPMENT_CODE_REGEX),
+                name="catalog_equipment_code_valid",
+            ),
+            CheckConstraint(
+                condition=Q(type__in=EQUIPMENT_TYPES),
+                name="catalog_equipment_type_valid",
+            ),
+            CheckConstraint(
+                condition=Q(status__in=EQUIPMENT_STATUSES),
+                name="catalog_equipment_status_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.code
 
 
 class Block(Model):
     """Một block của bãi (FR-02, AD-6; story 2.1). Bãi có đúng 24 block F1-F12, H1-H12.
 
-    Ô là giá trị ảo (block, bay, row, tier đánh số từ 1), không có bảng ô. Story 2.1 chỉ
-    có nhóm trường "bố cục" (version `layout_version`), chỉ `yard.services` gọi ghi qua
-    hàm của `catalog.services` (AD-4, AD-7). Nhóm trường RTG phụ trách thêm ở story 2.2.
+    Ô là giá trị ảo (block, bay, row, tier đánh số từ 1), không có bảng ô. Hai nhóm
+    trường, mỗi nhóm một version (AD-4, AD-7):
+    - "bố cục" (`layout_version`, story 2.1): chỉ `yard.services` gọi ghi qua hàm của
+      `catalog.services`;
+    - "RTG phụ trách" (`rtg`, `rtg_version`, story 2.2): chỉ `operations.services` gọi
+      ghi qua hàm của `catalog.services`. Mỗi block tối đa một RTG; một RTG phụ trách
+      được nhiều block. CSDL không kiểm loại của thiết bị được trỏ tới (muốn kiểm thì
+      cần FK ghép `(rtg_id, rtg_type)` tới unique `(id, type)` của Equipment, hoặc
+      trigger; repo chọn không làm): `operations.services` từ chối STS, và
+      `catalog.services.write_rtg_assignment_core` có chốt chặn (ValueError).
 
     Luật bố cục (cận trên 99, `reefer_plugs` theo khu đặc biệt) ở
     `catalog/rules/layout.py`; CSDL giữ phần không được sai dù ghi không qua service:
@@ -58,6 +124,19 @@ class Block(Model):
     # Sửa đồng thời (AD-17): tăng ở mỗi lần sửa bố cục có thay đổi; lưu với version cũ
     # thì 409 STALE_VERSION.
     layout_version = PositiveIntegerField("Phiên bản bố cục", default=1)
+    # RTG phụ trách (rỗng là chưa có). PROTECT: không xóa được thiết bị đang phụ trách
+    # block (API không có lệnh xóa thiết bị).
+    rtg = ForeignKey(
+        Equipment,
+        verbose_name="RTG phụ trách",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="blocks",
+        limit_choices_to={"type": EQUIPMENT_RTG},
+    )
+    # Tăng mỗi lần block đổi RTG phụ trách (gán, chuyển sang RTG khác, bỏ gán).
+    rtg_version = PositiveIntegerField("Phiên bản RTG phụ trách", default=1)
 
     class Meta:
         verbose_name = "Block"

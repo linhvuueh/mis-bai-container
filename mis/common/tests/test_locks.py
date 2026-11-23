@@ -55,6 +55,7 @@ def test_namespace_numbers_are_stable_and_unique():
     assert {namespace.name: int(namespace) for namespace in LockNamespace} == {
         "ADMIN_SET": 1,
         "BLOCK": 2,
+        "RTG_ASSIGNMENT": 3,
     }
     assert len(LockNamespace.__members__) == len(LockNamespace)
 

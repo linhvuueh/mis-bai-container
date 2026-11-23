@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateAccountData, CreateAccountResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses } from './types.gen';
+import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListEquipmentData, ListEquipmentResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -221,6 +221,116 @@ export const updateBlockLayout = <ThrowOnError extends boolean = false>(options:
             type: 'apiKey'
         }],
     url: '/api/blocks/{code}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List Equipment
+ *
+ * Mọi thiết bị: STS trước RTG, trong mỗi loại theo mã; mỗi mục kèm mã các block
+ * RTG phụ trách theo vị trí F1…H12 (STS rỗng; RTG bảo trì vẫn giữ block). Chưa có
+ * thiết bị thì danh sách rỗng.
+ */
+export const listEquipment = <ThrowOnError extends boolean = false>(options?: Options<ListEquipmentData, ThrowOnError>): RequestResult<ListEquipmentResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListEquipmentResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/equipment',
+    ...options
+});
+
+/**
+ * Create Equipment
+ *
+ * Thêm một STS hoặc RTG; trạng thái bắt đầu là ACTIVE, `version` 1, chưa phụ trách
+ * block nào. Không cần lý do.
+ *
+ * Mã sai định dạng, hoặc đã có (kể cả khác hoa thường): 422 VALIDATION_ERROR ở `code`.
+ */
+export const createEquipment = <ThrowOnError extends boolean = false>(options: Options<CreateEquipmentData, ThrowOnError>): RequestResult<CreateEquipmentResponses, unknown, ThrowOnError> => (options.client ?? client).post<CreateEquipmentResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/equipment',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Update Equipment
+ *
+ * Sửa mã một thiết bị (kèm `version`); không cần lý do, không đổi được loại.
+ *
+ * Không có thiết bị: 404. `version` cũ: 409 STALE_VERSION. Mã sai định dạng hoặc đã
+ * có: 422 VALIDATION_ERROR ở `code`. Không có gì thay đổi: 200, `version` giữ nguyên.
+ */
+export const updateEquipment = <ThrowOnError extends boolean = false>(options: Options<UpdateEquipmentData, ThrowOnError>): RequestResult<UpdateEquipmentResponses, unknown, ThrowOnError> => (options.client ?? client).patch<UpdateEquipmentResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/equipment/{code}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Assign Rtg Blocks
+ *
+ * Đặt tập block RTG này phụ trách (thay hẳn tập cũ), kèm `version` của RTG; trả
+ * danh sách thiết bị như GET /api/equipment.
+ *
+ * Block đang do RTG khác phụ trách thì chuyển sang RTG này (version của RTG kia cũng
+ * tăng). Tập rỗng là bỏ gán hết. Không có thiết bị: 404. STS: 409
+ * INVALID_TRANSITION. `version` cũ: 409 STALE_VERSION. Mã block không có trong bãi:
+ * 422 VALIDATION_ERROR ở `blocks`.
+ */
+export const assignRtgBlocks = <ThrowOnError extends boolean = false>(options: Options<AssignRtgBlocksData, ThrowOnError>): RequestResult<AssignRtgBlocksResponses, unknown, ThrowOnError> => (options.client ?? client).put<AssignRtgBlocksResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/equipment/{code}/blocks',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Set Equipment Status
+ *
+ * Chuyển thiết bị sang ACTIVE hoặc MAINTENANCE; không cần lý do. RTG bảo trì vẫn
+ * giữ block phụ trách.
+ *
+ * Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
+ * không đổi lần hai. Đang ở đúng trạng thái này: 409 INVALID_TRANSITION. Không có
+ * thiết bị: 404.
+ */
+export const setEquipmentStatus = <ThrowOnError extends boolean = false>(options: Options<SetEquipmentStatusData, ThrowOnError>): RequestResult<SetEquipmentStatusResponses, unknown, ThrowOnError> => (options.client ?? client).post<SetEquipmentStatusResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/equipment/{code}/status',
     ...options,
     headers: {
         'Content-Type': 'application/json',

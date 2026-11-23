@@ -66,6 +66,15 @@ PERMISSIONS: dict[str, Rule] = {
     "list_blocks": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
     "load_default_blocks": frozenset({Role.DISPATCHER_ADMIN}),
     "update_block_layout": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-03 (PRD §6): xem thiết bị (Điều độ/Quản trị, Quản lý); thêm, sửa mã, đổi
+    # trạng thái, gán block cho RTG chỉ Điều độ/Quản trị. Lái RTG "chỉ đọc thiết bị
+    # của mình" (X (r)) để story 4.1 (ShiftAssignment cho biết RTG nào của ai); tới
+    # lúc đó Lái RTG nhận 403.
+    "list_equipment": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    "create_equipment": frozenset({Role.DISPATCHER_ADMIN}),
+    "update_equipment": frozenset({Role.DISPATCHER_ADMIN}),
+    "set_equipment_status": frozenset({Role.DISPATCHER_ADMIN}),
+    "assign_rtg_blocks": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

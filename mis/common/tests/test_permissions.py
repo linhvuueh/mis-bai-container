@@ -133,6 +133,11 @@ def test_current_rows():
         "list_blocks": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
         "load_default_blocks": frozenset({Role.DISPATCHER_ADMIN}),
         "update_block_layout": frozenset({Role.DISPATCHER_ADMIN}),
+        "list_equipment": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "create_equipment": frozenset({Role.DISPATCHER_ADMIN}),
+        "update_equipment": frozenset({Role.DISPATCHER_ADMIN}),
+        "set_equipment_status": frozenset({Role.DISPATCHER_ADMIN}),
+        "assign_rtg_blocks": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -483,6 +488,31 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "update_block_layout": (
         "patch",
         "/api/blocks/F1",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Chưa có thiết bị: danh sách rỗng.
+    "list_equipment": ("get", "/api/equipment", None, HTTPStatus.OK),
+    # Thiếu mã và loại: 422, không thêm gì.
+    "create_equipment": ("post", "/api/equipment", {}, HTTPStatus.UNPROCESSABLE_ENTITY),
+    # Thiếu `version`: 422, không sửa gì.
+    "update_equipment": (
+        "patch",
+        "/api/equipment/RTG-07",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Không gửi Idempotency-Key: 422 ở header, không đổi gì.
+    "set_equipment_status": (
+        "post",
+        "/api/equipment/RTG-07/status",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Thiếu `version` và `blocks`: 422, không gán gì.
+    "assign_rtg_blocks": (
+        "put",
+        "/api/equipment/RTG-07/blocks",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),

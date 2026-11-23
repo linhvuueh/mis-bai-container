@@ -1,4 +1,5 @@
-"""Bảng Block (story 2.1): ràng buộc CSDL giữ dữ liệu đúng cả khi ghi không qua service.
+"""Bảng Block (story 2.1) và Equipment (story 2.2): ràng buộc CSDL giữ dữ liệu đúng cả
+khi ghi không qua service.
 
 Giá trị chép trong `catalog/models.py` (models không import rules, AD-2) phải khớp luật.
 """
@@ -11,10 +12,15 @@ from typing import Any
 import pytest
 from django.db import IntegrityError
 from django.db import transaction
+from django.db.models import ProtectedError
 
 from mis.catalog import models
 from mis.catalog.models import Block
+from mis.catalog.models import Equipment
+from mis.catalog.rules import equipment as equipment_rules
 from mis.catalog.rules import layout as rules
+from mis.catalog.tests.factories import create_default_blocks
+from mis.catalog.tests.factories import create_equipment
 
 pytestmark = pytest.mark.django_db
 
@@ -127,3 +133,74 @@ def test_block_code_is_unique():
         transaction.atomic(),
     ):
         Block.objects.create(**block_values())
+
+
+# ---------------------------------------------------------------------------
+# Equipment và nhóm trường "RTG phụ trách" của Block (story 2.2).
+# ---------------------------------------------------------------------------
+
+
+def test_equipment_literals_match_the_rules():
+    assert tuple(equipment_rules.EquipmentType) == models.EQUIPMENT_TYPES
+    assert tuple(equipment_rules.EquipmentStatus) == models.EQUIPMENT_STATUSES
+    assert f"^{equipment_rules.CODE_PATTERN.pattern}$" == models.EQUIPMENT_CODE_REGEX
+    assert models.EQUIPMENT_RTG == equipment_rules.EquipmentType.RTG
+    code_field = Equipment._meta.get_field("code")  # noqa: SLF001
+    assert code_field.max_length == equipment_rules.CODE_MAX_LENGTH
+
+
+def test_new_equipment_is_active_with_version_1():
+    equipment = Equipment.objects.create(code="RTG-07", type="RTG")
+
+    assert (equipment.status, equipment.version) == ("ACTIVE", 1)
+    assert str(equipment) == "RTG-07"
+
+
+@pytest.mark.parametrize(
+    ("values", "constraint"),
+    [
+        ({"code": "rtg-07"}, "catalog_equipment_code_valid"),
+        ({"code": "R"}, "catalog_equipment_code_valid"),
+        ({"code": ""}, "catalog_equipment_code_valid"),
+        ({"code": "RTG 07"}, "catalog_equipment_code_valid"),
+        ({"code": "RTG_07"}, "catalog_equipment_code_valid"),
+        ({"code": "RTG-07\n"}, "catalog_equipment_code_valid"),
+        ({"type": "CRANE"}, "catalog_equipment_type_valid"),
+        ({"status": "BROKEN"}, "catalog_equipment_status_valid"),
+    ],
+)
+def test_database_rejects_an_invalid_equipment(values, constraint):
+    with (
+        pytest.raises(IntegrityError, match=violates(constraint)),
+        transaction.atomic(),
+    ):
+        Equipment.objects.create(**{"code": "RTG-07", "type": "RTG", **values})
+
+    assert not Equipment.objects.exists()
+
+
+def test_equipment_code_is_unique():
+    Equipment.objects.create(code="RTG-07", type="RTG")
+
+    with (
+        pytest.raises(IntegrityError, match=violates("catalog_equipment_code_unique")),
+        transaction.atomic(),
+    ):
+        Equipment.objects.create(code="RTG-07", type="STS")
+
+
+def test_block_starts_without_an_rtg_and_rtg_version_1():
+    block = Block.objects.create(**block_values())
+
+    assert (block.rtg, block.rtg_version) == (None, 1)
+
+
+def test_an_rtg_with_blocks_cannot_be_deleted():
+    """`PROTECT`: xóa thiết bị đang phụ trách block là lỗi, block giữ RTG."""
+    create_default_blocks()
+    rtg = create_equipment("RTG-07", blocks=("F5", "F6"))
+
+    with pytest.raises(ProtectedError), transaction.atomic():
+        rtg.delete()
+
+    assert set(rtg.blocks.values_list("code", flat=True)) == {"F5", "F6"}

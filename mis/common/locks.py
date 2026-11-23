@@ -5,12 +5,21 @@ lấy được khóa, tự nhả khi transaction kết thúc (commit hay rollbac
 tay. Chỉ gọi trong transaction do `@entrypoint` mở (hàm lõi của service).
 
 Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau thành vòng (deadlock):
-1. khóa block `(BLOCK, block_id)`, nhiều block thì theo id tăng dần
+1. khóa `(RTG_ASSIGNMENT, 0)` (gán RTG phụ trách block, story 2.2): đứng trước mọi
+   khóa dòng;
+2. khóa block `(BLOCK, block_id)`, nhiều block thì theo id tăng dần
    (`yard.services.lock_blocks`);
-2. khóa dòng Container (`select_for_update`);
-3. khóa dòng của `catalog` (vd. dòng Block);
-4. khóa `ADMIN_SET` sau cùng.
+3. khóa dòng Container (`select_for_update`);
+4. khóa dòng của `catalog`: dòng Equipment trước dòng Block, mỗi loại theo id tăng
+   dần (`catalog.services.lock_equipment_rows`, `lock_block_rtg_rows`; AD-28);
+5. khóa `ADMIN_SET` sau cùng.
 Khóa dòng khác (vd. dòng User) đứng trước `ADMIN_SET`.
+
+Hook phản ứng (vd. `operations.services.after_rtg_status_change`,
+`after_rtg_blocks_change` cho story 4.10) chạy khi đang giữ khóa dòng Equipment (bước
+4), nên không được lấy khóa nào ở bước 1-3: `(RTG_ASSIGNMENT, 0)`, `(BLOCK, id)`, khóa
+dòng lệnh / Container. Cần các khóa đó thì lấy trong hàm lõi, trước
+`catalog.services.lock_equipment_rows`.
 
 Hai ngoại lệ có chủ ý:
 - bản ghi `IdempotencyRecord` (AD-26) được giành bằng câu lệnh đầu tiên của
@@ -49,6 +58,9 @@ class LockNamespace(IntEnum):
     # Một block, key là id của Block (story 2.1): sửa bố cục, và từ story 2.5 mọi thao
     # tác gán ô trong block. Lấy trước khi đọc dữ liệu của block (AD-17).
     BLOCK = 2
+    # Việc gán RTG phụ trách block, key luôn 0 (story 2.2): mọi lần gán chạy lần lượt.
+    # Lấy trước khi đọc RTG phụ trách của các block (`operations.services`).
+    RTG_ASSIGNMENT = 3
 
 
 def advisory_xact_lock(namespace: LockNamespace, key: int) -> None:
