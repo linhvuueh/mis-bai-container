@@ -21,13 +21,25 @@ interface AppShellProps {
   heading: string
   /** Màn máy tính: `page` tối đa 1240px (cổng khách hàng), `full` rộng hết khung, lề 24px. */
   width?: 'page' | 'full'
+  /** Subnav của nhóm (trang Quản trị): cột trái 240px từ 1024px, cách nội dung 16px; hẹp
+   *  hơn thì nằm đầu trang, trên h1 (src/features/admin/admin-frame.tsx). */
+  subnav?: ReactNode
   children: ReactNode
 }
 
-export function AppShell({ me, heading, width = 'full', children }: AppShellProps) {
+export function AppShell({ me, heading, width = 'full', subnav, children }: AppShellProps) {
   const headingRef = useScreenHeading(heading)
   const field = frameFor(me.role) === 'field'
   useSessionTracker({ heartbeat: field })
+
+  const content = (
+    <>
+      <h1 ref={headingRef} tabIndex={-1} className={cn('break-words', field ? 'title' : 'heading')}>
+        {heading}
+      </h1>
+      {children}
+    </>
+  )
 
   return (
     <div className={cn('min-h-svh text-ink', field ? 'bg-panel' : 'bg-canvas')}>
@@ -39,12 +51,17 @@ export function AppShell({ me, heading, width = 'full', children }: AppShellProp
           'flex flex-col gap-4',
           field ? 'px-4 pt-6 pb-8' : 'px-4 pt-8 pb-12 sm:px-6',
           !field && width === 'page' && 'mx-auto box-content max-w-page-max',
+          subnav && 'lg:grid lg:grid-cols-[240px_minmax(0,1fr)] lg:items-start',
         )}
       >
-        <h1 ref={headingRef} tabIndex={-1} className={cn('break-words', field ? 'title' : 'heading')}>
-          {heading}
-        </h1>
-        {children}
+        {subnav ? (
+          <>
+            {subnav}
+            <div className="flex min-w-0 flex-col gap-4">{content}</div>
+          </>
+        ) : (
+          content
+        )}
       </main>
     </div>
   )

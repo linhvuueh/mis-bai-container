@@ -66,7 +66,9 @@ function DataTable<Row>({
       tabIndex={0}
       data-slot="data-table"
       className={cn(
-        'max-w-full overflow-x-auto rounded-xl bg-panel lg:overflow-x-clip',
+        // `relative`: chữ ẩn (sr-only, vị trí tuyệt đối) trong ô bảng nằm trong vùng cuộn này,
+        // không đẩy trang rộng ra khi vùng đang cuộn ngang.
+        'relative max-w-full overflow-x-auto rounded-xl bg-panel lg:overflow-x-clip',
         'aria-busy:cursor-progress',
         className,
       )}

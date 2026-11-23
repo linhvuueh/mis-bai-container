@@ -11,16 +11,29 @@ import { internalNextPath } from '@/lib/session'
 /** Khung của vai trò: top bar máy tính (UX-DR7) hoặc header hiện trường (GATE, Lái RTG). */
 export type Frame = 'top-bar' | 'field'
 
+/** Nhóm nhiều màn dưới một mục menu, có subnav riêng (UX-DR7, UX-DR8). */
+export const NAV_GROUPS = {
+  // Trang Quản trị: subnav dọc 240px (src/features/admin/admin-frame.tsx).
+  'quan-tri': { path: '/quan-tri', labelKey: 'shell.groups.quan-tri' },
+} as const satisfies Record<string, { path: string; labelKey: `shell.groups.${string}` }>
+
+export type NavGroup = keyof typeof NAV_GROUPS
+
 interface Screen {
-  /** Khóa i18n của h1 (cũng là nhãn mục menu và `document.title`). */
+  /** Khóa i18n của h1 (cũng là nhãn mục menu, mục subnav và `document.title`). */
   titleKey: `shell.screens.${string}`
   /** Vai trò được mở màn; vai trò khác thấy X1 "không có quyền". */
   roles: readonly Role[]
   /** Màn máy tính: `page` tối đa 1240px (cổng khách hàng), `full` rộng hết khung. */
   width?: 'page' | 'full'
+  /** Màn thuộc nhóm: không có mục menu riêng mà là một mục trong subnav của nhóm. */
+  group?: NavGroup
+  /** Các đường dẫn con (trang tạo, trang sửa) thuộc màn này: cùng vai trò, cùng mục đang
+   *  chọn, dùng được làm `next` sau đăng nhập. */
+  nested?: true
 }
 
-/** Các màn đã có, theo thứ tự mục menu. */
+/** Các màn đã có, theo thứ tự mục menu (mục của nhóm đứng ở vị trí màn đầu tiên của nhóm). */
 export const SCREENS = {
   '/giao-dich': { titleKey: 'shell.screens.giao-dich', roles: ['CUSTOMER'], width: 'page' },
   '/cong': { titleKey: 'shell.screens.cong', roles: ['GATE'] },
@@ -29,6 +42,15 @@ export const SCREENS = {
   '/bao-cao': { titleKey: 'shell.screens.bao-cao', roles: ['MANAGER'], width: 'full' },
   // S3 · Nhật ký (story 1.6): cùng tập vai trò với dòng `list_audit_entries` của ma trận quyền.
   '/nhat-ky': { titleKey: 'shell.screens.nhat-ky', roles: ['DISPATCHER_ADMIN', 'MANAGER'], width: 'full' },
+  // D11 · Tài khoản (story 1.7), trong Quản trị: cùng tập vai trò với các dòng
+  // `list_accounts`, `get_account`, `create_account`, `update_account` của ma trận quyền.
+  '/quan-tri/tai-khoan': {
+    titleKey: 'shell.screens.tai-khoan',
+    roles: ['DISPATCHER_ADMIN'],
+    width: 'full',
+    group: 'quan-tri',
+    nested: true,
+  },
 } as const satisfies Record<string, Screen>
 
 export type ScreenPath = keyof typeof SCREENS
@@ -55,16 +77,56 @@ export type LoginDestination =
   | { to: ScreenPath; href?: string; replace: true }
 
 /** `next` (story 1.5, quay lại đúng chỗ sau khi hết phiên) dùng được cho vai trò này: đường
- *  dẫn nội bộ (`internalNextPath`) của một màn đã có mà vai trò xem được. Không thì null. */
+ *  dẫn nội bộ (`internalNextPath`) của một màn đã có (kể cả trang con của màn `nested`) mà
+ *  vai trò xem được. Đường dẫn của nhóm (`/quan-tri`) là màn đầu tiên của nhóm mà vai trò
+ *  xem được. Không thì null. */
 export function nextScreenFor(next: unknown, role: Role): { to: ScreenPath; href: string } | null {
   const href = internalNextPath(next)
   if (!href) return null
   const pathname = href.split(/[?#]/, 1)[0]
-  return isScreenPath(pathname) && canView(pathname, role) ? { to: pathname, href } : null
+  const group = groupOfPath(pathname)
+  if (group) {
+    const first = groupScreensFor(group, role)[0]
+    return first ? { to: first, href: first } : null
+  }
+  const screen = screenForPath(pathname)
+  return screen && canView(screen, role) ? { to: screen, href } : null
 }
 
 function isScreenPath(path: string): path is ScreenPath {
   return Object.hasOwn(SCREENS, path)
+}
+
+/** Màn chứa đường dẫn: chính nó, hoặc màn `nested` mà đường dẫn nằm dưới. */
+export function screenForPath(pathname: string): ScreenPath | null {
+  if (isScreenPath(pathname)) return pathname
+  const screens = Object.keys(SCREENS) as ScreenPath[]
+  return (
+    screens.find((path) => {
+      const screen: Screen = SCREENS[path]
+      return screen.nested === true && isUnder(pathname, path)
+    }) ?? null
+  )
+}
+
+/** `pathname` là `prefix` hoặc nằm dưới nó (theo đoạn, `/quan-tri-x` không nằm dưới `/quan-tri`). */
+export function isUnder(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`)
+}
+
+/** Nhóm có đường dẫn đúng bằng `pathname` (trang chuyển hướng của nhóm). */
+function groupOfPath(pathname: string): NavGroup | null {
+  const groups = Object.keys(NAV_GROUPS) as NavGroup[]
+  return groups.find((group) => NAV_GROUPS[group].path === pathname) ?? null
+}
+
+/** Các màn của nhóm mà vai trò xem được, theo thứ tự (mục subnav; màn đầu tiên là nơi đường
+ *  dẫn của nhóm chuyển tới). Rỗng thì vai trò không có mục menu của nhóm. */
+export function groupScreensFor(group: NavGroup, role: Role): ScreenPath[] {
+  return (Object.keys(SCREENS) as ScreenPath[]).filter((path) => {
+    const screen: Screen = SCREENS[path]
+    return screen.group === group && canView(path, role)
+  })
 }
 
 /** Màn sau đăng nhập: còn cờ thì bước "Đặt mật khẩu mới" (mang theo `next` để lưu xong thì
@@ -92,7 +154,32 @@ export function canView(path: ScreenPath, role: Role): boolean {
   return (SCREENS[path].roles as readonly Role[]).includes(role)
 }
 
-/** Mục menu của vai trò: chỉ các màn đã có mà vai trò được xem (không có mục xám). */
-export function navItemsFor(role: Role): ScreenPath[] {
-  return (Object.keys(SCREENS) as ScreenPath[]).filter((path) => canView(path, role))
+export interface NavItem {
+  /** Khóa React: đường dẫn màn, hoặc tên nhóm. */
+  key: string
+  /** Nơi link tới: màn, hoặc màn đầu tiên của nhóm mà vai trò xem được. */
+  to: ScreenPath
+  labelKey: (typeof SCREENS)[ScreenPath]['titleKey'] | (typeof NAV_GROUPS)[NavGroup]['labelKey']
+  /** Mục đang chọn với mọi đường dẫn dưới tiền tố này (nhóm, màn `nested`). */
+  prefix?: string
+}
+
+/** Mục menu của vai trò: chỉ các màn đã có mà vai trò được xem (không có mục xám). Các màn
+ *  của một nhóm gộp thành một mục nhãn riêng, đặt ở vị trí màn đầu tiên của nhóm; nhóm không
+ *  có màn nào vai trò xem được thì không có mục. */
+export function navItemsFor(role: Role): NavItem[] {
+  const items: NavItem[] = []
+  for (const path of Object.keys(SCREENS) as ScreenPath[]) {
+    if (!canView(path, role)) continue
+    const screen: Screen = SCREENS[path]
+    if (screen.group) {
+      const group = NAV_GROUPS[screen.group]
+      if (!items.some((item) => item.key === screen.group)) {
+        items.push({ key: screen.group, to: path, labelKey: group.labelKey, prefix: group.path })
+      }
+      continue
+    }
+    items.push({ key: path, to: path, labelKey: SCREENS[path].titleKey, prefix: screen.nested ? path : undefined })
+  }
+  return items
 }

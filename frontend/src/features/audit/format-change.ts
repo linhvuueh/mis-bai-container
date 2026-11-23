@@ -15,6 +15,8 @@ export interface ChangeLabels {
   fields: LabelMap
   /** Nhãn vai trò, cho giá trị của khóa `role`. */
   roles: LabelMap
+  /** Nhãn tên trường cá nhân, cho giá trị của khóa `changed_personal_fields`. */
+  personalFields: LabelMap
   yes: string
   no: string
   /** Giá trị thiếu, null hoặc rỗng. */
@@ -24,22 +26,42 @@ export interface ChangeLabels {
 export interface ChangeLine {
   key: string
   label: string
-  before: string
+  /** null: dòng chỉ có một giá trị, dạng "Nhãn: giá trị" (danh sách trường đã đổi). */
+  before: string | null
   after: string
 }
 
 type Snapshot = Readonly<Record<string, unknown>> | null
 
+/** Khóa của nhật ký tài khoản (story 1.7) liệt kê tên các trường cá nhân đã đổi (họ tên,
+ *  người liên hệ, số điện thoại); không có giá trị trước/sau, vì nhật ký không ghi dữ liệu
+ *  cá nhân. */
+export const PERSONAL_FIELDS_KEY = 'changed_personal_fields'
+
 /** Mỗi khóa của `before` ∪ `after` một dòng (khóa của `before` trước, rồi khóa chỉ có ở
- *  `after`), dạng "Nhãn: trước → sau". Khóa lạ hiện tên khóa. */
+ *  `after`), dạng "Nhãn: trước → sau". Khóa lạ hiện tên khóa. Riêng danh sách trường cá
+ *  nhân đã đổi là "Nhãn: tên trường, tên trường" (nhãn tiếng Việt, nối bằng dấu phẩy). */
 export function changeLines(before: Snapshot, after: Snapshot, labels: ChangeLabels): ChangeLine[] {
   const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])]
-  return keys.map((key) => ({
-    key,
-    label: labelOf(labels.fields, key),
-    before: formatValue(key, valueAt(before, key), labels),
-    after: formatValue(key, valueAt(after, key), labels),
-  }))
+  return keys.map((key) => {
+    const label = labelOf(labels.fields, key)
+    if (key === PERSONAL_FIELDS_KEY) {
+      const value = valueAt(after, key) ?? valueAt(before, key)
+      if (Array.isArray(value)) return { key, label, before: null, after: fieldList(value, labels) }
+    }
+    return {
+      key,
+      label,
+      before: formatValue(key, valueAt(before, key), labels),
+      after: formatValue(key, valueAt(after, key), labels),
+    }
+  })
+}
+
+/** Tên trường theo nhãn tiếng Việt (tên lạ giữ nguyên), nối bằng dấu phẩy; rỗng là "—". */
+function fieldList(names: readonly unknown[], labels: ChangeLabels): string {
+  if (names.length === 0) return labels.empty
+  return names.map((name) => (typeof name === 'string' ? labelOf(labels.personalFields, name) : String(name))).join(', ')
 }
 
 function valueAt(snapshot: Snapshot, key: string): unknown {

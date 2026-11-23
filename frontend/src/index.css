@@ -49,9 +49,14 @@
   --c-status-success-text: #245c39;
   --c-status-info: #3e4247;
   --c-on-status: #ffffff;
+  /* Chữ trên nền đặc luôn tối (Bị giữ, DG): trắng ở cả hai theme (DESIGN.md chip-blocked,
+     banner-blocked, chip-dg: chữ ở theme tối vẫn là on-status của theme sáng). */
+  --c-on-dark-fill: #ffffff;
   /* Loại hàng */
   --c-cargo-dg: #1f1f1f;
   --c-cargo-dg-mark: #f08a24;
+  /* Viền chip DG: không có ở theme sáng, #555555 ở theme tối (DESIGN.md chip-dg). */
+  --c-cargo-dg-edge: transparent;
   --c-cargo-reefer: #24625e;
   /* Ô bay */
   --c-slot-occupied: #2f2f2f;
@@ -91,6 +96,7 @@
   --c-status-info: #d0d0d0;
   --c-on-status: #000000;
   --c-cargo-dg: #000000;
+  --c-cargo-dg-edge: #555555;
   --c-cargo-reefer: #55aca5;
   --c-slot-occupied: #3a3a3a;
   --c-slot-reserved-hatch: #3a3a36;
@@ -205,11 +211,13 @@
   --color-status-success-text: var(--c-status-success-text);
   --color-status-info: var(--c-status-info);
   --color-on-status: var(--c-on-status);
+  --color-on-dark-fill: var(--c-on-dark-fill);
   --color-primary-hover: var(--c-primary-hover);
   --color-overlay: var(--c-overlay);
   --color-voltage: var(--c-voltage);
   --color-cargo-dg: var(--c-cargo-dg);
   --color-cargo-dg-mark: var(--c-cargo-dg-mark);
+  --color-cargo-dg-edge: var(--c-cargo-dg-edge);
   --color-cargo-reefer: var(--c-cargo-reefer);
   --color-slot-occupied: var(--c-slot-occupied);
   --color-slot-reserved-hatch: var(--c-slot-reserved-hatch);
@@ -340,6 +348,15 @@
   font-size: 15px;
   font-weight: 500;
   line-height: 1.3;
+}
+
+/* Mã định danh trong bảng, chip, dải (tên đăng nhập, mật khẩu tạm, số container...). Chỉ
+   cho mã, không cho nhãn hay tiêu đề (DESIGN.md Typography). Line-height theo khối chứa. */
+@utility mono-id {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
 }
 
 @layer base {

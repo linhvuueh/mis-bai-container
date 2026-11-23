@@ -30,6 +30,7 @@ const common = JSON.parse(
     demoEnvironment: string
     mainNav: string
     screens: Record<Screen | 'nhat-ky', string>
+    groups: { 'quan-tri': string }
     emptyState: string
     theme: { group: string; light: string; dark: string }
     account: { logout: string }
@@ -62,11 +63,16 @@ const ROLES: Record<
 const ROLE_KEYS = Object.keys(ROLES) as RoleKey[]
 /** Vai trò có thêm mục "Nhật ký" (S3, story 1.6) sau màn đầu. */
 const AUDIT_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
+/** Vai trò có thêm mục "Quản trị" (D11 · Tài khoản, story 1.7) sau "Nhật ký". Quản lý chưa có
+ *  mục nào trong Quản trị nên không có mục này. */
+const ADMIN_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN']
 
 /** Nhãn các mục menu của vai trò, theo thứ tự. */
 function navLabels(role: RoleKey): string[] {
-  const home = common.shell.screens[ROLES[role].screen]
-  return AUDIT_ROLES.includes(role) ? [home, common.shell.screens['nhat-ky']] : [home]
+  const labels = [common.shell.screens[ROLES[role].screen]]
+  if (AUDIT_ROLES.includes(role)) labels.push(common.shell.screens['nhat-ky'])
+  if (ADMIN_ROLES.includes(role)) labels.push(common.shell.groups['quan-tri'])
+  return labels
 }
 const DESKTOP_ROLES = ROLE_KEYS.filter((role) => ROLES[role].frame === 'top-bar')
 const FIELD_ROLES = ROLE_KEYS.filter((role) => ROLES[role].frame === 'field')
@@ -111,6 +117,12 @@ async function openAs(
 
 function heading(page: Page) {
   return page.getByRole('heading', { level: 1 })
+}
+
+/** Vùng role="status" của màn, trừ vùng toast dùng chung (src/components/ui/toast.tsx), vốn
+ *  luôn có trong DOM để trình đọc màn hình đọc được toast mới. */
+function pageStatus(page: Page) {
+  return page.getByRole('status').and(page.locator(':not([data-slot="toast-region"])'))
 }
 
 /** Đưa điểm bắt đầu Tab về đầu trang như khi vừa Tab từ thanh địa chỉ vào: Tab qua phần tử
@@ -181,14 +193,17 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
     await expect(banner).toHaveCSS('border-bottom-color', 'rgb(220, 220, 215)')
 
     // Menu chỉ có màn đã có mà vai trò được xem: màn đầu, thêm "Nhật ký" với Điều độ/Quản
-    // trị và Quản lý (story 1.6). Mục đang chọn nền mint, chữ 600, aria-current="page".
+    // trị và Quản lý (story 1.6), "Quản trị" với Điều độ/Quản trị (story 1.7). Mục đang chọn
+    // nền mint, chữ 600, aria-current="page"; các mục khác không.
     const nav = page.getByRole('navigation', { name: common.shell.mainNav })
     const items = nav.getByRole('link')
     await expect(items, role).toHaveText(navLabels(role))
     await expect(items.first()).toHaveAttribute('aria-current', 'page')
     await expect(items.first()).toHaveCSS('background-color', 'rgb(209, 255, 202)')
     await expect(items.first()).toHaveCSS('font-weight', '600')
-    if (AUDIT_ROLES.includes(role)) await expect(items.nth(1)).not.toHaveAttribute('aria-current', 'page')
+    for (let index = 1; index < navLabels(role).length; index += 1) {
+      await expect(items.nth(index)).not.toHaveAttribute('aria-current', 'page')
+    }
     // Không có ô tìm kiếm, không có dòng độ mới ở bản này.
     await expect(page.getByRole('searchbox')).toHaveCount(0)
 
@@ -404,8 +419,7 @@ test('tiếp cận: "Bỏ qua tới nội dung", focus h1, document.title, thứ
   const navLinks = page.getByRole('navigation', { name: common.shell.mainNav }).getByRole('link')
   const order = [
     skip,
-    navLinks.nth(0),
-    navLinks.nth(1),
+    ...navLabels('DISPATCHER_ADMIN').map((_, index) => navLinks.nth(index)),
     page.getByRole('button', { name: common.shell.theme.light }),
     page.getByRole('button', { name: common.shell.theme.dark }),
     page.getByRole('banner').getByRole('button', { name: new RegExp(ROLES.DISPATCHER_ADMIN.username) }),
@@ -429,6 +443,9 @@ test('tiếp cận: "Bỏ qua tới nội dung", focus h1, document.title, thứ
 })
 
 test('không cuộn ngang ở 320, 390, 1024, 1280, 1440 px (màn đầu, X1, menu mở)', async ({ browser }) => {
+  // 5 vai trò × 5 độ rộng, mỗi lượt hai lần tải trang đầy đủ (màn đầu, X1): khoảng 50 lần tải
+  // trang Vite dev (~0,7 giây mỗi lần) vượt mức 30 giây mặc định của một test.
+  test.setTimeout(120_000)
   for (const role of ROLE_KEYS) {
     const { context, page } = await openAs(browser, role)
     for (const width of [320, 390, 1024, 1280, 1440]) {
@@ -668,11 +685,15 @@ test('heartbeat ở hiện trường: tương tác gửi extend tối đa 1 lầ
   expect(heartbeats).toBe(0)
 
   // Một loạt chạm và phím: một heartbeat.
+  const firstExtend = page.waitForResponse((response) => response.url().endsWith('/api/session/extend'))
   const main = page.getByRole('main')
   await main.click()
   await main.click()
   await page.keyboard.press('Shift')
   await expect.poll(() => heartbeats).toBe(1)
+  // Chờ lần gia hạn đầu xong rồi mới tua đồng hồ: heartbeat đến hạn khi lần trước còn đang gửi
+  // thì dùng chung request đó (src/lib/session.ts `extend`), máy bận sẽ đếm thiếu một lần.
+  await firstExtend
   await main.click()
 
   // Còn trong khoảng chờ: tương tác tiếp không gửi thêm.
@@ -742,19 +763,19 @@ test('C2 có het-phien=1: thông điệp role="status" theo số phút của má
   const expected = fill(common.login.sessionExpired, { minutes: String(minutes) })
 
   await page.goto(`/dang-nhap?next=${encodeURIComponent('/bai')}&het-phien=1`)
-  const status = page.getByRole('status')
+  const status = pageStatus(page)
   await expect(status).toHaveText(expected)
   await expect(status).toHaveCSS('background-color', 'rgb(62, 66, 71)')
   await expect(heading(page)).toBeFocused()
 
   await page.getByRole('link', { name: common.login.entry['khach-hang'].heading }).click()
   await expect(heading(page)).toHaveText(common.login.entry['khach-hang'].heading)
-  await expect(page.getByRole('status')).toHaveText(expected)
+  await expect(pageStatus(page)).toHaveText(expected)
   expect(new URL(page.url()).searchParams.get('next')).toBe('/bai')
 
   await page.goto('/dang-nhap')
   await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading)
-  await expect(page.getByRole('status')).toHaveCount(0)
+  await expect(pageStatus(page)).toHaveCount(0)
   await context.close()
 })
 
@@ -774,7 +795,7 @@ test('route guard: GET /api/me trả 401 SESSION_EXPIRED thì về C2 kèm next 
   await page.goto('/bai?lan=7')
 
   await expect(page).toHaveURL(/\/dang-nhap\?next=%2Fbai%3Flan%3D7&het-phien=1$/)
-  await expect(page.getByRole('status')).toHaveText(message)
+  await expect(pageStatus(page)).toHaveText(message)
   await context.close()
 })
 
@@ -805,7 +826,7 @@ for (const [label, answer] of [
     await page.clock.fastForward((NEAR_EXPIRY_SECONDS + 5) * 1000)
 
     await expect(page).toHaveURL(/\/dang-nhap\?next=%2Fbai&het-phien=1$/)
-    await expect(page.getByRole('status')).toHaveText(message)
+    await expect(pageStatus(page)).toHaveText(message)
     await context.close()
   })
 }
@@ -893,7 +914,7 @@ test('hết phiên ở /bai: về C2 kèm next và thông điệp, đăng nhập
 
   await expect(page).toHaveURL(/\/dang-nhap\?next=%2Fbai&het-phien=1$/)
   const minutes = Math.round((await readMeta(page)).session_idle_timeout_seconds / 60)
-  await expect(page.getByRole('status')).toHaveText(fill(common.login.sessionExpired, { minutes: String(minutes) }))
+  await expect(pageStatus(page)).toHaveText(fill(common.login.sessionExpired, { minutes: String(minutes) }))
   await expect(warningDialog(page)).toHaveCount(0)
 
   await page.unrouteAll({ behavior: 'ignoreErrors' })

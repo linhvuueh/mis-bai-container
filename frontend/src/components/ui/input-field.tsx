@@ -19,6 +19,8 @@ type InputFieldProps = Omit<ComponentProps<'input'>, 'size'> & {
   hint?: ReactNode
   /** Lớp cho khối bao (nhãn + ô + dòng lỗi). */
   className?: string
+  /** Lớp thêm cho chính ô nhập, ví dụ `font-mono` cho ô mã định danh. */
+  inputClassName?: string
 }
 
 function InputField({
@@ -28,6 +30,7 @@ function InputField({
   describedBy,
   hint,
   className,
+  inputClassName,
   id,
   type = 'text',
   required,
@@ -63,11 +66,14 @@ function InputField({
             'transition-[border-color] duration-(--m-out) ease-control hover:border-ink hover:duration-(--m-in)',
             'placeholder:text-muted-foreground motion-reduce:transition-none',
             'disabled:cursor-not-allowed disabled:border-line disabled:bg-mist disabled:text-muted-foreground',
+            // Chỉ đọc (ví dụ tên đăng nhập ở form sửa): cùng dáng vô hiệu nhưng vẫn nhận focus.
+            'read-only:border-line read-only:bg-mist read-only:text-muted-foreground read-only:hover:border-line',
             // Viền lỗi 2px: bớt 1px đệm để chữ không xê dịch.
             'aria-invalid:border-2 aria-invalid:border-destructive aria-invalid:px-[11px] aria-invalid:hover:border-destructive',
             // Ô mật khẩu luôn cao 48px để chứa nút "Hiện" cao ≥ 48px.
             isField || isPassword ? 'h-12' : 'h-11',
             isPassword && 'pr-26 aria-invalid:pr-26',
+            inputClassName,
           )}
           {...props}
         />

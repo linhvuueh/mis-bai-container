@@ -1,10 +1,10 @@
-import { Link } from '@tanstack/react-router'
+import { Link, useRouterState } from '@tanstack/react-router'
 import { ChevronDown, LogOut, OctagonX } from 'lucide-react'
 import { DropdownMenu } from 'radix-ui'
 import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { navItemsFor, SCREENS } from '@/features/shell/screens'
+import { isUnder, navItemsFor } from '@/features/shell/screens'
 import { SessionWarningDialog } from '@/features/shell/session-warning'
 import { ThemeToggle } from '@/features/shell/theme-toggle'
 import { useSignOut } from '@/features/shell/use-sign-out'
@@ -15,13 +15,15 @@ import { cn } from '@/lib/utils'
 // Top bar máy tính (UX-DR7, mock ke-hoach-tau.html): tên sản phẩm kèm nhãn "Môi trường
 // demo", nav-pill, Sáng/Tối, nút tài khoản mở menu có "Đăng xuất". Dính trên cùng, nền
 // canvas đặc, viền dưới 1px line. Chưa có ô tìm kiếm, dòng độ mới (Epic 2), nút "Thêm" và
-// "Menu" (mỗi vai trò mới có tối đa hai mục; hoãn sang story 1.7, xem deferred-work.md).
+// "Menu" (hoãn tới sau khi nộp, xem deferred-work.md: tối đa ba mục vẫn vừa top bar).
 // Hẹp thì các nhóm xuống dòng theo đúng thứ tự đọc, không cuộn ngang. Dialog cảnh báo sắp
 // hết phiên (story 1.5) thuộc top bar.
 
 export function TopBar({ me }: { me: Me }) {
   const { t } = useTranslation()
   const headerRef = useTopBarHeight()
+  // Đường dẫn router đang đi tới (cùng mốc router dùng để đặt aria-current cho link thường).
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
 
   return (
     <header ref={headerRef} className="sticky top-0 z-20 border-b border-line bg-canvas">
@@ -33,11 +35,13 @@ export function TopBar({ me }: { me: Me }) {
 
         <nav aria-label={t('shell.mainNav')} className="min-w-0">
           <ul className="inline-flex max-w-full gap-0.5 rounded-full bg-panel p-1">
-            {navItemsFor(me.role).map((path) => (
-              <li key={path} className="min-w-0">
-                {/* Router tự đặt aria-current="page" cho mục của màn đang mở. */}
+            {navItemsFor(me.role).map((item) => (
+              <li key={item.key} className="min-w-0">
+                {/* Router tự đặt aria-current="page" cho link khớp đường dẫn đang mở; mục của
+                    nhóm (Quản trị) thì đặt tay theo tiền tố, đúng với mọi /quan-tri/*. */}
                 <Link
-                  to={path}
+                  to={item.to}
+                  aria-current={item.prefix && isUnder(pathname, item.prefix) ? 'page' : undefined}
                   className={cn(
                     'inline-flex h-11 items-center rounded-full px-4 text-sm leading-[1.25] font-medium text-slate',
                     'transition-[background-color,color] duration-(--m-out) ease-control motion-reduce:transition-none',
@@ -45,7 +49,7 @@ export function TopBar({ me }: { me: Me }) {
                     'aria-[current=page]:bg-mint aria-[current=page]:font-semibold aria-[current=page]:text-on-mint',
                   )}
                 >
-                  {t(SCREENS[path].titleKey)}
+                  {t(item.labelKey)}
                 </Link>
               </li>
             ))}

@@ -12,6 +12,13 @@
   "chipFilter": {
     "clear": "Xóa lọc {{label}}: {{value}}"
   },
+  "roles": {
+    "CUSTOMER": "Khách hàng",
+    "GATE": "Cổng",
+    "RTG_OPERATOR": "Lái RTG",
+    "DISPATCHER_ADMIN": "Điều độ/Quản trị",
+    "MANAGER": "Quản lý"
+  },
   "login": {
     "pageTitle": "Đăng nhập",
     "username": "Tên đăng nhập",
@@ -60,7 +67,11 @@
       "cabin": "Cabin RTG",
       "bai": "Tổng quan bãi",
       "bao-cao": "Báo cáo",
-      "nhat-ky": "Nhật ký"
+      "nhat-ky": "Nhật ký",
+      "tai-khoan": "Tài khoản"
+    },
+    "groups": {
+      "quan-tri": "Quản trị"
     },
     "emptyState": "Chức năng này chưa có trong bản hiện tại.",
     "theme": {
@@ -103,6 +114,7 @@
     "no": "Không",
     "actions": {
       "USER_CREATE": "Tạo tài khoản",
+      "USER_UPDATE": "Sửa tài khoản",
       "USER_INITIAL_PASSWORD_SET": "Đặt mật khẩu lần đầu"
     },
     "objectTypes": {
@@ -110,14 +122,15 @@
     },
     "fields": {
       "role": "Vai trò",
-      "must_change_password": "Phải đổi mật khẩu"
+      "must_change_password": "Phải đổi mật khẩu",
+      "company": "Doanh nghiệp",
+      "tax_code": "Mã số thuế",
+      "changed_personal_fields": "Thông tin cá nhân đã đổi"
     },
-    "roles": {
-      "CUSTOMER": "Khách hàng",
-      "GATE": "Cổng",
-      "RTG_OPERATOR": "Lái RTG",
-      "DISPATCHER_ADMIN": "Điều độ/Quản trị",
-      "MANAGER": "Quản lý"
+    "personalFields": {
+      "name": "Họ tên",
+      "contact_person": "Người liên hệ",
+      "contact_phone": "Số điện thoại"
     },
     "actorKinds": {
       "USER": "Người dùng",
@@ -159,6 +172,106 @@
     "pagination": "Trang nhật ký",
     "nextPage": "Trang sau",
     "latestPage": "Về trang mới nhất"
+  },
+  "admin": {
+    "subnav": "Mục Quản trị",
+    "subnavHint": "Chọn mục khác là mở trang của mục đó."
+  },
+  "accounts": {
+    "tableLabel": "Bảng tài khoản, theo tên đăng nhập",
+    "columns": {
+      "name": "Tên",
+      "role": "Vai trò",
+      "company": "Doanh nghiệp",
+      "status": "Trạng thái",
+      "lastLogin": "Lần đăng nhập cuối",
+      "actions": "Thao tác"
+    },
+    "status": {
+      "PENDING_PASSWORD_CHANGE": "Chờ đổi mật khẩu",
+      "ACTIVE": "Đang hoạt động",
+      "LOCKED": "Đã khóa"
+    },
+    "noCompany": "—",
+    "neverLoggedIn": "Chưa đăng nhập",
+    "edit": "Sửa",
+    "editLabel": "Sửa tài khoản {{username}}",
+    "create": "Tạo tài khoản",
+    "loading": "Đang tải danh sách tài khoản…",
+    "refreshing": "Đang tải…",
+    "error": "Không tải được danh sách tài khoản.",
+    "retry": "Thử lại",
+    "retrying": "Đang thử lại…",
+    "partial": "Đang hiện {{shown}}/{{count}} tài khoản",
+    "empty": "Chưa có tài khoản nào.",
+    "temporaryPassword": {
+      "title": "Mật khẩu tạm của {{username}}",
+      "notice": "Mật khẩu này chỉ hiện một lần. Gửi cho người dùng qua kênh của cảng; họ phải đổi ở lần đăng nhập đầu.",
+      "copy": "Sao chép",
+      "copied": "Đã sao chép",
+      "copyFailed": "Chưa sao chép được tự động. Mật khẩu đã được chọn sẵn để sao chép.",
+      "close": "Đóng"
+    },
+    "toast": {
+      "created": "Đã tạo tài khoản {{username}}.",
+      "updated": "Đã lưu thay đổi tài khoản {{username}}."
+    },
+    "form": {
+      "createHeading": "Tạo tài khoản",
+      "editHeading": "Sửa tài khoản",
+      "role": "Vai trò",
+      "rolePlaceholder": "Chọn vai trò",
+      "roleHint": "Chọn vai trò để hiện các ô còn lại.",
+      "staffRoleHint": "Chỉ đổi được giữa các vai trò nhân viên.",
+      "customerRoleFixed": "Tài khoản Khách hàng không đổi được vai trò.",
+      "lastAdmin": "Đây là Điều độ/Quản trị cuối cùng còn hoạt động.",
+      "name": "Họ tên",
+      "username": "Tên đăng nhập",
+      "companyName": "Tên doanh nghiệp",
+      "taxCode": "Mã số thuế",
+      "contactPerson": "Người liên hệ",
+      "contactPhone": "Số điện thoại",
+      "placeholders": {
+        "name": "Ví dụ: Nguyễn Văn An",
+        "username": "Ví dụ: nguyen-van-an",
+        "companyName": "Ví dụ: Công ty TNHH Vận tải Minh Long",
+        "taxCode": "Ví dụ: 0312345678",
+        "contactPerson": "Ví dụ: Trần Thị Bình",
+        "contactPhone": "Ví dụ: 0901 234 567"
+      },
+      "usernameHint": "3 đến 30 ký tự: chữ thường không dấu, số, dấu chấm, gạch dưới, gạch ngang; bắt đầu bằng chữ.",
+      "usernameFixed": "Không sửa được sau khi tạo.",
+      "usernameSuggested": "Đang gợi ý theo tên doanh nghiệp; sửa ô này thì ngừng gợi ý.",
+      "usernameReadOnly": "Không sửa được tên đăng nhập.",
+      "taxCodeHint": "10 chữ số, hoặc 10 chữ số, dấu gạch ngang và 3 chữ số.",
+      "contactPhoneHint": "9 đến 15 chữ số; được có khoảng trắng, dấu + và dấu chấm.",
+      "submitCreate": "Tạo tài khoản",
+      "submittingCreate": "Đang tạo tài khoản…",
+      "submitUpdate": "Lưu thay đổi",
+      "submittingUpdate": "Đang lưu thay đổi…",
+      "cancel": "Hủy",
+      "summaryCreate": "Chưa tạo được tài khoản. Sửa lỗi ở:",
+      "summaryUpdate": "Chưa lưu được thay đổi. Sửa lỗi ở:",
+      "reload": "Tải lại",
+      "reloading": "Đang tải lại…",
+      "loading": "Đang tải tài khoản…",
+      "loadError": "Không tải được tài khoản.",
+      "backToList": "Về danh sách tài khoản",
+      "errors": {
+        "roleRequired": "Chọn vai trò.",
+        "nameRequired": "Nhập họ tên.",
+        "usernameRequired": "Nhập tên đăng nhập.",
+        "companyNameRequired": "Nhập tên doanh nghiệp.",
+        "taxCodeRequired": "Nhập mã số thuế.",
+        "contactPersonRequired": "Nhập người liên hệ.",
+        "contactPhoneRequired": "Nhập số điện thoại.",
+        "tooLong": "Tối đa {{max}} ký tự.",
+        "invalidCharacter": "Có ký tự không hợp lệ.",
+        "usernameInvalid": "Tên đăng nhập dài 3 đến 30 ký tự, chỉ gồm chữ thường không dấu, số, dấu chấm, gạch dưới, gạch ngang, và bắt đầu bằng chữ.",
+        "taxCodeInvalid": "Mã số thuế gồm 10 chữ số, hoặc 10 chữ số, dấu gạch ngang và 3 chữ số.",
+        "contactPhoneInvalid": "Số điện thoại chỉ gồm chữ số, khoảng trắng, dấu + và dấu chấm, có 9 đến 15 chữ số."
+      }
+    }
   },
   "x1": {
     "forbidden": {

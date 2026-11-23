@@ -35,8 +35,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     clearFilters: string
     nextPage: string
     latestPage: string
-    roles: Record<string, string>
   }
+  roles: Record<string, string>
 }
 const audit = common.audit
 
@@ -250,11 +250,11 @@ test.beforeAll(async ({ browser }) => {
     await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
     await page.getByRole('button', { name: common.login.submit, exact: true }).click()
     await expect(page, role).toHaveURL(new RegExp(`${ACCOUNTS[role].home}$`))
-    // Nhãn vai trò ở cột "Trước → sau" (audit.roles) phải khớp nhãn của máy chủ
-    // (mis/common/roles.py, trả qua GET /api/me).
+    // Nhãn vai trò dùng chung (`roles`, cột "Trước → sau" của S3, D11) phải khớp nhãn của
+    // máy chủ (mis/common/roles.py, trả qua GET /api/me).
     const me = (await (await page.request.get('/api/me')).json()) as { role: string; role_label: string }
     expect(me.role, role).toBe(role)
-    expect(common.audit.roles[role], `audit.roles.${role}`).toBe(me.role_label)
+    expect(common.roles[role], `roles.${role}`).toBe(me.role_label)
     sessions.set(role, (await context.storageState()).cookies)
     await context.close()
   }
@@ -479,8 +479,12 @@ test('lọc: chip, tên ở cột Ai, "Hôm nay", "Tự chọn"; URL đổi, b�
   await page.getByRole('dialog', { name: audit.filters.object }).getByRole('button', { name: 'Tài khoản' }).click()
   expect(sent(await request)).toEqual({ actor_kind: 'SYSTEM', object_type: 'User' })
   await clearChip(page, audit.filters.actor, audit.actorKinds.SYSTEM).click()
+  await expect(chip(page, audit.filters.actor)).toBeFocused()
   await clearChip(page, audit.filters.object, 'Tài khoản').click()
   await expect(page).toHaveURL(/\/nhat-ky$/)
+  // Xóa xong, focus về chip "Đối tượng" sau khi màn nhận URL mới. Chờ việc đó xong rồi mới mở
+  // popover khác: focus đến muộn sẽ đóng popover vừa mở (Radix đóng khi focus ra ngoài).
+  await expect(chip(page, audit.filters.object)).toBeFocused()
 
   // "Hôm nay" (giờ Việt Nam là ngày 21/11): từ 00:00 ngày 21 đến 00:00 ngày 22, +07:00.
   await chip(page, audit.filters.time).click()

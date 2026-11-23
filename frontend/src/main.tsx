@@ -3,6 +3,7 @@ import { createRouter, RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 
+import { ToastProvider } from '@/components/ui/toast'
 import '@/lib/i18n'
 // Cấu hình client sinh (header X-CSRFToken, no-store) trước lời gọi API đầu tiên.
 import '@/lib/api'
@@ -26,7 +27,10 @@ declare module '@tanstack/react-router' {
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+      {/* Toast dùng chung (src/components/ui/toast.tsx): còn sau khi đổi màn. */}
+      <ToastProvider>
+        <RouterProvider router={router} />
+      </ToastProvider>
     </QueryClientProvider>
   </StrictMode>,
 )

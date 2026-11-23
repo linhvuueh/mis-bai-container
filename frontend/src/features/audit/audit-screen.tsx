@@ -185,7 +185,8 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
   const objectTypes = t('audit.objectTypes', { returnObjects: true }) as LabelMap
   const changeLabels: ChangeLabels = {
     fields: t('audit.fields', { returnObjects: true }) as LabelMap,
-    roles: t('audit.roles', { returnObjects: true }) as LabelMap,
+    roles: t('roles', { returnObjects: true }) as LabelMap,
+    personalFields: t('audit.personalFields', { returnObjects: true }) as LabelMap,
     yes: t('audit.yes'),
     no: t('audit.no'),
     empty: t('audit.empty'),
@@ -261,8 +262,14 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
           <ul className="flex flex-col gap-0.5">
             {lines.map((line) => (
               <li key={line.key}>
-                <span className="text-slate">{line.label}:</span> {line.before}{' '}
-                <span className="text-muted-foreground">→</span> {line.after}
+                <span className="text-slate">{line.label}:</span>{' '}
+                {line.before === null ? (
+                  line.after
+                ) : (
+                  <>
+                    {line.before} <span className="text-muted-foreground">→</span> {line.after}
+                  </>
+                )}
               </li>
             ))}
           </ul>
