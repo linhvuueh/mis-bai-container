@@ -12,6 +12,19 @@
   "chipFilter": {
     "clear": "Xóa lọc {{label}}: {{value}}"
   },
+  "format": {
+    "remaining": {
+      "minutes": "còn {{minutes}} phút",
+      "hours": "còn {{hours}} giờ",
+      "hoursMinutes": "còn {{hours}} giờ {{minutes}} phút",
+      "days": "còn {{days}} ngày",
+      "daysHours": "còn {{days}} ngày {{hours}} giờ"
+    },
+    "cutoff": {
+      "remaining": "{{remaining}} · {{time}}",
+      "passed": "Đã qua cut-off · {{time}}"
+    }
+  },
   "reasonField": {
     "label": "Lý do",
     "hint": "Lý do ghi vào nhật ký kèm tên người thao tác. Tối đa {{max}} ký tự.",
@@ -73,6 +86,7 @@
       "bai": "Tổng quan bãi",
       "bao-cao": "Báo cáo",
       "nhat-ky": "Nhật ký",
+      "tau-chuyen": "Tàu/chuyến",
       "cau-hinh-bai": "Cấu hình bãi",
       "thiet-bi": "Thiết bị",
       "tai-khoan": "Tài khoản"
@@ -131,12 +145,15 @@
       "EQUIPMENT_CREATE": "Thêm thiết bị",
       "EQUIPMENT_UPDATE": "Sửa thiết bị",
       "EQUIPMENT_STATUS": "Đổi trạng thái thiết bị",
-      "EQUIPMENT_BLOCKS": "Gán block"
+      "EQUIPMENT_BLOCKS": "Gán block",
+      "VESSEL_VISIT_CREATE": "Thêm chuyến",
+      "VESSEL_VISIT_UPDATE": "Sửa chuyến"
     },
     "objectTypes": {
       "User": "Tài khoản",
       "Block": "Block",
-      "Equipment": "Thiết bị"
+      "Equipment": "Thiết bị",
+      "VesselVisit": "Tàu/chuyến"
     },
     "fields": {
       "role": "Vai trò",
@@ -155,7 +172,15 @@
       "code": "Mã",
       "type": "Loại",
       "status": "Trạng thái",
-      "blocks": "Block phụ trách"
+      "blocks": "Block phụ trách",
+      "vessel_name": "Tên tàu",
+      "voyage_no": "Số chuyến",
+      "line": "Hãng tàu",
+      "berth": "Bến",
+      "eta": "ETA",
+      "etb": "ETB",
+      "etd": "ETD",
+      "cutoff": "Cut-off"
     },
     "personalFields": {
       "name": "Họ tên",
@@ -206,6 +231,91 @@
   "admin": {
     "subnav": "Mục Quản trị",
     "subnavHint": "Chọn mục khác là mở trang của mục đó."
+  },
+  "vesselVisits": {
+    "tableLabel": "Bảng chuyến, ETA sớm trước",
+    "columns": {
+      "vessel": "Tàu/chuyến",
+      "line": "Hãng tàu",
+      "berth": "Bến",
+      "eta": "ETA",
+      "etb": "ETB",
+      "etd": "ETD",
+      "cutoff": "Cut-off",
+      "actions": "Thao tác"
+    },
+    "berth": "Bến {{berth}}",
+    "create": "Thêm chuyến",
+    "edit": "Sửa",
+    "editLabel": "Sửa chuyến {{code}}",
+    "loading": "Đang tải danh sách chuyến…",
+    "refreshing": "Đang tải…",
+    "refreshError": "Không tải lại được danh sách. Dữ liệu có thể chưa mới.",
+    "error": "Không tải được danh sách chuyến.",
+    "retry": "Thử lại",
+    "retrying": "Đang thử lại…",
+    "partial": "Đang hiện {{shown}}/{{count}} chuyến",
+    "empty": "Chưa có chuyến nào.",
+    "toast": {
+      "created": "Đã thêm chuyến {{code}}.",
+      "updated": "Đã lưu chuyến {{code}}."
+    },
+    "form": {
+      "createHeading": "Thêm chuyến",
+      "editHeading": "Sửa chuyến",
+      "vesselName": "Tên tàu",
+      "vesselNamePlaceholder": "Ví dụ: MSC ANNA",
+      "voyageNo": "Số chuyến",
+      "voyageNoPlaceholder": "Ví dụ: 245N",
+      "voyageNoHint": "1 đến {{max}} ký tự: chữ không dấu, số, dấu gạch ngang, dấu gạch chéo.",
+      "uppercase": "Chữ thường được lưu thành chữ hoa.",
+      "maxLength": "Tối đa {{max}} ký tự.",
+      "line": "Hãng tàu",
+      "linePlaceholder": "Ví dụ: MSC",
+      "berth": "Bến",
+      "berthPlaceholder": "Chọn bến",
+      "berthHint": "Bến 1: QC15–QC17, phía F. Bến 2: QC18–QC21, phía H.",
+      "schedule": "Lịch tàu",
+      "scheduleHint": "Ngày giờ theo giờ Việt Nam (UTC+7).",
+      "eta": "ETA",
+      "etaHint": "Giờ tàu dự kiến đến.",
+      "etb": "ETB",
+      "etbHint": "Giờ tàu dự kiến cập bến, bằng hoặc sau ETA.",
+      "etd": "ETD",
+      "etdHint": "Giờ tàu dự kiến rời bến, bằng hoặc sau ETB.",
+      "cutoff": "Cut-off",
+      "cutoffHint": "Hạn nhận hàng xuất của chuyến, trước ETB.",
+      "submitCreate": "Thêm chuyến",
+      "submittingCreate": "Đang thêm chuyến…",
+      "submitUpdate": "Lưu chuyến",
+      "submittingUpdate": "Đang lưu chuyến…",
+      "cancel": "Hủy",
+      "summaryCreate": "Chưa thêm được chuyến. Sửa lỗi ở:",
+      "summaryUpdate": "Chưa lưu được chuyến. Sửa lỗi ở:",
+      "reload": "Tải lại",
+      "reloading": "Đang tải lại…",
+      "loading": "Đang tải chuyến…",
+      "loadError": "Không tải được chuyến.",
+      "notFound": "Không tìm thấy chuyến này. Mở lại từ danh sách tàu/chuyến.",
+      "backToList": "Về danh sách tàu/chuyến",
+      "errors": {
+        "vesselNameRequired": "Nhập tên tàu.",
+        "voyageNoRequired": "Nhập số chuyến.",
+        "lineRequired": "Nhập hãng tàu.",
+        "berthRequired": "Chọn bến.",
+        "etaRequired": "Nhập ETA.",
+        "etbRequired": "Nhập ETB.",
+        "etdRequired": "Nhập ETD.",
+        "cutoffRequired": "Nhập cut-off.",
+        "tooLong": "Tối đa {{max}} ký tự.",
+        "invalidCharacter": "Có ký tự không hợp lệ.",
+        "voyageNoInvalid": "Số chuyến dài 1 đến {{max}} ký tự, chỉ gồm chữ không dấu, số, dấu gạch ngang và dấu gạch chéo, có ít nhất một chữ hoặc số (vd. 245N, 2611-S).",
+        "momentInvalid": "Nhập đủ ngày và giờ.",
+        "etbBeforeEta": "ETB phải bằng hoặc sau ETA.",
+        "etdBeforeEtb": "ETD phải bằng hoặc sau ETB.",
+        "cutoffNotBeforeEtb": "Cut-off phải trước ETB."
+      }
+    }
   },
   "blocks": {
     "directions": {

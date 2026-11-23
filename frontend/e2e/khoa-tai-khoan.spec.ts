@@ -1048,10 +1048,10 @@ test('đặt lại rồi rời bảng khi máy chủ chưa trả lời: quay l�
   gate.resolve()
   await expect(toast(page, fill(accounts.toast.passwordReset, { username: account.username }))).toBeVisible()
 
-  // Quay lại bảng ("Quản trị" mở mục đầu D9 · Cấu hình bãi, rồi subnav "Tài khoản"): dải mật
+  // Quay lại bảng ("Quản trị" mở mục đầu D4 · Tàu/chuyến, rồi subnav "Tài khoản"): dải mật
   // khẩu tạm của lần đặt lại vẫn hiện (một lần).
   await mainNav.getByRole('link', { name: common.shell.groups['quan-tri'], exact: true }).click()
-  await expect(page).toHaveURL(/\/quan-tri\/cau-hinh-bai$/)
+  await expect(page).toHaveURL(/\/quan-tri\/tau-chuyen$/)
   await page
     .getByRole('navigation', { name: common.admin.subnav })
     .getByRole('link', { name: common.shell.screens['tai-khoan'], exact: true })

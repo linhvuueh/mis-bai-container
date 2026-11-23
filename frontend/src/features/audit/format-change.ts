@@ -1,4 +1,4 @@
-import { formatInteger } from '@/lib/format'
+import { formatDateTime, formatInteger } from '@/lib/format'
 
 // Chữ của một bản ghi nhật ký (S3): nhãn hành động, loại đối tượng, dòng "trước → sau".
 // Hàm thuần; nhãn lấy từ file dịch (nhóm `audit.*`) và được truyền vào.
@@ -43,6 +43,10 @@ type Snapshot = Readonly<Record<string, unknown>> | null
  *  cá nhân. */
 export const PERSONAL_FIELDS_KEY = 'changed_personal_fields'
 
+/** Khóa mang thời điểm ISO-8601 (máy chủ ghi theo UTC): lịch của chuyến tàu (story 2.3). Hiện
+ *  theo giờ Việt Nam như cột "Lúc nào", ví dụ "14:00:00 15/11/2026". */
+export const DATE_TIME_KEYS: ReadonlySet<string> = new Set(['eta', 'etb', 'etd', 'cutoff'])
+
 /** Mỗi khóa của `before` ∪ `after` một dòng (khóa của `before` trước, rồi khóa chỉ có ở
  *  `after`), dạng "Nhãn: trước → sau". Khóa lạ hiện tên khóa. Riêng danh sách trường cá
  *  nhân đã đổi là "Nhãn: tên trường, tên trường" (nhãn tiếng Việt, nối bằng dấu phẩy). */
@@ -73,14 +77,19 @@ function valueAt(snapshot: Snapshot, key: string): unknown {
   return snapshot && Object.hasOwn(snapshot, key) ? snapshot[key] : undefined
 }
 
-/** Boolean là Có/Không; thiếu, null hoặc chuỗi rỗng là "—"; mã enum của khóa có nhãn giá trị
- *  (vai trò, hướng hàng, khu đặc biệt, loại và trạng thái thiết bị) theo nhãn tiếng Việt; chuỗi
- *  giữ nguyên; số nguyên có dấu chấm ngăn hàng nghìn (1.800), số khác giữ nguyên; danh sách
- *  chuỗi (block phụ trách của RTG) nối bằng dấu phẩy như cột của D10 ("F5, F6"), danh sách rỗng
- *  là "—"; giá trị khác (object, mảng lẫn kiểu) là JSON gọn. */
+/** Boolean là Có/Không; thiếu, null hoặc chuỗi rỗng là "—"; thời điểm của khóa ngày giờ
+ *  (`DATE_TIME_KEYS`) theo giờ Việt Nam; mã enum của khóa có nhãn giá trị (vai trò, hướng hàng,
+ *  khu đặc biệt, loại và trạng thái thiết bị) theo nhãn tiếng Việt; chuỗi giữ nguyên; số nguyên
+ *  có dấu chấm ngăn hàng nghìn (1.800), số khác giữ nguyên; danh sách chuỗi (block phụ trách của
+ *  RTG) nối bằng dấu phẩy như cột của D10 ("F5, F6"), danh sách rỗng là "—"; giá trị khác
+ *  (object, mảng lẫn kiểu) là JSON gọn. */
 function formatValue(key: string, value: unknown, labels: ChangeLabels): string {
   if (value === undefined || value === null || value === '') return labels.empty
   if (typeof value === 'boolean') return value ? labels.yes : labels.no
+  // Thời điểm không đọc được (bản ghi lạ) thì giữ nguyên chuỗi.
+  if (typeof value === 'string' && DATE_TIME_KEYS.has(key) && Number.isFinite(Date.parse(value))) {
+    return formatDateTime(value)
+  }
   if (typeof value === 'string') return stringValue(key, value, labels)
   // Số nguyên theo vi-VN như trên màn (1.800), cùng cách hiện với D9.
   if (typeof value === 'number') return Number.isInteger(value) ? formatInteger(value) : String(value)

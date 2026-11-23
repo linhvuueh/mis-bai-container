@@ -1,5 +1,6 @@
 import type { ActorKind, ListAuditEntriesData } from '@/client'
 import { APP_TIME_ZONE } from '@/lib/format'
+import { serverNow } from '@/lib/server-clock'
 
 // Luật URL của S3 · Nhật ký (một chỗ duy nhất): search params ↔ query của
 // GET /api/audit-entries, ranh ngày theo giờ Việt Nam. Hàm thuần, không gọi API.
@@ -110,8 +111,10 @@ export const NO_OBJECT_FILTER = {
 
 export const NO_TIME_FILTER = { tu: undefined, den: undefined } as const satisfies Partial<AuditSearch>
 
-/** Ngày hôm nay (YYYY-MM-DD) theo giờ Việt Nam, dù trình duyệt ở múi nào. */
-export function todayInVietnam(now: Date = new Date()): string {
+/** Ngày hôm nay (YYYY-MM-DD) theo giờ Việt Nam, dù trình duyệt ở múi nào. Mặc định tính theo giờ
+ *  máy chủ đã hiệu chỉnh (src/lib/server-clock.ts), không theo đồng hồ máy khách: dùng cho "Hôm
+ *  nay", "7 ngày qua", "30 ngày qua" (`presetRange`) và nhãn chip "Thời gian". */
+export function todayInVietnam(now: Date = new Date(serverNow())): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: APP_TIME_ZONE,
     year: 'numeric',

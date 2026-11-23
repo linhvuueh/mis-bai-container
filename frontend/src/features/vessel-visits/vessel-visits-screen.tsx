@@ -1,0 +1,292 @@
+import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { OctagonX, Plus } from 'lucide-react'
+import { useEffect, useRef, type Ref } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { listVesselVisits, type VesselVisitOut } from '@/client'
+import { Button } from '@/components/ui/button'
+import { Chip } from '@/components/ui/chip'
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table'
+import { AdminFrame } from '@/features/admin/admin-frame'
+import { SCREENS } from '@/features/shell/screens'
+import { VESSEL_VISIT_LIST_LIMIT, vesselVisitKeys } from '@/features/vessel-visits/queries'
+import { CREATE_VESSEL_VISIT, isCutoffNear, UPDATE_VESSEL_VISIT, visitCode } from '@/features/vessel-visits/rules'
+import { unwrap } from '@/lib/api'
+import { toApiError, type ApiError } from '@/lib/errors'
+import { formatCutoff, formatShortDateTime } from '@/lib/format'
+import type { Me } from '@/lib/me'
+import { metaQuery } from '@/lib/meta'
+import { useServerNow } from '@/lib/server-clock'
+
+// D4 · Tàu/chuyến (FR-01, UX-DR55), mục đầu của trang Quản trị (subnav trước "Cấu hình bãi").
+// Bề mặt: Vận hành, máy tính · Núm 2/2/8 · Theme: theo nút Sáng/Tối. Câu hỏi chính: chuyến nào
+// sắp cut-off? Khối lớn nhất là bảng chuyến (data-table, ETA sớm trước như máy chủ trả): tàu
+// ("MSC ANNA / 245N"), hãng tàu, bến, ETA, ETB, ETD (giờ ngắn "14:00 15/11"), cut-off đếm ngược
+// kèm giờ ("còn 4 giờ 20 phút · 14:00 15/11"; đã qua: "Đã qua cut-off · 14:00 15/11").
+//
+// Đếm ngược theo giờ máy chủ (src/lib/server-clock.ts, độ lệch đo từ GET /api/meta), tự cập nhật
+// ở đầu mỗi phút, không nằm trong vùng `aria-live`. Còn ≤ `cutoff_warning_hours` (GET /api/meta)
+// thì ô cut-off là `chip-warning`; chưa tới ngưỡng hay đã qua thì chữ thường.
+//
+// Dữ liệu từ GET /api/vessel-visits?limit=200 qua client sinh (không phân trang); tổng lớn hơn
+// số dòng thì ghi "Đang hiện n/tổng chuyến". Trạng thái: lần tải đầu (cả meta) là skeleton; tải
+// lại giữ dòng cũ với `aria-busy`, nạp lại ngầm lỗi thì giữ dòng cũ và dòng trạng thái báo dữ
+// liệu có thể chưa mới; lỗi tải lần đầu là thông điệp kèm "Thử lại". Chưa có chuyến: "Chưa có
+// chuyến nào." (Điều độ/Quản trị có nút chính ngay trên).
+//
+// Điều độ/Quản trị (theo `me.permissions`): nút chính "Thêm chuyến" (trang riêng), cột cuối mỗi
+// hàng có link "Sửa" (trang riêng). Quản lý chỉ xem: không có nút chính, không có cột thao tác
+// (ẩn hẳn, không hiện nút xám). Không hủy chuyến, không số lệnh, không import (Epic 6).
+
+export function VesselVisitsScreen({ me }: { me: Me }) {
+  const { t } = useTranslation()
+  const canCreate = me.permissions.includes(CREATE_VESSEL_VISIT)
+
+  const visits = useQuery({
+    queryKey: vesselVisitKeys.list,
+    queryFn: () => unwrap(listVesselVisits({ query: { limit: VESSEL_VISIT_LIST_LIMIT } })),
+    // Lỗi thì hiện ngay kèm "Thử lại"; không tự tải lại khi quay lại tab.
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+  // Ngưỡng cảnh báo và độ lệch đồng hồ. Cùng tùy chọn với bộ theo dõi phiên (src/lib/session.ts:
+  // thử lại mãi), để hai nơi đọc meta không giành nhau cách thử lại; meta thường đã có sẵn trong
+  // cache từ lúc đăng nhập.
+  const meta = useQuery({ ...metaQuery, retry: true })
+
+  const createRef = useRef<HTMLAnchorElement>(null)
+  const tableRef = useRef<HTMLDivElement>(null)
+  const errorRef = useRef<HTMLDivElement>(null)
+  // "Thử lại" biến mất khi dữ liệu về: đưa focus tới vùng bảng (hoặc nút của thông báo lỗi nếu
+  // vẫn lỗi) thay vì để rơi về <body>.
+  const restoreFocus = useRef(false)
+  const settled = !visits.isPending && !visits.isFetching && meta.data !== undefined
+
+  useEffect(() => {
+    if (!settled || !restoreFocus.current) return
+    restoreFocus.current = false
+    const active = document.activeElement
+    if (active && active !== document.body) return
+    const errorAction = errorRef.current?.querySelector<HTMLElement>('button')
+    const target = errorAction ?? tableRef.current ?? createRef.current
+    target?.focus()
+  }, [settled])
+
+  const page = visits.data
+  const warningHours = meta.data?.cutoff_warning_hours
+  const firstLoad = visits.isPending || warningHours === undefined
+  const busy = visits.isSuccess && visits.isFetching
+  const shown = page?.items.length ?? 0
+  // Nạp lại ngầm lỗi (bảng cũ vẫn hiện): báo dữ liệu có thể chưa mới.
+  const statusText = firstLoad
+    ? t('vesselVisits.loading')
+    : busy
+      ? t('vesselVisits.refreshing')
+      : visits.isError && page !== undefined
+        ? t('vesselVisits.refreshError')
+        : ''
+
+  return (
+    <AdminFrame me={me} heading={t(SCREENS['/quan-tri/tau-chuyen'].titleKey)}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {canCreate && (
+          <Button asChild>
+            <Link ref={createRef} to="/quan-tri/tau-chuyen/them">
+              <Plus aria-hidden="true" />
+              {t('vesselVisits.create')}
+            </Link>
+          </Button>
+        )}
+        {page && page.count > shown && (
+          <p className="body-sm text-slate">{t('vesselVisits.partial', { shown, count: page.count })}</p>
+        )}
+        <p role="status" className="label text-muted-foreground">
+          {statusText}
+        </p>
+      </div>
+
+      {/* Lỗi tải chỉ thay bảng khi chưa có dữ liệu; nạp lại ngầm lỗi thì giữ bảng đang có. */}
+      {visits.isError && page === undefined ? (
+        <LoadError
+          ref={errorRef}
+          error={toApiError(visits.error)}
+          retrying={visits.isFetching}
+          onRetry={() => {
+            restoreFocus.current = true
+            void visits.refetch()
+          }}
+        />
+      ) : page && page.items.length === 0 ? (
+        <p role="status" className="body rounded-xl bg-panel p-4 text-pretty text-slate sm:p-6">
+          {t('vesselVisits.empty')}
+        </p>
+      ) : (
+        <VesselVisitsTable
+          ref={tableRef}
+          me={me}
+          items={firstLoad ? [] : (page?.items ?? [])}
+          loading={firstLoad}
+          busy={busy}
+          warningHours={warningHours ?? 0}
+        />
+      )}
+    </AdminFrame>
+  )
+}
+
+interface VesselVisitsTableProps {
+  me: Me
+  items: readonly VesselVisitOut[]
+  loading: boolean
+  busy: boolean
+  /** `cutoff_warning_hours` của GET /api/meta. */
+  warningHours: number
+  ref?: Ref<HTMLDivElement>
+}
+
+function VesselVisitsTable({ me, items, loading, busy, warningHours, ref }: VesselVisitsTableProps) {
+  const { t } = useTranslation()
+  const canUpdate = me.permissions.includes(UPDATE_VESSEL_VISIT)
+  // Giờ máy chủ, đổi ở đầu mỗi phút: chỉ bảng vẽ lại, không đọc lại API.
+  const now = useServerNow()
+
+  const time = (value: string) => (
+    <time dateTime={value} className="tabular-nums">
+      {formatShortDateTime(value)}
+    </time>
+  )
+  // Giờ và ngày trên một dòng; 1024–1279px nhường chỗ cho cột tàu và cột cut-off: giờ và ngày được
+  // xuống hai dòng, chỉ ngắt ở khoảng trắng (không cắt giữa "14:00" hay "15/11").
+  const timeColumn = 'whitespace-nowrap lg:max-xl:whitespace-normal [overflow-wrap:normal]'
+
+  const columns: DataTableColumn<VesselVisitOut>[] = [
+    {
+      id: 'vessel',
+      header: t('vesselVisits.columns.vessel'),
+      className: 'max-lg:min-w-40',
+      cell: (visit) => <span className="font-medium">{visitCode(visit)}</span>,
+    },
+    {
+      id: 'line',
+      header: t('vesselVisits.columns.line'),
+      // 1024–1279px giữ 80px: tên hãng ngắn ("Evergreen", "CMA CGM") không bị cắt giữa chữ.
+      className: 'max-lg:min-w-32 lg:max-xl:min-w-20',
+      cell: (visit) => visit.line,
+    },
+    {
+      id: 'berth',
+      header: t('vesselVisits.columns.berth'),
+      className: 'whitespace-nowrap',
+      cell: (visit) => t('vesselVisits.berth', { berth: visit.berth }),
+    },
+    {
+      id: 'eta',
+      header: t('vesselVisits.columns.eta'),
+      sort: 'ascending',
+      className: timeColumn,
+      cell: (visit) => time(visit.eta),
+    },
+    {
+      id: 'etb',
+      header: t('vesselVisits.columns.etb'),
+      className: timeColumn,
+      cell: (visit) => time(visit.etb),
+    },
+    {
+      id: 'etd',
+      header: t('vesselVisits.columns.etd'),
+      className: timeColumn,
+      cell: (visit) => time(visit.etd),
+    },
+    {
+      id: 'cutoff',
+      header: t('vesselVisits.columns.cutoff'),
+      // Đếm ngược và giờ: từ 1280px trên một dòng (chip không gãy); hẹp hơn thì chỉ xuống dòng ở
+      // khoảng trắng, không cắt giữa chữ. 1024–1279px giữ 192px để chip không gãy quá hai dòng;
+      // cột tàu nhường chỗ (tổng độ rộng tối thiểu các cột vẫn vừa khung 1024px).
+      className: 'max-lg:min-w-56 lg:max-xl:min-w-48 [overflow-wrap:normal] xl:whitespace-nowrap',
+      cell: (visit) => <CutoffCell cutoff={visit.cutoff} now={now} warningHours={warningHours} />,
+    },
+  ]
+  if (canUpdate) {
+    columns.push({
+      id: 'actions',
+      header: <span className="sr-only">{t('vesselVisits.columns.actions')}</span>,
+      className: 'whitespace-nowrap',
+      cell: (visit) => (
+        <Button asChild variant="secondary" size="row">
+          <Link
+            to="/quan-tri/tau-chuyen/$id"
+            params={{ id: String(visit.id) }}
+            aria-label={t('vesselVisits.editLabel', { code: visitCode(visit) })}
+          >
+            {t('vesselVisits.edit')}
+          </Link>
+        </Button>
+      ),
+    })
+  }
+
+  return (
+    <DataTable
+      ref={ref}
+      label={t('vesselVisits.tableLabel')}
+      columns={columns}
+      rows={items}
+      rowKey={(visit) => visit.id}
+      loading={loading}
+      busy={busy}
+    />
+  )
+}
+
+interface CutoffCellProps {
+  cutoff: string
+  /** Giờ máy chủ (ms). */
+  now: number
+  warningHours: number
+}
+
+/** Cut-off đếm ngược kèm giờ; còn ≤ ngưỡng thì `chip-warning` (icon tam giác và chữ, không chỉ
+ *  có màu). */
+function CutoffCell({ cutoff, now, warningHours }: CutoffCellProps) {
+  const text = (
+    <time dateTime={cutoff} className="tabular-nums">
+      {formatCutoff(cutoff, now)}
+    </time>
+  )
+  if (!isCutoffNear(cutoff, now, warningHours)) return text
+  return (
+    <Chip variant="warning" className="[overflow-wrap:normal]">
+      {text}
+    </Chip>
+  )
+}
+
+interface LoadErrorProps {
+  error: ApiError
+  retrying: boolean
+  onRetry: () => void
+  ref?: Ref<HTMLDivElement>
+}
+
+/** Lỗi tải bảng: câu chung, câu của máy chủ (hoặc lỗi mạng), nút "Thử lại". */
+function LoadError({ error, retrying, onRetry, ref }: LoadErrorProps) {
+  const { t } = useTranslation()
+
+  return (
+    <div ref={ref} role="alert" className="flex flex-col items-start gap-3 rounded-xl bg-panel p-4 sm:p-6">
+      <div className="flex flex-col gap-1">
+        <p className="body flex items-start gap-2 font-medium text-destructive">
+          <OctagonX aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+          <span>{t('vesselVisits.error')}</span>
+        </p>
+        <p className="body-sm text-pretty text-slate">{error.message}</p>
+      </div>
+      <Button variant="secondary" pending={retrying} onClick={onRetry}>
+        {retrying ? t('vesselVisits.retrying') : t('vesselVisits.retry')}
+      </Button>
+    </div>
+  )
+}

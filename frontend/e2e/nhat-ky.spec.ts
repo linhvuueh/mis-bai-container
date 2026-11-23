@@ -158,6 +158,15 @@ async function mockAudit(
   return seen
 }
 
+/** GET /api/meta thật (đọc một lần lúc đặt route), chỉ thay `server_now`: "bây giờ" của máy chủ
+ *  mà SPA dùng (src/lib/server-clock.ts) biết trước. */
+async function mockServerNow(page: Page, serverNow: string) {
+  const response = await page.request.get('/api/meta')
+  expect(response.status(), 'GET /api/meta').toBe(200)
+  const json = { ...((await response.json()) as Record<string, unknown>), server_now: serverNow }
+  await page.route('**/api/meta', (route) => route.fulfill({ json }))
+}
+
 function deferred() {
   let resolve: () => void = () => {}
   const promise = new Promise<void>((done) => {
@@ -427,8 +436,10 @@ test('lọc: chip, tên ở cột Ai, "Hôm nay", "Tự chọn"; URL đổi, b�
 }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
   // Cố định đồng hồ lúc ngày UTC (20/11) khác ngày Việt Nam (01:00 ngày 21/11): "Hôm nay" tính
-  // theo múi trình duyệt (UTC) sẽ lệch một ngày.
+  // theo múi trình duyệt (UTC) sẽ lệch một ngày. "Hôm nay" theo giờ máy chủ (`server_now` của
+  // GET /api/meta), nên máy chủ giả cùng mốc đó.
   await page.clock.setFixedTime(new Date('2026-11-20T18:00:00Z'))
+  await mockServerNow(page, '2026-11-20T18:00:00Z')
   await mockAudit(page, () => ({ json: pageOf(ENTRIES) }))
   await page.goto('/nhat-ky?trang=abc')
   await expect(bodyRows(page)).toHaveCount(3)
@@ -547,6 +558,25 @@ test('lọc: chip, tên ở cột Ai, "Hôm nay", "Tự chọn"; URL đổi, b�
   expect(sent(await request)).toEqual({ from: '2026-11-10T00:00:00+07:00', to: '2026-11-16T00:00:00+07:00' })
   await expect(clearChip(page, audit.filters.time, '10/11/2026 – 15/11/2026')).toBeFocused()
   expect(Object.fromEntries(new URL(page.url()).searchParams)).toEqual({ tu: '2026-11-10', den: '2026-11-15' })
+
+  // Đồng hồ máy khách chậm 1 giờ 30 phút, còn ở 23:30 ngày 20/11 giờ Việt Nam, trong khi máy chủ
+  // đã sang 01:00 ngày 21/11: "Hôm nay" (request và nhãn chip) vẫn là 21/11 theo giờ máy chủ. Tải
+  // lại trang để SPA đo lại độ lệch đồng hồ.
+  await page.clock.setFixedTime(new Date('2026-11-20T16:30:00Z'))
+  await page.goto('/nhat-ky')
+  expect(
+    await page.evaluate<string>("new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(Date.now())"),
+    'ngày theo đồng hồ máy khách',
+  ).toBe('2026-11-20')
+  await expect(bodyRows(page)).toHaveCount(3)
+  await chip(page, audit.filters.time).click()
+  request = nextAuditQuery(page)
+  await page
+    .getByRole('dialog', { name: audit.filters.time })
+    .getByRole('button', { name: audit.filters.today, exact: true })
+    .click()
+  expect(sent(await request)).toEqual({ from: '2026-11-21T00:00:00+07:00', to: '2026-11-22T00:00:00+07:00' })
+  await expect(clearChip(page, audit.filters.time, audit.filters.today)).toBeVisible()
   await context.close()
 })
 

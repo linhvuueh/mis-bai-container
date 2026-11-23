@@ -369,7 +369,7 @@ test.beforeAll(async ({ browser }) => {
 // I/O Matrix
 // ---------------------------------------------------------------------------------------
 
-test('mở D10: "Thiết bị" là mục subnav giữa "Cấu hình bãi" và "Tài khoản"; bảng mã, loại, trạng thái ("Bảo trì" là chip-paused, "Hoạt động" chữ thường), block phụ trách; nút theo loại', async ({
+test('mở D10: "Thiết bị" là mục subnav sau "Tàu/chuyến", "Cấu hình bãi", trước "Tài khoản"; bảng mã, loại, trạng thái ("Bảo trì" là chip-paused, "Hoạt động" chữ thường), block phụ trách; nút theo loại', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
@@ -382,16 +382,17 @@ test('mở D10: "Thiết bị" là mục subnav giữa "Cấu hình bãi" và "T
   }))
   await page.goto('/quan-tri/cau-hinh-bai')
   const items = subnav(page).getByRole('link')
-  await expect(items).toHaveText([screens['cau-hinh-bai'], screens['thiet-bi'], screens['tai-khoan']])
-  await items.nth(1).click()
+  await expect(items).toHaveText([screens['tau-chuyen'], screens['cau-hinh-bai'], screens['thiet-bi'], screens['tai-khoan']])
+  await items.nth(2).click()
 
   await expect(page).toHaveURL(LIST_URL)
   await expect(heading(page)).toHaveText(screens['thiet-bi'])
   await expect(heading(page)).toBeFocused()
   await expect(page).toHaveTitle(fill(common.app.documentTitle, { page: screens['thiet-bi'] }))
   await expect(adminNavLink(page)).toHaveAttribute('aria-current', 'page')
-  await expect(items.nth(1)).toHaveAttribute('aria-current', 'page')
+  await expect(items.nth(2)).toHaveAttribute('aria-current', 'page')
   await expect(items.first()).not.toHaveAttribute('aria-current', 'page')
+  await expect(items.nth(1)).not.toHaveAttribute('aria-current', 'page')
 
   // Bảng: đủ cột theo thứ tự, dòng theo thứ tự máy chủ trả (STS trước RTG).
   await expect(table(page).getByRole('columnheader')).toHaveText(Object.values(eq.columns))
@@ -939,7 +940,7 @@ test('mã sai: /quan-tri/thiet-bi/x y (và rtg-07, A, cả trang gán block) th�
   await context.close()
 })
 
-test('Quản lý: D10 chỉ xem (không nút thêm, không cột thao tác); subnav "Cấu hình bãi", "Thiết bị"; trang con thấy X1, không gọi API; API ghi 403; chưa có thiết bị thì chỉ câu', async ({
+test('Quản lý: D10 chỉ xem (không nút thêm, không cột thao tác); subnav "Tàu/chuyến", "Cấu hình bãi", "Thiết bị"; trang con thấy X1, không gọi API; API ghi 403; chưa có thiết bị thì chỉ câu', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'MANAGER')
@@ -950,7 +951,7 @@ test('Quản lý: D10 chỉ xem (không nút thêm, không cột thao tác); sub
   await mockList(page, () => ({ json: listJson(state.items) }))
   await page.goto(SESSIONS.MANAGER.home)
   await adminNavLink(page).click()
-  await expect(subnav(page).getByRole('link')).toHaveText([screens['cau-hinh-bai'], screens['thiet-bi']])
+  await expect(subnav(page).getByRole('link')).toHaveText([screens['tau-chuyen'], screens['cau-hinh-bai'], screens['thiet-bi']])
   await subnav(page).getByRole('link', { name: screens['thiet-bi'], exact: true }).click()
   await expect(page).toHaveURL(LIST_URL)
   await expect(heading(page)).toHaveText(screens['thiet-bi'])

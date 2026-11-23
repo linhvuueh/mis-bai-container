@@ -42,9 +42,20 @@ export const SCREENS = {
   '/bao-cao': { titleKey: 'shell.screens.bao-cao', roles: ['MANAGER'], width: 'full' },
   // S3 · Nhật ký (story 1.6): cùng tập vai trò với dòng `list_audit_entries` của ma trận quyền.
   '/nhat-ky': { titleKey: 'shell.screens.nhat-ky', roles: ['DISPATCHER_ADMIN', 'MANAGER'], width: 'full' },
-  // D9 · Cấu hình bãi (story 2.1), mục đầu của Quản trị (trước "Tài khoản" theo thứ tự UX):
-  // cùng tập vai trò với dòng `list_blocks` của ma trận quyền. Quản lý chỉ xem; nút nạp, link
-  // "Sửa" và trang sửa theo `me.permissions` (`load_default_blocks`, `update_block_layout`).
+  // D4 · Tàu/chuyến (story 2.3), mục đầu của Quản trị (trước "Cấu hình bãi" theo thứ tự UX), nơi
+  // /quan-tri chuyển tới. Màn chỉ cho Điều độ/Quản trị và Quản lý (API `list_vessel_visits` còn
+  // cho Khách hàng, GATE, nhưng màn của họ ở Epic 3). Quản lý chỉ xem; nút "Thêm chuyến", link
+  // "Sửa" và trang con theo `me.permissions` (`create_vessel_visit`, `update_vessel_visit`).
+  '/quan-tri/tau-chuyen': {
+    titleKey: 'shell.screens.tau-chuyen',
+    roles: ['DISPATCHER_ADMIN', 'MANAGER'],
+    width: 'full',
+    group: 'quan-tri',
+    nested: true,
+  },
+  // D9 · Cấu hình bãi (story 2.1), sau "Tàu/chuyến", trước "Thiết bị" và "Tài khoản": cùng tập
+  // vai trò với dòng `list_blocks` của ma trận quyền. Quản lý chỉ xem; nút nạp, link "Sửa" và
+  // trang sửa theo `me.permissions` (`load_default_blocks`, `update_block_layout`).
   '/quan-tri/cau-hinh-bai': {
     titleKey: 'shell.screens.cau-hinh-bai',
     roles: ['DISPATCHER_ADMIN', 'MANAGER'],

@@ -1,8 +1,14 @@
+import i18n from '@/lib/i18n'
+
 // Định dạng hiển thị dùng chung (AD-27): luôn theo giờ Việt Nam, vi-VN, 24 giờ.
 // Máy chủ lưu và trả giờ UTC dạng ISO-8601 có múi giờ; chỉ đổi múi khi hiển thị.
 
 export const APP_LOCALE = 'vi-VN'
 export const APP_TIME_ZONE = 'Asia/Ho_Chi_Minh'
+/** Giờ Việt Nam cố định UTC+7 (không có giờ mùa hè): múi của ô ngày giờ gửi lên máy chủ. */
+export const APP_UTC_OFFSET = '+07:00'
+
+const MINUTE_MS = 60_000
 
 const dateTimeFormatter = new Intl.DateTimeFormat(APP_LOCALE, {
   timeZone: APP_TIME_ZONE,
@@ -15,9 +21,102 @@ const dateTimeFormatter = new Intl.DateTimeFormat(APP_LOCALE, {
   hourCycle: 'h23',
 })
 
+function toDate(value: string | Date): Date {
+  return typeof value === 'string' ? new Date(value) : value
+}
+
 /** Ngày giờ đầy đủ, ví dụ "17:05:09 17/11/2026". */
 export function formatDateTime(value: string | Date): string {
-  return dateTimeFormatter.format(typeof value === 'string' ? new Date(value) : value)
+  return dateTimeFormatter.format(toDate(value))
+}
+
+// Các phần (năm, tháng, ngày, giờ, phút) theo giờ Việt Nam, để ghép giờ ngắn và giá trị ô
+// `datetime-local` đúng một dạng, không phụ thuộc mẫu ngày giờ của trình duyệt.
+const partsFormatter = new Intl.DateTimeFormat(APP_LOCALE, {
+  timeZone: APP_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+
+interface AppParts {
+  year: string
+  month: string
+  day: string
+  hour: string
+  minute: string
+}
+
+function appParts(value: string | Date): AppParts {
+  const parts = partsFormatter.formatToParts(toDate(value))
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? ''
+  return {
+    year: part('year').padStart(4, '0'),
+    month: part('month'),
+    day: part('day'),
+    hour: part('hour'),
+    minute: part('minute'),
+  }
+}
+
+/** Giờ ngắn theo giờ Việt Nam: giờ:phút rồi ngày/tháng, ví dụ "14:00 15/11". */
+export function formatShortDateTime(value: string | Date): string {
+  const { hour, minute, day, month } = appParts(value)
+  return `${hour}:${minute} ${day}/${month}`
+}
+
+/** Giá trị ô `datetime-local` theo giờ Việt Nam (bỏ giây), dù trình duyệt ở múi giờ nào, ví dụ
+ *  "2026-11-15T07:00:00Z" → "2026-11-15T14:00". */
+export function toAppDateTimeInput(value: string | Date): string {
+  const { year, month, day, hour, minute } = appParts(value)
+  return `${year}-${month}-${day}T${hour}:${minute}`
+}
+
+const DATE_TIME_INPUT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?$/
+
+/** ISO-8601 kèm múi giờ Việt Nam từ giá trị ô `datetime-local` (luôn hiểu là giờ Việt Nam, dù
+ *  trình duyệt ở múi giờ nào), ví dụ "2026-11-15T14:00" → "2026-11-15T14:00:00+07:00". Rỗng
+ *  hoặc không đọc được thì null. */
+export function fromAppDateTimeInput(value: string): string | null {
+  const match = DATE_TIME_INPUT.exec(value.trim())
+  if (!match) return null
+  const [, year, month, day, hour, minute, second = '00'] = match
+  const iso = `${year}-${month}-${day}T${hour}:${minute}:${second}${APP_UTC_OFFSET}`
+  return Number.isFinite(Date.parse(iso)) ? iso : null
+}
+
+/** Thời gian còn lại, làm tròn lên theo phút: dưới 1 giờ "còn 45 phút"; dưới 48 giờ "còn 4 giờ
+ *  20 phút" (tròn giờ thì "còn 5 giờ"); từ 48 giờ "còn 3 ngày 2 giờ" (tròn ngày thì "còn 3
+ *  ngày"). Đã hết (≤ 0) thì null. */
+export function formatRemaining(ms: number): string | null {
+  if (!(ms > 0)) return null
+  const totalMinutes = Math.ceil(ms / MINUTE_MS)
+  if (totalMinutes < 60) return i18n.t('format.remaining.minutes', { minutes: totalMinutes })
+  const totalHours = Math.floor(totalMinutes / 60)
+  if (totalHours < 48) {
+    const minutes = totalMinutes % 60
+    return minutes === 0
+      ? i18n.t('format.remaining.hours', { hours: totalHours })
+      : i18n.t('format.remaining.hoursMinutes', { hours: totalHours, minutes })
+  }
+  const days = Math.floor(totalHours / 24)
+  const hours = totalHours % 24
+  return hours === 0
+    ? i18n.t('format.remaining.days', { days })
+    : i18n.t('format.remaining.daysHours', { days, hours })
+}
+
+/** Cut-off kèm đếm ngược theo `now` (giờ máy chủ, src/lib/server-clock.ts): "còn 4 giờ 20 phút
+ *  · 14:00 15/11"; đã qua thì "Đã qua cut-off · 14:00 15/11". */
+export function formatCutoff(cutoff: string | Date, now: number): string {
+  const time = formatShortDateTime(cutoff)
+  const remaining = formatRemaining(toDate(cutoff).getTime() - now)
+  return remaining === null
+    ? i18n.t('format.cutoff.passed', { time })
+    : i18n.t('format.cutoff.remaining', { remaining, time })
 }
 
 // Ngày lịch (YYYY-MM-DD, không có giờ) đã là ngày theo giờ Việt Nam: chỉ định dạng, không

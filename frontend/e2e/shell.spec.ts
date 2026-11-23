@@ -7,8 +7,9 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 // màn nằm ở e2e/login.spec.ts; X1 khi chưa đăng nhập ở e2e/home.spec.ts. Cuối file là các
 // dòng frontend của I/O Matrix story 1.5 (hết phiên, báo trước, gia hạn, quay lại đúng chỗ).
 //
-// Mỗi vai trò chỉ đăng nhập một lần (test đầu tiên), các test sau dùng lại phiên đó: máy
-// chủ chặn khi có hơn 30 lần đăng nhập mỗi phút theo IP (mặc định của allauth), và mọi file
+// Mỗi vai trò chỉ đăng nhập một lần (năm test đầu, mỗi vai trò một test), các test sau dùng
+// lại phiên đó: máy chủ chặn khi có hơn 30 lần đăng nhập mỗi phút theo IP (mặc định của
+// allauth), và mọi file
 // e2e cùng chung một IP. Vì vậy các test trong file chạy nối tiếp, đúng thứ tự; test cuối
 // đăng xuất (hủy phiên của Điều độ/Quản trị) nên phải đứng cuối.
 test.describe.configure({ mode: 'serial' })
@@ -63,8 +64,8 @@ const ROLES: Record<
 const ROLE_KEYS = Object.keys(ROLES) as RoleKey[]
 /** Vai trò có thêm mục "Nhật ký" (S3, story 1.6) sau màn đầu. */
 const AUDIT_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
-/** Vai trò có thêm mục "Quản trị" sau "Nhật ký": Điều độ/Quản trị (D9 · Cấu hình bãi, D10 · Thiết
- *  bị, D11 · Tài khoản) và Quản lý (D9, D10 chỉ xem, story 2.1, 2.2). */
+/** Vai trò có thêm mục "Quản trị" sau "Nhật ký": Điều độ/Quản trị (D4 · Tàu/chuyến, D9 · Cấu hình
+ *  bãi, D10 · Thiết bị, D11 · Tài khoản) và Quản lý (D4, D9, D10 chỉ xem, story 2.1–2.3). */
 const ADMIN_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 
 /** Nhãn các mục menu của vai trò, theo thứ tự. */
@@ -83,7 +84,7 @@ const PHONE = { width: 390, height: 844 }
 const THEME_COLOR = { light: '#e5e5e5', dark: '#121212' }
 const DARK_CLASS = /(^|\s)dark(\s|$)/
 
-/** Phiên đã đăng nhập của từng vai trò (chỉ cookie), do test đầu tiên ghi lại. */
+/** Phiên đã đăng nhập của từng vai trò (chỉ cookie), do test đăng nhập của vai trò đó ghi lại. */
 const sessions = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageState']>>['cookies']>()
 
 /** Thay biến `{{tên}}` trong chuỗi dịch. */
@@ -144,10 +145,10 @@ test.beforeAll(() => {
   expect(PASSWORD, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
 })
 
-test('đăng nhập từng vai trò vào đúng màn đầu: h1, trạng thái trống, focus, tiêu đề', async ({
-  browser,
-}) => {
-  for (const role of ROLE_KEYS) {
+// Mỗi vai trò một test (chạy nối tiếp, cùng ghi phiên cho các test sau): cả năm lượt đăng nhập
+// trong một test sát hạn 30 giây khi máy tải nặng (27 giây ở lượt e2e ngày 23/11/2026).
+for (const role of ROLE_KEYS) {
+  test(`đăng nhập ${role} vào đúng màn đầu: h1, trạng thái trống, focus, tiêu đề`, async ({ browser }) => {
     const { username, screen } = ROLES[role]
     const context = await browser.newContext({ viewport: ROLES[role].frame === 'field' ? PHONE : DESKTOP })
     const page = await context.newPage()
@@ -171,8 +172,8 @@ test('đăng nhập từng vai trò vào đúng màn đầu: h1, trạng thái t
 
     sessions.set(role, (await context.storageState()).cookies)
     await context.close()
-  }
-})
+  })
+}
 
 test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối, menu tài khoản', async ({
   browser,
@@ -271,7 +272,7 @@ test('header hiện trường: tên vai trò, nút "Menu"; dialog có Sáng/Tố
   }
 })
 
-test('X1: sai vai trò thì "không có quyền", đường dẫn không có thì "không tìm thấy"; link về màn đầu', async ({
+test('X1: sai vai trò thì "không có quyền" trong khung của vai trò; link về màn đầu', async ({
   browser,
 }) => {
   // GATE mở /bai: X1 không có quyền trong khung của GATE, link về /cong.
@@ -291,17 +292,24 @@ test('X1: sai vai trò thì "không có quyền", đường dẫn không có th�
   await expect(heading(gate.page)).toBeFocused()
   await expect(gate.page).toHaveTitle(title(common.shell.screens.cong))
   await gate.context.close()
+})
 
-  // Mỗi màn đầu chỉ cho đúng vai trò của nó: mọi vai trò mở màn đầu của mọi vai trò khác
-  // (20 cặp).
-  for (const role of ROLE_KEYS) {
+// Mỗi màn đầu chỉ cho đúng vai trò của nó: mọi vai trò mở màn đầu của mọi vai trò khác (20
+// cặp). Một test mỗi vai trò, để mỗi test dưới hạn 30 giây khi cả bộ e2e chạy song song.
+for (const role of ROLE_KEYS) {
+  test(`X1: ${role} mở màn đầu của vai trò khác thì "không có quyền"`, async ({ browser }) => {
     const { context, page } = await openAs(browser, role)
     for (const other of ROLE_KEYS.filter((key) => key !== role)) {
       await page.goto(homePath(other))
       await expect(heading(page), `${role} mở ${homePath(other)}`).toHaveText(common.x1.forbidden.heading)
     }
     await context.close()
-  }
+  })
+}
+
+test('X1: đường dẫn không có thì "không tìm thấy", link về màn đầu; chưa đăng nhập thì về C2', async ({
+  browser,
+}) => {
 
   // Đã đăng nhập, đường dẫn không có: X1 không tìm thấy trong top bar, link về màn đầu.
   const dispatcher = await openAs(browser, 'DISPATCHER_ADMIN')
