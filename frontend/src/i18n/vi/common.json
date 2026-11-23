@@ -12,6 +12,11 @@
   "chipFilter": {
     "clear": "Xóa lọc {{label}}: {{value}}"
   },
+  "reasonField": {
+    "label": "Lý do",
+    "hint": "Lý do ghi vào nhật ký kèm tên người thao tác. Tối đa {{max}} ký tự.",
+    "missing": "Cần lý do để lưu"
+  },
   "roles": {
     "CUSTOMER": "Khách hàng",
     "GATE": "Cổng",
@@ -115,7 +120,10 @@
     "actions": {
       "USER_CREATE": "Tạo tài khoản",
       "USER_UPDATE": "Sửa tài khoản",
-      "USER_INITIAL_PASSWORD_SET": "Đặt mật khẩu lần đầu"
+      "USER_INITIAL_PASSWORD_SET": "Đặt mật khẩu lần đầu",
+      "USER_LOCK": "Khóa tài khoản",
+      "USER_UNLOCK": "Mở khóa tài khoản",
+      "USER_PASSWORD_RESET": "Đặt lại mật khẩu"
     },
     "objectTypes": {
       "User": "Tài khoản"
@@ -125,7 +133,8 @@
       "must_change_password": "Phải đổi mật khẩu",
       "company": "Doanh nghiệp",
       "tax_code": "Mã số thuế",
-      "changed_personal_fields": "Thông tin cá nhân đã đổi"
+      "changed_personal_fields": "Thông tin cá nhân đã đổi",
+      "is_active": "Đang hoạt động"
     },
     "personalFields": {
       "name": "Họ tên",
@@ -196,6 +205,35 @@
     "neverLoggedIn": "Chưa đăng nhập",
     "edit": "Sửa",
     "editLabel": "Sửa tài khoản {{username}}",
+    "lock": "Khóa tài khoản",
+    "lockLabel": "Khóa tài khoản {{username}}",
+    "unlock": "Mở khóa tài khoản",
+    "unlockLabel": "Mở khóa tài khoản {{username}}",
+    "resetPassword": "Đặt lại mật khẩu",
+    "resetPasswordLabel": "Đặt lại mật khẩu của {{username}}",
+    "lastAdminLock": "Không khóa được: đây là tài khoản Điều độ/Quản trị cuối cùng còn hoạt động.",
+    "ownReset": "Nhờ một Điều độ/Quản trị khác đặt lại mật khẩu của bạn.",
+    "actions": {
+      "lock": {
+        "question": "Khóa tài khoản {{username}}? Người này bị đăng xuất ngay và không đăng nhập được cho tới khi mở khóa.",
+        "submit": "Khóa tài khoản",
+        "submitting": "Đang khóa…",
+        "placeholder": "Ví dụ: Nghỉ việc từ ngày 20/11/2026"
+      },
+      "unlock": {
+        "question": "Mở khóa tài khoản {{username}}? Người này đăng nhập lại được.",
+        "submit": "Mở khóa tài khoản",
+        "submitting": "Đang mở khóa…",
+        "placeholder": "Ví dụ: Đi làm lại từ ngày 01/12/2026"
+      },
+      "reset": {
+        "question": "Đặt lại mật khẩu cho {{username}}? Mật khẩu hiện tại hết hiệu lực và người này bị đăng xuất ngay.",
+        "submit": "Đặt lại mật khẩu",
+        "submitting": "Đang đặt lại…"
+      },
+      "keep": "Giữ nguyên",
+      "retry": "Thử lại"
+    },
     "create": "Tạo tài khoản",
     "loading": "Đang tải danh sách tài khoản…",
     "refreshing": "Đang tải…",
@@ -207,6 +245,8 @@
     "temporaryPassword": {
       "title": "Mật khẩu tạm của {{username}}",
       "notice": "Mật khẩu này chỉ hiện một lần. Gửi cho người dùng qua kênh của cảng; họ phải đổi ở lần đăng nhập đầu.",
+      "resetNotice": "Mật khẩu này chỉ hiện một lần. Gửi cho người dùng qua kênh của cảng; họ phải đổi ở lần đăng nhập tới.",
+      "replayed": "Mật khẩu tạm đã được tạo ở lần gửi trước và không xem lại được. Đặt lại lần nữa để có mật khẩu mới.",
       "copy": "Sao chép",
       "copied": "Đã sao chép",
       "copyFailed": "Chưa sao chép được tự động. Mật khẩu đã được chọn sẵn để sao chép.",
@@ -214,7 +254,10 @@
     },
     "toast": {
       "created": "Đã tạo tài khoản {{username}}.",
-      "updated": "Đã lưu thay đổi tài khoản {{username}}."
+      "updated": "Đã lưu thay đổi tài khoản {{username}}.",
+      "locked": "Đã khóa tài khoản {{username}}.",
+      "unlocked": "Đã mở khóa tài khoản {{username}}.",
+      "passwordReset": "Đã đặt lại mật khẩu tài khoản {{username}}."
     },
     "form": {
       "createHeading": "Tạo tài khoản",

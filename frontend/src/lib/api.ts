@@ -3,7 +3,9 @@ import { CSRF_HEADER, readCsrfToken } from '@/lib/csrf'
 import { ErrorCode, errorForStatus, fromNinjaResponse, networkError } from '@/lib/errors'
 
 // Cấu hình chung của client sinh (src/client, AD-15) và bộ chuyển kết quả về dữ liệu hoặc
-// ApiError. Màn hình gọi hàm của src/client qua `unwrap`, không gọi fetch tay.
+// ApiError. Màn hình gọi hàm của src/client qua `unwrap`, không gọi fetch tay. POST chuyển
+// trạng thái (khóa, mở khóa, đặt lại...) gửi qua bộ gửi hành động src/lib/actions.ts, nơi tự
+// gắn Idempotency-Key rồi cũng gọi `unwrap`.
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
@@ -63,7 +65,8 @@ client.interceptors.response.use(async (response) => {
   return response
 })
 
-type SdkResult<T> = (
+/** Kết quả một lời gọi của client sinh (chưa ném lỗi), đầu vào của `unwrap`. */
+export type SdkResult<T> = (
   | { data: T; error: undefined }
   | { data: undefined; error: unknown }
 ) & { request?: Request; response?: Response }

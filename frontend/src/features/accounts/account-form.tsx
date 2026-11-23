@@ -208,6 +208,7 @@ export function AccountForm(props: AccountFormProps) {
       handOverCreatedAccount({
         username: created.username,
         temporaryPassword: created.temporary_password,
+        kind: 'created',
         createdBy: me.username,
       })
       return { username: created.username, role: created.role }

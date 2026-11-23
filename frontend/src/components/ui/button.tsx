@@ -4,7 +4,8 @@ import { Slot } from 'radix-ui'
 
 import { cn } from '@/lib/utils'
 
-// Hai kiểu nút duy nhất của mỗi màn (DESIGN.md button-primary, button-secondary).
+// Hai kiểu nút duy nhất của mỗi màn (DESIGN.md button-primary, button-secondary), ba cỡ:
+// app 44px, landing 48px, trong hàng bảng (32px từ 1024px, 44px dưới 1024px).
 // Hover của Tailwind v4 chỉ áp khi thiết bị có (hover: hover). Nhấn: lún 1px, thu 0,985.
 // Vô hiệu dùng aria-disabled (vẫn nhận focus, đọc được lý do) thay cho `disabled`.
 const buttonVariants = cva(
@@ -30,6 +31,8 @@ const buttonVariants = cva(
         ],
         secondary: [
           'border-[1.5px] border-slate bg-transparent text-slate hover:border-ink hover:text-ink',
+          // Nút đang mở khối của nó (aria-expanded): viền và chữ màu mực.
+          'aria-expanded:border-ink aria-expanded:text-ink',
           'aria-disabled:not-aria-busy:border-ash aria-disabled:not-aria-busy:text-slate',
           'aria-busy:hover:border-slate aria-busy:hover:text-slate',
         ],
@@ -38,9 +41,13 @@ const buttonVariants = cva(
         // App: cao 44px (spacing.touch-min); landing và C2: 48px (spacing.12).
         default: 'h-11 px-6',
         landing: 'h-12 px-6',
+        // Nút trong hàng bảng (mockup ke-hoach-tau.html `.btn--row`): từ 1024px cao 32px, chữ
+        // 14px, để nhiều nút vừa cột thao tác của hàng 40px; dưới 1024px (màn chạm) cao 44px như
+        // cỡ app (spacing.touch-min).
+        row: 'h-8 px-3 text-sm max-lg:h-11',
       },
     },
-    compoundVariants: [{ variant: 'secondary', class: 'px-4' }],
+    compoundVariants: [{ variant: 'secondary', size: ['default', 'landing'], class: 'px-4' }],
     defaultVariants: {
       variant: 'primary',
       size: 'default',

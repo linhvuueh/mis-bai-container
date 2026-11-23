@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp } from 'lucide-react'
-import type { Key, ReactNode, Ref } from 'react'
+import { Fragment, type Key, type ReactNode, type Ref } from 'react'
 
 import { cn } from '@/lib/utils'
 
@@ -12,6 +12,11 @@ import { cn } from '@/lib/utils'
 // 1024px bảng giữ độ rộng tối thiểu và cuộn ngang trong vùng này, trang không cuộn ngang.
 // Từ 1024px vùng chỉ cắt (`overflow-x: clip`, không thành khung cuộn) để header dính theo
 // cửa sổ; ô xuống dòng nên bảng vừa khung.
+//
+// Hàng mở rộng (`expandedRow`, tùy chọn): một hàng ngay dưới hàng của nó, một ô phủ hết các
+// cột, không kẻ giữa hai hàng. Nội dung dính mép trái và rộng đúng khung đang thấy của vùng
+// bảng (vùng là container query, đơn vị `cqw`), nên khi bảng đang cuộn ngang (dưới 1024px)
+// khối vẫn đọc được trọn mà không phải cuộn.
 
 export interface DataTableColumn<Row> {
   id: string
@@ -41,6 +46,9 @@ interface DataTableProps<Row> {
   className?: string
   /** Ref của vùng bảng, ví dụ để đưa focus về bảng khi nút vừa bấm biến mất. */
   ref?: Ref<HTMLDivElement>
+  /** Hàng mở rộng ngay dưới một hàng (một ô phủ hết các cột), ví dụ khối xác nhận của một
+   *  thao tác trên hàng. Trả null thì hàng không có phần mở rộng. */
+  expandedRow?: (row: Row) => ReactNode
 }
 
 const CELL = 'h-10 px-2.5 py-1.5 text-left align-top'
@@ -56,6 +64,7 @@ function DataTable<Row>({
   minWidthClassName = 'min-w-240',
   className,
   ref,
+  expandedRow,
 }: DataTableProps<Row>) {
   return (
     <div
@@ -69,6 +78,8 @@ function DataTable<Row>({
         // `relative`: chữ ẩn (sr-only, vị trí tuyệt đối) trong ô bảng nằm trong vùng cuộn này,
         // không đẩy trang rộng ra khi vùng đang cuộn ngang.
         'relative max-w-full overflow-x-auto rounded-xl bg-panel lg:overflow-x-clip',
+        // Container query (inline-size): hàng mở rộng đo khung đang thấy bằng `cqw`.
+        expandedRow && '@container',
         'aria-busy:cursor-progress',
         className,
       )}
@@ -118,24 +129,43 @@ function DataTable<Row>({
                   ))}
                 </tr>
               ))
-            : rows.map((row) => (
-                <tr key={rowKey(row)} className="group">
-                  {columns.map((column) => (
-                    <td
-                      key={column.id}
-                      className={cn(
-                        CELL,
-                        'border-b border-line [overflow-wrap:anywhere]',
-                        'transition-[background-color] duration-(--m-out) ease-control group-hover:bg-mist group-hover:duration-(--m-in) motion-reduce:transition-none',
-                        lastRowCorners,
-                        column.className,
-                      )}
-                    >
-                      {column.cell(row)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
+            : rows.map((row) => {
+                const expanded = expandedRow?.(row)
+                const hasExpanded = expanded !== null && expanded !== undefined && expanded !== false
+                return (
+                  <Fragment key={rowKey(row)}>
+                    <tr className="group">
+                      {columns.map((column) => (
+                        <td
+                          key={column.id}
+                          className={cn(
+                            CELL,
+                            '[overflow-wrap:anywhere]',
+                            // Có hàng mở rộng: không kẻ giữa hàng và phần mở rộng của nó.
+                            hasExpanded ? 'border-b-0' : 'border-b border-line',
+                            'transition-[background-color] duration-(--m-out) ease-control group-hover:bg-mist group-hover:duration-(--m-in) motion-reduce:transition-none',
+                            lastRowCorners,
+                            column.className,
+                          )}
+                        >
+                          {column.cell(row)}
+                        </td>
+                      ))}
+                    </tr>
+                    {hasExpanded && (
+                      <tr className="group" data-slot="expanded-row">
+                        <td
+                          colSpan={columns.length}
+                          className="border-b border-line px-2.5 pt-1 pb-4 group-last:rounded-b-xl group-last:border-b-0"
+                        >
+                          {/* Dính mép trái, rộng bằng khung đang thấy của vùng bảng trừ hai lề ô. */}
+                          <div className="sticky left-2.5 w-[calc(100cqw_-_1.25rem)] max-w-full">{expanded}</div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                )
+              })}
         </tbody>
       </table>
     </div>

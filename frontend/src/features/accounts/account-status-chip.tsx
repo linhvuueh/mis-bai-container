@@ -11,7 +11,11 @@ const STATUS_VARIANT: Record<AccountStatus, ChipVariant> = {
   LOCKED: 'cancelled',
 }
 
-export function AccountStatusChip({ status }: { status: AccountStatus }) {
+export function AccountStatusChip({ status, className }: { status: AccountStatus; className?: string }) {
   const { t } = useTranslation()
-  return <Chip variant={STATUS_VARIANT[status]}>{t(`accounts.status.${status}`)}</Chip>
+  return (
+    <Chip variant={STATUS_VARIANT[status]} className={className}>
+      {t(`accounts.status.${status}`)}
+    </Chip>
+  )
 }

@@ -1,5 +1,7 @@
-// Mật khẩu tạm vừa tạo, chuyển từ trang tạo sang bảng D11 (story 1.7). Chỉ nằm trong bộ nhớ
-// của tab: không vào URL, history.state, storage hay cache của react-query (AD-19).
+// Mật khẩu tạm vừa có, chuyển tới bảng D11: từ trang tạo (story 1.7), hoặc từ thao tác đặt lại
+// mật khẩu trên hàng (story 1.8; người dùng có thể đã rời bảng trước khi máy chủ trả lời). Chỉ
+// nằm trong bộ nhớ của tab: không vào URL, history.state, storage hay cache của react-query
+// (AD-19).
 //
 // Bảng nhận khi mở (`peekCreatedAccount`), hoặc khi đang mở mà mật khẩu mới được chuyển giao
 // (`subscribeCreatedAccount`: người dùng đã về bảng trong lúc máy chủ chưa trả lời). Nhận xong
@@ -10,7 +12,10 @@
 
 export interface CreatedAccount {
   username: string
-  temporaryPassword: string
+  /** null: phản hồi gửi lại của lần đặt lại trước (`replayed`), mật khẩu không xem lại được. */
+  temporaryPassword: string | null
+  /** created: vừa tạo tài khoản; reset: vừa đặt lại mật khẩu. */
+  kind: 'created' | 'reset'
   /** Tên đăng nhập của người tạo: tab chuyển sang tài khoản khác (hết phiên, đăng nhập lại
    *  bằng người khác) thì không nhận. */
   createdBy: string
