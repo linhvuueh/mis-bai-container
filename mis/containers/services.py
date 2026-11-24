@@ -8,6 +8,7 @@ import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự gh
 - `ensure_visit`: nơi duy nhất tạo lượt; dùng lại lượt đang mở khi tương thích.
 - `open_alert`: mở một Alert, bỏ qua nếu đã có Alert OPEN cùng loại, cùng `data`.
 - `set_stage`: đổi giai đoạn theo bảng chuyển (khóa dòng trước khi kiểm).
+- `set_customs_status`: đặt cờ hải quan (story 2.6; Epic 3 dùng lại).
 - `lock_container`: khóa dòng một lượt (`yard.services` gọi sau khóa block).
 Đọc (không cần transaction):
 - `hc_facts`, `hc_facts_for`: dữ kiện nhân HC (`rules.facts.ContainerFacts`) của một
@@ -15,6 +16,7 @@ import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự gh
 - `annotate_eligibility`: thêm `load_eligible`, `deliver_eligible`, `is_held` bằng SQL,
   cùng kết luận với `rules.eligibility.evaluate()`.
 - `eligibility_facts`, `container_eligibility`: dữ kiện và kết luận của một lượt.
+- `count_visits`: số lượt (lệnh `seed_demo` kiểm CSDL rỗng).
 """
 
 from __future__ import annotations
@@ -311,6 +313,30 @@ def set_stage(
     container.exit_via = exit_via.value if exit_via is not None else ""
     container.save(update_fields=["stage", "exit_via"])
     return container
+
+
+def set_customs_status(container_id: int, status: CustomsStatus) -> Container:
+    """Đặt cờ hải quan của lượt (hàm lõi; seed của story 2.6, nút cờ hải quan Epic 3).
+
+    Khóa dòng `FOR UPDATE` rồi chỉ ghi cột `customs_status` (đã đúng giá trị thì không
+    ghi). Không ghi AuditEntry: điểm vào gọi hàm này tự ghi. Không xét giai đoạn của
+    lượt (luật nào được đổi cờ khi nào là việc của Epic 3). Lượt không tồn tại là 404
+    `NOT_FOUND`. Lượt mới vẫn mặc định NOT_CLEARED (`ensure_visit` không đổi).
+    """
+    require_transaction()
+    container = Container.objects.select_for_update().filter(pk=container_id).first()
+    if container is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if container.customs_status != status.value:
+        container.customs_status = status.value
+        container.save(update_fields=["customs_status"])
+    return container
+
+
+def count_visits() -> int:
+    """Số lượt container (mọi giai đoạn). Chỉ đọc; `seed_demo` dùng để biết CSDL đã có
+    container chưa."""
+    return Container.objects.count()
 
 
 # ---------------------------------------------------------------------------

@@ -345,4 +345,11 @@ MIS_MAX_VGM_KG = 30480
 # này trong một transaction. Mỗi mục là đường dẫn tới một `SeedPart`
 # (mis/common/services.py) nằm trong module sở hữu dữ liệu đó. Epic sau thêm phần của
 # module mình vào cuối danh sách, không sửa phần đã có.
-MIS_SEED_PARTS = ("mis.identity.seed.DEMO_ACCOUNTS",)
+MIS_SEED_PARTS = (
+    "mis.identity.seed.DEMO_ACCOUNTS",
+    "mis.operations.seed.DEMO_YARD",
+)
+# Quy mô của bãi mẫu (mis/operations/seed.py, story 2.6): 1.0 là khoảng 1.000 container
+# trong bãi và 2.700 lượt đã rời cảng. Settings test đặt nhỏ để các test gọi seed_demo
+# chạy nhanh.
+MIS_SEED_YARD_SCALE = 1.0

@@ -19,6 +19,7 @@ from django.db import DatabaseError
 from django.db import connections
 from django.db import transaction
 from django.db.models import Q
+from django.test.utils import CaptureQueriesContext
 
 from mis.catalog.rules.layout import BlockDirection
 from mis.catalog.tests.factories import create_vessel_visit
@@ -34,6 +35,7 @@ from mis.containers.rules import visit as visit_rules
 from mis.containers.rules.facts import CargoKind
 from mis.containers.rules.facts import ContainerFacts
 from mis.containers.rules.visit import AlertKind
+from mis.containers.rules.visit import CustomsStatus
 from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
 from mis.containers.rules.visit import VisitPurpose
@@ -581,6 +583,86 @@ def test_set_stage_of_a_missing_container_is_404():
         in_transaction(lambda: services.set_stage(999_999, Stage.IN_YARD))
 
     assert caught.value.code == ErrorCode.NOT_FOUND
+
+
+# ---------------------------------------------------------------------------
+# set_customs_status (story 2.6).
+# ---------------------------------------------------------------------------
+
+
+def set_customs(container: Container, status: CustomsStatus) -> Container:
+    return in_transaction(lambda: services.set_customs_status(container.pk, status))
+
+
+def test_new_visit_is_not_cleared_until_the_flag_is_set():
+    container = ensure().container
+    assert container.customs_status == "NOT_CLEARED"
+
+    result = set_customs(container, CustomsStatus.CLEARED)
+
+    container.refresh_from_db()
+    assert result.customs_status == container.customs_status == "CLEARED"
+
+
+def test_set_customs_status_changes_only_that_column():
+    container = create_container(
+        NUMBER,
+        stage="IN_YARD",
+        vgm_kg=20_000,
+        seal_no="A1",
+        customs_status="CLEARED",
+    )
+    before = Container.objects.filter(pk=container.pk).values().get()
+
+    set_customs(container, CustomsStatus.NOT_CLEARED)
+
+    after = Container.objects.filter(pk=container.pk).values().get()
+    assert after == {**before, "customs_status": "NOT_CLEARED"}
+    assert not Alert.objects.exists()
+
+
+def test_setting_the_same_status_writes_nothing():
+    container = create_container(NUMBER, customs_status="CLEARED")
+
+    with CaptureQueriesContext(connections["default"]) as queries:
+        set_customs(container, CustomsStatus.CLEARED)
+
+    statements = [query["sql"].lstrip().upper() for query in queries]
+    assert any("FOR UPDATE" in sql for sql in statements)
+    assert not any(sql.startswith("UPDATE") for sql in statements)
+
+
+def test_set_customs_status_of_a_missing_container_is_404():
+    with pytest.raises(DomainError) as caught:
+        in_transaction(
+            lambda: services.set_customs_status(999_999, CustomsStatus.CLEARED),
+        )
+
+    assert caught.value.code == ErrorCode.NOT_FOUND
+
+
+@pytest.mark.django_db(transaction=True)
+def test_set_customs_status_locks_the_row_until_the_transaction_ends():
+    container = create_container(NUMBER)
+    seen: list[bool] = []
+
+    @entrypoint
+    def clear() -> None:
+        services.set_customs_status(container.pk, CustomsStatus.CLEARED)
+        seen.append(other_connection_can_lock(container.pk))
+
+    clear()
+
+    assert seen == [False]
+    assert other_connection_can_lock(container.pk)
+
+
+def test_count_visits_counts_every_stage():
+    assert services.count_visits() == 0
+    create_container(NUMBER, stage="DEPARTED", exit_via="VESSEL")
+    create_container(NUMBER)
+
+    assert services.count_visits() == 2  # noqa: PLR2004
 
 
 def other_connection_can_lock(container_id: int) -> bool:

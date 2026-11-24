@@ -74,9 +74,9 @@ def _domain_error_message(error: DomainError) -> str:
 
 class Command(BaseCommand):
     help = (
-        "Sinh dữ liệu mẫu (5 tài khoản demo, mật khẩu MIS_DEMO_PASSWORD) vào CSDL mới, "
-        "chỉ khi CSDL chưa có gì ngoài tài khoản gốc. Chỉ chạy khi DEBUG=True, trừ khi "
-        "có --allow-non-local."
+        "Sinh dữ liệu mẫu (5 tài khoản demo, mật khẩu MIS_DEMO_PASSWORD; bãi mẫu khoảng "
+        "1.000 container) vào CSDL mới, chỉ khi CSDL chưa có gì ngoài tài khoản gốc. "
+        "Chỉ chạy khi DEBUG=True, trừ khi có --allow-non-local."
     )
 
     def add_arguments(self, parser):

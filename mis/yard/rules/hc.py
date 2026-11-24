@@ -12,6 +12,8 @@ Một nhân dùng chung cho mọi thao tác gán ô: `place`/`move`/`remove` c�
   vượt kích thước). Tier vượt không phải lỗi này mà là HC-3.
 - `layout_violations()` (story 2.5) xét claim đang có của một block theo bố cục mới
   (D9): ngoài kích thước, HC-3, HC-4, HC-5, HC-6.
+- `existing_violations()` (story 2.6) kiểm toàn bãi: mọi claim đang có, đủ 8 HC (test,
+  dữ liệu mẫu).
 
 Cách đọc bãi:
 - `check()` chỉ xét phần thay đổi chạm tới: ô đích, và ô ngay trên ô bị bỏ trống (ô
@@ -42,8 +44,11 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from mis.catalog.rules.layout import BLOCK_CODES
 from mis.catalog.rules.layout import BlockDirection
 from mis.catalog.rules.layout import SpecialZone
+from mis.catalog.rules.layout import block_position
+from mis.catalog.rules.layout import is_block_code
 from mis.common.rules.slot import MAX_NUMBER
 from mis.common.rules.slot import MIN_NUMBER
 from mis.common.rules.slot import Slot
@@ -782,3 +787,56 @@ def _layout_hc6(
         f"block {block_code} sẽ không còn là khu DG, nhưng "
         f"{_listed_slots(dangerous)} đang có container DG.",
     )
+
+
+# ---------------------------------------------------------------------------
+# Kiểm toàn bãi (seed, test; story 2.6).
+# ---------------------------------------------------------------------------
+
+
+def _map_order(slot: Slot) -> tuple[int, str, int, int, int]:
+    """Thứ tự ô theo sơ đồ: block theo vị trí F1…F12, H1…H12 (mã lạ xếp sau, theo
+    chuỗi), rồi bay, row, tier."""
+    code = slot.block_code
+    position = block_position(code) if is_block_code(code) else len(BLOCK_CODES)
+    return (position, code, slot.bay, slot.row, slot.tier)
+
+
+def existing_violations(
+    projection: Projection,
+    *,
+    max_vgm_kg: int,
+) -> dict[Slot, tuple[HcViolation, ...]]:
+    """Vi phạm HC của các claim đang có trong bãi dự kiến, theo ô.
+
+    Với từng claim: bỏ claim đó ra khỏi bãi rồi kiểm lại `Place` của nó (cùng
+    container, loại, `seq`, `holder_order_id`) bằng `check()`. Ô không vi phạm thì
+    không có trong kết quả; bãi hợp lệ thì kết quả rỗng. Ô sắp theo sơ đồ (block
+    F1…F12, H1…H12, mã lạ xếp sau theo chuỗi), rồi bay, row, tier. Claim nằm ngoài
+    block (bay hay row vượt kích thước) là ValueError, như `check()`.
+
+    `leaving_order_id` của claim không được giữ lại khi kiểm (claim đang rời vẫn được
+    xét như vừa đặt). Mỗi claim một lần dựng lại bãi, nên chi phí tăng theo bình
+    phương số claim: dùng cho test và kiểm dữ liệu mẫu, không cho đường gọi của API.
+    """
+    found: dict[Slot, tuple[HcViolation, ...]] = {}
+    ordered = sorted(projection.claims.items(), key=lambda item: _map_order(item[0]))
+    for slot, claim in ordered:
+        others = {
+            other: value for other, value in projection.claims.items() if other != slot
+        }
+        without = Projection(blocks=projection.blocks, claims=MappingProxyType(others))
+        result = check(
+            without,
+            Place(
+                target=slot,
+                container=claim.container,
+                kind=claim.kind,
+                holder_order_id=claim.holder_order_id,
+                seq=claim.seq,
+            ),
+            max_vgm_kg=max_vgm_kg,
+        )
+        if result.violations:
+            found[slot] = result.violations
+    return found

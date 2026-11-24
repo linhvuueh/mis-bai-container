@@ -34,3 +34,6 @@ TEMPLATES[0]["OPTIONS"]["debug"] = True  # type: ignore[index]
 MEDIA_URL = "http://media.testserver/"
 # Your stuff...
 # ------------------------------------------------------------------------------
+# Bãi mẫu của seed_demo thu nhỏ (mỗi nhóm vẫn ít nhất một container): test của
+# tài khoản demo gọi seed_demo nhiều lần. Test của bãi mẫu tự đặt quy mô.
+MIS_SEED_YARD_SCALE = 0.01

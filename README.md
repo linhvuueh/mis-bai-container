@@ -84,6 +84,15 @@ MIS_ROOT_PASSWORD=<mật khẩu tạm, chỉ dùng local>
 - Chạy e2e (`bash scripts/check.sh e2e` hay `reset_e2e_accounts`) trên CSDL demo sẽ thêm 6 tài khoản e2e vào đó; muốn CSDL demo sạch thì dựng lại.
 - Epic 2 trở đi thêm dữ liệu mẫu của module mình (bãi, container…): đặt một `SeedPart` trong module đó (xem `mis/identity/seed.py`) rồi thêm đường dẫn vào cuối `MIS_SEED_PARTS` trong `config/settings/base.py`.
 
+Từ story 2.6 lệnh tạo thêm **bãi mẫu** (`mis/operations/seed.py`, kế hoạch thuần ở `mis/operations/rules/seed_plan.py`, seed cố định 42), ghi qua đúng các hàm lõi của bãi, thiết bị, chuyến, container (`place`/`move`/`remove` với `cause = SEED`, đủ 8 HC):
+
+- 24 block mặc định; 7 STS QC15–QC21; 20 RTG RTG-01–RTG-20 (RTG-01–RTG-12 mỗi chiếc phụ trách 2 block, RTG-20 đang bảo trì); 6 chuyến giả lập "MIS …" (một chuyến đã đi, một chuyến còn 4 giờ tới cut-off, một chuyến đã qua cut-off chưa tới ETB, ba chuyến sau).
+- 1.000 container trong bãi, dồn vào F1, F2, F5 (xuất), F7 (nhập), F11 (rỗng, có reefer rỗng), F10 (DG xuất), H11, H12 (reefer), vài container lẻ ở block khác cùng khu; mỗi block dồn có một dải bay lấp 80–95%. Khoảng 12% chưa thông quan. Số container mã chủ sở hữu TCX, MIN, VNL, hãng "TCX (giả lập)"….
+- Lịch sử 2.700 lượt đã rời cảng (đặt, dời, nhấc; hàng xuất lên tàu, hàng nhập và rỗng ra cổng), một phần số container có nhiều lượt: 9.100 sự kiện vị trí + 2.700 lượt DEPARTED. Mọi bản ghi mang thời điểm lúc chạy lệnh.
+- Bãi đã có block, thiết bị, chuyến hay container thì lệnh từ chối như phần tài khoản. Quy mô đặt ở `MIS_SEED_YARD_SCALE` (1.0; settings test đặt 0.01).
+
+Bãi mẫu chưa có: claim `RESERVED`, lệnh, Alert; giai đoạn container chỉ có `IN_YARD` và `DEPARTED`. Bản ghi lịch sử mang thời điểm lúc chạy lệnh, nên thời gian lưu bãi của lượt lịch sử là 0 và hàng xuất lịch sử trỏ tới chuyến đã đi. Ở quy mô 1.0 lệnh chạy khoảng 75 giây và không in gì cho tới khi xong.
+
 Dựng một CSDL demo mới. Các bước này xóa CSDL local đang dùng, nên sao lưu trước; muốn quay lại dữ liệu cũ thì `bash scripts/restore.sh <tên file vừa sao lưu>`:
 
 ```bash
@@ -97,7 +106,7 @@ dc up -d django
 dc exec django python manage.py seed_demo
 ```
 
-Lệnh `seed_demo` in `Đã tạo Tài khoản demo: milu (Khách hàng), miko (Cổng), milo (Lái RTG), misu (Điều độ/Quản trị), mina (Quản lý).` Đăng nhập `misu` bằng `MIS_DEMO_PASSWORD` thì vào thẳng Tổng quan bãi; màn Quản trị → Tài khoản có 5 tài khoản demo và tài khoản gốc (còn "Chờ đổi mật khẩu"). Đã chạy thử ngày 23/11/2026 trên một CSDL tạm (migrate, `ensure_root_admin`, `seed_demo`): cả 5 tài khoản demo đăng nhập được qua API, `GET /api/me` trả đúng vai trò, `must_change_password` là `false`.
+Lệnh `seed_demo` in `Đã tạo Tài khoản demo: milu (Khách hàng), miko (Cổng), milo (Lái RTG), misu (Điều độ/Quản trị), mina (Quản lý).` rồi `Đã tạo Bãi mẫu: 24 block, 7 STS (QC15 đến QC21), 20 RTG (12 chiếc phụ trách block, RTG-20 đang bảo trì), 6 chuyến tàu giả lập, 1.000 container trong bãi, 2.700 lượt đã rời cảng, 9.100 sự kiện vị trí, 637 số container có từ hai lượt trở lên.` Đăng nhập `misu` bằng `MIS_DEMO_PASSWORD` thì vào thẳng Tổng quan bãi; màn Quản trị → Tài khoản có 5 tài khoản demo và tài khoản gốc (còn "Chờ đổi mật khẩu"). Đã chạy thử ngày 23/11/2026 trên một CSDL tạm (migrate, `ensure_root_admin`, `seed_demo`): cả 5 tài khoản demo đăng nhập được qua API, `GET /api/me` trả đúng vai trò, `must_change_password` là `false`.
 
 ## Đặt lại mật khẩu khẩn cấp
 
