@@ -187,6 +187,20 @@ check_e2e() {
     fail "Không dọn được thiết bị e2e (manage.py reset_e2e_equipment, xem lỗi ở trên)."
   dc exec -T django python manage.py reset_e2e_vessel_visits ||
     fail "Không dọn được chuyến e2e (manage.py reset_e2e_vessel_visits, xem lỗi ở trên)."
+  # Vite dev biên dịch module lúc trình duyệt hỏi lần đầu. Bước `client` (chạy ngay trước
+  # trong `all`) sinh lại frontend/src/client làm Vite bỏ cache và tải lại trang; khởi động lại
+  # cũng vậy. Nếu 8 worker Playwright cùng tải hàng trăm module chưa biên dịch thì chuyển trang
+  # sau đăng nhập vượt 5 giây, test fail ngẫu nhiên ở bước đăng nhập. Khởi động lại frontend
+  # cho sạch trạng thái, rồi làm nóng mọi module (e2e/warm-vite.mjs) trước Playwright.
+  dc up -d frontend
+  dc restart frontend
+  deadline=$((SECONDS + 180))
+  until dc exec -T frontend node e2e/warm-vite.mjs; do
+    if ((SECONDS >= deadline)); then
+      fail "Không làm nóng được Vite sau 180 giây (node e2e/warm-vite.mjs trong dịch vụ frontend; xem dc logs frontend)."
+    fi
+    sleep 3
+  done
 
   step "E2E 2/3: Playwright (dịch vụ e2e; tự bật frontend, django, postgres nếu chưa chạy)"
   # Chuyển biến CI vào container để `forbidOnly: !!process.env.CI` có hiệu lực trên CI
