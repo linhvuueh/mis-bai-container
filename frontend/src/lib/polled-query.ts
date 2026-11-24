@@ -1,0 +1,215 @@
+import { hashKey, isCancelledError, keepPreviousData, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+import { pollOptions } from '@/lib/api'
+import { ApiError } from '@/lib/errors'
+import { metaQuery } from '@/lib/meta'
+import { serverNow } from '@/lib/server-clock'
+
+// Nơi duy nhất làm poll trong SPA (AD-27, UX-DR27): mọi vùng tự cập nhật (D1, sau này D2, R1,
+// D5, S1, hàng đợi G2/K3) dùng `usePolledQuery`, không gọi `setInterval` hay `refetchInterval`
+// ở chỗ khác.
+//
+// - Lần tải đầu (và khi đổi khóa, vd. đổi bộ lọc) do react-query tự chạy, không gắn header poll.
+//   Nút "Làm mới" (`refresh`) cũng không gắn: đó là thao tác của người dùng.
+// - Có dữ liệu rồi thì poll mỗi `POLL_INTERVAL_MS`, gắn `X-MIS-Poll: 1` (máy chủ không tính là
+//   hoạt động, không gia hạn phiên, AD-17). Lần sau hẹn sau khi lần trước xong, nên không chồng
+//   request khi máy chủ chậm.
+// - Tab ẩn (`document.visibilityState`) thì dừng; hiện lại thì poll ngay một lần rồi tiếp tục
+//   nhịp cũ.
+// - Poll lỗi thì giữ dữ liệu cũ. `updatedAt` là giờ máy chủ (src/lib/server-clock.ts) lúc nhận
+//   lần cập nhật thành công gần nhất. `stale` bật khi poll lỗi mạng hoặc 5xx liên tục quá
+//   `STALE_AFTER_MS` kể từ lần lỗi đầu (dòng độ mới đổi sang "Dữ liệu có thể đã cũ"); tuổi của
+//   dữ liệu trong cache không tính. Tab ẩn thì bỏ đếm; hiện lại thì đếm lại từ lần lỗi kế tiếp.
+// - Poll trả 401/403: dừng poll, để luồng phiên (src/lib/session.ts) và route guard xử lý.
+//
+// Chờ GET /api/meta (độ lệch đồng hồ) trước lần tải đầu, để `updatedAt` và "n giây trước" cùng
+// một thang giờ máy chủ ngay từ đầu. Meta lỗi `META_MAX_FAILURES` lần thì báo lỗi tải (`error`),
+// "Thử lại" (`refresh`) tải lại meta.
+
+/** Nhịp poll `[GIẢ ĐỊNH]`, epic context (EXPERIENCE.md "Hàng đợi và độ mới dữ liệu": khoảng 3
+ *  giây để đạt NFR-03 ≤ 5 giây). GET /api/meta chưa trả số này. */
+export const POLL_INTERVAL_MS = 3_000
+
+/** Quá ngưỡng này không có lần cập nhật thành công thì dữ liệu coi như cũ `[GIẢ ĐỊNH]`, epic
+ *  context (UX-DR27). GET /api/meta chưa trả số này. */
+export const STALE_AFTER_MS = 15_000
+
+/** GET /api/meta lỗi chừng này lần (mỗi lần react-query thử lại có giãn cách) thì màn thôi chờ và
+ *  báo lỗi tải kèm "Thử lại". Bộ theo dõi phiên vẫn tiếp tục thử ở nền. */
+const META_MAX_FAILURES = 3
+
+/** Tùy chọn cho một lần gọi: `headers` chỉ có ở lần poll; `signal` để hủy khi đổi khóa. */
+export interface PollRequest {
+  headers?: Record<string, string>
+  signal: AbortSignal
+}
+
+interface Stamped<T> {
+  value: T
+  /** Giờ máy chủ (ms) lúc nhận. */
+  updatedAt: number
+}
+
+interface PolledQueryOptions<T> {
+  queryKey: QueryKey
+  /** Gọi API qua client sinh, ví dụ `(request) => unwrap(getYardOverview({ query, ...request }))`. */
+  queryFn: (request: PollRequest) => Promise<T>
+  enabled?: boolean
+}
+
+export interface PolledQuery<T> {
+  /** Dữ liệu đang hiện: của khóa hiện tại, hoặc của khóa trước trong lúc khóa mới đang tải. */
+  data: T | undefined
+  /** Giờ máy chủ (ms) của lần cập nhật thành công gần nhất. */
+  updatedAt: number | undefined
+  /** Quá `STALE_AFTER_MS` không cập nhật được. */
+  stale: boolean
+  /** Lần tải đầu đang chạy: chưa có dữ liệu nào để hiện (skeleton). */
+  loading: boolean
+  /** Lỗi khi chưa có dữ liệu nào (lần tải đầu lỗi); lỗi lúc poll không đặt trường này. */
+  error: unknown
+  /** Đang tải khóa mới (đổi bộ lọc) trong lúc vẫn hiện dữ liệu cũ. */
+  switching: boolean
+  /** Đang tải lại theo yêu cầu (`refresh`). */
+  refreshing: boolean
+  /** Tải lại ngay, không gắn header poll ("Làm mới", "Thử lại"). */
+  refresh: () => void
+}
+
+export function usePolledQuery<T>({ queryKey, queryFn, enabled = true }: PolledQueryOptions<T>): PolledQuery<T> {
+  const queryClient = useQueryClient()
+  const fetcher = useRef(queryFn)
+  useEffect(() => {
+    fetcher.current = queryFn
+  })
+  // Cùng tùy chọn với bộ theo dõi phiên (src/lib/session.ts: thử lại mãi); thường đã có sẵn. Màn
+  // chỉ chờ `META_MAX_FAILURES` lần lỗi, sau đó báo lỗi tải kèm "Thử lại" thay vì skeleton mãi.
+  const meta = useQuery({ ...metaQuery, retry: true })
+  const metaFailed = meta.data === undefined && (meta.isError || meta.failureCount >= META_MAX_FAILURES)
+  const active = enabled && meta.data !== undefined
+  const key = hashKey(queryKey)
+
+  const query = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => stamp(fetcher.current, { signal }),
+    enabled: active,
+    // Đổi khóa: giữ dữ liệu cũ cho tới khi khóa mới về (không nháy về skeleton).
+    placeholderData: keepPreviousData,
+    // Lỗi thì báo ngay; tự cập nhật là việc của vòng poll bên dưới.
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+  const hasData = query.data !== undefined && !query.isPlaceholderData
+
+  // Khóa (băm) đang "cũ": quá `STALE_AFTER_MS` kể từ lần poll lỗi đầu tiên của chuỗi lỗi hiện
+  // tại. Chỉ đặt trong hẹn giờ và bộ nghe sự kiện của vòng poll bên dưới; tuổi của dữ liệu trong
+  // cache (vd. quay lại màn, đổi về bộ lọc cũ) không làm `stale` bật.
+  const [staleKey, setStaleKey] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!active || !hasData) return
+    let timer: number | undefined
+    let staleTimer: number | undefined
+    let stopped = false
+
+    function schedule(delay: number) {
+      window.clearTimeout(timer)
+      timer = undefined
+      if (stopped || document.visibilityState !== 'visible') return
+      timer = window.setTimeout(() => void poll(), delay)
+    }
+
+    /** Chuỗi lỗi kết thúc (poll được, hoặc tab ẩn): bỏ hẹn giờ "cũ", tắt `stale`. */
+    function resetStale() {
+      window.clearTimeout(staleTimer)
+      staleTimer = undefined
+      setStaleKey((current) => (current === key ? null : current))
+    }
+
+    /** Lần lỗi đầu của một chuỗi lỗi: hẹn bật `stale` sau `STALE_AFTER_MS` nếu vẫn chưa poll được. */
+    function startStaleClock() {
+      if (staleTimer !== undefined) return
+      staleTimer = window.setTimeout(() => setStaleKey(key), STALE_AFTER_MS)
+    }
+
+    async function poll() {
+      timer = undefined
+      if (stopped || document.visibilityState !== 'visible') return
+      // Đang có lần tải khác (lần đầu của khóa, "Làm mới"): để nó xong, hẹn lần sau.
+      if (queryClient.getQueryState(queryKey)?.fetchStatus !== 'fetching') {
+        try {
+          await queryClient.fetchQuery({
+            queryKey,
+            queryFn: ({ signal }) => stamp(fetcher.current, { ...pollOptions(), signal }),
+            staleTime: 0,
+            retry: false,
+          })
+          if (!stopped) resetStale()
+        } catch (error) {
+          if (stopped) return
+          const status = error instanceof ApiError ? error.status : null
+          // 401, 403: phiên hết hay mất quyền. Dừng poll; luồng phiên (src/lib/session.ts) và
+          // route guard lo phần còn lại. Dữ liệu cũ vẫn hiện, không báo "đang thử kết nối lại".
+          if (status === 401 || status === 403) {
+            stopped = true
+            resetStale()
+            return
+          }
+          // Chỉ lỗi mạng và 5xx tính là mất kết nối; lỗi khác (422, 429) cứ poll tiếp. Lần poll bị
+          // hủy ("Làm mới" chen ngang) không phải lỗi.
+          if (!isCancelledError(error) && (status === null || status >= 500)) startStaleClock()
+        }
+      }
+      schedule(POLL_INTERVAL_MS)
+    }
+
+    function onVisibilityChange() {
+      if (stopped) return
+      window.clearTimeout(timer)
+      timer = undefined
+      // Tab ẩn: không poll nên cũng không tính giờ "cũ". Hiện lại: poll ngay; lỗi thì đếm lại từ đầu.
+      resetStale()
+      if (document.visibilityState === 'visible') void poll()
+    }
+
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    schedule(POLL_INTERVAL_MS)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      window.clearTimeout(staleTimer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+    // `key` là băm của `queryKey`: đổi khóa thì vòng poll mới.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, hasData, key, queryClient])
+
+  const [refreshing, setRefreshing] = useState(false)
+  const { refetch } = query
+  const { refetch: refetchMeta } = meta
+  const refresh = useCallback(() => {
+    setRefreshing(true)
+    // Meta chưa có (lỗi): tải lại meta; có meta thì lần tải đầu của khóa tự chạy theo sau.
+    const pending = metaFailed ? refetchMeta({ cancelRefetch: true }) : refetch({ cancelRefetch: true })
+    void pending.finally(() => setRefreshing(false))
+  }, [metaFailed, refetch, refetchMeta])
+
+  const firstLoadError = query.data === undefined && query.isError ? query.error : null
+  return {
+    data: query.data?.value,
+    updatedAt: query.data?.updatedAt,
+    stale: staleKey === key && hasData,
+    loading: query.data === undefined && !query.isError && !metaFailed,
+    error: firstLoadError ?? (metaFailed && query.data === undefined ? (meta.error ?? meta.failureReason) : null),
+    switching: query.isPlaceholderData,
+    refreshing,
+    refresh,
+  }
+}
+
+async function stamp<T>(fetch: (request: PollRequest) => Promise<T>, request: PollRequest): Promise<Stamped<T>> {
+  const value = await fetch(request)
+  return { value, updatedAt: serverNow() }
+}

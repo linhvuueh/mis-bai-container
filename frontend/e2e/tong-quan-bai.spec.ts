@@ -1,0 +1,1112 @@
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+
+import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
+
+// I/O Matrix story 2.7 phần B: D1 · Tổng quan bãi (/bai) và khung trang block (/bai/<mã>).
+// Repo chưa có unit test frontend, nên luật bậc màu, tên đọc, lọc trong URL và vòng poll
+// (src/lib/polled-query.ts) được phủ ở đây.
+//
+// - Số liệu bãi của CSDL dev và CI khác nhau, nên các trạng thái của D1 kiểm bằng
+//   GET /api/yard/overview giả (page.route) với số liệu cố định. Poll lỗi kéo dài và tab ẩn dùng
+//   page.clock để không phải chờ thật.
+// - Một test đi tới API thật, không giả: 24 block và tên đọc khớp số liệu máy chủ trả.
+//
+// Các test trong file chạy nối tiếp. Mỗi vai trò đăng nhập một lần, ở test đầu tiên cần tới vai
+// trò đó (`sessionOf`), các test sau dùng lại phiên. Chữ giao diện đọc từ file dịch.
+test.describe.configure({ mode: 'serial' })
+
+type LabelMap = Record<string, string>
+
+const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
+  form: { required: string }
+  login: { username: string; password: string; submit: string }
+  chipFilter: { clear: string }
+  freshness: { updated: string; refresh: string; stale: string }
+  shell: { mainNav: string; screens: LabelMap; groups: { 'quan-tri': string }; theme: { light: string; dark: string } }
+  x1: { forbidden: { heading: string }; notFound: { heading: string } }
+  blocks: { zones: LabelMap }
+  yardOverview: {
+    map: { label: string; sideF: string; sideH: string; gate: string; cfs: string; berth: string }
+    zones: string
+    matchingTotal: string
+    block: {
+      name: string
+      withZone: string
+      withMatching: string
+      matching: string
+      maxBay: string
+      maxBayNone: string
+      slots: string
+      missing: string
+    }
+    directionsLower: LabelMap
+    legend: { label: string; range: string; dimmed: string }
+    viewTable: string
+    viewMap: string
+    table: { label: string; columns: LabelMap }
+    filters: {
+      group: string
+      vessel: string
+      pod: string
+      kind: string
+      clearAll: string
+      noKinds: string
+      optionsError: string
+    }
+    kinds: LabelMap
+    error: string
+    retry: string
+    empty: string
+    toBlocks: string
+    attention: { heading: string; empty: string }
+    blockPage: { heading: string; back: string; summary: string }
+  }
+}
+const yo = common.yardOverview
+
+type RoleKey = 'CUSTOMER' | 'GATE' | 'DISPATCHER_ADMIN' | 'MANAGER'
+
+const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
+  DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
+  MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
+  CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich' },
+  GATE: { username: 'e2e-vao-thang', home: '/cong' },
+}
+
+const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
+const DESKTOP = { width: 1440, height: 900 }
+const OVERVIEW_PATH = '/api/yard/overview'
+
+const cookies = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageState']>>['cookies']>()
+
+// ---------------------------------------------------------------------------------------
+// Dữ liệu giả, cùng dạng YardOverviewOut
+// ---------------------------------------------------------------------------------------
+
+type Direction = 'EXPORT' | 'IMPORT' | 'EMPTY'
+type SpecialZone = 'NONE' | 'REEFER' | 'DG'
+
+interface BlockJson {
+  code: string
+  side: 'F' | 'H'
+  direction: Direction
+  special_zone: SpecialZone
+  capacity: number
+  occupied: number
+  fill_percent: number
+  max_bay: number | null
+  max_bay_occupied: number
+  max_bay_percent: number
+  matching: number | null
+}
+
+/** Cấu hình mặc định của bãi `[GIẢ ĐỊNH, sửa được ở D9]` (epic 2). */
+function defaultLayout(code: string): { direction: Direction; special_zone: SpecialZone } {
+  const side = code[0]
+  const number = Number(code.slice(1))
+  if (number <= 6) return { direction: 'EXPORT', special_zone: 'NONE' }
+  if (number <= 9) return { direction: 'IMPORT', special_zone: 'NONE' }
+  if (side === 'F') return number === 10 ? { direction: 'EXPORT', special_zone: 'DG' } : { direction: 'EMPTY', special_zone: 'NONE' }
+  if (number === 10) return { direction: 'IMPORT', special_zone: 'DG' }
+  return { direction: number === 11 ? 'EXPORT' : 'IMPORT', special_zone: 'REEFER' }
+}
+
+const CODES = ['F', 'H'].flatMap((side) => Array.from({ length: 12 }, (_, index) => `${side}${index + 1}`))
+
+/** Làm tròn xuống 1 chữ số thập phân như máy chủ. */
+function floorPercent(occupied: number, capacity: number): number {
+  return Math.floor((occupied * 1000) / capacity) / 10
+}
+
+function blockJson(code: string, occupied = 0, extra: Partial<BlockJson> = {}): BlockJson {
+  const capacity = 1800
+  const maxBayOccupied = Math.min(24, occupied)
+  return {
+    code,
+    side: code[0] as 'F' | 'H',
+    ...defaultLayout(code),
+    capacity,
+    occupied,
+    fill_percent: floorPercent(occupied, capacity),
+    max_bay: occupied > 0 ? 31 : null,
+    max_bay_occupied: maxBayOccupied,
+    max_bay_percent: floorPercent(maxBayOccupied, 24),
+    matching: null,
+    ...extra,
+  }
+}
+
+/** Bãi mẫu: F5 có 252/1.800 (14%), H11 (Reefer) có 90; còn lại trống. */
+function sampleBlocks(overrides: Record<string, Partial<BlockJson> & { occupied?: number }> = {}): BlockJson[] {
+  const base: Record<string, number> = { F5: 252, H11: 90 }
+  return CODES.map((code) => {
+    const { occupied, ...extra } = overrides[code] ?? {}
+    return blockJson(code, occupied ?? base[code] ?? 0, extra)
+  })
+}
+
+function zone(blocks: readonly BlockJson[], side: 'F' | 'H') {
+  const own = blocks.filter((block) => block.side === side)
+  const capacity = own.reduce((sum, block) => sum + block.capacity, 0)
+  const occupied = own.reduce((sum, block) => sum + block.occupied, 0)
+  return { capacity, occupied, fill_percent: capacity ? floorPercent(occupied, capacity) : 0 }
+}
+
+function overviewJson(blocks: readonly BlockJson[], filters: { kinds?: string[]; optionKinds?: string[] } = {}) {
+  return {
+    blocks,
+    zones: { F: zone(blocks, 'F'), H: zone(blocks, 'H') },
+    filters: { vessel_visit_ids: [], pods: [], kinds: filters.kinds ?? [] },
+    options: {
+      vessel_visits: [{ id: 7, label: 'MIS ANNA / 245N' }],
+      pods: ['SGSIN', 'HKHKG'],
+      kinds: filters.optionKinds ?? ['GP', 'RF', 'DG'],
+    },
+    generated_at: new Date().toISOString(),
+  }
+}
+
+type Answer = { status?: number; json?: unknown; abort?: boolean }
+
+/** GET /api/yard/overview giả: `respond` nhận URL (để đọc bộ lọc) và request. */
+async function mockOverview(page: Page, respond: (url: URL, request: Request) => Answer | Promise<Answer>) {
+  await page.route(
+    (url) => url.pathname === OVERVIEW_PATH,
+    async (route) => {
+      const answer = await respond(new URL(route.request().url()), route.request())
+      if (answer.abort) return route.abort()
+      return route.fulfill({ status: answer.status ?? 200, json: answer.json })
+    },
+  )
+}
+
+/** Ghi lại mọi request GET /api/yard/overview của trang. */
+function recordOverviewRequests(page: Page): Request[] {
+  const requests: Request[] = []
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === OVERVIEW_PATH) requests.push(request)
+  })
+  return requests
+}
+
+const isPoll = (request: Request) => request.headers()['x-mis-poll'] === '1'
+
+// ---------------------------------------------------------------------------------------
+// Tiện ích
+// ---------------------------------------------------------------------------------------
+
+function fill(template: string, values: Record<string, string | number>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(values[key] ?? ''))
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+}
+
+const integer = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 0 })
+const decimal = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 })
+const percent = (value: number) => `${decimal.format(value)}%`
+
+/** Tên đọc của block theo file dịch (rules.ts `blockLabel`). */
+function blockName(block: BlockJson): string {
+  let label = fill(yo.block.name, {
+    code: block.code,
+    percent: percent(block.fill_percent),
+    occupied: integer.format(block.occupied),
+    capacity: integer.format(block.capacity),
+    direction: yo.directionsLower[block.direction],
+  })
+  if (block.special_zone !== 'NONE') label = fill(yo.block.withZone, { label, zone: common.blocks.zones[block.special_zone] })
+  if (block.matching !== null) label = fill(yo.block.withMatching, { label, count: integer.format(block.matching) })
+  return label
+}
+
+async function sessionOf(browser: Browser, role: RoleKey) {
+  const saved = cookies.get(role)
+  if (saved) return saved
+  const context = await browser.newContext({ viewport: DESKTOP })
+  const page = await context.newPage()
+  await login(page, SESSIONS[role].username)
+  await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  const state = (await context.storageState()).cookies
+  cookies.set(role, state)
+  await context.close()
+  return state
+}
+
+async function openAs(browser: Browser, role: RoleKey, viewport = DESKTOP) {
+  const saved = await sessionOf(browser, role)
+  const context = await browser.newContext({ viewport, storageState: { cookies: saved, origins: [] } })
+  return { context, page: await context.newPage() }
+}
+
+async function login(page: Page, username: string) {
+  await page.goto('/dang-nhap')
+  await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(username)
+  await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
+  await page.getByRole('button', { name: common.login.submit, exact: true }).click()
+}
+
+async function csrfHeaders(context: BrowserContext): Promise<Record<string, string>> {
+  const token = (await context.cookies()).find((cookie) => cookie.name === 'csrftoken')?.value
+  expect(token, 'cookie csrftoken').toBeTruthy()
+  return { 'X-CSRFToken': token! }
+}
+
+const heading = (page: Page) => page.getByRole('heading', { level: 1 })
+const mainNav = (page: Page) => page.getByRole('navigation', { name: common.shell.mainNav })
+const heatmap = (page: Page) => page.getByRole('region', { name: yo.map.label })
+/** Nút block theo mã (tên đọc bắt đầu bằng "Block F5,"). */
+const blockButton = (page: Page, code: string) =>
+  page.getByRole('button', { name: new RegExp(`^Block ${code},`) })
+const filterGroup = (page: Page) => page.getByRole('group', { name: yo.filters.group })
+const staleChip = (page: Page) => page.getByText(common.freshness.stale, { exact: true })
+
+async function horizontalOverflow(page: Page): Promise<number> {
+  return page.evaluate<number>('document.documentElement.scrollWidth - document.documentElement.clientWidth')
+}
+
+async function box(locator: Locator) {
+  const result = await locator.boundingBox()
+  expect(result, 'phần tử phải hiện trên màn').not.toBeNull()
+  return result!
+}
+
+/** `document.visibilityState` điều khiển được bằng `window.__misHidden` (tab ẩn/hiện giả). */
+const VISIBILITY_SCRIPT = `
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    get() { return window.__misHidden ? 'hidden' : 'visible' },
+  })
+`
+
+async function setHidden(page: Page, hidden: boolean) {
+  await page.evaluate(`window.__misHidden = ${hidden}; document.dispatchEvent(new Event('visibilitychange'))`)
+}
+
+const isOverview = (request: Request) => new URL(request.url()).pathname === OVERVIEW_PATH
+
+/** Dừng đồng hồ của trang (đã `page.clock.install()`, D1 đã có dữ liệu) rồi bấm "Làm mới" và chờ
+ *  phản hồi: từ đây lần cập nhật thành công gần nhất ở đúng mốc dừng, và giờ chỉ trôi bằng
+ *  `runFor`. Lúc đồng hồ dừng, request xong ở cùng mốc giờ, nên vòng poll đi đúng nhịp 3 giây. */
+async function pauseAfterRefresh(page: Page) {
+  const now = await page.evaluate<number>('Date.now()')
+  await page.clock.pauseAt(new Date(now + 1000))
+  const refreshed = page.waitForResponse((response) => isOverview(response.request()) && !isPoll(response.request()))
+  await page.getByRole('button', { name: common.freshness.refresh, exact: true }).click()
+  await refreshed
+  await page.evaluate('0')
+}
+
+/** Chờ trang nhận xong một request tổng quan thất bại (bị hủy) rồi chạy hết việc đang chờ. */
+async function overviewFailed(page: Page, failed: Promise<unknown>) {
+  await failed
+  await page.evaluate('0')
+}
+
+/** Tương phản WCAG giữa màu chữ của phần tử và nền gần nhất không trong suốt (như
+ *  e2e/khoa-tai-khoan.spec.ts). */
+async function contrastOf(page: Page, selector: string, index = 0): Promise<number> {
+  return page.evaluate<number>(`(() => {
+    const parse = (value) => {
+      const parts = value.match(/[\\d.]+/g).map(Number)
+      return { r: parts[0], g: parts[1], b: parts[2], a: parts.length > 3 ? parts[3] : 1 }
+    }
+    const element = document.querySelectorAll(${JSON.stringify(selector)})[${index}]
+    let background = { r: 255, g: 255, b: 255, a: 1 }
+    for (let node = element; node; node = node.parentElement) {
+      const color = parse(getComputedStyle(node).backgroundColor)
+      if (color.a > 0) { background = color; break }
+    }
+    const luminance = ({ r, g, b }) => {
+      const channel = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+      return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+    }
+    const [light, dark] = [luminance(parse(getComputedStyle(element).color)), luminance(background)].sort((a, b) => b - a)
+    return (light + 0.05) / (dark + 0.05)
+  })()`)
+}
+
+test.beforeAll(() => {
+  expect(PASSWORD, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
+})
+
+// ---------------------------------------------------------------------------------------
+// I/O Matrix
+// ---------------------------------------------------------------------------------------
+
+test('Điều độ/Quản trị đăng nhập vào /bai: 24 nút block đúng vị trí layout, chú giải 6 bậc, dòng khu F/H, cột "Cần xử lý" 360px', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const blocks = sampleBlocks()
+  await mockOverview(page, () => ({ json: overviewJson(blocks) }))
+  await page.goto('/bai')
+  await expect(heading(page)).toHaveText(common.shell.screens.bai)
+
+  // 24 nút: cột F bên trái, cột H bên phải, F1/H1 trên cùng (sát cầu tàu), số tăng dần xuống.
+  await expect(heatmap(page).getByRole('button')).toHaveCount(24)
+  const fList = page.getByRole('list', { name: yo.map.sideF })
+  const hList = page.getByRole('list', { name: yo.map.sideH })
+  await expect(fList.getByRole('button')).toHaveCount(12)
+  await expect(hList.getByRole('button')).toHaveCount(12)
+  for (const side of ['F', 'H']) {
+    const list = side === 'F' ? fList : hList
+    for (let index = 0; index < 12; index += 1) {
+      await expect(list.getByRole('button').nth(index)).toHaveAttribute('data-block', `${side}${index + 1}`)
+    }
+  }
+  const f1 = await box(blockButton(page, 'F1'))
+  const f12 = await box(blockButton(page, 'F12'))
+  const h1 = await box(blockButton(page, 'H1'))
+  expect(h1.x).toBeGreaterThan(f1.x + f1.width)
+  expect(Math.abs(h1.y - f1.y)).toBeLessThan(2)
+  expect(f12.y).toBeGreaterThan(f1.y)
+  // Cầu tàu ở trên: bến 1 (QC15–QC17) trên khu F, bến 2 (QC18–QC21) trên khu H; cổng ở dưới.
+  const berth1 = await box(heatmap(page).getByText(fill(yo.map.berth, { berth: 1 }), { exact: true }))
+  const berth2 = await box(heatmap(page).getByText(fill(yo.map.berth, { berth: 2 }), { exact: true }))
+  expect(berth1.y + berth1.height).toBeLessThan(f1.y)
+  expect(berth2.x).toBeGreaterThan(f1.x + f1.width)
+  for (const crane of ['QC15', 'QC16', 'QC17', 'QC18', 'QC19', 'QC20', 'QC21']) {
+    await expect(heatmap(page).getByText(crane, { exact: true })).toBeVisible()
+  }
+  const gate = await box(heatmap(page).getByText(yo.map.gate, { exact: true }))
+  expect(gate.y).toBeGreaterThan(f12.y + f12.height)
+  await expect(heatmap(page).getByText(yo.map.cfs, { exact: true })).toBeVisible()
+
+  // Ô cao 30px; chip loại khu: H11 Reefer, F10 DG, F11 Rỗng.
+  await expect(blockButton(page, 'F5').locator('[data-slot="heatmap-cell"]')).toHaveCSS('height', '30px')
+  await expect(blockButton(page, 'H11').getByText(common.blocks.zones.REEFER, { exact: true })).toBeVisible()
+  await expect(blockButton(page, 'F10').getByText(common.blocks.zones.DG, { exact: true })).toBeVisible()
+  await expect(blockButton(page, 'F11').locator('[data-slot="chip"]')).toHaveText('Rỗng')
+  await expect(blockButton(page, 'F5').locator('[data-slot="chip"]')).toHaveCount(0)
+  // % căn phải, dòng "Bay cao nhất n%".
+  await expect(blockButton(page, 'F5').locator('[data-slot="heatmap-value"]')).toHaveText('14%')
+  await expect(blockButton(page, 'F5').locator('[data-slot="heatmap-max-bay"]')).toHaveText(fill(yo.block.maxBay, { percent: '100%' }))
+
+  // Chú giải 6 bậc luôn hiện.
+  const legend = page.getByRole('list', { name: yo.legend.label })
+  await expect(legend.getByRole('listitem')).toHaveText(['0–20%', '20–40%', '40–60%', '60–80%', '80–95%', '95–100%'])
+
+  // Dòng khu F/H trên heatmap: F 252/21.600 = 1,1%; H 90/21.600 = 0,4%.
+  await expect(page.locator('[data-slot="zone-summary"]')).toHaveText(fill(yo.zones, { f: '1,1%', h: '0,4%' }))
+  const summary = await box(page.locator('[data-slot="zone-summary"]'))
+  expect(summary.y).toBeLessThan(berth1.y)
+
+  // Dòng độ mới và nút làm mới; không có chấm "live".
+  const updated = new RegExp(`^${escapeRegExp(common.freshness.updated).replace(escapeRegExp('{{seconds}}'), '\\d+')}$`)
+  await expect(page.locator('[data-slot="freshness-age"]')).toHaveText(updated)
+  await expect(page.getByRole('button', { name: common.freshness.refresh, exact: true })).toBeVisible()
+
+  // Cột "Cần xử lý" 360px bên phải heatmap, chỉ trạng thái trống.
+  const attention = page.getByRole('region', { name: yo.attention.heading })
+  await expect(attention.getByText(yo.attention.empty, { exact: true })).toBeVisible()
+  const attentionBox = await box(attention)
+  expect(attentionBox.width).toBe(360)
+  expect(attentionBox.x).toBeGreaterThan(h1.x + h1.width)
+  await context.close()
+})
+
+test('Quản lý đăng nhập vào /bai, xem được, không có nút ghi; menu có "Báo cáo", /bao-cao vẫn mở được', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'MANAGER')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await page.goto('/bai')
+  await expect(heading(page)).toHaveText(common.shell.screens.bai)
+  await expect(heatmap(page).getByRole('button')).toHaveCount(24)
+  await expect(mainNav(page).getByRole('link')).toHaveText([
+    common.shell.screens.bai,
+    common.shell.screens['bao-cao'],
+    common.shell.screens['nhat-ky'],
+    common.shell.groups['quan-tri'],
+  ])
+  // Nút trong vùng nội dung: 24 block, "Xem dạng bảng", "Làm mới", 3 chip lọc. Không nút ghi.
+  const main = page.getByRole('main')
+  await expect(main.getByRole('button')).toHaveCount(24 + 1 + 1 + 3)
+  await expect(main.getByRole('link')).toHaveCount(0)
+
+  await mainNav(page).getByRole('link', { name: common.shell.screens['bao-cao'], exact: true }).click()
+  await expect(page).toHaveURL(/\/bao-cao$/)
+  await expect(heading(page)).toHaveText(common.shell.screens['bao-cao'])
+  await context.close()
+})
+
+test('GATE và Khách hàng mở /bai hay /bai/F5 thì X1 "không có quyền", không gọi API tổng quan', async ({ browser }) => {
+  for (const role of ['GATE', 'CUSTOMER'] as const) {
+    const { context, page } = await openAs(browser, role)
+    const requests = recordOverviewRequests(page)
+    for (const path of ['/bai', '/bai/F5', '/bai?loai-hang=RF']) {
+      await page.goto(path)
+      await expect(heading(page), `${role} mở ${path}`).toHaveText(common.x1.forbidden.heading)
+    }
+    expect(requests, role).toHaveLength(0)
+    // API cũng chặn Khách hàng (GATE đọc được API sơ đồ bãi cho màn của họ ở epic sau).
+    if (role === 'CUSTOMER') expect((await page.request.get(OVERVIEW_PATH)).status()).toBe(403)
+    await context.close()
+  }
+})
+
+test('tên đọc: "Block F5, lấp đầy 14%, 252/1.800 ô, khu xuất", khu đặc biệt nối sau; số ô hiện khi focus', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await page.goto('/bai')
+
+  const f5 = blockButton(page, 'F5')
+  await expect(f5).toHaveAccessibleName('Block F5, lấp đầy 14%, 252/1.800 ô, khu xuất')
+  await expect(blockButton(page, 'H11')).toHaveAccessibleName('Block H11, lấp đầy 5%, 90/1.800 ô, khu xuất, Reefer')
+  await expect(blockButton(page, 'F10')).toHaveAccessibleName('Block F10, lấp đầy 0%, 0/1.800 ô, khu xuất, DG')
+  await expect(blockButton(page, 'F11')).toHaveAccessibleName('Block F11, lấp đầy 0%, 0/1.800 ô, khu rỗng')
+
+  // Số ô đã dùng/tổng: ẩn khi chưa hover/focus, hiện khi focus bằng bàn phím (không chỉ hover).
+  const slots = f5.locator('[data-slot="heatmap-slots"]')
+  await expect(slots).toHaveText('252/1.800 ô')
+  await expect(slots).toBeHidden()
+  await f5.focus()
+  await expect(slots).toBeVisible()
+  await context.close()
+})
+
+test('bậc màu: 0%, 19,9%, 80%, 95% là bậc 0, 0, 4, 5; bậc 5 gạch chéo; bậc 0–2 viền muted', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  // 359/1.800 = 19,94% → 19,9% (máy chủ làm tròn xuống); 80% = 1.440/1.800; 95% = 1.710/1.800.
+  const blocks = sampleBlocks({ F1: { occupied: 0 }, F2: { occupied: 359 }, F3: { occupied: 1440 }, F4: { occupied: 1710 } })
+  expect(blocks.slice(0, 4).map((block) => block.fill_percent)).toEqual([0, 19.9, 80, 95])
+  await mockOverview(page, () => ({ json: overviewJson(blocks) }))
+  await page.goto('/bai')
+
+  const expected: [string, string][] = [
+    ['F1', '0'],
+    ['F2', '0'],
+    ['F3', '4'],
+    ['F4', '5'],
+  ]
+  for (const [code, step] of expected) {
+    await expect(blockButton(page, code), code).toHaveAttribute('data-step', step)
+  }
+  const cell = (code: string) => blockButton(page, code).locator('[data-slot="heatmap-cell"]')
+  // Màu theo token DESIGN.md (theme sáng): heatmap-0 #e6edf2, heatmap-4 #3b5d79, heatmap-5 #1c3348.
+  await expect(cell('F1')).toHaveCSS('background-color', 'rgb(230, 237, 242)')
+  await expect(cell('F1')).toHaveCSS('border-top-color', 'rgb(92, 92, 87)')
+  await expect(cell('F1')).toHaveCSS('color', 'rgb(0, 0, 0)')
+  await expect(cell('F3')).toHaveCSS('background-color', 'rgb(59, 93, 121)')
+  await expect(cell('F3')).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(cell('F3')).toHaveCSS('background-image', 'none')
+  await expect(cell('F4')).toHaveCSS('background-color', 'rgb(28, 51, 72)')
+  await expect(cell('F4')).toHaveCSS('background-image', /repeating-linear-gradient/)
+  await expect(cell('F2').locator('[data-slot="heatmap-value"]')).toHaveText('19,9%')
+  // Mẫu bậc 5 của chú giải cũng gạch chéo.
+  await expect(
+    page.getByRole('list', { name: yo.legend.label }).locator('[data-step="5"] span').first(),
+  ).toHaveCSS('background-image', /repeating-linear-gradient/)
+
+  // Theme tối: chữ trên ô đạt ≥ 4,5:1 ở bậc thấp (F1, bậc 0) và bậc cao (F3, bậc 4).
+  await page.getByRole('button', { name: common.shell.theme.dark, exact: true }).click()
+  await expect(cell('F1')).toHaveCSS('background-color', 'rgb(26, 38, 49)')
+  for (const code of ['F1', 'F3']) {
+    const selector = `[data-block="${code}"] [data-slot="heatmap-value"]`
+    expect(await contrastOf(page, selector), `${code}, theme tối`).toBeGreaterThanOrEqual(4.5)
+    expect(await contrastOf(page, `[data-block="${code}"] [data-slot="heatmap-cell"] .mono-id`), `${code} mã`).toBeGreaterThanOrEqual(4.5)
+  }
+  await page.getByRole('button', { name: common.shell.theme.light, exact: true }).click()
+  await context.close()
+})
+
+test('block máy chủ không trả (F3): giữ chỗ bằng ô mờ "Chưa có" (không phải nút), F4 vẫn thẳng hàng H4; block trống ghi "Bay cao nhất —"', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks().filter((block) => block.code !== 'F3')) }))
+  await page.goto('/bai')
+  await expect(heatmap(page).getByRole('button')).toHaveCount(23)
+  const missing = page.locator('[data-block-missing="F3"]')
+  await expect(missing).toContainText('F3')
+  await expect(missing).toContainText(yo.block.missing)
+  await expect(missing.getByRole('button')).toHaveCount(0)
+  const f2 = await box(blockButton(page, 'F2'))
+  const f3 = await box(missing)
+  const f4 = await box(blockButton(page, 'F4'))
+  const h3 = await box(blockButton(page, 'H3'))
+  const h4 = await box(blockButton(page, 'H4'))
+  expect(Math.abs(f3.y - h3.y)).toBeLessThan(2)
+  expect(Math.abs(f3.height - h3.height)).toBeLessThan(2)
+  expect(Math.abs(f4.y - h4.y)).toBeLessThan(2)
+  expect(f4.y).toBeGreaterThan(f2.y + f2.height)
+  // F4 trống (max_bay null): "Bay cao nhất —" như bảng ghi "—".
+  await expect(blockButton(page, 'F4').locator('[data-slot="heatmap-max-bay"]')).toHaveText(yo.block.maxBayNone)
+  await context.close()
+})
+
+test('URL sai: loại hàng lạ, id chuyến sai, POD rỗng/quá dài bị bỏ; POD viết hoa, trùng giữ một; heatmap vẫn hiện', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const requests = recordOverviewRequests(page)
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await page.goto(`/bai?loai-hang=XX&chuyen=0&chuyen=abc&pod=&pod=${'A'.repeat(21)}&pod=sgsin&pod=SGSIN`)
+  await expect(heatmap(page).getByRole('button')).toHaveCount(24)
+  expect(requests.length).toBeGreaterThanOrEqual(1)
+  for (const request of requests) {
+    const params = new URL(request.url()).searchParams
+    expect(params.getAll('kind')).toEqual([])
+    expect(params.getAll('vessel_visit_id')).toEqual([])
+    expect(params.getAll('pod')).toEqual(['SGSIN'])
+  }
+  await expect(
+    filterGroup(page).getByRole('button', { name: fill(common.chipFilter.clear, { label: yo.filters.pod, value: 'SGSIN' }) }),
+  ).toBeVisible()
+  await context.close()
+})
+
+test('lọc theo chuyến: chọn "MIS ANNA / 245N" thì URL có `chuyen`, API nhận vessel_visit_id=7, chip ghi nhãn chuyến; không có loại hàng nào thì popover báo', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const requests = recordOverviewRequests(page)
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks(), { optionKinds: [] }) }))
+  await page.goto('/bai')
+  await expect(blockButton(page, 'F5')).toBeVisible()
+
+  await filterGroup(page).getByRole('button', { name: yo.filters.vessel, exact: true }).click()
+  await page.getByRole('button', { name: 'MIS ANNA / 245N', exact: true }).click()
+  await expect.poll(() => new URL(page.url()).searchParams.get('chuyen')).toContain('7')
+  await expect
+    .poll(() => requests.some((request) => new URL(request.url()).searchParams.getAll('vessel_visit_id').includes('7')))
+    .toBe(true)
+  await expect(
+    filterGroup(page).getByRole('button', {
+      name: fill(common.chipFilter.clear, { label: yo.filters.vessel, value: 'MIS ANNA / 245N' }),
+    }),
+  ).toBeVisible()
+
+  // Máy chủ không trả loại hàng nào: popover có câu báo, không trống.
+  await filterGroup(page).getByRole('button', { name: yo.filters.kind, exact: true }).click()
+  await expect(page.getByText(yo.filters.noKinds, { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await context.close()
+})
+
+test('bàn phím: chọn giá trị cuối của một loại lọc thì focus sang nút xóa chip vừa thêm; xóa chip thì về chip thêm; xóa tất cả thì về chip thêm đầu tiên', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, (url) => ({ json: overviewJson(sampleBlocks(), { kinds: url.searchParams.getAll('kind') }) }))
+  await page.goto('/bai?loai-hang=RF&loai-hang=DG')
+  await expect(blockButton(page, 'F5')).toBeVisible()
+  const addKind = filterGroup(page).getByRole('button', { name: yo.filters.kind, exact: true })
+  const clearOf = (value: string) =>
+    filterGroup(page).getByRole('button', { name: fill(common.chipFilter.clear, { label: yo.filters.kind, value }), exact: true })
+
+  // Còn một lựa chọn (GP): chọn bằng Enter, chip thêm biến mất, focus sang nút xóa của chip GP.
+  await addKind.focus()
+  await page.keyboard.press('Enter')
+  const gp = page.getByRole('button', { name: yo.kinds.GP, exact: true })
+  await expect(gp).toBeVisible()
+  await gp.focus()
+  await page.keyboard.press('Enter')
+  await expect(addKind).toHaveCount(0)
+  await expect(clearOf(yo.kinds.GP)).toBeFocused()
+
+  // Xóa chip DG bằng Enter: chip thêm của "Loại hàng" hiện lại và nhận focus.
+  await clearOf(yo.kinds.DG).focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => new URL(page.url()).searchParams.get('loai-hang') ?? '').not.toContain('DG')
+  await expect(addKind).toBeFocused()
+
+  // Xóa tất cả: focus về chip thêm đầu tiên ("Tàu/chuyến").
+  await filterGroup(page).getByRole('button', { name: yo.filters.clearAll, exact: true }).focus()
+  await page.keyboard.press('Enter')
+  await expect.poll(() => new URL(page.url()).search).toBe('')
+  await expect(filterGroup(page).getByRole('button', { name: yo.filters.vessel, exact: true })).toBeFocused()
+  await context.close()
+})
+
+test('Enter trên block F5 mở /bai/F5: h1 "Block F5", thẻ tóm tắt cùng API; link quay về giữ lọc; mã lạ thì X1 "không tìm thấy"', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, (url) => {
+    const kinds = url.searchParams.getAll('kind')
+    const blocks = sampleBlocks(kinds.length ? { F5: { matching: 12 } } : {})
+    return { json: overviewJson(kinds.length ? blocks.map((block) => ({ ...block, matching: block.matching ?? 0 })) : blocks, { kinds }) }
+  })
+  await page.goto('/bai?loai-hang=RF')
+  await expect(blockButton(page, 'F5')).toBeVisible()
+  await blockButton(page, 'F5').focus()
+  await page.keyboard.press('Enter')
+
+  await expect(page).toHaveURL(/\/bai\/F5\?/)
+  await expect(heading(page)).toHaveText(fill(yo.blockPage.heading, { code: 'F5' }))
+  await expect(heading(page)).toBeFocused()
+  // Mục menu "Tổng quan bãi" vẫn là mục đang chọn (trang con của D1).
+  await expect(mainNav(page).getByRole('link', { name: common.shell.screens.bai })).toHaveAttribute('aria-current', 'page')
+  const card = page.getByRole('region', { name: yo.blockPage.summary })
+  await expect(card).toContainText('14%')
+  await expect(card).toContainText('252/1.800 ô')
+  await expect(card).toContainText('Bay 31 · 100% (24 container)')
+  await expect(card).toContainText('Xuất')
+  await expect(card).toContainText('12 container')
+
+  await page.getByRole('link', { name: yo.blockPage.back, exact: true }).click()
+  await expect(page).toHaveURL(/\/bai\?/)
+  expect(new URL(page.url()).searchParams.get('loai-hang')).toContain('RF')
+  await expect(filterGroup(page).getByText(yo.kinds.RF, { exact: true })).toBeVisible()
+
+  // Bấm chuột cũng mở trang block.
+  await blockButton(page, 'H11').click()
+  await expect(heading(page)).toHaveText(fill(yo.blockPage.heading, { code: 'H11' }))
+
+  // Mã không phải một trong 24 block: X1 không tìm thấy, không gọi API.
+  await page.goto('/bai/X99')
+  await expect(heading(page)).toHaveText(common.x1.notFound.heading)
+  await context.close()
+
+  // Mã hợp lệ mà bãi không có block đó (máy chủ không trả): X1 sau khi tải.
+  const second = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(second.page, () => ({ json: overviewJson(sampleBlocks().filter((block) => block.code !== 'H12')) }))
+  await second.page.goto('/bai/H12')
+  await expect(heading(second.page)).toHaveText(common.x1.notFound.heading)
+  await second.context.close()
+})
+
+test('lọc RF: URL có lọc và gửi sang API; block matching = 0 mờ; ô hiện "n khớp"; tên đọc nêu số khớp; tải lại giữ lọc; xóa chip, xóa tất cả', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const requests = recordOverviewRequests(page)
+  await mockOverview(page, (url) => {
+    const kinds = url.searchParams.getAll('kind')
+    const pods = url.searchParams.getAll('pod')
+    if (kinds.length === 0 && pods.length === 0) return { json: overviewJson(sampleBlocks()) }
+    // Có lọc: chỉ H11 (Reefer) có container khớp.
+    const blocks = sampleBlocks().map((block) => ({ ...block, matching: block.code === 'H11' ? 12 : 0 }))
+    return { json: overviewJson(blocks, { kinds }) }
+  })
+  await page.goto('/bai')
+  await expect(blockButton(page, 'F5')).toBeVisible()
+
+  await filterGroup(page).getByRole('button', { name: yo.filters.kind, exact: true }).click()
+  await page.getByRole('button', { name: yo.kinds.RF, exact: true }).click()
+
+  await expect.poll(() => new URL(page.url()).searchParams.get('loai-hang')).toContain('RF')
+  await expect.poll(() => requests.some((request) => new URL(request.url()).searchParams.getAll('kind').includes('RF'))).toBe(true)
+  await expect(blockButton(page, 'H11').locator('[data-slot="heatmap-value"]')).toHaveText(fill(yo.block.matching, { count: 12 }))
+  await expect(blockButton(page, 'H11')).toHaveAccessibleName(
+    'Block H11, lấp đầy 5%, 90/1.800 ô, khu xuất, Reefer, 12 container khớp lọc',
+  )
+  await expect(blockButton(page, 'H11')).not.toHaveAttribute('data-dimmed')
+  await expect(blockButton(page, 'F5')).toHaveAttribute('data-dimmed', 'true')
+  await expect(blockButton(page, 'F5')).toHaveCSS('opacity', '0.4')
+  await expect(blockButton(page, 'F5').locator('[data-slot="heatmap-value"]')).toHaveText(fill(yo.block.matching, { count: 0 }))
+  await expect(page.getByText(yo.legend.dimmed, { exact: true })).toBeVisible()
+  await expect(page.locator('[data-slot="zone-summary"]')).toContainText(fill(yo.matchingTotal, { count: 12 }).trim())
+
+  // Tải lại vẫn giữ lọc.
+  await page.reload()
+  await expect(blockButton(page, 'F5')).toHaveAttribute('data-dimmed', 'true')
+  const rfChip = fill(common.chipFilter.clear, { label: yo.filters.kind, value: yo.kinds.RF })
+  await expect(filterGroup(page).getByRole('button', { name: rfChip })).toBeVisible()
+
+  // Chọn nhiều giá trị: thêm POD; mỗi giá trị một chip có nút xóa riêng.
+  await filterGroup(page).getByRole('button', { name: yo.filters.pod, exact: true }).click()
+  await page.getByRole('button', { name: 'SGSIN', exact: true }).click()
+  await expect.poll(() => new URL(page.url()).searchParams.get('pod')).toContain('SGSIN')
+  await filterGroup(page).getByRole('button', { name: yo.filters.kind, exact: true }).click()
+  await page.getByRole('button', { name: yo.kinds.DG, exact: true }).click()
+  await expect.poll(() => new URL(page.url()).searchParams.get('loai-hang')).toContain('DG')
+  await expect.poll(() => new URL(page.url()).searchParams.get('loai-hang')).toContain('RF')
+
+  // Xóa một chip: chỉ bỏ giá trị đó, focus về chip thêm của loại lọc đó.
+  await filterGroup(page).getByRole('button', { name: rfChip }).click()
+  await expect.poll(() => new URL(page.url()).searchParams.get('loai-hang') ?? '').not.toContain('RF')
+  await expect(filterGroup(page).getByRole('button', { name: yo.filters.kind, exact: true })).toBeFocused()
+
+  // Xóa tất cả: URL hết lọc, block không còn mờ, cột số về %.
+  await filterGroup(page).getByRole('button', { name: yo.filters.clearAll, exact: true }).click()
+  await expect.poll(() => new URL(page.url()).search).toBe('')
+  await expect(blockButton(page, 'F5')).not.toHaveAttribute('data-dimmed')
+  await expect(blockButton(page, 'F5').locator('[data-slot="heatmap-value"]')).toHaveText('14%')
+  await context.close()
+})
+
+test('Xem dạng bảng: bảng 24 dòng cùng số liệu, URL ghi trạng thái; có lọc thì thêm cột "Khớp lọc"', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, (url) => {
+    const kinds = url.searchParams.getAll('kind')
+    const blocks = sampleBlocks()
+    return {
+      json: overviewJson(kinds.length ? blocks.map((block) => ({ ...block, matching: block.code === 'H11' ? 12 : 0 })) : blocks, { kinds }),
+    }
+  })
+  await page.goto('/bai')
+  await page.getByRole('button', { name: yo.viewTable, exact: true }).click()
+  await expect.poll(() => new URL(page.url()).searchParams.get('xem')).toBe('bang')
+
+  const table = page.getByRole('region', { name: yo.table.label })
+  await expect(table.getByRole('row')).toHaveCount(25)
+  await expect(table.getByRole('columnheader')).toHaveText([
+    yo.table.columns.block,
+    yo.table.columns.zone,
+    yo.table.columns.slots,
+    yo.table.columns.percent,
+    yo.table.columns.maxBay,
+  ])
+  const f5Row = table.getByRole('row').filter({ has: page.getByRole('link', { name: 'F5', exact: true }) })
+  await expect(f5Row.getByRole('cell')).toHaveText(['F5', 'Xuất', '252/1.800 ô', '14%', 'Bay 31 · 100% (24 container)'])
+  const h11Row = table.getByRole('row').filter({ has: page.getByRole('link', { name: 'H11', exact: true }) })
+  await expect(h11Row.getByRole('cell').nth(1)).toHaveText('Xuất · Reefer')
+  await expect(heatmap(page)).toHaveCount(0)
+
+  // Tải lại vẫn ở dạng bảng; có lọc thì thêm cột "Khớp lọc".
+  await page.goto('/bai?xem=bang&loai-hang=RF')
+  await expect(table.getByRole('columnheader').last()).toHaveText(yo.table.columns.matching)
+  await expect(h11Row.getByRole('cell').last()).toHaveText('12')
+
+  // Link mã block mở trang block, giữ cách xem và lọc.
+  await table.getByRole('link', { name: 'H11', exact: true }).click()
+  await expect(heading(page)).toHaveText(fill(yo.blockPage.heading, { code: 'H11' }))
+  await page.getByRole('link', { name: yo.blockPage.back, exact: true }).click()
+  await expect(table).toBeVisible()
+
+  await page.getByRole('button', { name: yo.viewMap, exact: true }).click()
+  await expect.poll(() => new URL(page.url()).searchParams.get('xem')).toBeNull()
+  await expect(heatmap(page)).toBeVisible()
+  await context.close()
+})
+
+test('poll: F5 252 rồi 253, màn đổi trong ≤ 5 giây; request poll có X-MIS-Poll: 1, lần tải đầu và "Làm mới" thì không', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const requests = recordOverviewRequests(page)
+  let calls = 0
+  await mockOverview(page, () => {
+    calls += 1
+    return { json: overviewJson(sampleBlocks({ F5: { occupied: calls === 1 ? 252 : 253 } })) }
+  })
+  await page.goto('/bai')
+  await expect(blockButton(page, 'F5')).toHaveAccessibleName(/252\/1\.800 ô/)
+  expect(isPoll(requests[0])).toBe(false)
+
+  await expect(blockButton(page, 'F5')).toHaveAccessibleName(/253\/1\.800 ô/, { timeout: 5000 })
+  expect(requests.length).toBeGreaterThanOrEqual(2)
+  expect(isPoll(requests[1])).toBe(true)
+
+  // "Làm mới" là thao tác của người dùng: không gắn header poll.
+  const manual = page.waitForRequest((request) => new URL(request.url()).pathname === OVERVIEW_PATH && !isPoll(request))
+  await page.getByRole('button', { name: common.freshness.refresh, exact: true }).click()
+  await manual
+  await context.close()
+})
+
+test('tab ẩn: không request mới, không tính giờ "cũ"; hiện lại thì poll ngay và đếm lại từ lần lỗi kế tiếp', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await context.addInitScript(VISIBILITY_SCRIPT)
+  await page.clock.install()
+  const requests = recordOverviewRequests(page)
+  let settled = 0
+  const countSettled = (request: Request) => {
+    if (isOverview(request)) settled += 1
+  }
+  page.on('requestfinished', countSettled)
+  page.on('requestfailed', countSettled)
+  const server = { down: false }
+  await mockOverview(page, () => (server.down ? { abort: true } : { json: overviewJson(sampleBlocks()) }))
+  await page.goto('/bai')
+  await expect(blockButton(page, 'F5')).toBeVisible()
+  await pauseAfterRefresh(page)
+
+  // Đồng hồ dừng (T): lần poll kế tiếp chạy trong 3 giây và lỗi; giờ "cũ" bắt đầu tính ở T + 3s.
+  server.down = true
+  const firstFailure = page.waitForEvent('requestfailed', isOverview)
+  await page.clock.runFor(3_001)
+  await overviewFailed(page, firstFailure)
+  await page.clock.runFor(10_000)
+  await expect(staleChip(page)).toHaveCount(0)
+
+  // Chờ request đang chạy (lần poll vừa hẹn) xong hẳn rồi mới ẩn tab và đếm.
+  await expect.poll(() => settled).toBe(requests.length)
+  await page.evaluate('0')
+  await setHidden(page, true)
+  const before = requests.length
+  await page.clock.runFor(30_000)
+  expect(requests.length).toBe(before)
+  await expect(staleChip(page)).toHaveCount(0)
+
+  // Hiện lại: poll ngay (một request, có header poll); lỗi thì đếm lại 15 giây từ lúc này.
+  const resumed = page.waitForEvent('requestfailed', isOverview)
+  await setHidden(page, false)
+  const request = await resumed
+  expect(isPoll(request)).toBe(true)
+  expect(requests.length).toBe(before + 1)
+  await overviewFailed(page, Promise.resolve())
+  await expect(staleChip(page)).toHaveCount(0)
+  await page.clock.runFor(14_999)
+  await expect(staleChip(page)).toHaveCount(0)
+  await page.clock.runFor(2)
+  await expect(staleChip(page)).toBeVisible()
+  await context.close()
+})
+
+test('mất kết nối: poll lỗi liên tục quá 15 giây thì chip-warning "Dữ liệu có thể đã cũ", dữ liệu cũ vẫn hiện', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await page.clock.install()
+  const server = { down: false }
+  await mockOverview(page, () => (server.down ? { abort: true } : { json: overviewJson(sampleBlocks()) }))
+  await page.goto('/bai')
+  await expect(blockButton(page, 'F5')).toBeVisible()
+  await expect(staleChip(page)).toHaveCount(0)
+  // Đồng hồ dừng ở T, lần cập nhật thành công gần nhất ở T.
+  await pauseAfterRefresh(page)
+
+  // Lần poll đầu lỗi trong 3 giây sau T; giờ "cũ" tính từ lúc nhận lỗi đó (T + 3,001s).
+  server.down = true
+  const firstFailure = page.waitForEvent('requestfailed', isOverview)
+  await page.clock.runFor(3_001)
+  await overviewFailed(page, firstFailure)
+  // T + 10,001s: "Cập nhật 10 giây trước" (tính từ lần cập nhật thành công), chưa cũ.
+  await page.clock.runFor(7_000)
+  await expect(page.locator('[data-slot="freshness-age"]')).toHaveText(fill(common.freshness.updated, { seconds: 10 }))
+  await expect(staleChip(page)).toHaveCount(0)
+  // 14 giây sau lần lỗi đầu thì chưa cũ; quá 15 giây thì cũ. Không kiểm sát từng mili giây:
+  // mốc lỗi đầu là lúc gửi hay lúc nhận lỗi lệch nhau vài mili giây.
+  await page.clock.runFor(7_000)
+  await expect(staleChip(page)).toHaveCount(0)
+  await page.clock.runFor(1_100)
+  await expect(staleChip(page)).toBeVisible()
+  // Chip cảnh báo (nhóm Cảnh báo), trong vùng role="status"; dữ liệu cũ vẫn hiện.
+  await expect(
+    page.locator('[data-slot="chip"][data-variant="warning"]').filter({ hasText: common.freshness.stale }),
+  ).toBeVisible()
+  await expect(page.locator('[data-slot="freshness-age"]')).toHaveCount(0)
+  await expect(page.getByRole('status').filter({ hasText: common.freshness.stale })).toHaveCount(1)
+  await expect(blockButton(page, 'F5')).toHaveAccessibleName('Block F5, lấp đầy 14%, 252/1.800 ô, khu xuất')
+
+  // Máy chủ trả lời lại: lần poll kế tiếp thành công thì chip mất.
+  server.down = false
+  await expect(async () => {
+    await page.clock.runFor(3_000)
+    await expect(staleChip(page)).toHaveCount(0, { timeout: 1000 })
+  }).toPass()
+  await context.close()
+})
+
+test('quay lại /bai hay về bộ lọc cũ (dữ liệu cache đã cũ) thì không báo "cũ" khi chưa có lần poll nào lỗi', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await page.clock.install()
+  const requests = recordOverviewRequests(page)
+  let settled = 0
+  const countSettled = (request: Request) => {
+    if (isOverview(request)) settled += 1
+  }
+  page.on('requestfinished', countSettled)
+  page.on('requestfailed', countSettled)
+  let unfilteredCalls = 0
+  await mockOverview(page, async (url) => {
+    const kinds = url.searchParams.getAll('kind')
+    if (kinds.length > 0) {
+      return { json: overviewJson(sampleBlocks().map((block) => ({ ...block, matching: 0 })), { kinds }) }
+    }
+    unfilteredCalls += 1
+    // Từ lần thứ hai, khóa không lọc trả chậm: màn hiện dữ liệu cache (đã cũ) trong lúc chờ.
+    if (unfilteredCalls > 1) await new Promise((resolve) => setTimeout(resolve, 3000))
+    return { json: overviewJson(sampleBlocks()) }
+  })
+  // Tuổi của dữ liệu cache: từ 60 giây trở lên.
+  const oldAge = new RegExp(
+    `^${escapeRegExp(common.freshness.updated).replace(escapeRegExp('{{seconds}}'), '([6-9]\\d|\\d{3,})')}$`,
+  )
+  await page.goto('/bai')
+  await expect(blockButton(page, 'F5')).toBeVisible()
+
+  // Đổi sang bộ lọc khác, để 60 giây trôi, rồi về khóa không lọc (còn trong cache, 60 giây tuổi).
+  await filterGroup(page).getByRole('button', { name: yo.filters.kind, exact: true }).click()
+  await page.getByRole('button', { name: yo.kinds.RF, exact: true }).click()
+  await expect(blockButton(page, 'F5').locator('[data-slot="heatmap-value"]')).toHaveText(
+    fill(yo.block.matching, { count: 0 }),
+  )
+  await expect.poll(() => settled).toBe(requests.length)
+  await page.clock.fastForward(60_000)
+  await filterGroup(page).getByRole('button', { name: yo.filters.clearAll, exact: true }).click()
+  await expect(page.locator('[data-slot="freshness-age"]')).toHaveText(oldAge)
+  await expect(staleChip(page)).toHaveCount(0)
+
+  // Sang màn khác, 60 giây sau quay lại /bai bằng menu: dữ liệu cache cũ hiện, không báo "cũ".
+  await mainNav(page).getByRole('link', { name: common.shell.screens['nhat-ky'], exact: true }).click()
+  await expect(heading(page)).toHaveText(common.shell.screens['nhat-ky'])
+  // Chờ mọi request tổng quan (kể cả lần poll đang chậm lúc rời D1) xong rồi mới cho giờ trôi: lần
+  // poll về sau khi giờ đã trôi sẽ ghi mốc cập nhật mới vào cache.
+  await expect.poll(() => settled).toBe(requests.length)
+  await page.clock.fastForward(60_000)
+  await mainNav(page).getByRole('link', { name: common.shell.screens.bai, exact: true }).click()
+  await expect(heading(page)).toHaveText(common.shell.screens.bai)
+  await expect(page.locator('[data-slot="freshness-age"]')).toHaveText(oldAge)
+  await expect(staleChip(page)).toHaveCount(0)
+  await context.close()
+})
+
+for (const [status, body] of [
+  [401, { code: 'NOT_AUTHENTICATED', message: 'Bạn chưa đăng nhập.', fields: {} }],
+  [403, { code: 'PERMISSION_DENIED', message: 'Tài khoản này không làm được thao tác này.', fields: {} }],
+] as const) {
+  test(`poll trả ${status}: dừng poll, không báo "cũ", dữ liệu cũ vẫn hiện`, async ({ browser }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    await page.clock.install()
+    const requests = recordOverviewRequests(page)
+    const server = { denied: false }
+    await mockOverview(page, () => (server.denied ? { status, json: body } : { json: overviewJson(sampleBlocks()) }))
+    await page.goto('/bai')
+    await expect(blockButton(page, 'F5')).toBeVisible()
+    await pauseAfterRefresh(page)
+
+    server.denied = true
+    const denied = page.waitForResponse((response) => isOverview(response.request()) && response.status() === status)
+    await page.clock.runFor(3_001)
+    expect(isPoll((await denied).request())).toBe(true)
+    await page.evaluate('0')
+    const after = requests.length
+    await page.clock.runFor(60_000)
+    expect(requests.length, 'không poll tiếp sau 401/403').toBe(after)
+    await expect(staleChip(page)).toHaveCount(0)
+    await expect(blockButton(page, 'F5')).toBeVisible()
+    await context.close()
+  })
+}
+
+test('lần đầu lỗi: "Không tải được tổng quan bãi." kèm "Thử lại"; chip lọc báo không tải được lựa chọn; thử lại được thì hiện heatmap', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const server = { failing: true }
+  await mockOverview(page, () =>
+    server.failing
+      ? { status: 500, json: { code: 'INTERNAL_ERROR', message: 'Máy chủ gặp lỗi.', fields: {} } }
+      : { json: overviewJson(sampleBlocks()) },
+  )
+  await page.goto('/bai')
+  const alert = page.getByRole('alert').filter({ hasText: yo.error })
+  await expect(alert).toBeVisible()
+  // Chưa có lựa chọn của máy chủ: popover tàu/chuyến báo không tải được (không "đang tải" mãi).
+  await filterGroup(page).getByRole('button', { name: yo.filters.vessel, exact: true }).click()
+  await expect(page.getByText(yo.filters.optionsError, { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  server.failing = false
+  await alert.getByRole('button', { name: yo.retry, exact: true }).click()
+  await expect(blockButton(page, 'F5')).toBeVisible()
+  await expect(alert).toHaveCount(0)
+  await context.close()
+})
+
+test('GET /api/meta lỗi mãi: hết skeleton, báo lỗi tải kèm "Thử lại"; meta về lại thì "Thử lại" hiện heatmap', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await page.route('**/api/meta', (route) =>
+    route.fulfill({ status: 503, json: { code: 'INTERNAL_ERROR', message: 'Lỗi', fields: {} } }),
+  )
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await page.goto('/bai')
+  const alert = page.getByRole('alert').filter({ hasText: yo.error })
+  await expect(alert).toBeVisible({ timeout: 15_000 })
+  await expect(page.locator('[data-slot="yard-heatmap-skeleton"]')).toHaveCount(0)
+
+  await page.unroute('**/api/meta')
+  await alert.getByRole('button', { name: yo.retry, exact: true }).click()
+  await expect(blockButton(page, 'F5')).toBeVisible()
+  await context.close()
+})
+
+test('bãi chưa có block: "Bãi chưa có block nào." (link D9 ngoài vùng status) với Điều độ/Quản trị; Quản lý không có link; không lọc, không đổi cách xem, không dòng khu', async ({
+  browser,
+}) => {
+  for (const role of ['DISPATCHER_ADMIN', 'MANAGER'] as const) {
+    const { context, page } = await openAs(browser, role)
+    await mockOverview(page, () => ({ json: overviewJson([]) }))
+    await page.goto('/bai')
+    const message = page.getByRole('status').filter({ hasText: yo.empty })
+    await expect(message).toHaveText(yo.empty)
+    await expect(heatmap(page)).toHaveCount(0)
+    await expect(filterGroup(page)).toHaveCount(0)
+    await expect(page.getByRole('button', { name: yo.viewTable, exact: true })).toHaveCount(0)
+    await expect(page.locator('[data-slot="zone-summary"]')).toHaveCount(0)
+    const link = page.getByRole('link', { name: yo.toBlocks, exact: true })
+    if (role === 'DISPATCHER_ADMIN') {
+      await expect(message.getByRole('link')).toHaveCount(0)
+      await link.click()
+      await expect(page).toHaveURL(/\/quan-tri\/cau-hinh-bai$/)
+    } else {
+      await expect(link).toHaveCount(0)
+    }
+    await context.close()
+  }
+})
+
+test('màn hẹp: heatmap cuộn trong khung riêng ở 390px; trang không cuộn ngang ở 390, 1024, 1280, 1440px', async ({
+  browser,
+}) => {
+  // 4 độ rộng × 3 trang, mỗi lượt một lần tải trang đầy đủ của Vite dev: vượt 30 giây mặc định khi
+  // cả bộ e2e chạy song song.
+  test.setTimeout(90_000)
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  for (const width of [390, 1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const path of ['/bai', '/bai?xem=bang', '/bai/F5']) {
+      await page.goto(path)
+      await expect(heading(page)).toBeVisible()
+      await expect(page.locator('[data-slot="freshness"]')).toBeVisible()
+      expect(await horizontalOverflow(page), `cuộn ngang ở ${path}, ${width}px`).toBe(0)
+    }
+  }
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/bai')
+  await expect(blockButton(page, 'F5')).toBeVisible()
+  const frame = heatmap(page)
+  const scrolls = await frame.evaluate((element) => element.scrollWidth > element.clientWidth)
+  expect(scrolls, 'khung heatmap cuộn ngang ở 390px').toBe(true)
+  // Giữ tỷ lệ: ô vẫn cao 30px, hai cột vẫn cạnh nhau.
+  await expect(blockButton(page, 'F5').locator('[data-slot="heatmap-cell"]')).toHaveCSS('height', '30px')
+  const f1 = await box(blockButton(page, 'F1'))
+  const h1 = await box(blockButton(page, 'H1'))
+  expect(Math.abs(h1.y - f1.y)).toBeLessThan(2)
+  // Từ 1280px cột "Cần xử lý" bên phải; hẹp hơn thì nằm dưới heatmap.
+  const attention = await box(page.getByRole('region', { name: yo.attention.heading }))
+  expect(attention.y).toBeGreaterThan(f1.y)
+  await context.close()
+})
+
+test('API thật (không giả): 24 nút block, tên đọc khớp số liệu máy chủ trả', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  // CI chạy trên CSDL mới, chưa có block: nạp cấu hình mặc định qua API. Bãi đã có block (CSDL
+  // dev) thì máy chủ trả 409, cũng được.
+  const load = await context.request.post('/api/blocks/load-defaults', {
+    headers: { ...(await csrfHeaders(context)), 'Idempotency-Key': randomUUID() },
+  })
+  expect([200, 409], `nạp cấu hình mặc định: ${await load.text()}`).toContain(load.status())
+
+  const requests = recordOverviewRequests(page)
+  await page.goto('/bai')
+  await expect(heatmap(page).getByRole('button')).toHaveCount(24)
+  expect(isPoll(requests[0])).toBe(false)
+  // Test khác (D9) có thể đang sửa block song song: so lại tới khi màn và API cùng một bản.
+  await expect(async () => {
+    const response = await context.request.get(OVERVIEW_PATH)
+    expect(response.status()).toBe(200)
+    const overview = (await response.json()) as { blocks: BlockJson[] }
+    expect(overview.blocks.map((block) => block.code)).toEqual(CODES)
+    for (const block of overview.blocks) {
+      await expect(page.locator(`[data-block="${block.code}"]`)).toHaveAccessibleName(blockName(block), { timeout: 1000 })
+    }
+  }).toPass({ timeout: 20_000 })
+  await context.close()
+})

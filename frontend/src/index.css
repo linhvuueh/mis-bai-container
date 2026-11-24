@@ -69,6 +69,11 @@
   --c-heatmap-3: #52738c;
   --c-heatmap-4: #3b5d79;
   --c-heatmap-5: #1c3348;
+  /* Chữ trên ô heatmap (DESIGN.md heatmap-block foreground): bậc 0–2 mực đen, bậc 3–5
+     on-status trắng; gạch chéo bậc 5 trắng 34% */
+  --c-heatmap-ink-low: #000000;
+  --c-heatmap-ink-high: #ffffff;
+  --c-heatmap-hatch: rgb(255 255 255 / 0.34);
   /* Vai trò của token theo component (DESIGN.md components) */
   --c-primary: var(--c-ink); /* button-primary nền */
   --c-on-primary: var(--c-panel); /* button-primary chữ */
@@ -107,6 +112,10 @@
   --c-heatmap-3: #6f97b5;
   --c-heatmap-4: #9dbcd4;
   --c-heatmap-5: #cfe0ec;
+  /* Theme tối đảo: bậc 0–2 on-status (trắng), bậc 3–5 on-status-dark (đen); gạch chéo đen 28% */
+  --c-heatmap-ink-low: #ffffff;
+  --c-heatmap-ink-high: #000000;
+  --c-heatmap-hatch: rgb(0 0 0 / 0.28);
   --c-primary: var(--c-ink);
   --c-on-primary: var(--c-canvas);
   --c-primary-hover: var(--c-slate);
@@ -228,6 +237,8 @@
   --color-heatmap-3: var(--c-heatmap-3);
   --color-heatmap-4: var(--c-heatmap-4);
   --color-heatmap-5: var(--c-heatmap-5);
+  --color-heatmap-ink-low: var(--c-heatmap-ink-low);
+  --color-heatmap-ink-high: var(--c-heatmap-ink-high);
 
   /* Tên trùng nhau: `muted` của DESIGN.md (chữ meta #5c5c57) là `text-muted-foreground`;
      `muted` của Tailwind/shadcn (`bg-muted`) là nền mist. */
@@ -357,6 +368,16 @@
   font-size: 13px;
   font-weight: 500;
   letter-spacing: 0.01em;
+}
+
+/* Hoa văn gạch chéo 135° của bậc heatmap 95–100% (DESIGN.md heatmap-block step-5), phủ lên
+   nền bậc 5; cũng dùng cho mẫu bậc 5 của chú giải. */
+@utility heatmap-hatch {
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--c-heatmap-hatch) 0 2px,
+    transparent 2px 7px
+  );
 }
 
 @layer base {

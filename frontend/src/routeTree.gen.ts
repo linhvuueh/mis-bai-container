@@ -17,6 +17,7 @@ import { Route as CongRouteImport } from './routes/cong'
 import { Route as DangNhapRouteImport } from './routes/dang-nhap'
 import { Route as GiaoDichRouteImport } from './routes/giao-dich'
 import { Route as NhatKyRouteImport } from './routes/nhat-ky'
+import { Route as BaiCodeRouteImport } from './routes/bai_.$code'
 import { Route as DangNhapMatKhauMoiRouteImport } from './routes/dang-nhap_.mat-khau-moi'
 import { Route as QuanTriIndexRouteImport } from './routes/quan-tri.index'
 import { Route as QuanTriCauHinhBaiRouteImport } from './routes/quan-tri.cau-hinh-bai'
@@ -70,6 +71,11 @@ const GiaoDichRoute = GiaoDichRouteImport.update({
 const NhatKyRoute = NhatKyRouteImport.update({
   id: '/nhat-ky',
   path: '/nhat-ky',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BaiCodeRoute = BaiCodeRouteImport.update({
+  id: '/bai_/$code',
+  path: '/bai/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DangNhapMatKhauMoiRoute = DangNhapMatKhauMoiRouteImport.update({
@@ -153,6 +159,7 @@ export interface FileRoutesByFullPath {
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
   '/nhat-ky': typeof NhatKyRoute
+  '/bai/$code': typeof BaiCodeRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -177,6 +184,7 @@ export interface FileRoutesByTo {
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
   '/nhat-ky': typeof NhatKyRoute
+  '/bai/$code': typeof BaiCodeRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -202,6 +210,7 @@ export interface FileRoutesById {
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
   '/nhat-ky': typeof NhatKyRoute
+  '/bai_/$code': typeof BaiCodeRoute
   '/dang-nhap_/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -228,6 +237,7 @@ export interface FileRouteTypes {
     | '/dang-nhap'
     | '/giao-dich'
     | '/nhat-ky'
+    | '/bai/$code'
     | '/dang-nhap/mat-khau-moi'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/tai-khoan'
@@ -252,6 +262,7 @@ export interface FileRouteTypes {
     | '/dang-nhap'
     | '/giao-dich'
     | '/nhat-ky'
+    | '/bai/$code'
     | '/dang-nhap/mat-khau-moi'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/tai-khoan'
@@ -276,6 +287,7 @@ export interface FileRouteTypes {
     | '/dang-nhap'
     | '/giao-dich'
     | '/nhat-ky'
+    | '/bai_/$code'
     | '/dang-nhap_/mat-khau-moi'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/tai-khoan'
@@ -301,6 +313,7 @@ export interface RootRouteChildren {
   DangNhapRoute: typeof DangNhapRoute
   GiaoDichRoute: typeof GiaoDichRoute
   NhatKyRoute: typeof NhatKyRoute
+  BaiCodeRoute: typeof BaiCodeRoute
   DangNhapMatKhauMoiRoute: typeof DangNhapMatKhauMoiRoute
   QuanTriCauHinhBaiRoute: typeof QuanTriCauHinhBaiRoute
   QuanTriTaiKhoanRoute: typeof QuanTriTaiKhoanRoute
@@ -373,6 +386,13 @@ declare module '@tanstack/react-router' {
       path: '/nhat-ky'
       fullPath: '/nhat-ky'
       preLoaderRoute: typeof NhatKyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/bai_/$code': {
+      id: '/bai_/$code'
+      path: '/bai/$code'
+      fullPath: '/bai/$code'
+      preLoaderRoute: typeof BaiCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dang-nhap_/mat-khau-moi': {
@@ -485,6 +505,7 @@ const rootRouteChildren: RootRouteChildren = {
   DangNhapRoute: DangNhapRoute,
   GiaoDichRoute: GiaoDichRoute,
   NhatKyRoute: NhatKyRoute,
+  BaiCodeRoute: BaiCodeRoute,
   DangNhapMatKhauMoiRoute: DangNhapMatKhauMoiRoute,
   QuanTriCauHinhBaiRoute: QuanTriCauHinhBaiRoute,
   QuanTriTaiKhoanRoute: QuanTriTaiKhoanRoute,

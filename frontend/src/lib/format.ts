@@ -141,3 +141,11 @@ const integerFormatter = new Intl.NumberFormat(APP_LOCALE, { maximumFractionDigi
 export function formatInteger(value: number): string {
   return integerFormatter.format(value)
 }
+
+const percentFormatter = new Intl.NumberFormat(APP_LOCALE, { maximumFractionDigits: 1 })
+
+/** Phần trăm theo vi-VN, tối đa một chữ số thập phân, ví dụ 14 → "14%", 14.2 → "14,2%". Số
+ *  đã là phần trăm (0–100), không nhân 100. */
+export function formatPercent(value: number): string {
+  return `${percentFormatter.format(value)}%`
+}

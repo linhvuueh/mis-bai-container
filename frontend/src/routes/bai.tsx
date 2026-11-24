@@ -1,15 +1,20 @@
 import { createFileRoute } from '@tanstack/react-router'
 
 import { guardScreen } from '@/features/shell/guard'
-import { HomeScreen } from '@/features/shell/home-screen'
+import { X1 } from '@/features/shell/x1'
+import { validateYardSearch } from '@/features/yard-overview/search'
+import { YardOverviewScreen } from '@/features/yard-overview/yard-overview-screen'
 
-// D1 · Tổng quan bãi (Điều độ/Quản trị).
-// Màn đầu sau đăng nhập: khung của vai trò với trạng thái trống (cấu hình ở
-// src/features/shell/screens.ts). Vai trò khác mở thì thấy X1 "không có quyền".
+// D1 · Tổng quan bãi (Điều độ/Quản trị, Quản lý; cấu hình ở src/features/shell/screens.ts), màn
+// đầu của cả hai vai trò. Bộ lọc và cách xem nằm trong search params, giá trị sai bị bỏ ở
+// `validateYardSearch`. Vai trò khác mở thì thấy X1 "không có quyền" và màn không gọi API.
 export const Route = createFileRoute('/bai')({
+  validateSearch: validateYardSearch,
   beforeLoad: ({ location }) => guardScreen('/bai', location),
   component: function Page() {
     const { me, allowed } = Route.useRouteContext()
-    return <HomeScreen path="/bai" me={me} allowed={allowed} />
+    const search = Route.useSearch()
+    if (!allowed) return <X1 kind="forbidden" me={me} />
+    return <YardOverviewScreen me={me} search={search} />
   },
 })

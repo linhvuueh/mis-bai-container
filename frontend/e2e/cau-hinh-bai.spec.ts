@@ -86,7 +86,7 @@ type Zone = 'NONE' | 'REEFER' | 'DG'
 
 const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
-  MANAGER: { username: 'e2e-quan-ly', home: '/bao-cao' },
+  MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich' },
   GATE: { username: 'e2e-vao-thang', home: '/cong' },
   RTG_OPERATOR: { username: 'e2e-rtg', home: '/cabin' },
@@ -849,6 +849,7 @@ test('Quản lý: có mục "Quản trị", D9 chỉ xem (không nút nạp, kh�
   const { context, page } = await openAs(browser, 'MANAGER')
   await page.goto(SESSIONS.MANAGER.home)
   await expect(mainNav(page).getByRole('link')).toHaveText([
+    screens.bai,
     screens['bao-cao'],
     screens['nhat-ky'],
     common.shell.groups['quan-tri'],

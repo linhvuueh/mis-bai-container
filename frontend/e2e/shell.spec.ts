@@ -44,6 +44,7 @@ const common = JSON.parse(
     backTo: string
   }
   errors: { network: string }
+  yardOverview: { map: { heading: string } }
 }
 
 type Screen = 'giao-dich' | 'cong' | 'cabin' | 'bai' | 'bao-cao'
@@ -59,9 +60,20 @@ const ROLES: Record<
   GATE: { username: 'e2e-vao-thang', screen: 'cong', frame: 'field', label: 'Cổng' },
   RTG_OPERATOR: { username: 'e2e-rtg', screen: 'cabin', frame: 'field', label: 'Lái RTG' },
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', screen: 'bai', frame: 'top-bar', label: 'Điều độ/Quản trị' },
-  MANAGER: { username: 'e2e-quan-ly', screen: 'bao-cao', frame: 'top-bar', label: 'Quản lý' },
+  // Quản lý vào D1 cho tới khi có S1 (story 2.7); "Báo cáo" là mục menu thứ hai.
+  MANAGER: { username: 'e2e-quan-ly', screen: 'bai', frame: 'top-bar', label: 'Quản lý' },
 }
 const ROLE_KEYS = Object.keys(ROLES) as RoleKey[]
+/** Vai trò xem được từng màn đầu (src/features/shell/screens.ts): D1 cho Điều độ/Quản trị và Quản
+ *  lý (story 2.7), S1 (Báo cáo) chỉ Quản lý. */
+const SCREEN_ROLES: Record<Screen, readonly RoleKey[]> = {
+  'giao-dich': ['CUSTOMER'],
+  cong: ['GATE'],
+  cabin: ['RTG_OPERATOR'],
+  bai: ['DISPATCHER_ADMIN', 'MANAGER'],
+  'bao-cao': ['MANAGER'],
+}
+const SCREEN_KEYS = Object.keys(SCREEN_ROLES) as Screen[]
 /** Vai trò có thêm mục "Nhật ký" (S3, story 1.6) sau màn đầu. */
 const AUDIT_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 /** Vai trò có thêm mục "Quản trị" sau "Nhật ký": Điều độ/Quản trị (D4 · Tàu/chuyến, D9 · Cấu hình
@@ -71,6 +83,8 @@ const ADMIN_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 /** Nhãn các mục menu của vai trò, theo thứ tự. */
 function navLabels(role: RoleKey): string[] {
   const labels = [common.shell.screens[ROLES[role].screen]]
+  // Quản lý: màn đầu là D1, "Báo cáo" (S1) đứng ngay sau (thứ tự SCREENS).
+  if (role === 'MANAGER') labels.push(common.shell.screens['bao-cao'])
   if (AUDIT_ROLES.includes(role)) labels.push(common.shell.screens['nhat-ky'])
   if (ADMIN_ROLES.includes(role)) labels.push(common.shell.groups['quan-tri'])
   return labels
@@ -127,13 +141,21 @@ function pageStatus(page: Page) {
 }
 
 /** Đưa điểm bắt đầu Tab về đầu trang như khi vừa Tab từ thanh địa chỉ vào: Tab qua phần tử
- *  cuối thì focus ra khỏi trang (body), Tab tiếp theo bắt đầu từ đầu trang. */
+ *  cuối thì focus ra khỏi trang (body), Tab tiếp theo bắt đầu từ đầu trang.
+ *  D1 (story 2.7) có 24 nút block, 3 chip lọc và vài nút khác nên cần nhiều lượt Tab hơn. */
 async function tabOutOfPage(page: Page) {
-  for (let presses = 0; presses < 20; presses += 1) {
+  for (let presses = 0; presses < 60; presses += 1) {
     await page.keyboard.press('Tab')
     if (await page.evaluate<boolean>('document.activeElement === document.body')) return
   }
-  throw new Error('Tab 20 lần vẫn chưa ra khỏi trang')
+  throw new Error('Tab 60 lần vẫn chưa ra khỏi trang')
+}
+
+/** D1 (story 2.7) đã nhận lần tải đầu của GET /api/yard/overview (dòng độ mới hiện). Lần tải đầu
+ *  không phải poll nên máy chủ gia hạn phiên và gửi lại cookie phiên: test giả "mất cookie" phải
+ *  chờ request đó xong rồi mới xóa cookie, không thì cookie quay lại. */
+async function yardOverviewLoaded(page: Page) {
+  await expect(page.locator('[data-slot="freshness"]')).toBeVisible()
 }
 
 async function horizontalOverflow(page: Page): Promise<number> {
@@ -162,7 +184,13 @@ for (const role of ROLE_KEYS) {
     await expect(heading(page)).toHaveText(common.shell.screens[screen])
     await expect(heading(page)).toBeFocused()
     await expect(page).toHaveTitle(title(common.shell.screens[screen]))
-    await expect(page.getByRole('main').getByText(common.shell.emptyState, { exact: true })).toBeVisible()
+    if (screen === 'bai') {
+      // D1 đã có màn thật (story 2.7): vùng sơ đồ bãi thay cho trạng thái trống.
+      await expect(page.getByRole('region', { name: common.yardOverview.map.heading, exact: true })).toBeVisible()
+      await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
+    } else {
+      await expect(page.getByRole('main').getByText(common.shell.emptyState, { exact: true })).toBeVisible()
+    }
 
     // Đã đăng nhập mà mở / hay C2 thì vào màn đầu của vai trò.
     await page.goto('/')
@@ -294,14 +322,14 @@ test('X1: sai vai trò thì "không có quyền" trong khung của vai trò; lin
   await gate.context.close()
 })
 
-// Mỗi màn đầu chỉ cho đúng vai trò của nó: mọi vai trò mở màn đầu của mọi vai trò khác (20
-// cặp). Một test mỗi vai trò, để mỗi test dưới hạn 30 giây khi cả bộ e2e chạy song song.
+// Mỗi màn đầu chỉ cho đúng các vai trò của nó: mọi vai trò mở mọi màn đầu mà vai trò không xem
+// được. Một test mỗi vai trò, để mỗi test dưới hạn 30 giây khi cả bộ e2e chạy song song.
 for (const role of ROLE_KEYS) {
   test(`X1: ${role} mở màn đầu của vai trò khác thì "không có quyền"`, async ({ browser }) => {
     const { context, page } = await openAs(browser, role)
-    for (const other of ROLE_KEYS.filter((key) => key !== role)) {
-      await page.goto(homePath(other))
-      await expect(heading(page), `${role} mở ${homePath(other)}`).toHaveText(common.x1.forbidden.heading)
+    for (const screen of SCREEN_KEYS.filter((key) => !SCREEN_ROLES[key].includes(role))) {
+      await page.goto(`/${screen}`)
+      await expect(heading(page), `${role} mở /${screen}`).toHaveText(common.x1.forbidden.heading)
     }
     await context.close()
   })
@@ -827,6 +855,7 @@ for (const [label, answer] of [
     )
     await page.goto('/bai')
     await expect(warningDialog(page)).toBeVisible()
+    await yardOverviewLoaded(page)
 
     // Phiên ở máy chủ coi như đã hết (mất cookie), lần hỏi sau lúc hết hạn thì lỗi.
     server.failing = true
@@ -834,6 +863,8 @@ for (const [label, answer] of [
     await page.clock.fastForward((NEAR_EXPIRY_SECONDS + 5) * 1000)
 
     await expect(page).toHaveURL(/\/dang-nhap\?next=%2Fbai&het-phien=1$/)
+    // Chờ C2 hiện: URL đổi trước khi D1 rời màn, mà D1 cũng có vùng role="status".
+    await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading)
     await expect(pageStatus(page)).toHaveText(message)
     await context.close()
   })
@@ -913,6 +944,7 @@ test('hết phiên ở /bai: về C2 kèm next và thông điệp, đăng nhập
   )
   await page.goto('/bai')
   await expect(warningDialog(page)).toBeVisible()
+  await yardOverviewLoaded(page)
 
   // Không gia hạn; máy chủ kết thúc phiên lúc hết hạn (giả: mất cookie phiên, GET /api/session
   // trả 401 SESSION_EXPIRED). Tua qua lúc hết hạn: bộ theo dõi hỏi máy chủ lần cuối.
@@ -921,6 +953,8 @@ test('hết phiên ở /bai: về C2 kèm next và thông điệp, đăng nhập
   await page.clock.fastForward((NEAR_EXPIRY_SECONDS + 5) * 1000)
 
   await expect(page).toHaveURL(/\/dang-nhap\?next=%2Fbai&het-phien=1$/)
+  // Chờ C2 hiện: URL đổi trước khi D1 rời màn, mà D1 cũng có vùng role="status".
+  await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading)
   const minutes = Math.round((await readMeta(page)).session_idle_timeout_seconds / 60)
   await expect(pageStatus(page)).toHaveText(fill(common.login.sessionExpired, { minutes: String(minutes) }))
   await expect(warningDialog(page)).toHaveCount(0)

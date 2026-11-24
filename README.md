@@ -73,7 +73,7 @@ MIS_ROOT_PASSWORD=<mật khẩu tạm, chỉ dùng local>
 | `miko` | Miko | Cổng | Cổng (`/cong`) |
 | `milo` | Milo | Lái RTG | Cabin RTG (`/cabin`) |
 | `misu` | Misu | Điều độ/Quản trị | Tổng quan bãi (`/bai`) |
-| `mina` | Mina | Quản lý | Báo cáo (`/bao-cao`) |
+| `mina` | Mina | Quản lý | Tổng quan bãi (`/bai`; Báo cáo `/bao-cao` là mục menu thứ hai, tới khi có S1) |
 
 - `milu` thuộc doanh nghiệp "Milu (giả lập)" (mã số thuế `0000000001`, người liên hệ "Người liên hệ giả lập", số điện thoại `0900000001`). Tài khoản Khách hàng lấy tên doanh nghiệp làm tên hiển thị (luật của màn Tài khoản).
 - Dữ liệu giả lập được đánh dấu bằng chữ "(giả lập)" ở tên doanh nghiệp, người liên hệ, và lý do "Dữ liệu mẫu (giả lập)" của bản ghi nhật ký `USER_CREATE` mỗi tài khoản (tác nhân "Hệ thống"). Bảng không có cột riêng cho việc này.

@@ -38,7 +38,15 @@ export const SCREENS = {
   '/giao-dich': { titleKey: 'shell.screens.giao-dich', roles: ['CUSTOMER'], width: 'page' },
   '/cong': { titleKey: 'shell.screens.cong', roles: ['GATE'] },
   '/cabin': { titleKey: 'shell.screens.cabin', roles: ['RTG_OPERATOR'] },
-  '/bai': { titleKey: 'shell.screens.bai', roles: ['DISPATCHER_ADMIN'], width: 'full' },
+  // D1 · Tổng quan bãi (story 2.7): tập vai trò của dòng `get_yard_overview` trong ma trận quyền,
+  // trừ GATE và Lái RTG (màn của họ ở Epic 4, 5). Quản lý chỉ xem (màn chỉ đọc). Trang block
+  // /bai/<mã> (D2) là trang con.
+  '/bai': {
+    titleKey: 'shell.screens.bai',
+    roles: ['DISPATCHER_ADMIN', 'MANAGER'],
+    width: 'full',
+    nested: true,
+  },
   '/bao-cao': { titleKey: 'shell.screens.bao-cao', roles: ['MANAGER'], width: 'full' },
   // S3 · Nhật ký (story 1.6): cùng tập vai trò với dòng `list_audit_entries` của ma trận quyền.
   '/nhat-ky': { titleKey: 'shell.screens.nhat-ky', roles: ['DISPATCHER_ADMIN', 'MANAGER'], width: 'full' },
@@ -93,7 +101,8 @@ export const ROLE_SHELLS = {
   GATE: { home: '/cong', frame: 'field' },
   RTG_OPERATOR: { home: '/cabin', frame: 'field' },
   DISPATCHER_ADMIN: { home: '/bai', frame: 'top-bar' },
-  MANAGER: { home: '/bao-cao', frame: 'top-bar' },
+  // Quản lý vào D1 cho tới khi có S1 (Epic 8); /bao-cao vẫn là một mục menu.
+  MANAGER: { home: '/bai', frame: 'top-bar' },
 } as const satisfies Record<Role, { home: ScreenPath; frame: Frame }>
 
 export type HomePath = (typeof ROLE_SHELLS)[Role]['home']

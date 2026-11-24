@@ -12,6 +12,12 @@
   "chipFilter": {
     "clear": "Xóa lọc {{label}}: {{value}}"
   },
+  "freshness": {
+    "updated": "Cập nhật {{seconds}} giây trước",
+    "refresh": "Làm mới",
+    "refreshing": "Đang làm mới…",
+    "stale": "Dữ liệu có thể đã cũ, đang thử kết nối lại"
+  },
   "format": {
     "remaining": {
       "minutes": "còn {{minutes}} phút",
@@ -414,6 +420,102 @@
         "reeferPlugsRange": "Số ổ cắm reefer phải từ 0 đến {{max}} (số row nhân số bay nhân giới hạn tier).",
         "reeferPlugsNotReefer": "Chỉ block khu Reefer có ổ cắm reefer. Nhập 0, hoặc đổi khu đặc biệt sang Reefer."
       }
+    }
+  },
+  "yardOverview": {
+    "map": {
+      "heading": "Sơ đồ bãi",
+      "label": "Sơ đồ bãi theo layout cảng: cầu tàu ở trên, khu F bên trái, khu H bên phải, cổng ở dưới",
+      "berth": "Bến {{berth}}",
+      "sideF": "Khu F, bên trái, F1 sát cầu tàu",
+      "sideH": "Khu H, bên phải, H1 sát cầu tàu",
+      "cfs": "Kho CFS (ngoài phạm vi)",
+      "gate": "Cổng IN/OUT"
+    },
+    "zones": "Khu F {{f}} · Khu H {{h}}",
+    "matchingTotal": " · {{count}} container khớp lọc",
+    "block": {
+      "name": "Block {{code}}, lấp đầy {{percent}}, {{occupied}}/{{capacity}} ô, khu {{direction}}",
+      "withZone": "{{label}}, {{zone}}",
+      "withMatching": "{{label}}, {{count}} container khớp lọc",
+      "matching": "{{count}} khớp",
+      "maxBay": "Bay cao nhất {{percent}}",
+      "maxBayNone": "Bay cao nhất —",
+      "slots": "{{occupied}}/{{capacity}} ô",
+      "missing": "Chưa có"
+    },
+    "directionsLower": {
+      "EXPORT": "xuất",
+      "IMPORT": "nhập",
+      "EMPTY": "rỗng"
+    },
+    "zoneChips": {
+      "REEFER": "Reefer",
+      "DG": "DG",
+      "EMPTY": "Rỗng"
+    },
+    "legend": {
+      "label": "Mức lấp đầy",
+      "range": "{{from}}–{{to}}%",
+      "dimmed": "Block mờ: không có container khớp lọc."
+    },
+    "viewTable": "Xem dạng bảng",
+    "viewMap": "Xem dạng sơ đồ",
+    "table": {
+      "label": "Bảng tổng quan bãi, theo vị trí F1 đến F12 rồi H1 đến H12",
+      "columns": {
+        "block": "Block",
+        "zone": "Khu",
+        "slots": "Ô đã dùng/tổng",
+        "percent": "Lấp đầy",
+        "maxBay": "Bay cao nhất",
+        "matching": "Khớp lọc"
+      },
+      "zoneWithSpecial": "{{direction}} · {{zone}}",
+      "maxBay": "Bay {{bay}} · {{percent}} ({{occupied}} container)",
+      "none": "—"
+    },
+    "filters": {
+      "group": "Bộ lọc tổng quan bãi",
+      "vessel": "Tàu/chuyến",
+      "pod": "POD",
+      "kind": "Loại hàng",
+      "vesselId": "Chuyến #{{id}}",
+      "noVessels": "Chưa có chuyến nào có container trong bãi.",
+      "noPods": "Chưa có POD nào trong bãi.",
+      "noKinds": "Không có loại hàng nào để lọc.",
+      "loading": "Đang tải lựa chọn…",
+      "optionsError": "Không tải được lựa chọn.",
+      "clearAll": "Xóa tất cả bộ lọc"
+    },
+    "kinds": {
+      "GP": "GP (hàng khô)",
+      "RF": "RF (reefer)",
+      "DG": "DG (hàng nguy hiểm)"
+    },
+    "loading": "Đang tải tổng quan bãi…",
+    "switching": "Đang tải theo bộ lọc mới…",
+    "error": "Không tải được tổng quan bãi.",
+    "retry": "Thử lại",
+    "retrying": "Đang thử lại…",
+    "empty": "Bãi chưa có block nào.",
+    "toBlocks": "Mở Cấu hình bãi",
+    "attention": {
+      "heading": "Cần xử lý",
+      "empty": "Không có mục cần xử lý."
+    },
+    "blockPage": {
+      "heading": "Block {{code}}",
+      "back": "Về Tổng quan bãi",
+      "summary": "Tóm tắt block",
+      "fill": "Lấp đầy",
+      "slots": "Ô đã dùng/tổng",
+      "maxBay": "Bay cao nhất",
+      "zone": "Khu",
+      "matching": "Khớp lọc",
+      "matchingValue": "{{count}} container",
+      "loading": "Đang tải block…",
+      "error": "Không tải được block."
     }
   },
   "equipment": {

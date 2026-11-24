@@ -82,7 +82,7 @@ type RoleKey = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANA
 
 const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
-  MANAGER: { username: 'e2e-quan-ly', home: '/bao-cao' },
+  MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich' },
   GATE: { username: 'e2e-vao-thang', home: '/cong' },
   RTG_OPERATOR: { username: 'e2e-rtg', home: '/cabin' },
@@ -1445,10 +1445,12 @@ test('Điều độ/Quản trị tự đổi vai trò của mình sang Quản l�
   await submitUpdate(page).click()
 
   await expect(page).toHaveURL(new RegExp(`${SESSIONS.MANAGER.home}$`))
-  await expect(heading(page)).toHaveText(common.shell.screens['bao-cao'])
+  // Màn đầu của Quản lý là D1 (story 2.7, tới khi có S1).
+  await expect(heading(page)).toHaveText(common.shell.screens.bai)
   await expect(toast(page, fill(accounts.toast.updated, { username: self.username }))).toBeVisible()
   // Menu của Quản lý: "Quản trị" mở mục đầu D4 · Tàu/chuyến (story 2.3), không có "Tài khoản".
   await expect(mainNav(page).getByRole('link')).toHaveText([
+    common.shell.screens.bai,
     common.shell.screens['bao-cao'],
     common.shell.screens['nhat-ky'],
     common.shell.groups['quan-tri'],

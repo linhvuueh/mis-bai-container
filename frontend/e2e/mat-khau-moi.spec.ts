@@ -40,8 +40,8 @@ const NEW_PASSWORD = `Mat-khau-moi-${TEMPORARY_PASSWORD}`
 const SAME_AS_TEMPORARY = 'Mật khẩu mới phải khác mật khẩu tạm.'
 const CSRF_FAILED_MESSAGE = 'Phiên không hợp lệ. Tải lại trang rồi thử lại.'
 const STEP_URL = /\/dang-nhap\/mat-khau-moi$/
-// Vai trò Quản lý: màn đầu S1 (/bao-cao), top bar có menu tài khoản.
-const HOME_URL = /\/bao-cao$/
+// Vai trò Quản lý: màn đầu D1 (/bai, tới khi có S1; story 2.7), top bar có menu tài khoản.
+const HOME_URL = /\/bai$/
 
 /** Thay biến `{{tên}}` trong chuỗi dịch. */
 function fill(template: string, values: Record<string, string | number>): string {
