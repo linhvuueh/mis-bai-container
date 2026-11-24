@@ -93,3 +93,9 @@ def test_display_of_an_invalid_number_is_the_normalized_text():
 def test_check_digit_rejects_a_bad_prefix():
     with pytest.raises(ValueError, match="10 ký tự"):
         iso6346.check_digit("TCXU07595")
+
+
+def test_serial_number_is_the_six_digits_between_prefix_and_check_digit():
+    assert iso6346.serial_number("TCXU0759543") == "075954"
+    assert iso6346.serial_number(" tcxu 075954 3 ") == "075954"
+    assert iso6346.serial_number("abc 12") is None

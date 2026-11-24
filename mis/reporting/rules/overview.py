@@ -4,6 +4,8 @@ bộ lọc, từ các con số đếm sẵn (Python thuần).
 - `fill_percent`: phần trăm làm tròn xuống một chữ số thập phân, không quá 100.
 - `block_fill`, `peak_bay`: sức chứa và lấp đầy của một block; bay có nhiều container
   nhất (bằng nhau thì bay số nhỏ).
+- `bay_capacity` (story 2.8): số ô dùng được của một bay (row x giới hạn tier), dùng
+  chung cho bay đầy nhất (D1) và dải bay (D2).
 - `zone_fills`: tổng khu F và H (luôn đủ hai khu, kể cả khi chưa có block).
 - `normalize_filters`: bộ lọc tàu/POD/loại hàng đã chuẩn hóa mà máy chủ áp dụng.
 
@@ -62,6 +64,11 @@ def block_capacity(rows: int, bays: int, tier_limit: int) -> int:
     return rows * bays * tier_limit
 
 
+def bay_capacity(rows: int, tier_limit: int) -> int:
+    """Số ô dùng được của một bay: row x giới hạn tier (vd. 6 x 4 = 24 ô)."""
+    return rows * tier_limit
+
+
 def block_fill(*, rows: int, bays: int, tier_limit: int, occupied: int) -> Fill:
     capacity = block_capacity(rows, bays, tier_limit)
     return Fill(
@@ -94,7 +101,7 @@ def peak_bay(
     return BayPeak(
         bay=bay,
         occupied=count,
-        percent=fill_percent(count, rows * tier_limit),
+        percent=fill_percent(count, bay_capacity(rows, tier_limit)),
     )
 
 

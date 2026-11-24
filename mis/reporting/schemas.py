@@ -12,10 +12,16 @@ from pydantic import ValidatorFunctionWrapHandler
 from pydantic import field_validator
 from pydantic_core import PydanticCustomError
 
+from mis.audit.rules.events import EventCause
 from mis.catalog.rules.layout import BlockDirection
 from mis.catalog.rules.layout import SpecialZone
 from mis.common.roles import Role
+from mis.common.schemas import SlotSchema
+from mis.containers.rules.eligibility import HoldCode
 from mis.containers.rules.facts import CargoKind
+from mis.containers.rules.visit import AlertKind
+from mis.containers.rules.visit import CustomsStatus
+from mis.yard.rules.hc import ClaimKind
 
 
 class MeOut(Schema):
@@ -176,3 +182,139 @@ class YardOverviewOut(Schema):
     filters: OverviewFiltersOut
     options: OverviewOptionsOut
     generated_at: datetime = Field(description="Giờ máy chủ lúc đếm.")
+
+
+# ---------------------------------------------------------------------------
+# Dải bay và mặt cắt (FR-09, màn D2; story 2.8): GET /api/yard/blocks/{code} và
+# GET /api/yard/blocks/{code}/bays/{bay}.
+# ---------------------------------------------------------------------------
+
+
+class YardBlockSummaryOut(Schema):
+    """Bố cục và lấp đầy của block, cùng luật với `GET /api/yard/overview`."""
+
+    code: str = Field(description="Mã block: F1-F12, H1-H12.")
+    side: Literal["F", "H"] = Field(
+        description="Khu: `F` (bên trái sơ đồ) hoặc `H` (bên phải).",
+    )
+    direction: BlockDirection = Field(description="Hướng hàng: xuất, nhập, rỗng.")
+    special_zone: SpecialZone = Field(description="Khu đặc biệt: không, Reefer, DG.")
+    rows: int
+    bays: int
+    tier_limit: int = Field(description="Giới hạn tier (số tier dùng được).")
+    capacity: int = Field(description="Số ô dùng được: rows x bays x tier_limit.")
+    occupied: int = Field(description="Số container đang nằm (claim OCCUPIED).")
+    fill_percent: float = Field(
+        description="occupied / capacity x 100, làm tròn xuống 1 chữ số thập phân.",
+    )
+
+
+class BayFillOut(Schema):
+    """Một bay trên dải bay."""
+
+    bay: int
+    capacity: int = Field(description="Số ô dùng được của bay: rows x tier_limit.")
+    occupied: int = Field(description="Số container đang nằm (claim OCCUPIED).")
+    reserved: int = Field(description="Số ô giữ chỗ (claim RESERVED).")
+    fill_percent: float = Field(
+        description=(
+            "occupied / capacity x 100 (không tính ô giữ chỗ), làm tròn xuống 1 chữ "
+            "số thập phân, không quá 100."
+        ),
+    )
+
+
+class YardBlockOut(Schema):
+    block: YardBlockSummaryOut
+    bays: list[BayFillOut] = Field(description="Đủ các bay 1..bays, theo thứ tự.")
+    generated_at: datetime = Field(description="Giờ máy chủ lúc đếm.")
+
+
+class HoldReasonOut(Schema):
+    """Một lý do bị giữ: mã và câu tiếng Việt."""
+
+    code: HoldCode
+    message: str
+
+
+class OpenAlertOut(Schema):
+    """Một cảnh báo đang mở."""
+
+    kind: AlertKind
+    detail: str = Field(description="Câu tiếng Việt cho người đọc.")
+
+
+class CellContainerOut(Schema):
+    """Lượt container ở ô (đang nằm, hoặc được giữ chỗ) cho panel ô. Không có dữ liệu
+    cá nhân, không có số seal."""
+
+    id: int = Field(description="Id lượt container.")
+    number: str = Field(description="Số container dạng lưu: liền, chữ hoa.")
+    number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
+    serial: str | None = Field(description="6 chữ số sê-ri, vd. `075954`.")
+    kind: CargoKind = Field(description="Loại hàng: GP, RF, DG.")
+    direction: BlockDirection = Field(description="Hướng hàng: xuất, nhập, rỗng.")
+    vessel_visit: VesselVisitOptionOut | None = Field(
+        description="Chuyến của lượt (`TÊN TÀU / SỐ CHUYẾN`); chưa gán thì null.",
+    )
+    pod: str | None = Field(description="Cảng đích; không có thì null.")
+    vgm_kg: int | None
+    imdg_class: str | None = Field(description="Lớp IMDG (chỉ hàng DG).")
+    set_temperature_c: float | None = Field(
+        description="Nhiệt độ cài đặt (°C, chỉ hàng RF).",
+    )
+    customs_status: CustomsStatus
+    load_eligible: bool = Field(description="Đủ điều kiện xếp.")
+    deliver_eligible: bool = Field(description="Đủ điều kiện giao.")
+    held: bool = Field(
+        description=(
+            "Bị giữ: hàng xuất khi không đủ điều kiện xếp, hàng nhập và rỗng khi "
+            "không đủ điều kiện giao."
+        ),
+    )
+    held_reasons: list[HoldReasonOut] = Field(description="Rỗng khi không bị giữ.")
+    open_alerts: list[OpenAlertOut] = Field(
+        description="Cảnh báo đang mở, theo thứ tự mở.",
+    )
+
+
+class PositionOut(Schema):
+    """Sự kiện PLACE/MOVE gần nhất đưa container tới đúng ô này."""
+
+    cause: EventCause = Field(
+        description="Nguồn thao tác: SEED, IMPORT, ORDER, CORRECTION, UNDO.",
+    )
+    suggestion_source: str | None = Field(
+        description="Nguồn gợi ý ô (vd. OPTIMIZER); không có thì null.",
+    )
+    occurred_at: datetime
+
+
+class BayCellOut(Schema):
+    """Một ô có claim trong mặt cắt."""
+
+    slot: SlotSchema
+    kind: ClaimKind = Field(
+        description="OCCUPIED: container đang nằm; RESERVED: ô giữ chỗ cho một lệnh.",
+    )
+    holder_order_id: int | None = Field(
+        description="Lệnh giữ ô (id); chỉ có ở RESERVED.",
+    )
+    container: CellContainerOut | None = Field(
+        description="Lượt đang nằm ở ô (OCCUPIED) hoặc được giữ chỗ (RESERVED).",
+    )
+    position: PositionOut | None = Field(
+        description="Nguồn vị trí; chỉ có ở OCCUPIED, không có sự kiện thì null.",
+    )
+
+
+class YardBayOut(Schema):
+    block: YardBlockSummaryOut
+    bay: int
+    rows: int = Field(description="Số row của bố cục.")
+    tier_limit: int = Field(description="Giới hạn tier (số tier dùng được).")
+    tiers: int = Field(description="Số tier của bố cục.")
+    cells: list[BayCellOut] = Field(
+        description="Mọi ô có claim trong bay, sắp theo row rồi tier.",
+    )
+    generated_at: datetime = Field(description="Giờ máy chủ lúc đọc.")

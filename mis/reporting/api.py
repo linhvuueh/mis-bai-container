@@ -8,6 +8,8 @@ from ninja import Router
 
 from mis.reporting import services
 from mis.reporting.schemas import MeOut
+from mis.reporting.schemas import YardBayOut
+from mis.reporting.schemas import YardBlockOut
 from mis.reporting.schemas import YardOverviewOut
 from mis.reporting.schemas import YardOverviewQuery
 
@@ -38,3 +40,35 @@ def get_yard_overview(request, query: Query[YardOverviewQuery]):
         pods=query.pod,
         kinds=query.kind,
     )
+
+
+@router.get(
+    "/yard/blocks/{code}",
+    response=YardBlockOut,
+    operation_id="get_yard_block",
+    tags=["yard"],
+)
+def get_yard_block(request, code: str):
+    """Dải bay của một block cho D2: lấp đầy của block và của từng bay 1..bays (số
+    container đang nằm, số ô giữ chỗ). Chỉ đọc, đếm lại mỗi lần gọi; poll
+    (`X-MIS-Poll: 1`) không gia hạn phiên.
+
+    `code` không phân biệt hoa thường (`f5` như `F5`); mã lạ: 404 NOT_FOUND.
+    """
+    return services.get_yard_block(code)
+
+
+@router.get(
+    "/yard/blocks/{code}/bays/{bay}",
+    response=YardBayOut,
+    operation_id="get_yard_bay",
+    tags=["yard"],
+)
+def get_yard_bay(request, code: str, bay: int):
+    """Mặt cắt một bay cho D2: mọi ô có claim (sắp theo row rồi tier), kèm container
+    (số, loại hàng, chuyến, VGM, điều kiện xếp/giao, lý do bị giữ, cảnh báo mở) và
+    nguồn vị trí. Chỉ đọc; poll (`X-MIS-Poll: 1`) không gia hạn phiên.
+
+    `code` không phân biệt hoa thường; mã lạ hoặc bay ngoài 1..bays: 404 NOT_FOUND.
+    """
+    return services.get_yard_bay(code, bay)

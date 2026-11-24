@@ -17,8 +17,11 @@ kiểm bằng nhân HC (`rules.hc`), ghi `SlotClaim`, ghi đúng một Operation
 trong cùng transaction. Không ghi AuditEntry: điểm vào tự quyết. `yard` không đọc ORM
 của `containers`, `catalog`, `audit`: chỉ gọi services của chúng.
 
-Đọc (story 2.7, không cần transaction): `occupancy_by_block` đếm claim `OCCUPIED` theo
-block và theo bay cho tổng quan bãi (`reporting`).
+Đọc (không cần transaction), cho `reporting`:
+- `occupancy_by_block` (story 2.7) đếm claim `OCCUPIED` theo block và theo bay cho
+  tổng quan bãi;
+- `bay_counts`, `bay_claims` (story 2.8): số claim `OCCUPIED`/`RESERVED` theo bay của
+  một block (dải bay D2) và mọi claim của một bay (mặt cắt D2).
 """
 
 from __future__ import annotations
@@ -690,3 +693,73 @@ def occupancy_by_block(container_ids: QuerySet | None = None) -> Occupancy:
         },
         bays=bays,
     )
+
+
+# ---------------------------------------------------------------------------
+# Dải bay và mặt cắt của một block (FR-09, màn D2; story 2.8). Chỉ đọc.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class BayCount:
+    """Số claim của một bay: container đang nằm (`OCCUPIED`), ô giữ chỗ (`RESERVED`)."""
+
+    occupied: int = 0
+    reserved: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class BayClaim:
+    """Một claim của một bay, ở ô (`row`, `tier`) của bay đó.
+
+    `holder_order_id` chỉ có ở `RESERVED`. `container_id` là lượt đang nằm ở ô
+    (`OCCUPIED`) hoặc lượt được giữ chỗ (`RESERVED`).
+    """
+
+    row: int
+    tier: int
+    kind: hc.ClaimKind
+    container_id: int
+    holder_order_id: int | None
+
+
+def bay_counts(block_id: int) -> dict[int, BayCount]:
+    """Số claim `OCCUPIED` và `RESERVED` theo bay của block `block_id`, một câu GROUP BY
+    (không nạp từng claim). Bay không có claim nào thì không có khóa. Không khóa: bên
+    gọi cần khớp với các câu khác thì chạy trong một transaction REPEATABLE READ."""
+    rows = (
+        SlotClaim.objects.filter(block_id=block_id)
+        .order_by()
+        .values_list("bay", "kind")
+        .annotate(count=Count("pk"))
+    )
+    counts: dict[int, dict[str, int]] = {}
+    for bay, kind, count in rows:
+        counts.setdefault(bay, {})[kind] = count
+    return {
+        bay: BayCount(
+            occupied=kinds.get(hc.ClaimKind.OCCUPIED.value, 0),
+            reserved=kinds.get(hc.ClaimKind.RESERVED.value, 0),
+        )
+        for bay, kinds in sorted(counts.items())
+    }
+
+
+def bay_claims(block_id: int, bay: int) -> list[BayClaim]:
+    """Mọi claim của bay `bay` trong block `block_id`, sắp theo row rồi tier; một câu
+    SQL. Trả đúng như CSDL (unique ô bảo đảm một claim mỗi ô). Không khóa."""
+    rows = (
+        SlotClaim.objects.filter(block_id=block_id, bay=bay)
+        .order_by("row", "tier")
+        .values_list("row", "tier", "kind", "container_id", "holder_order_id")
+    )
+    return [
+        BayClaim(
+            row=row,
+            tier=tier,
+            kind=hc.ClaimKind(kind),
+            container_id=container_id,
+            holder_order_id=holder_order_id,
+        )
+        for row, tier, kind, container_id, holder_order_id in rows
+    ]

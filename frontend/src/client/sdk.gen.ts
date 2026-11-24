@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateVesselVisitData, CreateVesselVisitResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListEquipmentData, ListEquipmentResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
+import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateVesselVisitData, CreateVesselVisitResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListEquipmentData, ListEquipmentResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -487,6 +487,44 @@ export const updateVesselVisit = <ThrowOnError extends boolean = false>(options:
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Get Yard Block
+ *
+ * Dải bay của một block cho D2: lấp đầy của block và của từng bay 1..bays (số
+ * container đang nằm, số ô giữ chỗ). Chỉ đọc, đếm lại mỗi lần gọi; poll
+ * (`X-MIS-Poll: 1`) không gia hạn phiên.
+ *
+ * `code` không phân biệt hoa thường (`f5` như `F5`); mã lạ: 404 NOT_FOUND.
+ */
+export const getYardBlock = <ThrowOnError extends boolean = false>(options: Options<GetYardBlockData, ThrowOnError>): RequestResult<GetYardBlockResponses, unknown, ThrowOnError> => (options.client ?? client).get<GetYardBlockResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/yard/blocks/{code}',
+    ...options
+});
+
+/**
+ * Get Yard Bay
+ *
+ * Mặt cắt một bay cho D2: mọi ô có claim (sắp theo row rồi tier), kèm container
+ * (số, loại hàng, chuyến, VGM, điều kiện xếp/giao, lý do bị giữ, cảnh báo mở) và
+ * nguồn vị trí. Chỉ đọc; poll (`X-MIS-Poll: 1`) không gia hạn phiên.
+ *
+ * `code` không phân biệt hoa thường; mã lạ hoặc bay ngoài 1..bays: 404 NOT_FOUND.
+ */
+export const getYardBay = <ThrowOnError extends boolean = false>(options: Options<GetYardBayData, ThrowOnError>): RequestResult<GetYardBayResponses, unknown, ThrowOnError> => (options.client ?? client).get<GetYardBayResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/yard/blocks/{code}/bays/{bay}',
+    ...options
 });
 
 /**

@@ -146,6 +146,12 @@ def test_current_rows():
         "get_yard_overview": frozenset(
             {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
         ),
+        "get_yard_block": frozenset(
+            {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
+        ),
+        "get_yard_bay": frozenset(
+            {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
+        ),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -542,6 +548,14 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     ),
     # Bãi chưa có block: không có gì để đếm, vẫn 200 (chỉ đọc).
     "get_yard_overview": ("get", "/api/yard/overview", None, HTTPStatus.OK),
+    # Bãi chưa có block: block F5 không tồn tại, 404 (chỉ đọc).
+    "get_yard_block": ("get", "/api/yard/blocks/F5", None, HTTPStatus.NOT_FOUND),
+    "get_yard_bay": (
+        "get",
+        "/api/yard/blocks/F5/bays/31",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
 }
 
 

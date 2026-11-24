@@ -6,7 +6,9 @@ Transaction, khóa, nạp dữ liệu, gọi rules, ghi ORM.
 module chủ (AD-4), không đọc ORM của module khác:
 - `get_me`: người dùng đang đăng nhập (`identity`, ma trận quyền của `common`);
 - `get_yard_overview` (story 2.7): tổng quan bãi cho màn D1 (`catalog`, `yard`,
-  `containers`).
+  `containers`);
+- `get_yard_block`, `get_yard_bay` (story 2.8): dải bay và mặt cắt một bay cho màn D2
+  (`catalog`, `yard`, `containers`, `audit`).
 """
 
 from __future__ import annotations
@@ -19,12 +21,18 @@ from django.db import connection
 from django.db import transaction
 from django.utils import timezone
 
+from mis.audit import services as audit_services
+from mis.audit.rules.events import EventSlot
 from mis.catalog import services as catalog_services
+from mis.common.errors import DomainError
+from mis.common.errors import ErrorCode
 from mis.common.permissions import permissions_for
+from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
 from mis.identity import services as identity_services
 from mis.reporting.rules import overview as overview_rules
 from mis.yard import services as yard_services
+from mis.yard.rules.hc import ClaimKind
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -194,5 +202,202 @@ def get_yard_overview(
         zones=overview_rules.zone_fills(fills),
         filters=filters,
         options=options,
+        generated_at=timezone.now(),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Dải bay và mặt cắt của một block (FR-09, màn D2; story 2.8).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class BlockSummary:
+    """Bố cục và lấp đầy của một block (cùng luật với tổng quan bãi)."""
+
+    code: str
+    side: str
+    direction: BlockDirection
+    special_zone: SpecialZone
+    rows: int
+    bays: int
+    tier_limit: int
+    capacity: int
+    occupied: int
+    fill_percent: float
+
+
+@dataclass(frozen=True, slots=True)
+class BayFill:
+    """Một bay trên dải bay: sức chứa (row x giới hạn tier), số container đang nằm,
+    số ô giữ chỗ, phần trăm lấp đầy (chỉ tính OCCUPIED)."""
+
+    bay: int
+    capacity: int
+    occupied: int
+    reserved: int
+    fill_percent: float
+
+
+@dataclass(frozen=True, slots=True)
+class YardBlock:
+    block: BlockSummary
+    bays: list[BayFill]
+    generated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class BayCell:
+    """Một ô có claim trong mặt cắt bay.
+
+    - `holder_order_id`: lệnh giữ ô, chỉ có ở RESERVED;
+    - `container`: lượt đang nằm (OCCUPIED) hoặc lượt được giữ chỗ (RESERVED);
+    - `position`: sự kiện PLACE/MOVE gần nhất tới đúng ô này, chỉ có ở OCCUPIED.
+    """
+
+    slot: Slot
+    kind: ClaimKind
+    holder_order_id: int | None
+    container: containers_services.PanelFacts | None
+    position: audit_services.PositionEvent | None
+
+
+@dataclass(frozen=True, slots=True)
+class YardBay:
+    block: BlockSummary
+    bay: int
+    rows: int
+    tier_limit: int
+    tiers: int
+    cells: list[BayCell]
+    generated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class _FoundBlock:
+    id: int
+    view: catalog_services.BlockView
+
+
+def _find_block(code: str) -> _FoundBlock:
+    """Block theo mã, không phân biệt hoa thường (`f5` như `F5`); mã lạ là 404
+    `NOT_FOUND`. Chỉ viết hoa chuỗi ASCII: `upper()` của Unicode có thể đổi ký tự lạ
+    thành chữ ASCII."""
+    normalized = code.upper() if code.isascii() else code
+    block_id = catalog_services.find_block_id(normalized)
+    if block_id is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return _FoundBlock(id=block_id, view=catalog_services.get_block(block_id))
+
+
+def _block_summary(block: catalog_services.BlockView, occupied: int) -> BlockSummary:
+    fill = overview_rules.block_fill(
+        rows=block.rows,
+        bays=block.bays,
+        tier_limit=block.tier_limit,
+        occupied=occupied,
+    )
+    return BlockSummary(
+        code=block.code,
+        side=overview_rules.block_side(block.code),
+        direction=block.direction,
+        special_zone=block.special_zone,
+        rows=block.rows,
+        bays=block.bays,
+        tier_limit=block.tier_limit,
+        capacity=fill.capacity,
+        occupied=fill.occupied,
+        fill_percent=fill.fill_percent,
+    )
+
+
+def get_yard_block(code: str) -> YardBlock:
+    """Dải bay của một block cho GET /api/yard/blocks/{code}: lấp đầy của block và của
+    từng bay `1..bays` theo thứ tự (số OCCUPIED, số RESERVED). Chỉ đọc, không khóa,
+    không cache; mọi câu đọc chạy trong một snapshot (`_snapshot`). Số câu SQL cố định,
+    không phụ thuộc số container. Mã block lạ là 404 `NOT_FOUND`.
+    """
+    with _snapshot():
+        found = _find_block(code)
+        counts = yard_services.bay_counts(found.id)
+    block = found.view
+    capacity = overview_rules.bay_capacity(block.rows, block.tier_limit)
+    empty = yard_services.BayCount()
+    bays = []
+    for bay in range(1, block.bays + 1):
+        count = counts.get(bay, empty)
+        bays.append(
+            BayFill(
+                bay=bay,
+                capacity=capacity,
+                occupied=count.occupied,
+                reserved=count.reserved,
+                fill_percent=overview_rules.fill_percent(count.occupied, capacity),
+            ),
+        )
+    return YardBlock(
+        block=_block_summary(
+            block,
+            sum(count.occupied for count in counts.values()),
+        ),
+        bays=bays,
+        generated_at=timezone.now(),
+    )
+
+
+def get_yard_bay(code: str, bay: int) -> YardBay:
+    """Mặt cắt một bay cho GET /api/yard/blocks/{code}/bays/{bay}: mọi claim của bay,
+    sắp theo row rồi tier, kèm dữ kiện và điều kiện xếp/giao của lượt container
+    (`containers.services.panel_facts`) và nguồn vị trí của container đang nằm
+    (`audit.services.last_position_events`). Block cũng có lấp đầy như dải bay.
+
+    Chỉ đọc, trong một snapshot; số câu SQL cố định, không phụ thuộc số container.
+    Mã block lạ hoặc bay ngoài `1..bays` là 404 `NOT_FOUND`.
+    """
+    with _snapshot():
+        found = _find_block(code)
+        block = found.view
+        if not 1 <= bay <= block.bays:
+            raise DomainError(ErrorCode.NOT_FOUND)
+        counts = yard_services.bay_counts(found.id)
+        claims = yard_services.bay_claims(found.id, bay)
+        facts = containers_services.panel_facts(claim.container_id for claim in claims)
+        slots = {
+            (claim.row, claim.tier): Slot(block.code, bay, claim.row, claim.tier)
+            for claim in claims
+        }
+        occupied = [
+            (claim.container_id, EventSlot(found.id, slots[claim.row, claim.tier]))
+            for claim in claims
+            if claim.kind == ClaimKind.OCCUPIED
+        ]
+        positions = audit_services.last_position_events(occupied)
+    cells = []
+    for claim in claims:
+        slot = slots[claim.row, claim.tier]
+        is_occupied = claim.kind == ClaimKind.OCCUPIED
+        cells.append(
+            BayCell(
+                slot=slot,
+                kind=claim.kind,
+                holder_order_id=None if is_occupied else claim.holder_order_id,
+                container=facts.get(claim.container_id),
+                position=positions.get(
+                    (claim.container_id, EventSlot(found.id, slot)),
+                )
+                if is_occupied
+                else None,
+            ),
+        )
+    return YardBay(
+        block=_block_summary(
+            block,
+            sum(count.occupied for count in counts.values()),
+        ),
+        bay=bay,
+        rows=block.rows,
+        tier_limit=block.tier_limit,
+        tiers=block.tiers,
+        cells=cells,
         generated_at=timezone.now(),
     )

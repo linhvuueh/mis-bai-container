@@ -274,6 +274,13 @@ export type AccountUpdateIn = {
 export type ActorKind = 'USER' | 'API_KEY' | 'SYSTEM';
 
 /**
+ * AlertKind
+ *
+ * Loại cảnh báo của container.
+ */
+export type AlertKind = 'ATTRIBUTE_MISMATCH' | 'VGM_EXCEEDED' | 'SEAL_MISMATCH' | 'CONTAINER_MISMATCH' | 'HC_VIOLATION';
+
+/**
  * AuditEntryOut
  */
 export type AuditEntryOut = {
@@ -428,6 +435,69 @@ export type AuditEntryQuery = {
      * Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`.
      */
     to?: string | null;
+};
+
+/**
+ * BayCellOut
+ *
+ * Một ô có claim trong mặt cắt.
+ */
+export type BayCellOut = {
+    /**
+     * Lượt đang nằm ở ô (OCCUPIED) hoặc được giữ chỗ (RESERVED).
+     */
+    container: CellContainerOut | null;
+    /**
+     * Holder Order Id
+     *
+     * Lệnh giữ ô (id); chỉ có ở RESERVED.
+     */
+    holder_order_id: number | null;
+    /**
+     * OCCUPIED: container đang nằm; RESERVED: ô giữ chỗ cho một lệnh.
+     */
+    kind: ClaimKind;
+    /**
+     * Nguồn vị trí; chỉ có ở OCCUPIED, không có sự kiện thì null.
+     */
+    position: PositionOut | null;
+    slot: SlotSchema;
+};
+
+/**
+ * BayFillOut
+ *
+ * Một bay trên dải bay.
+ */
+export type BayFillOut = {
+    /**
+     * Bay
+     */
+    bay: number;
+    /**
+     * Capacity
+     *
+     * Số ô dùng được của bay: rows x tier_limit.
+     */
+    capacity: number;
+    /**
+     * Fill Percent
+     *
+     * occupied / capacity x 100 (không tính ô giữ chỗ), làm tròn xuống 1 chữ số thập phân, không quá 100.
+     */
+    fill_percent: number;
+    /**
+     * Occupied
+     *
+     * Số container đang nằm (claim OCCUPIED).
+     */
+    occupied: number;
+    /**
+     * Reserved
+     *
+     * Số ô giữ chỗ (claim RESERVED).
+     */
+    reserved: number;
 };
 
 /**
@@ -654,6 +724,111 @@ export type BlockOverviewOut = {
 export type CargoKind = 'GP' | 'RF' | 'DG';
 
 /**
+ * CellContainerOut
+ *
+ * Lượt container ở ô (đang nằm, hoặc được giữ chỗ) cho panel ô. Không có dữ liệu
+ * cá nhân, không có số seal.
+ */
+export type CellContainerOut = {
+    customs_status: CustomsStatus;
+    /**
+     * Deliver Eligible
+     *
+     * Đủ điều kiện giao.
+     */
+    deliver_eligible: boolean;
+    /**
+     * Hướng hàng: xuất, nhập, rỗng.
+     */
+    direction: BlockDirection;
+    /**
+     * Held
+     *
+     * Bị giữ: hàng xuất khi không đủ điều kiện xếp, hàng nhập và rỗng khi không đủ điều kiện giao.
+     */
+    held: boolean;
+    /**
+     * Held Reasons
+     *
+     * Rỗng khi không bị giữ.
+     */
+    held_reasons: Array<HoldReasonOut>;
+    /**
+     * Id
+     *
+     * Id lượt container.
+     */
+    id: number;
+    /**
+     * Imdg Class
+     *
+     * Lớp IMDG (chỉ hàng DG).
+     */
+    imdg_class: string | null;
+    /**
+     * Loại hàng: GP, RF, DG.
+     */
+    kind: CargoKind;
+    /**
+     * Load Eligible
+     *
+     * Đủ điều kiện xếp.
+     */
+    load_eligible: boolean;
+    /**
+     * Number
+     *
+     * Số container dạng lưu: liền, chữ hoa.
+     */
+    number: string;
+    /**
+     * Number Display
+     *
+     * Dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    number_display: string;
+    /**
+     * Open Alerts
+     *
+     * Cảnh báo đang mở, theo thứ tự mở.
+     */
+    open_alerts: Array<OpenAlertOut>;
+    /**
+     * Pod
+     *
+     * Cảng đích; không có thì null.
+     */
+    pod: string | null;
+    /**
+     * Serial
+     *
+     * 6 chữ số sê-ri, vd. `075954`.
+     */
+    serial: string | null;
+    /**
+     * Set Temperature C
+     *
+     * Nhiệt độ cài đặt (°C, chỉ hàng RF).
+     */
+    set_temperature_c: number | null;
+    /**
+     * Chuyến của lượt (`TÊN TÀU / SỐ CHUYẾN`); chưa gán thì null.
+     */
+    vessel_visit: VesselVisitOptionOut | null;
+    /**
+     * Vgm Kg
+     */
+    vgm_kg: number | null;
+};
+
+/**
+ * ClaimKind
+ *
+ * Loại claim: container đang nằm ở ô, hoặc ô được giữ cho một lệnh.
+ */
+export type ClaimKind = 'OCCUPIED' | 'RESERVED';
+
+/**
  * CompanyIn
  *
  * Doanh nghiệp của tài khoản Khách hàng; bốn trường đều bắt buộc.
@@ -730,6 +905,13 @@ export type CompanyPatchIn = {
      */
     tax_code?: string | null;
 };
+
+/**
+ * CustomsStatus
+ *
+ * Trạng thái hải quan.
+ */
+export type CustomsStatus = 'CLEARED' | 'NOT_CLEARED';
 
 /**
  * EquipmentCreateIn
@@ -849,6 +1031,34 @@ export type EquipmentUpdateIn = {
 };
 
 /**
+ * EventCause
+ *
+ * Nguồn của thao tác: lệnh (Epic 4-6), import tồn bãi, sửa tồn bãi, hoàn tác, dữ
+ * liệu mẫu.
+ */
+export type EventCause = 'ORDER' | 'IMPORT' | 'CORRECTION' | 'UNDO' | 'SEED';
+
+/**
+ * HoldCode
+ *
+ * Mã lý do không đủ điều kiện.
+ */
+export type HoldCode = 'NOT_CLEARED' | 'VGM_MISSING' | 'VGM_EXCEEDED' | 'IMDG_MISSING' | 'OPEN_ALERT' | 'ATTRIBUTE_MISMATCH';
+
+/**
+ * HoldReasonOut
+ *
+ * Một lý do bị giữ: mã và câu tiếng Việt.
+ */
+export type HoldReasonOut = {
+    code: HoldCode;
+    /**
+     * Message
+     */
+    message: string;
+};
+
+/**
  * InitialPasswordIn
  *
  * Bước "Đặt mật khẩu mới" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.
@@ -924,6 +1134,21 @@ export type MetaOut = {
 };
 
 /**
+ * OpenAlertOut
+ *
+ * Một cảnh báo đang mở.
+ */
+export type OpenAlertOut = {
+    /**
+     * Detail
+     *
+     * Câu tiếng Việt cho người đọc.
+     */
+    detail: string;
+    kind: AlertKind;
+};
+
+/**
  * OverviewFiltersOut
  *
  * Bộ lọc máy chủ thật sự áp dụng, đã chuẩn hóa (không trùng, có thứ tự).
@@ -971,6 +1196,28 @@ export type OverviewOptionsOut = {
 };
 
 /**
+ * PositionOut
+ *
+ * Sự kiện PLACE/MOVE gần nhất đưa container tới đúng ô này.
+ */
+export type PositionOut = {
+    /**
+     * Nguồn thao tác: SEED, IMPORT, ORDER, CORRECTION, UNDO.
+     */
+    cause: EventCause;
+    /**
+     * Occurred At
+     */
+    occurred_at: string;
+    /**
+     * Suggestion Source
+     *
+     * Nguồn gợi ý ô (vd. OPTIMIZER); không có thì null.
+     */
+    suggestion_source: string | null;
+};
+
+/**
  * Role
  */
 export type Role = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANAGER';
@@ -1010,6 +1257,46 @@ export type SessionOut = {
      * Server Now
      */
     server_now: string;
+};
+
+/**
+ * SlotSchema
+ *
+ * Một ô của bãi (AD-6): mã `F5-31-2-3` (qua `common.rules.slot.Slot`) và bốn
+ * phần của nó, đánh số từ 1. Dựng từ `Slot` bằng `SlotSchema.from_slot`; Ninja cũng
+ * đọc thẳng được một `Slot` (cùng tên thuộc tính, `code` là thuộc tính của `Slot`).
+ */
+export type SlotSchema = {
+    /**
+     * Bay
+     *
+     * Bay, đánh số từ 1.
+     */
+    bay: number;
+    /**
+     * Block Code
+     *
+     * Mã block, ví dụ F5.
+     */
+    block_code: string;
+    /**
+     * Code
+     *
+     * Mã ô block-bay-row-tier, ví dụ F5-31-2-3.
+     */
+    code: string;
+    /**
+     * Row
+     *
+     * Row, đánh số từ 1.
+     */
+    row: number;
+    /**
+     * Tier
+     *
+     * Tier, đánh số từ 1 (tier 1 ở dưới cùng).
+     */
+    tier: number;
 };
 
 /**
@@ -1255,6 +1542,126 @@ export type VesselVisitUpdateIn = {
      * Số chuyến, 1-20 ký tự: chữ không dấu, số, `-`, `/`, có ít nhất một chữ hoặc số (vd. 245N). Bỏ khoảng trắng đầu/cuối, lưu chữ hoa. Tàu đã có chuyến cùng số chuyến (kể cả khác hoa thường): 422 ở `voyage_no`.
      */
     voyage_no?: string | null;
+};
+
+/**
+ * YardBayOut
+ */
+export type YardBayOut = {
+    /**
+     * Bay
+     */
+    bay: number;
+    block: YardBlockSummaryOut;
+    /**
+     * Cells
+     *
+     * Mọi ô có claim trong bay, sắp theo row rồi tier.
+     */
+    cells: Array<BayCellOut>;
+    /**
+     * Generated At
+     *
+     * Giờ máy chủ lúc đọc.
+     */
+    generated_at: string;
+    /**
+     * Rows
+     *
+     * Số row của bố cục.
+     */
+    rows: number;
+    /**
+     * Tier Limit
+     *
+     * Giới hạn tier (số tier dùng được).
+     */
+    tier_limit: number;
+    /**
+     * Tiers
+     *
+     * Số tier của bố cục.
+     */
+    tiers: number;
+};
+
+/**
+ * YardBlockOut
+ */
+export type YardBlockOut = {
+    /**
+     * Bays
+     *
+     * Đủ các bay 1..bays, theo thứ tự.
+     */
+    bays: Array<BayFillOut>;
+    block: YardBlockSummaryOut;
+    /**
+     * Generated At
+     *
+     * Giờ máy chủ lúc đếm.
+     */
+    generated_at: string;
+};
+
+/**
+ * YardBlockSummaryOut
+ *
+ * Bố cục và lấp đầy của block, cùng luật với `GET /api/yard/overview`.
+ */
+export type YardBlockSummaryOut = {
+    /**
+     * Bays
+     */
+    bays: number;
+    /**
+     * Capacity
+     *
+     * Số ô dùng được: rows x bays x tier_limit.
+     */
+    capacity: number;
+    /**
+     * Code
+     *
+     * Mã block: F1-F12, H1-H12.
+     */
+    code: string;
+    /**
+     * Hướng hàng: xuất, nhập, rỗng.
+     */
+    direction: BlockDirection;
+    /**
+     * Fill Percent
+     *
+     * occupied / capacity x 100, làm tròn xuống 1 chữ số thập phân.
+     */
+    fill_percent: number;
+    /**
+     * Occupied
+     *
+     * Số container đang nằm (claim OCCUPIED).
+     */
+    occupied: number;
+    /**
+     * Rows
+     */
+    rows: number;
+    /**
+     * Side
+     *
+     * Khu: `F` (bên trái sơ đồ) hoặc `H` (bên phải).
+     */
+    side: 'F' | 'H';
+    /**
+     * Khu đặc biệt: không, Reefer, DG.
+     */
+    special_zone: SpecialZone;
+    /**
+     * Tier Limit
+     *
+     * Giới hạn tier (số tier dùng được).
+     */
+    tier_limit: number;
 };
 
 /**
@@ -1876,6 +2283,52 @@ export type UpdateVesselVisitResponses = {
 };
 
 export type UpdateVesselVisitResponse = UpdateVesselVisitResponses[keyof UpdateVesselVisitResponses];
+
+export type GetYardBlockData = {
+    body?: never;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/yard/blocks/{code}';
+};
+
+export type GetYardBlockResponses = {
+    /**
+     * OK
+     */
+    200: YardBlockOut;
+};
+
+export type GetYardBlockResponse = GetYardBlockResponses[keyof GetYardBlockResponses];
+
+export type GetYardBayData = {
+    body?: never;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+        /**
+         * Bay
+         */
+        bay: number;
+    };
+    query?: never;
+    url: '/api/yard/blocks/{code}/bays/{bay}';
+};
+
+export type GetYardBayResponses = {
+    /**
+     * OK
+     */
+    200: YardBayOut;
+};
+
+export type GetYardBayResponse = GetYardBayResponses[keyof GetYardBayResponses];
 
 export type GetYardOverviewData = {
     body?: never;

@@ -87,6 +87,14 @@ PERMISSIONS: dict[str, Rule] = {
     "get_yard_overview": frozenset(
         {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
     ),
+    # FR-09 (PRD §6): đọc sơ đồ bãi (dải bay và mặt cắt D2, story 2.8): cùng bốn vai
+    # trò. Chỉ đọc.
+    "get_yard_block": frozenset(
+        {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
+    ),
+    "get_yard_bay": frozenset(
+        {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
+    ),
 }
 
 

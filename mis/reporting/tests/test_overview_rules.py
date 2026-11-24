@@ -113,3 +113,10 @@ def test_no_filters_is_inactive():
     assert not rules.normalize_filters().active
     # POD chỉ có khoảng trắng bị bỏ: không còn lọc nào.
     assert not rules.normalize_filters(pods=[" "]).active
+
+
+def test_bay_capacity_is_rows_times_tier_limit():
+    """Story 2.8: sức chứa một bay (dải bay D2), cùng mẫu số với bay cao nhất."""
+    assert rules.bay_capacity(6, 4) == 24  # noqa: PLR2004
+    assert rules.bay_capacity(6, 3) == 18  # noqa: PLR2004
+    assert rules.fill_percent(22, rules.bay_capacity(6, 4)) == 91.6  # noqa: PLR2004

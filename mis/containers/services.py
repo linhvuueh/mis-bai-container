@@ -19,6 +19,8 @@ import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự gh
 - `count_visits`: số lượt (lệnh `seed_demo` kiểm CSDL rỗng).
 - `matching_container_ids`, `in_yard_filter_options`: bộ lọc tàu/POD/loại hàng của
   tổng quan bãi (story 2.7, `reporting`).
+- `panel_facts`: dữ kiện, điều kiện xếp/giao và Alert đang mở của nhiều lượt cho
+  panel ô của mặt cắt bay (story 2.8, `reporting`).
 """
 
 from __future__ import annotations
@@ -52,6 +54,8 @@ from mis.containers.rules import eligibility as eligibility_rules
 from mis.containers.rules import visit as visit_rules
 from mis.containers.rules.facts import CargoKind
 from mis.containers.rules.facts import ContainerFacts
+from mis.containers.rules.iso6346 import format_number_display
+from mis.containers.rules.iso6346 import serial_number
 from mis.containers.rules.visit import AlertKind
 from mis.containers.rules.visit import AlertStatus
 from mis.containers.rules.visit import CustomsStatus
@@ -62,6 +66,7 @@ from mis.containers.rules.visit import VisitPurpose
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Mapping
+    from decimal import Decimal
 
     from django.db.models import QuerySet
     from django.db.models.expressions import Combinable
@@ -535,6 +540,16 @@ def eligibility_facts(container: Container) -> eligibility_rules.EligibilityFact
             "data",
         ),
     )
+    return _eligibility_facts(container, open_alerts)
+
+
+def _eligibility_facts(
+    container: Container,
+    open_alerts: Iterable[tuple[str, object]],
+) -> eligibility_rules.EligibilityFacts:
+    """Dữ kiện điều kiện từ dòng Container và `(loại, data)` các Alert đang mở của nó
+    (dùng chung cho một lượt và nhiều lượt)."""
+    open_alerts = list(open_alerts)
     mismatched: set[str] = set()
     for kind, data in open_alerts:
         if kind == AlertKind.ATTRIBUTE_MISMATCH.value:
@@ -560,3 +575,106 @@ def container_eligibility(
         eligibility_facts(container),
         max_vgm_kg=_max_vgm_kg(max_vgm_kg),
     )
+
+
+# ---------------------------------------------------------------------------
+# Panel ô của mặt cắt bay (FR-09, màn D2; story 2.8). Chỉ đọc.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class OpenAlert:
+    """Một Alert đang mở: loại và câu tiếng Việt cho người đọc."""
+
+    kind: AlertKind
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class PanelFacts:
+    """Dữ kiện và điều kiện xếp/giao của một lượt cho panel ô (màn D2).
+
+    Không có dữ liệu cá nhân, không có số seal. Chuỗi trống của CSDL là None.
+    `load_eligible`, `deliver_eligible`, `held`, `held_reasons` đúng như
+    `rules.eligibility.evaluate()`.
+    """
+
+    id: int
+    number: str
+    # `TCXU 075954 3` và `075954` (`rules.iso6346`).
+    number_display: str
+    serial: str | None
+    kind: CargoKind
+    direction: BlockDirection
+    vessel_visit: VesselVisitOption | None
+    pod: str | None
+    vgm_kg: int | None
+    imdg_class: str | None
+    set_temperature_c: Decimal | None
+    customs_status: CustomsStatus
+    load_eligible: bool
+    deliver_eligible: bool
+    held: bool
+    held_reasons: tuple[eligibility_rules.HoldReason, ...]
+    # Theo thứ tự mở (id tăng).
+    open_alerts: tuple[OpenAlert, ...]
+
+
+def panel_facts(
+    container_ids: Iterable[int],
+    *,
+    max_vgm_kg: int | None = None,
+) -> dict[int, PanelFacts]:
+    """Dữ kiện, điều kiện xếp/giao và Alert đang mở của nhiều lượt theo id (id không
+    có thì bỏ qua). Hai câu SQL dù bao nhiêu lượt: một cho Container (kèm chuyến qua
+    khóa ngoại), một cho mọi Alert OPEN của các lượt đó; không có id nào thì không
+    truy vấn. `max_vgm_kg` mặc định là setting `MIS_MAX_VGM_KG`."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return {}
+    limit = _max_vgm_kg(max_vgm_kg)
+    containers = Container.objects.filter(pk__in=ids).select_related("vessel_visit")
+    alerts: dict[int, list[tuple[str, str, object]]] = {}
+    open_alerts = (
+        Alert.objects.filter(container_id__in=ids, status=AlertStatus.OPEN.value)
+        .order_by("container_id", "pk")
+        .values_list("container_id", "kind", "detail", "data")
+    )
+    for container_id, kind, detail, data in open_alerts:
+        alerts.setdefault(container_id, []).append((kind, detail, data))
+    result: dict[int, PanelFacts] = {}
+    for container in containers:
+        own = alerts.get(container.pk, [])
+        eligibility = eligibility_rules.evaluate(
+            _eligibility_facts(container, [(kind, data) for kind, _, data in own]),
+            max_vgm_kg=limit,
+        )
+        visit = container.vessel_visit
+        result[container.pk] = PanelFacts(
+            id=container.pk,
+            number=container.number,
+            number_display=format_number_display(container.number),
+            serial=serial_number(container.number),
+            kind=CargoKind(container.kind),
+            direction=BlockDirection(container.direction),
+            vessel_visit=None
+            if visit is None
+            else VesselVisitOption(
+                id=visit.pk,
+                label=visit_code(visit.vessel_name, visit.voyage_no),
+            ),
+            pod=_none_if_blank(container.pod),
+            vgm_kg=container.vgm_kg,
+            imdg_class=_none_if_blank(container.imdg_class),
+            set_temperature_c=container.set_temperature_c,
+            customs_status=CustomsStatus(container.customs_status),
+            load_eligible=eligibility.load_ok,
+            deliver_eligible=eligibility.deliver_ok,
+            held=eligibility.held,
+            held_reasons=eligibility.held_reasons,
+            open_alerts=tuple(
+                OpenAlert(kind=AlertKind(kind), detail=detail)
+                for kind, detail, _ in own
+            ),
+        )
+    return result

@@ -8,7 +8,8 @@ Số container gồm 11 ký tự: 3 chữ mã chủ sở hữu, 1 chữ loại t
   và bỏ các bội số của 11 (A=10, B=12, … K=21, L=23, … U=32, V=34, … Z=38); chữ số giữ
   nguyên giá trị. Tổng `giá trị x 2^vị trí` (vị trí từ 0) mod 11, kết quả 10 tính là 0.
 - `check_number`: câu lỗi tiếng Việt của một số container, None là hợp lệ.
-- `format_number_display`: dạng hiển thị `TCXU 075954 3`.
+- `format_number_display`: dạng hiển thị `TCXU 075954 3`; `serial_number`: 6 chữ số
+  sê-ri (story 2.8).
 """
 
 from __future__ import annotations
@@ -87,3 +88,11 @@ def format_number_display(number: str) -> str:
     if NUMBER_PATTERN.fullmatch(normalized) is None:
         return normalized
     return f"{normalized[:4]} {normalized[4:10]} {normalized[10]}"
+
+
+def serial_number(number: str) -> str | None:
+    """6 chữ số sê-ri (`075954` của `TCXU 075954 3`). Chuỗi không đúng dạng thì None."""
+    normalized = normalize_number(number)
+    if NUMBER_PATTERN.fullmatch(normalized) is None:
+        return None
+    return normalized[4:10]

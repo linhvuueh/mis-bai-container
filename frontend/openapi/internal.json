@@ -410,6 +410,18 @@
         "title": "ActorKind",
         "type": "string"
       },
+      "AlertKind": {
+        "description": "Loại cảnh báo của container.",
+        "enum": [
+          "ATTRIBUTE_MISMATCH",
+          "VGM_EXCEEDED",
+          "SEAL_MISMATCH",
+          "CONTAINER_MISMATCH",
+          "HC_VIOLATION"
+        ],
+        "title": "AlertKind",
+        "type": "string"
+      },
       "AuditEntryOut": {
         "properties": {
           "action": {
@@ -657,6 +669,99 @@
           }
         },
         "title": "AuditEntryQuery",
+        "type": "object"
+      },
+      "BayCellOut": {
+        "description": "Một ô có claim trong mặt cắt.",
+        "properties": {
+          "container": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CellContainerOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lượt đang nằm ở ô (OCCUPIED) hoặc được giữ chỗ (RESERVED)."
+          },
+          "holder_order_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lệnh giữ ô (id); chỉ có ở RESERVED.",
+            "title": "Holder Order Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ClaimKind",
+            "description": "OCCUPIED: container đang nằm; RESERVED: ô giữ chỗ cho một lệnh."
+          },
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PositionOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nguồn vị trí; chỉ có ở OCCUPIED, không có sự kiện thì null."
+          },
+          "slot": {
+            "$ref": "#/components/schemas/SlotSchema"
+          }
+        },
+        "required": [
+          "slot",
+          "kind",
+          "holder_order_id",
+          "container",
+          "position"
+        ],
+        "title": "BayCellOut",
+        "type": "object"
+      },
+      "BayFillOut": {
+        "description": "Một bay trên dải bay.",
+        "properties": {
+          "bay": {
+            "title": "Bay",
+            "type": "integer"
+          },
+          "capacity": {
+            "description": "Số ô dùng được của bay: rows x tier_limit.",
+            "title": "Capacity",
+            "type": "integer"
+          },
+          "fill_percent": {
+            "description": "occupied / capacity x 100 (không tính ô giữ chỗ), làm tròn xuống 1 chữ số thập phân, không quá 100.",
+            "title": "Fill Percent",
+            "type": "number"
+          },
+          "occupied": {
+            "description": "Số container đang nằm (claim OCCUPIED).",
+            "title": "Occupied",
+            "type": "integer"
+          },
+          "reserved": {
+            "description": "Số ô giữ chỗ (claim RESERVED).",
+            "title": "Reserved",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bay",
+          "capacity",
+          "occupied",
+          "reserved",
+          "fill_percent"
+        ],
+        "title": "BayFillOut",
         "type": "object"
       },
       "BlockDirection": {
@@ -957,6 +1062,168 @@
         "title": "CargoKind",
         "type": "string"
       },
+      "CellContainerOut": {
+        "description": "Lượt container ở ô (đang nằm, hoặc được giữ chỗ) cho panel ô. Không có dữ liệu\ncá nhân, không có số seal.",
+        "properties": {
+          "customs_status": {
+            "$ref": "#/components/schemas/CustomsStatus"
+          },
+          "deliver_eligible": {
+            "description": "Đủ điều kiện giao.",
+            "title": "Deliver Eligible",
+            "type": "boolean"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/BlockDirection",
+            "description": "Hướng hàng: xuất, nhập, rỗng."
+          },
+          "held": {
+            "description": "Bị giữ: hàng xuất khi không đủ điều kiện xếp, hàng nhập và rỗng khi không đủ điều kiện giao.",
+            "title": "Held",
+            "type": "boolean"
+          },
+          "held_reasons": {
+            "description": "Rỗng khi không bị giữ.",
+            "items": {
+              "$ref": "#/components/schemas/HoldReasonOut"
+            },
+            "title": "Held Reasons",
+            "type": "array"
+          },
+          "id": {
+            "description": "Id lượt container.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "imdg_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lớp IMDG (chỉ hàng DG).",
+            "title": "Imdg Class"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CargoKind",
+            "description": "Loại hàng: GP, RF, DG."
+          },
+          "load_eligible": {
+            "description": "Đủ điều kiện xếp.",
+            "title": "Load Eligible",
+            "type": "boolean"
+          },
+          "number": {
+            "description": "Số container dạng lưu: liền, chữ hoa.",
+            "title": "Number",
+            "type": "string"
+          },
+          "number_display": {
+            "description": "Dạng hiển thị, vd. `TCXU 075954 3`.",
+            "title": "Number Display",
+            "type": "string"
+          },
+          "open_alerts": {
+            "description": "Cảnh báo đang mở, theo thứ tự mở.",
+            "items": {
+              "$ref": "#/components/schemas/OpenAlertOut"
+            },
+            "title": "Open Alerts",
+            "type": "array"
+          },
+          "pod": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cảng đích; không có thì null.",
+            "title": "Pod"
+          },
+          "serial": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "6 chữ số sê-ri, vd. `075954`.",
+            "title": "Serial"
+          },
+          "set_temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nhiệt độ cài đặt (°C, chỉ hàng RF).",
+            "title": "Set Temperature C"
+          },
+          "vessel_visit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VesselVisitOptionOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chuyến của lượt (`TÊN TÀU / SỐ CHUYẾN`); chưa gán thì null."
+          },
+          "vgm_kg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vgm Kg"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "number_display",
+          "serial",
+          "kind",
+          "direction",
+          "vessel_visit",
+          "pod",
+          "vgm_kg",
+          "imdg_class",
+          "set_temperature_c",
+          "customs_status",
+          "load_eligible",
+          "deliver_eligible",
+          "held",
+          "held_reasons",
+          "open_alerts"
+        ],
+        "title": "CellContainerOut",
+        "type": "object"
+      },
+      "ClaimKind": {
+        "description": "Loại claim: container đang nằm ở ô, hoặc ô được giữ cho một lệnh.",
+        "enum": [
+          "OCCUPIED",
+          "RESERVED"
+        ],
+        "title": "ClaimKind",
+        "type": "string"
+      },
       "CompanyIn": {
         "description": "Doanh nghiệp của tài khoản Khách hàng; bốn trường đều bắt buộc.",
         "properties": {
@@ -1068,6 +1335,15 @@
         },
         "title": "CompanyPatchIn",
         "type": "object"
+      },
+      "CustomsStatus": {
+        "description": "Trạng thái hải quan.",
+        "enum": [
+          "CLEARED",
+          "NOT_CLEARED"
+        ],
+        "title": "CustomsStatus",
+        "type": "string"
       },
       "EquipmentCreateIn": {
         "description": "Thêm một thiết bị: mã và loại. Trạng thái bắt đầu là ACTIVE.",
@@ -1211,6 +1487,49 @@
         "title": "EquipmentUpdateIn",
         "type": "object"
       },
+      "EventCause": {
+        "description": "Nguồn của thao tác: lệnh (Epic 4-6), import tồn bãi, sửa tồn bãi, hoàn tác, dữ\nliệu mẫu.",
+        "enum": [
+          "ORDER",
+          "IMPORT",
+          "CORRECTION",
+          "UNDO",
+          "SEED"
+        ],
+        "title": "EventCause",
+        "type": "string"
+      },
+      "HoldCode": {
+        "description": "Mã lý do không đủ điều kiện.",
+        "enum": [
+          "NOT_CLEARED",
+          "VGM_MISSING",
+          "VGM_EXCEEDED",
+          "IMDG_MISSING",
+          "OPEN_ALERT",
+          "ATTRIBUTE_MISMATCH"
+        ],
+        "title": "HoldCode",
+        "type": "string"
+      },
+      "HoldReasonOut": {
+        "description": "Một lý do bị giữ: mã và câu tiếng Việt.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/HoldCode"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "HoldReasonOut",
+        "type": "object"
+      },
       "InitialPasswordIn": {
         "description": "Bước \"Đặt mật khẩu mới\" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.",
         "properties": {
@@ -1310,6 +1629,25 @@
         "title": "MetaOut",
         "type": "object"
       },
+      "OpenAlertOut": {
+        "description": "Một cảnh báo đang mở.",
+        "properties": {
+          "detail": {
+            "description": "Câu tiếng Việt cho người đọc.",
+            "title": "Detail",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AlertKind"
+          }
+        },
+        "required": [
+          "kind",
+          "detail"
+        ],
+        "title": "OpenAlertOut",
+        "type": "object"
+      },
       "OverviewFiltersOut": {
         "description": "Bộ lọc máy chủ thật sự áp dụng, đã chuẩn hóa (không trùng, có thứ tự).",
         "properties": {
@@ -1379,6 +1717,39 @@
         "title": "OverviewOptionsOut",
         "type": "object"
       },
+      "PositionOut": {
+        "description": "Sự kiện PLACE/MOVE gần nhất đưa container tới đúng ô này.",
+        "properties": {
+          "cause": {
+            "$ref": "#/components/schemas/EventCause",
+            "description": "Nguồn thao tác: SEED, IMPORT, ORDER, CORRECTION, UNDO."
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "suggestion_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nguồn gợi ý ô (vd. OPTIMIZER); không có thì null.",
+            "title": "Suggestion Source"
+          }
+        },
+        "required": [
+          "cause",
+          "suggestion_source",
+          "occurred_at"
+        ],
+        "title": "PositionOut",
+        "type": "object"
+      },
       "Role": {
         "enum": [
           "CUSTOMER",
@@ -1435,6 +1806,45 @@
           "server_now"
         ],
         "title": "SessionOut",
+        "type": "object"
+      },
+      "SlotSchema": {
+        "description": "Một ô của bãi (AD-6): mã `F5-31-2-3` (qua `common.rules.slot.Slot`) và bốn\nphần của nó, đánh số từ 1. Dựng từ `Slot` bằng `SlotSchema.from_slot`; Ninja cũng\nđọc thẳng được một `Slot` (cùng tên thuộc tính, `code` là thuộc tính của `Slot`).",
+        "properties": {
+          "bay": {
+            "description": "Bay, đánh số từ 1.",
+            "title": "Bay",
+            "type": "integer"
+          },
+          "block_code": {
+            "description": "Mã block, ví dụ F5.",
+            "title": "Block Code",
+            "type": "string"
+          },
+          "code": {
+            "description": "Mã ô block-bay-row-tier, ví dụ F5-31-2-3.",
+            "title": "Code",
+            "type": "string"
+          },
+          "row": {
+            "description": "Row, đánh số từ 1.",
+            "title": "Row",
+            "type": "integer"
+          },
+          "tier": {
+            "description": "Tier, đánh số từ 1 (tier 1 ở dưới cùng).",
+            "title": "Tier",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "block_code",
+          "bay",
+          "row",
+          "tier"
+        ],
+        "title": "SlotSchema",
         "type": "object"
       },
       "SpecialZone": {
@@ -1757,6 +2167,154 @@
           "version"
         ],
         "title": "VesselVisitUpdateIn",
+        "type": "object"
+      },
+      "YardBayOut": {
+        "properties": {
+          "bay": {
+            "title": "Bay",
+            "type": "integer"
+          },
+          "block": {
+            "$ref": "#/components/schemas/YardBlockSummaryOut"
+          },
+          "cells": {
+            "description": "Mọi ô có claim trong bay, sắp theo row rồi tier.",
+            "items": {
+              "$ref": "#/components/schemas/BayCellOut"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "generated_at": {
+            "description": "Giờ máy chủ lúc đọc.",
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "rows": {
+            "description": "Số row của bố cục.",
+            "title": "Rows",
+            "type": "integer"
+          },
+          "tier_limit": {
+            "description": "Giới hạn tier (số tier dùng được).",
+            "title": "Tier Limit",
+            "type": "integer"
+          },
+          "tiers": {
+            "description": "Số tier của bố cục.",
+            "title": "Tiers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "block",
+          "bay",
+          "rows",
+          "tier_limit",
+          "tiers",
+          "cells",
+          "generated_at"
+        ],
+        "title": "YardBayOut",
+        "type": "object"
+      },
+      "YardBlockOut": {
+        "properties": {
+          "bays": {
+            "description": "Đủ các bay 1..bays, theo thứ tự.",
+            "items": {
+              "$ref": "#/components/schemas/BayFillOut"
+            },
+            "title": "Bays",
+            "type": "array"
+          },
+          "block": {
+            "$ref": "#/components/schemas/YardBlockSummaryOut"
+          },
+          "generated_at": {
+            "description": "Giờ máy chủ lúc đếm.",
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "block",
+          "bays",
+          "generated_at"
+        ],
+        "title": "YardBlockOut",
+        "type": "object"
+      },
+      "YardBlockSummaryOut": {
+        "description": "Bố cục và lấp đầy của block, cùng luật với `GET /api/yard/overview`.",
+        "properties": {
+          "bays": {
+            "title": "Bays",
+            "type": "integer"
+          },
+          "capacity": {
+            "description": "Số ô dùng được: rows x bays x tier_limit.",
+            "title": "Capacity",
+            "type": "integer"
+          },
+          "code": {
+            "description": "Mã block: F1-F12, H1-H12.",
+            "title": "Code",
+            "type": "string"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/BlockDirection",
+            "description": "Hướng hàng: xuất, nhập, rỗng."
+          },
+          "fill_percent": {
+            "description": "occupied / capacity x 100, làm tròn xuống 1 chữ số thập phân.",
+            "title": "Fill Percent",
+            "type": "number"
+          },
+          "occupied": {
+            "description": "Số container đang nằm (claim OCCUPIED).",
+            "title": "Occupied",
+            "type": "integer"
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "side": {
+            "description": "Khu: `F` (bên trái sơ đồ) hoặc `H` (bên phải).",
+            "enum": [
+              "F",
+              "H"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "special_zone": {
+            "$ref": "#/components/schemas/SpecialZone",
+            "description": "Khu đặc biệt: không, Reefer, DG."
+          },
+          "tier_limit": {
+            "description": "Giới hạn tier (số tier dùng được).",
+            "title": "Tier Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "side",
+          "direction",
+          "special_zone",
+          "rows",
+          "bays",
+          "tier_limit",
+          "capacity",
+          "occupied",
+          "fill_percent"
+        ],
+        "title": "YardBlockSummaryOut",
         "type": "object"
       },
       "YardOverviewOut": {
@@ -3044,6 +3602,91 @@
         "summary": "Update Vessel Visit",
         "tags": [
           "vessel-visits"
+        ]
+      }
+    },
+    "/api/yard/blocks/{code}": {
+      "get": {
+        "description": "Dải bay của một block cho D2: lấp đầy của block và của từng bay 1..bays (số\ncontainer đang nằm, số ô giữ chỗ). Chỉ đọc, đếm lại mỗi lần gọi; poll\n(`X-MIS-Poll: 1`) không gia hạn phiên.\n\n`code` không phân biệt hoa thường (`f5` như `F5`); mã lạ: 404 NOT_FOUND.",
+        "operationId": "get_yard_block",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YardBlockOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Yard Block",
+        "tags": [
+          "yard"
+        ]
+      }
+    },
+    "/api/yard/blocks/{code}/bays/{bay}": {
+      "get": {
+        "description": "Mặt cắt một bay cho D2: mọi ô có claim (sắp theo row rồi tier), kèm container\n(số, loại hàng, chuyến, VGM, điều kiện xếp/giao, lý do bị giữ, cảnh báo mở) và\nnguồn vị trí. Chỉ đọc; poll (`X-MIS-Poll: 1`) không gia hạn phiên.\n\n`code` không phân biệt hoa thường; mã lạ hoặc bay ngoài 1..bays: 404 NOT_FOUND.",
+        "operationId": "get_yard_bay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bay",
+            "required": true,
+            "schema": {
+              "title": "Bay",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YardBayOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Yard Bay",
+        "tags": [
+          "yard"
         ]
       }
     },

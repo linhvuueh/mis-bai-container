@@ -5,6 +5,8 @@
 - `list_entries()`: đọc nhật ký, phân trang keyset, cho `GET /api/audit-entries`.
 - `record_event()` (story 2.5): cách duy nhất ghi sổ thao tác vị trí
   (OperationEvent), chỉ `yard.services` gọi, trong transaction của `@entrypoint`.
+- `last_position_events()` (story 2.8): sự kiện PLACE/MOVE gần nhất tới một ô của
+  từng lượt container, cho panel ô của mặt cắt bay (`reporting`). Chỉ đọc.
 
 `audit` chỉ import `common` (AD-4).
 """
@@ -14,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
+
+from django.db.models import Q
 
 from mis.audit.models import SOURCE_SLOT
 from mis.audit.models import TARGET_SLOT
@@ -30,6 +34,7 @@ from mis.common.pagination import DEFAULT_LIMIT
 from mis.common.pagination import keyset_page
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from collections.abc import Mapping
     from datetime import datetime
     from uuid import UUID
@@ -237,3 +242,71 @@ def list_entries(
     if filters.to is not None:
         queryset = queryset.filter(occurred_at__lt=filters.to)
     return keyset_page(queryset, cursor=cursor, limit=limit)
+
+
+@dataclass(frozen=True, slots=True)
+class PositionEvent:
+    """Sự kiện gần nhất đưa một lượt container tới một ô (PLACE hoặc MOVE)."""
+
+    id: int
+    kind: EventKind
+    cause: EventCause
+    # Nguồn gợi ý ô (vd. `OPTIMIZER`); None khi không có (seed, import, sửa tay).
+    suggestion_source: str | None
+    occurred_at: datetime
+
+
+def last_position_events(
+    pairs: Iterable[tuple[int, EventSlot]],
+) -> dict[tuple[int, EventSlot], PositionEvent]:
+    """Với mỗi `(id lượt container, ô)`, sự kiện PLACE/MOVE có `id` lớn nhất đưa lượt
+    đó tới đúng ô đó (cùng id block, bay, row, tier). Cặp không có sự kiện nào thì
+    không có khóa. Một câu SQL (`DISTINCT ON`) dù bao nhiêu cặp; không có cặp nào thì
+    không truy vấn. Chỉ đọc, không cần transaction.
+
+    Sắp theo `id`, không theo `occurred_at` (`now()` lúc transaction bắt đầu, nhiều sự
+    kiện có thể cùng thời điểm).
+    """
+    wanted = set(pairs)
+    if not wanted:
+        return {}
+    condition = Q()
+    for container_id, slot in wanted:
+        condition |= Q(
+            container_id=container_id,
+            dst_block_id=slot.block_id,
+            **TARGET_SLOT.lookup(slot.slot),
+        )
+    keys = ("container_id", "dst_block_id", *TARGET_SLOT.columns)
+    rows = (
+        OperationEvent.objects.filter(
+            condition,
+            kind__in=[events.EventKind.PLACE.value, events.EventKind.MOVE.value],
+        )
+        .order_by(*keys, "-id")
+        .distinct(*keys)
+        .values_list(*keys, "id", "kind", "cause", "suggestion_source", "occurred_at")
+    )
+    # Khóa so khớp là id block và ba cột ô (mã block của `Slot` không tham gia), dựng
+    # theo đúng thứ tự cột `keys` của câu SQL.
+    asked: dict[tuple[int, ...], list[tuple[int, EventSlot]]] = {}
+    for container_id, slot in wanted:
+        columns = {
+            "container_id": container_id,
+            "dst_block_id": slot.block_id,
+            **TARGET_SLOT.lookup(slot.slot),
+        }
+        key = tuple(columns[name] for name in keys)
+        asked.setdefault(key, []).append((container_id, slot))
+    result: dict[tuple[int, EventSlot], PositionEvent] = {}
+    for *key, event_id, kind, cause, suggestion_source, occurred_at in rows:
+        event = PositionEvent(
+            id=event_id,
+            kind=events.EventKind(kind),
+            cause=events.EventCause(cause),
+            suggestion_source=suggestion_source or None,
+            occurred_at=occurred_at,
+        )
+        for pair in asked.get(tuple(key), []):
+            result[pair] = event
+    return result
