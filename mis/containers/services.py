@@ -8,7 +8,10 @@ import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự gh
 - `ensure_visit`: nơi duy nhất tạo lượt; dùng lại lượt đang mở khi tương thích.
 - `open_alert`: mở một Alert, bỏ qua nếu đã có Alert OPEN cùng loại, cùng `data`.
 - `set_stage`: đổi giai đoạn theo bảng chuyển (khóa dòng trước khi kiểm).
+- `lock_container`: khóa dòng một lượt (`yard.services` gọi sau khóa block).
 Đọc (không cần transaction):
+- `hc_facts`, `hc_facts_for`: dữ kiện nhân HC (`rules.facts.ContainerFacts`) của một
+  hay nhiều lượt, cho `yard.services`.
 - `annotate_eligibility`: thêm `load_eligible`, `deliver_eligible`, `is_held` bằng SQL,
   cùng kết luận với `rules.eligibility.evaluate()`.
 - `eligibility_facts`, `container_eligibility`: dữ kiện và kết luận của một lượt.
@@ -41,6 +44,7 @@ from mis.containers.models import Container
 from mis.containers.rules import eligibility as eligibility_rules
 from mis.containers.rules import visit as visit_rules
 from mis.containers.rules.facts import CargoKind
+from mis.containers.rules.facts import ContainerFacts
 from mis.containers.rules.visit import AlertKind
 from mis.containers.rules.visit import AlertStatus
 from mis.containers.rules.visit import CustomsStatus
@@ -49,6 +53,7 @@ from mis.containers.rules.visit import Stage
 from mis.containers.rules.visit import VisitPurpose
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from collections.abc import Mapping
 
     from django.db.models import QuerySet
@@ -306,6 +311,46 @@ def set_stage(
     container.exit_via = exit_via.value if exit_via is not None else ""
     container.save(update_fields=["stage", "exit_via"])
     return container
+
+
+# ---------------------------------------------------------------------------
+# Dữ kiện cho nhân HC (`yard.services`).
+# ---------------------------------------------------------------------------
+
+
+def lock_container(container_id: int) -> Container:
+    """Lượt `container_id`, khóa dòng `FOR UPDATE` tới hết transaction; không có thì
+    404 `NOT_FOUND`. `yard.services` gọi sau khóa block (thứ tự ở `common/locks.py`)."""
+    require_transaction()
+    container = Container.objects.select_for_update().filter(pk=container_id).first()
+    if container is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return container
+
+
+def hc_facts(container: Container) -> ContainerFacts:
+    """Dữ kiện nhân HC của một lượt (`rules.facts.ContainerFacts`): loại hàng, hướng
+    hàng, VGM, lớp IMDG (None khi trống)."""
+    return ContainerFacts(
+        container_id=container.pk,
+        kind=CargoKind(container.kind),
+        direction=BlockDirection(container.direction),
+        vgm_kg=container.vgm_kg,
+        imdg_class=_none_if_blank(container.imdg_class),
+    )
+
+
+def hc_facts_for(container_ids: Iterable[int]) -> dict[int, ContainerFacts]:
+    """Dữ kiện nhân HC của nhiều lượt theo id (id không có thì bỏ qua), một truy vấn.
+    Chỉ đọc; `yard.services` dựng claim của bãi dự kiến từ đây."""
+    rows = Container.objects.filter(pk__in=list(container_ids)).only(
+        "pk",
+        "kind",
+        "direction",
+        "vgm_kg",
+        "imdg_class",
+    )
+    return {row.pk: hc_facts(row) for row in rows}
 
 
 # ---------------------------------------------------------------------------

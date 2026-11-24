@@ -76,7 +76,14 @@ def update_block_layout(request, code: str, payload: BlockLayoutPatchIn):
     Không có block: 404. `layout_version` cũ: 409 STALE_VERSION. Giá trị sai luật: 422
     VALIDATION_ERROR theo trường. Không có gì thay đổi: 200, `layout_version` giữ
     nguyên.
-    """
+
+    Bố cục mới không khớp container (hay ô giữ chỗ) đang có trong block thì không ghi
+    gì: thu nhỏ row hay bay xuống dưới một container là 409 INVALID_TRANSITION (vd.
+    "Block F5 còn container ở bay 61–75, không thu nhỏ còn 60 bay được."); vi phạm
+    ràng buộc cứng (giới hạn tier HC-3, hướng hàng HC-4, khu và ổ reefer HC-5, khu DG
+    HC-6) là 409 HC_VIOLATION, `message` nêu từng vi phạm và các ô, kèm danh sách
+    `hc_violations` (`{code, message}`).
+    """  # noqa: RUF002 (gạch nối khoảng số, đúng câu API trả)
     # Schema và `LayoutChanges` có cùng tập trường (test giữ khớp), nên không chép tay
     # từng trường.
     changes = LayoutChanges(**payload.model_dump())

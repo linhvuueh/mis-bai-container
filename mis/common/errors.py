@@ -149,27 +149,41 @@ def error_body(
     code: ErrorCode,
     message: str | None = None,
     fields: dict[str, list[str]] | None = None,
+    hc_violations: list[dict[str, str]] | None = None,
 ) -> dict:
-    """Body lỗi chung. `fields`: tên trường -> các thông điệp lỗi của trường đó."""
-    return {
+    """Body lỗi chung. `fields`: tên trường -> các thông điệp lỗi của trường đó.
+
+    `hc_violations` (story 2.5): các vi phạm ràng buộc cứng `{code, message}` theo đúng
+    thứ tự nhân HC trả; body chỉ có khóa `hc_violations` khi danh sách có phần tử.
+    """
+    body: dict[str, Any] = {
         "code": code.value,
         "message": message if message is not None else ERROR_MESSAGES[code],
         "fields": fields or {},
     }
+    if hc_violations:
+        body["hc_violations"] = [dict(violation) for violation in hc_violations]
+    return body
 
 
 class DomainError(Exception):
-    """Service từ chối thao tác: không ghi gì, API trả 4xx theo `ERROR_STATUS[code]`."""
+    """Service từ chối thao tác: không ghi gì, API trả 4xx theo `ERROR_STATUS[code]`.
+
+    `hc_violations`: danh sách `{code, message}` (mã HC và câu tiếng Việt) của 409
+    `HC_VIOLATION`; rỗng với lỗi khác.
+    """
 
     def __init__(
         self,
         code: ErrorCode,
         message: str | None = None,
         fields: dict[str, list[str]] | None = None,
+        hc_violations: list[dict[str, str]] | None = None,
     ) -> None:
         self.code = code
         self.message = message if message is not None else ERROR_MESSAGES[code]
         self.fields = fields or {}
+        self.hc_violations = list(hc_violations or [])
         super().__init__(self.message)
 
     @property
@@ -177,7 +191,7 @@ class DomainError(Exception):
         return ERROR_STATUS[self.code]
 
     def body(self) -> dict:
-        return error_body(self.code, self.message, self.fields)
+        return error_body(self.code, self.message, self.fields, self.hc_violations)
 
 
 def _field_name(loc: tuple | list) -> str:

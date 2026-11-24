@@ -807,7 +807,7 @@
             "description": "Hướng hàng: xuất, nhập, rỗng."
           },
           "is_code_locked": {
-            "description": "Đã có claim hay sự kiện tham chiếu tới mã block này. Mã block không bao giờ sửa được qua API; cờ chỉ để biết mã đã được dùng. Luôn false cho tới khi có sổ chiếm ô (story 2.5).",
+            "description": "Mã block đã được dùng: đã từng có container đặt hay dời vào block này. Mã block không bao giờ sửa được qua API; cờ chỉ để biết mã đã được dùng.",
             "title": "Is Code Locked",
             "type": "boolean"
           },
@@ -2188,7 +2188,7 @@
     },
     "/api/blocks/{code}": {
       "patch": {
-        "description": "Sửa bố cục một block (kèm `layout_version`); không cần lý do, không sửa được mã.\n\nKhông có block: 404. `layout_version` cũ: 409 STALE_VERSION. Giá trị sai luật: 422\nVALIDATION_ERROR theo trường. Không có gì thay đổi: 200, `layout_version` giữ\nnguyên.",
+        "description": "Sửa bố cục một block (kèm `layout_version`); không cần lý do, không sửa được mã.\n\nKhông có block: 404. `layout_version` cũ: 409 STALE_VERSION. Giá trị sai luật: 422\nVALIDATION_ERROR theo trường. Không có gì thay đổi: 200, `layout_version` giữ\nnguyên.\n\nBố cục mới không khớp container (hay ô giữ chỗ) đang có trong block thì không ghi\ngì: thu nhỏ row hay bay xuống dưới một container là 409 INVALID_TRANSITION (vd.\n\"Block F5 còn container ở bay 61–75, không thu nhỏ còn 60 bay được.\"); vi phạm\nràng buộc cứng (giới hạn tier HC-3, hướng hàng HC-4, khu và ổ reefer HC-5, khu DG\nHC-6) là 409 HC_VIOLATION, `message` nêu từng vi phạm và các ô, kèm danh sách\n`hc_violations` (`{code, message}`).",
         "operationId": "update_block_layout",
         "parameters": [
           {

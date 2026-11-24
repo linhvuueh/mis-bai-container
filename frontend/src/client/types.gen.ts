@@ -537,7 +537,7 @@ export type BlockOut = {
     /**
      * Is Code Locked
      *
-     * Đã có claim hay sự kiện tham chiếu tới mã block này. Mã block không bao giờ sửa được qua API; cờ chỉ để biết mã đã được dùng. Luôn false cho tới khi có sổ chiếm ô (story 2.5).
+     * Mã block đã được dùng: đã từng có container đặt hay dời vào block này. Mã block không bao giờ sửa được qua API; cờ chỉ để biết mã đã được dùng.
      */
     is_code_locked: boolean;
     /**

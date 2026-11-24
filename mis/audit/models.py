@@ -1,5 +1,8 @@
 """Bảng của `audit` (AD-3, AD-10). Story nào cần bảng thì mới tạo.
 
+Hai sổ chỉ ghi thêm: `AuditEntry` (nhật ký kiểm toán, dưới đây) và `OperationEvent`
+(sổ thao tác vị trí, story 2.5, docstring của lớp).
+
 `AuditEntry` là sổ nhật ký kiểm toán chỉ ghi thêm:
 - chỉ ghi qua `audit.services.record()`, trong cùng transaction với thay đổi;
 - trigger PostgreSQL (migration 0001) từ chối mọi UPDATE và DELETE, kể cả SQL chạy
@@ -23,6 +26,7 @@
 from django.db import models
 
 from mis.common.actors import ActorKind
+from mis.common.slots import SlotFields
 
 
 class AuditEntry(models.Model):
@@ -88,3 +92,217 @@ class AuditEntry(models.Model):
 
     def __str__(self) -> str:
         return f"{self.action} {self.object_type}#{self.object_id}"
+
+
+# ---------------------------------------------------------------------------
+# Sổ thao tác vị trí (AD-10; story 2.5).
+# ---------------------------------------------------------------------------
+
+# Giá trị chép từ `audit/rules/events.py` (`EventKind`, `EventCause`, `YardExit`, độ
+# dài): models là lớp dưới cùng nên không import rules (AD-2).
+# `audit/tests/test_operation_event.py` giữ hai bên khớp nhau.
+EVENT_KINDS = ("PLACE", "MOVE", "REMOVE")
+EVENT_CAUSES = ("ORDER", "IMPORT", "CORRECTION", "UNDO", "SEED")
+YARD_EXITS = ("VESSEL", "TRUCK")
+CONTAINER_NUMBER_LENGTH = 11
+BLOCK_CODE_MAX_LENGTH = 3
+TOKEN_MAX_LENGTH = 32
+
+SOURCE_SLOT = SlotFields("src_", null=True, label="nguồn")
+TARGET_SLOT = SlotFields("dst_", null=True, label="đích")
+
+
+def _slot_present(slot: SlotFields) -> models.Q:
+    """Ô nguồn/đích có đủ: id block, mã block, bay, row, tier."""
+    prefix = slot.prefix
+    return (
+        slot.present()
+        & models.Q(**{f"{prefix}block_id__isnull": False})
+        & ~models.Q(**{f"{prefix}block_code": ""})
+    )
+
+
+def _slot_absent(slot: SlotFields) -> models.Q:
+    """Ô nguồn/đích trống hẳn."""
+    prefix = slot.prefix
+    return (
+        slot.absent()
+        & models.Q(**{f"{prefix}block_id__isnull": True})
+        & models.Q(**{f"{prefix}block_code": ""})
+    )
+
+
+class OperationEvent(models.Model):
+    """Một lần đổi vị trí container: đặt (PLACE), dời (MOVE), nhấc (REMOVE).
+
+    Sổ chỉ ghi thêm, như `AuditEntry`:
+    - chỉ ghi qua `audit.services.record_event()`, trong cùng transaction với claim
+      (`yard.services.place/move/remove`, mỗi lần gọi đúng một sự kiện);
+    - trigger PostgreSQL (migration 0002) từ chối mọi UPDATE và DELETE (cùng giới hạn
+      với `audit_auditentry_append_only`: superuser, chủ bảng, TRUNCATE);
+    - không có khóa ngoại (AD-29): container, block, lệnh, thiết bị, sự kiện bị hoàn
+      tác lưu bằng id trơn, kèm số container và mã block lúc ghi;
+    - không có dữ liệu cá nhân, không có cột chữ tự do (luật ở `audit/rules/events.py`).
+
+    Hình dạng theo `kind` do CSDL giữ: PLACE chỉ ô đích, MOVE cả hai ô, REMOVE chỉ ô
+    nguồn kèm `exit_via`; `cause = ORDER` có `order_id`, `order_kind`, `equipment_id`;
+    `cause = UNDO` khi và chỉ khi có `reverses_id`.
+    Chuỗi trống ("") là không có giá trị.
+
+    Gộp sự kiện theo `id` tăng dần ra tập claim `OCCUPIED` hiện có
+    (`yard.rules.replay.occupancy`). `occurred_at` là `now()` của PostgreSQL: lúc
+    transaction ghi bắt đầu, nên chỉ để hiển thị và lọc, không dùng để sắp khi gộp.
+    """
+
+    occurred_at = models.DateTimeField(
+        "Thời điểm",
+        db_default=models.Func(function="now", output_field=models.DateTimeField()),
+    )
+    kind = models.CharField(
+        "Loại thao tác",
+        max_length=8,
+        choices=[(value, value) for value in EVENT_KINDS],
+    )
+    cause = models.CharField(
+        "Nguồn thao tác",
+        max_length=16,
+        choices=[(value, value) for value in EVENT_CAUSES],
+    )
+
+    container_id = models.BigIntegerField("Id container (lượt)")
+    container_number = models.CharField(
+        "Số container",
+        max_length=CONTAINER_NUMBER_LENGTH,
+    )
+
+    src_block_id = models.IntegerField("Id block nguồn", null=True, blank=True)
+    src_block_code = models.CharField(
+        "Block nguồn",
+        max_length=BLOCK_CODE_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    source = SOURCE_SLOT
+    dst_block_id = models.IntegerField("Id block đích", null=True, blank=True)
+    dst_block_code = models.CharField(
+        "Block đích",
+        max_length=BLOCK_CODE_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    target = TARGET_SLOT
+    exit_via = models.CharField(
+        "Nơi rời bãi",
+        max_length=8,
+        choices=[(value, value) for value in YARD_EXITS],
+        blank=True,
+        default="",
+    )
+
+    # Lệnh gây ra thao tác (Epic 4-6); bắt buộc khi `cause = ORDER`.
+    order_id = models.BigIntegerField("Id lệnh", null=True, blank=True)
+    order_kind = models.CharField(
+        "Loại lệnh",
+        max_length=TOKEN_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    equipment_id = models.BigIntegerField("Id thiết bị", null=True, blank=True)
+    suggestion_source = models.CharField(
+        "Nguồn gợi ý ô",
+        max_length=TOKEN_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    fallback_version = models.CharField(
+        "Phiên bản luật dự phòng",
+        max_length=TOKEN_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    # Sự kiện bị hoàn tác: có khi và chỉ khi `cause = UNDO` (Epic 4).
+    reverses_id = models.BigIntegerField(
+        "Hoàn tác sự kiện (id)",
+        null=True,
+        blank=True,
+    )
+
+    # Tác nhân (AD-28), không có nhãn: sổ không chứa tên người.
+    actor_kind = models.CharField(
+        "Loại tác nhân",
+        max_length=16,
+        choices=[(kind.value, kind.value) for kind in ActorKind],
+    )
+    actor_id = models.BigIntegerField("Id tác nhân", null=True, blank=True)
+    on_behalf_of = models.BigIntegerField(
+        "Làm thay cho (id User)",
+        null=True,
+        blank=True,
+    )
+    correlation_id = models.UUIDField("Mã lời gọi")
+
+    class Meta:
+        verbose_name = "Sự kiện vị trí"
+        verbose_name_plural = "Sổ sự kiện vị trí"
+        indexes = [
+            # Lọc và hiển thị theo thời điểm (gộp sự kiện sắp theo id, khóa chính).
+            models.Index(fields=["occurred_at", "id"], name="audit_event_time_idx"),
+            # Vòng đời một lượt container (story 2.9).
+            models.Index(
+                fields=["container_id", "occurred_at", "id"],
+                name="audit_event_container_idx",
+            ),
+        ]
+        constraints = [
+            *SOURCE_SLOT.constraints("audit_event"),
+            *TARGET_SLOT.constraints("audit_event"),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=EVENT_KINDS),
+                name="audit_event_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(cause__in=EVENT_CAUSES),
+                name="audit_event_cause_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(actor_kind__in=[kind.value for kind in ActorKind]),
+                name="audit_event_actor_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(kind="PLACE")
+                    & _slot_absent(SOURCE_SLOT)
+                    & _slot_present(TARGET_SLOT)
+                    & models.Q(exit_via="")
+                )
+                | (
+                    models.Q(kind="MOVE")
+                    & _slot_present(SOURCE_SLOT)
+                    & _slot_present(TARGET_SLOT)
+                    & models.Q(exit_via="")
+                )
+                | (
+                    models.Q(kind="REMOVE")
+                    & _slot_present(SOURCE_SLOT)
+                    & _slot_absent(TARGET_SLOT)
+                    & models.Q(exit_via__in=YARD_EXITS)
+                ),
+                name="audit_event_shape_by_kind",
+            ),
+            models.CheckConstraint(
+                condition=~models.Q(cause="ORDER")
+                | (
+                    models.Q(order_id__isnull=False, equipment_id__isnull=False)
+                    & ~models.Q(order_kind="")
+                ),
+                name="audit_event_order_when_cause_order",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(cause="UNDO", reverses_id__isnull=False)
+                | (~models.Q(cause="UNDO") & models.Q(reverses_id__isnull=True)),
+                name="audit_event_reverses_iff_undo",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} {self.container_number}"

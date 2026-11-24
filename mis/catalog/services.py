@@ -3,8 +3,10 @@
 Transaction, khóa, nạp dữ liệu, gọi rules, ghi ORM.
 
 Block (story 2.1):
-- Đọc: `list_blocks`, `get_block`, `find_block_id`, `has_blocks` (không cần
-  transaction).
+- Đọc: `list_blocks`, `get_block`, `find_block_id`, `has_blocks`, `block_snapshots`
+  (không cần transaction).
+- Đánh dấu mã đã dùng (story 2.5): `mark_block_code_used`, chỉ `yard.services` gọi khi
+  đặt hay dời container vào block.
 - Ghi nhóm trường bố cục: chỉ `yard.services` gọi (AD-4, AD-7), trong transaction của
   `@entrypoint` bên `yard`:
   - sửa bố cục: `yard` lấy khóa advisory `(BLOCK, id)` trước, rồi gọi
@@ -121,8 +123,9 @@ class BlockView:
     special_zone: layout_rules.SpecialZone
     reefer_plugs: int
     layout_version: int
-    # Đã có claim hay sự kiện tham chiếu tới mã block. Mã không bao giờ sửa được qua
-    # API; cờ chỉ cho biết mã đã được dùng. Luôn False ở story 2.1; story 2.5 bật.
+    # Mã block đã được dùng: đã từng có container đặt hay dời vào block (cột
+    # `code_used`, story 2.5). Mã không bao giờ sửa được qua API; cờ chỉ cho biết mã
+    # đã được dùng.
     is_code_locked: bool
 
 
@@ -130,6 +133,17 @@ class BlockView:
 class BlockList:
     items: list[BlockView]
     count: int
+
+
+@dataclass(frozen=True, slots=True)
+class BlockSnapshot:
+    """Bố cục và cờ "mã đã dùng" của một block, cho `yard.services` dựng bãi dự kiến
+    (đọc sau khóa advisory `(BLOCK, id)`, nên bố cục không đổi tới hết transaction)."""
+
+    id: int
+    code: str
+    layout: layout_rules.BlockLayout
+    code_used: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,7 +180,7 @@ def _view(block: Block) -> BlockView:
         special_zone=layout.special_zone,
         reefer_plugs=layout.reefer_plugs,
         layout_version=block.layout_version,
-        is_code_locked=False,
+        is_code_locked=block.code_used,
     )
 
 
@@ -200,6 +214,33 @@ def find_block_id(code: str) -> int | None:
 def has_blocks() -> bool:
     """Bãi đã có ít nhất một block. Chỉ đọc."""
     return Block.objects.exists()
+
+
+def block_snapshots(block_ids: Iterable[int]) -> dict[int, BlockSnapshot]:
+    """Bố cục và cờ `code_used` của các block theo id (id không có thì bỏ qua). Chỉ
+    đọc; `yard.services` gọi sau khi đã lấy khóa `(BLOCK, id)` của các block đó."""
+    return {
+        block.pk: BlockSnapshot(
+            id=block.pk,
+            code=block.code,
+            layout=_layout(block),
+            code_used=block.code_used,
+        )
+        for block in Block.objects.filter(pk__in=list(block_ids))
+    }
+
+
+def mark_block_code_used(block_id: int) -> None:
+    """Đánh dấu mã block đã được dùng (`code_used`, `is_code_locked` của API); đã đánh
+    dấu thì không ghi gì. Không tắt lại được.
+
+    Chỉ `yard.services` gọi (`place`/`move`), trong transaction của nó, sau khóa
+    `(BLOCK, id)` và khóa dòng Container: câu UPDATE khóa dòng Block, đúng bước 4 của
+    thứ tự khóa (`common/locks.py`). Không ghi nhật ký: cờ là hệ quả của thao tác vị
+    trí, đã có OperationEvent.
+    """
+    require_transaction()
+    Block.objects.filter(pk=block_id, code_used=False).update(code_used=True)
 
 
 def default_blocks() -> list[layout_rules.DefaultBlock]:

@@ -9,25 +9,69 @@ gọi hàm lõi.
 Cấu hình bãi (story 2.1): `yard` là điểm vào ghi nhóm trường bố cục của Block (AD-4,
 AD-7). Block thuộc `catalog`: `yard` chỉ gọi hàm của `catalog.services`, không đọc ORM
 của `catalog`.
+
+Sổ chiếm ô (story 2.5): `place`, `move`, `remove` là ba hàm lõi duy nhất đổi vị trí
+container (seed, import, Epic 4 gọi trong `@entrypoint` của chúng). Mỗi hàm khóa block,
+kiểm bằng nhân HC (`rules.hc`), ghi `SlotClaim`, ghi đúng một OperationEvent
+(`audit.services.record_event`) và đổi giai đoạn container (`containers.services`),
+trong cùng transaction. Không ghi AuditEntry: điểm vào tự quyết. `yard` không đọc ORM
+của `containers`, `catalog`, `audit`: chỉ gọi services của chúng.
 """
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from django.conf import settings
+from django.db import IntegrityError
+from django.db import transaction
+
+from mis.audit import services as audit_services
+from mis.audit.rules.events import EventCause
+from mis.audit.rules.events import EventKind
+from mis.audit.rules.events import EventOrder
+from mis.audit.rules.events import EventSlot
+from mis.audit.rules.events import YardExit
 from mis.catalog import services as catalog_services
 from mis.catalog.rules import layout as layout_rules
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
+from mis.common.entrypoint import sqlstate
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.locks import LockNamespace
 from mis.common.locks import advisory_xact_lock
+from mis.containers import services as containers_services
+from mis.containers.rules.visit import STAGE_LABELS
+from mis.containers.rules.visit import ExitVia
+from mis.containers.rules.visit import Stage
+from mis.yard.models import CLAIM_SLOT
+from mis.yard.models import SLOT_UNIQUE
+from mis.yard.models import SlotClaim
+from mis.yard.rules import hc
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from collections.abc import Iterator
 
     from mis.common.actors import Actor
+    from mis.common.rules.slot import Slot
+    from mis.containers.models import Container
+
+# Số lần thử khi container vừa bị dời sang block khác giữa lúc đọc không khóa và lúc
+# khóa (bước 4 của trình tự `place`/`move`/`remove`); hết lượt thì 409 CONFLICT_RETRY.
+LOCK_ATTEMPTS = 3
+# SQLSTATE unique_violation của PostgreSQL.
+UNIQUE_VIOLATION = "23505"
+# Câu 409 SLOT_TAKEN khi unique `(block, bay, row, tier)` bật lên dù đã khóa block (một
+# lần ghi không qua `yard.services`).
+SLOT_TAKEN_MESSAGE = "Ô {slot} vừa được gán cho lệnh khác. Chọn ô khác."
+SAME_SLOT_MESSAGE = "Container đang ở ô {slot}. Chọn ô khác."
+# Trường của 422 khi ô sai: `slot` (place), `target` (move).
+SLOT_FIELD = "slot"
+TARGET_FIELD = "target"
 
 
 def lock_blocks(block_ids: Iterable[int]) -> None:
@@ -69,16 +113,36 @@ def load_default_blocks(actor: Actor) -> catalog_services.BlockList:
 
 
 def check_claims_fit_layout(block_id: int, layout: layout_rules.BlockLayout) -> None:
-    """Chỗ gắn kiểm "claim hiện có vi phạm bố cục mới" của story 2.5 (AD-4, AD-7).
+    """Kiểm "claim hiện có vi phạm bố cục mới" (AD-4, AD-7; story 2.5). Không ghi gì.
 
     `update_block_layout_core` gọi hàm này khi bố cục thật sự đổi, sau khi đã khóa block
     (advisory rồi khóa dòng), đã kiểm version và luật bố cục, trước khi ghi `catalog`.
-    Story 2.5 (SlotClaim) kiểm ở đây: một claim `OCCUPIED`/`RESERVED` của block nằm
-    ngoài kích thước mới, trên giới hạn tier mới, sai hướng hàng, khu đặc biệt hay số ổ
-    reefer mới thì ném DomainError 409 và không ghi gì.
-
-    Story 2.1 chưa có SlotClaim nên không kiểm gì.
-    """
+    Xét mọi claim `OCCUPIED`/`RESERVED` của block bằng `rules.hc.layout_violations`:
+    - claim nằm ngoài số row hay bay mới: 409 `INVALID_TRANSITION`, vd. "Block F5 còn
+      container ở bay 61–75, không thu nhỏ còn 60 bay được.";
+    - claim vi phạm HC-3, HC-4, HC-5, HC-6 theo bố cục mới: 409 `HC_VIOLATION`,
+      `message` là "Bố cục mới không khớp container đang có trong block F5." nối tiếp
+      câu của từng vi phạm (mỗi câu nêu tối đa 5 ô, kèm "và n ô khác"; màn D9 chỉ hiện
+      `message`), kèm `hc_violations`.
+    Block không có claim thì nhận mọi bố cục.
+    """  # noqa: RUF002 (gạch nối khoảng số, đúng câu API trả)
+    block = catalog_services.get_block(block_id)
+    rows = list(SlotClaim.objects.filter(block_id=block_id))
+    claims = _claims(rows, {block_id: block.code})
+    fit = hc.layout_violations(block.code, layout, claims)
+    if fit.outside is not None:
+        raise DomainError(ErrorCode.INVALID_TRANSITION, fit.outside)
+    if fit.violations:
+        raise DomainError(
+            ErrorCode.HC_VIOLATION,
+            " ".join(
+                [
+                    hc.LAYOUT_MISMATCH.format(code=block.code),
+                    *(violation.message for violation in fit.violations),
+                ],
+            ),
+            hc_violations=_violation_list(fit.violations),
+        )
 
 
 def update_block_layout_core(
@@ -129,3 +193,442 @@ def update_block_layout(
 ) -> catalog_services.BlockView:
     """Vỏ `@entrypoint` của `update_block_layout_core` (PATCH /api/blocks/{code})."""
     return update_block_layout_core(actor, code, changes)
+
+
+# ---------------------------------------------------------------------------
+# Sổ chiếm ô: place / move / remove (FR-05, NFR-05, AD-7, AD-28; story 2.5).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Placement:
+    """Kết quả `place`/`move`: container nằm ở `slot`, sự kiện vừa ghi `event_id`, và
+    các claim `RESERVED` mất chỗ tựa khi `move` bỏ trống ô nguồn (`orphaned`, bên gọi
+    tạm dừng lệnh giữ chỗ ấy; `place` luôn rỗng)."""
+
+    container_id: int
+    slot: Slot
+    event_id: int
+    orphaned: tuple[hc.Claim, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Removal:
+    """Kết quả `remove`: ô vừa bỏ trống, sự kiện vừa ghi, và các claim `RESERVED` mất
+    chỗ tựa (`orphaned`, bên gọi tạm dừng lệnh giữ chỗ ấy)."""
+
+    container_id: int
+    source: Slot
+    event_id: int
+    orphaned: tuple[hc.Claim, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Locked:
+    """Trạng thái đã khóa: container (dòng đã khóa), claim `OCCUPIED` của nó (nếu
+    có), và các block đã khóa mà thao tác chạm tới."""
+
+    container: Container
+    claim: SlotClaim | None
+    block_ids: frozenset[int]
+
+
+@dataclass(frozen=True, slots=True)
+class _Yard:
+    """Bãi dự kiến của các block đã khóa, kèm bản chụp block để ghi và đánh dấu."""
+
+    projection: hc.Projection
+    blocks: dict[int, catalog_services.BlockSnapshot]
+
+
+def _check_cause(cause: EventCause, order: EventOrder | None) -> None:
+    """Lỗi lập trình (ValueError, trước mọi lần ghi): `cause = ORDER` thiếu `order`;
+    `cause = UNDO` (sự kiện UNDO phải có `reverses_id`, mà hoàn tác thuộc epic sau nên
+    `place`/`move`/`remove` không nhận `reverses_id`)."""
+    if cause == EventCause.ORDER and order is None:
+        msg = "cause ORDER phải truyền order (order_id, order_kind, equipment_id)."
+        raise ValueError(msg)
+    if cause == EventCause.UNDO:
+        msg = (
+            "cause UNDO cần reverses_id (sự kiện bị hoàn tác); place/move/remove chưa "
+            "nhận hoàn tác (epic sau)."
+        )
+        raise ValueError(msg)
+
+
+def _violates_unique(error: IntegrityError, constraint: str) -> bool:
+    """Lỗi CSDL là vi phạm ràng buộc duy nhất mang tên `constraint`."""
+    if sqlstate(error) != UNIQUE_VIOLATION:
+        return False
+    diag = getattr(error.__cause__, "diag", None)
+    return getattr(diag, "constraint_name", None) == constraint
+
+
+def _violation_list(violations: Iterable[hc.HcViolation]) -> list[dict[str, str]]:
+    """`hc_violations` của 409: `{code, message}` theo đúng thứ tự nhân trả."""
+    return [
+        {"code": violation.code.value, "message": violation.message}
+        for violation in violations
+    ]
+
+
+def _field_error(field: str, message: str) -> DomainError:
+    return DomainError(ErrorCode.VALIDATION_ERROR, fields={field: [message]})
+
+
+def _target_block_id(slot: Slot, field: str) -> int:
+    """Id block của ô đích; block không có trong bãi thì 422 ở `field`."""
+    block_id = catalog_services.find_block_id(slot.block_code)
+    if block_id is None:
+        message = hc.slot_error(hc.project({}, []), slot)
+        raise _field_error(field, message or "")
+    return block_id
+
+
+def _occupied_block_id(container_id: int) -> int | None:
+    """Block của claim `OCCUPIED` của container (đọc không khóa)."""
+    return (
+        SlotClaim.objects.filter(
+            container_id=container_id,
+            kind=hc.ClaimKind.OCCUPIED.value,
+        )
+        .values_list("block_id", flat=True)
+        .first()
+    )
+
+
+def _lock(container_id: int, target_block_id: int | None) -> _Locked:
+    """Bước 1-4: đọc không khóa block sẽ chạm (block đích, block của claim hiện tại),
+    `lock_blocks` theo id tăng, khóa dòng Container, đọc lại claim trong khóa.
+
+    Tập block cần sau khi khóa không nằm trong tập đã khóa (container vừa bị dời sang
+    block khác) thì thử lại, tối đa `LOCK_ATTEMPTS` lần, rồi 409 `CONFLICT_RETRY`. Khóa
+    đã lấy giữ tới hết transaction; lần thử sau khóa thêm block mới (sau khóa dòng
+    Container, có thể ngược thứ tự: PostgreSQL phát hiện deadlock và `@entrypoint` chạy
+    lại cả lời gọi).
+    """
+    held: set[int] = set()
+    for _attempt in range(LOCK_ATTEMPTS):
+        wanted = {target_block_id, _occupied_block_id(container_id)} - {None}
+        lock_blocks(wanted)
+        held |= wanted
+        container = containers_services.lock_container(container_id)
+        claim = SlotClaim.objects.filter(
+            container_id=container_id,
+            kind=hc.ClaimKind.OCCUPIED.value,
+        ).first()
+        needed = {target_block_id} - {None}
+        if claim is not None:
+            needed.add(claim.block_id)
+        if needed <= held:
+            return _Locked(
+                container=container,
+                claim=claim,
+                block_ids=frozenset(needed),
+            )
+    raise DomainError(ErrorCode.CONFLICT_RETRY)
+
+
+def _claims(rows: Iterable[SlotClaim], codes: dict[int, str]) -> list[hc.Claim]:
+    """Claim của nhân HC từ các dòng SlotClaim (mã block theo id trong `codes`)."""
+    rows = list(rows)
+    facts = containers_services.hc_facts_for({row.container_id for row in rows})
+    claims = []
+    for row in rows:
+        slot = CLAIM_SLOT.to_slot(row, codes[row.block_id])
+        assert slot is not None  # cột ô của SlotClaim không NULL
+        claims.append(
+            hc.Claim(
+                slot=slot,
+                container=facts[row.container_id],
+                kind=hc.ClaimKind(row.kind),
+                seq=row.seq,
+                holder_order_id=row.holder_order_id,
+                leaving_order_id=row.leaving_order_id,
+            ),
+        )
+    return claims
+
+
+def _yard(block_ids: frozenset[int]) -> _Yard:
+    """Bước 6: bãi dự kiến (`hc.project`) từ bố cục và claim của các block đã khóa."""
+    blocks = catalog_services.block_snapshots(block_ids)
+    codes = {block_id: block.code for block_id, block in blocks.items()}
+    rows = SlotClaim.objects.filter(block_id__in=list(blocks))
+    projection = hc.project(
+        {block.code: block.layout for block in blocks.values()},
+        _claims(rows, codes),
+    )
+    return _Yard(projection=projection, blocks=blocks)
+
+
+def _check_slot(yard: _Yard, slot: Slot, field: str) -> None:
+    """Ô đích nằm ngoài block (bay hay row vượt kích thước): 422 ở `field`."""
+    if (message := hc.slot_error(yard.projection, slot)) is not None:
+        raise _field_error(field, message)
+
+
+def _check(yard: _Yard, change: hc.Change, message: str) -> hc.CheckResult:
+    """Bước 6-7: kiểm bằng nhân HC; có vi phạm thì 409 `HC_VIOLATION` kèm
+    `hc_violations`."""
+    result = hc.check(yard.projection, change, max_vgm_kg=settings.MIS_MAX_VGM_KG)
+    if result.violations:
+        raise DomainError(
+            ErrorCode.HC_VIOLATION,
+            message,
+            hc_violations=_violation_list(result.violations),
+        )
+    return result
+
+
+def _slot_of(claim: SlotClaim, yard: _Yard) -> Slot:
+    slot = CLAIM_SLOT.to_slot(claim, yard.blocks[claim.block_id].code)
+    assert slot is not None  # cột ô của SlotClaim không NULL
+    return slot
+
+
+def _free_own_reservation(
+    block_id: int,
+    slot: Slot,
+    holder_order_id: int | None,
+) -> None:
+    """Ô đích đang là `RESERVED` của chính lệnh `holder_order_id`: claim mới thay claim
+    giữ chỗ đó tại chỗ (nhân HC đã cho phép, không phải HC-1)."""
+    if holder_order_id is None:
+        return
+    SlotClaim.objects.filter(
+        block_id=block_id,
+        kind=hc.ClaimKind.RESERVED.value,
+        holder_order_id=holder_order_id,
+        **CLAIM_SLOT.lookup(slot),
+    ).delete()
+
+
+def _mark_used(yard: _Yard, block_id: int) -> None:
+    if not yard.blocks[block_id].code_used:
+        catalog_services.mark_block_code_used(block_id)
+
+
+@contextmanager
+def _writes(slot: Slot) -> Iterator[None]:
+    """Bước 8-10 chạy trong một savepoint: unique `(block, bay, row, tier)` bật lên (dù
+    đã khóa block, do một lần ghi không qua `yard.services`) thì 409 `SLOT_TAKEN`. Lỗi
+    nào cũng rollback mọi thứ đã ghi trong savepoint; transaction của bên gọi vẫn dùng
+    được."""
+    try:
+        with transaction.atomic():
+            yield
+    except IntegrityError as error:
+        if not _violates_unique(error, SLOT_UNIQUE):
+            raise
+        raise DomainError(
+            ErrorCode.SLOT_TAKEN,
+            SLOT_TAKEN_MESSAGE.format(slot=slot),
+        ) from error
+
+
+def _not_in_yard(container: Container, verb: str) -> DomainError:
+    stage = Stage(container.stage)
+    if stage == Stage.IN_YARD:
+        message = (
+            f"Container {container.number} chưa có ô trong bãi, không {verb} được."
+        )
+    else:
+        message = (
+            f"Container {container.number} đang ở giai đoạn {STAGE_LABELS[stage]}, "
+            f"không nằm trong bãi nên không {verb} được."
+        )
+    return DomainError(ErrorCode.INVALID_TRANSITION, message)
+
+
+def place(  # noqa: PLR0913 (chữ ký của spec 2.5, gọi bằng tên)
+    actor: Actor,
+    *,
+    container_id: int,
+    slot: Slot,
+    cause: EventCause,
+    holder_order_id: int | None = None,
+    order: EventOrder | None = None,
+) -> Placement:
+    """Đặt một lượt container EXPECTED vào ô `slot` (hàm lõi; seed, import, Epic 4).
+
+    Trình tự (AD-7, AD-28):
+    1-4. khóa block đích (`lock_blocks`), khóa dòng Container, đọc lại claim trong khóa;
+    5. lượt không phải EXPECTED (hoặc đã có ô): 409 `INVALID_TRANSITION`;
+    6-7. block không có hoặc ô ngoài block: 422 ở `slot`; vi phạm HC: 409
+         `HC_VIOLATION` kèm `hc_violations`;
+    8. ghi claim `OCCUPIED` (unique vẫn bật lên: 409 `SLOT_TAKEN`);
+    9. ghi đúng một OperationEvent PLACE (`cause` như truyền vào);
+    10. giai đoạn IN_YARD; đánh dấu mã block đã dùng.
+    `order` bắt buộc khi `cause = ORDER`; `cause = UNDO` chưa nhận (ValueError, trước
+    mọi lần ghi). Bị từ chối thì không ghi gì (phần ghi chạy trong savepoint). Lượt
+    không tồn tại: 404.
+    """
+    require_transaction()
+    _check_cause(cause, order)
+    target_block_id = _target_block_id(slot, SLOT_FIELD)
+    locked = _lock(container_id, target_block_id)
+    container = locked.container
+    stage = Stage(container.stage)
+    if stage != Stage.EXPECTED or locked.claim is not None:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            f"Container {container.number} đang ở giai đoạn {STAGE_LABELS[stage]}; "
+            "chỉ đặt được container Dự kiến vào bãi.",
+        )
+    yard = _yard(locked.block_ids)
+    _check_slot(yard, slot, SLOT_FIELD)
+    _check(
+        yard,
+        hc.Place(
+            target=slot,
+            container=containers_services.hc_facts(container),
+            kind=hc.ClaimKind.OCCUPIED,
+            holder_order_id=holder_order_id,
+        ),
+        f"Không đặt được container {container.number} vào ô {slot}.",
+    )
+    with _writes(slot):
+        _free_own_reservation(target_block_id, slot, holder_order_id)
+        SlotClaim.objects.create(
+            block_id=target_block_id,
+            kind=hc.ClaimKind.OCCUPIED.value,
+            container_id=container.pk,
+            holder_order_id=holder_order_id,
+            **CLAIM_SLOT.values(slot),
+        )
+        event_id = audit_services.record_event(
+            actor,
+            kind=EventKind.PLACE,
+            cause=cause,
+            container_id=container.pk,
+            container_number=container.number,
+            target=EventSlot(block_id=target_block_id, slot=slot),
+            order=order,
+        )
+        containers_services.set_stage(container.pk, Stage.IN_YARD)
+        _mark_used(yard, target_block_id)
+    return Placement(container_id=container.pk, slot=slot, event_id=event_id)
+
+
+def move(  # noqa: PLR0913 (chữ ký của spec 2.5, gọi bằng tên)
+    actor: Actor,
+    *,
+    container_id: int,
+    target: Slot,
+    cause: EventCause,
+    holder_order_id: int | None = None,
+    order: EventOrder | None = None,
+) -> Placement:
+    """Dời container IN_YARD từ ô hiện tại sang ô `target` (hàm lõi; Epic 4).
+
+    Cùng trình tự với `place`: khóa block nguồn và đích (id tăng dần), khóa dòng
+    Container; container không IN_YARD hoặc không có claim `OCCUPIED`: 409
+    `INVALID_TRANSITION`; block không có, ô ngoài block hoặc trùng ô hiện tại: 422 ở
+    `target`; vi phạm HC (gồm HC-2 khi tier trên ô nguồn còn container): 409
+    `HC_VIOLATION`. Ghi: claim chuyển sang ô mới (bỏ `leaving_order_id`), đúng một
+    OperationEvent MOVE có ô nguồn và ô đích; giai đoạn giữ IN_YARD; đánh dấu mã block
+    đích đã dùng; trả các claim `RESERVED` mất chỗ tựa ở ô nguồn (`orphaned`). Bị từ
+    chối thì không ghi gì.
+    """
+    require_transaction()
+    _check_cause(cause, order)
+    target_block_id = _target_block_id(target, TARGET_FIELD)
+    locked = _lock(container_id, target_block_id)
+    container, claim = locked.container, locked.claim
+    if Stage(container.stage) != Stage.IN_YARD or claim is None:
+        raise _not_in_yard(container, "dời")
+    yard = _yard(locked.block_ids)
+    source = _slot_of(claim, yard)
+    if source == target:
+        raise _field_error(TARGET_FIELD, SAME_SLOT_MESSAGE.format(slot=source))
+    _check_slot(yard, target, TARGET_FIELD)
+    result = _check(
+        yard,
+        hc.Move(source=source, target=target, holder_order_id=holder_order_id),
+        f"Không dời được container {container.number} sang ô {target}.",
+    )
+    source_block_id = claim.block_id
+    with _writes(target):
+        _free_own_reservation(target_block_id, target, holder_order_id)
+        SlotClaim.objects.filter(pk=claim.pk).update(
+            block_id=target_block_id,
+            leaving_order_id=None,
+            **CLAIM_SLOT.values(target),
+        )
+        event_id = audit_services.record_event(
+            actor,
+            kind=EventKind.MOVE,
+            cause=cause,
+            container_id=container.pk,
+            container_number=container.number,
+            source=EventSlot(block_id=source_block_id, slot=source),
+            target=EventSlot(block_id=target_block_id, slot=target),
+            order=order,
+        )
+        _mark_used(yard, target_block_id)
+    return Placement(
+        container_id=container.pk,
+        slot=target,
+        event_id=event_id,
+        orphaned=result.orphaned,
+    )
+
+
+def remove(
+    actor: Actor,
+    *,
+    container_id: int,
+    exit_via: YardExit,
+    cause: EventCause,
+    order: EventOrder | None = None,
+) -> Removal:
+    """Nhấc container IN_YARD khỏi bãi (hàm lõi; Epic 4-6).
+
+    Khóa block của ô hiện tại, khóa dòng Container; container không IN_YARD hoặc không
+    có claim `OCCUPIED`: 409 `INVALID_TRANSITION`; tier trên còn container: 409
+    `HC_VIOLATION` (HC-2). Ghi: xóa claim, đúng một OperationEvent REMOVE kèm
+    `exit_via`; giai đoạn DEPARTED + VESSEL (`exit_via = VESSEL`) hoặc ON_TRUCK
+    (`exit_via = TRUCK`). Trả các claim `RESERVED` mất chỗ tựa (`orphaned`). Bị từ chối
+    thì không ghi gì.
+    """
+    require_transaction()
+    _check_cause(cause, order)
+    locked = _lock(container_id, None)
+    container, claim = locked.container, locked.claim
+    if Stage(container.stage) != Stage.IN_YARD or claim is None:
+        raise _not_in_yard(container, "nhấc")
+    yard = _yard(locked.block_ids)
+    source = _slot_of(claim, yard)
+    result = _check(
+        yard,
+        hc.Remove(source=source),
+        f"Không nhấc được container {container.number} khỏi ô {source}.",
+    )
+    source_block_id = claim.block_id
+    with _writes(source):
+        SlotClaim.objects.filter(pk=claim.pk).delete()
+        event_id = audit_services.record_event(
+            actor,
+            kind=EventKind.REMOVE,
+            cause=cause,
+            container_id=container.pk,
+            container_number=container.number,
+            source=EventSlot(block_id=source_block_id, slot=source),
+            exit_via=exit_via,
+            order=order,
+        )
+        if exit_via == YardExit.VESSEL:
+            containers_services.set_stage(
+                container.pk,
+                Stage.DEPARTED,
+                exit_via=ExitVia.VESSEL,
+            )
+        else:
+            containers_services.set_stage(container.pk, Stage.ON_TRUCK)
+    return Removal(
+        container_id=container.pk,
+        source=source,
+        event_id=event_id,
+        orphaned=result.orphaned,
+    )

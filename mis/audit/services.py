@@ -3,6 +3,8 @@
 - `record()`: cách duy nhất ghi nhật ký kiểm toán, gọi từ hàm lõi của service khác
   trong transaction của `@entrypoint`.
 - `list_entries()`: đọc nhật ký, phân trang keyset, cho `GET /api/audit-entries`.
+- `record_event()` (story 2.5): cách duy nhất ghi sổ thao tác vị trí
+  (OperationEvent), chỉ `yard.services` gọi, trong transaction của `@entrypoint`.
 
 `audit` chỉ import `common` (AD-4).
 """
@@ -13,8 +15,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
 
+from mis.audit.models import SOURCE_SLOT
+from mis.audit.models import TARGET_SLOT
 from mis.audit.models import AuditEntry
+from mis.audit.models import OperationEvent
 from mis.audit.rules import entries
+from mis.audit.rules import events
 from mis.audit.rules import filters as filters_rules
 from mis.common.correlation import current_correlation_id
 from mis.common.entrypoint import require_transaction
@@ -26,7 +32,13 @@ from mis.common.pagination import keyset_page
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from datetime import datetime
+    from uuid import UUID
 
+    from mis.audit.rules.events import EventCause
+    from mis.audit.rules.events import EventKind
+    from mis.audit.rules.events import EventOrder
+    from mis.audit.rules.events import EventSlot
+    from mis.audit.rules.events import YardExit
     from mis.common.actors import Actor
     from mis.common.actors import ActorKind
     from mis.common.pagination import Page
@@ -57,14 +69,7 @@ def record(  # noqa: PLR0913 (đủ các phần của một bản ghi AD-10, g�
     khoản (định danh, không phải dữ liệu cá nhân); module sau không dùng biển số hay
     tên tài xế làm `object_code`.
     """
-    require_transaction()
-    correlation_id = current_correlation_id()
-    if correlation_id is None:
-        msg = (
-            "audit.services.record() phải chạy trong một lời gọi @entrypoint (để có "
-            "correlation_id), không trong transaction.atomic tự mở."
-        )
-        raise AssertionError(msg)
+    correlation_id = _require_entrypoint("record")
     problems = entries.check_entry(
         actor_kind=actor.kind,
         actor_id=actor.id,
@@ -94,6 +99,87 @@ def record(  # noqa: PLR0913 (đủ các phần của một bản ghi AD-10, g�
         reason=reason,
         correlation_id=correlation_id,
     )
+
+
+def _require_entrypoint(name: str) -> UUID:
+    """`correlation_id` của lời gọi `@entrypoint` đang chạy, ngoài đó AssertionError."""
+    require_transaction()
+    correlation_id = current_correlation_id()
+    if correlation_id is None:
+        msg = (
+            f"audit.services.{name}() phải chạy trong một lời gọi @entrypoint (để có "
+            "correlation_id), không trong transaction.atomic tự mở."
+        )
+        raise AssertionError(msg)
+    return correlation_id
+
+
+def _slot_columns(prefix: str, value: EventSlot | None) -> dict[str, Any]:
+    slot_fields = SOURCE_SLOT if prefix == "src_" else TARGET_SLOT
+    return {
+        f"{prefix}block_id": value.block_id if value is not None else None,
+        f"{prefix}block_code": value.slot.block_code if value is not None else "",
+        **slot_fields.values(value.slot if value is not None else None),
+    }
+
+
+def record_event(  # noqa: PLR0913 (đủ các phần của một sự kiện AD-10, gọi bằng tên)
+    actor: Actor,
+    *,
+    kind: EventKind,
+    cause: EventCause,
+    container_id: int,
+    container_number: str,
+    source: EventSlot | None = None,
+    target: EventSlot | None = None,
+    exit_via: YardExit | None = None,
+    order: EventOrder | None = None,
+    reverses_id: int | None = None,
+) -> int:
+    """Ghi một sự kiện vị trí (OperationEvent) và trả id của nó.
+
+    Cách duy nhất ghi sổ thao tác vị trí; chỉ `yard.services` gọi, trong transaction
+    của một lời gọi `@entrypoint` (assert, như `record()`): sự kiện và claim cùng commit
+    hoặc cùng rollback, `correlation_id` lấy từ lời gọi đó. Sự kiện sai hình dạng (ô
+    nguồn/đích theo `kind`, `exit_via`, `order` khi `cause = ORDER`, `reverses_id`
+    khi và chỉ khi `cause = UNDO`, mã có chữ tự do;
+    xem `audit/rules/events.py`) là ValueError trước INSERT, không ghi gì.
+    """
+    correlation_id = _require_entrypoint("record_event")
+    problems = events.check_event(
+        kind=kind,
+        cause=cause,
+        container_number=container_number,
+        source=source,
+        target=target,
+        exit_via=exit_via,
+        order=order,
+        actor_kind=actor.kind,
+        actor_id=actor.id,
+        reverses_id=reverses_id,
+    )
+    if problems:
+        raise ValueError(" ".join(problems))
+    event = OperationEvent.objects.create(
+        kind=kind.value,
+        cause=cause.value,
+        container_id=container_id,
+        container_number=container_number,
+        **_slot_columns("src_", source),
+        **_slot_columns("dst_", target),
+        exit_via=exit_via.value if exit_via is not None else "",
+        order_id=order.order_id if order is not None else None,
+        order_kind=order.order_kind if order is not None else "",
+        equipment_id=order.equipment_id if order is not None else None,
+        suggestion_source=(order.suggestion_source or "") if order is not None else "",
+        fallback_version=(order.fallback_version or "") if order is not None else "",
+        reverses_id=reverses_id,
+        actor_kind=actor.kind.value,
+        actor_id=actor.id,
+        on_behalf_of=actor.on_behalf_of,
+        correlation_id=correlation_id,
+    )
+    return event.pk
 
 
 @dataclass(frozen=True, slots=True)

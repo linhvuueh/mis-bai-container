@@ -167,7 +167,45 @@ def refuse(request, payload: EchoIn):
         )
     if payload.name == "khoa":
         raise DomainError(ErrorCode.SLOT_TAKEN, message="Ô F5-31-2-1 vừa được gán.")
+    if payload.name == "hc":
+        raise DomainError(
+            ErrorCode.HC_VIOLATION,
+            message="Không đặt được container.",
+            hc_violations=HC_VIOLATIONS,
+        )
     raise DomainError(ErrorCode.PERMISSION_DENIED)
+
+
+HC_VIOLATIONS = [
+    {"code": "HC-2", "message": "Vi phạm HC-2: ô dưới F7-1-1-1 đang trống."},
+    {"code": "HC-4", "message": "Vi phạm HC-4: block F7 là khu nhập."},
+]
+
+
+def test_error_body_has_hc_violations_only_when_there_are_some():
+    assert "hc_violations" not in error_body(ErrorCode.HC_VIOLATION)
+    assert "hc_violations" not in error_body(ErrorCode.HC_VIOLATION, hc_violations=[])
+    assert "hc_violations" not in DomainError(ErrorCode.SLOT_TAKEN).body()
+    assert DomainError(ErrorCode.SLOT_TAKEN).hc_violations == []
+    assert error_body(ErrorCode.HC_VIOLATION, hc_violations=HC_VIOLATIONS) == {
+        "code": "HC_VIOLATION",
+        "message": ERROR_MESSAGES[ErrorCode.HC_VIOLATION],
+        "fields": {},
+        "hc_violations": HC_VIOLATIONS,
+    }
+
+
+@pytest.mark.django_db
+def test_domain_error_returns_hc_violations_in_order(user: User):
+    response = client.post("/tu-choi", json={"name": "hc", "count": 1}, user=user)
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json() == {
+        "code": "HC_VIOLATION",
+        "message": "Không đặt được container.",
+        "fields": {},
+        "hc_violations": HC_VIOLATIONS,
+    }
 
 
 @pytest.mark.django_db

@@ -20,6 +20,7 @@ from django.db import connections
 from django.db import transaction
 from django.db.models import Q
 
+from mis.catalog.rules.layout import BlockDirection
 from mis.catalog.tests.factories import create_vessel_visit
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import sqlstate
@@ -30,6 +31,8 @@ from mis.containers.models import Alert
 from mis.containers.models import Container
 from mis.containers.rules import iso6346
 from mis.containers.rules import visit as visit_rules
+from mis.containers.rules.facts import CargoKind
+from mis.containers.rules.facts import ContainerFacts
 from mis.containers.rules.visit import AlertKind
 from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
@@ -846,3 +849,29 @@ def test_annotated_flags_filter_in_the_database():
     )
 
     assert set(filtered.values_list("pk", flat=True)) == held_ids
+
+
+# ---------------------------------------------------------------------------
+# Dữ kiện cho nhân HC (story 2.5 phần B).
+# ---------------------------------------------------------------------------
+
+
+def test_hc_facts_of_one_and_many_visits():
+
+    dg = create_container(container_number(1), kind="DG", imdg_class="2.1", vgm_kg=9)
+    gp = create_container(container_number(2), direction="IMPORT")
+
+    facts = services.hc_facts_for([dg.pk, gp.pk, 999_999])
+
+    assert facts == {
+        dg.pk: ContainerFacts(dg.pk, CargoKind.DG, BlockDirection.EXPORT, 9, "2.1"),
+        gp.pk: ContainerFacts(gp.pk, CargoKind.GP, BlockDirection.IMPORT, None, None),
+    }
+    assert services.hc_facts(gp) == facts[gp.pk]
+
+
+def test_lock_container_of_a_missing_visit_is_404():
+    with pytest.raises(DomainError) as caught:
+        in_transaction(lambda: services.lock_container(999_999))
+
+    assert caught.value.code == ErrorCode.NOT_FOUND

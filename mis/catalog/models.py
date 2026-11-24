@@ -2,6 +2,7 @@
 
 from django.db.models import PROTECT
 from django.db.models import AutoField
+from django.db.models import BooleanField
 from django.db.models import CharField
 from django.db.models import CheckConstraint
 from django.db.models import DateTimeField
@@ -149,6 +150,10 @@ class Block(Model):
     )
     # Tăng mỗi lần block đổi RTG phụ trách (gán, chuyển sang RTG khác, bỏ gán).
     rtg_version = PositiveIntegerField("Phiên bản RTG phụ trách", default=1)
+    # Mã block đã được dùng (story 2.5): bật khi lần đầu đặt hay dời container vào
+    # block (`yard.services` gọi `catalog.services.mark_block_code_used`), không tắt
+    # lại. `is_code_locked` của API đọc cột này. Mã block không sửa được qua API.
+    code_used = BooleanField("Mã đã được dùng", default=False)
 
     class Meta:
         verbose_name = "Block"

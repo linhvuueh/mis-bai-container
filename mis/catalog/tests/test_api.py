@@ -9,8 +9,10 @@ from __future__ import annotations
 from http import HTTPStatus
 
 import pytest
+from django.db import transaction
 from django.test import Client
 
+from mis.catalog import services
 from mis.catalog.models import Block
 from mis.catalog.tests.factories import create_default_blocks
 from mis.common.roles import Role
@@ -76,6 +78,34 @@ def test_each_item_has_the_layout_fields_and_an_unlocked_code():
     }
     assert items["F10"]["special_zone"] == "DG"
     assert all(item["is_code_locked"] is False for item in items.values())
+
+
+def test_is_code_locked_reads_code_used():
+    """Story 2.5: cờ bật khi mã block đã được dùng (cột `code_used`, `yard.place`/`move`
+    đánh dấu); block khác vẫn false."""
+    create_default_blocks()
+    Block.objects.filter(code__in=["F1", "H12"]).update(code_used=True)
+
+    items = {
+        item["code"]: item["is_code_locked"]
+        for item in client_for(Role.MANAGER).get(URL).json()["items"]
+    }
+
+    assert {code for code, locked in items.items() if locked} == {"F1", "H12"}
+
+
+def test_mark_block_code_used_sets_the_flag_once():
+
+    block = create_default_blocks()[0]
+    with transaction.atomic():
+        services.mark_block_code_used(block.pk)
+        services.mark_block_code_used(block.pk)
+
+    block.refresh_from_db()
+    assert block.code_used is True
+    assert services.block_snapshots([block.pk])[block.pk].code_used is True
+    with pytest.raises(AssertionError, match="@entrypoint"):
+        services.mark_block_code_used(block.pk)
 
 
 def test_order_does_not_depend_on_insert_order():

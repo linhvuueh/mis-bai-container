@@ -5,6 +5,9 @@ block". Gọi qua `django.test.Client` (chuỗi middleware thật) bằng phiên
 trị; bãi có 24 block mặc định ghi thẳng bằng ORM (không nhật ký). Ca đồng thời chạy
 thật trên PostgreSQL: `django_db(transaction=True)`, hai luồng (mỗi luồng một kết
 nối), gọi vỏ `@entrypoint`.
+
+Story 2.5 thêm các dòng "D9 hạ giới hạn tier", "D9 thu nhỏ", "D9 không đụng claim":
+claim ghi thẳng bằng ORM (`yard.tests.factories.create_claim`).
 """
 
 from __future__ import annotations
@@ -33,10 +36,13 @@ from mis.common.errors import ErrorCode
 from mis.common.locks import LockNamespace
 from mis.common.roles import Role
 from mis.common.tests.test_locks import other_connection_can_take
+from mis.containers.tests.factories import container_number
+from mis.containers.tests.factories import create_container
 from mis.identity.tests.factories import UserFactory
 from mis.identity.tests.test_accounts import run_together
 from mis.identity.tests.test_accounts import split_outcomes
 from mis.yard import services
+from mis.yard.tests.factories import create_claim
 
 if TYPE_CHECKING:
     from mis.identity.models import User
@@ -558,7 +564,7 @@ def test_claim_check_refusal_saves_nothing(admin, monkeypatch):
 
 
 def test_the_empty_claim_check_accepts_any_layout(blocks):
-    """Story 2.1 chưa có SlotClaim: hook không kiểm gì, kể cả bố cục thu nhỏ hết cỡ."""
+    """Block không có claim: nhận mọi bố cục, kể cả thu nhỏ hết cỡ."""
     smallest = BlockLayout(
         rows=1,
         bays=1,
@@ -571,6 +577,145 @@ def test_the_empty_claim_check_accepts_any_layout(blocks):
 
     # Không ném lỗi.
     services.check_claims_fit_layout(blocks["F1"].pk, smallest)
+
+
+# ---------------------------------------------------------------------------
+# Claim đang có chặn bố cục mới (story 2.5).
+# ---------------------------------------------------------------------------
+
+
+def put(code: str, serial: int = 1, **values: Any) -> None:
+    """Một container IN_YARD nằm ở ô `code` (ghi thẳng bằng ORM)."""
+    box = create_container(container_number(serial), stage="IN_YARD", **values)
+    create_claim(box, code)
+
+
+def assert_unchanged(code: str, before: dict[str, Any]) -> None:
+    assert layout_of(code) == before
+    assert layout_of(code)["layout_version"] == 1
+    assert not AuditEntry.objects.filter(action="BLOCK_UPDATE").exists()
+
+
+def test_lowering_the_tier_limit_below_a_container_is_409_hc3(admin):
+    put("F1-10-1-4")
+    before = layout_of("F1")
+
+    response = patch(admin, "F1", {"layout_version": 1, "tier_limit": 3})
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json() == {
+        "code": "HC_VIOLATION",
+        "message": (
+            "Bố cục mới không khớp container đang có trong block F1. Vi phạm HC-3: ô "
+            "F1-10-1-4 vượt giới hạn tier 3 mới của block F1."
+        ),
+        "fields": {},
+        "hc_violations": [
+            {
+                "code": "HC-3",
+                "message": (
+                    "Vi phạm HC-3: ô F1-10-1-4 vượt giới hạn tier 3 mới của block F1."
+                ),
+            },
+        ],
+    }
+    assert_unchanged("F1", before)
+
+
+def test_shrinking_below_a_container_is_409_invalid_transition(admin):
+    put("F1-70-1-1")
+    before = layout_of("F1")
+
+    response = patch(admin, "F1", {"layout_version": 1, "bays": 60})
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json() == {
+        "code": "INVALID_TRANSITION",
+        "message": "Block F1 còn container ở bay 70, không thu nhỏ còn 60 bay được.",
+        "fields": {},
+    }
+    assert_unchanged("F1", before)
+
+
+def test_changing_the_zone_under_containers_is_409_with_every_rule(admin):
+    put("F1-1-1-1", 1)
+    put("F1-2-1-1", 2)
+    before = layout_of("F1")
+
+    response = patch(admin, "F1", {"layout_version": 1, "direction": "IMPORT"})
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    body = response.json()
+    assert [item["code"] for item in body["hc_violations"]] == ["HC-4"]
+    assert "các ô F1-1-1-1, F1-2-1-1" in body["hc_violations"][0]["message"]
+    assert_unchanged("F1", before)
+
+
+def test_the_message_lists_every_rule_and_at_most_five_slots_each(admin):
+    """Màn D9 chỉ hiện `message`: câu chung nối câu của từng vi phạm, mỗi câu nêu tối
+    đa 5 ô kèm "và n ô khác"."""
+    for bay in range(1, 8):
+        put(f"F1-{bay}-1-4", bay)
+
+    response = patch(
+        admin,
+        "F1",
+        {"layout_version": 1, "tier_limit": 3, "direction": "IMPORT"},
+    )
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    body = response.json()
+    slots = "F1-1-1-4, F1-2-1-4, F1-3-1-4, F1-4-1-4, F1-5-1-4 và 2 ô khác"
+    assert body["message"] == (
+        "Bố cục mới không khớp container đang có trong block F1. "
+        f"Vi phạm HC-3: các ô {slots} vượt giới hạn tier 3 mới của block F1. "
+        f"Vi phạm HC-4: block F1 sẽ là khu nhập, nhưng các ô {slots} đang có hàng "
+        "khác hướng."
+    )
+    assert [item["code"] for item in body["hc_violations"]] == ["HC-3", "HC-4"]
+
+
+def test_shrinking_below_a_reservation_only_is_409(admin):
+    box = create_container(container_number(1))
+    create_claim(box, "F1-70-1-1", "RESERVED", seq=1, holder_order_id=4)
+    before = layout_of("F1")
+
+    response = patch(admin, "F1", {"layout_version": 1, "bays": 60})
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json() == {
+        "code": "INVALID_TRANSITION",
+        "message": "Block F1 còn container ở bay 70, không thu nhỏ còn 60 bay được.",
+        "fields": {},
+    }
+    assert_unchanged("F1", before)
+
+
+def test_a_change_that_fits_the_containers_is_200(admin):
+    put("F1-10-1-1")
+
+    response = patch(admin, "F1", {"layout_version": 1, "tier_limit": 3})
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+    assert response.json()["layout_version"] == 2  # noqa: PLR2004
+    assert layout_of("F1")["tier_limit"] == 3  # noqa: PLR2004
+
+
+def test_claims_of_other_blocks_do_not_matter(admin):
+    put("F2-10-1-4")
+
+    response = patch(admin, "F1", {"layout_version": 1, "tier_limit": 3})
+
+    assert response.status_code == HTTPStatus.OK, response.json()
+
+
+def test_is_code_locked_shows_in_the_response(admin, blocks):
+    Block.objects.filter(code="F1").update(code_used=True)
+
+    body = patch(admin, "F1", {"layout_version": 1, "tier_limit": 3}).json()
+
+    assert body["is_code_locked"] is True
+    assert body["code"] == "F1"
 
 
 @pytest.mark.django_db(transaction=True)

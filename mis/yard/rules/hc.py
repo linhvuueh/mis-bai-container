@@ -10,6 +10,8 @@ Một nhân dùng chung cho mọi thao tác gán ô: `place`/`move`/`remove` c�
   đánh giá cộng dồn một lô ở các epic sau). Cả hai không sửa bãi dự kiến đầu vào.
 - `slot_error()` là câu tiếng Việt cho ô nằm ngoài block (block không có, bay hay row
   vượt kích thước). Tier vượt không phải lỗi này mà là HC-3.
+- `layout_violations()` (story 2.5) xét claim đang có của một block theo bố cục mới
+  (D9): ngoài kích thước, HC-3, HC-4, HC-5, HC-6.
 
 Cách đọc bãi:
 - `check()` chỉ xét phần thay đổi chạm tới: ô đích, và ô ngay trên ô bị bỏ trống (ô
@@ -605,4 +607,178 @@ def _hc8(container: ContainerFacts, max_vgm_kg: int) -> HcViolation | None:
         HcCode.HC_8,
         f"VGM {_format_number(container.vgm_kg)} kg vượt mức tối đa "
         f"{_format_number(max_vgm_kg)} kg.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Bố cục mới so với claim đang có (D9, story 2.5).
+# ---------------------------------------------------------------------------
+
+# Câu (message) của 409 HC_VIOLATION khi sửa bố cục; từng vi phạm ở `hc_violations`.
+LAYOUT_MISMATCH = "Bố cục mới không khớp container đang có trong block {code}."
+# Số ô tối đa nêu trong một câu; còn lại gom thành "và n ô khác".
+LISTED_SLOTS = 5
+
+
+@dataclass(frozen=True, slots=True)
+class LayoutFit:
+    """Kết quả `layout_violations`.
+
+    - `outside`: câu 409 INVALID_TRANSITION khi có claim nằm ngoài số row hay bay mới
+      (vd. "Block F5 còn container ở bay 61–75, không thu nhỏ còn 60 bay được."), None
+      khi mọi claim còn nằm trong block.
+    - `violations`: vi phạm HC-3, HC-4, HC-5, HC-6 của claim đang có theo bố cục mới,
+      sắp theo số HC, mỗi mã tối đa một mục.
+    """  # noqa: RUF002 (gạch nối khoảng số, đúng câu hàm trả)
+
+    outside: str | None
+    violations: tuple[HcViolation, ...]
+
+    @property
+    def ok(self) -> bool:
+        return self.outside is None and not self.violations
+
+
+def layout_violations(
+    block_code: str,
+    layout: BlockLayout,
+    claims: Iterable[Claim],
+) -> LayoutFit:
+    """Claim đang có của block `block_code` có còn hợp bố cục mới `layout` không.
+
+    Xét mọi claim (`OCCUPIED` lẫn `RESERVED`) theo bố cục mới:
+    - nằm ngoài số row hay bay (`outside`);
+    - tier vượt giới hạn tier (HC-3); sai hướng hàng (HC-4); cần ổ cắm reefer mà block
+      không phải khu reefer, hoặc số container cần ổ vượt số ổ (HC-5); DG mà block
+      không phải khu DG (HC-6).
+    HC-1, HC-2, HC-7, HC-8 không phụ thuộc bố cục nên không xét. Mỗi câu nêu tối đa
+    `LISTED_SLOTS` ô (sắp theo bay, row, tier), kèm "và n ô khác". Claim thuộc block
+    khác là ValueError.
+    """
+    block_claims = sorted(claims, key=_slot_order)
+    for claim in block_claims:
+        if claim.slot.block_code != block_code:
+            msg = f"Claim ở ô {claim.slot} không thuộc block {block_code}."
+            raise ValueError(msg)
+    found = [
+        _layout_hc3(block_code, layout, block_claims),
+        _layout_hc4(block_code, layout, block_claims),
+        _layout_hc5(block_code, layout, block_claims),
+        _layout_hc6(block_code, layout, block_claims),
+    ]
+    return LayoutFit(
+        outside=_outside_message(block_code, layout, block_claims),
+        violations=tuple(violation for violation in found if violation is not None),
+    )
+
+
+def _slot_order(claim: Claim) -> tuple[int, int, int]:
+    return (claim.slot.bay, claim.slot.row, claim.slot.tier)
+
+
+def _listed_slots(claims: list[Claim]) -> str:
+    """Ô được nêu: `ô F1-70-1-1` hoặc `các ô F1-70-1-1, F1-71-1-1 và 3 ô khác`."""
+    shown = ", ".join(str(claim.slot) for claim in claims[:LISTED_SLOTS])
+    if len(claims) == 1:
+        return f"ô {shown}"
+    rest = len(claims) - LISTED_SLOTS
+    if rest > 0:
+        return f"các ô {shown} và {_format_number(rest)} ô khác"
+    return f"các ô {shown}"
+
+
+def _number_range(values: Iterable[int]) -> str:
+    numbers = sorted(set(values))
+    if len(numbers) == 1:
+        return str(numbers[0])
+    return f"{numbers[0]}–{numbers[-1]}"  # noqa: RUF001 (gạch nối khoảng số)
+
+
+def _outside_message(
+    block_code: str,
+    layout: BlockLayout,
+    claims: list[Claim],
+) -> str | None:
+    parts = []
+    for name, limit, number in (
+        ("row", layout.rows, lambda slot: slot.row),
+        ("bay", layout.bays, lambda slot: slot.bay),
+    ):
+        beyond = [number(claim.slot) for claim in claims if number(claim.slot) > limit]
+        if beyond:
+            parts.append(
+                f"Block {block_code} còn container ở {name} {_number_range(beyond)}, "
+                f"không thu nhỏ còn {limit} {name} được.",
+            )
+    return " ".join(parts) or None
+
+
+def _layout_hc3(
+    block_code: str,
+    layout: BlockLayout,
+    claims: list[Claim],
+) -> HcViolation | None:
+    above = [claim for claim in claims if claim.slot.tier > layout.tier_limit]
+    if not above:
+        return None
+    return _violation(
+        HcCode.HC_3,
+        f"{_listed_slots(above)} vượt giới hạn tier {layout.tier_limit} mới của block "
+        f"{block_code}.",
+    )
+
+
+def _layout_hc4(
+    block_code: str,
+    layout: BlockLayout,
+    claims: list[Claim],
+) -> HcViolation | None:
+    wrong = [claim for claim in claims if claim.container.direction != layout.direction]
+    if not wrong:
+        return None
+    return _violation(
+        HcCode.HC_4,
+        f"block {block_code} sẽ là khu {_DIRECTION_LABELS[layout.direction]}, nhưng "
+        f"{_listed_slots(wrong)} đang có hàng khác hướng.",
+    )
+
+
+def _layout_hc5(
+    block_code: str,
+    layout: BlockLayout,
+    claims: list[Claim],
+) -> HcViolation | None:
+    plugged = [claim for claim in claims if claim.container.needs_reefer_plug]
+    if not plugged:
+        return None
+    if layout.special_zone != SpecialZone.REEFER:
+        return _violation(
+            HcCode.HC_5,
+            f"block {block_code} sẽ không còn là khu reefer, nhưng "
+            f"{_listed_slots(plugged)} đang có container cần ổ cắm reefer.",
+        )
+    needing = {claim.container.container_id for claim in plugged}
+    if len(needing) <= layout.reefer_plugs:
+        return None
+    return _violation(
+        HcCode.HC_5,
+        f"block {block_code} sẽ chỉ có {_format_number(layout.reefer_plugs)} ổ cắm "
+        f"reefer, đang có {_format_number(len(needing))} container cần ổ.",
+    )
+
+
+def _layout_hc6(
+    block_code: str,
+    layout: BlockLayout,
+    claims: list[Claim],
+) -> HcViolation | None:
+    if layout.special_zone == SpecialZone.DG:
+        return None
+    dangerous = [claim for claim in claims if claim.container.is_dg]
+    if not dangerous:
+        return None
+    return _violation(
+        HcCode.HC_6,
+        f"block {block_code} sẽ không còn là khu DG, nhưng "
+        f"{_listed_slots(dangerous)} đang có container DG.",
     )
