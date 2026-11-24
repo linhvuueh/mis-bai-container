@@ -1,6 +1,7 @@
 from .base import *  # noqa: F403
 from .base import ACCOUNT_RATE_LIMITS
 from .base import INSTALLED_APPS
+from .base import MIS_LOGIN_FAILED_LIMIT
 from .base import MIDDLEWARE
 from .base import env
 
@@ -61,9 +62,17 @@ INSTALLED_APPS += ["django_extensions"]
 # ------------------------------------------------------------------------------
 # Mọi lần đăng nhập của e2e (khoảng 27 lần mỗi lượt chạy) đi từ cùng một IP (container
 # `frontend`), nên mức mặc định "login" 30/m/ip của allauth làm lượt chạy lại ngay bị
-# chặn. Chỉ nới ở local; production giữ mặc định của allauth. Giữ nguyên `login_failed`
-# của base (NFR-15).
-ACCOUNT_RATE_LIMITS = {**ACCOUNT_RATE_LIMITS, "login": "300/m/ip"}
+# chặn. Chỉ nới ở local; production giữ mặc định của allauth.
+# `login_failed`: giữ mức theo tên đăng nhập của base (NFR-15: 5 lần sai trong 5 phút),
+# nhưng nới mức theo IP. e2e chạy song song có nhiều test cố tình đăng nhập sai (khóa tài
+# khoản, sai thông tin) từ cùng một IP; vượt 10 lần mỗi phút thì allauth từ chối mọi lần
+# đăng nhập của IP đó, kể cả mật khẩu đúng, làm các test khác fail ngẫu nhiên ở bước đăng
+# nhập. Test backend (config/settings/test.py) vẫn dùng mức 10/m/ip của base.
+ACCOUNT_RATE_LIMITS = {
+    **ACCOUNT_RATE_LIMITS,
+    "login": "300/m/ip",
+    "login_failed": f"300/m/ip,{MIS_LOGIN_FAILED_LIMIT}/5m/key",
+}
 
 # Your stuff...
 # ------------------------------------------------------------------------------
