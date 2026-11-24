@@ -337,6 +337,10 @@ SESSION_HEARTBEAT_INTERVAL_SECONDS = 60
 # Màn Tàu/chuyến (D4) cảnh báo `chip-warning` khi cut-off của chuyến còn ≤ chừng này giờ
 # [GIẢ ĐỊNH] (FR-01, UX-DR55). SPA đọc qua GET /api/meta (`cutoff_warning_hours`).
 MIS_CUTOFF_WARNING_HOURS = 6
+# HC-8: VGM tối đa (kg) của một container [GIẢ ĐỊNH] theo PRD §5.3 (30.480 kg). Nhân HC
+# (mis/yard/rules/hc.py) không đọc setting: từ story 2.5, `yard.services` đọc số này rồi
+# truyền vào `check(..., max_vgm_kg=...)`.
+MIS_MAX_VGM_KG = 30480
 # Các phần dữ liệu mẫu của lệnh `manage.py seed_demo` (story 1.9), ghi theo đúng thứ tự
 # này trong một transaction. Mỗi mục là đường dẫn tới một `SeedPart`
 # (mis/common/services.py) nằm trong module sở hữu dữ liệu đó. Epic sau thêm phần của
