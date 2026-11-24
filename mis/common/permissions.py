@@ -82,6 +82,11 @@ PERMISSIONS: dict[str, Rule] = {
     ),
     "create_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
     "update_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-09 (PRD §6): đọc sơ đồ bãi (tổng quan D1, story 2.7): Điều độ/Quản trị, Quản
+    # lý, GATE, Lái RTG. Chỉ đọc.
+    "get_yard_overview": frozenset(
+        {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
+    ),
 }
 
 

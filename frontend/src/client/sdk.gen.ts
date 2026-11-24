@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateVesselVisitData, CreateVesselVisitResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListEquipmentData, ListEquipmentResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
+import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateVesselVisitData, CreateVesselVisitResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListEquipmentData, ListEquipmentResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -487,4 +487,23 @@ export const updateVesselVisit = <ThrowOnError extends boolean = false>(options:
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Get Yard Overview
+ *
+ * Tổng quan bãi cho heatmap D1, trong một lần gọi: lấp đầy và bay đầy nhất của
+ * từng block, tổng khu F/H, số container khớp bộ lọc tàu/POD/loại hàng, các lựa chọn
+ * lọc. Chỉ đọc, đếm lại mỗi lần gọi; poll (`X-MIS-Poll: 1`) không gia hạn phiên.
+ *
+ * `kind` ngoài GP/RF/DG: 422 VALIDATION_ERROR ở trường `kind`.
+ */
+export const getYardOverview = <ThrowOnError extends boolean = false>(options?: Options<GetYardOverviewData, ThrowOnError>): RequestResult<GetYardOverviewResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetYardOverviewResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/yard/overview',
+    ...options
 });

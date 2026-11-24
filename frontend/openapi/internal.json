@@ -856,6 +856,107 @@
         "title": "BlockOut",
         "type": "object"
       },
+      "BlockOverviewOut": {
+        "description": "Một block trên heatmap: loại khu, lấp đầy, bay đầy nhất, số khớp lọc.",
+        "properties": {
+          "capacity": {
+            "description": "Số ô dùng được: rows x bays x tier_limit (vd. 6 x 75 x 4 = 1800).",
+            "title": "Capacity",
+            "type": "integer"
+          },
+          "code": {
+            "description": "Mã block: F1-F12, H1-H12.",
+            "title": "Code",
+            "type": "string"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/BlockDirection",
+            "description": "Hướng hàng: xuất, nhập, rỗng."
+          },
+          "fill_percent": {
+            "description": "occupied / capacity x 100, làm tròn xuống 1 chữ số thập phân.",
+            "title": "Fill Percent",
+            "type": "number"
+          },
+          "matching": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số container đang nằm khớp bộ lọc; null khi không có lọc nào.",
+            "title": "Matching"
+          },
+          "max_bay": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Bay có nhiều container nhất (bằng nhau thì bay số nhỏ); block trống thì null.",
+            "title": "Max Bay"
+          },
+          "max_bay_occupied": {
+            "description": "Số container của bay đó.",
+            "title": "Max Bay Occupied",
+            "type": "integer"
+          },
+          "max_bay_percent": {
+            "description": "Số container của bay đó trên rows x tier_limit ô, làm tròn xuống 1 chữ số thập phân.",
+            "title": "Max Bay Percent",
+            "type": "number"
+          },
+          "occupied": {
+            "description": "Số container đang nằm (claim OCCUPIED).",
+            "title": "Occupied",
+            "type": "integer"
+          },
+          "side": {
+            "description": "Khu: `F` (bên trái sơ đồ) hoặc `H` (bên phải).",
+            "enum": [
+              "F",
+              "H"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "special_zone": {
+            "$ref": "#/components/schemas/SpecialZone",
+            "description": "Khu đặc biệt: không, Reefer, DG."
+          }
+        },
+        "required": [
+          "code",
+          "side",
+          "direction",
+          "special_zone",
+          "capacity",
+          "occupied",
+          "fill_percent",
+          "max_bay",
+          "max_bay_occupied",
+          "max_bay_percent",
+          "matching"
+        ],
+        "title": "BlockOverviewOut",
+        "type": "object"
+      },
+      "CargoKind": {
+        "description": "Loại hàng của container.",
+        "enum": [
+          "GP",
+          "RF",
+          "DG"
+        ],
+        "title": "CargoKind",
+        "type": "string"
+      },
       "CompanyIn": {
         "description": "Doanh nghiệp của tài khoản Khách hàng; bốn trường đều bắt buộc.",
         "properties": {
@@ -1209,6 +1310,75 @@
         "title": "MetaOut",
         "type": "object"
       },
+      "OverviewFiltersOut": {
+        "description": "Bộ lọc máy chủ thật sự áp dụng, đã chuẩn hóa (không trùng, có thứ tự).",
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/CargoKind"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "pods": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pods",
+            "type": "array"
+          },
+          "vessel_visit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Vessel Visit Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "vessel_visit_ids",
+          "pods",
+          "kinds"
+        ],
+        "title": "OverviewFiltersOut",
+        "type": "object"
+      },
+      "OverviewOptionsOut": {
+        "description": "Lựa chọn để dựng chip lọc: chuyến và POD theo các container đang ở bãi; loại\nhàng là danh sách cố định.",
+        "properties": {
+          "kinds": {
+            "description": "Danh sách cố định GP, RF, DG (không phụ thuộc bãi).",
+            "items": {
+              "$ref": "#/components/schemas/CargoKind"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "pods": {
+            "description": "POD đang có ở bãi, sắp theo chữ cái.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Pods",
+            "type": "array"
+          },
+          "vessel_visits": {
+            "description": "Chuyến có container đang ở bãi, sắp theo nhãn.",
+            "items": {
+              "$ref": "#/components/schemas/VesselVisitOptionOut"
+            },
+            "title": "Vessel Visits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "vessel_visits",
+          "pods",
+          "kinds"
+        ],
+        "title": "OverviewOptionsOut",
+        "type": "object"
+      },
       "Role": {
         "enum": [
           "CUSTOMER",
@@ -1357,6 +1527,25 @@
           }
         },
         "title": "VesselVisitListQuery",
+        "type": "object"
+      },
+      "VesselVisitOptionOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "label": {
+            "description": "`TÊN TÀU / SỐ CHUYẾN`.",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "VesselVisitOptionOut",
         "type": "object"
       },
       "VesselVisitOut": {
@@ -1568,6 +1757,128 @@
           "version"
         ],
         "title": "VesselVisitUpdateIn",
+        "type": "object"
+      },
+      "YardOverviewOut": {
+        "properties": {
+          "blocks": {
+            "description": "Mọi block theo vị trí trên sơ đồ: F1…F12 rồi H1…H12.",
+            "items": {
+              "$ref": "#/components/schemas/BlockOverviewOut"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/OverviewFiltersOut"
+          },
+          "generated_at": {
+            "description": "Giờ máy chủ lúc đếm.",
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/OverviewOptionsOut"
+          },
+          "zones": {
+            "$ref": "#/components/schemas/ZonesOut"
+          }
+        },
+        "required": [
+          "blocks",
+          "zones",
+          "filters",
+          "options",
+          "generated_at"
+        ],
+        "title": "YardOverviewOut",
+        "type": "object"
+      },
+      "YardOverviewQuery": {
+        "description": "Bộ lọc của `GET /api/yard/overview`, đều không bắt buộc và lặp được (vd.\n`?kind=GP&kind=DG&pod=SGSIN`). Trong cùng một loại lọc thì OR, giữa các loại thì\nAND. Mỗi loại lọc tối đa 50 giá trị; vượt cận là 422 ở chính trường.",
+        "properties": {
+          "kind": {
+            "description": "Loại hàng: GP, RF, DG.",
+            "items": {
+              "description": "Loại hàng của container.",
+              "enum": [
+                "GP",
+                "RF",
+                "DG"
+              ],
+              "title": "CargoKind",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Kind",
+            "type": "array"
+          },
+          "pod": {
+            "description": "Cảng đích, tối đa 20 ký tự; máy chủ viết hoa và bỏ khoảng trắng hai đầu.",
+            "items": {
+              "maxLength": 20,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Pod",
+            "type": "array"
+          },
+          "vessel_visit_id": {
+            "description": "Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp container nào.",
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxItems": 50,
+            "title": "Vessel Visit Id",
+            "type": "array"
+          }
+        },
+        "title": "YardOverviewQuery",
+        "type": "object"
+      },
+      "ZoneOverviewOut": {
+        "description": "Tổng một khu: phần trăm tính trên tổng của khu.",
+        "properties": {
+          "capacity": {
+            "title": "Capacity",
+            "type": "integer"
+          },
+          "fill_percent": {
+            "title": "Fill Percent",
+            "type": "number"
+          },
+          "occupied": {
+            "title": "Occupied",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "capacity",
+          "occupied",
+          "fill_percent"
+        ],
+        "title": "ZoneOverviewOut",
+        "type": "object"
+      },
+      "ZonesOut": {
+        "properties": {
+          "F": {
+            "$ref": "#/components/schemas/ZoneOverviewOut",
+            "description": "Khu F: F1-F12."
+          },
+          "H": {
+            "$ref": "#/components/schemas/ZoneOverviewOut",
+            "description": "Khu H: H1-H12."
+          }
+        },
+        "required": [
+          "F",
+          "H"
+        ],
+        "title": "ZonesOut",
         "type": "object"
       }
     },
@@ -2733,6 +3044,90 @@
         "summary": "Update Vessel Visit",
         "tags": [
           "vessel-visits"
+        ]
+      }
+    },
+    "/api/yard/overview": {
+      "get": {
+        "description": "Tổng quan bãi cho heatmap D1, trong một lần gọi: lấp đầy và bay đầy nhất của\ntừng block, tổng khu F/H, số container khớp bộ lọc tàu/POD/loại hàng, các lựa chọn\nlọc. Chỉ đọc, đếm lại mỗi lần gọi; poll (`X-MIS-Poll: 1`) không gia hạn phiên.\n\n`kind` ngoài GP/RF/DG: 422 VALIDATION_ERROR ở trường `kind`.",
+        "operationId": "get_yard_overview",
+        "parameters": [
+          {
+            "description": "Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp container nào.",
+            "in": "query",
+            "name": "vessel_visit_id",
+            "required": false,
+            "schema": {
+              "description": "Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp container nào.",
+              "items": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 50,
+              "title": "Vessel Visit Id",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Cảng đích, tối đa 20 ký tự; máy chủ viết hoa và bỏ khoảng trắng hai đầu.",
+            "in": "query",
+            "name": "pod",
+            "required": false,
+            "schema": {
+              "description": "Cảng đích, tối đa 20 ký tự; máy chủ viết hoa và bỏ khoảng trắng hai đầu.",
+              "items": {
+                "maxLength": 20,
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Pod",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Loại hàng: GP, RF, DG.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "description": "Loại hàng: GP, RF, DG.",
+              "items": {
+                "description": "Loại hàng của container.",
+                "enum": [
+                  "GP",
+                  "RF",
+                  "DG"
+                ],
+                "title": "CargoKind",
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Kind",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YardOverviewOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Yard Overview",
+        "tags": [
+          "yard"
         ]
       }
     }

@@ -17,10 +17,13 @@ import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự gh
   cùng kết luận với `rules.eligibility.evaluate()`.
 - `eligibility_facts`, `container_eligibility`: dữ kiện và kết luận của một lượt.
 - `count_visits`: số lượt (lệnh `seed_demo` kiểm CSDL rỗng).
+- `matching_container_ids`, `in_yard_filter_options`: bộ lọc tàu/POD/loại hàng của
+  tổng quan bãi (story 2.7, `reporting`).
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import NamedTuple
@@ -36,11 +39,13 @@ from django.db.models import Q
 
 from mis.catalog import services as catalog_services
 from mis.catalog.rules.layout import BlockDirection
+from mis.catalog.rules.vessel_visit import visit_code
 from mis.common.entrypoint import require_transaction
 from mis.common.entrypoint import sqlstate
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.containers.models import OPEN_NUMBER_UNIQUE
+from mis.containers.models import POD_LENGTH
 from mis.containers.models import Alert
 from mis.containers.models import Container
 from mis.containers.rules import eligibility as eligibility_rules
@@ -337,6 +342,96 @@ def count_visits() -> int:
     """Số lượt container (mọi giai đoạn). Chỉ đọc; `seed_demo` dùng để biết CSDL đã có
     container chưa."""
     return Container.objects.count()
+
+
+# ---------------------------------------------------------------------------
+# Bộ lọc của tổng quan bãi (FR-09, màn D1; story 2.7). Chỉ đọc.
+# ---------------------------------------------------------------------------
+
+# Cận trên của id (bigint): id ngoài khoảng không thể tồn tại, không gửi tới CSDL.
+MAX_ID = 2**63 - 1
+NUL = "\x00"
+
+
+@dataclass(frozen=True, slots=True)
+class VesselVisitOption:
+    """Một chuyến có container đang ở bãi: id và nhãn `TÊN TÀU / SỐ CHUYẾN`."""
+
+    id: int
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
+class FilterOptions:
+    """Lựa chọn của bộ lọc tổng quan bãi, theo các lượt IN_YARD."""
+
+    vessel_visits: list[VesselVisitOption]
+    pods: list[str]
+    kinds: list[CargoKind]
+
+
+def _in_yard() -> QuerySet[Container]:
+    return Container.objects.filter(stage=Stage.IN_YARD.value)
+
+
+def matching_container_ids(
+    vessel_visit_ids: Iterable[int],
+    pods: Iterable[str],
+    kinds: Iterable[CargoKind],
+) -> QuerySet[Container, Any]:
+    """Subquery id (`values("pk")`) các lượt IN_YARD khớp bộ lọc, để `yard` dùng làm
+    `container_id__in` (không chạy truy vấn riêng).
+
+    Trong cùng một loại lọc thì OR, giữa các loại thì AND; loại để trống thì không lọc
+    theo loại đó. POD so khớp đúng như truyền vào (bên gọi đã chuẩn hóa). Id chuyến
+    không tồn tại, hay giá trị không thể lưu (id ngoài khoảng bigint, POD dài quá
+    hoặc có ký tự NUL) thì đơn giản là không khớp.
+    """
+    wanted_visits = set(vessel_visit_ids)
+    wanted_pods = set(pods)
+    wanted_kinds = {CargoKind(kind).value for kind in kinds}
+    visits = {value for value in wanted_visits if 1 <= value <= MAX_ID}
+    storable = {pod for pod in wanted_pods if len(pod) <= POD_LENGTH and NUL not in pod}
+    if (wanted_visits and not visits) or (wanted_pods and not storable):
+        return Container.objects.none().values("pk")
+    queryset = _in_yard()
+    if visits:
+        queryset = queryset.filter(vessel_visit_id__in=sorted(visits))
+    if storable:
+        queryset = queryset.filter(pod__in=sorted(storable))
+    if wanted_kinds:
+        queryset = queryset.filter(kind__in=sorted(wanted_kinds))
+    return queryset.values("pk")
+
+
+def in_yard_filter_options() -> FilterOptions:
+    """Lựa chọn lọc từ các lượt IN_YARD (hai câu SQL, không nạp từng lượt):
+    - `vessel_visits`: các chuyến có container đang ở bãi, sắp theo nhãn (tên tàu, số
+      chuyến đọc qua khóa ngoại của Container);
+    - `pods`: các POD khác rỗng đang có ở bãi, sắp theo chữ cái;
+    - `kinds`: GP, RF, DG.
+    """
+    visits = (
+        _in_yard()
+        .filter(vessel_visit__isnull=False)
+        .order_by()
+        .values_list(
+            "vessel_visit_id",
+            "vessel_visit__vessel_name",
+            "vessel_visit__voyage_no",
+        )
+        .distinct()
+    )
+    options = [
+        VesselVisitOption(id=visit_id, label=visit_code(name, voyage))
+        for visit_id, name, voyage in visits
+    ]
+    pods = _in_yard().exclude(pod="").order_by().values_list("pod", flat=True)
+    return FilterOptions(
+        vessel_visits=sorted(options, key=lambda option: (option.label, option.id)),
+        pods=sorted(pods.distinct()),
+        kinds=list(CargoKind),
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -577,6 +577,83 @@ export type BlockOut = {
 };
 
 /**
+ * BlockOverviewOut
+ *
+ * Một block trên heatmap: loại khu, lấp đầy, bay đầy nhất, số khớp lọc.
+ */
+export type BlockOverviewOut = {
+    /**
+     * Capacity
+     *
+     * Số ô dùng được: rows x bays x tier_limit (vd. 6 x 75 x 4 = 1800).
+     */
+    capacity: number;
+    /**
+     * Code
+     *
+     * Mã block: F1-F12, H1-H12.
+     */
+    code: string;
+    /**
+     * Hướng hàng: xuất, nhập, rỗng.
+     */
+    direction: BlockDirection;
+    /**
+     * Fill Percent
+     *
+     * occupied / capacity x 100, làm tròn xuống 1 chữ số thập phân.
+     */
+    fill_percent: number;
+    /**
+     * Matching
+     *
+     * Số container đang nằm khớp bộ lọc; null khi không có lọc nào.
+     */
+    matching: number | null;
+    /**
+     * Max Bay
+     *
+     * Bay có nhiều container nhất (bằng nhau thì bay số nhỏ); block trống thì null.
+     */
+    max_bay: number | null;
+    /**
+     * Max Bay Occupied
+     *
+     * Số container của bay đó.
+     */
+    max_bay_occupied: number;
+    /**
+     * Max Bay Percent
+     *
+     * Số container của bay đó trên rows x tier_limit ô, làm tròn xuống 1 chữ số thập phân.
+     */
+    max_bay_percent: number;
+    /**
+     * Occupied
+     *
+     * Số container đang nằm (claim OCCUPIED).
+     */
+    occupied: number;
+    /**
+     * Side
+     *
+     * Khu: `F` (bên trái sơ đồ) hoặc `H` (bên phải).
+     */
+    side: 'F' | 'H';
+    /**
+     * Khu đặc biệt: không, Reefer, DG.
+     */
+    special_zone: SpecialZone;
+};
+
+/**
+ * CargoKind
+ *
+ * Loại hàng của container.
+ */
+export type CargoKind = 'GP' | 'RF' | 'DG';
+
+/**
  * CompanyIn
  *
  * Doanh nghiệp của tài khoản Khách hàng; bốn trường đều bắt buộc.
@@ -847,6 +924,53 @@ export type MetaOut = {
 };
 
 /**
+ * OverviewFiltersOut
+ *
+ * Bộ lọc máy chủ thật sự áp dụng, đã chuẩn hóa (không trùng, có thứ tự).
+ */
+export type OverviewFiltersOut = {
+    /**
+     * Kinds
+     */
+    kinds: Array<CargoKind>;
+    /**
+     * Pods
+     */
+    pods: Array<string>;
+    /**
+     * Vessel Visit Ids
+     */
+    vessel_visit_ids: Array<number>;
+};
+
+/**
+ * OverviewOptionsOut
+ *
+ * Lựa chọn để dựng chip lọc: chuyến và POD theo các container đang ở bãi; loại
+ * hàng là danh sách cố định.
+ */
+export type OverviewOptionsOut = {
+    /**
+     * Kinds
+     *
+     * Danh sách cố định GP, RF, DG (không phụ thuộc bãi).
+     */
+    kinds: Array<CargoKind>;
+    /**
+     * Pods
+     *
+     * POD đang có ở bãi, sắp theo chữ cái.
+     */
+    pods: Array<string>;
+    /**
+     * Vessel Visits
+     *
+     * Chuyến có container đang ở bãi, sắp theo nhãn.
+     */
+    vessel_visits: Array<VesselVisitOptionOut>;
+};
+
+/**
  * Role
  */
 export type Role = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANAGER';
@@ -965,6 +1089,22 @@ export type VesselVisitListQuery = {
      * Offset
      */
     offset?: number;
+};
+
+/**
+ * VesselVisitOptionOut
+ */
+export type VesselVisitOptionOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Label
+     *
+     * `TÊN TÀU / SỐ CHUYẾN`.
+     */
+    label: string;
 };
 
 /**
@@ -1115,6 +1255,89 @@ export type VesselVisitUpdateIn = {
      * Số chuyến, 1-20 ký tự: chữ không dấu, số, `-`, `/`, có ít nhất một chữ hoặc số (vd. 245N). Bỏ khoảng trắng đầu/cuối, lưu chữ hoa. Tàu đã có chuyến cùng số chuyến (kể cả khác hoa thường): 422 ở `voyage_no`.
      */
     voyage_no?: string | null;
+};
+
+/**
+ * YardOverviewOut
+ */
+export type YardOverviewOut = {
+    /**
+     * Blocks
+     *
+     * Mọi block theo vị trí trên sơ đồ: F1…F12 rồi H1…H12.
+     */
+    blocks: Array<BlockOverviewOut>;
+    filters: OverviewFiltersOut;
+    /**
+     * Generated At
+     *
+     * Giờ máy chủ lúc đếm.
+     */
+    generated_at: string;
+    options: OverviewOptionsOut;
+    zones: ZonesOut;
+};
+
+/**
+ * YardOverviewQuery
+ *
+ * Bộ lọc của `GET /api/yard/overview`, đều không bắt buộc và lặp được (vd.
+ * `?kind=GP&kind=DG&pod=SGSIN`). Trong cùng một loại lọc thì OR, giữa các loại thì
+ * AND. Mỗi loại lọc tối đa 50 giá trị; vượt cận là 422 ở chính trường.
+ */
+export type YardOverviewQuery = {
+    /**
+     * Kind
+     *
+     * Loại hàng: GP, RF, DG.
+     */
+    kind?: Array<'GP' | 'RF' | 'DG'>;
+    /**
+     * Pod
+     *
+     * Cảng đích, tối đa 20 ký tự; máy chủ viết hoa và bỏ khoảng trắng hai đầu.
+     */
+    pod?: Array<string>;
+    /**
+     * Vessel Visit Id
+     *
+     * Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp container nào.
+     */
+    vessel_visit_id?: Array<number>;
+};
+
+/**
+ * ZoneOverviewOut
+ *
+ * Tổng một khu: phần trăm tính trên tổng của khu.
+ */
+export type ZoneOverviewOut = {
+    /**
+     * Capacity
+     */
+    capacity: number;
+    /**
+     * Fill Percent
+     */
+    fill_percent: number;
+    /**
+     * Occupied
+     */
+    occupied: number;
+};
+
+/**
+ * ZonesOut
+ */
+export type ZonesOut = {
+    /**
+     * Khu F: F1-F12.
+     */
+    F: ZoneOverviewOut;
+    /**
+     * Khu H: H1-H12.
+     */
+    H: ZoneOverviewOut;
 };
 
 export type ListAccountsData = {
@@ -1653,3 +1876,38 @@ export type UpdateVesselVisitResponses = {
 };
 
 export type UpdateVesselVisitResponse = UpdateVesselVisitResponses[keyof UpdateVesselVisitResponses];
+
+export type GetYardOverviewData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Vessel Visit Id
+         *
+         * Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp container nào.
+         */
+        vessel_visit_id?: Array<number>;
+        /**
+         * Pod
+         *
+         * Cảng đích, tối đa 20 ký tự; máy chủ viết hoa và bỏ khoảng trắng hai đầu.
+         */
+        pod?: Array<string>;
+        /**
+         * Kind
+         *
+         * Loại hàng: GP, RF, DG.
+         */
+        kind?: Array<'GP' | 'RF' | 'DG'>;
+    };
+    url: '/api/yard/overview';
+};
+
+export type GetYardOverviewResponses = {
+    /**
+     * OK
+     */
+    200: YardOverviewOut;
+};
+
+export type GetYardOverviewResponse = GetYardOverviewResponses[keyof GetYardOverviewResponses];

@@ -16,6 +16,9 @@ kiểm bằng nhân HC (`rules.hc`), ghi `SlotClaim`, ghi đúng một Operation
 (`audit.services.record_event`) và đổi giai đoạn container (`containers.services`),
 trong cùng transaction. Không ghi AuditEntry: điểm vào tự quyết. `yard` không đọc ORM
 của `containers`, `catalog`, `audit`: chỉ gọi services của chúng.
+
+Đọc (story 2.7, không cần transaction): `occupancy_by_block` đếm claim `OCCUPIED` theo
+block và theo bay cho tổng quan bãi (`reporting`).
 """
 
 from __future__ import annotations
@@ -27,6 +30,7 @@ from typing import TYPE_CHECKING
 from django.conf import settings
 from django.db import IntegrityError
 from django.db import transaction
+from django.db.models import Count
 
 from mis.audit import services as audit_services
 from mis.audit.rules.events import EventCause
@@ -55,6 +59,8 @@ from mis.yard.rules import hc
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Iterator
+
+    from django.db.models import QuerySet
 
     from mis.common.actors import Actor
     from mis.common.rules.slot import Slot
@@ -631,4 +637,56 @@ def remove(
         source=source,
         event_id=event_id,
         orphaned=result.orphaned,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Đếm chiếm ô cho tổng quan bãi (FR-09, màn D1; story 2.7). Chỉ đọc.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Occupancy:
+    """Số claim `OCCUPIED` theo mã block (`blocks`) và theo bay của từng block
+    (`bays[mã block][bay]`). Block hay bay không có container thì không có khóa."""
+
+    blocks: dict[str, int]
+    bays: dict[str, dict[int, int]]
+
+
+def occupancy_by_block(container_ids: QuerySet | None = None) -> Occupancy:
+    """Đếm claim `OCCUPIED` (không tính `RESERVED`) theo block và theo `(block, bay)`.
+
+    `container_ids` (subquery id lượt, vd. `containers.services.matching_container_ids`)
+    thì chỉ đếm claim của các lượt đó. Hai câu GROUP BY và một câu đọc mã block (qua
+    `catalog.services`), không nạp từng claim: số câu SQL không phụ thuộc số container.
+    Không khóa: số đếm là ảnh chụp lúc đọc (bên gọi cần các câu khớp nhau thì chạy
+    trong một transaction REPEATABLE READ). Block không đọc được mã (khi các câu không
+    cùng một snapshot) thì bỏ qua, không lỗi.
+    """
+    claims = SlotClaim.objects.filter(kind=hc.ClaimKind.OCCUPIED.value)
+    if container_ids is not None:
+        claims = claims.filter(container_id__in=container_ids)
+    per_block = {
+        row["block_id"]: row["count"]
+        for row in claims.order_by().values("block_id").annotate(count=Count("pk"))
+    }
+    if not per_block:
+        return Occupancy(blocks={}, bays={})
+    per_bay = claims.order_by().values("block_id", "bay").annotate(count=Count("pk"))
+    codes = {
+        block_id: block.code
+        for block_id, block in catalog_services.block_snapshots(per_block).items()
+    }
+    bays: dict[str, dict[int, int]] = {}
+    for row in per_bay:
+        if (code := codes.get(row["block_id"])) is not None:
+            bays.setdefault(code, {})[row["bay"]] = row["count"]
+    return Occupancy(
+        blocks={
+            codes[block_id]: count
+            for block_id, count in per_block.items()
+            if block_id in codes
+        },
+        bays=bays,
     )

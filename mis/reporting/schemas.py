@@ -1,8 +1,21 @@
 """Schema vào/ra của API `reporting` (JSON snake_case, enum chữ HOA)."""
 
-from ninja import Schema
+from datetime import datetime
+from typing import Annotated
+from typing import Any
+from typing import Literal
 
+from ninja import Field
+from ninja import Schema
+from pydantic import ValidationError
+from pydantic import ValidatorFunctionWrapHandler
+from pydantic import field_validator
+from pydantic_core import PydanticCustomError
+
+from mis.catalog.rules.layout import BlockDirection
+from mis.catalog.rules.layout import SpecialZone
 from mis.common.roles import Role
+from mis.containers.rules.facts import CargoKind
 
 
 class MeOut(Schema):
@@ -16,3 +29,150 @@ class MeOut(Schema):
     # không gồm API công khai. Frontend ẩn hành động và chặn route chỉ theo danh
     # sách này.
     permissions: list[str]
+
+
+# ---------------------------------------------------------------------------
+# Tổng quan bãi (FR-09, màn D1; story 2.7): GET /api/yard/overview.
+# ---------------------------------------------------------------------------
+
+
+# Cận của bộ lọc: id chuyến là số nguyên an toàn của JavaScript (client đọc lại
+# `filters`); mỗi loại lọc tối đa 50 giá trị; POD tối đa 20 ký tự (POD lưu là 5 ký
+# tự, POD dài 6-20 ký tự hợp lệ về dạng nhưng không khớp container nào).
+MAX_FILTER_VALUES = 50
+MAX_VESSEL_VISIT_ID = 2**53 - 1
+MAX_POD_LENGTH = 20
+
+VesselVisitId = Annotated[int, Field(ge=1, le=MAX_VESSEL_VISIT_ID)]
+Pod = Annotated[str, Field(max_length=MAX_POD_LENGTH)]
+
+
+class YardOverviewQuery(Schema):
+    """Bộ lọc của `GET /api/yard/overview`, đều không bắt buộc và lặp được (vd.
+    `?kind=GP&kind=DG&pod=SGSIN`). Trong cùng một loại lọc thì OR, giữa các loại thì
+    AND. Mỗi loại lọc tối đa 50 giá trị; vượt cận là 422 ở chính trường."""
+
+    vessel_visit_id: list[VesselVisitId] = Field(
+        default_factory=list,
+        max_length=MAX_FILTER_VALUES,
+        description=(
+            "Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp container "
+            "nào."
+        ),
+    )
+    pod: list[Pod] = Field(
+        default_factory=list,
+        max_length=MAX_FILTER_VALUES,
+        description=(
+            "Cảng đích, tối đa 20 ký tự; máy chủ viết hoa và bỏ khoảng trắng hai đầu."
+        ),
+    )
+    kind: list[CargoKind] = Field(
+        default_factory=list,
+        max_length=MAX_FILTER_VALUES,
+        description="Loại hàng: GP, RF, DG.",
+    )
+
+    @field_validator("vessel_visit_id", "pod", "kind", mode="wrap")
+    @classmethod
+    def one_error_per_field(
+        cls,
+        value: Any,
+        handler: ValidatorFunctionWrapHandler,
+    ) -> Any:
+        """Giá trị sai ở lần lặp nào cũng báo lỗi ở chính trường (`kind`, không phải
+        `kind.1`): lỗi đầu tiên, giữ loại lỗi và `ctx` để có câu tiếng Việt. Câu gốc
+        đi qua `ctx` (mẫu cố định), không dùng làm mẫu: dấu ngoặc nhọn trong câu không
+        bị hiểu là chỗ điền."""
+        try:
+            return handler(value)
+        except ValidationError as error:
+            first = error.errors()[0]
+            raise PydanticCustomError(
+                first["type"],
+                "{msg}",
+                {**(first.get("ctx") or {}), "msg": first["msg"]},
+            ) from None
+
+
+class BlockOverviewOut(Schema):
+    """Một block trên heatmap: loại khu, lấp đầy, bay đầy nhất, số khớp lọc."""
+
+    code: str = Field(description="Mã block: F1-F12, H1-H12.")
+    side: Literal["F", "H"] = Field(
+        description="Khu: `F` (bên trái sơ đồ) hoặc `H` (bên phải).",
+    )
+    direction: BlockDirection = Field(description="Hướng hàng: xuất, nhập, rỗng.")
+    special_zone: SpecialZone = Field(description="Khu đặc biệt: không, Reefer, DG.")
+    capacity: int = Field(
+        description="Số ô dùng được: rows x bays x tier_limit (vd. 6 x 75 x 4 = 1800).",
+    )
+    occupied: int = Field(description="Số container đang nằm (claim OCCUPIED).")
+    fill_percent: float = Field(
+        description="occupied / capacity x 100, làm tròn xuống 1 chữ số thập phân.",
+    )
+    max_bay: int | None = Field(
+        description=(
+            "Bay có nhiều container nhất (bằng nhau thì bay số nhỏ); block trống thì "
+            "null."
+        ),
+    )
+    max_bay_occupied: int = Field(description="Số container của bay đó.")
+    max_bay_percent: float = Field(
+        description=(
+            "Số container của bay đó trên rows x tier_limit ô, làm tròn xuống 1 chữ "
+            "số thập phân."
+        ),
+    )
+    matching: int | None = Field(
+        description="Số container đang nằm khớp bộ lọc; null khi không có lọc nào.",
+    )
+
+
+class ZoneOverviewOut(Schema):
+    """Tổng một khu: phần trăm tính trên tổng của khu."""
+
+    capacity: int
+    occupied: int
+    fill_percent: float
+
+
+class ZonesOut(Schema):
+    F: ZoneOverviewOut = Field(description="Khu F: F1-F12.")
+    H: ZoneOverviewOut = Field(description="Khu H: H1-H12.")
+
+
+class OverviewFiltersOut(Schema):
+    """Bộ lọc máy chủ thật sự áp dụng, đã chuẩn hóa (không trùng, có thứ tự)."""
+
+    vessel_visit_ids: list[int]
+    pods: list[str]
+    kinds: list[CargoKind]
+
+
+class VesselVisitOptionOut(Schema):
+    id: int
+    label: str = Field(description="`TÊN TÀU / SỐ CHUYẾN`.")
+
+
+class OverviewOptionsOut(Schema):
+    """Lựa chọn để dựng chip lọc: chuyến và POD theo các container đang ở bãi; loại
+    hàng là danh sách cố định."""
+
+    vessel_visits: list[VesselVisitOptionOut] = Field(
+        description="Chuyến có container đang ở bãi, sắp theo nhãn.",
+    )
+    pods: list[str] = Field(description="POD đang có ở bãi, sắp theo chữ cái.")
+    kinds: list[CargoKind] = Field(
+        description="Danh sách cố định GP, RF, DG (không phụ thuộc bãi).",
+    )
+
+
+class YardOverviewOut(Schema):
+    blocks: list[BlockOverviewOut] = Field(
+        description="Mọi block theo vị trí trên sơ đồ: F1…F12 rồi H1…H12.",
+    )
+    zones: ZonesOut
+    filters: OverviewFiltersOut
+    options: OverviewOptionsOut
+    generated_at: datetime = Field(description="Giờ máy chủ lúc đếm.")

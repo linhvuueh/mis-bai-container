@@ -143,6 +143,9 @@ def test_current_rows():
         ),
         "create_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
         "update_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
+        "get_yard_overview": frozenset(
+            {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
+        ),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -537,6 +540,8 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
+    # Bãi chưa có block: không có gì để đếm, vẫn 200 (chỉ đọc).
+    "get_yard_overview": ("get", "/api/yard/overview", None, HTTPStatus.OK),
 }
 
 
