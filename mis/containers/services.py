@@ -1,4 +1,396 @@
 """Lớp services của `containers` (AD-2, AD-28).
 
 Transaction, khóa, nạp dữ liệu, gọi rules, ghi ORM.
+
+Container theo lượt và Alert (story 2.5). Các hàm ghi là hàm lõi: gọi
+`require_transaction()` ở đầu, chạy trong transaction của điểm vào gọi nó (cổng,
+import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự ghi).
+- `ensure_visit`: nơi duy nhất tạo lượt; dùng lại lượt đang mở khi tương thích.
+- `open_alert`: mở một Alert, bỏ qua nếu đã có Alert OPEN cùng loại, cùng `data`.
+- `set_stage`: đổi giai đoạn theo bảng chuyển (khóa dòng trước khi kiểm).
+Đọc (không cần transaction):
+- `annotate_eligibility`: thêm `load_eligible`, `deliver_eligible`, `is_held` bằng SQL,
+  cùng kết luận với `rules.eligibility.evaluate()`.
+- `eligibility_facts`, `container_eligibility`: dữ kiện và kết luận của một lượt.
 """
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+from typing import Any
+from typing import NamedTuple
+
+from django.conf import settings
+from django.db import IntegrityError
+from django.db import transaction
+from django.db.models import BooleanField
+from django.db.models import Exists
+from django.db.models import ExpressionWrapper
+from django.db.models import OuterRef
+from django.db.models import Q
+
+from mis.catalog import services as catalog_services
+from mis.catalog.rules.layout import BlockDirection
+from mis.common.entrypoint import require_transaction
+from mis.common.entrypoint import sqlstate
+from mis.common.errors import DomainError
+from mis.common.errors import ErrorCode
+from mis.containers.models import OPEN_NUMBER_UNIQUE
+from mis.containers.models import Alert
+from mis.containers.models import Container
+from mis.containers.rules import eligibility as eligibility_rules
+from mis.containers.rules import visit as visit_rules
+from mis.containers.rules.facts import CargoKind
+from mis.containers.rules.visit import AlertKind
+from mis.containers.rules.visit import AlertStatus
+from mis.containers.rules.visit import CustomsStatus
+from mis.containers.rules.visit import ExitVia
+from mis.containers.rules.visit import Stage
+from mis.containers.rules.visit import VisitPurpose
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from django.db.models import QuerySet
+    from django.db.models.expressions import Combinable
+
+# SQLSTATE unique_violation của PostgreSQL.
+UNIQUE_VIOLATION = "23505"
+# Số lần thử tìm-hoặc-tạo khi đua: lần thua cuộc đua đọc lại lượt vừa thắng; lượt đó
+# vừa kịp đóng thì thử lại thêm một lần.
+CREATE_ATTEMPTS = 3
+CLOSED_STAGE_VALUES = tuple(stage.value for stage in visit_rules.CLOSED_STAGES)
+
+
+class VisitResult(NamedTuple):
+    """Kết quả `ensure_visit`: lượt, lượt vừa tạo hay dùng lại, các Alert vừa mở."""
+
+    container: Container
+    created: bool
+    alerts: list[Alert]
+
+
+def _max_vgm_kg(max_vgm_kg: int | None) -> int:
+    return settings.MIS_MAX_VGM_KG if max_vgm_kg is None else max_vgm_kg
+
+
+def _violates_unique(error: IntegrityError, constraint: str) -> bool:
+    """Lỗi CSDL là vi phạm ràng buộc duy nhất mang tên `constraint`."""
+    if sqlstate(error) != UNIQUE_VIOLATION:
+        return False
+    diag = getattr(error.__cause__, "diag", None)
+    return getattr(diag, "constraint_name", None) == constraint
+
+
+def _none_if_blank(value: str) -> str | None:
+    return value or None
+
+
+def _attributes(container: Container) -> visit_rules.VisitAttributes:
+    return visit_rules.VisitAttributes(
+        kind=CargoKind(container.kind),
+        imdg_class=_none_if_blank(container.imdg_class),
+        vgm_kg=container.vgm_kg,
+        set_temperature_c=container.set_temperature_c,
+        seal_no=_none_if_blank(container.seal_no),
+        vessel_visit=container.vessel_visit_id,
+        pod=_none_if_blank(container.pod),
+        line=_none_if_blank(container.line),
+    )
+
+
+def _attribute_columns(attributes: visit_rules.VisitAttributes) -> dict[str, Any]:
+    """Giá trị cột của các thuộc tính (None của chuỗi lưu là "")."""
+    return {
+        "kind": attributes.kind.value,
+        "imdg_class": attributes.imdg_class or "",
+        "vgm_kg": attributes.vgm_kg,
+        "set_temperature_c": attributes.set_temperature_c,
+        "seal_no": attributes.seal_no or "",
+        "vessel_visit_id": attributes.vessel_visit,
+        "pod": attributes.pod or "",
+        "line": attributes.line or "",
+    }
+
+
+def _check_data(data: Mapping[str, object]) -> visit_rules.VisitData:
+    """Dữ kiện lượt đã qua luật, và chuyến (nếu có) tồn tại; không thì 422."""
+    visit_data, errors = visit_rules.check_visit_data(data)
+    if visit_data is not None and visit_data.vessel_visit_id is not None:
+        try:
+            catalog_services.get_vessel_visit(visit_data.vessel_visit_id)
+        except DomainError as error:
+            if error.code != ErrorCode.NOT_FOUND:
+                raise
+            errors = {visit_rules.VESSEL_VISIT_ID: [visit_rules.VESSEL_VISIT_NOT_FOUND]}
+    if visit_data is None or errors:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    return visit_data
+
+
+def _lock_open_visit(number: str) -> Container | None:
+    """Lượt đang mở của số container, khóa dòng `FOR UPDATE`."""
+    return (
+        Container.objects.select_for_update()
+        .filter(number=number)
+        .exclude(stage__in=CLOSED_STAGE_VALUES)
+        .first()
+    )
+
+
+def _find_or_create(visit_data: visit_rules.VisitData) -> tuple[Container, bool]:
+    """Lượt đang mở (đã khóa) của số container, hoặc lượt EXPECTED vừa tạo.
+
+    Hai lần tạo đồng thời cùng số chạm unique một phần: lần thua (tạo trong savepoint
+    nên transaction ngoài còn dùng được) đọc lại lượt vừa thắng.
+    """
+    for _attempt in range(CREATE_ATTEMPTS):
+        open_visit = _lock_open_visit(visit_data.number)
+        if open_visit is not None:
+            return open_visit, False
+        try:
+            with transaction.atomic():
+                container = Container.objects.create(
+                    number=visit_data.number,
+                    stage=Stage.EXPECTED.value,
+                    direction=visit_data.direction.value,
+                    **_attribute_columns(visit_data.attributes),
+                )
+        except IntegrityError as error:
+            if not _violates_unique(error, OPEN_NUMBER_UNIQUE):
+                raise
+            continue
+        return container, True
+    raise DomainError(ErrorCode.CONFLICT_RETRY)
+
+
+def _reuse(
+    container: Container,
+    visit_data: visit_rules.VisitData,
+) -> dict[str, tuple[object, object]]:
+    """Điền thuộc tính trống của lượt dùng lại; trả các trường lệch (giữ giá trị cũ)."""
+    merged, mismatches = visit_rules.merge_attributes(
+        _attributes(container),
+        visit_data.attributes,
+    )
+    columns = _attribute_columns(merged)
+    changed = [
+        name for name, value in columns.items() if getattr(container, name) != value
+    ]
+    if changed:
+        for name in changed:
+            setattr(container, name, columns[name])
+        container.save(update_fields=changed)
+    return mismatches
+
+
+def ensure_visit(*, purpose: VisitPurpose, data: Mapping[str, object]) -> VisitResult:
+    """Lượt vào cảng của một container: dùng lại lượt đang mở tương thích, hoặc tạo
+    lượt EXPECTED. Nơi duy nhất tạo lượt (AD-8).
+
+    1. Kiểm dữ kiện (`rules.visit.check_visit_data`, chuyến có tồn tại): sai thì 422
+       `VALIDATION_ERROR` kèm `fields`.
+    2. Tìm lượt đang mở cùng số (khóa `FOR UPDATE`). Có thì đối chiếu bảng tương
+       thích (`visit_compatibility`): không dùng lại được thì 409 `VISIT_CONFLICT`
+       nêu lượt đang mở. Không có thì tạo lượt EXPECTED.
+    3. Dùng lại lượt có thuộc tính khác: trường trống thì điền, trường lệch thì giữ
+       giá trị cũ và mở một Alert ATTRIBUTE_MISMATCH.
+    4. VGM vượt `MIS_MAX_VGM_KG` mà chưa có Alert VGM_EXCEEDED đang mở thì mở một cái.
+
+    Bị từ chối thì không ghi gì (lần tạo thua cuộc đua chạy trong savepoint). Không
+    ghi AuditEntry: điểm vào gọi hàm này tự ghi.
+    """
+    require_transaction()
+    visit_data = _check_data(data)
+    container, created = _find_or_create(visit_data)
+    alerts: list[Alert] = []
+    if not created:
+        stage, direction = Stage(container.stage), BlockDirection(container.direction)
+        if not visit_rules.visit_compatibility(
+            purpose,
+            stage,
+            direction,
+            visit_data.direction,
+        ):
+            raise DomainError(
+                ErrorCode.VISIT_CONFLICT,
+                visit_rules.visit_conflict_message(container.number, stage, direction),
+            )
+        if mismatches := _reuse(container, visit_data):
+            detail, alert_data = visit_rules.mismatch_alert(mismatches)
+            alert = open_alert(
+                container.pk,
+                AlertKind.ATTRIBUTE_MISMATCH,
+                detail=detail,
+                data=alert_data,
+            )
+            if alert is not None:
+                alerts.append(alert)
+    if (vgm_alert := _open_vgm_alert(container)) is not None:
+        alerts.append(vgm_alert)
+    return VisitResult(container=container, created=created, alerts=alerts)
+
+
+def _open_vgm_alert(container: Container) -> Alert | None:
+    """Mở Alert VGM_EXCEEDED khi VGM vượt `MIS_MAX_VGM_KG` và chưa có cái nào đang mở
+    (xét theo loại, không theo `data`). Dòng Container đã khóa hoặc vừa tạo."""
+    max_vgm_kg = _max_vgm_kg(None)
+    vgm_kg = container.vgm_kg
+    if vgm_kg is None or not visit_rules.vgm_exceeded(vgm_kg, max_vgm_kg):
+        return None
+    open_vgm = container.alerts.filter(
+        kind=AlertKind.VGM_EXCEEDED.value,
+        status=AlertStatus.OPEN.value,
+    )
+    if open_vgm.exists():
+        return None
+    detail, data = visit_rules.vgm_alert(vgm_kg, max_vgm_kg)
+    return Alert.objects.create(
+        container=container,
+        kind=AlertKind.VGM_EXCEEDED.value,
+        detail=detail,
+        data=data,
+    )
+
+
+def open_alert(
+    container_id: int,
+    kind: AlertKind,
+    *,
+    detail: str,
+    data: dict[str, Any],
+) -> Alert | None:
+    """Mở một Alert OPEN cho lượt `container_id`; trả Alert vừa mở.
+
+    Đã có Alert OPEN cùng `kind` và cùng `data` thì bỏ qua (trả None), nên chạy lại
+    import không mở trùng. Khóa dòng Container trước khi kiểm để hai lần mở đồng thời
+    không cùng thấy "chưa có". Lượt không tồn tại là 404 `NOT_FOUND`.
+    """
+    require_transaction()
+    if not Container.objects.select_for_update().filter(pk=container_id).exists():
+        raise DomainError(ErrorCode.NOT_FOUND)
+    open_alerts = Alert.objects.filter(
+        container_id=container_id,
+        kind=kind.value,
+        status=AlertStatus.OPEN.value,
+        data=data,
+    )
+    if open_alerts.exists():
+        return None
+    return Alert.objects.create(
+        container_id=container_id,
+        kind=kind.value,
+        detail=detail,
+        data=data,
+    )
+
+
+def set_stage(
+    container_id: int,
+    stage: Stage,
+    *,
+    exit_via: ExitVia | None = None,
+) -> Container:
+    """Đổi giai đoạn của lượt theo bảng chuyển (`rules.visit.check_transition`).
+
+    Khóa dòng `FOR UPDATE` rồi mới kiểm. Chuyển không hợp lệ (kể cả thiếu hoặc sai nơi
+    rời khi DEPARTED) là 409 `INVALID_TRANSITION`; lượt không tồn tại là 404.
+    """
+    require_transaction()
+    container = Container.objects.select_for_update().filter(pk=container_id).first()
+    if container is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if problem := visit_rules.check_transition(Stage(container.stage), stage, exit_via):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, problem)
+    container.stage = stage.value
+    container.exit_via = exit_via.value if exit_via is not None else ""
+    container.save(update_fields=["stage", "exit_via"])
+    return container
+
+
+# ---------------------------------------------------------------------------
+# Điều kiện xếp/giao.
+# ---------------------------------------------------------------------------
+
+
+def _boolean(condition: Q | Combinable) -> ExpressionWrapper:
+    return ExpressionWrapper(condition, output_field=BooleanField())
+
+
+def annotate_eligibility(
+    queryset: QuerySet[Container],
+    *,
+    max_vgm_kg: int | None = None,
+) -> QuerySet[Container]:
+    """Thêm `load_eligible`, `deliver_eligible`, `is_held` (bool) bằng SQL, cùng kết
+    luận với `rules.eligibility.evaluate()` (để lọc, đếm, phân trang trong CSDL).
+    `max_vgm_kg` mặc định là setting `MIS_MAX_VGM_KG`."""
+    limit = _max_vgm_kg(max_vgm_kg)
+    open_alerts = Alert.objects.filter(
+        container=OuterRef("pk"),
+        status=AlertStatus.OPEN.value,
+    )
+    cleared = Q(customs_status=CustomsStatus.CLEARED.value)
+    load = (
+        cleared
+        & Q(vgm_kg__isnull=False, vgm_kg__lte=limit)
+        & ~Exists(open_alerts.filter(kind=AlertKind.SEAL_MISMATCH.value))
+        & (~Q(kind=CargoKind.DG.value) | ~Q(imdg_class=""))
+        # Thông tin an toàn khai lệch: khóa của `data["fields"]` (`mismatch_alert`).
+        & ~Exists(
+            open_alerts.filter(
+                kind=AlertKind.ATTRIBUTE_MISMATCH.value,
+                data__fields__has_any_keys=list(visit_rules.SAFETY_FIELDS),
+            ),
+        )
+    )
+    deliver = cleared & ~Exists(open_alerts)
+    export = Q(direction=BlockDirection.EXPORT.value)
+    return queryset.annotate(
+        load_eligible=_boolean(load),
+        deliver_eligible=_boolean(deliver),
+        is_held=_boolean((export & ~load) | (~export & ~deliver)),
+    )
+
+
+def _mismatched_fields(data: object) -> set[str]:
+    """Các trường lệch ghi trong `data` của Alert ATTRIBUTE_MISMATCH
+    (`{"fields": {trường: {"old", "new"}}}`, `rules.visit.mismatch_alert`)."""
+    fields = data.get("fields") if isinstance(data, dict) else None
+    return set(fields) if isinstance(fields, dict) else set()
+
+
+def eligibility_facts(container: Container) -> eligibility_rules.EligibilityFacts:
+    """Dữ kiện điều kiện của một lượt (đọc các Alert đang mở: loại, và trường an toàn
+    bị ghi lệch trong Alert ATTRIBUTE_MISMATCH)."""
+    open_alerts = list(
+        container.alerts.filter(status=AlertStatus.OPEN.value).values_list(
+            "kind",
+            "data",
+        ),
+    )
+    mismatched: set[str] = set()
+    for kind, data in open_alerts:
+        if kind == AlertKind.ATTRIBUTE_MISMATCH.value:
+            mismatched |= _mismatched_fields(data)
+    return eligibility_rules.EligibilityFacts(
+        customs_status=CustomsStatus(container.customs_status),
+        direction=BlockDirection(container.direction),
+        kind=CargoKind(container.kind),
+        vgm_kg=container.vgm_kg,
+        imdg_class=_none_if_blank(container.imdg_class),
+        open_alert_kinds=frozenset(AlertKind(kind) for kind, _ in open_alerts),
+        mismatched_safety_fields=frozenset(mismatched & set(visit_rules.SAFETY_FIELDS)),
+    )
+
+
+def container_eligibility(
+    container: Container,
+    *,
+    max_vgm_kg: int | None = None,
+) -> eligibility_rules.Eligibility:
+    """Kết luận điều kiện xếp, giao, bị giữ (kèm lý do) của một lượt."""
+    return eligibility_rules.evaluate(
+        eligibility_facts(container),
+        max_vgm_kg=_max_vgm_kg(max_vgm_kg),
+    )
