@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -183,7 +184,7 @@ export function OverviewFilters({ search, options, optionsError = false, onChang
   )
 }
 
-function kindLabel(t: ReturnType<typeof useTranslation>['t'], kind: CargoKind): string {
+function kindLabel(t: TFunction, kind: CargoKind): string {
   return t(`yardOverview.kinds.${kind}`)
 }
 

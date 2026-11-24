@@ -24,16 +24,19 @@ interface AppShellProps {
   /** Subnav của nhóm (trang Quản trị): cột trái 240px từ 1024px, cách nội dung 16px; hẹp
    *  hơn thì nằm đầu trang, trên h1 (src/features/admin/admin-frame.tsx). */
   subnav?: ReactNode
+  /** Breadcrumb của trang con (D2 "Bãi › F5 › Bay 31"), đặt ngay trên h1. */
+  breadcrumb?: ReactNode
   children: ReactNode
 }
 
-export function AppShell({ me, heading, width = 'full', subnav, children }: AppShellProps) {
+export function AppShell({ me, heading, width = 'full', subnav, breadcrumb, children }: AppShellProps) {
   const headingRef = useScreenHeading(heading)
   const field = frameFor(me.role) === 'field'
   useSessionTracker({ heartbeat: field })
 
   const content = (
     <>
+      {breadcrumb}
       <h1 ref={headingRef} tabIndex={-1} className={cn('break-words', field ? 'title' : 'heading')}>
         {heading}
       </h1>

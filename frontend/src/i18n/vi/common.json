@@ -503,19 +503,136 @@
     "attention": {
       "heading": "Cần xử lý",
       "empty": "Không có mục cần xử lý."
+    }
+  },
+  "yardBlock": {
+    "breadcrumb": {
+      "label": "Đường dẫn",
+      "yard": "Bãi",
+      "bay": "Bay {{bay}}"
     },
-    "blockPage": {
-      "heading": "Block {{code}}",
-      "back": "Về Tổng quan bãi",
-      "summary": "Tóm tắt block",
-      "fill": "Lấp đầy",
+    "heading": "Block {{code}}",
+    "headingBay": "Block {{code}} · Bay {{bay}}",
+    "summary": {
+      "label": "Tóm tắt block",
       "slots": "Ô đã dùng/tổng",
-      "maxBay": "Bay cao nhất",
+      "fill": "Lấp đầy",
       "zone": "Khu",
-      "matching": "Khớp lọc",
-      "matchingValue": "{{count}} container",
-      "loading": "Đang tải block…",
-      "error": "Không tải được block."
+      "slotsValue": "{{occupied}}/{{capacity}} ô",
+      "zoneWithSpecial": "{{direction}} · {{zone}}"
+    },
+    "viewTable": "Xem dạng bảng",
+    "viewStrip": "Xem dạng dải bay",
+    "strip": {
+      "heading": "Dải bay",
+      "label": "Dải {{bays}} bay của block {{code}}, nhìn từ trên, bay 1 bên trái",
+      "hint": "Phím mũi tên trái, phải để chuyển bay; Home, End về bay đầu, bay cuối; Enter hoặc Space để mở mặt cắt.",
+      "bay": "Bay {{bay}}, lấp đầy {{percent}}",
+      "withReserved": "{{label}}, {{count}} ô giữ chỗ",
+      "detail": "Bay {{bay}} · {{occupied}}/{{capacity}} ô · {{percent}}",
+      "detailReserved": " · {{count}} ô giữ chỗ",
+      "reservedLegend": "Chấm nhỏ: bay có ô giữ chỗ",
+      "bayNumber": "{{bay}}"
+    },
+    "table": {
+      "label": "Bảng bay của block {{code}}, bay 1 đến {{bays}}",
+      "columns": {
+        "bay": "Bay",
+        "slots": "Đã dùng/sức chứa",
+        "percent": "Lấp đầy",
+        "reserved": "Giữ chỗ"
+      },
+      "bay": "Bay {{bay}}",
+      "slots": "{{occupied}}/{{capacity}} ô"
+    },
+    "loading": "Đang tải block…",
+    "error": "Không tải được block.",
+    "section": {
+      "heading": "Mặt cắt bay {{bay}}",
+      "label": "Mặt cắt bay {{bay}} của block {{code}}, {{view}}, tier 1 ở dưới, row 1 bên trái",
+      "view": "Nhìn từ phía cầu tàu",
+      "viewNote": "Nhìn từ phía cầu tàu · tier 1 ở dưới, row 1 bên trái",
+      "hint": "Phím mũi tên để di chuyển giữa các ô; Home, End về row đầu, row cuối của tier; Ctrl+Home, Ctrl+End về ô đầu, ô cuối; Enter hoặc Space để chọn ô.",
+      "tierAxis": "Tier",
+      "row": "R{{row}}",
+      "tier": "T{{tier}}",
+      "empty": "Trống",
+      "reserved": "Giữ chỗ",
+      "occupied": "Có container",
+      "held": "Bị giữ",
+      "alert": "Cảnh báo: {{name}}",
+      "selected": "đang chọn",
+      "counts": "{{occupied}}/{{capacity}} ô có container",
+      "countsReserved": " · {{count}} ô giữ chỗ",
+      "mismatch": "Dữ liệu mặt cắt không khớp, đang tải lại.",
+      "loading": "Đang tải mặt cắt…",
+      "error": "Không tải được mặt cắt bay.",
+      "legend": {
+        "label": "Chú giải mặt cắt",
+        "occupied": "Có container (6 chữ số sê-ri)",
+        "empty": "Trống",
+        "reserved": "Giữ chỗ",
+        "held": "Bị giữ",
+        "warning": "Cảnh báo mở"
+      }
+    },
+    "panel": {
+      "heading": "Thông tin ô",
+      "none": "Chọn một ô trên mặt cắt để xem thông tin.",
+      "empty": "Ô trống",
+      "reserved": "Ô giữ chỗ cho lệnh #{{id}}",
+      "reservedNoOrder": "Ô giữ chỗ",
+      "occupiedUnknown": "Ô có container, chưa đọc được thông tin container.",
+      "fields": {
+        "slot": "Ô",
+        "container": "Số container",
+        "kind": "Loại hàng",
+        "direction": "Hướng hàng",
+        "vessel": "Chuyến",
+        "pod": "POD",
+        "vgm": "VGM",
+        "imdg": "Lớp IMDG",
+        "temperature": "Nhiệt độ cài đặt",
+        "customs": "Hải quan",
+        "condition": "Điều kiện",
+        "heldReasons": "Lý do bị giữ",
+        "alerts": "Cảnh báo mở",
+        "source": "Nguồn vị trí"
+      },
+      "dash": "—",
+      "vgm": "{{value}} kg",
+      "temperature": "{{value}} °C",
+      "customs": {
+        "CLEARED": "Đã thông quan",
+        "NOT_CLEARED": "Chưa thông quan"
+      },
+      "condition": {
+        "load": {
+          "ok": "Đủ điều kiện xếp",
+          "no": "Không đủ điều kiện xếp"
+        },
+        "deliver": {
+          "ok": "Đủ điều kiện giao",
+          "no": "Không đủ điều kiện giao"
+        }
+      },
+      "noAlerts": "Không có",
+      "source": "{{cause}} · {{time}}",
+      "causes": {
+        "SEED": "Dữ liệu mẫu",
+        "IMPORT": "Import",
+        "ORDER": "Lệnh",
+        "CORRECTION": "Sửa tồn bãi",
+        "UNDO": "Hoàn tác"
+      },
+      "viewContainer": "Xem container"
+    },
+    "alertKinds": {
+      "ATTRIBUTE_MISMATCH": "Dữ kiện lệch",
+      "VGM_EXCEEDED": "VGM vượt mức",
+      "SEAL_MISMATCH": "Sai seal",
+      "CONTAINER_MISMATCH": "Sai số container",
+      "HC_VIOLATION": "Vi phạm ràng buộc cứng"
     }
   },
   "equipment": {

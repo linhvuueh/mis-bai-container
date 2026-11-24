@@ -60,10 +60,11 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     empty: string
     toBlocks: string
     attention: { heading: string; empty: string }
-    blockPage: { heading: string; back: string; summary: string }
   }
+  yardBlock: { heading: string; breadcrumb: { label: string; yard: string }; summary: { label: string } }
 }
 const yo = common.yardOverview
+const yb = common.yardBlock
 
 type RoleKey = 'CUSTOMER' | 'GATE' | 'DISPATCHER_ADMIN' | 'MANAGER'
 
@@ -191,6 +192,29 @@ function recordOverviewRequests(page: Page): Request[] {
 }
 
 const isPoll = (request: Request) => request.headers()['x-mis-poll'] === '1'
+
+/** GET /api/yard/blocks/{code} giả cho trang block (D2, story 2.8; e2e/block-bay.spec.ts kiểm
+ *  sâu): tóm tắt lấy từ block của tổng quan, dải 75 bay trống; mã trong `missing` thì 404. */
+async function mockBlock(page: Page, blocks: readonly BlockJson[], missing: readonly string[] = []) {
+  await page.route(
+    (url) => url.pathname.startsWith('/api/yard/blocks/'),
+    async (route) => {
+      const code = new URL(route.request().url()).pathname.split('/')[4]
+      const block = blocks.find((item) => item.code === code)
+      if (!block || missing.includes(code)) {
+        return route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: 'Không tìm thấy.', fields: {} } })
+      }
+      const bays = Array.from({ length: 75 }, (_, index) => ({ bay: index + 1, capacity: 24, occupied: 0, reserved: 0, fill_percent: 0 }))
+      return route.fulfill({
+        json: {
+          block: { ...block, rows: 6, bays: 75, tier_limit: 4 },
+          bays,
+          generated_at: new Date().toISOString(),
+        },
+      })
+    },
+  )
+}
 
 // ---------------------------------------------------------------------------------------
 // Tiện ích
@@ -624,7 +648,7 @@ test('bàn phím: chọn giá trị cuối của một loại lọc thì focus s
   await context.close()
 })
 
-test('Enter trên block F5 mở /bai/F5: h1 "Block F5", thẻ tóm tắt cùng API; link quay về giữ lọc; mã lạ thì X1 "không tìm thấy"', async ({
+test('Enter trên block F5 mở /bai/F5: h1 "Block F5", tóm tắt block; breadcrumb "Bãi" quay về giữ lọc; mã lạ thì X1 "không tìm thấy"', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
@@ -633,40 +657,40 @@ test('Enter trên block F5 mở /bai/F5: h1 "Block F5", thẻ tóm tắt cùng A
     const blocks = sampleBlocks(kinds.length ? { F5: { matching: 12 } } : {})
     return { json: overviewJson(kinds.length ? blocks.map((block) => ({ ...block, matching: block.matching ?? 0 })) : blocks, { kinds }) }
   })
+  await mockBlock(page, sampleBlocks())
   await page.goto('/bai?loai-hang=RF')
   await expect(blockButton(page, 'F5')).toBeVisible()
   await blockButton(page, 'F5').focus()
   await page.keyboard.press('Enter')
 
   await expect(page).toHaveURL(/\/bai\/F5\?/)
-  await expect(heading(page)).toHaveText(fill(yo.blockPage.heading, { code: 'F5' }))
+  await expect(heading(page)).toHaveText(fill(yb.heading, { code: 'F5' }))
   await expect(heading(page)).toBeFocused()
   // Mục menu "Tổng quan bãi" vẫn là mục đang chọn (trang con của D1).
   await expect(mainNav(page).getByRole('link', { name: common.shell.screens.bai })).toHaveAttribute('aria-current', 'page')
-  const card = page.getByRole('region', { name: yo.blockPage.summary })
+  const card = page.getByRole('region', { name: yb.summary.label })
   await expect(card).toContainText('14%')
   await expect(card).toContainText('252/1.800 ô')
-  await expect(card).toContainText('Bay 31 · 100% (24 container)')
   await expect(card).toContainText('Xuất')
-  await expect(card).toContainText('12 container')
 
-  await page.getByRole('link', { name: yo.blockPage.back, exact: true }).click()
+  await page.getByRole('navigation', { name: yb.breadcrumb.label }).getByRole('link', { name: yb.breadcrumb.yard, exact: true }).click()
   await expect(page).toHaveURL(/\/bai\?/)
   expect(new URL(page.url()).searchParams.get('loai-hang')).toContain('RF')
   await expect(filterGroup(page).getByText(yo.kinds.RF, { exact: true })).toBeVisible()
 
   // Bấm chuột cũng mở trang block.
   await blockButton(page, 'H11').click()
-  await expect(heading(page)).toHaveText(fill(yo.blockPage.heading, { code: 'H11' }))
+  await expect(heading(page)).toHaveText(fill(yb.heading, { code: 'H11' }))
 
   // Mã không phải một trong 24 block: X1 không tìm thấy, không gọi API.
   await page.goto('/bai/X99')
   await expect(heading(page)).toHaveText(common.x1.notFound.heading)
   await context.close()
 
-  // Mã hợp lệ mà bãi không có block đó (máy chủ không trả): X1 sau khi tải.
+  // Mã hợp lệ mà bãi không có block đó (GET /api/yard/blocks/H12 trả 404): X1 sau khi tải.
   const second = await openAs(browser, 'DISPATCHER_ADMIN')
   await mockOverview(second.page, () => ({ json: overviewJson(sampleBlocks().filter((block) => block.code !== 'H12')) }))
+  await mockBlock(second.page, sampleBlocks(), ['H12'])
   await second.page.goto('/bai/H12')
   await expect(heading(second.page)).toHaveText(common.x1.notFound.heading)
   await second.context.close()
@@ -741,6 +765,7 @@ test('Xem dạng bảng: bảng 24 dòng cùng số liệu, URL ghi trạng thá
       json: overviewJson(kinds.length ? blocks.map((block) => ({ ...block, matching: block.code === 'H11' ? 12 : 0 })) : blocks, { kinds }),
     }
   })
+  await mockBlock(page, sampleBlocks())
   await page.goto('/bai')
   await page.getByRole('button', { name: yo.viewTable, exact: true }).click()
   await expect.poll(() => new URL(page.url()).searchParams.get('xem')).toBe('bang')
@@ -767,8 +792,8 @@ test('Xem dạng bảng: bảng 24 dòng cùng số liệu, URL ghi trạng thá
 
   // Link mã block mở trang block, giữ cách xem và lọc.
   await table.getByRole('link', { name: 'H11', exact: true }).click()
-  await expect(heading(page)).toHaveText(fill(yo.blockPage.heading, { code: 'H11' }))
-  await page.getByRole('link', { name: yo.blockPage.back, exact: true }).click()
+  await expect(heading(page)).toHaveText(fill(yb.heading, { code: 'H11' }))
+  await page.getByRole('navigation', { name: yb.breadcrumb.label }).getByRole('link', { name: yb.breadcrumb.yard, exact: true }).click()
   await expect(table).toBeVisible()
 
   await page.getByRole('button', { name: yo.viewMap, exact: true }).click()
@@ -1059,6 +1084,7 @@ test('màn hẹp: heatmap cuộn trong khung riêng ở 390px; trang không cu�
   test.setTimeout(90_000)
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
   await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await mockBlock(page, sampleBlocks())
   for (const width of [390, 1024, 1280, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     for (const path of ['/bai', '/bai?xem=bang', '/bai/F5']) {

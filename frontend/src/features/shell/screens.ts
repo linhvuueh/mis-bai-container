@@ -39,8 +39,8 @@ export const SCREENS = {
   '/cong': { titleKey: 'shell.screens.cong', roles: ['GATE'] },
   '/cabin': { titleKey: 'shell.screens.cabin', roles: ['RTG_OPERATOR'] },
   // D1 · Tổng quan bãi (story 2.7): tập vai trò của dòng `get_yard_overview` trong ma trận quyền,
-  // trừ GATE và Lái RTG (màn của họ ở Epic 4, 5). Quản lý chỉ xem (màn chỉ đọc). Trang block
-  // /bai/<mã> (D2) là trang con.
+  // trừ GATE và Lái RTG (màn của họ ở Epic 4, 5). Quản lý chỉ xem (màn chỉ đọc). D2 (story 2.8):
+  // trang block /bai/<mã> và mặt cắt /bai/<mã>/<bay> là trang con (`nested`).
   '/bai': {
     titleKey: 'shell.screens.bai',
     roles: ['DISPATCHER_ADMIN', 'MANAGER'],

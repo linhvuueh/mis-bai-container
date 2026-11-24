@@ -1,4 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { BlockOverviewOut } from '@/client'
@@ -211,8 +212,9 @@ function MissingBlock({ code }: { code: string }) {
   )
 }
 
-/** Chú giải 6 bậc, luôn hiện cùng sơ đồ. Có lọc thì thêm dòng giải thích block mờ. */
-export function HeatmapLegend({ filtered }: { filtered: boolean }) {
+/** Chú giải 6 bậc, luôn hiện cùng sơ đồ (và cùng dải bay của D2). Có lọc thì thêm dòng giải thích
+ *  block mờ; `children` là mục chú giải thêm của màn (vd. chấm ô giữ chỗ của dải bay). */
+export function HeatmapLegend({ filtered, children }: { filtered: boolean; children?: ReactNode }) {
   const { t } = useTranslation()
 
   return (
@@ -224,6 +226,7 @@ export function HeatmapLegend({ filtered }: { filtered: boolean }) {
         ))}
       </ul>
       {filtered && <p className="label text-muted-foreground">{t('yardOverview.legend.dimmed')}</p>}
+      {children}
     </div>
   )
 }

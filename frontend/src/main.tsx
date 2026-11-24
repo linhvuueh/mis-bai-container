@@ -16,6 +16,9 @@ const router = createRouter({
   routeTree,
   context: { queryClient },
   defaultPreload: 'intent',
+  // Back/Forward khôi phục vị trí cuộn của trang và của khung cuộn riêng (vd. quay về D1 từ D2);
+  // điều hướng mới vẫn lên đầu trang.
+  scrollRestoration: true,
 })
 
 declare module '@tanstack/react-router' {

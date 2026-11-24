@@ -380,6 +380,16 @@
   );
 }
 
+/* Hoa văn của ô giữ chỗ trên mặt cắt bay (DESIGN.md bay-cell-reserved): gạch chéo 135°,
+   --c-slot-reserved-hatch 5px xen trong suốt 5px; viền nét đứt đặt ở component. */
+@utility slot-hatch {
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--c-slot-reserved-hatch) 0 5px,
+    transparent 5px 10px
+  );
+}
+
 @layer base {
   * {
     @apply border-border;

@@ -149,3 +149,10 @@ const percentFormatter = new Intl.NumberFormat(APP_LOCALE, { maximumFractionDigi
 export function formatPercent(value: number): string {
   return `${percentFormatter.format(value)}%`
 }
+
+const decimalFormatter = new Intl.NumberFormat(APP_LOCALE, { maximumFractionDigits: 1 })
+
+/** Số thập phân theo vi-VN, tối đa một chữ số thập phân, ví dụ -18.5 → "-18,5". */
+export function formatDecimal(value: number): string {
+  return decimalFormatter.format(value)
+}
