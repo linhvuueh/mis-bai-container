@@ -12,6 +12,10 @@ export default defineConfig({
   testDir: './e2e',
   globalSetup: './e2e/global-setup.ts',
   fullyParallel: true,
+  // Ở máy local (thường đang chạy việc khác), mặc định 8 worker x khoảng 3 nhân mỗi trình
+  // duyệt làm CPU bão hòa: các bước chờ 5 giây sau đăng nhập không kịp, test fail ngẫu nhiên.
+  // Local chạy 3 worker; CI giữ mặc định của Playwright. Đổi bằng biến E2E_WORKERS nếu cần.
+  workers: process.env.CI ? undefined : Number(process.env.E2E_WORKERS ?? 3),
   forbidOnly: !!process.env.CI,
   retries: 0,
   reporter: 'list',
