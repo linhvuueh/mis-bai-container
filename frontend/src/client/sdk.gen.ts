@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateVesselVisitData, CreateVesselVisitResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListEquipmentData, ListEquipmentResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
+import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateVesselVisitData, CreateVesselVisitResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -233,6 +233,46 @@ export const updateBlockLayout = <ThrowOnError extends boolean = false>(options:
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * List Containers
+ *
+ * Danh sách lượt container cho D7, lọc theo chuyến, giai đoạn, bị giữ và đoạn số
+ * container (`q`), sắp theo số hoặc thời điểm tạo, phân trang `limit`/`offset`. Không
+ * truyền `stage` thì chỉ lượt chưa đóng. Mỗi dòng có ô hiện tại, điều kiện xếp/giao,
+ * cờ bị giữ, số cảnh báo đang mở. Chỉ đọc.
+ *
+ * Lọc hoặc thứ tự sai: 422 VALIDATION_ERROR ở chính trường.
+ */
+export const listContainers = <ThrowOnError extends boolean = false>(options?: Options<ListContainersData, ThrowOnError>): RequestResult<ListContainersResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListContainersResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/containers',
+    ...options
+});
+
+/**
+ * Get Container
+ *
+ * Tra cứu một số container: mọi lượt vào cảng (mới nhất trước), mỗi lượt có ô hiện
+ * tại, điều kiện xếp/giao, lý do bị giữ, cảnh báo đang mở và vòng đời (mọi sự kiện vị
+ * trí theo thứ tự ghi). Chỉ đọc.
+ *
+ * `number` nhận khoảng trắng và chữ thường (`tcxu 075954 3`). Sai mẫu hoặc sai chữ số
+ * kiểm tra: 422 VALIDATION_ERROR ở `number`; chưa từng có lượt nào: 404 NOT_FOUND.
+ */
+export const getContainer = <ThrowOnError extends boolean = false>(options: Options<GetContainerData, ThrowOnError>): RequestResult<GetContainerResponses, unknown, ThrowOnError> => (options.client ?? client).get<GetContainerResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/containers/{number}',
+    ...options
 });
 
 /**

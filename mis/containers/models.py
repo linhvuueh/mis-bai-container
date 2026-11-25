@@ -11,6 +11,7 @@ from django.db.models import DateTimeField
 from django.db.models import DecimalField
 from django.db.models import ForeignKey
 from django.db.models import Func
+from django.db.models import Index
 from django.db.models import JSONField
 from django.db.models import Model
 from django.db.models import PositiveIntegerField
@@ -74,6 +75,9 @@ MAX_TEMPERATURE_C = Decimal("30.0")
 
 # Tên ràng buộc được services đọc khi hai lần tạo lượt đồng thời cùng số container.
 OPEN_NUMBER_UNIQUE = "containers_container_open_number_unique"
+# Index btree trên số container của mọi lượt, kể cả lượt đã đóng: tra cứu theo số
+# (story 2.9). Unique một phần ở trên chỉ phủ các lượt đang mở.
+NUMBER_INDEX = "containers_number_idx"
 
 
 class Container(Model):
@@ -158,6 +162,7 @@ class Container(Model):
     class Meta:
         verbose_name = "Container (lượt)"
         verbose_name_plural = "Container (lượt)"
+        indexes = [Index(fields=["number"], name=NUMBER_INDEX)]
         constraints = [
             UniqueConstraint(
                 fields=["number"],

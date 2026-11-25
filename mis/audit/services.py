@@ -7,6 +7,8 @@
   (OperationEvent), chỉ `yard.services` gọi, trong transaction của `@entrypoint`.
 - `last_position_events()` (story 2.8): sự kiện PLACE/MOVE gần nhất tới một ô của
   từng lượt container, cho panel ô của mặt cắt bay (`reporting`). Chỉ đọc.
+- `events_for_containers()` (story 2.9): mọi sự kiện vị trí của các lượt container,
+  cho vòng đời ở tra cứu container (`reporting`). Chỉ đọc.
 
 `audit` chỉ import `common` (AD-4).
 """
@@ -47,6 +49,7 @@ if TYPE_CHECKING:
     from mis.common.actors import Actor
     from mis.common.actors import ActorKind
     from mis.common.pagination import Page
+    from mis.common.rules.slot import Slot
 
 
 def record(  # noqa: PLR0913 (đủ các phần của một bản ghi AD-10, gọi bằng tên)
@@ -309,4 +312,69 @@ def last_position_events(
         )
         for pair in asked.get(tuple(key), []):
             result[pair] = event
+    return result
+
+
+@dataclass(frozen=True, slots=True)
+class ContainerEvent:
+    """Một sự kiện vị trí trong vòng đời một lượt container (story 2.9). Không có tác
+    nhân hay dữ liệu cá nhân: chỉ loại, nguồn, ô, nơi rời bãi, nguồn gợi ý ô, sự kiện bị
+    hoàn tác, thời điểm."""
+
+    id: int
+    kind: EventKind
+    cause: EventCause
+    # Ô nguồn (MOVE, REMOVE) và ô đích (PLACE, MOVE); không có thì None.
+    src: Slot | None
+    dst: Slot | None
+    # Chỉ REMOVE.
+    exit_via: YardExit | None
+    suggestion_source: str | None
+    reverses_id: int | None
+    occurred_at: datetime
+
+
+def events_for_containers(
+    container_ids: Iterable[int],
+) -> dict[int, list[ContainerEvent]]:
+    """Mọi OperationEvent của các lượt container theo id lượt, mỗi lượt theo `id` tăng
+    dần (thứ tự ghi; `occurred_at` có thể trùng nhau). Lượt không có sự kiện nào thì
+    không có khóa. Một câu SQL dù bao nhiêu lượt, bao nhiêu sự kiện; không có id nào
+    thì không truy vấn. Chỉ đọc, không cần transaction."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return {}
+    rows = (
+        OperationEvent.objects.filter(container_id__in=ids)
+        .order_by("container_id", "id")
+        .values(
+            "id",
+            "container_id",
+            "kind",
+            "cause",
+            "src_block_code",
+            *SOURCE_SLOT.columns,
+            "dst_block_code",
+            *TARGET_SLOT.columns,
+            "exit_via",
+            "suggestion_source",
+            "reverses_id",
+            "occurred_at",
+        )
+    )
+    result: dict[int, list[ContainerEvent]] = {}
+    for row in rows:
+        result.setdefault(row["container_id"], []).append(
+            ContainerEvent(
+                id=row["id"],
+                kind=events.EventKind(row["kind"]),
+                cause=events.EventCause(row["cause"]),
+                src=SOURCE_SLOT.to_slot(row, row["src_block_code"]),
+                dst=TARGET_SLOT.to_slot(row, row["dst_block_code"]),
+                exit_via=events.YardExit(row["exit_via"]) if row["exit_via"] else None,
+                suggestion_source=row["suggestion_source"] or None,
+                reverses_id=row["reverses_id"],
+                occurred_at=row["occurred_at"],
+            ),
+        )
     return result

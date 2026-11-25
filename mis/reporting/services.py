@@ -8,7 +8,9 @@ module chủ (AD-4), không đọc ORM của module khác:
 - `get_yard_overview` (story 2.7): tổng quan bãi cho màn D1 (`catalog`, `yard`,
   `containers`);
 - `get_yard_block`, `get_yard_bay` (story 2.8): dải bay và mặt cắt một bay cho màn D2
-  (`catalog`, `yard`, `containers`, `audit`).
+  (`catalog`, `yard`, `containers`, `audit`);
+- `list_containers`, `get_container` (story 2.9): danh sách container có lọc và tra
+  cứu một số container kèm vòng đời cho màn D7 (`containers`, `yard`, `audit`).
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ from mis.common.errors import ErrorCode
 from mis.common.permissions import permissions_for
 from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
+from mis.containers.rules import iso6346
+from mis.containers.rules.visit import VisitOrdering
 from mis.identity import services as identity_services
 from mis.reporting.rules import overview as overview_rules
 from mis.yard import services as yard_services
@@ -38,11 +42,16 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Iterator
     from datetime import datetime
+    from decimal import Decimal
 
     from mis.catalog.rules.layout import BlockDirection
     from mis.catalog.rules.layout import SpecialZone
     from mis.common.roles import Role
+    from mis.containers.rules.eligibility import HoldReason
     from mis.containers.rules.facts import CargoKind
+    from mis.containers.rules.visit import CustomsStatus
+    from mis.containers.rules.visit import ExitVia
+    from mis.containers.rules.visit import Stage
     from mis.identity.models import User
 
 
@@ -400,4 +409,184 @@ def get_yard_bay(code: str, bay: int) -> YardBay:
         tiers=block.tiers,
         cells=cells,
         generated_at=timezone.now(),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tra cứu container và vòng đời (FR-18, NFR-01, màn D7; story 2.9).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ContainerListItem:
+    """Một dòng của danh sách container: lượt (`containers`) và ô hiện tại (`yard`)."""
+
+    id: int
+    number: str
+    number_display: str
+    stage: Stage
+    kind: CargoKind
+    direction: BlockDirection
+    vessel_visit: containers_services.VesselVisitOption | None
+    pod: str | None
+    customs_status: CustomsStatus
+    # Ô của claim OCCUPIED hiện tại; không nằm ở ô nào thì None.
+    slot: Slot | None
+    load_eligible: bool
+    deliver_eligible: bool
+    held: bool
+    open_alert_count: int
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ContainerList:
+    items: list[ContainerListItem]
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class ContainerVisit:
+    """Một lượt của một số container: dữ kiện và điều kiện (`containers`), ô hiện tại
+    (`yard`), các sự kiện vị trí theo thứ tự ghi (`audit`)."""
+
+    id: int
+    number: str
+    number_display: str
+    stage: Stage
+    kind: CargoKind
+    direction: BlockDirection
+    vessel_visit: containers_services.VesselVisitOption | None
+    pod: str | None
+    customs_status: CustomsStatus
+    slot: Slot | None
+    load_eligible: bool
+    deliver_eligible: bool
+    held: bool
+    created_at: datetime
+    exit_via: ExitVia | None
+    vgm_kg: int | None
+    imdg_class: str | None
+    set_temperature_c: Decimal | None
+    held_reasons: tuple[HoldReason, ...]
+    open_alerts: tuple[containers_services.OpenAlert, ...]
+    events: list[audit_services.ContainerEvent]
+
+
+@dataclass(frozen=True, slots=True)
+class ContainerLookup:
+    number: str
+    number_display: str
+    # Lượt mới nhất trước.
+    visits: list[ContainerVisit]
+
+
+def list_containers(  # noqa: PLR0913 (bộ lọc của danh sách, gọi bằng tên)
+    *,
+    stages: Iterable[Stage] = (),
+    vessel_visit_ids: Iterable[int] = (),
+    held: bool | None = None,
+    q: str | None = None,
+    ordering: VisitOrdering = VisitOrdering.CREATED_AT_DESC,
+    limit: int,
+    offset: int = 0,
+) -> ContainerList:
+    """Danh sách container cho GET /api/containers: lọc, sắp, đếm, phân trang trong
+    CSDL (`containers.services.list_visits`), kèm ô hiện tại
+    (`yard.services.occupied_slots`).
+    Không truyền giai đoạn thì chỉ lượt đang mở. Chỉ đọc, trong một snapshot; số câu SQL
+    cố định, không phụ thuộc số lượt.
+
+    `q` là đoạn số container gõ dở: bỏ khoảng trắng, viết hoa, 1-11 chữ cái không dấu
+    hoặc chữ số; sai thì 422 `VALIDATION_ERROR` ở trường `q`.
+    """
+    fragment = None
+    if q is not None:
+        if problem := iso6346.check_search(q):
+            raise DomainError(ErrorCode.VALIDATION_ERROR, fields={"q": [problem]})
+        fragment = iso6346.normalize_number(q)
+    with _snapshot():
+        page = containers_services.list_visits(
+            stages=stages,
+            vessel_visit_ids=vessel_visit_ids,
+            held=held,
+            fragment=fragment,
+            ordering=ordering,
+            limit=limit,
+            offset=offset,
+        )
+        slots = yard_services.occupied_slots(row.id for row in page.items)
+    return ContainerList(
+        items=[
+            ContainerListItem(
+                id=row.id,
+                number=row.number,
+                number_display=row.number_display,
+                stage=row.stage,
+                kind=row.kind,
+                direction=row.direction,
+                vessel_visit=row.vessel_visit,
+                pod=row.pod,
+                customs_status=row.customs_status,
+                slot=slots.get(row.id),
+                load_eligible=row.load_eligible,
+                deliver_eligible=row.deliver_eligible,
+                held=row.held,
+                open_alert_count=row.open_alert_count,
+                created_at=row.created_at,
+            )
+            for row in page.items
+        ],
+        count=page.count,
+    )
+
+
+def get_container(number: str) -> ContainerLookup:
+    """Mọi lượt của một số container cho GET /api/containers/{number}, lượt mới nhất
+    trước, mỗi lượt kèm ô hiện tại và vòng đời (mọi OperationEvent theo `id`).
+
+    `number` chuẩn hóa qua `containers.rules.iso6346` (nhận khoảng trắng, chữ thường);
+    sai mẫu hoặc sai chữ số kiểm tra thì 422 `VALIDATION_ERROR` ở trường `number`, chưa
+    có lượt nào thì 404 `NOT_FOUND`. Chỉ đọc, trong một snapshot; số câu SQL cố định,
+    không phụ thuộc số lượt hay số sự kiện.
+    """
+    if problem := iso6346.check_number(number):
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields={"number": [problem]})
+    normalized = iso6346.normalize_number(number)
+    with _snapshot():
+        visits = containers_services.visits_of_number(normalized)
+        if not visits:
+            raise DomainError(ErrorCode.NOT_FOUND)
+        ids = [visit.id for visit in visits]
+        slots = yard_services.occupied_slots(ids)
+        events = audit_services.events_for_containers(ids)
+    return ContainerLookup(
+        number=normalized,
+        number_display=iso6346.format_number_display(normalized),
+        visits=[
+            ContainerVisit(
+                id=visit.id,
+                number=visit.number,
+                number_display=visit.number_display,
+                stage=visit.stage,
+                kind=visit.kind,
+                direction=visit.direction,
+                vessel_visit=visit.vessel_visit,
+                pod=visit.pod,
+                customs_status=visit.customs_status,
+                slot=slots.get(visit.id),
+                load_eligible=visit.load_eligible,
+                deliver_eligible=visit.deliver_eligible,
+                held=visit.held,
+                created_at=visit.created_at,
+                exit_via=visit.exit_via,
+                vgm_kg=visit.vgm_kg,
+                imdg_class=visit.imdg_class,
+                set_temperature_c=visit.set_temperature_c,
+                held_reasons=visit.held_reasons,
+                open_alerts=visit.open_alerts,
+                events=events.get(visit.id, []),
+            )
+            for visit in visits
+        ],
     )

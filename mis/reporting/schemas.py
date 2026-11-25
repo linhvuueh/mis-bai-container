@@ -13,14 +13,21 @@ from pydantic import field_validator
 from pydantic_core import PydanticCustomError
 
 from mis.audit.rules.events import EventCause
+from mis.audit.rules.events import EventKind
+from mis.audit.rules.events import YardExit
 from mis.catalog.rules.layout import BlockDirection
 from mis.catalog.rules.layout import SpecialZone
+from mis.common.pagination import DEFAULT_LIMIT
+from mis.common.pagination import MAX_LIMIT
 from mis.common.roles import Role
 from mis.common.schemas import SlotSchema
 from mis.containers.rules.eligibility import HoldCode
 from mis.containers.rules.facts import CargoKind
 from mis.containers.rules.visit import AlertKind
 from mis.containers.rules.visit import CustomsStatus
+from mis.containers.rules.visit import ExitVia
+from mis.containers.rules.visit import Stage
+from mis.containers.rules.visit import VisitOrdering
 from mis.yard.rules.hc import ClaimKind
 
 
@@ -51,6 +58,22 @@ MAX_POD_LENGTH = 20
 
 VesselVisitId = Annotated[int, Field(ge=1, le=MAX_VESSEL_VISIT_ID)]
 Pod = Annotated[str, Field(max_length=MAX_POD_LENGTH)]
+
+
+def first_error_only(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+    """Thân của validator `mode="wrap"` cho trường danh sách lặp được: lỗi đầu tiên, báo
+    ở chính trường, giữ loại lỗi và `ctx` để có câu tiếng Việt. Câu gốc đi qua `ctx`
+    (mẫu cố định), không dùng làm mẫu: dấu ngoặc nhọn trong câu không bị hiểu là chỗ
+    điền."""
+    try:
+        return handler(value)
+    except ValidationError as error:
+        first = error.errors()[0]
+        raise PydanticCustomError(
+            first["type"],
+            "{msg}",
+            {**(first.get("ctx") or {}), "msg": first["msg"]},
+        ) from None
 
 
 class YardOverviewQuery(Schema):
@@ -87,18 +110,8 @@ class YardOverviewQuery(Schema):
         handler: ValidatorFunctionWrapHandler,
     ) -> Any:
         """Giá trị sai ở lần lặp nào cũng báo lỗi ở chính trường (`kind`, không phải
-        `kind.1`): lỗi đầu tiên, giữ loại lỗi và `ctx` để có câu tiếng Việt. Câu gốc
-        đi qua `ctx` (mẫu cố định), không dùng làm mẫu: dấu ngoặc nhọn trong câu không
-        bị hiểu là chỗ điền."""
-        try:
-            return handler(value)
-        except ValidationError as error:
-            first = error.errors()[0]
-            raise PydanticCustomError(
-                first["type"],
-                "{msg}",
-                {**(first.get("ctx") or {}), "msg": first["msg"]},
-            ) from None
+        `kind.1`), xem `first_error_only`."""
+        return first_error_only(value, handler)
 
 
 class BlockOverviewOut(Schema):
@@ -318,3 +331,175 @@ class YardBayOut(Schema):
         description="Mọi ô có claim trong bay, sắp theo row rồi tier.",
     )
     generated_at: datetime = Field(description="Giờ máy chủ lúc đọc.")
+
+
+# ---------------------------------------------------------------------------
+# Tra cứu container và vòng đời (FR-18, NFR-01, màn D7; story 2.9):
+# GET /api/containers và GET /api/containers/{number}.
+# ---------------------------------------------------------------------------
+
+# Cận trên của `offset`: `offset + limit` phải vừa bigint của PostgreSQL (vượt thì
+# 422, không 500); cùng cận với danh sách tài khoản.
+MAX_OFFSET = 2**63 - 1 - MAX_LIMIT
+
+
+class ContainerListQuery(Schema):
+    """Tham số query của `GET /api/containers`, đều không bắt buộc. Lọc lặp được (vd.
+    `?stage=IN_YARD&stage=EXPECTED`): trong cùng một loại lọc thì OR, giữa các loại thì
+    AND. Mỗi loại lọc tối đa 50 giá trị; sai thì 422 ở chính trường."""
+
+    limit: int = Field(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT)
+    offset: int = Field(0, ge=0, le=MAX_OFFSET)
+    vessel_visit_id: list[VesselVisitId] = Field(
+        default_factory=list,
+        max_length=MAX_FILTER_VALUES,
+        description=(
+            "Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp lượt nào."
+        ),
+    )
+    stage: list[Stage] = Field(
+        default_factory=list,
+        max_length=MAX_FILTER_VALUES,
+        description=(
+            "Giai đoạn. Không truyền thì chỉ lượt chưa đóng (không DEPARTED/VOID); "
+            "truyền thì đúng các giai đoạn đó, kể cả lượt đã đóng."
+        ),
+    )
+    held: bool | None = Field(
+        None,
+        description=(
+            "`true`: chỉ lượt bị giữ; `false`: chỉ lượt không bị giữ; không truyền "
+            "thì không lọc."
+        ),
+    )
+    q: str | None = Field(
+        None,
+        description=(
+            "Đoạn số container gõ dở, khớp ở bất kỳ vị trí nào: máy chủ bỏ mọi khoảng "
+            "trắng và viết hoa; cần 1-11 chữ cái không dấu hoặc chữ số, sai thì 422 ở "
+            "`q`."
+        ),
+    )
+    ordering: VisitOrdering = Field(
+        VisitOrdering.CREATED_AT_DESC,
+        description=(
+            "Thứ tự: `number`, `-number`, `created_at`, `-created_at` (mặc định, mới "
+            "nhất trước); `-` là giảm dần."
+        ),
+    )
+
+    @field_validator("vessel_visit_id", "stage", mode="wrap")
+    @classmethod
+    def one_error_per_field(
+        cls,
+        value: Any,
+        handler: ValidatorFunctionWrapHandler,
+    ) -> Any:
+        """Lỗi đầu tiên, ở chính trường (`first_error_only`)."""
+        return first_error_only(value, handler)
+
+
+class ContainerListItemOut(Schema):
+    """Một dòng của danh sách container. Không có dữ liệu cá nhân, không có số seal."""
+
+    id: int = Field(description="Id lượt container.")
+    number: str = Field(description="Số container dạng lưu: liền, chữ hoa.")
+    number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
+    stage: Stage = Field(
+        description="Giai đoạn: EXPECTED, IN_YARD, ON_TRUCK, DEPARTED, VOID.",
+    )
+    kind: CargoKind = Field(description="Loại hàng: GP, RF, DG.")
+    direction: BlockDirection = Field(description="Hướng hàng: xuất, nhập, rỗng.")
+    vessel_visit: VesselVisitOptionOut | None = Field(
+        description="Chuyến của lượt (`TÊN TÀU / SỐ CHUYẾN`); chưa gán thì null.",
+    )
+    pod: str | None = Field(description="Cảng đích; không có thì null.")
+    customs_status: CustomsStatus
+    slot: SlotSchema | None = Field(
+        description="Ô container đang nằm (claim OCCUPIED); không ở ô nào thì null.",
+    )
+    load_eligible: bool = Field(description="Đủ điều kiện xếp.")
+    deliver_eligible: bool = Field(description="Đủ điều kiện giao.")
+    held: bool = Field(
+        description=(
+            "Bị giữ: hàng xuất khi không đủ điều kiện xếp, hàng nhập và rỗng khi "
+            "không đủ điều kiện giao."
+        ),
+    )
+    open_alert_count: int = Field(description="Số cảnh báo đang mở.")
+    created_at: datetime = Field(description="Thời điểm tạo lượt.")
+
+
+class ContainerPageOut(Schema):
+    """Một trang lượt container."""
+
+    items: list[ContainerListItemOut]
+    count: int = Field(description="Tổng số lượt khớp lọc (mọi trang).")
+
+
+class ContainerEventOut(Schema):
+    """Một sự kiện vị trí của lượt. Không có tác nhân hay dữ liệu cá nhân."""
+
+    id: int
+    kind: EventKind = Field(description="PLACE (đặt), MOVE (dời), REMOVE (nhấc).")
+    cause: EventCause = Field(
+        description="Nguồn thao tác: SEED, IMPORT, ORDER, CORRECTION, UNDO.",
+    )
+    src: SlotSchema | None = Field(
+        description="Ô nguồn (MOVE, REMOVE); không thì null.",
+    )
+    dst: SlotSchema | None = Field(description="Ô đích (PLACE, MOVE); không thì null.")
+    exit_via: YardExit | None = Field(
+        description="Nơi rời bãi khi nhấc (REMOVE): VESSEL (lên tàu), TRUCK (lên xe).",
+    )
+    suggestion_source: str | None = Field(
+        description="Nguồn gợi ý ô (vd. OPTIMIZER); không có thì null.",
+    )
+    reverses_id: int | None = Field(
+        description="Sự kiện bị hoàn tác (id); chỉ có ở cause UNDO.",
+    )
+    occurred_at: datetime
+
+
+class ContainerVisitOut(Schema):
+    """Một lượt vào cảng của số container, kèm vòng đời."""
+
+    id: int = Field(description="Id lượt container.")
+    number: str
+    number_display: str
+    stage: Stage
+    kind: CargoKind
+    direction: BlockDirection
+    vessel_visit: VesselVisitOptionOut | None
+    pod: str | None
+    customs_status: CustomsStatus
+    slot: SlotSchema | None = Field(
+        description="Ô container đang nằm (claim OCCUPIED); không ở ô nào thì null.",
+    )
+    load_eligible: bool
+    deliver_eligible: bool
+    held: bool
+    created_at: datetime = Field(description="Thời điểm tạo lượt.")
+    exit_via: ExitVia | None = Field(
+        description="Nơi rời cảng (chỉ khi DEPARTED): VESSEL (tàu), GATE (cổng).",
+    )
+    vgm_kg: int | None
+    imdg_class: str | None = Field(description="Lớp IMDG (chỉ hàng DG).")
+    set_temperature_c: float | None = Field(
+        description="Nhiệt độ cài đặt (°C, chỉ hàng RF).",
+    )
+    held_reasons: list[HoldReasonOut] = Field(description="Rỗng khi không bị giữ.")
+    open_alerts: list[OpenAlertOut] = Field(
+        description="Cảnh báo đang mở, theo thứ tự mở.",
+    )
+    events: list[ContainerEventOut] = Field(
+        description="Mọi sự kiện vị trí của lượt, theo thứ tự ghi (id tăng dần).",
+    )
+
+
+class ContainerLookupOut(Schema):
+    number: str = Field(description="Số container đã chuẩn hóa: liền, chữ hoa.")
+    number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
+    visits: list[ContainerVisitOut] = Field(
+        description="Mọi lượt của số container, mới nhất trước.",
+    )

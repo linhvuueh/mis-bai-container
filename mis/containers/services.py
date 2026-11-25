@@ -21,6 +21,9 @@ import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự gh
   tổng quan bãi (story 2.7, `reporting`).
 - `panel_facts`: dữ kiện, điều kiện xếp/giao và Alert đang mở của nhiều lượt cho
   panel ô của mặt cắt bay (story 2.8, `reporting`).
+- `list_visits`, `visits_of_number`: một trang lượt đã lọc và sắp (có "bị giữ" bằng
+  SQL), và mọi lượt của một số container, cho tra cứu container (story 2.9,
+  `reporting`).
 """
 
 from __future__ import annotations
@@ -34,10 +37,14 @@ from django.conf import settings
 from django.db import IntegrityError
 from django.db import transaction
 from django.db.models import BooleanField
+from django.db.models import Count
 from django.db.models import Exists
 from django.db.models import ExpressionWrapper
+from django.db.models import IntegerField
 from django.db.models import OuterRef
 from django.db.models import Q
+from django.db.models import Subquery
+from django.db.models.functions import Coalesce
 
 from mis.catalog import services as catalog_services
 from mis.catalog.rules.layout import BlockDirection
@@ -61,11 +68,13 @@ from mis.containers.rules.visit import AlertStatus
 from mis.containers.rules.visit import CustomsStatus
 from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
+from mis.containers.rules.visit import VisitOrdering
 from mis.containers.rules.visit import VisitPurpose
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Mapping
+    from datetime import datetime
     from decimal import Decimal
 
     from django.db.models import QuerySet
@@ -634,22 +643,11 @@ def panel_facts(
         return {}
     limit = _max_vgm_kg(max_vgm_kg)
     containers = Container.objects.filter(pk__in=ids).select_related("vessel_visit")
-    alerts: dict[int, list[tuple[str, str, object]]] = {}
-    open_alerts = (
-        Alert.objects.filter(container_id__in=ids, status=AlertStatus.OPEN.value)
-        .order_by("container_id", "pk")
-        .values_list("container_id", "kind", "detail", "data")
-    )
-    for container_id, kind, detail, data in open_alerts:
-        alerts.setdefault(container_id, []).append((kind, detail, data))
+    alerts = _open_alerts_by_container(ids)
     result: dict[int, PanelFacts] = {}
     for container in containers:
         own = alerts.get(container.pk, [])
-        eligibility = eligibility_rules.evaluate(
-            _eligibility_facts(container, [(kind, data) for kind, _, data in own]),
-            max_vgm_kg=limit,
-        )
-        visit = container.vessel_visit
+        eligibility = _evaluate_with(container, own, limit)
         result[container.pk] = PanelFacts(
             id=container.pk,
             number=container.number,
@@ -657,12 +655,7 @@ def panel_facts(
             serial=serial_number(container.number),
             kind=CargoKind(container.kind),
             direction=BlockDirection(container.direction),
-            vessel_visit=None
-            if visit is None
-            else VesselVisitOption(
-                id=visit.pk,
-                label=visit_code(visit.vessel_name, visit.voyage_no),
-            ),
+            vessel_visit=_visit_option(container),
             pod=_none_if_blank(container.pod),
             vgm_kg=container.vgm_kg,
             imdg_class=_none_if_blank(container.imdg_class),
@@ -672,9 +665,253 @@ def panel_facts(
             deliver_eligible=eligibility.deliver_ok,
             held=eligibility.held,
             held_reasons=eligibility.held_reasons,
-            open_alerts=tuple(
-                OpenAlert(kind=AlertKind(kind), detail=detail)
-                for kind, detail, _ in own
+            open_alerts=_open_alert_views(own),
+        )
+    return result
+
+
+type _OwnAlerts = list[tuple[str, str, object]]
+
+
+def _open_alerts_by_container(ids: list[int]) -> dict[int, _OwnAlerts]:
+    """`(loại, câu, data)` các Alert OPEN theo lượt, theo thứ tự mở; một câu SQL."""
+    alerts: dict[int, _OwnAlerts] = {}
+    open_alerts = (
+        Alert.objects.filter(container_id__in=ids, status=AlertStatus.OPEN.value)
+        .order_by("container_id", "pk")
+        .values_list("container_id", "kind", "detail", "data")
+    )
+    for container_id, kind, detail, data in open_alerts:
+        alerts.setdefault(container_id, []).append((kind, detail, data))
+    return alerts
+
+
+def _evaluate_with(
+    container: Container,
+    own: _OwnAlerts,
+    limit: int,
+) -> eligibility_rules.Eligibility:
+    return eligibility_rules.evaluate(
+        _eligibility_facts(container, [(kind, data) for kind, _, data in own]),
+        max_vgm_kg=limit,
+    )
+
+
+def _open_alert_views(own: _OwnAlerts) -> tuple[OpenAlert, ...]:
+    return tuple(
+        OpenAlert(kind=AlertKind(kind), detail=detail) for kind, detail, _ in own
+    )
+
+
+def _visit_option(container: Container) -> VesselVisitOption | None:
+    """Chuyến của lượt (đã nạp qua `select_related("vessel_visit")`), hoặc None."""
+    visit = container.vessel_visit
+    if visit is None:
+        return None
+    return VesselVisitOption(
+        id=visit.pk,
+        label=visit_code(visit.vessel_name, visit.voyage_no),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tra cứu container (FR-18, màn D7; story 2.9). Chỉ đọc.
+# ---------------------------------------------------------------------------
+
+# Thứ tự của danh sách lượt; `id` cuối cùng để thứ tự không đổi giữa các trang (nhiều
+# lượt có thể cùng `created_at`, vd. seed ghi trong một transaction).
+VISIT_ORDER_BY: dict[VisitOrdering, tuple[str, ...]] = {
+    VisitOrdering.NUMBER: ("number", "-created_at", "-id"),
+    VisitOrdering.NUMBER_DESC: ("-number", "-created_at", "-id"),
+    VisitOrdering.CREATED_AT: ("created_at", "id"),
+    VisitOrdering.CREATED_AT_DESC: ("-created_at", "-id"),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class VisitRow:
+    """Một dòng của danh sách lượt. `load_eligible`, `deliver_eligible`, `held` tính
+    bằng SQL (`annotate_eligibility`), cùng kết luận với `rules.eligibility.evaluate()`.
+    Không có dữ liệu cá nhân, không có số seal."""
+
+    id: int
+    number: str
+    number_display: str
+    stage: Stage
+    kind: CargoKind
+    direction: BlockDirection
+    vessel_visit: VesselVisitOption | None
+    pod: str | None
+    customs_status: CustomsStatus
+    load_eligible: bool
+    deliver_eligible: bool
+    held: bool
+    open_alert_count: int
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class VisitPage:
+    items: list[VisitRow]
+    # Tổng số lượt khớp lọc (mọi trang).
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class VisitDetail:
+    """Một lượt của một số container cho tra cứu: dữ kiện, giai đoạn, nơi rời, điều kiện
+    xếp/giao và lý do bị giữ (đúng `rules.eligibility.evaluate()`), Alert đang mở.
+    Không có dữ liệu cá nhân, không có số seal."""
+
+    id: int
+    number: str
+    number_display: str
+    stage: Stage
+    kind: CargoKind
+    direction: BlockDirection
+    vessel_visit: VesselVisitOption | None
+    pod: str | None
+    customs_status: CustomsStatus
+    load_eligible: bool
+    deliver_eligible: bool
+    held: bool
+    created_at: datetime
+    exit_via: ExitVia | None
+    vgm_kg: int | None
+    imdg_class: str | None
+    set_temperature_c: Decimal | None
+    held_reasons: tuple[eligibility_rules.HoldReason, ...]
+    # Theo thứ tự mở (id tăng).
+    open_alerts: tuple[OpenAlert, ...]
+
+
+def list_visits(  # noqa: PLR0913 (bộ lọc của danh sách, gọi bằng tên)
+    *,
+    stages: Iterable[Stage] = (),
+    vessel_visit_ids: Iterable[int] = (),
+    held: bool | None = None,
+    fragment: str | None = None,
+    ordering: VisitOrdering = VisitOrdering.CREATED_AT_DESC,
+    limit: int,
+    offset: int = 0,
+    max_vgm_kg: int | None = None,
+) -> VisitPage:
+    """Một trang lượt đã lọc, sắp và đếm trong CSDL (AD-8); hai câu SQL (đếm, trang) dù
+    bao nhiêu lượt. Chỉ đọc.
+
+    - `stages` rỗng: chỉ lượt đang mở (không DEPARTED/VOID); có thì đúng các giai đoạn
+      đó, kể cả lượt đã đóng.
+    - `vessel_visit_ids`: lượt của các chuyến đó (OR); rỗng thì không lọc. Id ngoài
+      khoảng bigint thì không khớp.
+    - `held`: lọc theo "bị giữ" (`annotate_eligibility`); None thì không lọc.
+    - `fragment`: đoạn đã chuẩn hóa (`rules.iso6346.check_search`), khớp bất kỳ vị trí
+      nào của số container.
+    Giữa các loại lọc là AND. `limit` (>= 1) và `offset` (>= 0) đã được schema kiểm;
+    giá trị ngoài khoảng là lỗi lập trình.
+    """
+    if limit < 1 or offset < 0:
+        msg = f"limit phải >= 1 và offset >= 0, nhận {limit}, {offset}."
+        raise ValueError(msg)
+    wanted_stages = {Stage(stage).value for stage in stages}
+    wanted_visits = set(vessel_visit_ids)
+    queryset = Container.objects.all()
+    if wanted_stages:
+        queryset = queryset.filter(stage__in=sorted(wanted_stages))
+    else:
+        queryset = queryset.exclude(stage__in=CLOSED_STAGE_VALUES)
+    if wanted_visits:
+        visits = sorted(value for value in wanted_visits if 1 <= value <= MAX_ID)
+        queryset = queryset.filter(vessel_visit_id__in=visits)
+    if fragment is not None:
+        queryset = queryset.filter(number__contains=fragment)
+    queryset = annotate_eligibility(queryset, max_vgm_kg=max_vgm_kg)
+    if held is not None:
+        queryset = queryset.filter(is_held=held)
+    count = queryset.count()
+    open_count = (
+        Alert.objects.filter(container=OuterRef("pk"), status=AlertStatus.OPEN.value)
+        .order_by()
+        .values("container")
+        .annotate(count=Count("pk"))
+        .values("count")
+    )
+    rows = (
+        queryset.select_related("vessel_visit")
+        .annotate(
+            open_alert_count=Coalesce(
+                Subquery(open_count, output_field=IntegerField()),
+                0,
+            ),
+        )
+        .order_by(*VISIT_ORDER_BY[VisitOrdering(ordering)])[offset : offset + limit]
+    )
+    return VisitPage(
+        items=[
+            VisitRow(
+                id=row.pk,
+                number=row.number,
+                number_display=format_number_display(row.number),
+                stage=Stage(row.stage),
+                kind=CargoKind(row.kind),
+                direction=BlockDirection(row.direction),
+                vessel_visit=_visit_option(row),
+                pod=_none_if_blank(row.pod),
+                customs_status=CustomsStatus(row.customs_status),
+                load_eligible=row.load_eligible,
+                deliver_eligible=row.deliver_eligible,
+                held=row.is_held,
+                open_alert_count=row.open_alert_count,
+                created_at=row.created_at,
+            )
+            for row in rows
+        ],
+        count=count,
+    )
+
+
+def visits_of_number(
+    number: str,
+    *,
+    max_vgm_kg: int | None = None,
+) -> list[VisitDetail]:
+    """Mọi lượt (mọi giai đoạn) của số container `number` (dạng lưu: liền, chữ hoa; bên
+    gọi đã chuẩn hóa và kiểm), lượt mới nhất trước (`created_at` rồi `id` giảm). Hai
+    câu SQL dù bao nhiêu lượt: Container (kèm chuyến qua khóa ngoại), Alert OPEN; không
+    có lượt nào thì chỉ một câu. Chỉ đọc."""
+    limit = _max_vgm_kg(max_vgm_kg)
+    containers = list(
+        Container.objects.filter(number=number)
+        .select_related("vessel_visit")
+        .order_by("-created_at", "-id"),
+    )
+    if not containers:
+        return []
+    alerts = _open_alerts_by_container([container.pk for container in containers])
+    result = []
+    for container in containers:
+        own = alerts.get(container.pk, [])
+        eligibility = _evaluate_with(container, own, limit)
+        result.append(
+            VisitDetail(
+                id=container.pk,
+                number=container.number,
+                number_display=format_number_display(container.number),
+                stage=Stage(container.stage),
+                kind=CargoKind(container.kind),
+                direction=BlockDirection(container.direction),
+                vessel_visit=_visit_option(container),
+                pod=_none_if_blank(container.pod),
+                customs_status=CustomsStatus(container.customs_status),
+                load_eligible=eligibility.load_ok,
+                deliver_eligible=eligibility.deliver_ok,
+                held=eligibility.held,
+                created_at=container.created_at,
+                exit_via=ExitVia(container.exit_via) if container.exit_via else None,
+                vgm_kg=container.vgm_kg,
+                imdg_class=_none_if_blank(container.imdg_class),
+                set_temperature_c=container.set_temperature_c,
+                held_reasons=eligibility.held_reasons,
+                open_alerts=_open_alert_views(own),
             ),
         )
     return result

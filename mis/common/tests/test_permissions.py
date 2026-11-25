@@ -152,6 +152,10 @@ def test_current_rows():
         "get_yard_bay": frozenset(
             {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
         ),
+        "list_containers": frozenset(
+            {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE},
+        ),
+        "get_container": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -553,6 +557,15 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "get_yard_bay": (
         "get",
         "/api/yard/blocks/F5/bays/31",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    # Chưa có container: danh sách rỗng, 200 (chỉ đọc).
+    "list_containers": ("get", "/api/containers", None, HTTPStatus.OK),
+    # Số hợp lệ chưa từng vào cảng: 404 (chỉ đọc).
+    "get_container": (
+        "get",
+        "/api/containers/TCXU0759543",
         None,
         HTTPStatus.NOT_FOUND,
     ),

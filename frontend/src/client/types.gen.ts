@@ -907,6 +907,319 @@ export type CompanyPatchIn = {
 };
 
 /**
+ * ContainerEventOut
+ *
+ * Một sự kiện vị trí của lượt. Không có tác nhân hay dữ liệu cá nhân.
+ */
+export type ContainerEventOut = {
+    /**
+     * Nguồn thao tác: SEED, IMPORT, ORDER, CORRECTION, UNDO.
+     */
+    cause: EventCause;
+    /**
+     * Ô đích (PLACE, MOVE); không thì null.
+     */
+    dst: SlotSchema | null;
+    /**
+     * Nơi rời bãi khi nhấc (REMOVE): VESSEL (lên tàu), TRUCK (lên xe).
+     */
+    exit_via: YardExit | null;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * PLACE (đặt), MOVE (dời), REMOVE (nhấc).
+     */
+    kind: EventKind;
+    /**
+     * Occurred At
+     */
+    occurred_at: string;
+    /**
+     * Reverses Id
+     *
+     * Sự kiện bị hoàn tác (id); chỉ có ở cause UNDO.
+     */
+    reverses_id: number | null;
+    /**
+     * Ô nguồn (MOVE, REMOVE); không thì null.
+     */
+    src: SlotSchema | null;
+    /**
+     * Suggestion Source
+     *
+     * Nguồn gợi ý ô (vd. OPTIMIZER); không có thì null.
+     */
+    suggestion_source: string | null;
+};
+
+/**
+ * ContainerListItemOut
+ *
+ * Một dòng của danh sách container. Không có dữ liệu cá nhân, không có số seal.
+ */
+export type ContainerListItemOut = {
+    /**
+     * Created At
+     *
+     * Thời điểm tạo lượt.
+     */
+    created_at: string;
+    customs_status: CustomsStatus;
+    /**
+     * Deliver Eligible
+     *
+     * Đủ điều kiện giao.
+     */
+    deliver_eligible: boolean;
+    /**
+     * Hướng hàng: xuất, nhập, rỗng.
+     */
+    direction: BlockDirection;
+    /**
+     * Held
+     *
+     * Bị giữ: hàng xuất khi không đủ điều kiện xếp, hàng nhập và rỗng khi không đủ điều kiện giao.
+     */
+    held: boolean;
+    /**
+     * Id
+     *
+     * Id lượt container.
+     */
+    id: number;
+    /**
+     * Loại hàng: GP, RF, DG.
+     */
+    kind: CargoKind;
+    /**
+     * Load Eligible
+     *
+     * Đủ điều kiện xếp.
+     */
+    load_eligible: boolean;
+    /**
+     * Number
+     *
+     * Số container dạng lưu: liền, chữ hoa.
+     */
+    number: string;
+    /**
+     * Number Display
+     *
+     * Dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    number_display: string;
+    /**
+     * Open Alert Count
+     *
+     * Số cảnh báo đang mở.
+     */
+    open_alert_count: number;
+    /**
+     * Pod
+     *
+     * Cảng đích; không có thì null.
+     */
+    pod: string | null;
+    /**
+     * Ô container đang nằm (claim OCCUPIED); không ở ô nào thì null.
+     */
+    slot: SlotSchema | null;
+    /**
+     * Giai đoạn: EXPECTED, IN_YARD, ON_TRUCK, DEPARTED, VOID.
+     */
+    stage: Stage;
+    /**
+     * Chuyến của lượt (`TÊN TÀU / SỐ CHUYẾN`); chưa gán thì null.
+     */
+    vessel_visit: VesselVisitOptionOut | null;
+};
+
+/**
+ * ContainerListQuery
+ *
+ * Tham số query của `GET /api/containers`, đều không bắt buộc. Lọc lặp được (vd.
+ * `?stage=IN_YARD&stage=EXPECTED`): trong cùng một loại lọc thì OR, giữa các loại thì
+ * AND. Mỗi loại lọc tối đa 50 giá trị; sai thì 422 ở chính trường.
+ */
+export type ContainerListQuery = {
+    /**
+     * Held
+     *
+     * `true`: chỉ lượt bị giữ; `false`: chỉ lượt không bị giữ; không truyền thì không lọc.
+     */
+    held?: boolean | null;
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Offset
+     */
+    offset?: number;
+    /**
+     * VisitOrdering
+     *
+     * Thứ tự của danh sách lượt (story 2.9): theo số container hoặc thời điểm tạo
+     * lượt, `-` là giảm dần.
+     */
+    ordering?: 'number' | '-number' | 'created_at' | '-created_at';
+    /**
+     * Q
+     *
+     * Đoạn số container gõ dở, khớp ở bất kỳ vị trí nào: máy chủ bỏ mọi khoảng trắng và viết hoa; cần 1-11 chữ cái không dấu hoặc chữ số, sai thì 422 ở `q`.
+     */
+    q?: string | null;
+    /**
+     * Stage
+     *
+     * Giai đoạn. Không truyền thì chỉ lượt chưa đóng (không DEPARTED/VOID); truyền thì đúng các giai đoạn đó, kể cả lượt đã đóng.
+     */
+    stage?: Array<'EXPECTED' | 'IN_YARD' | 'ON_TRUCK' | 'DEPARTED' | 'VOID'>;
+    /**
+     * Vessel Visit Id
+     *
+     * Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp lượt nào.
+     */
+    vessel_visit_id?: Array<number>;
+};
+
+/**
+ * ContainerLookupOut
+ */
+export type ContainerLookupOut = {
+    /**
+     * Number
+     *
+     * Số container đã chuẩn hóa: liền, chữ hoa.
+     */
+    number: string;
+    /**
+     * Number Display
+     *
+     * Dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    number_display: string;
+    /**
+     * Visits
+     *
+     * Mọi lượt của số container, mới nhất trước.
+     */
+    visits: Array<ContainerVisitOut>;
+};
+
+/**
+ * ContainerPageOut
+ *
+ * Một trang lượt container.
+ */
+export type ContainerPageOut = {
+    /**
+     * Count
+     *
+     * Tổng số lượt khớp lọc (mọi trang).
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<ContainerListItemOut>;
+};
+
+/**
+ * ContainerVisitOut
+ *
+ * Một lượt vào cảng của số container, kèm vòng đời.
+ */
+export type ContainerVisitOut = {
+    /**
+     * Created At
+     *
+     * Thời điểm tạo lượt.
+     */
+    created_at: string;
+    customs_status: CustomsStatus;
+    /**
+     * Deliver Eligible
+     */
+    deliver_eligible: boolean;
+    direction: BlockDirection;
+    /**
+     * Events
+     *
+     * Mọi sự kiện vị trí của lượt, theo thứ tự ghi (id tăng dần).
+     */
+    events: Array<ContainerEventOut>;
+    /**
+     * Nơi rời cảng (chỉ khi DEPARTED): VESSEL (tàu), GATE (cổng).
+     */
+    exit_via: ExitVia | null;
+    /**
+     * Held
+     */
+    held: boolean;
+    /**
+     * Held Reasons
+     *
+     * Rỗng khi không bị giữ.
+     */
+    held_reasons: Array<HoldReasonOut>;
+    /**
+     * Id
+     *
+     * Id lượt container.
+     */
+    id: number;
+    /**
+     * Imdg Class
+     *
+     * Lớp IMDG (chỉ hàng DG).
+     */
+    imdg_class: string | null;
+    kind: CargoKind;
+    /**
+     * Load Eligible
+     */
+    load_eligible: boolean;
+    /**
+     * Number
+     */
+    number: string;
+    /**
+     * Number Display
+     */
+    number_display: string;
+    /**
+     * Open Alerts
+     *
+     * Cảnh báo đang mở, theo thứ tự mở.
+     */
+    open_alerts: Array<OpenAlertOut>;
+    /**
+     * Pod
+     */
+    pod: string | null;
+    /**
+     * Set Temperature C
+     *
+     * Nhiệt độ cài đặt (°C, chỉ hàng RF).
+     */
+    set_temperature_c: number | null;
+    /**
+     * Ô container đang nằm (claim OCCUPIED); không ở ô nào thì null.
+     */
+    slot: SlotSchema | null;
+    stage: Stage;
+    vessel_visit: VesselVisitOptionOut | null;
+    /**
+     * Vgm Kg
+     */
+    vgm_kg: number | null;
+};
+
+/**
  * CustomsStatus
  *
  * Trạng thái hải quan.
@@ -1037,6 +1350,20 @@ export type EquipmentUpdateIn = {
  * liệu mẫu.
  */
 export type EventCause = 'ORDER' | 'IMPORT' | 'CORRECTION' | 'UNDO' | 'SEED';
+
+/**
+ * EventKind
+ *
+ * Loại thao tác vị trí.
+ */
+export type EventKind = 'PLACE' | 'MOVE' | 'REMOVE';
+
+/**
+ * ExitVia
+ *
+ * Nơi container rời cảng (chỉ có khi DEPARTED).
+ */
+export type ExitVia = 'VESSEL' | 'GATE';
 
 /**
  * HoldCode
@@ -1307,6 +1634,13 @@ export type SlotSchema = {
 export type SpecialZone = 'NONE' | 'REEFER' | 'DG';
 
 /**
+ * Stage
+ *
+ * Giai đoạn của một lượt (AD-8).
+ */
+export type Stage = 'EXPECTED' | 'IN_YARD' | 'ON_TRUCK' | 'DEPARTED' | 'VOID';
+
+/**
  * VesselVisitCreateIn
  *
  * Thêm một chuyến: mọi trường bắt buộc. Không cần lý do.
@@ -1545,6 +1879,14 @@ export type VesselVisitUpdateIn = {
 };
 
 /**
+ * VisitOrdering
+ *
+ * Thứ tự của danh sách lượt (story 2.9): theo số container hoặc thời điểm tạo
+ * lượt, `-` là giảm dần.
+ */
+export type VisitOrdering = 'number' | '-number' | 'created_at' | '-created_at';
+
+/**
  * YardBayOut
  */
 export type YardBayOut = {
@@ -1663,6 +2005,13 @@ export type YardBlockSummaryOut = {
      */
     tier_limit: number;
 };
+
+/**
+ * YardExit
+ *
+ * Nơi container rời bãi khi nhấc (REMOVE): lên tàu, hoặc lên xe ra cổng.
+ */
+export type YardExit = 'VESSEL' | 'TRUCK';
 
 /**
  * YardOverviewOut
@@ -2038,6 +2387,83 @@ export type UpdateBlockLayoutResponses = {
 };
 
 export type UpdateBlockLayoutResponse = UpdateBlockLayoutResponses[keyof UpdateBlockLayoutResponses];
+
+export type ListContainersData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Vessel Visit Id
+         *
+         * Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp lượt nào.
+         */
+        vessel_visit_id?: Array<number>;
+        /**
+         * Stage
+         *
+         * Giai đoạn. Không truyền thì chỉ lượt chưa đóng (không DEPARTED/VOID); truyền thì đúng các giai đoạn đó, kể cả lượt đã đóng.
+         */
+        stage?: Array<'EXPECTED' | 'IN_YARD' | 'ON_TRUCK' | 'DEPARTED' | 'VOID'>;
+        /**
+         * Held
+         *
+         * `true`: chỉ lượt bị giữ; `false`: chỉ lượt không bị giữ; không truyền thì không lọc.
+         */
+        held?: boolean | null;
+        /**
+         * Q
+         *
+         * Đoạn số container gõ dở, khớp ở bất kỳ vị trí nào: máy chủ bỏ mọi khoảng trắng và viết hoa; cần 1-11 chữ cái không dấu hoặc chữ số, sai thì 422 ở `q`.
+         */
+        q?: string | null;
+        /**
+         * VisitOrdering
+         *
+         * Thứ tự của danh sách lượt (story 2.9): theo số container hoặc thời điểm tạo
+         * lượt, `-` là giảm dần.
+         */
+        ordering?: 'number' | '-number' | 'created_at' | '-created_at';
+    };
+    url: '/api/containers';
+};
+
+export type ListContainersResponses = {
+    /**
+     * OK
+     */
+    200: ContainerPageOut;
+};
+
+export type ListContainersResponse = ListContainersResponses[keyof ListContainersResponses];
+
+export type GetContainerData = {
+    body?: never;
+    path: {
+        /**
+         * Number
+         */
+        number: string;
+    };
+    query?: never;
+    url: '/api/containers/{number}';
+};
+
+export type GetContainerResponses = {
+    /**
+     * OK
+     */
+    200: ContainerLookupOut;
+};
+
+export type GetContainerResponse = GetContainerResponses[keyof GetContainerResponses];
 
 export type ListEquipmentData = {
     body?: never;

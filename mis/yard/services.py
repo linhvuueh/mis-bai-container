@@ -21,7 +21,8 @@ của `containers`, `catalog`, `audit`: chỉ gọi services của chúng.
 - `occupancy_by_block` (story 2.7) đếm claim `OCCUPIED` theo block và theo bay cho
   tổng quan bãi;
 - `bay_counts`, `bay_claims` (story 2.8): số claim `OCCUPIED`/`RESERVED` theo bay của
-  một block (dải bay D2) và mọi claim của một bay (mặt cắt D2).
+  một block (dải bay D2) và mọi claim của một bay (mặt cắt D2);
+- `occupied_slots` (story 2.9): ô `OCCUPIED` hiện tại của nhiều lượt (tra cứu D7).
 """
 
 from __future__ import annotations
@@ -50,6 +51,7 @@ from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.locks import LockNamespace
 from mis.common.locks import advisory_xact_lock
+from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
 from mis.containers.rules.visit import STAGE_LABELS
 from mis.containers.rules.visit import ExitVia
@@ -66,7 +68,6 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
     from mis.common.actors import Actor
-    from mis.common.rules.slot import Slot
     from mis.containers.models import Container
 
 # Số lần thử khi container vừa bị dời sang block khác giữa lúc đọc không khóa và lúc
@@ -763,3 +764,39 @@ def bay_claims(block_id: int, bay: int) -> list[BayClaim]:
         )
         for row, tier, kind, container_id, holder_order_id in rows
     ]
+
+
+# ---------------------------------------------------------------------------
+# Vị trí hiện tại của container cho tra cứu container (FR-18, màn D7; story 2.9).
+# Chỉ đọc.
+# ---------------------------------------------------------------------------
+
+
+def occupied_slots(container_ids: Iterable[int]) -> dict[int, Slot]:
+    """Ô của claim `OCCUPIED` hiện tại theo id lượt (lượt không nằm ở ô nào thì không có
+    khóa; claim `RESERVED` không tính). Hai câu SQL dù bao nhiêu lượt: claim, rồi mã
+    block (qua `catalog.services`); không có id nào thì không truy vấn, không có claim
+    nào thì một câu. Không khóa: bên gọi cần khớp với các câu khác thì chạy trong một
+    transaction REPEATABLE READ. Block không đọc được mã thì bỏ qua."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return {}
+    rows = list(
+        SlotClaim.objects.filter(
+            kind=hc.ClaimKind.OCCUPIED.value,
+            container_id__in=ids,
+        ).values_list("container_id", "block_id", *CLAIM_SLOT.columns),
+    )
+    if not rows:
+        return {}
+    codes = {
+        block_id: block.code
+        for block_id, block in catalog_services.block_snapshots(
+            {row[1] for row in rows},
+        ).items()
+    }
+    return {
+        container_id: Slot(codes[block_id], bay, row, tier)
+        for container_id, block_id, bay, row, tier in rows
+        if block_id in codes
+    }

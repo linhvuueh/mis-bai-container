@@ -1336,6 +1336,530 @@
         "title": "CompanyPatchIn",
         "type": "object"
       },
+      "ContainerEventOut": {
+        "description": "Một sự kiện vị trí của lượt. Không có tác nhân hay dữ liệu cá nhân.",
+        "properties": {
+          "cause": {
+            "$ref": "#/components/schemas/EventCause",
+            "description": "Nguồn thao tác: SEED, IMPORT, ORDER, CORRECTION, UNDO."
+          },
+          "dst": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích (PLACE, MOVE); không thì null."
+          },
+          "exit_via": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YardExit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nơi rời bãi khi nhấc (REMOVE): VESSEL (lên tàu), TRUCK (lên xe)."
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EventKind",
+            "description": "PLACE (đặt), MOVE (dời), REMOVE (nhấc)."
+          },
+          "occurred_at": {
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "reverses_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sự kiện bị hoàn tác (id); chỉ có ở cause UNDO.",
+            "title": "Reverses Id"
+          },
+          "src": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô nguồn (MOVE, REMOVE); không thì null."
+          },
+          "suggestion_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nguồn gợi ý ô (vd. OPTIMIZER); không có thì null.",
+            "title": "Suggestion Source"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "cause",
+          "src",
+          "dst",
+          "exit_via",
+          "suggestion_source",
+          "reverses_id",
+          "occurred_at"
+        ],
+        "title": "ContainerEventOut",
+        "type": "object"
+      },
+      "ContainerListItemOut": {
+        "description": "Một dòng của danh sách container. Không có dữ liệu cá nhân, không có số seal.",
+        "properties": {
+          "created_at": {
+            "description": "Thời điểm tạo lượt.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "customs_status": {
+            "$ref": "#/components/schemas/CustomsStatus"
+          },
+          "deliver_eligible": {
+            "description": "Đủ điều kiện giao.",
+            "title": "Deliver Eligible",
+            "type": "boolean"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/BlockDirection",
+            "description": "Hướng hàng: xuất, nhập, rỗng."
+          },
+          "held": {
+            "description": "Bị giữ: hàng xuất khi không đủ điều kiện xếp, hàng nhập và rỗng khi không đủ điều kiện giao.",
+            "title": "Held",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Id lượt container.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CargoKind",
+            "description": "Loại hàng: GP, RF, DG."
+          },
+          "load_eligible": {
+            "description": "Đủ điều kiện xếp.",
+            "title": "Load Eligible",
+            "type": "boolean"
+          },
+          "number": {
+            "description": "Số container dạng lưu: liền, chữ hoa.",
+            "title": "Number",
+            "type": "string"
+          },
+          "number_display": {
+            "description": "Dạng hiển thị, vd. `TCXU 075954 3`.",
+            "title": "Number Display",
+            "type": "string"
+          },
+          "open_alert_count": {
+            "description": "Số cảnh báo đang mở.",
+            "title": "Open Alert Count",
+            "type": "integer"
+          },
+          "pod": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cảng đích; không có thì null.",
+            "title": "Pod"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô container đang nằm (claim OCCUPIED); không ở ô nào thì null."
+          },
+          "stage": {
+            "$ref": "#/components/schemas/Stage",
+            "description": "Giai đoạn: EXPECTED, IN_YARD, ON_TRUCK, DEPARTED, VOID."
+          },
+          "vessel_visit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VesselVisitOptionOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chuyến của lượt (`TÊN TÀU / SỐ CHUYẾN`); chưa gán thì null."
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "number_display",
+          "stage",
+          "kind",
+          "direction",
+          "vessel_visit",
+          "pod",
+          "customs_status",
+          "slot",
+          "load_eligible",
+          "deliver_eligible",
+          "held",
+          "open_alert_count",
+          "created_at"
+        ],
+        "title": "ContainerListItemOut",
+        "type": "object"
+      },
+      "ContainerListQuery": {
+        "description": "Tham số query của `GET /api/containers`, đều không bắt buộc. Lọc lặp được (vd.\n`?stage=IN_YARD&stage=EXPECTED`): trong cùng một loại lọc thì OR, giữa các loại thì\nAND. Mỗi loại lọc tối đa 50 giá trị; sai thì 422 ở chính trường.",
+        "properties": {
+          "held": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`true`: chỉ lượt bị giữ; `false`: chỉ lượt không bị giữ; không truyền thì không lọc.",
+            "title": "Held"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "maximum": 9223372036854775607,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "ordering": {
+            "allOf": [
+              {
+                "description": "Thứ tự của danh sách lượt (story 2.9): theo số container hoặc thời điểm tạo\nlượt, `-` là giảm dần.",
+                "enum": [
+                  "number",
+                  "-number",
+                  "created_at",
+                  "-created_at"
+                ],
+                "title": "VisitOrdering",
+                "type": "string"
+              }
+            ],
+            "default": "-created_at",
+            "description": "Thứ tự: `number`, `-number`, `created_at`, `-created_at` (mặc định, mới nhất trước); `-` là giảm dần."
+          },
+          "q": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Đoạn số container gõ dở, khớp ở bất kỳ vị trí nào: máy chủ bỏ mọi khoảng trắng và viết hoa; cần 1-11 chữ cái không dấu hoặc chữ số, sai thì 422 ở `q`.",
+            "title": "Q"
+          },
+          "stage": {
+            "description": "Giai đoạn. Không truyền thì chỉ lượt chưa đóng (không DEPARTED/VOID); truyền thì đúng các giai đoạn đó, kể cả lượt đã đóng.",
+            "items": {
+              "description": "Giai đoạn của một lượt (AD-8).",
+              "enum": [
+                "EXPECTED",
+                "IN_YARD",
+                "ON_TRUCK",
+                "DEPARTED",
+                "VOID"
+              ],
+              "title": "Stage",
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Stage",
+            "type": "array"
+          },
+          "vessel_visit_id": {
+            "description": "Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp lượt nào.",
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxItems": 50,
+            "title": "Vessel Visit Id",
+            "type": "array"
+          }
+        },
+        "title": "ContainerListQuery",
+        "type": "object"
+      },
+      "ContainerLookupOut": {
+        "properties": {
+          "number": {
+            "description": "Số container đã chuẩn hóa: liền, chữ hoa.",
+            "title": "Number",
+            "type": "string"
+          },
+          "number_display": {
+            "description": "Dạng hiển thị, vd. `TCXU 075954 3`.",
+            "title": "Number Display",
+            "type": "string"
+          },
+          "visits": {
+            "description": "Mọi lượt của số container, mới nhất trước.",
+            "items": {
+              "$ref": "#/components/schemas/ContainerVisitOut"
+            },
+            "title": "Visits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "number",
+          "number_display",
+          "visits"
+        ],
+        "title": "ContainerLookupOut",
+        "type": "object"
+      },
+      "ContainerPageOut": {
+        "description": "Một trang lượt container.",
+        "properties": {
+          "count": {
+            "description": "Tổng số lượt khớp lọc (mọi trang).",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ContainerListItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "ContainerPageOut",
+        "type": "object"
+      },
+      "ContainerVisitOut": {
+        "description": "Một lượt vào cảng của số container, kèm vòng đời.",
+        "properties": {
+          "created_at": {
+            "description": "Thời điểm tạo lượt.",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "customs_status": {
+            "$ref": "#/components/schemas/CustomsStatus"
+          },
+          "deliver_eligible": {
+            "title": "Deliver Eligible",
+            "type": "boolean"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/BlockDirection"
+          },
+          "events": {
+            "description": "Mọi sự kiện vị trí của lượt, theo thứ tự ghi (id tăng dần).",
+            "items": {
+              "$ref": "#/components/schemas/ContainerEventOut"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "exit_via": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExitVia"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nơi rời cảng (chỉ khi DEPARTED): VESSEL (tàu), GATE (cổng)."
+          },
+          "held": {
+            "title": "Held",
+            "type": "boolean"
+          },
+          "held_reasons": {
+            "description": "Rỗng khi không bị giữ.",
+            "items": {
+              "$ref": "#/components/schemas/HoldReasonOut"
+            },
+            "title": "Held Reasons",
+            "type": "array"
+          },
+          "id": {
+            "description": "Id lượt container.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "imdg_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lớp IMDG (chỉ hàng DG).",
+            "title": "Imdg Class"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CargoKind"
+          },
+          "load_eligible": {
+            "title": "Load Eligible",
+            "type": "boolean"
+          },
+          "number": {
+            "title": "Number",
+            "type": "string"
+          },
+          "number_display": {
+            "title": "Number Display",
+            "type": "string"
+          },
+          "open_alerts": {
+            "description": "Cảnh báo đang mở, theo thứ tự mở.",
+            "items": {
+              "$ref": "#/components/schemas/OpenAlertOut"
+            },
+            "title": "Open Alerts",
+            "type": "array"
+          },
+          "pod": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pod"
+          },
+          "set_temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nhiệt độ cài đặt (°C, chỉ hàng RF).",
+            "title": "Set Temperature C"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô container đang nằm (claim OCCUPIED); không ở ô nào thì null."
+          },
+          "stage": {
+            "$ref": "#/components/schemas/Stage"
+          },
+          "vessel_visit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VesselVisitOptionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vgm_kg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vgm Kg"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "number_display",
+          "stage",
+          "kind",
+          "direction",
+          "vessel_visit",
+          "pod",
+          "customs_status",
+          "slot",
+          "load_eligible",
+          "deliver_eligible",
+          "held",
+          "created_at",
+          "exit_via",
+          "vgm_kg",
+          "imdg_class",
+          "set_temperature_c",
+          "held_reasons",
+          "open_alerts",
+          "events"
+        ],
+        "title": "ContainerVisitOut",
+        "type": "object"
+      },
       "CustomsStatus": {
         "description": "Trạng thái hải quan.",
         "enum": [
@@ -1497,6 +2021,25 @@
           "SEED"
         ],
         "title": "EventCause",
+        "type": "string"
+      },
+      "EventKind": {
+        "description": "Loại thao tác vị trí.",
+        "enum": [
+          "PLACE",
+          "MOVE",
+          "REMOVE"
+        ],
+        "title": "EventKind",
+        "type": "string"
+      },
+      "ExitVia": {
+        "description": "Nơi container rời cảng (chỉ có khi DEPARTED).",
+        "enum": [
+          "VESSEL",
+          "GATE"
+        ],
+        "title": "ExitVia",
         "type": "string"
       },
       "HoldCode": {
@@ -1857,6 +2400,18 @@
         "title": "SpecialZone",
         "type": "string"
       },
+      "Stage": {
+        "description": "Giai đoạn của một lượt (AD-8).",
+        "enum": [
+          "EXPECTED",
+          "IN_YARD",
+          "ON_TRUCK",
+          "DEPARTED",
+          "VOID"
+        ],
+        "title": "Stage",
+        "type": "string"
+      },
       "VesselVisitCreateIn": {
         "description": "Thêm một chuyến: mọi trường bắt buộc. Không cần lý do.",
         "properties": {
@@ -2169,6 +2724,17 @@
         "title": "VesselVisitUpdateIn",
         "type": "object"
       },
+      "VisitOrdering": {
+        "description": "Thứ tự của danh sách lượt (story 2.9): theo số container hoặc thời điểm tạo\nlượt, `-` là giảm dần.",
+        "enum": [
+          "number",
+          "-number",
+          "created_at",
+          "-created_at"
+        ],
+        "title": "VisitOrdering",
+        "type": "string"
+      },
       "YardBayOut": {
         "properties": {
           "bay": {
@@ -2316,6 +2882,15 @@
         ],
         "title": "YardBlockSummaryOut",
         "type": "object"
+      },
+      "YardExit": {
+        "description": "Nơi container rời bãi khi nhấc (REMOVE): lên tàu, hoặc lên xe ra cổng.",
+        "enum": [
+          "VESSEL",
+          "TRUCK"
+        ],
+        "title": "YardExit",
+        "type": "string"
       },
       "YardOverviewOut": {
         "properties": {
@@ -3100,6 +3675,197 @@
         "summary": "Update Block Layout",
         "tags": [
           "blocks"
+        ]
+      }
+    },
+    "/api/containers": {
+      "get": {
+        "description": "Danh sách lượt container cho D7, lọc theo chuyến, giai đoạn, bị giữ và đoạn số\ncontainer (`q`), sắp theo số hoặc thời điểm tạo, phân trang `limit`/`offset`. Không\ntruyền `stage` thì chỉ lượt chưa đóng. Mỗi dòng có ô hiện tại, điều kiện xếp/giao,\ncờ bị giữ, số cảnh báo đang mở. Chỉ đọc.\n\nLọc hoặc thứ tự sai: 422 VALIDATION_ERROR ở chính trường.",
+        "operationId": "list_containers",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775607,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp lượt nào.",
+            "in": "query",
+            "name": "vessel_visit_id",
+            "required": false,
+            "schema": {
+              "description": "Id chuyến (1 đến 2^53 - 1); chuyến không tồn tại thì không khớp lượt nào.",
+              "items": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "maxItems": 50,
+              "title": "Vessel Visit Id",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Giai đoạn. Không truyền thì chỉ lượt chưa đóng (không DEPARTED/VOID); truyền thì đúng các giai đoạn đó, kể cả lượt đã đóng.",
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "description": "Giai đoạn. Không truyền thì chỉ lượt chưa đóng (không DEPARTED/VOID); truyền thì đúng các giai đoạn đó, kể cả lượt đã đóng.",
+              "items": {
+                "description": "Giai đoạn của một lượt (AD-8).",
+                "enum": [
+                  "EXPECTED",
+                  "IN_YARD",
+                  "ON_TRUCK",
+                  "DEPARTED",
+                  "VOID"
+                ],
+                "title": "Stage",
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Stage",
+              "type": "array"
+            }
+          },
+          {
+            "description": "`true`: chỉ lượt bị giữ; `false`: chỉ lượt không bị giữ; không truyền thì không lọc.",
+            "in": "query",
+            "name": "held",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: chỉ lượt bị giữ; `false`: chỉ lượt không bị giữ; không truyền thì không lọc.",
+              "title": "Held"
+            }
+          },
+          {
+            "description": "Đoạn số container gõ dở, khớp ở bất kỳ vị trí nào: máy chủ bỏ mọi khoảng trắng và viết hoa; cần 1-11 chữ cái không dấu hoặc chữ số, sai thì 422 ở `q`.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Đoạn số container gõ dở, khớp ở bất kỳ vị trí nào: máy chủ bỏ mọi khoảng trắng và viết hoa; cần 1-11 chữ cái không dấu hoặc chữ số, sai thì 422 ở `q`.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Thứ tự: `number`, `-number`, `created_at`, `-created_at` (mặc định, mới nhất trước); `-` là giảm dần.",
+            "in": "query",
+            "name": "ordering",
+            "required": false,
+            "schema": {
+              "allOf": [
+                {
+                  "description": "Thứ tự của danh sách lượt (story 2.9): theo số container hoặc thời điểm tạo\nlượt, `-` là giảm dần.",
+                  "enum": [
+                    "number",
+                    "-number",
+                    "created_at",
+                    "-created_at"
+                  ],
+                  "title": "VisitOrdering",
+                  "type": "string"
+                }
+              ],
+              "default": "-created_at",
+              "description": "Thứ tự: `number`, `-number`, `created_at`, `-created_at` (mặc định, mới nhất trước); `-` là giảm dần."
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerPageOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Containers",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/containers/{number}": {
+      "get": {
+        "description": "Tra cứu một số container: mọi lượt vào cảng (mới nhất trước), mỗi lượt có ô hiện\ntại, điều kiện xếp/giao, lý do bị giữ, cảnh báo đang mở và vòng đời (mọi sự kiện vị\ntrí theo thứ tự ghi). Chỉ đọc.\n\n`number` nhận khoảng trắng và chữ thường (`tcxu 075954 3`). Sai mẫu hoặc sai chữ số\nkiểm tra: 422 VALIDATION_ERROR ở `number`; chưa từng có lượt nào: 404 NOT_FOUND.",
+        "operationId": "get_container",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerLookupOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Container",
+        "tags": [
+          "containers"
         ]
       }
     },

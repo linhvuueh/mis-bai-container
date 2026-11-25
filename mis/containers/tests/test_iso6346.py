@@ -99,3 +99,31 @@ def test_serial_number_is_the_six_digits_between_prefix_and_check_digit():
     assert iso6346.serial_number("TCXU0759543") == "075954"
     assert iso6346.serial_number(" tcxu 075954 3 ") == "075954"
     assert iso6346.serial_number("abc 12") is None
+
+
+# ------------------------------------------------------------------------------------
+# Đoạn tìm kiếm (story 2.9).
+# ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "normalized"),
+    [
+        ("0759", "0759"),
+        ("tcxu 07", "TCXU07"),
+        (" T ", "T"),
+        ("TCXU0759543", "TCXU0759543"),
+        ("x\t1\n2", "X12"),
+    ],
+)
+def test_valid_search_fragments(text, normalized):
+    assert iso6346.check_search(text) is None
+    assert iso6346.normalize_number(text) == normalized
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "   ", "TC-X", "TCXU07595431", "Đ12", "ß", "TCX%", "0759_"],
+)
+def test_invalid_search_fragments(text):
+    assert iso6346.check_search(text) == iso6346.SEARCH_INVALID

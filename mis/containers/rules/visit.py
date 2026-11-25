@@ -11,6 +11,7 @@ DEPARTED/VOID); lượt đã xong thì lượt sau cùng số là dòng mới.
   đã có giá trị khác thì giữ giá trị cũ và báo lệch (không ghi đè ngầm);
   `mismatch_alert`, `vgm_alert` là câu và dữ liệu của Alert.
 - `check_transition`: bảng chuyển `stage`.
+- `VisitOrdering`: các thứ tự của danh sách lượt (story 2.9).
 
 Tên trường là tên của dữ liệu vào `ensure_visit` (`containers.services`).
 """
@@ -89,6 +90,16 @@ class VisitPurpose(StrEnum):
 
     ARRIVAL = "ARRIVAL"
     VESSEL_LOAD = "VESSEL_LOAD"
+
+
+class VisitOrdering(StrEnum):
+    """Thứ tự của danh sách lượt (story 2.9): theo số container hoặc thời điểm tạo
+    lượt, `-` là giảm dần."""
+
+    NUMBER = "number"
+    NUMBER_DESC = "-number"
+    CREATED_AT = "created_at"
+    CREATED_AT_DESC = "-created_at"
 
 
 # Lượt đã xong: không còn giữ số container (unique một phần của CSDL).

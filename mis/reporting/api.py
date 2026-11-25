@@ -7,6 +7,9 @@ from ninja import Query
 from ninja import Router
 
 from mis.reporting import services
+from mis.reporting.schemas import ContainerListQuery
+from mis.reporting.schemas import ContainerLookupOut
+from mis.reporting.schemas import ContainerPageOut
 from mis.reporting.schemas import MeOut
 from mis.reporting.schemas import YardBayOut
 from mis.reporting.schemas import YardBlockOut
@@ -72,3 +75,45 @@ def get_yard_bay(request, code: str, bay: int):
     `code` không phân biệt hoa thường; mã lạ hoặc bay ngoài 1..bays: 404 NOT_FOUND.
     """
     return services.get_yard_bay(code, bay)
+
+
+@router.get(
+    "/containers",
+    response=ContainerPageOut,
+    operation_id="list_containers",
+    tags=["containers"],
+)
+def list_containers(request, query: Query[ContainerListQuery]):
+    """Danh sách lượt container cho D7, lọc theo chuyến, giai đoạn, bị giữ và đoạn số
+    container (`q`), sắp theo số hoặc thời điểm tạo, phân trang `limit`/`offset`. Không
+    truyền `stage` thì chỉ lượt chưa đóng. Mỗi dòng có ô hiện tại, điều kiện xếp/giao,
+    cờ bị giữ, số cảnh báo đang mở. Chỉ đọc.
+
+    Lọc hoặc thứ tự sai: 422 VALIDATION_ERROR ở chính trường.
+    """
+    return services.list_containers(
+        stages=query.stage,
+        vessel_visit_ids=query.vessel_visit_id,
+        held=query.held,
+        q=query.q,
+        ordering=query.ordering,
+        limit=query.limit,
+        offset=query.offset,
+    )
+
+
+@router.get(
+    "/containers/{number}",
+    response=ContainerLookupOut,
+    operation_id="get_container",
+    tags=["containers"],
+)
+def get_container(request, number: str):
+    """Tra cứu một số container: mọi lượt vào cảng (mới nhất trước), mỗi lượt có ô hiện
+    tại, điều kiện xếp/giao, lý do bị giữ, cảnh báo đang mở và vòng đời (mọi sự kiện vị
+    trí theo thứ tự ghi). Chỉ đọc.
+
+    `number` nhận khoảng trắng và chữ thường (`tcxu 075954 3`). Sai mẫu hoặc sai chữ số
+    kiểm tra: 422 VALIDATION_ERROR ở `number`; chưa từng có lượt nào: 404 NOT_FOUND.
+    """
+    return services.get_container(number)

@@ -95,6 +95,10 @@ PERMISSIONS: dict[str, Rule] = {
     "get_yard_bay": frozenset(
         {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
     ),
+    # FR-18 (PRD §6): tra cứu container và vòng đời (danh sách có lọc, chi tiết theo
+    # số; màn D7, story 2.9): Điều độ/Quản trị, Quản lý, GATE. Chỉ đọc.
+    "list_containers": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE}),
+    "get_container": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE}),
 }
 
 

@@ -10,6 +10,8 @@ Số container gồm 11 ký tự: 3 chữ mã chủ sở hữu, 1 chữ loại t
 - `check_number`: câu lỗi tiếng Việt của một số container, None là hợp lệ.
 - `format_number_display`: dạng hiển thị `TCXU 075954 3`; `serial_number`: 6 chữ số
   sê-ri (story 2.8).
+- `check_search`: câu lỗi của một đoạn số container gõ dở để tìm (`q` của danh sách
+  container, story 2.9), None là hợp lệ; `normalize_number` cho đoạn đã chuẩn hóa.
 """
 
 from __future__ import annotations
@@ -21,6 +23,8 @@ NUMBER_LENGTH = 11
 # Dạng lưu: 3 chữ chủ sở hữu, chữ loại thiết bị U/J/Z, 7 chữ số (6 sê-ri + kiểm tra).
 NUMBER_PATTERN = re.compile(r"[A-Z]{3}[UJZ][0-9]{7}")
 CHECK_DIGIT_MODULUS = 11
+# Đoạn tìm kiếm: 1-11 chữ cái hoa không dấu hoặc chữ số (sau khi chuẩn hóa).
+SEARCH_PATTERN = re.compile(r"[A-Z0-9]{1,11}")
 
 
 def _letter_values() -> dict[str, int]:
@@ -47,6 +51,9 @@ NUMBER_INVALID = (
 )
 CHECK_DIGIT_WRONG = (
     "Sai chữ số kiểm tra (ISO 6346). Kiểm lại từng ký tự của số container."
+)
+SEARCH_INVALID = (
+    "Nhập 1 đến 11 chữ cái không dấu hoặc chữ số của số container, vd. TCXU 0759."
 )
 
 
@@ -78,6 +85,15 @@ def check_number(text: str) -> str | None:
         return NUMBER_INVALID
     if check_digit(number[:-1]) != int(number[-1]):
         return CHECK_DIGIT_WRONG
+    return None
+
+
+def check_search(text: str) -> str | None:
+    """Câu lỗi của một đoạn số container để tìm (chuẩn hóa trước khi kiểm: bỏ mọi khoảng
+    trắng, viết hoa), None là hợp lệ. Đoạn hợp lệ gồm 1-11 chữ cái không dấu hoặc chữ
+    số, ở bất kỳ vị trí nào của số (không kiểm chữ số kiểm tra)."""
+    if SEARCH_PATTERN.fullmatch(normalize_number(text)) is None:
+        return SEARCH_INVALID
     return None
 
 
