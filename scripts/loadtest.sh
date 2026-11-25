@@ -15,11 +15,12 @@
 #    compose, gọi máy chủ đó theo tên container; header Host là localhost vì ALLOWED_HOSTS
 #    của settings local không có tên container.
 # 5. In tóm tắt của k6 (p95, p99, số request, đạt hay không), dừng máy chủ riêng. Mã thoát
-#    là mã của k6: 0 khi mọi threshold đạt, 99 khi có threshold trượt.
+#    là mã của k6: 0 khi mọi threshold đạt, 99 khi có threshold trượt, 108 khi k6 dừng sớm
+#    (thiếu biến, đăng nhập lỗi). Lỗi ở các bước trước k6 thoát mã 1.
 #
 # Biến tùy chọn: MIS_LOADTEST_DB, MIS_LOADTEST_WORKERS, VUS (mặc định 10), DURATION
-# (mặc định 60s). Muốn seed lại từ đầu: xóa CSDL (dc exec postgres dropdb ... mis_loadtest)
-# rồi chạy lại script.
+# (mặc định 60s). Muốn seed lại từ đầu: xóa CSDL đo rồi chạy lại script:
+#   docker compose -f docker-compose.local.yml exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" dropdb --host="$POSTGRES_HOST" --port="$POSTGRES_PORT" --username="$POSTGRES_USER" mis_loadtest'
 
 set -euo pipefail
 
@@ -40,6 +41,9 @@ step() {
 if [[ ! "$LOADTEST_DB" =~ ^[a-z_][a-z0-9_]{0,62}$ ]]; then
   fail "Tên CSDL '$LOADTEST_DB' không hợp lệ: chỉ gồm chữ thường không dấu, số, gạch dưới."
 fi
+# Lệnh xóa CSDL đo, in nguyên văn: biến POSTGRES_* được đọc trong container postgres.
+# shellcheck disable=SC2016
+DROP_COMMAND='docker compose -f docker-compose.local.yml exec -T postgres sh -c '\''PGPASSWORD="$POSTGRES_PASSWORD" dropdb --host="$POSTGRES_HOST" --port="$POSTGRES_PORT" --username="$POSTGRES_USER" '"$LOADTEST_DB"\'
 if [[ ! "$WORKERS" =~ ^[1-9][0-9]?$ ]]; then
   fail "MIS_LOADTEST_WORKERS phải là số nguyên 1-99, đang là '$WORKERS'."
 fi
@@ -77,7 +81,7 @@ containers="$(psql_query "$LOADTEST_DB" "SELECT count(*) FROM containers_contain
 if [[ "$containers" == "0" ]]; then
   echo "CSDL chưa có container: chạy seed_demo (khoảng 75 giây, không in gì tới khi xong)."
   dc_loadtest python manage.py seed_demo ||
-    fail "seed_demo lỗi (xem ở trên). CSDL '$LOADTEST_DB' phải mới (chỉ có tài khoản gốc); xóa nó rồi chạy lại script."
+    fail "seed_demo lỗi (xem ở trên). CSDL '$LOADTEST_DB' phải mới (chỉ có tài khoản gốc); xóa nó rồi chạy lại script: $DROP_COMMAND"
 else
   echo "Đã có dữ liệu, dùng lại."
 fi
@@ -98,7 +102,8 @@ until docker exec "$SERVER" python -c "import urllib.request; urllib.request.url
   sleep 2
 done
 network="$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}} {{end}}' "$SERVER" | awk '{print $1}')"
-MIS_DEMO_PASSWORD="$(docker exec "$SERVER" printenv MIS_DEMO_PASSWORD | tr -d '\r')"
+# printenv thoát 1 khi biến không có: `|| true` để câu báo thiếu ở dưới được in.
+MIS_DEMO_PASSWORD="$(docker exec "$SERVER" printenv MIS_DEMO_PASSWORD | tr -d '\r' || true)"
 export MIS_DEMO_PASSWORD
 if [[ -z "$MIS_DEMO_PASSWORD" ]]; then
   fail "Thiếu MIS_DEMO_PASSWORD trong .envs/.local/.django (mật khẩu của tài khoản demo)."
@@ -118,6 +123,7 @@ docker run --rm -i --network "$network" \
 step "5/5: dừng máy chủ đo"
 stop_server
 if ((k6_status != 0)); then
-  fail "k6 thoát mã $k6_status (99: có threshold trượt, xem tóm tắt ở trên)."
+  printf '\nLỖI: %s\n' "k6 thoát mã $k6_status (99: có threshold trượt; 108: k6 dừng sớm; xem tóm tắt ở trên)." >&2
+  exit "$k6_status"
 fi
 printf '\nXONG: mọi threshold đạt. Ghi kết quả vào docs/loadtest/2-9-tra-cuu-container.md.\n'

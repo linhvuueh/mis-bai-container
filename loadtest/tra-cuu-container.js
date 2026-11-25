@@ -19,7 +19,7 @@
 // với bộ lọc chọn ngẫu nhiên, một lần gọi chi tiết theo một số lấy từ danh sách, nghỉ
 // 0,5-1,5 giây.
 
-import { check, fail, sleep } from 'k6'
+import { check, sleep } from 'k6'
 import http from 'k6/http'
 import exec from 'k6/execution'
 
@@ -48,6 +48,12 @@ export const options = {
     'http_req_duration{endpoint:detail}': ['p(95)<2000'],
   },
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)', 'count'],
+}
+
+// Lỗi cấu hình hay đăng nhập dừng hẳn cả lượt đo (`exec.test.abort`), không để từng VU
+// thử lại liên tục (dồn đăng nhập sai, chạm khóa tạm).
+export function setup() {
+  if (!BASE_URL || !PASSWORD) exec.test.abort('Thiếu BASE_URL hoặc MIS_DEMO_PASSWORD.')
 }
 
 // Trạng thái riêng của từng người dùng ảo (mỗi VU có bản module riêng).
@@ -88,7 +94,7 @@ function login() {
     },
   )
   if (!check(response, { 'đăng nhập 200': (r) => r.status === 200 })) {
-    fail(`Không đăng nhập được ${username}: ${response.status} ${response.body}`)
+    exec.test.abort(`Không đăng nhập được ${username}: ${response.status} ${response.body}`)
   }
   // Id chuyến cho bộ lọc (API chuyến của 2.3A).
   const visits = http.get(`${BASE_URL}/api/vessel-visits?limit=200`, {
@@ -142,7 +148,6 @@ function listQuery() {
 }
 
 export default function () {
-  if (!BASE_URL || !PASSWORD) fail('Thiếu BASE_URL hoặc MIS_DEMO_PASSWORD.')
   if (!loggedIn) login()
 
   const list = http.get(`${BASE_URL}/api/containers${listQuery()}`, {
@@ -211,13 +216,15 @@ export function handleSummary(data) {
   const thresholds = thresholdsOk(m)
   const failedRate = m.http_req_failed ? m.http_req_failed.values.rate : 0
   const checks = m.checks ? m.checks.values : { passes: 0, fails: 0 }
+  // Dừng trước request đầu tiên (vd. thiếu biến môi trường) thì chưa có http_reqs.
+  const reqs = m.http_reqs ? m.http_reqs.values : { count: 0, rate: 0 }
   const text = [
     '',
     '==== Tóm tắt k6: tra cứu container ====',
     `Ngày (UTC): ${new Date().toISOString()}`,
     `Cấu hình: ${VUS} VU, ${DURATION}, đăng nhập một lần mỗi VU, nghỉ 0,5-1,5 giây mỗi vòng`,
     `Thời gian chạy: ${(data.state.testRunDurationMs / 1000).toFixed(1)} giây`,
-    `Tổng request: ${m.http_reqs.values.count} (${m.http_reqs.values.rate.toFixed(1)}/giây)`,
+    `Tổng request: ${reqs.count} (${reqs.rate.toFixed(1)}/giây)`,
     trendLine('Mọi request', m.http_req_duration),
     trendLine('Danh sách', m['http_req_duration{endpoint:list}']),
     trendLine('Chi tiết', m['http_req_duration{endpoint:detail}']),
@@ -225,7 +232,8 @@ export function handleSummary(data) {
     `Check: ${checks.passes} đạt, ${checks.fails} trượt`,
     'Threshold:',
     ...thresholds.lines,
-    `KẾT QUẢ: ${thresholds.ok ? 'ĐẠT' : 'KHÔNG ĐẠT'}`,
+    // Không có request nào (dừng sớm) thì không tính là đạt.
+    `KẾT QUẢ: ${thresholds.ok && reqs.count > 0 ? 'ĐẠT' : 'KHÔNG ĐẠT'}`,
     '',
   ].join('\n')
   return { stdout: text }

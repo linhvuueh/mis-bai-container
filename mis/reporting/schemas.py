@@ -414,7 +414,9 @@ class ContainerListItemOut(Schema):
         description="Chuyến của lượt (`TÊN TÀU / SỐ CHUYẾN`); chưa gán thì null.",
     )
     pod: str | None = Field(description="Cảng đích; không có thì null.")
-    customs_status: CustomsStatus
+    customs_status: CustomsStatus = Field(
+        description="Hải quan: CLEARED (đã thông quan), NOT_CLEARED.",
+    )
     slot: SlotSchema | None = Field(
         description="Ô container đang nằm (claim OCCUPIED); không ở ô nào thì null.",
     )
@@ -440,7 +442,7 @@ class ContainerPageOut(Schema):
 class ContainerEventOut(Schema):
     """Một sự kiện vị trí của lượt. Không có tác nhân hay dữ liệu cá nhân."""
 
-    id: int
+    id: int = Field(description="Id sự kiện (thứ tự ghi).")
     kind: EventKind = Field(description="PLACE (đặt), MOVE (dời), REMOVE (nhấc).")
     cause: EventCause = Field(
         description="Nguồn thao tác: SEED, IMPORT, ORDER, CORRECTION, UNDO.",
@@ -458,32 +460,43 @@ class ContainerEventOut(Schema):
     reverses_id: int | None = Field(
         description="Sự kiện bị hoàn tác (id); chỉ có ở cause UNDO.",
     )
-    occurred_at: datetime
+    occurred_at: datetime = Field(description="Thời điểm ghi sự kiện (giờ máy chủ).")
 
 
 class ContainerVisitOut(Schema):
     """Một lượt vào cảng của số container, kèm vòng đời."""
 
     id: int = Field(description="Id lượt container.")
-    number: str
-    number_display: str
-    stage: Stage
-    kind: CargoKind
-    direction: BlockDirection
-    vessel_visit: VesselVisitOptionOut | None
-    pod: str | None
-    customs_status: CustomsStatus
+    number: str = Field(description="Số container dạng lưu: liền, chữ hoa.")
+    number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
+    stage: Stage = Field(
+        description="Giai đoạn: EXPECTED, IN_YARD, ON_TRUCK, DEPARTED, VOID.",
+    )
+    kind: CargoKind = Field(description="Loại hàng: GP, RF, DG.")
+    direction: BlockDirection = Field(description="Hướng hàng: xuất, nhập, rỗng.")
+    vessel_visit: VesselVisitOptionOut | None = Field(
+        description="Chuyến của lượt (`TÊN TÀU / SỐ CHUYẾN`); chưa gán thì null.",
+    )
+    pod: str | None = Field(description="Cảng đích; không có thì null.")
+    customs_status: CustomsStatus = Field(
+        description="Hải quan: CLEARED (đã thông quan), NOT_CLEARED.",
+    )
     slot: SlotSchema | None = Field(
         description="Ô container đang nằm (claim OCCUPIED); không ở ô nào thì null.",
     )
-    load_eligible: bool
-    deliver_eligible: bool
-    held: bool
+    load_eligible: bool = Field(description="Đủ điều kiện xếp.")
+    deliver_eligible: bool = Field(description="Đủ điều kiện giao.")
+    held: bool = Field(
+        description=(
+            "Bị giữ: hàng xuất khi không đủ điều kiện xếp, hàng nhập và rỗng khi "
+            "không đủ điều kiện giao."
+        ),
+    )
     created_at: datetime = Field(description="Thời điểm tạo lượt.")
     exit_via: ExitVia | None = Field(
         description="Nơi rời cảng (chỉ khi DEPARTED): VESSEL (tàu), GATE (cổng).",
     )
-    vgm_kg: int | None
+    vgm_kg: int | None = Field(description="VGM (kg); chưa có thì null.")
     imdg_class: str | None = Field(description="Lớp IMDG (chỉ hàng DG).")
     set_temperature_c: float | None = Field(
         description="Nhiệt độ cài đặt (°C, chỉ hàng RF).",
@@ -498,6 +511,9 @@ class ContainerVisitOut(Schema):
 
 
 class ContainerLookupOut(Schema):
+    """Tra cứu một số container: mọi lượt vào cảng của số đó, mỗi lượt kèm vòng đời.
+    Không có dữ liệu cá nhân, không có số seal."""
+
     number: str = Field(description="Số container đã chuẩn hóa: liền, chữ hoa.")
     number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
     visits: list[ContainerVisitOut] = Field(

@@ -1366,6 +1366,7 @@
             "description": "Nơi rời bãi khi nhấc (REMOVE): VESSEL (lên tàu), TRUCK (lên xe)."
           },
           "id": {
+            "description": "Id sự kiện (thứ tự ghi).",
             "title": "Id",
             "type": "integer"
           },
@@ -1374,6 +1375,7 @@
             "description": "PLACE (đặt), MOVE (dời), REMOVE (nhấc)."
           },
           "occurred_at": {
+            "description": "Thời điểm ghi sự kiện (giờ máy chủ).",
             "format": "date-time",
             "title": "Occurred At",
             "type": "string"
@@ -1438,7 +1440,8 @@
             "type": "string"
           },
           "customs_status": {
-            "$ref": "#/components/schemas/CustomsStatus"
+            "$ref": "#/components/schemas/CustomsStatus",
+            "description": "Hải quan: CLEARED (đã thông quan), NOT_CLEARED."
           },
           "deliver_eligible": {
             "description": "Đủ điều kiện giao.",
@@ -1634,6 +1637,7 @@
         "type": "object"
       },
       "ContainerLookupOut": {
+        "description": "Tra cứu một số container: mọi lượt vào cảng của số đó, mỗi lượt kèm vòng đời.\nKhông có dữ liệu cá nhân, không có số seal.",
         "properties": {
           "number": {
             "description": "Số container đã chuẩn hóa: liền, chữ hoa.",
@@ -1695,14 +1699,17 @@
             "type": "string"
           },
           "customs_status": {
-            "$ref": "#/components/schemas/CustomsStatus"
+            "$ref": "#/components/schemas/CustomsStatus",
+            "description": "Hải quan: CLEARED (đã thông quan), NOT_CLEARED."
           },
           "deliver_eligible": {
+            "description": "Đủ điều kiện giao.",
             "title": "Deliver Eligible",
             "type": "boolean"
           },
           "direction": {
-            "$ref": "#/components/schemas/BlockDirection"
+            "$ref": "#/components/schemas/BlockDirection",
+            "description": "Hướng hàng: xuất, nhập, rỗng."
           },
           "events": {
             "description": "Mọi sự kiện vị trí của lượt, theo thứ tự ghi (id tăng dần).",
@@ -1724,6 +1731,7 @@
             "description": "Nơi rời cảng (chỉ khi DEPARTED): VESSEL (tàu), GATE (cổng)."
           },
           "held": {
+            "description": "Bị giữ: hàng xuất khi không đủ điều kiện xếp, hàng nhập và rỗng khi không đủ điều kiện giao.",
             "title": "Held",
             "type": "boolean"
           },
@@ -1753,17 +1761,21 @@
             "title": "Imdg Class"
           },
           "kind": {
-            "$ref": "#/components/schemas/CargoKind"
+            "$ref": "#/components/schemas/CargoKind",
+            "description": "Loại hàng: GP, RF, DG."
           },
           "load_eligible": {
+            "description": "Đủ điều kiện xếp.",
             "title": "Load Eligible",
             "type": "boolean"
           },
           "number": {
+            "description": "Số container dạng lưu: liền, chữ hoa.",
             "title": "Number",
             "type": "string"
           },
           "number_display": {
+            "description": "Dạng hiển thị, vd. `TCXU 075954 3`.",
             "title": "Number Display",
             "type": "string"
           },
@@ -1784,6 +1796,7 @@
                 "type": "null"
               }
             ],
+            "description": "Cảng đích; không có thì null.",
             "title": "Pod"
           },
           "set_temperature_c": {
@@ -1810,7 +1823,8 @@
             "description": "Ô container đang nằm (claim OCCUPIED); không ở ô nào thì null."
           },
           "stage": {
-            "$ref": "#/components/schemas/Stage"
+            "$ref": "#/components/schemas/Stage",
+            "description": "Giai đoạn: EXPECTED, IN_YARD, ON_TRUCK, DEPARTED, VOID."
           },
           "vessel_visit": {
             "anyOf": [
@@ -1820,7 +1834,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Chuyến của lượt (`TÊN TÀU / SỐ CHUYẾN`); chưa gán thì null."
           },
           "vgm_kg": {
             "anyOf": [
@@ -1831,6 +1846,7 @@
                 "type": "null"
               }
             ],
+            "description": "VGM (kg); chưa có thì null.",
             "title": "Vgm Kg"
           }
         },

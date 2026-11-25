@@ -157,8 +157,12 @@ Test e2e không dùng tài khoản gốc (bước đặt mật khẩu mới sẽ
 `bash scripts/loadtest.sh` đo NFR-01 (tra cứu và lọc container p95 ≤ 2 giây với 10 người dùng đồng thời) bằng k6, script `loadtest/tra-cuu-container.js`. Chạy từ gốc repo (Windows: Git Bash) khi stack đang chạy (`dc up -d`); không nằm trong `check.sh all` hay CI.
 
 - k6 chạy bằng image `grafana/k6:1.8.2` (`docker run`, cùng mạng compose), không cài gì lên máy.
-- Không đụng CSDL đang dùng: script dựng CSDL riêng `mis_loadtest` (đổi bằng `MIS_LOADTEST_DB`), migrate, chạy `seed_demo` quy mô 1.0 khi CSDL chưa có container (khoảng 75 giây, lần sau dùng lại), bật một máy chủ gunicorn riêng nối CSDL đó (`MIS_LOADTEST_WORKERS`, mặc định 4), chạy k6, in tóm tắt (p95, p99, số request, đạt hay không) rồi dừng máy chủ. Mã thoát 0 khi mọi threshold đạt, khác 0 khi trượt.
-- Đổi tải: `VUS=20 DURATION=2m bash scripts/loadtest.sh`. Seed lại từ đầu: xóa CSDL `mis_loadtest` rồi chạy lại.
+- Không đụng CSDL đang dùng: script dựng CSDL riêng `mis_loadtest` (đổi bằng `MIS_LOADTEST_DB`), migrate, chạy `seed_demo` quy mô 1.0 khi CSDL chưa có container (khoảng 75 giây, lần sau dùng lại), bật một máy chủ gunicorn riêng nối CSDL đó (`MIS_LOADTEST_WORKERS`, mặc định 4), chạy k6, in tóm tắt (p95, p99, số request, đạt hay không) rồi dừng máy chủ. Mã thoát là mã của k6: 0 khi mọi threshold đạt, 99 khi có threshold trượt, 108 khi k6 dừng sớm (thiếu biến, đăng nhập lỗi); lỗi ở các bước trước k6 thoát 1.
+- Đổi tải: `VUS=20 DURATION=2m bash scripts/loadtest.sh`. Seed lại từ đầu: xóa CSDL `mis_loadtest` rồi chạy lại script:
+
+  ```bash
+  docker compose -f docker-compose.local.yml exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" dropdb --host="$POSTGRES_HOST" --port="$POSTGRES_PORT" --username="$POSTGRES_USER" mis_loadtest'
+  ```
 - Kết quả lần đo gần nhất: `docs/loadtest/2-9-tra-cuu-container.md`.
 
 ## Sao lưu và khôi phục

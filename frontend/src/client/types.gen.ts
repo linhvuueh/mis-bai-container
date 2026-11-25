@@ -926,6 +926,8 @@ export type ContainerEventOut = {
     exit_via: YardExit | null;
     /**
      * Id
+     *
+     * Id sự kiện (thứ tự ghi).
      */
     id: number;
     /**
@@ -934,6 +936,8 @@ export type ContainerEventOut = {
     kind: EventKind;
     /**
      * Occurred At
+     *
+     * Thời điểm ghi sự kiện (giờ máy chủ).
      */
     occurred_at: string;
     /**
@@ -966,6 +970,9 @@ export type ContainerListItemOut = {
      * Thời điểm tạo lượt.
      */
     created_at: string;
+    /**
+     * Hải quan: CLEARED (đã thông quan), NOT_CLEARED.
+     */
     customs_status: CustomsStatus;
     /**
      * Deliver Eligible
@@ -1088,6 +1095,9 @@ export type ContainerListQuery = {
 
 /**
  * ContainerLookupOut
+ *
+ * Tra cứu một số container: mọi lượt vào cảng của số đó, mỗi lượt kèm vòng đời.
+ * Không có dữ liệu cá nhân, không có số seal.
  */
 export type ContainerLookupOut = {
     /**
@@ -1140,11 +1150,19 @@ export type ContainerVisitOut = {
      * Thời điểm tạo lượt.
      */
     created_at: string;
+    /**
+     * Hải quan: CLEARED (đã thông quan), NOT_CLEARED.
+     */
     customs_status: CustomsStatus;
     /**
      * Deliver Eligible
+     *
+     * Đủ điều kiện giao.
      */
     deliver_eligible: boolean;
+    /**
+     * Hướng hàng: xuất, nhập, rỗng.
+     */
     direction: BlockDirection;
     /**
      * Events
@@ -1158,6 +1176,8 @@ export type ContainerVisitOut = {
     exit_via: ExitVia | null;
     /**
      * Held
+     *
+     * Bị giữ: hàng xuất khi không đủ điều kiện xếp, hàng nhập và rỗng khi không đủ điều kiện giao.
      */
     held: boolean;
     /**
@@ -1178,17 +1198,26 @@ export type ContainerVisitOut = {
      * Lớp IMDG (chỉ hàng DG).
      */
     imdg_class: string | null;
+    /**
+     * Loại hàng: GP, RF, DG.
+     */
     kind: CargoKind;
     /**
      * Load Eligible
+     *
+     * Đủ điều kiện xếp.
      */
     load_eligible: boolean;
     /**
      * Number
+     *
+     * Số container dạng lưu: liền, chữ hoa.
      */
     number: string;
     /**
      * Number Display
+     *
+     * Dạng hiển thị, vd. `TCXU 075954 3`.
      */
     number_display: string;
     /**
@@ -1199,6 +1228,8 @@ export type ContainerVisitOut = {
     open_alerts: Array<OpenAlertOut>;
     /**
      * Pod
+     *
+     * Cảng đích; không có thì null.
      */
     pod: string | null;
     /**
@@ -1211,10 +1242,18 @@ export type ContainerVisitOut = {
      * Ô container đang nằm (claim OCCUPIED); không ở ô nào thì null.
      */
     slot: SlotSchema | null;
+    /**
+     * Giai đoạn: EXPECTED, IN_YARD, ON_TRUCK, DEPARTED, VOID.
+     */
     stage: Stage;
+    /**
+     * Chuyến của lượt (`TÊN TÀU / SỐ CHUYẾN`); chưa gán thì null.
+     */
     vessel_visit: VesselVisitOptionOut | null;
     /**
      * Vgm Kg
+     *
+     * VGM (kg); chưa có thì null.
      */
     vgm_kg: number | null;
 };

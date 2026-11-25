@@ -44,6 +44,7 @@ from mis.containers.tests.factories import create_alert
 from mis.containers.tests.factories import create_container
 from mis.identity.tests.factories import UserFactory
 from mis.operations import seed
+from mis.reporting.schemas import MAX_OFFSET
 from mis.yard import services as yard_services
 from mis.yard.tests.factories import create_claim
 
@@ -572,6 +573,29 @@ def test_held_filter_matches_evaluate():
         )
 
 
+@pytest.mark.parametrize(
+    "offset",
+    ["99999999999999999999", str(MAX_OFFSET + 1)],
+    ids=["20-chu-so", "qua-max-offset"],
+)
+def test_offset_beyond_bigint_is_422(offset):
+    response = client_for().get(f"{URL}?offset={offset}")
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["code"] == ErrorCode.VALIDATION_ERROR.value
+    assert list(response.json()["fields"]) == ["offset"]
+
+
+def test_largest_offset_is_an_empty_page():
+    create_default_blocks()
+    visit()
+
+    body = get(f"?limit=200&offset={MAX_OFFSET}")
+
+    assert body["items"] == []
+    assert body["count"] == 1
+
+
 def test_paging_limit_and_offset():
     create_default_blocks()
     created = [visit() for _ in range(5)]
@@ -596,6 +620,24 @@ def test_ordering():
     assert ids(get("?ordering=created_at")) == [last.pk, middle.pk, first.pk]
     assert ids(get("?ordering=number")) == [first.pk, middle.pk, last.pk]
     assert ids(get("?ordering=-number")) == [last.pk, middle.pk, first.pk]
+
+
+def test_number_ordering_puts_the_newest_visit_of_a_number_first():
+    """Cùng số container: lượt tạo sau (`-created_at`) đứng trước, ở cả hai chiều."""
+    create_default_blocks()
+    now = timezone.now()
+    old = visit(
+        NUMBER,
+        stage="DEPARTED",
+        exit_via="VESSEL",
+        created_at=now - timedelta(days=2),
+    )
+    new = in_yard("F5-31-1-1", NUMBER, created_at=now - timedelta(days=1))
+    other = in_yard("F5-31-2-1", container_number(900_000), created_at=now)
+    stages = "stage=DEPARTED&stage=IN_YARD"
+
+    assert ids(get(f"?{stages}&ordering=number")) == [new.pk, old.pk, other.pk]
+    assert ids(get(f"?{stages}&ordering=-number")) == [other.pk, new.pk, old.pk]
 
 
 @pytest.mark.parametrize(
