@@ -373,3 +373,11 @@ MIS_PURGE_INTERVAL_SECONDS = 3600
 # Tên các worker phải đang chạy: /api/health báo mỗi tên một mục. Epic 5 thêm
 # "worker-realtime".
 MIS_EXPECTED_WORKERS = ("worker-tasks",)
+# Pipeline import chung (AD-20, story 2.10 phần B; mis/common/imports/): file tải lên
+# tối đa MIS_IMPORT_MAX_BYTES và MIS_IMPORT_MAX_ROWS dòng dữ liệu (không tính dòng tiêu
+# đề và dòng trống), quá thì 422 IMPORT_TOO_LARGE. Màn D8 đọc hai số qua GET /api/meta.
+MIS_IMPORT_MAX_ROWS = 5000
+MIS_IMPORT_MAX_BYTES = 5 * 1024 * 1024
+# File tải lên nhỏ hơn số này nằm trong bộ nhớ, không ghi ra file tạm trên đĩa: file
+# import hợp lệ không bao giờ chạm đĩa (mặc định của Django là 2,5 MB).
+FILE_UPLOAD_MAX_MEMORY_SIZE = MIS_IMPORT_MAX_BYTES + 64 * 1024

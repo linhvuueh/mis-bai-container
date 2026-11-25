@@ -47,6 +47,9 @@ class Meta:
     password_min_length: int
     # Cut-off còn ≤ chừng này giờ thì màn Tàu/chuyến cảnh báo (story 2.3).
     cutoff_warning_hours: int
+    # Giới hạn file import của màn D8 (story 2.10 phần B).
+    import_max_rows: int
+    import_max_bytes: int
 
 
 def get_meta() -> Meta:
@@ -58,6 +61,8 @@ def get_meta() -> Meta:
         session_heartbeat_interval_seconds=settings.SESSION_HEARTBEAT_INTERVAL_SECONDS,
         password_min_length=settings.PASSWORD_MIN_LENGTH,
         cutoff_warning_hours=settings.MIS_CUTOFF_WARNING_HOURS,
+        import_max_rows=settings.MIS_IMPORT_MAX_ROWS,
+        import_max_bytes=settings.MIS_IMPORT_MAX_BYTES,
     )
 
 

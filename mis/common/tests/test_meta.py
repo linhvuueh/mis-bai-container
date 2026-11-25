@@ -30,6 +30,8 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
         "session_heartbeat_interval_seconds",
         "password_min_length",
         "cutoff_warning_hours",
+        "import_max_rows",
+        "import_max_bytes",
     }
     assert body["session_idle_timeout_seconds"] == 1800  # noqa: PLR2004
     assert body["session_expiry_warning_seconds"] == 120  # noqa: PLR2004
@@ -37,6 +39,9 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
     assert body["password_min_length"] == 10  # noqa: PLR2004
     # Story 2.3: cut-off còn ≤ 6 giờ thì D4 cảnh báo [GIẢ ĐỊNH].
     assert body["cutoff_warning_hours"] == 6  # noqa: PLR2004
+    # Story 2.10 phần B: file import tối đa 5.000 dòng / 5 MB.
+    assert body["import_max_rows"] == 5000  # noqa: PLR2004
+    assert body["import_max_bytes"] == 5 * 1024 * 1024
 
     server_now = datetime.fromisoformat(body["server_now"])
     assert server_now.tzinfo is not None
@@ -56,6 +61,8 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     settings.SESSION_HEARTBEAT_INTERVAL_SECONDS = 15
     settings.PASSWORD_MIN_LENGTH = 12
     settings.MIS_CUTOFF_WARNING_HOURS = 3
+    settings.MIS_IMPORT_MAX_ROWS = 100
+    settings.MIS_IMPORT_MAX_BYTES = 2048
 
     body = client.get(META_URL).json()
 
@@ -64,6 +71,8 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     assert body["session_heartbeat_interval_seconds"] == 15  # noqa: PLR2004
     assert body["password_min_length"] == 12  # noqa: PLR2004
     assert body["cutoff_warning_hours"] == 3  # noqa: PLR2004
+    assert body["import_max_rows"] == 100  # noqa: PLR2004
+    assert body["import_max_bytes"] == 2048  # noqa: PLR2004
 
 
 def test_password_validators_are_only_the_min_length_shown_on_screen(settings):

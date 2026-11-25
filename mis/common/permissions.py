@@ -102,6 +102,15 @@ PERMISSIONS: dict[str, Rule] = {
     # số; màn D7, story 2.9): Điều độ/Quản trị, Quản lý, GATE. Chỉ đọc.
     "list_containers": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE}),
     "get_container": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE}),
+    # FR-25 (PRD §6): import dữ liệu nền (màn D8, story 2.10): chỉ Điều độ/Quản trị.
+    # Liệt kê loại import, tải file mẫu, tải file lên (pha kiểm), xem một lần import,
+    # ghi các dòng hợp lệ, tải file dòng lỗi.
+    "list_import_kinds": frozenset({Role.DISPATCHER_ADMIN}),
+    "download_import_template": frozenset({Role.DISPATCHER_ADMIN}),
+    "start_import": frozenset({Role.DISPATCHER_ADMIN}),
+    "get_import": frozenset({Role.DISPATCHER_ADMIN}),
+    "commit_import": frozenset({Role.DISPATCHER_ADMIN}),
+    "download_import_errors": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

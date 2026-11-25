@@ -127,6 +127,11 @@ ADDED_AFTER_SPINE = [
     "TASK_LEASE_EXPIRED",  # story 2.10 phần A
     "TASK_HANDLER_FAILED",  # story 2.10 phần A
     "TASK_KIND_UNKNOWN",  # story 2.10 phần A
+    "IMPORT_TEMPLATE_MISMATCH",  # story 2.10 phần B
+    "IMPORT_TOO_LARGE",  # story 2.10 phần B
+    "IMPORT_NOT_READY",  # story 2.10 phần B
+    "IMPORT_NO_VALID_ROWS",  # story 2.10 phần B
+    "IMPORT_ABORTED",  # story 2.10 phần B
 ]
 # Spine, dòng "Dạng lỗi": chỉ dùng các mã HTTP này.
 ALLOWED_STATUSES = {401, 403, 404, 409, 422, 429}
@@ -135,7 +140,7 @@ ALLOWED_STATUSES = {401, 403, 404, 409, 422, 429}
 def test_error_code_enum_is_exactly_the_spine_catalogue():
     assert [code.value for code in ErrorCode] == SPINE_CODES + ADDED_AFTER_SPINE
     assert len(SPINE_CODES) == 24  # noqa: PLR2004
-    assert len(ErrorCode) == 29  # noqa: PLR2004
+    assert len(ErrorCode) == 34  # noqa: PLR2004
 
 
 @pytest.mark.parametrize("code", list(ErrorCode), ids=str)
@@ -154,6 +159,14 @@ def test_status_of_codes_this_story_uses():
     assert ERROR_STATUS[ErrorCode.VALIDATION_ERROR] == HTTPStatus.UNPROCESSABLE_ENTITY
     assert ERROR_STATUS[ErrorCode.STALE_VERSION] == HTTPStatus.CONFLICT
     assert ERROR_STATUS[ErrorCode.LAST_ACTIVE_ADMIN] == HTTPStatus.CONFLICT
+    assert (
+        ERROR_STATUS[ErrorCode.IMPORT_TEMPLATE_MISMATCH]
+        == HTTPStatus.UNPROCESSABLE_ENTITY
+    )
+    assert ERROR_STATUS[ErrorCode.IMPORT_TOO_LARGE] == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert ERROR_STATUS[ErrorCode.IMPORT_NOT_READY] == HTTPStatus.CONFLICT
+    assert ERROR_STATUS[ErrorCode.IMPORT_NO_VALID_ROWS] == HTTPStatus.CONFLICT
+    assert ERROR_STATUS[ErrorCode.IMPORT_ABORTED] == HTTPStatus.CONFLICT
 
 
 class EchoIn(Schema):

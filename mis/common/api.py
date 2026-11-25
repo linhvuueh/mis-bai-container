@@ -12,23 +12,37 @@ from typing import TYPE_CHECKING
 from typing import Any
 from uuid import UUID
 
+from django.http import HttpResponse
+from ninja import File
+from ninja import Form
 from ninja import HeaderEx
 from ninja import P
+from ninja import PathEx
 from ninja import Router
 from ninja import Schema
 from ninja import Status
+from ninja import UploadedFile
 
 from mis.common import services
+from mis.common.actors import user_actor
 from mis.common.auth import OPERATION_ID_ATTR
 from mis.common.idempotency import Idempotency
 from mis.common.idempotency import IdempotentRequest
+from mis.common.imports import pipeline
+from mis.common.imports.workbook import XLSX_CONTENT_TYPE
 from mis.common.rules import idempotency as idempotency_rules
 from mis.common.schemas import HealthOut
+from mis.common.schemas import ImportKindListOut
+from mis.common.schemas import ImportOut
+from mis.common.schemas import ImportSummaryOut
 from mis.common.schemas import MetaOut
 from mis.common.schemas import SessionOut
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from mis.common.imports.pipeline import Download
+    from mis.common.imports.pipeline import ImportView
 
 router = Router(tags=["meta"])
 
@@ -57,8 +71,10 @@ def idempotency[R](  # noqa: PLR0913 (mỗi phần của Idempotency một tham 
     target: int,
     body: Callable[[R], Any],
     replay_body: Callable[[R], Any] | None = None,
+    status: int = HTTPStatus.OK,
 ) -> Idempotency[R]:
-    """Dựng `Idempotency` cho một endpoint ghi (thành công là 200).
+    """Dựng `Idempotency` cho một endpoint ghi (thành công là `status`, mặc định 200;
+    202 cho lệnh xếp việc nền).
 
     - Người gửi là `request.user`.
     - `route` là `operation_id` của endpoint + id đối tượng đã phân tích (`target`), vd.
@@ -89,6 +105,7 @@ def idempotency[R](  # noqa: PLR0913 (mỗi phần của Idempotency một tham 
         ),
         body=body,
         replay_body=replay_body,
+        status=status,
     )
 
 
@@ -139,3 +156,142 @@ def get_session(request):
 def extend_session(request):
     """Gia hạn phiên (nút "Gia hạn", heartbeat màn hiện trường) rồi trả hạn mới."""
     return services.extend_session(request.session)
+
+
+# ---------------------------------------------------------------------------
+# Pipeline import chung (FR-25, AD-20; story 2.10 phần B; `mis/common/imports/`). Chỉ
+# Điều độ/Quản trị (ma trận quyền); lần import của ai thì mọi Điều độ/Quản trị cũng
+# đọc được. Id không phải lần import: 404.
+#
+# Thứ tự khai báo là thứ tự URL: `/imports/kinds` và `/imports/templates/{kind}` đứng
+# trước `/imports/{import_id}`.
+# ---------------------------------------------------------------------------
+
+# Id lần import (id BackgroundTask) trên đường dẫn: số dương vừa bigint. Ngoài khoảng
+# thì 422, không 500.
+MAX_IMPORT_ID = 2**63 - 1
+ImportIdPath = PathEx[int, P(ge=1, le=MAX_IMPORT_ID)]
+
+# OpenAPI của hai endpoint tải file: thân là file xlsx.
+XLSX_RESPONSE: dict[str, Any] = {
+    "responses": {
+        HTTPStatus.OK: {
+            "description": "File xlsx (Content-Disposition: attachment).",
+            "content": {
+                XLSX_CONTENT_TYPE: {"schema": {"type": "string", "format": "binary"}},
+            },
+        },
+    },
+}
+
+
+def _attachment(download: Download) -> HttpResponse:
+    response = HttpResponse(download.content, content_type=download.content_type)
+    response["Content-Disposition"] = f'attachment; filename="{download.file_name}"'
+    return response
+
+
+def _summary_body(view: ImportView) -> dict[str, Any]:
+    """Body JSON của `ImportSummaryOut` (lưu được cho lần gửi lại cùng key)."""
+    return ImportSummaryOut.model_validate(view).model_dump(mode="json")
+
+
+@router.get(
+    "/imports/kinds",
+    response=ImportKindListOut,
+    operation_id="list_import_kinds",
+    tags=["imports"],
+)
+def list_import_kinds(request):
+    """Các loại import đã đăng ký (`kind`, `label`), theo `kind`."""
+    return {"items": pipeline.list_kinds()}
+
+
+@router.get(
+    "/imports/templates/{kind}",
+    operation_id="download_import_template",
+    tags=["imports"],
+    openapi_extra=XLSX_RESPONSE,
+)
+def download_import_template(request, kind: str):
+    """File mẫu xlsx của một loại import: sheet đầu chỉ có dòng tiêu đề, sheet "Hướng
+    dẫn" ghi kiểu và định dạng từng cột. Loại chưa đăng ký: 404."""
+    return _attachment(pipeline.template_workbook(kind))
+
+
+@router.post(
+    "/imports",
+    response={HTTPStatus.ACCEPTED: ImportSummaryOut},
+    operation_id="start_import",
+    tags=["imports"],
+)
+def start_import(request, kind: Form[str], file: File[UploadedFile]):
+    """Tải file lên (multipart: `kind`, `file`): đọc file ngay, rồi xếp việc kiểm từng
+    dòng; trả 202 kèm `id` của lần import (`phase` VALIDATING). Pha kiểm không ghi gì.
+
+    Nhận `.xlsx` (sheet đầu) hoặc `.csv` UTF-8/UTF-8-BOM; dòng 1 là tiêu đề (tiêu đề
+    tiếng Việt của mẫu hoặc tên trường API, không phân biệt hoa thường). Loại chưa đăng
+    ký: 422 VALIDATION_ERROR ở `kind`. Đuôi khác, mã khác UTF-8, xlsx hỏng, thiếu cột
+    bắt buộc: 422 IMPORT_TEMPLATE_MISMATCH. Quá MIS_IMPORT_MAX_BYTES hay
+    MIS_IMPORT_MAX_ROWS dòng (GET /api/meta): 422 IMPORT_TOO_LARGE.
+    """
+    view = pipeline.start_import(user_actor(request.user), kind, file)
+    return Status(HTTPStatus.ACCEPTED, view)
+
+
+@router.get(
+    "/imports/{import_id}",
+    response=ImportOut,
+    operation_id="get_import",
+    tags=["imports"],
+)
+def get_import(request, import_id: ImportIdPath):
+    """Một lần import: loại, tên file, `phase`, tiến độ, tổng, kết quả từng dòng của cả
+    hai pha và lỗi của task. Không phải lần import: 404."""
+    return pipeline.get_import(import_id)
+
+
+@router.post(
+    "/imports/{import_id}/commit",
+    response={HTTPStatus.ACCEPTED: ImportSummaryOut},
+    operation_id="commit_import",
+    tags=["imports"],
+)
+def commit_import(
+    request,
+    import_id: ImportIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """Ghi các dòng hợp lệ: xếp việc ghi, trả 202 (`phase` COMMITTING).
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu.
+    Kiểm chưa xong, hay đã có lần ghi đang chờ, đang chạy hoặc đã xong: 409
+    IMPORT_NOT_READY. Không có dòng hợp lệ: 409 IMPORT_NO_VALID_ROWS. Lần ghi trước
+    FAILED thì gọi lại để thử lại. Không phải lần import: 404.
+    """
+    reply = pipeline.commit_import.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            None,
+            target=import_id,
+            body=_summary_body,
+            status=HTTPStatus.ACCEPTED,
+        ),
+        user_actor(request.user),
+        import_id,
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.get(
+    "/imports/{import_id}/errors",
+    operation_id="download_import_errors",
+    tags=["imports"],
+    openapi_extra=XLSX_RESPONSE,
+)
+def download_import_errors(request, import_id: ImportIdPath):
+    """File xlsx các dòng lỗi của cả hai pha: các cột gốc (như trong file đã tải lên),
+    thêm "Dòng" và "Lỗi". Chưa kiểm xong: 409 IMPORT_NOT_READY. Không phải lần import:
+    404."""
+    return _attachment(pipeline.error_workbook(import_id))

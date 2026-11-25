@@ -1,0 +1,155 @@
+"""Handler import của module chủ và bảng đăng ký (AD-20, story 2.10 phần B).
+
+Module chủ dựng một `ImportHandler` rồi đăng ký từ `AppConfig.ready()` của mình
+(`common` không import module nghiệp vụ nào, nên không tự tìm handler):
+
+```python
+def ready(self) -> None:
+    from mis.common import imports
+    from mis.operations.imports import VESSEL_VISITS
+
+    imports.register(VESSEL_VISITS)
+```
+
+Handler cấp:
+- `kind` (mã chữ HOA, vd. VESSEL_VISITS) và `label` (tên cho người đọc, vd. Tàu/chuyến);
+- `columns`: các cột của file mẫu (trường API, tiêu đề tiếng Việt, kiểu, bắt buộc);
+- `snapshot()`: đọc dữ liệu hiện có mà `validate` cần (vd. các chuyến đã có). Gọi trong
+  transaction của pha kiểm, và lại một lần trong transaction của pha ghi;
+- `validate(rows, snapshot)`: kiểm mọi dòng (đã đổi kiểu ô), trả đúng một `RowCheck` cho
+  mỗi dòng, theo thứ tự: hợp lệ kèm `action` (`CREATE`/`UPDATE`/`UNCHANGED`), hoặc các
+  lỗi theo trường. Không ghi gì;
+- `commit_row(actor, row, snapshot)`: ghi một dòng hợp lệ bằng hàm lõi của services
+  (đang ở trong transaction và savepoint của dòng đó, không gọi vỏ `@entrypoint`); trả
+  `action` đã làm. Ném `DomainError` thì dòng bị bỏ (savepoint rollback) và kết quả nêu
+  câu của lỗi; lỗi khác dừng cả lần ghi.
+
+Python thuần: không import django.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import TYPE_CHECKING
+from typing import Any
+
+from mis.common.imports.cells import CellType
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from collections.abc import Mapping
+    from collections.abc import Sequence
+
+    from mis.common.actors import Actor
+
+# Mã lỗi của một trường khi kiểm dòng (giống mã của form: `ErrorCode.VALIDATION_ERROR`).
+FIELD_ERROR_CODE = "VALIDATION_ERROR"
+
+
+class RowAction(StrEnum):
+    CREATE = "CREATE"
+    UPDATE = "UPDATE"
+    UNCHANGED = "UNCHANGED"
+
+
+@dataclass(frozen=True, slots=True)
+class Column:
+    """Một cột của file mẫu. `field` là tên trường của API (cũng là tiêu đề được
+    nhận), `header` là tiêu đề tiếng Việt của file mẫu. `hint` thêm vào sheet
+    "Hướng dẫn" (vd. "1 hoặc 2")."""
+
+    field: str
+    header: str
+    type: CellType = CellType.TEXT
+    required: bool = True
+    hint: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class FieldError:
+    """Một lỗi của dòng: trường (None khi lỗi không thuộc trường nào), mã, câu."""
+
+    field: str | None
+    message: str
+    code: str = FIELD_ERROR_CODE
+
+
+@dataclass(frozen=True, slots=True)
+class ImportRow:
+    """Một dòng dữ liệu đã đổi kiểu ô. `row` là số dòng trong file (dòng dữ liệu đầu là
+    2). `values`: trường -> giá trị JSON (None khi ô trống hoặc đổi kiểu lỗi; lỗi đổi
+    kiểu do `common` báo, handler không cần báo lại)."""
+
+    row: int
+    values: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class RowCheck:
+    """Kết quả kiểm một dòng. Hợp lệ: `action` khác None, `errors` rỗng."""
+
+    row: int
+    action: RowAction | None
+    errors: tuple[FieldError, ...] = ()
+
+    @property
+    def valid(self) -> bool:
+        return not self.errors
+
+
+@dataclass(frozen=True, slots=True)
+class ImportHandler:
+    """Một loại import (docstring module)."""
+
+    kind: str
+    label: str
+    columns: tuple[Column, ...]
+    snapshot: Callable[[], Any]
+    validate: Callable[[Sequence[ImportRow], Any], Sequence[RowCheck]]
+    commit_row: Callable[[Actor, ImportRow, Any], RowAction]
+
+    def __post_init__(self) -> None:
+        if not self.kind or not self.kind.replace("_", "").isalnum():
+            msg = f"Loại import phải là mã chữ HOA, số và `_`: {self.kind!r}."
+            raise ValueError(msg)
+        if self.kind != self.kind.upper():
+            msg = f"Loại import phải viết HOA: {self.kind!r}."
+            raise ValueError(msg)
+        fields = [column.field for column in self.columns]
+        if not fields or len(set(fields)) != len(fields):
+            msg = f"Import {self.kind}: cần ít nhất một cột, tên trường không trùng."
+            raise ValueError(msg)
+
+    def column(self, field: str) -> Column | None:
+        return next((col for col in self.columns if col.field == field), None)
+
+
+# kind -> handler. Điền lúc nạp app (`AppConfig.ready()` của module chủ), sau đó chỉ
+# đọc.
+_HANDLERS: dict[str, ImportHandler] = {}
+
+
+def register(handler: ImportHandler) -> ImportHandler:
+    """Đăng ký một loại import. Loại đã có handler khác là lỗi cấu hình; đăng ký lại
+    đúng handler đó (module nạp hai lần) thì không sao."""
+    existing = _HANDLERS.get(handler.kind)
+    if existing is not None and existing is not handler:
+        msg = f"Loại import {handler.kind!r} đã có handler."
+        raise ValueError(msg)
+    _HANDLERS[handler.kind] = handler
+    return handler
+
+
+def unregister(kind: str) -> None:
+    """Gỡ một loại import (chỉ test dùng, cho handler giả)."""
+    _HANDLERS.pop(kind, None)
+
+
+def handler_for(kind: str) -> ImportHandler | None:
+    return _HANDLERS.get(kind)
+
+
+def registered() -> list[ImportHandler]:
+    """Mọi loại import đã đăng ký, theo `kind`."""
+    return [_HANDLERS[kind] for kind in sorted(_HANDLERS)]

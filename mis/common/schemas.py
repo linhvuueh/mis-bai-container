@@ -5,6 +5,7 @@
 
 from datetime import datetime
 from typing import TYPE_CHECKING
+from typing import Any
 from typing import Literal
 
 from ninja import Field
@@ -24,6 +25,18 @@ class MetaOut(Schema):
         description=(
             "Cut-off của chuyến còn ≤ chừng này giờ thì màn Tàu/chuyến cảnh báo "
             "(setting MIS_CUTOFF_WARNING_HOURS)."
+        ),
+    )
+    import_max_rows: int = Field(
+        description=(
+            "Số dòng dữ liệu tối đa của một file import (setting MIS_IMPORT_MAX_ROWS); "
+            "quá thì 422 IMPORT_TOO_LARGE."
+        ),
+    )
+    import_max_bytes: int = Field(
+        description=(
+            "Dung lượng tối đa của một file import, byte (setting "
+            "MIS_IMPORT_MAX_BYTES); quá thì 422 IMPORT_TOO_LARGE."
         ),
     )
 
@@ -51,6 +64,125 @@ class HealthOut(Schema):
     status: Literal["OK", "STALE"]
     server_now: datetime = Field(description="Giờ CSDL lúc đo tuổi heartbeat.")
     workers: list[WorkerHealthOut]
+
+
+# ------------------------------------------------------------------------------------
+# Pipeline import chung (story 2.10 phần B; `mis/common/imports/`).
+# ------------------------------------------------------------------------------------
+
+ImportPhaseLiteral = Literal[
+    "VALIDATING",
+    "VALIDATED",
+    "COMMITTING",
+    "COMMITTED",
+    "FAILED",
+]
+
+
+class ImportKindOut(Schema):
+    kind: str = Field(description="Mã loại import, vd. VESSEL_VISITS.")
+    label: str = Field(description="Tên loại cho người đọc, vd. Tàu/chuyến.")
+
+
+class ImportKindListOut(Schema):
+    items: list[ImportKindOut]
+
+
+class ImportTaskErrorOut(Schema):
+    code: str = Field(description="Mã lỗi (ErrorCode), vd. IMPORT_ABORTED.")
+    message: str
+
+
+class ImportRowErrorOut(Schema):
+    field: str | None = Field(
+        description="Tên trường (tên API của cột); null khi lỗi không thuộc cột nào.",
+    )
+    code: str = Field(description="Mã lỗi, vd. VALIDATION_ERROR.")
+    message: str
+
+
+class ImportRowOut(Schema):
+    row: int = Field(description="Số dòng trong file (dòng dữ liệu đầu là 2).")
+    status: Literal["VALID", "ERROR"]
+    action: Literal["CREATE", "UPDATE", "UNCHANGED"] | None = Field(
+        description=(
+            "Pha kiểm: việc sẽ làm; pha ghi: việc đã làm. Null khi dòng lỗi (pha ghi: "
+            "dòng bị bỏ)."
+        ),
+    )
+    values: dict[str, Any] = Field(
+        description=(
+            "Giá trị đã đổi kiểu theo tên trường; giờ là ISO-8601 có múi giờ; null khi "
+            "ô trống hoặc sai kiểu."
+        ),
+    )
+    errors: list[ImportRowErrorOut]
+
+
+class ImportValidationOut(Schema):
+    total: int
+    valid: int
+    errors: int
+    create: int
+    update: int
+    unchanged: int
+
+
+class ImportCommitOut(Schema):
+    total: int = Field(description="Số dòng hợp lệ của pha kiểm được đem ghi.")
+    create: int
+    update: int
+    unchanged: int
+    skipped: int = Field(
+        description="Dòng bị bỏ khi ghi (kiểm lại thấy lỗi, hoặc hàm lõi từ chối).",
+    )
+
+
+class ImportSummaryOut(Schema):
+    """Một lần import (id là id task kiểm), không kèm kết quả từng dòng."""
+
+    id: int
+    kind: str
+    kind_label: str
+    file_name: str
+    phase: ImportPhaseLiteral = Field(
+        description=(
+            "VALIDATING: đang kiểm; VALIDATED: kiểm xong, chưa ghi; COMMITTING: đang "
+            "ghi; COMMITTED: đã ghi; FAILED: kiểm hoặc lần ghi gần nhất thất bại "
+            "(`error`)."
+        ),
+    )
+    created_at: datetime
+    progress_done: int = Field(description="Tiến độ của pha đang chạy hoặc vừa xong.")
+    progress_total: int | None
+    validation: ImportValidationOut | None = Field(
+        description="Tổng của pha kiểm; null khi chưa kiểm xong.",
+    )
+    commit: ImportCommitOut | None = Field(
+        description="Tổng của lần ghi gần nhất; null khi chưa ghi xong.",
+    )
+    can_commit: bool = Field(
+        description=(
+            "Ghi được ngay: kiểm xong, có dòng hợp lệ, chưa có lần ghi nào hoặc lần "
+            'ghi gần nhất FAILED (nút "Thử lại").'
+        ),
+    )
+    error: ImportTaskErrorOut | None = Field(
+        description="Lỗi của task thất bại (phase FAILED); null nếu không.",
+    )
+
+
+class ImportOut(ImportSummaryOut):
+    """Một lần import kèm kết quả từng dòng của cả hai pha."""
+
+    rows: list[ImportRowOut] = Field(
+        description="Kết quả pha kiểm, mỗi dòng dữ liệu một mục; rỗng khi chưa xong.",
+    )
+    commit_rows: list[ImportRowOut] = Field(
+        description=(
+            "Kết quả lần ghi gần nhất (các dòng hợp lệ đem ghi); rỗng khi chưa xong."
+        ),
+    )
 
 
 class SessionOut(Schema):

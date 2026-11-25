@@ -876,6 +876,17 @@ def vessel_visit_taken(
     return visits.exists()
 
 
+def find_vessel_visit_id(vessel_name: str, voyage_no: str) -> int | None:
+    """Id chuyến mang cặp (tên tàu, số chuyến) này (đã làm sạch: chữ hoa, khoảng trắng
+    đã gộp), None nếu chưa có. Import tàu/chuyến (story 2.10) dùng để nhận ra dòng trùng
+    chuyến đã có. Chỉ đọc."""
+    return (
+        VesselVisit.objects.filter(vessel_name=vessel_name, voyage_no=voyage_no)
+        .values_list("pk", flat=True)
+        .first()
+    )
+
+
 @contextmanager
 def _visit_taken_as_field_error() -> Iterator[None]:
     """Ghi trong một savepoint; trùng cặp (tên tàu, số chuyến) do yêu cầu đồng thời

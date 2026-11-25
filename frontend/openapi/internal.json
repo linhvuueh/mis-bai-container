@@ -2122,6 +2122,456 @@
         "title": "HoldReasonOut",
         "type": "object"
       },
+      "ImportCommitOut": {
+        "properties": {
+          "create": {
+            "title": "Create",
+            "type": "integer"
+          },
+          "skipped": {
+            "description": "Dòng bị bỏ khi ghi (kiểm lại thấy lỗi, hoặc hàm lõi từ chối).",
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Số dòng hợp lệ của pha kiểm được đem ghi.",
+            "title": "Total",
+            "type": "integer"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "update": {
+            "title": "Update",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "create",
+          "update",
+          "unchanged",
+          "skipped"
+        ],
+        "title": "ImportCommitOut",
+        "type": "object"
+      },
+      "ImportKindListOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImportKindOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ImportKindListOut",
+        "type": "object"
+      },
+      "ImportKindOut": {
+        "properties": {
+          "kind": {
+            "description": "Mã loại import, vd. VESSEL_VISITS.",
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "description": "Tên loại cho người đọc, vd. Tàu/chuyến.",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "ImportKindOut",
+        "type": "object"
+      },
+      "ImportOut": {
+        "description": "Một lần import kèm kết quả từng dòng của cả hai pha.",
+        "properties": {
+          "can_commit": {
+            "description": "Ghi được ngay: kiểm xong, có dòng hợp lệ, chưa có lần ghi nào hoặc lần ghi gần nhất FAILED (nút \"Thử lại\").",
+            "title": "Can Commit",
+            "type": "boolean"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportCommitOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tổng của lần ghi gần nhất; null khi chưa ghi xong."
+          },
+          "commit_rows": {
+            "description": "Kết quả lần ghi gần nhất (các dòng hợp lệ đem ghi); rỗng khi chưa xong.",
+            "items": {
+              "$ref": "#/components/schemas/ImportRowOut"
+            },
+            "title": "Commit Rows",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportTaskErrorOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lỗi của task thất bại (phase FAILED); null nếu không."
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "kind_label": {
+            "title": "Kind Label",
+            "type": "string"
+          },
+          "phase": {
+            "description": "VALIDATING: đang kiểm; VALIDATED: kiểm xong, chưa ghi; COMMITTING: đang ghi; COMMITTED: đã ghi; FAILED: kiểm hoặc lần ghi gần nhất thất bại (`error`).",
+            "enum": [
+              "VALIDATING",
+              "VALIDATED",
+              "COMMITTING",
+              "COMMITTED",
+              "FAILED"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "progress_done": {
+            "description": "Tiến độ của pha đang chạy hoặc vừa xong.",
+            "title": "Progress Done",
+            "type": "integer"
+          },
+          "progress_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Total"
+          },
+          "rows": {
+            "description": "Kết quả pha kiểm, mỗi dòng dữ liệu một mục; rỗng khi chưa xong.",
+            "items": {
+              "$ref": "#/components/schemas/ImportRowOut"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "validation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportValidationOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tổng của pha kiểm; null khi chưa kiểm xong."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "kind_label",
+          "file_name",
+          "phase",
+          "created_at",
+          "progress_done",
+          "progress_total",
+          "validation",
+          "commit",
+          "can_commit",
+          "error",
+          "rows",
+          "commit_rows"
+        ],
+        "title": "ImportOut",
+        "type": "object"
+      },
+      "ImportRowErrorOut": {
+        "properties": {
+          "code": {
+            "description": "Mã lỗi, vd. VALIDATION_ERROR.",
+            "title": "Code",
+            "type": "string"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tên trường (tên API của cột); null khi lỗi không thuộc cột nào.",
+            "title": "Field"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "code",
+          "message"
+        ],
+        "title": "ImportRowErrorOut",
+        "type": "object"
+      },
+      "ImportRowOut": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "enum": [
+                  "CREATE",
+                  "UPDATE",
+                  "UNCHANGED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pha kiểm: việc sẽ làm; pha ghi: việc đã làm. Null khi dòng lỗi (pha ghi: dòng bị bỏ).",
+            "title": "Action"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/ImportRowErrorOut"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "row": {
+            "description": "Số dòng trong file (dòng dữ liệu đầu là 2).",
+            "title": "Row",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "VALID",
+              "ERROR"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "values": {
+            "additionalProperties": true,
+            "description": "Giá trị đã đổi kiểu theo tên trường; giờ là ISO-8601 có múi giờ; null khi ô trống hoặc sai kiểu.",
+            "title": "Values",
+            "type": "object"
+          }
+        },
+        "required": [
+          "row",
+          "status",
+          "action",
+          "values",
+          "errors"
+        ],
+        "title": "ImportRowOut",
+        "type": "object"
+      },
+      "ImportSummaryOut": {
+        "description": "Một lần import (id là id task kiểm), không kèm kết quả từng dòng.",
+        "properties": {
+          "can_commit": {
+            "description": "Ghi được ngay: kiểm xong, có dòng hợp lệ, chưa có lần ghi nào hoặc lần ghi gần nhất FAILED (nút \"Thử lại\").",
+            "title": "Can Commit",
+            "type": "boolean"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportCommitOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tổng của lần ghi gần nhất; null khi chưa ghi xong."
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportTaskErrorOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lỗi của task thất bại (phase FAILED); null nếu không."
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "kind_label": {
+            "title": "Kind Label",
+            "type": "string"
+          },
+          "phase": {
+            "description": "VALIDATING: đang kiểm; VALIDATED: kiểm xong, chưa ghi; COMMITTING: đang ghi; COMMITTED: đã ghi; FAILED: kiểm hoặc lần ghi gần nhất thất bại (`error`).",
+            "enum": [
+              "VALIDATING",
+              "VALIDATED",
+              "COMMITTING",
+              "COMMITTED",
+              "FAILED"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "progress_done": {
+            "description": "Tiến độ của pha đang chạy hoặc vừa xong.",
+            "title": "Progress Done",
+            "type": "integer"
+          },
+          "progress_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Total"
+          },
+          "validation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportValidationOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tổng của pha kiểm; null khi chưa kiểm xong."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "kind_label",
+          "file_name",
+          "phase",
+          "created_at",
+          "progress_done",
+          "progress_total",
+          "validation",
+          "commit",
+          "can_commit",
+          "error"
+        ],
+        "title": "ImportSummaryOut",
+        "type": "object"
+      },
+      "ImportTaskErrorOut": {
+        "properties": {
+          "code": {
+            "description": "Mã lỗi (ErrorCode), vd. IMPORT_ABORTED.",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ImportTaskErrorOut",
+        "type": "object"
+      },
+      "ImportValidationOut": {
+        "properties": {
+          "create": {
+            "title": "Create",
+            "type": "integer"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "unchanged": {
+            "title": "Unchanged",
+            "type": "integer"
+          },
+          "update": {
+            "title": "Update",
+            "type": "integer"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "valid",
+          "errors",
+          "create",
+          "update",
+          "unchanged"
+        ],
+        "title": "ImportValidationOut",
+        "type": "object"
+      },
       "InitialPasswordIn": {
         "description": "Bước \"Đặt mật khẩu mới\" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.",
         "properties": {
@@ -2188,6 +2638,16 @@
             "title": "Cutoff Warning Hours",
             "type": "integer"
           },
+          "import_max_bytes": {
+            "description": "Dung lượng tối đa của một file import, byte (setting MIS_IMPORT_MAX_BYTES); quá thì 422 IMPORT_TOO_LARGE.",
+            "title": "Import Max Bytes",
+            "type": "integer"
+          },
+          "import_max_rows": {
+            "description": "Số dòng dữ liệu tối đa của một file import (setting MIS_IMPORT_MAX_ROWS); quá thì 422 IMPORT_TOO_LARGE.",
+            "title": "Import Max Rows",
+            "type": "integer"
+          },
           "password_min_length": {
             "title": "Password Min Length",
             "type": "integer"
@@ -2216,7 +2676,9 @@
           "session_expiry_warning_seconds",
           "session_heartbeat_interval_seconds",
           "password_min_length",
-          "cutoff_warning_hours"
+          "cutoff_warning_hours",
+          "import_max_rows",
+          "import_max_bytes"
         ],
         "title": "MetaOut",
         "type": "object"
@@ -4220,6 +4682,260 @@
         "summary": "Get Health",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/imports": {
+      "post": {
+        "description": "Tải file lên (multipart: `kind`, `file`): đọc file ngay, rồi xếp việc kiểm từng\ndòng; trả 202 kèm `id` của lần import (`phase` VALIDATING). Pha kiểm không ghi gì.\n\nNhận `.xlsx` (sheet đầu) hoặc `.csv` UTF-8/UTF-8-BOM; dòng 1 là tiêu đề (tiêu đề\ntiếng Việt của mẫu hoặc tên trường API, không phân biệt hoa thường). Loại chưa đăng\nký: 422 VALIDATION_ERROR ở `kind`. Đuôi khác, mã khác UTF-8, xlsx hỏng, thiếu cột\nbắt buộc: 422 IMPORT_TEMPLATE_MISMATCH. Quá MIS_IMPORT_MAX_BYTES hay\nMIS_IMPORT_MAX_ROWS dòng (GET /api/meta): 422 IMPORT_TOO_LARGE.",
+        "operationId": "start_import",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "title": "File",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "title": "Kind",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "file"
+                ],
+                "title": "MultiPartBodyParams",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportSummaryOut"
+                }
+              }
+            },
+            "description": "Accepted"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Start Import",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/imports/kinds": {
+      "get": {
+        "description": "Các loại import đã đăng ký (`kind`, `label`), theo `kind`.",
+        "operationId": "list_import_kinds",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportKindListOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Import Kinds",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/imports/templates/{kind}": {
+      "get": {
+        "description": "File mẫu xlsx của một loại import: sheet đầu chỉ có dòng tiêu đề, sheet \"Hướng\ndẫn\" ghi kiểu và định dạng từng cột. Loại chưa đăng ký: 404.",
+        "operationId": "download_import_template",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "File xlsx (Content-Disposition: attachment)."
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Download Import Template",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/imports/{import_id}": {
+      "get": {
+        "description": "Một lần import: loại, tên file, `phase`, tiến độ, tổng, kết quả từng dòng của cả\nhai pha và lỗi của task. Không phải lần import: 404.",
+        "operationId": "get_import",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Import",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/imports/{import_id}/commit": {
+      "post": {
+        "description": "Ghi các dòng hợp lệ: xếp việc ghi, trả 202 (`phase` COMMITTING).\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu.\nKiểm chưa xong, hay đã có lần ghi đang chờ, đang chạy hoặc đã xong: 409\nIMPORT_NOT_READY. Không có dòng hợp lệ: 409 IMPORT_NO_VALID_ROWS. Lần ghi trước\nFAILED thì gọi lại để thử lại. Không phải lần import: 404.",
+        "operationId": "commit_import",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Import Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportSummaryOut"
+                }
+              }
+            },
+            "description": "Accepted"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Commit Import",
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/imports/{import_id}/errors": {
+      "get": {
+        "description": "File xlsx các dòng lỗi của cả hai pha: các cột gốc (như trong file đã tải lên),\nthêm \"Dòng\" và \"Lỗi\". Chưa kiểm xong: 409 IMPORT_NOT_READY. Không phải lần import:\n404.",
+        "operationId": "download_import_errors",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "import_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Import Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "File xlsx (Content-Disposition: attachment)."
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Download Import Errors",
+        "tags": [
+          "imports"
         ]
       }
     },

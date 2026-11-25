@@ -1448,6 +1448,302 @@ export type HoldReasonOut = {
 };
 
 /**
+ * ImportCommitOut
+ */
+export type ImportCommitOut = {
+    /**
+     * Create
+     */
+    create: number;
+    /**
+     * Skipped
+     *
+     * Dòng bị bỏ khi ghi (kiểm lại thấy lỗi, hoặc hàm lõi từ chối).
+     */
+    skipped: number;
+    /**
+     * Total
+     *
+     * Số dòng hợp lệ của pha kiểm được đem ghi.
+     */
+    total: number;
+    /**
+     * Unchanged
+     */
+    unchanged: number;
+    /**
+     * Update
+     */
+    update: number;
+};
+
+/**
+ * ImportKindListOut
+ */
+export type ImportKindListOut = {
+    /**
+     * Items
+     */
+    items: Array<ImportKindOut>;
+};
+
+/**
+ * ImportKindOut
+ */
+export type ImportKindOut = {
+    /**
+     * Kind
+     *
+     * Mã loại import, vd. VESSEL_VISITS.
+     */
+    kind: string;
+    /**
+     * Label
+     *
+     * Tên loại cho người đọc, vd. Tàu/chuyến.
+     */
+    label: string;
+};
+
+/**
+ * ImportOut
+ *
+ * Một lần import kèm kết quả từng dòng của cả hai pha.
+ */
+export type ImportOut = {
+    /**
+     * Can Commit
+     *
+     * Ghi được ngay: kiểm xong, có dòng hợp lệ, chưa có lần ghi nào hoặc lần ghi gần nhất FAILED (nút "Thử lại").
+     */
+    can_commit: boolean;
+    /**
+     * Tổng của lần ghi gần nhất; null khi chưa ghi xong.
+     */
+    commit: ImportCommitOut | null;
+    /**
+     * Commit Rows
+     *
+     * Kết quả lần ghi gần nhất (các dòng hợp lệ đem ghi); rỗng khi chưa xong.
+     */
+    commit_rows: Array<ImportRowOut>;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Lỗi của task thất bại (phase FAILED); null nếu không.
+     */
+    error: ImportTaskErrorOut | null;
+    /**
+     * File Name
+     */
+    file_name: string;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Kind Label
+     */
+    kind_label: string;
+    /**
+     * Phase
+     *
+     * VALIDATING: đang kiểm; VALIDATED: kiểm xong, chưa ghi; COMMITTING: đang ghi; COMMITTED: đã ghi; FAILED: kiểm hoặc lần ghi gần nhất thất bại (`error`).
+     */
+    phase: 'VALIDATING' | 'VALIDATED' | 'COMMITTING' | 'COMMITTED' | 'FAILED';
+    /**
+     * Progress Done
+     *
+     * Tiến độ của pha đang chạy hoặc vừa xong.
+     */
+    progress_done: number;
+    /**
+     * Progress Total
+     */
+    progress_total: number | null;
+    /**
+     * Rows
+     *
+     * Kết quả pha kiểm, mỗi dòng dữ liệu một mục; rỗng khi chưa xong.
+     */
+    rows: Array<ImportRowOut>;
+    /**
+     * Tổng của pha kiểm; null khi chưa kiểm xong.
+     */
+    validation: ImportValidationOut | null;
+};
+
+/**
+ * ImportRowErrorOut
+ */
+export type ImportRowErrorOut = {
+    /**
+     * Code
+     *
+     * Mã lỗi, vd. VALIDATION_ERROR.
+     */
+    code: string;
+    /**
+     * Field
+     *
+     * Tên trường (tên API của cột); null khi lỗi không thuộc cột nào.
+     */
+    field: string | null;
+    /**
+     * Message
+     */
+    message: string;
+};
+
+/**
+ * ImportRowOut
+ */
+export type ImportRowOut = {
+    /**
+     * Action
+     *
+     * Pha kiểm: việc sẽ làm; pha ghi: việc đã làm. Null khi dòng lỗi (pha ghi: dòng bị bỏ).
+     */
+    action: 'CREATE' | 'UPDATE' | 'UNCHANGED' | null;
+    /**
+     * Errors
+     */
+    errors: Array<ImportRowErrorOut>;
+    /**
+     * Row
+     *
+     * Số dòng trong file (dòng dữ liệu đầu là 2).
+     */
+    row: number;
+    /**
+     * Status
+     */
+    status: 'VALID' | 'ERROR';
+    /**
+     * Values
+     *
+     * Giá trị đã đổi kiểu theo tên trường; giờ là ISO-8601 có múi giờ; null khi ô trống hoặc sai kiểu.
+     */
+    values: {
+        [key: string]: unknown;
+    };
+};
+
+/**
+ * ImportSummaryOut
+ *
+ * Một lần import (id là id task kiểm), không kèm kết quả từng dòng.
+ */
+export type ImportSummaryOut = {
+    /**
+     * Can Commit
+     *
+     * Ghi được ngay: kiểm xong, có dòng hợp lệ, chưa có lần ghi nào hoặc lần ghi gần nhất FAILED (nút "Thử lại").
+     */
+    can_commit: boolean;
+    /**
+     * Tổng của lần ghi gần nhất; null khi chưa ghi xong.
+     */
+    commit: ImportCommitOut | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Lỗi của task thất bại (phase FAILED); null nếu không.
+     */
+    error: ImportTaskErrorOut | null;
+    /**
+     * File Name
+     */
+    file_name: string;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Kind Label
+     */
+    kind_label: string;
+    /**
+     * Phase
+     *
+     * VALIDATING: đang kiểm; VALIDATED: kiểm xong, chưa ghi; COMMITTING: đang ghi; COMMITTED: đã ghi; FAILED: kiểm hoặc lần ghi gần nhất thất bại (`error`).
+     */
+    phase: 'VALIDATING' | 'VALIDATED' | 'COMMITTING' | 'COMMITTED' | 'FAILED';
+    /**
+     * Progress Done
+     *
+     * Tiến độ của pha đang chạy hoặc vừa xong.
+     */
+    progress_done: number;
+    /**
+     * Progress Total
+     */
+    progress_total: number | null;
+    /**
+     * Tổng của pha kiểm; null khi chưa kiểm xong.
+     */
+    validation: ImportValidationOut | null;
+};
+
+/**
+ * ImportTaskErrorOut
+ */
+export type ImportTaskErrorOut = {
+    /**
+     * Code
+     *
+     * Mã lỗi (ErrorCode), vd. IMPORT_ABORTED.
+     */
+    code: string;
+    /**
+     * Message
+     */
+    message: string;
+};
+
+/**
+ * ImportValidationOut
+ */
+export type ImportValidationOut = {
+    /**
+     * Create
+     */
+    create: number;
+    /**
+     * Errors
+     */
+    errors: number;
+    /**
+     * Total
+     */
+    total: number;
+    /**
+     * Unchanged
+     */
+    unchanged: number;
+    /**
+     * Update
+     */
+    update: number;
+    /**
+     * Valid
+     */
+    valid: number;
+};
+
+/**
  * InitialPasswordIn
  *
  * Bước "Đặt mật khẩu mới" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.
@@ -1500,6 +1796,18 @@ export type MetaOut = {
      * Cut-off của chuyến còn ≤ chừng này giờ thì màn Tàu/chuyến cảnh báo (setting MIS_CUTOFF_WARNING_HOURS).
      */
     cutoff_warning_hours: number;
+    /**
+     * Import Max Bytes
+     *
+     * Dung lượng tối đa của một file import, byte (setting MIS_IMPORT_MAX_BYTES); quá thì 422 IMPORT_TOO_LARGE.
+     */
+    import_max_bytes: number;
+    /**
+     * Import Max Rows
+     *
+     * Số dòng dữ liệu tối đa của một file import (setting MIS_IMPORT_MAX_ROWS); quá thì 422 IMPORT_TOO_LARGE.
+     */
+    import_max_rows: number;
     /**
      * Password Min Length
      */
@@ -2684,6 +2992,142 @@ export type GetHealthResponses = {
 };
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
+
+export type StartImportData = {
+    /**
+     * MultiPartBodyParams
+     */
+    body: {
+        /**
+         * File
+         */
+        file: Blob | File;
+        /**
+         * Kind
+         */
+        kind: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/imports';
+};
+
+export type StartImportResponses = {
+    /**
+     * Accepted
+     */
+    202: ImportSummaryOut;
+};
+
+export type StartImportResponse = StartImportResponses[keyof StartImportResponses];
+
+export type ListImportKindsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/imports/kinds';
+};
+
+export type ListImportKindsResponses = {
+    /**
+     * OK
+     */
+    200: ImportKindListOut;
+};
+
+export type ListImportKindsResponse = ListImportKindsResponses[keyof ListImportKindsResponses];
+
+export type DownloadImportTemplateData = {
+    body?: never;
+    path: {
+        /**
+         * Kind
+         */
+        kind: string;
+    };
+    query?: never;
+    url: '/api/imports/templates/{kind}';
+};
+
+export type DownloadImportTemplateResponses = {
+    /**
+     * File xlsx (Content-Disposition: attachment).
+     */
+    200: Blob | File;
+};
+
+export type DownloadImportTemplateResponse = DownloadImportTemplateResponses[keyof DownloadImportTemplateResponses];
+
+export type GetImportData = {
+    body?: never;
+    path: {
+        /**
+         * Import Id
+         */
+        import_id: number;
+    };
+    query?: never;
+    url: '/api/imports/{import_id}';
+};
+
+export type GetImportResponses = {
+    /**
+     * OK
+     */
+    200: ImportOut;
+};
+
+export type GetImportResponse = GetImportResponses[keyof GetImportResponses];
+
+export type CommitImportData = {
+    body?: never;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Import Id
+         */
+        import_id: number;
+    };
+    query?: never;
+    url: '/api/imports/{import_id}/commit';
+};
+
+export type CommitImportResponses = {
+    /**
+     * Accepted
+     */
+    202: ImportSummaryOut;
+};
+
+export type CommitImportResponse = CommitImportResponses[keyof CommitImportResponses];
+
+export type DownloadImportErrorsData = {
+    body?: never;
+    path: {
+        /**
+         * Import Id
+         */
+        import_id: number;
+    };
+    query?: never;
+    url: '/api/imports/{import_id}/errors';
+};
+
+export type DownloadImportErrorsResponses = {
+    /**
+     * File xlsx (Content-Disposition: attachment).
+     */
+    200: Blob | File;
+};
+
+export type DownloadImportErrorsResponse = DownloadImportErrorsResponses[keyof DownloadImportErrorsResponses];
 
 export type GetMeData = {
     body?: never;

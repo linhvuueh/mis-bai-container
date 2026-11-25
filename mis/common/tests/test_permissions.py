@@ -157,6 +157,12 @@ def test_current_rows():
             {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE},
         ),
         "get_container": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE}),
+        "list_import_kinds": frozenset({Role.DISPATCHER_ADMIN}),
+        "download_import_template": frozenset({Role.DISPATCHER_ADMIN}),
+        "start_import": frozenset({Role.DISPATCHER_ADMIN}),
+        "get_import": frozenset({Role.DISPATCHER_ADMIN}),
+        "commit_import": frozenset({Role.DISPATCHER_ADMIN}),
+        "download_import_errors": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -569,6 +575,31 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "get_container": (
         "get",
         "/api/containers/TCXU0759543",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    # Import (story 2.10 phần B). Handler VESSEL_VISITS đăng ký ở `operations`.
+    "list_import_kinds": ("get", "/api/imports/kinds", None, HTTPStatus.OK),
+    "download_import_template": (
+        "get",
+        "/api/imports/templates/VESSEL_VISITS",
+        None,
+        HTTPStatus.OK,
+    ),
+    # Body JSON thay vì multipart: thiếu `kind` và `file`, 422, không xếp việc gì.
+    "start_import": ("post", "/api/imports", {}, HTTPStatus.UNPROCESSABLE_ENTITY),
+    # Không có lần import: 404 (chỉ đọc).
+    "get_import": ("get", "/api/imports/999999999", None, HTTPStatus.NOT_FOUND),
+    # Không gửi Idempotency-Key: 422 ở header, không xếp việc gì.
+    "commit_import": (
+        "post",
+        "/api/imports/999999999/commit",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "download_import_errors": (
+        "get",
+        "/api/imports/999999999/errors",
         None,
         HTTPStatus.NOT_FOUND,
     ),

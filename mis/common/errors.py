@@ -58,11 +58,20 @@ class ErrorCode(StrEnum):
     # - TASK_LEASE_EXPIRED, TASK_HANDLER_FAILED, TASK_KIND_UNKNOWN (story 2.10 phần A):
     #   lý do một BackgroundTask `FAILED`, lưu trong `error` của task (không phải phản
     #   hồi của request nào); 409 chỉ để mọi mã có mã HTTP.
+    # - IMPORT_TEMPLATE_MISMATCH và IMPORT_TOO_LARGE là 422; IMPORT_NOT_READY và
+    #   IMPORT_NO_VALID_ROWS là 409 (story 2.10 phần B, pipeline import chung ở
+    #   `mis/common/imports/`). IMPORT_ABORTED chỉ lưu trong `error` của task ghi; mã
+    #   409 của nó chỉ để mọi mã có mã HTTP.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
     TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
     TASK_HANDLER_FAILED = "TASK_HANDLER_FAILED"
     TASK_KIND_UNKNOWN = "TASK_KIND_UNKNOWN"
+    IMPORT_TEMPLATE_MISMATCH = "IMPORT_TEMPLATE_MISMATCH"
+    IMPORT_TOO_LARGE = "IMPORT_TOO_LARGE"
+    IMPORT_NOT_READY = "IMPORT_NOT_READY"
+    IMPORT_NO_VALID_ROWS = "IMPORT_NO_VALID_ROWS"
+    IMPORT_ABORTED = "IMPORT_ABORTED"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -108,6 +117,13 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.TASK_KIND_UNKNOWN: (
         "Hệ thống không còn xử lý được loại việc nền này. Báo quản trị."
     ),
+    ErrorCode.IMPORT_TEMPLATE_MISMATCH: "File không đúng mẫu. Tải file mẫu.",
+    ErrorCode.IMPORT_TOO_LARGE: "File vượt giới hạn dung lượng hoặc số dòng.",
+    ErrorCode.IMPORT_NOT_READY: (
+        "Lần import này chưa kiểm xong, hoặc đang ghi, hoặc đã ghi xong."
+    ),
+    ErrorCode.IMPORT_NO_VALID_ROWS: "Không có dòng hợp lệ nào để ghi.",
+    ErrorCode.IMPORT_ABORTED: "Import dừng giữa chừng. Chưa dòng nào được ghi.",
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -141,6 +157,11 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.TASK_LEASE_EXPIRED: HTTPStatus.CONFLICT,
     ErrorCode.TASK_HANDLER_FAILED: HTTPStatus.CONFLICT,
     ErrorCode.TASK_KIND_UNKNOWN: HTTPStatus.CONFLICT,
+    ErrorCode.IMPORT_TEMPLATE_MISMATCH: HTTPStatus.UNPROCESSABLE_ENTITY,
+    ErrorCode.IMPORT_TOO_LARGE: HTTPStatus.UNPROCESSABLE_ENTITY,
+    ErrorCode.IMPORT_NOT_READY: HTTPStatus.CONFLICT,
+    ErrorCode.IMPORT_NO_VALID_ROWS: HTTPStatus.CONFLICT,
+    ErrorCode.IMPORT_ABORTED: HTTPStatus.CONFLICT,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 
