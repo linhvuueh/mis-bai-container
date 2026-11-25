@@ -138,6 +138,7 @@ dc run --rm frontend npm install --save-exact <gói>@<phiên bản>
 dc exec django python manage.py reset_e2e_accounts  # tạo lại tài khoản e2e, chạy trước mỗi lần e2e
 dc exec django python manage.py reset_e2e_equipment # xóa thiết bị E2E-… do e2e để lại (API không xóa được thiết bị), chạy trước và sau mỗi lần e2e, chỉ khi DEBUG=True
 dc exec django python manage.py reset_e2e_vessel_visits # xóa chuyến có tên tàu "E2E …" do e2e để lại (API không xóa được chuyến), chạy trước và sau mỗi lần e2e, chỉ khi DEBUG=True
+dc exec django python manage.py seed_e2e_containers # đặt container e2e EZEU 000001 6 (hai lượt) và EZEU 000002 1 (bị giữ) nếu chưa có, cho test API thật của D2 và D7; không xóa gì, chỉ khi DEBUG=True
 dc run --rm e2e                                   # test e2e Playwright (cần stack đang chạy: dc up -d)
 dc exec django python manage.py seed_demo         # 5 tài khoản demo, chỉ trên CSDL mới, chỉ khi DEBUG=True (mục "Dữ liệu demo")
 dc exec django python manage.py emergency_reset_password <tên>  # mục "Đặt lại mật khẩu khẩn cấp"
@@ -231,11 +232,12 @@ Script dừng ở lỗi đầu tiên; mọi bước qua thì in `XONG` và trả
 | | `pytest` | Toàn bộ test, gồm AD-29 (`mis/common/tests/test_architecture.py`: khóa ngoại giữa hai app chỉ trỏ xuôi mũi tên, kể cả khi trỏ tới `identity`), `mis/common/tests/test_import_contracts.py` (các hợp đồng import-linter vẫn bắt được vi phạm và cấu hình nhất quán), AD-18 (`mis/common/tests/test_permissions.py`: mỗi operation của API nội bộ có đúng một dòng ma trận quyền, gọi bằng phiên của cả 5 vai trò khớp ma trận) và schema `internal.json` khớp backend |
 | `frontend` | `tsc -v` | TypeScript phải là 6.0.x |
 | | `npm run lint` | ESLint, gồm AD-27: chỉ `src/features/landing/` được import `three`, `three/*`, `three-*`, `@react-three/*` (cả `import()` động và file `.js`/`.jsx`) |
+| | `npm test` | Test đơn vị hàm thuần của `src/lib` bằng `node --test` (`tests/unit/`), vd. số container ISO 6346 cùng số mẫu với test máy chủ |
 | | `npm run build` | `tsc -b` và `vite build` qua |
 | | `git diff` route tree | `frontend/src/routeTree.gen.ts` đúng như bản plugin TanStack Router vừa sinh khi build |
 | | tự kiểm ESLint | ESLint phải chặn `three` ở vài file giả ngoài landing (import tĩnh, đường dẫn con, `import()`, file `.jsx`) và cho phép trong `src/features/landing/`, để luật không bị tắt hay thu hẹp mà không ai biết |
 | `client` | export schema, `gen:client`, `git diff` | `frontend/openapi/` và `frontend/src/client/` đúng như bản sinh lại từ backend |
-| `e2e` | chờ migrate, `reset_e2e_accounts`, `reset_e2e_equipment`, `reset_e2e_vessel_visits`, `dc run --rm e2e`, `reset_e2e_equipment`, `reset_e2e_vessel_visits` | Tạo lại tài khoản e2e, xóa thiết bị `E2E-…` và chuyến `E2E …` còn sót, rồi chạy luồng chính qua Playwright; trên CI (biến `CI` được chuyển vào container) `test.only` bị cấm. Sau Playwright (kể cả khi test fail) xóa lại thiết bị `E2E-…` mà test của D10 và chuyến `E2E …` mà test của D4 vừa thêm, để CSDL dev không giữ dữ liệu rác |
+| `e2e` | chờ migrate, `reset_e2e_accounts`, `reset_e2e_equipment`, `reset_e2e_vessel_visits`, `seed_e2e_containers`, `dc run --rm e2e`, `reset_e2e_equipment`, `reset_e2e_vessel_visits` | Tạo lại tài khoản e2e, xóa thiết bị `E2E-…` và chuyến `E2E …` còn sót, đặt container e2e `EZEU 000001 6` và `EZEU 000002 1` nếu chưa có, rồi chạy luồng chính qua Playwright; trên CI (biến `CI` được chuyển vào container) `test.only` bị cấm. Sau Playwright (kể cả khi test fail) xóa lại thiết bị `E2E-…` mà test của D10 và chuyến `E2E …` mà test của D4 vừa thêm, để CSDL dev không giữ dữ liệu rác |
 
 import-linter chỉ thấy chiều import. Phần còn lại của AD-4 ("chỉ gọi hàm `services` hoặc hàm truy vấn công khai của module kia, không đọc ORM của module khác") không kiểm tự động, để code review.
 

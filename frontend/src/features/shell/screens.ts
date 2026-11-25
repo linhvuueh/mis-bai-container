@@ -47,6 +47,15 @@ export const SCREENS = {
     width: 'full',
     nested: true,
   },
+  // D7 · Container (story 2.9): danh sách /container và trang một số /container/<số> (`nested`).
+  // Chỉ Điều độ/Quản trị và Quản lý (API `list_containers`, `get_container` còn cho GATE, nhưng
+  // màn G5 của GATE ở Epic 3). Ô tìm ở top bar chỉ hiện với vai trò xem được màn này.
+  '/container': {
+    titleKey: 'shell.screens.container',
+    roles: ['DISPATCHER_ADMIN', 'MANAGER'],
+    width: 'full',
+    nested: true,
+  },
   '/bao-cao': { titleKey: 'shell.screens.bao-cao', roles: ['MANAGER'], width: 'full' },
   // S3 · Nhật ký (story 1.6): cùng tập vai trò với dòng `list_audit_entries` của ma trận quyền.
   '/nhat-ky': { titleKey: 'shell.screens.nhat-ky', roles: ['DISPATCHER_ADMIN', 'MANAGER'], width: 'full' },

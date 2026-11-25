@@ -850,6 +850,7 @@ test('Quản lý: có mục "Quản trị", D9 chỉ xem (không nút nạp, kh�
   await page.goto(SESSIONS.MANAGER.home)
   await expect(mainNav(page).getByRole('link')).toHaveText([
     screens.bai,
+    screens.container,
     screens['bao-cao'],
     screens['nhat-ky'],
     common.shell.groups['quan-tri'],

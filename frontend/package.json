@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "gen:client": "openapi-ts"
+    "gen:client": "openapi-ts",
+    "test": "node --test \"tests/unit/**/*.test.ts\""
   },
   "dependencies": {
     "@fontsource/anton": "5.3.0",

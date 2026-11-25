@@ -4,7 +4,8 @@ import { DropdownMenu } from 'radix-ui'
 import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { isUnder, navItemsFor } from '@/features/shell/screens'
+import { ContainerSearch } from '@/features/shell/container-search'
+import { canView, isUnder, navItemsFor } from '@/features/shell/screens'
 import { SessionWarningDialog } from '@/features/shell/session-warning'
 import { ThemeToggle } from '@/features/shell/theme-toggle'
 import { useSignOut } from '@/features/shell/use-sign-out'
@@ -13,9 +14,10 @@ import type { Me } from '@/lib/me'
 import { cn } from '@/lib/utils'
 
 // Top bar máy tính (UX-DR7, mock ke-hoach-tau.html): tên sản phẩm kèm nhãn "Môi trường
-// demo", nav-pill, Sáng/Tối, nút tài khoản mở menu có "Đăng xuất". Dính trên cùng, nền
-// canvas đặc, viền dưới 1px line. Chưa có ô tìm kiếm, dòng độ mới (Epic 2), nút "Thêm" và
-// "Menu" (hoãn tới sau khi nộp, xem deferred-work.md: tối đa ba mục vẫn vừa top bar).
+// demo", nav-pill, ô tìm container (story 2.9, chỉ với vai trò mở được D7; phím `/`,
+// src/features/shell/container-search.tsx), Sáng/Tối, nút tài khoản mở menu có "Đăng xuất". Dính
+// trên cùng, nền canvas đặc, viền dưới 1px line. Chưa có nút "Thêm" và "Menu" (hoãn tới sau khi
+// nộp, xem deferred-work.md: tối đa ba mục vẫn vừa top bar).
 // Hẹp thì các nhóm xuống dòng theo đúng thứ tự đọc, không cuộn ngang. Dialog cảnh báo sắp
 // hết phiên (story 1.5) thuộc top bar.
 
@@ -57,6 +59,7 @@ export function TopBar({ me }: { me: Me }) {
         </nav>
 
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
+          {canView('/container', me.role) && <ContainerSearch />}
           <ThemeToggle />
           <AccountMenu me={me} />
         </div>

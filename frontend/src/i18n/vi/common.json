@@ -90,6 +90,7 @@
       "cong": "Cổng",
       "cabin": "Cabin RTG",
       "bai": "Tổng quan bãi",
+      "container": "Container",
       "bao-cao": "Báo cáo",
       "nhat-ky": "Nhật ký",
       "tau-chuyen": "Tàu/chuyến",
@@ -101,6 +102,10 @@
       "quan-tri": "Quản trị"
     },
     "emptyState": "Chức năng này chưa có trong bản hiện tại.",
+    "search": {
+      "label": "Tìm container",
+      "placeholder": "Tìm container"
+    },
     "theme": {
       "group": "Giao diện",
       "light": "Sáng",
@@ -159,7 +164,8 @@
       "User": "Tài khoản",
       "Block": "Block",
       "Equipment": "Thiết bị",
-      "VesselVisit": "Tàu/chuyến"
+      "VesselVisit": "Tàu/chuyến",
+      "Container": "Container"
     },
     "fields": {
       "role": "Vai trò",
@@ -633,6 +639,135 @@
       "SEAL_MISMATCH": "Sai seal",
       "CONTAINER_MISMATCH": "Sai số container",
       "HC_VIOLATION": "Vi phạm ràng buộc cứng"
+    }
+  },
+  "containers": {
+    "number": {
+      "placeholder": "Ví dụ: TCXU 075954 3",
+      "ok": "Đúng chữ số kiểm tra",
+      "required": "Nhập số container.",
+      "format": "Số container gồm 4 chữ cái (chữ thứ tư là U, J hoặc Z) và 7 chữ số.",
+      "checkDigit": "Số container sai chữ số kiểm tra. Kiểm tra lại 4 chữ cái và 7 chữ số."
+    },
+    "stages": {
+      "EXPECTED": "Dự kiến",
+      "IN_YARD": "Trong bãi",
+      "ON_TRUCK": "Trên xe",
+      "DEPARTED": "Đã rời cảng",
+      "VOID": "Đã hủy"
+    },
+    "eventKinds": {
+      "PLACE": "Vào bãi",
+      "MOVE": "Dời",
+      "REMOVE": "Rời bãi"
+    },
+    "exitVia": {
+      "VESSEL": "Tàu",
+      "GATE": "Cổng"
+    },
+    "dash": "—",
+    "list": {
+      "searchLabel": "Lọc theo số container",
+      "filters": {
+        "group": "Bộ lọc container",
+        "stage": "Giai đoạn",
+        "vessel": "Chuyến",
+        "held": "Bị giữ",
+        "heldYes": "Có",
+        "heldNo": "Không",
+        "vesselId": "Chuyến #{{id}}",
+        "noVessels": "Chưa có chuyến nào.",
+        "loading": "Đang tải lựa chọn…",
+        "optionsError": "Không tải được danh sách chuyến.",
+        "clear": "Xóa bộ lọc",
+        "defaultScope": "Đang hiện lượt chưa rời cảng"
+      },
+      "ordering": {
+        "label": "Sắp xếp",
+        "-created_at": "Tạo lượt mới nhất trước",
+        "created_at": "Tạo lượt cũ nhất trước",
+        "number": "Số container A → Z",
+        "-number": "Số container Z → A"
+      },
+      "tableLabel": "Bảng lượt container",
+      "columns": {
+        "number": "Số container",
+        "stage": "Giai đoạn",
+        "kind": "Loại hàng",
+        "vessel": "Chuyến",
+        "pod": "POD",
+        "slot": "Ô hiện tại",
+        "condition": "Điều kiện",
+        "alerts": "Cảnh báo",
+        "created": "Tạo lượt"
+      },
+      "held": "Bị giữ",
+      "eligible": "Đủ điều kiện",
+      "alertCount": "{{count}} cảnh báo",
+      "openNumber": "Xem container {{number}}",
+      "range": "{{from}}–{{to}} trong {{count}} lượt",
+      "pagination": "Trang danh sách container",
+      "previous": "Trang trước",
+      "next": "Trang sau",
+      "empty": "Không có lượt nào khớp bộ lọc.",
+      "pageEmpty": "Trang {{page}} không có lượt nào.",
+      "firstPage": "Về trang đầu",
+      "loading": "Đang tải danh sách container…",
+      "switching": "Đang tải theo bộ lọc mới…",
+      "error": "Không tải được danh sách container.",
+      "invalidRequest": "Bộ lọc trên đường dẫn không hợp lệ.",
+      "retry": "Thử lại",
+      "retrying": "Đang thử lại…"
+    },
+    "detail": {
+      "breadcrumb": {
+        "label": "Đường dẫn",
+        "list": "Container"
+      },
+      "loading": "Đang tải container…",
+      "error": "Không tải được container.",
+      "notFound": "Chưa có lượt nào của {{number}}.",
+      "backToList": "Về danh sách container",
+      "visits": "Các lượt vào cảng, mới nhất trước",
+      "latest": "Lượt mới nhất",
+      "visitSummary": "{{stage}} · {{vessel}} · tạo lượt {{date}}",
+      "noVessel": "chưa gán chuyến",
+      "fields": {
+        "stage": "Giai đoạn",
+        "kind": "Loại hàng",
+        "direction": "Hướng hàng",
+        "vessel": "Chuyến",
+        "pod": "POD",
+        "vgm": "VGM",
+        "temperature": "Nhiệt độ cài đặt",
+        "imdg": "Lớp IMDG",
+        "slot": "Ô hiện tại",
+        "customs": "Hải quan",
+        "heldReasons": "Lý do bị giữ",
+        "alerts": "Cảnh báo mở",
+        "exitVia": "Rời cảng qua"
+      },
+      "condition": {
+        "load": "Điều kiện xếp",
+        "deliver": "Điều kiện giao"
+      },
+      "eligible": {
+        "load": "Đủ điều kiện xếp",
+        "deliver": "Đủ điều kiện giao"
+      },
+      "held": "Bị giữ",
+      "noAlerts": "Không có",
+      "timeline": {
+        "heading": "Vòng đời",
+        "created": "Tạo lượt",
+        "place": "Vào bãi tại {{slot}}",
+        "move": "Dời {{from}} → {{to}}",
+        "removeVESSEL": "Rời bãi lên tàu",
+        "removeTRUCK": "Rời bãi lên xe",
+        "remove": "Rời bãi",
+        "gateOut": "Ra cổng",
+        "source": "Nguồn: {{cause}}"
+      }
     }
   },
   "equipment": {

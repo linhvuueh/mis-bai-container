@@ -1,17 +1,19 @@
+import { Link } from '@tanstack/react-router'
 import { ArrowRight } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { CellContainerOut, PositionOut } from '@/client'
 import { Chip } from '@/components/ui/chip'
-import { conditionOf, numberParts, type SectionCell } from '@/features/yard-block/rules'
+import { conditionOf, type SectionCell } from '@/features/yard-block/rules'
+import { containerNumberParts } from '@/lib/container-number'
 import { formatDateTime, formatDecimal, formatInteger } from '@/lib/format'
 
 // Panel ô của cấp 3 D2 (UX-DR53): cột 380px bên phải mặt cắt từ 1280px, hẹp hơn thì nằm dưới lưới.
 // Chưa chọn ô thì chỉ đường; ô trống ghi "Ô trống"; ô giữ chỗ ghi "Ô giữ chỗ cho lệnh #<id>"; ô có
 // container hiện số container, loại hàng, hướng hàng, chuyến, POD, VGM, lớp IMDG, nhiệt độ (nếu
 // có), cờ hải quan, điều kiện xếp/giao (chip kèm lý do bị giữ), cảnh báo mở, nguồn vị trí và link
-// "Xem container" (D7 có ở story 2.9; trước đó đường dẫn mở X1 "không tìm thấy").
+// "Xem container" sang D7 (/container/<số>, story 2.9; router Link, không tải lại trang).
 //
 // Màn chỉ đọc: không có "Sửa tồn bãi" hay "Dời container" (Epic 4).
 
@@ -174,23 +176,23 @@ function ContainerDetails({ container, source }: { container: CellContainerOut; 
         ))}
       </dl>
 
-      {/* D7 có ở story 2.9: link thường (chưa có route nên chưa dùng Link có kiểu của router). */}
-      <a
-        href={`/container/${encodeURIComponent(container.number)}`}
+      <Link
+        to="/container/$number"
+        params={{ number: container.number }}
         className="body inline-flex min-h-11 items-center gap-1.5 self-start rounded-sm font-medium underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2"
       >
         {t('yardBlock.panel.viewContainer')}
         <ArrowRight aria-hidden="true" className="size-4" />
-      </a>
+      </Link>
     </>
   )
 }
 
 /** Số container: tách nhóm bằng khoảng cách CSS, không phải ký tự, nên sao chép ra chuỗi liền; số
- *  không đủ 11 ký tự thì hiện nguyên dạng máy chủ trả. */
+ *  không đúng dạng thì hiện nguyên dạng máy chủ trả. Tách nhóm qua src/lib/container-number.ts. */
 function ContainerNumber({ container }: { container: CellContainerOut }) {
   const { t } = useTranslation()
-  const parts = numberParts(container.number)
+  const parts = containerNumberParts(container.number)
 
   return (
     <p className="flex flex-col gap-0.5">

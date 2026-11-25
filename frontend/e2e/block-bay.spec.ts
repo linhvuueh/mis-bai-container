@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
@@ -11,7 +10,8 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 //   GET /api/yard/blocks/{code} và GET /api/yard/blocks/{code}/bays/{bay} giả (page.route) với dữ
 //   liệu cố định, hình dạng như bãi mẫu (block 6 row × 75 bay × 4 tier, số container đúng chữ số
 //   kiểm tra, mã chủ sở hữu giả lập).
-// - Một test đi tới API thật, không giả: 75 bay của F5 và một mặt cắt khớp số liệu máy chủ trả.
+// - Một test đi tới API thật, không giả: dải bay và mặt cắt của bay có container e2e cố định
+//   (`manage.py seed_e2e_containers`) khớp số liệu máy chủ trả, kể cả ô có container.
 //
 // Các test trong file chạy nối tiếp. Mỗi vai trò đăng nhập một lần (`sessionOf`). Chữ giao diện
 // đọc từ file dịch.
@@ -64,6 +64,8 @@ const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
 const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DESKTOP = { width: 1440, height: 900 }
 const BLOCKS_PATH = '/api/yard/blocks/'
+/** Container e2e cố định đang ở bãi (mis/operations/management/commands/seed_e2e_containers.py). */
+const E2E_NUMBER = 'EZEU0000016'
 const OVERVIEW_PATH = '/api/yard/overview'
 
 const cookies = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageState']>>['cookies']>()
@@ -369,15 +371,9 @@ async function login(page: Page, username: string) {
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
 }
 
-async function csrfHeaders(context: BrowserContext): Promise<Record<string, string>> {
-  const token = (await context.cookies()).find((cookie) => cookie.name === 'csrftoken')?.value
-  expect(token, 'cookie csrftoken').toBeTruthy()
-  return { 'X-CSRFToken': token! }
-}
-
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
 const breadcrumb = (page: Page) => page.getByRole('navigation', { name: yb.breadcrumb.label })
-const stripList = (page: Page, code = 'F5') => page.getByRole('list', { name: fill(yb.strip.label, { code, bays: BAYS }) })
+const stripList = (page: Page, code = 'F5', bays = BAYS) => page.getByRole('list', { name: fill(yb.strip.label, { code, bays }) })
 /** Link bay theo số (tên đọc bắt đầu bằng "Bay 31,"). */
 const bayLink = (page: Page, bay: number) => stripList(page).getByRole('link', { name: new RegExp(`^Bay ${bay},`) })
 const grid = (page: Page) => page.getByRole('grid')
@@ -1039,55 +1035,64 @@ test('màn hẹp: dải bay và lưới cuộn trong khung riêng ở 390px; tra
   await context.close()
 })
 
-test('API thật (không giả): F5 có 75 bay, tên đọc khớp GET /api/yard/blocks/F5; mặt cắt bay 31 khớp GET …/bays/31', async ({
+test('API thật (không giả): block của container e2e có đủ bay, tên đọc khớp GET /api/yard/blocks/{code}; mặt cắt bay đó khớp GET …/bays/{bay} và có container e2e ở đúng ô', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
-  // CI chạy trên CSDL mới, chưa có block: nạp cấu hình mặc định qua API. Bãi đã có block (CSDL
-  // dev) thì máy chủ trả 409, cũng được.
-  const load = await context.request.post('/api/blocks/load-defaults', {
-    headers: { ...(await csrfHeaders(context)), 'Idempotency-Key': randomUUID() },
-  })
-  expect([200, 409], `nạp cấu hình mặc định: ${await load.text()}`).toContain(load.status())
+  // Dữ liệu e2e cố định (manage.py seed_e2e_containers, chạy trong scripts/check.sh e2e trước
+  // Playwright; bãi chưa có block thì lệnh nạp cấu hình mặc định): EZEU 000001 6 và EZEU 000002 1
+  // nằm ở tier 1 của cùng một bay. Ô của chúng đọc từ API tra cứu, không giả định block hay bay.
+  const lookup = await context.request.get(`/api/containers/${E2E_NUMBER}`)
+  expect(lookup.status(), `chạy manage.py seed_e2e_containers trước e2e: ${await lookup.text()}`).toBe(200)
+  const slot = ((await lookup.json()) as { visits: { slot: CellJson['slot'] | null }[] }).visits[0].slot
+  expect(slot, 'container e2e đang ở bãi').not.toBeNull()
+  const { block_code: code, bay } = slot!
 
   const requests = recordYardRequests(page)
-  await page.goto('/bai/F5')
-  await expect(stripList(page).getByRole('link')).toHaveCount(BAYS)
-  expect(isPoll(requests[0])).toBe(false)
+  await page.goto(`/bai/${code}`)
   await expect(async () => {
-    const response = await context.request.get('/api/yard/blocks/F5')
+    const response = await context.request.get(`/api/yard/blocks/${code}`)
     expect(response.status()).toBe(200)
     const block = (await response.json()) as ReturnType<typeof blockJson>
-    expect(block.bays).toHaveLength(BAYS)
-    for (const bay of block.bays) {
-      const name = bay.reserved > 0 ? `Bay ${bay.bay}, lấp đầy ${percent(bay.fill_percent)}, ${bay.reserved} ô giữ chỗ` : `Bay ${bay.bay}, lấp đầy ${percent(bay.fill_percent)}`
-      await expect(page.locator(`[data-bay="${bay.bay}"]`)).toHaveAccessibleName(name, { timeout: 1000 })
+    await expect(stripList(page, code, block.bays.length).getByRole('link')).toHaveCount(block.bays.length, { timeout: 1000 })
+    for (const item of block.bays) {
+      const name = item.reserved > 0 ? `Bay ${item.bay}, lấp đầy ${percent(item.fill_percent)}, ${item.reserved} ô giữ chỗ` : `Bay ${item.bay}, lấp đầy ${percent(item.fill_percent)}`
+      await expect(page.locator(`[data-bay="${item.bay}"]`)).toHaveAccessibleName(name, { timeout: 1000 })
     }
+    // Bay của container e2e có container: lấp đầy khác 0.
+    expect(block.bays[bay - 1].occupied).toBeGreaterThan(0)
   }).toPass({ timeout: 20_000 })
+  expect(isPoll(requests[0])).toBe(false)
 
-  await bayLink(page, 31).click()
-  await expect(heading(page)).toHaveText(fill(yb.headingBay, { code: 'F5', bay: 31 }))
+  await page.locator(`[data-bay="${bay}"]`).click()
+  await expect(heading(page)).toHaveText(fill(yb.headingBay, { code, bay }))
   await expect(async () => {
-    const response = await context.request.get('/api/yard/blocks/F5/bays/31')
+    const response = await context.request.get(`/api/yard/blocks/${code}/bays/${bay}`)
     expect(response.status()).toBe(200)
     const section = (await response.json()) as ReturnType<typeof bayJson>
     await expect(grid(page).getByRole('columnheader')).toHaveCount(section.rows + 1, { timeout: 1000 })
     await expect(grid(page).getByRole('gridcell')).toHaveCount(section.rows * section.tier_limit, { timeout: 1000 })
     const claims = new Map(section.cells.map((item) => [`${item.slot.row}-${item.slot.tier}`, item]))
+    expect(claims.get(`${slot!.row}-${slot!.tier}`)?.container?.number).toBe(E2E_NUMBER)
     for (let row = 1; row <= section.rows; row += 1) {
       for (let tier = 1; tier <= section.tier_limit; tier += 1) {
         const claim = claims.get(`${row}-${tier}`)
-        const code = `F5-31-${row}-${tier}`
+        const cellCode = `${code}-${bay}-${row}-${tier}`
         const expected =
           claim === undefined
-            ? `${code}, Trống`
+            ? `${cellCode}, Trống`
             : claim.kind === 'RESERVED'
-              ? `${code}, Giữ chỗ`
-              : new RegExp(`^${code}, ${claim.container!.number_display}`)
+              ? `${cellCode}, Giữ chỗ`
+              : new RegExp(`^${cellCode}, ${claim.container!.number_display}`)
         await expect(cell(page, row, tier)).toHaveAccessibleName(expected, { timeout: 1000 })
       }
     }
   }).toPass({ timeout: 20_000 })
+  // Ô của container e2e: tên đọc có số, panel hiện số và link sang D7.
+  await expect(cell(page, slot!.row, slot!.tier)).toHaveAccessibleName(new RegExp(`^${slot!.code}, EZEU 000001 6`))
+  await cell(page, slot!.row, slot!.tier).click()
+  await expect(panel(page).locator('[data-slot="panel-number"]')).toContainText('EZEU 000001 6')
+  await expect(panel(page).getByRole('link', { name: yb.panel.viewContainer })).toHaveAttribute('href', `/container/${E2E_NUMBER}`)
   await expect(page.locator('[data-slot="banner"][data-variant="warning"]')).toHaveCount(0)
   await context.close()
 })

@@ -162,10 +162,3 @@ export function conditionOf(container: CellContainerOut): { kind: 'load' | 'deli
     ? { kind: 'load', ok: container.load_eligible }
     : { kind: 'deliver', ok: container.deliver_eligible }
 }
-
-/** Ba phần của số container để hiện tách nhóm "TCXU 075954 3" mà sao chép ra chuỗi liền; số
- *  không đủ 11 ký tự thì null. */
-export function numberParts(number: string): [string, string, string] | null {
-  if (number.length !== 11) return null
-  return [number.slice(0, 4), number.slice(4, 10), number.slice(10)]
-}

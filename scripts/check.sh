@@ -3,11 +3,13 @@
 # (.github/workflows/ci.yml chỉ gọi script này). Xem README, mục "Kiểm tra trước khi commit".
 #
 #   bash scripts/check.sh backend    migration, import-linter (AD-2, AD-4), pytest (gồm AD-29)
-#   bash scripts/check.sh frontend   tsc 6.0.x, ESLint (gồm AD-27), build, route tree, tự kiểm luật three
+#   bash scripts/check.sh frontend   tsc 6.0.x, ESLint (gồm AD-27), test đơn vị, build, route tree,
+#                                    tự kiểm luật three
 #   bash scripts/check.sh client     schema OpenAPI và src/client đã commit khớp backend
 #   bash scripts/check.sh e2e        tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị và
 #                                    chuyến e2e (reset_e2e_equipment, reset_e2e_vessel_visits),
-#                                    Playwright, dọn lại thiết bị và chuyến e2e
+#                                    đặt container e2e (seed_e2e_containers), Playwright, dọn lại
+#                                    thiết bị và chuyến e2e
 #   bash scripts/check.sh all        cả bốn, theo thứ tự trên
 #
 # Mọi lệnh Python/Node chạy qua docker compose, không cần cài trên máy. Dừng ở lỗi đầu tiên.
@@ -82,7 +84,7 @@ check_backend() {
 check_frontend() {
   ensure_node_modules
 
-  step "Frontend 1/5: TypeScript phải là 6.0.x (AD-1)"
+  step "Frontend 1/6: TypeScript phải là 6.0.x (AD-1)"
   local version
   version="$(dc run --rm -T --no-deps frontend ./node_modules/.bin/tsc -v | tr -d '\r')" ||
     fail "Không chạy được tsc."
@@ -91,21 +93,25 @@ check_frontend() {
     fail "TypeScript phải là 6.0.x (AD-1), đang là '$version'. Chạy: dc run --rm frontend npm install --save-exact typescript@6.0.3 (cập nhật cả package-lock.json), rồi chạy lại."
   fi
 
-  step "Frontend 2/5: ESLint (gồm luật AD-27: chỉ import three trong src/features/landing/)"
+  step "Frontend 2/6: ESLint (gồm luật AD-27: chỉ import three trong src/features/landing/)"
   dc run --rm -T --no-deps frontend npm run lint ||
     fail "ESLint báo lỗi (tên luật ở cuối mỗi dòng)."
 
-  step "Frontend 3/5: build (tsc -b && vite build)"
+  step "Frontend 3/6: test đơn vị (npm test: node --test tests/unit, hàm thuần của src/lib)"
+  dc run --rm -T --no-deps frontend npm test ||
+    fail "Test đơn vị frontend fail (tên test và giá trị mong đợi ở trên)."
+
+  step "Frontend 4/6: build (tsc -b && vite build)"
   dc run --rm -T --no-deps frontend npm run build ||
     fail "Build lỗi (lỗi kiểu TypeScript hoặc lỗi Vite ở trên)."
 
-  step "Frontend 4/5: src/routeTree.gen.ts đã commit khớp bản build vừa sinh (so với index)"
+  step "Frontend 5/6: src/routeTree.gen.ts đã commit khớp bản build vừa sinh (so với index)"
   git update-index -q --refresh
   # git diff so nội dung đã chuẩn hóa xuống dòng: khác biệt chỉ do CRLF trên Windows không tính.
   git -c core.safecrlf=false --no-pager diff --exit-code --stat -- frontend/src/routeTree.gen.ts ||
     fail "frontend/src/routeTree.gen.ts đã commit lệch các route trong src/routes/ (plugin TanStack Router vừa sinh lại khi build). Xem git diff, rồi git add frontend/src/routeTree.gen.ts."
 
-  step "Frontend 5/5: tự kiểm luật AD-27: ESLint chặn three ngoài src/features/landing/, cho phép trong đó"
+  step "Frontend 6/6: tự kiểm luật AD-27: ESLint chặn three ngoài src/features/landing/, cho phép trong đó"
   local probe expect file code output status
   for probe in \
     "chặn|src/features/yard/__probe.tsx|import 'three'" \
@@ -163,7 +169,7 @@ check_client() {
 check_e2e() {
   ensure_node_modules
 
-  step "E2E 1/3: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị và chuyến e2e (reset_e2e_equipment, reset_e2e_vessel_visits)"
+  step "E2E 1/3: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị và chuyến e2e (reset_e2e_equipment, reset_e2e_vessel_visits), đặt container e2e (seed_e2e_containers)"
   # Bước đặt mật khẩu mới đổi trạng thái tài khoản e2e-doi-mat-khau, nên mỗi lần chạy
   # xóa rồi tạo lại các tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
   # đổi (để có MIS_E2E_PASSWORD). Script /start chạy migrate, createcachetable,
@@ -187,6 +193,11 @@ check_e2e() {
     fail "Không dọn được thiết bị e2e (manage.py reset_e2e_equipment, xem lỗi ở trên)."
   dc exec -T django python manage.py reset_e2e_vessel_visits ||
     fail "Không dọn được chuyến e2e (manage.py reset_e2e_vessel_visits, xem lỗi ở trên)."
+  # Container e2e cố định (EZEU 000001 6 có hai lượt, EZEU 000002 1 bị giữ) cho test API thật
+  # của D2 và D7: CSDL e2e (và CI) không chạy seed_demo. OperationEvent không xóa được nên
+  # lệnh chỉ tạo phần còn thiếu, không xóa gì, và không cần dọn sau Playwright.
+  dc exec -T django python manage.py seed_e2e_containers ||
+    fail "Không đặt được container e2e (manage.py seed_e2e_containers, xem lỗi ở trên)."
   # Vite dev biên dịch module lúc trình duyệt hỏi lần đầu. Bước `client` (chạy ngay trước
   # trong `all`) sinh lại frontend/src/client làm Vite bỏ cache và tải lại trang; khởi động lại
   # cũng vậy. Nếu 8 worker Playwright cùng tải hàng trăm module chưa biên dịch thì chuyển trang

@@ -442,6 +442,7 @@ test('Quản lý đăng nhập vào /bai, xem được, không có nút ghi; men
   await expect(heatmap(page).getByRole('button')).toHaveCount(24)
   await expect(mainNav(page).getByRole('link')).toHaveText([
     common.shell.screens.bai,
+    common.shell.screens.container,
     common.shell.screens['bao-cao'],
     common.shell.screens['nhat-ky'],
     common.shell.groups['quan-tri'],

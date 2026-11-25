@@ -26,10 +26,12 @@ interface AppShellProps {
   subnav?: ReactNode
   /** Breadcrumb của trang con (D2 "Bãi › F5 › Bay 31"), đặt ngay trên h1. */
   breadcrumb?: ReactNode
+  /** Lớp thêm cho h1, vd. `font-mono` khi h1 là một mã định danh (D7 "TCXU 075954 3"). */
+  headingClassName?: string
   children: ReactNode
 }
 
-export function AppShell({ me, heading, width = 'full', subnav, breadcrumb, children }: AppShellProps) {
+export function AppShell({ me, heading, width = 'full', subnav, breadcrumb, headingClassName, children }: AppShellProps) {
   const headingRef = useScreenHeading(heading)
   const field = frameFor(me.role) === 'field'
   useSessionTracker({ heartbeat: field })
@@ -37,7 +39,7 @@ export function AppShell({ me, heading, width = 'full', subnav, breadcrumb, chil
   const content = (
     <>
       {breadcrumb}
-      <h1 ref={headingRef} tabIndex={-1} className={cn('break-words', field ? 'title' : 'heading')}>
+      <h1 ref={headingRef} tabIndex={-1} className={cn('break-words', field ? 'title' : 'heading', headingClassName)}>
         {heading}
       </h1>
       {children}

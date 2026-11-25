@@ -30,7 +30,8 @@ const common = JSON.parse(
   shell: {
     demoEnvironment: string
     mainNav: string
-    screens: Record<Screen | 'nhat-ky', string>
+    screens: Record<Screen | 'nhat-ky' | 'container', string>
+    search: { label: string }
     groups: { 'quan-tri': string }
     emptyState: string
     theme: { group: string; light: string; dark: string }
@@ -74,6 +75,8 @@ const SCREEN_ROLES: Record<Screen, readonly RoleKey[]> = {
   'bao-cao': ['MANAGER'],
 }
 const SCREEN_KEYS = Object.keys(SCREEN_ROLES) as Screen[]
+/** Vai trò có mục "Container" (D7, story 2.9) ngay sau màn đầu, và ô tìm container ở top bar. */
+const CONTAINER_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 /** Vai trò có thêm mục "Nhật ký" (S3, story 1.6) sau màn đầu. */
 const AUDIT_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 /** Vai trò có thêm mục "Quản trị" sau "Nhật ký": Điều độ/Quản trị (D4 · Tàu/chuyến, D9 · Cấu hình
@@ -83,7 +86,8 @@ const ADMIN_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 /** Nhãn các mục menu của vai trò, theo thứ tự. */
 function navLabels(role: RoleKey): string[] {
   const labels = [common.shell.screens[ROLES[role].screen]]
-  // Quản lý: màn đầu là D1, "Báo cáo" (S1) đứng ngay sau (thứ tự SCREENS).
+  if (CONTAINER_ROLES.includes(role)) labels.push(common.shell.screens.container)
+  // Quản lý: "Báo cáo" (S1) đứng sau "Container" (thứ tự SCREENS).
   if (role === 'MANAGER') labels.push(common.shell.screens['bao-cao'])
   if (AUDIT_ROLES.includes(role)) labels.push(common.shell.screens['nhat-ky'])
   if (ADMIN_ROLES.includes(role)) labels.push(common.shell.groups['quan-tri'])
@@ -233,8 +237,10 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
     for (let index = 1; index < navLabels(role).length; index += 1) {
       await expect(items.nth(index)).not.toHaveAttribute('aria-current', 'page')
     }
-    // Không có ô tìm kiếm, không có dòng độ mới ở bản này.
-    await expect(page.getByRole('searchbox')).toHaveCount(0)
+    // Ô tìm container (story 2.9) chỉ với vai trò mở được D7; không có dòng độ mới ở top bar.
+    await expect(banner.getByRole('searchbox', { name: common.shell.search.label })).toHaveCount(
+      CONTAINER_ROLES.includes(role) ? 1 : 0,
+    )
 
     const themeGroup = banner.getByRole('group', { name: common.shell.theme.group })
     await expect(themeGroup.getByRole('button', { name: common.shell.theme.light })).toHaveAttribute('aria-pressed', 'true')
@@ -450,12 +456,13 @@ test('tiếp cận: "Bỏ qua tới nội dung", focus h1, document.title, thứ
   await expect(heading(page)).toBeFocused()
   await expect(page).toHaveURL(/\/bai$/)
 
-  // Thứ tự Tab của top bar: link bỏ qua, các mục menu, Sáng, Tối, tài khoản.
+  // Thứ tự Tab của top bar: link bỏ qua, các mục menu, ô tìm container, Sáng, Tối, tài khoản.
   await tabOutOfPage(page)
   const navLinks = page.getByRole('navigation', { name: common.shell.mainNav }).getByRole('link')
   const order = [
     skip,
     ...navLabels('DISPATCHER_ADMIN').map((_, index) => navLinks.nth(index)),
+    page.getByRole('searchbox', { name: common.shell.search.label }),
     page.getByRole('button', { name: common.shell.theme.light }),
     page.getByRole('button', { name: common.shell.theme.dark }),
     page.getByRole('banner').getByRole('button', { name: new RegExp(ROLES.DISPATCHER_ADMIN.username) }),
