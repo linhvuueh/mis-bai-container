@@ -70,6 +70,16 @@ export const SCREENS = {
     group: 'quan-tri',
     nested: true,
   },
+  // D8 · Import (story 2.10 phần C), ngay sau "Tàu/chuyến" (thứ tự UX: D4, D8, D9, D10, D11): chỉ
+  // Điều độ/Quản trị, cùng tập vai trò với các dòng `start_import`, `get_import`, `commit_import`
+  // của ma trận quyền. Lần import, loại, bộ lọc và trang nằm trong search params.
+  '/quan-tri/import': {
+    titleKey: 'shell.screens.import',
+    roles: ['DISPATCHER_ADMIN'],
+    width: 'full',
+    group: 'quan-tri',
+    nested: true,
+  },
   // D9 · Cấu hình bãi (story 2.1), sau "Tàu/chuyến", trước "Thiết bị" và "Tài khoản": cùng tập
   // vai trò với dòng `list_blocks` của ma trận quyền. Quản lý chỉ xem; nút nạp, link "Sửa" và
   // trang sửa theo `me.permissions` (`load_default_blocks`, `update_block_layout`).

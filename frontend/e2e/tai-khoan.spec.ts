@@ -390,14 +390,15 @@ test('mở Quản trị: /quan-tri/tai-khoan, h1 "Tài khoản" nhận focus, m�
   const subnavItems = subnav(page).getByRole('link')
   await expect(subnavItems).toHaveText([
     common.shell.screens['tau-chuyen'],
+    common.shell.screens.import,
     common.shell.screens['cau-hinh-bai'],
     common.shell.screens['thiet-bi'],
     common.shell.screens['tai-khoan'],
   ])
-  for (const index of [0, 1, 2]) {
+  for (const index of [0, 1, 2, 3]) {
     await expect(subnavItems.nth(index)).not.toHaveAttribute('aria-current', 'page')
   }
-  const item = subnavItems.nth(3)
+  const item = subnavItems.nth(4)
   await expect(item).toHaveAttribute('aria-current', 'page')
   await expect(item).toHaveCSS('background-color', 'rgb(209, 255, 202)')
   await expect(item).toHaveCSS('font-weight', '600')
@@ -1194,6 +1195,7 @@ test('hẹp: dưới 1024px subnav thành ô chọn ở đầu trang; bảng cu�
       await expect(picker).toHaveValue('/quan-tri/tai-khoan')
       await expect(picker.locator('option')).toHaveText([
         common.shell.screens['tau-chuyen'],
+        common.shell.screens.import,
         common.shell.screens['cau-hinh-bai'],
         common.shell.screens['thiet-bi'],
         common.shell.screens['tai-khoan'],

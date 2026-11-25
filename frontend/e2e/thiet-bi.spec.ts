@@ -382,17 +382,24 @@ test('mở D10: "Thiết bị" là mục subnav sau "Tàu/chuyến", "Cấu hìn
   }))
   await page.goto('/quan-tri/cau-hinh-bai')
   const items = subnav(page).getByRole('link')
-  await expect(items).toHaveText([screens['tau-chuyen'], screens['cau-hinh-bai'], screens['thiet-bi'], screens['tai-khoan']])
-  await items.nth(2).click()
+  await expect(items).toHaveText([
+    screens['tau-chuyen'],
+    screens.import,
+    screens['cau-hinh-bai'],
+    screens['thiet-bi'],
+    screens['tai-khoan'],
+  ])
+  await items.nth(3).click()
 
   await expect(page).toHaveURL(LIST_URL)
   await expect(heading(page)).toHaveText(screens['thiet-bi'])
   await expect(heading(page)).toBeFocused()
   await expect(page).toHaveTitle(fill(common.app.documentTitle, { page: screens['thiet-bi'] }))
   await expect(adminNavLink(page)).toHaveAttribute('aria-current', 'page')
-  await expect(items.nth(2)).toHaveAttribute('aria-current', 'page')
-  await expect(items.first()).not.toHaveAttribute('aria-current', 'page')
-  await expect(items.nth(1)).not.toHaveAttribute('aria-current', 'page')
+  await expect(items.nth(3)).toHaveAttribute('aria-current', 'page')
+  for (const index of [0, 1, 2, 4]) {
+    await expect(items.nth(index)).not.toHaveAttribute('aria-current', 'page')
+  }
 
   // Bảng: đủ cột theo thứ tự, dòng theo thứ tự máy chủ trả (STS trước RTG).
   await expect(table(page).getByRole('columnheader')).toHaveText(Object.values(eq.columns))

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { OctagonX, Plus } from 'lucide-react'
+import { FileUp, OctagonX, Plus } from 'lucide-react'
 import { useEffect, useRef, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table'
 import { AdminFrame } from '@/features/admin/admin-frame'
+import { START_IMPORT } from '@/features/imports/rules'
 import { SCREENS } from '@/features/shell/screens'
 import { VESSEL_VISIT_LIST_LIMIT, vesselVisitKeys } from '@/features/vessel-visits/queries'
 import { CREATE_VESSEL_VISIT, isCutoffNear, UPDATE_VESSEL_VISIT, visitCode } from '@/features/vessel-visits/rules'
@@ -37,11 +38,13 @@ import { useServerNow } from '@/lib/server-clock'
 //
 // Điều độ/Quản trị (theo `me.permissions`): nút chính "Thêm chuyến" (trang riêng), cột cuối mỗi
 // hàng có link "Sửa" (trang riêng). Quản lý chỉ xem: không có nút chính, không có cột thao tác
-// (ẩn hẳn, không hiện nút xám). Không hủy chuyến, không số lệnh, không import (Epic 6).
+// (ẩn hẳn, không hiện nút xám). Nút phụ "Import từ file" (quyền `start_import`, story 2.10 phần C) mở
+// D8 với loại tàu/chuyến chọn sẵn. Không hủy chuyến, không số lệnh, không import dỡ/xếp (Epic 6).
 
 export function VesselVisitsScreen({ me }: { me: Me }) {
   const { t } = useTranslation()
   const canCreate = me.permissions.includes(CREATE_VESSEL_VISIT)
+  const canImport = me.permissions.includes(START_IMPORT)
 
   const visits = useQuery({
     queryKey: vesselVisitKeys.list,
@@ -95,6 +98,14 @@ export function VesselVisitsScreen({ me }: { me: Me }) {
             <Link ref={createRef} to="/quan-tri/tau-chuyen/them">
               <Plus aria-hidden="true" />
               {t('vesselVisits.create')}
+            </Link>
+          </Button>
+        )}
+        {canImport && (
+          <Button asChild variant="secondary">
+            <Link to="/quan-tri/import" search={{ loai: 'VESSEL_VISITS' }}>
+              <FileUp aria-hidden="true" />
+              {t('vesselVisits.import')}
             </Link>
           </Button>
         )}

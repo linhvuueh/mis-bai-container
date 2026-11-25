@@ -39,6 +39,18 @@ export const ErrorCode = {
   CSRF_FAILED: 'CSRF_FAILED',
   // LAST_ACTIVE_ADMIN (409): thao tác làm hệ thống không còn Điều độ/Quản trị nào hoạt động.
   LAST_ACTIVE_ADMIN: 'LAST_ACTIVE_ADMIN',
+  // Việc nền (story 2.10 phần A): chỉ lưu trong `error` của task, vd. lần import thất bại.
+  TASK_LEASE_EXPIRED: 'TASK_LEASE_EXPIRED',
+  TASK_HANDLER_FAILED: 'TASK_HANDLER_FAILED',
+  TASK_KIND_UNKNOWN: 'TASK_KIND_UNKNOWN',
+  // Pipeline import (story 2.10 phần B): IMPORT_TEMPLATE_MISMATCH, IMPORT_TOO_LARGE là 422 (kèm
+  // `fields.file` khi có lý do); IMPORT_NOT_READY, IMPORT_NO_VALID_ROWS là 409; IMPORT_ABORTED chỉ
+  // lưu trong `error` của lần ghi ("Import dừng ở dòng r. Chưa dòng nào được ghi.").
+  IMPORT_TEMPLATE_MISMATCH: 'IMPORT_TEMPLATE_MISMATCH',
+  IMPORT_TOO_LARGE: 'IMPORT_TOO_LARGE',
+  IMPORT_NOT_READY: 'IMPORT_NOT_READY',
+  IMPORT_NO_VALID_ROWS: 'IMPORT_NO_VALID_ROWS',
+  IMPORT_ABORTED: 'IMPORT_ABORTED',
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',

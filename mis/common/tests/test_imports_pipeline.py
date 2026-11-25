@@ -686,8 +686,26 @@ def test_kinds_lists_every_registered_handler(admin):
     response = admin.get(f"{URL}/kinds")
 
     assert response.status_code == HTTPStatus.OK
-    assert {"kind": KIND, "label": "Hàng thử"} in response.json()["items"]
-    assert {"kind": "VESSEL_VISITS", "label": "Tàu/chuyến"} in response.json()["items"]
+    items = {item["kind"]: item for item in response.json()["items"]}
+    assert items[KIND] == {
+        "kind": KIND,
+        "label": "Hàng thử",
+        "columns": [
+            {"field": "name", "header": "Tên hàng", "required": True},
+            {"field": "qty", "header": "Số lượng", "required": True},
+        ],
+    }
+    assert items["VESSEL_VISITS"]["label"] == "Tàu/chuyến"
+    assert items["VESSEL_VISITS"]["columns"] == [
+        {"field": "vessel_name", "header": "Tên tàu", "required": True},
+        {"field": "voyage_no", "header": "Số chuyến", "required": True},
+        {"field": "line", "header": "Hãng tàu", "required": True},
+        {"field": "berth", "header": "Bến", "required": True},
+        {"field": "eta", "header": "ETA", "required": True},
+        {"field": "etb", "header": "ETB", "required": True},
+        {"field": "etd", "header": "ETD", "required": True},
+        {"field": "cutoff", "header": "Cut-off", "required": True},
+    ]
     kinds = [item["kind"] for item in response.json()["items"]]
     assert kinds == sorted(kinds)
 

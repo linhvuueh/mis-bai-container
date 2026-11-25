@@ -2157,6 +2157,32 @@
         "title": "ImportCommitOut",
         "type": "object"
       },
+      "ImportKindColumnOut": {
+        "properties": {
+          "field": {
+            "description": "Tên trường API của cột, vd. vessel_name.",
+            "title": "Field",
+            "type": "string"
+          },
+          "header": {
+            "description": "Tiêu đề cột của file mẫu, vd. Tên tàu.",
+            "title": "Header",
+            "type": "string"
+          },
+          "required": {
+            "description": "Cột bắt buộc: file thiếu cột này thì 422 IMPORT_TEMPLATE_MISMATCH. Ô trống ở cột này do handler kiểm theo luật của nó (vd. tàu/chuyến báo \"Bắt buộc nhập.\").",
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "field",
+          "header",
+          "required"
+        ],
+        "title": "ImportKindColumnOut",
+        "type": "object"
+      },
       "ImportKindListOut": {
         "properties": {
           "items": {
@@ -2175,6 +2201,14 @@
       },
       "ImportKindOut": {
         "properties": {
+          "columns": {
+            "description": "Các cột của file mẫu, theo thứ tự mẫu.",
+            "items": {
+              "$ref": "#/components/schemas/ImportKindColumnOut"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
           "kind": {
             "description": "Mã loại import, vd. VESSEL_VISITS.",
             "title": "Kind",
@@ -2188,7 +2222,8 @@
         },
         "required": [
           "kind",
-          "label"
+          "label",
+          "columns"
         ],
         "title": "ImportKindOut",
         "type": "object"
@@ -4741,7 +4776,7 @@
     },
     "/api/imports/kinds": {
       "get": {
-        "description": "Các loại import đã đăng ký (`kind`, `label`), theo `kind`.",
+        "description": "Các loại import đã đăng ký (`kind`, `label`, `columns`), theo `kind`.",
         "operationId": "list_import_kinds",
         "parameters": [],
         "responses": {

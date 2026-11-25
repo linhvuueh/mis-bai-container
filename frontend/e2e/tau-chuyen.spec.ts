@@ -405,9 +405,17 @@ test('mở D4: "Quản trị" và /quan-tri mở D4, "Tàu/chuyến" là mục s
   await expect(page).toHaveTitle(fill(common.app.documentTitle, { page: screens['tau-chuyen'] }))
   await expect(adminNavLink(page)).toHaveAttribute('aria-current', 'page')
   const items = subnav(page).getByRole('link')
-  await expect(items).toHaveText([screens['tau-chuyen'], screens['cau-hinh-bai'], screens['thiet-bi'], screens['tai-khoan']])
+  // D8 · Import (story 2.10 phần C) đứng ngay sau Tàu/chuyến, chỉ Điều độ/Quản trị.
+  await expect(items).toHaveText([
+    screens['tau-chuyen'],
+    screens.import,
+    screens['cau-hinh-bai'],
+    screens['thiet-bi'],
+    screens['tai-khoan'],
+  ])
   await expect(items.first()).toHaveAttribute('aria-current', 'page')
   await expect(items.nth(1)).not.toHaveAttribute('aria-current', 'page')
+  await expect(items.nth(2)).not.toHaveAttribute('aria-current', 'page')
 
   // Bảng: đủ cột theo thứ tự, ETA đang sắp tăng; dòng theo thứ tự máy chủ trả.
   await expect(table(page).getByRole('columnheader')).toHaveText(Object.values(vv.columns))

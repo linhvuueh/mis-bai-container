@@ -100,9 +100,17 @@ class Upload(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
+class ImportKindColumn:
+    field: str
+    header: str
+    required: bool
+
+
+@dataclass(frozen=True, slots=True)
 class ImportKind:
     kind: str
     label: str
+    columns: tuple[ImportKindColumn, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,8 +185,19 @@ def _handler(kind: str) -> ImportHandler:
 
 
 def list_kinds() -> list[ImportKind]:
-    """Các loại import đã đăng ký, theo `kind`. Chỉ đọc."""
-    return [ImportKind(kind=h.kind, label=h.label) for h in registry.registered()]
+    """Các loại import đã đăng ký, theo `kind`, kèm các cột của file mẫu (theo thứ tự
+    mẫu). Chỉ đọc."""
+    return [
+        ImportKind(
+            kind=h.kind,
+            label=h.label,
+            columns=tuple(
+                ImportKindColumn(field=c.field, header=c.header, required=c.required)
+                for c in h.columns
+            ),
+        )
+        for h in registry.registered()
+    ]
 
 
 def _error_dicts(errors: Sequence[FieldError]) -> list[dict[str, Any]]:

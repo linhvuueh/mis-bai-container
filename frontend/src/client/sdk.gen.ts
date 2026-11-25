@@ -432,7 +432,7 @@ export const startImport = <ThrowOnError extends boolean = false>(options: Optio
 /**
  * List Import Kinds
  *
- * Các loại import đã đăng ký (`kind`, `label`), theo `kind`.
+ * Các loại import đã đăng ký (`kind`, `label`, `columns`), theo `kind`.
  */
 export const listImportKinds = <ThrowOnError extends boolean = false>(options?: Options<ListImportKindsData, ThrowOnError>): RequestResult<ListImportKindsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListImportKindsResponses, unknown, ThrowOnError>({
     security: [{

@@ -1478,6 +1478,30 @@ export type ImportCommitOut = {
 };
 
 /**
+ * ImportKindColumnOut
+ */
+export type ImportKindColumnOut = {
+    /**
+     * Field
+     *
+     * Tên trường API của cột, vd. vessel_name.
+     */
+    field: string;
+    /**
+     * Header
+     *
+     * Tiêu đề cột của file mẫu, vd. Tên tàu.
+     */
+    header: string;
+    /**
+     * Required
+     *
+     * Cột bắt buộc: file thiếu cột này thì 422 IMPORT_TEMPLATE_MISMATCH. Ô trống ở cột này do handler kiểm theo luật của nó (vd. tàu/chuyến báo "Bắt buộc nhập.").
+     */
+    required: boolean;
+};
+
+/**
  * ImportKindListOut
  */
 export type ImportKindListOut = {
@@ -1491,6 +1515,12 @@ export type ImportKindListOut = {
  * ImportKindOut
  */
 export type ImportKindOut = {
+    /**
+     * Columns
+     *
+     * Các cột của file mẫu, theo thứ tự mẫu.
+     */
+    columns: Array<ImportKindColumnOut>;
     /**
      * Kind
      *

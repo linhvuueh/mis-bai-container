@@ -345,12 +345,13 @@ test('mở D9: "Cấu hình bãi" là mục subnav thứ hai (sau "Tàu/chuyến
   const subnavItems = subnav(page).getByRole('link')
   await expect(subnavItems).toHaveText([
     screens['tau-chuyen'],
+    screens.import,
     screens['cau-hinh-bai'],
     screens['thiet-bi'],
     screens['tai-khoan'],
   ])
-  await expect(subnavItems.nth(1)).toHaveAttribute('aria-current', 'page')
-  for (const index of [0, 2, 3]) {
+  await expect(subnavItems.nth(2)).toHaveAttribute('aria-current', 'page')
+  for (const index of [0, 1, 3, 4]) {
     await expect(subnavItems.nth(index)).not.toHaveAttribute('aria-current', 'page')
   }
 

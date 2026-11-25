@@ -79,9 +79,23 @@ ImportPhaseLiteral = Literal[
 ]
 
 
+class ImportKindColumnOut(Schema):
+    field: str = Field(description="Tên trường API của cột, vd. vessel_name.")
+    header: str = Field(description="Tiêu đề cột của file mẫu, vd. Tên tàu.")
+    required: bool = Field(
+        description=(
+            "Cột bắt buộc: file thiếu cột này thì 422 IMPORT_TEMPLATE_MISMATCH. Ô trống ở "
+            "cột này do handler kiểm theo luật của nó (vd. tàu/chuyến báo \"Bắt buộc nhập.\")."
+        ),
+    )
+
+
 class ImportKindOut(Schema):
     kind: str = Field(description="Mã loại import, vd. VESSEL_VISITS.")
     label: str = Field(description="Tên loại cho người đọc, vd. Tàu/chuyến.")
+    columns: list[ImportKindColumnOut] = Field(
+        description="Các cột của file mẫu, theo thứ tự mẫu.",
+    )
 
 
 class ImportKindListOut(Schema):

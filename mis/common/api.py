@@ -203,7 +203,7 @@ def _summary_body(view: ImportView) -> dict[str, Any]:
     tags=["imports"],
 )
 def list_import_kinds(request):
-    """Các loại import đã đăng ký (`kind`, `label`), theo `kind`."""
+    """Các loại import đã đăng ký (`kind`, `label`, `columns`), theo `kind`."""
     return {"items": pipeline.list_kinds()}
 
 

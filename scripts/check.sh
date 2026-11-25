@@ -8,7 +8,8 @@
 #   bash scripts/check.sh client     schema OpenAPI và src/client đã commit khớp backend
 #   bash scripts/check.sh e2e        tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị và
 #                                    chuyến e2e (reset_e2e_equipment, reset_e2e_vessel_visits),
-#                                    đặt container e2e (seed_e2e_containers), Playwright, dọn lại
+#                                    đặt container e2e (seed_e2e_containers), khởi động lại
+#                                    worker-tasks (luồng import thật), Playwright, dọn lại
 #                                    thiết bị và chuyến e2e
 #   bash scripts/check.sh all        cả bốn, theo thứ tự trên
 #
@@ -169,7 +170,7 @@ check_client() {
 check_e2e() {
   ensure_node_modules
 
-  step "E2E 1/3: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị và chuyến e2e (reset_e2e_equipment, reset_e2e_vessel_visits), đặt container e2e (seed_e2e_containers)"
+  step "E2E 1/3: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị và chuyến e2e (reset_e2e_equipment, reset_e2e_vessel_visits), đặt container e2e (seed_e2e_containers), khởi động lại worker-tasks"
   # Bước đặt mật khẩu mới đổi trạng thái tài khoản e2e-doi-mat-khau, nên mỗi lần chạy
   # xóa rồi tạo lại các tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
   # đổi (để có MIS_E2E_PASSWORD). Script /start chạy migrate, createcachetable,
@@ -198,6 +199,19 @@ check_e2e() {
   # lệnh chỉ tạo phần còn thiếu, không xóa gì, và không cần dọn sau Playwright.
   dc exec -T django python manage.py seed_e2e_containers ||
     fail "Không đặt được container e2e (manage.py seed_e2e_containers, xem lỗi ở trên)."
+  # Luồng import thật của D8 (e2e/import.spec.ts) cần worker-tasks chạy các task kiểm và ghi.
+  # Worker nạp code một lần lúc khởi động (không tự nạp lại như máy chủ dev), nên khởi động lại để
+  # chạy đúng code đang kiểm; CSDL đã migrate xong (django vừa trả lời /api/meta). Chờ /api/health
+  # 200 (heartbeat của worker còn tươi) trước Playwright.
+  dc up -d worker-tasks
+  dc restart worker-tasks
+  deadline=$((SECONDS + 120))
+  until dc exec -T django python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)" >/dev/null 2>&1; do
+    if ((SECONDS >= deadline)); then
+      fail "worker-tasks chưa ghi heartbeat sau 120 giây (/api/health chưa trả 200; xem dc logs worker-tasks)."
+    fi
+    sleep 2
+  done
   # Vite dev biên dịch module lúc trình duyệt hỏi lần đầu. Bước `client` (chạy ngay trước
   # trong `all`) sinh lại frontend/src/client làm Vite bỏ cache và tải lại trang; khởi động lại
   # cũng vậy. Nếu 8 worker Playwright cùng tải hàng trăm module chưa biên dịch thì chuyển trang

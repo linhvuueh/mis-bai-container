@@ -94,6 +94,7 @@
       "bao-cao": "Báo cáo",
       "nhat-ky": "Nhật ký",
       "tau-chuyen": "Tàu/chuyến",
+      "import": "Import",
       "cau-hinh-bai": "Cấu hình bãi",
       "thiet-bi": "Thiết bị",
       "tai-khoan": "Tài khoản"
@@ -258,6 +259,7 @@
     },
     "berth": "Bến {{berth}}",
     "create": "Thêm chuyến",
+    "import": "Import từ file",
     "edit": "Sửa",
     "editLabel": "Sửa chuyến {{code}}",
     "loading": "Đang tải danh sách chuyến…",
@@ -328,6 +330,92 @@
         "cutoffNotBeforeEtb": "Cut-off phải trước ETB."
       }
     }
+  },
+  "imports": {
+    "kind": "Loại dữ liệu",
+    "kindPlaceholder": "Chọn loại dữ liệu",
+    "kindUnknown": "Loại dữ liệu này không có. Chọn loại khác.",
+    "kindRequired": "Chọn loại dữ liệu.",
+    "kindsLoading": "Đang tải các loại dữ liệu…",
+    "kindsError": "Không tải được các loại dữ liệu.",
+    "template": "Tải file mẫu",
+    "templateLoading": "Đang tải file mẫu…",
+    "downloadError": "Không tải được file. {{message}}",
+    "file": "File dữ liệu",
+    "chooseFile": "Chọn file",
+    "noFile": "Chưa chọn file.",
+    "fileHint": "Nhận file .xlsx hoặc .csv (UTF-8), tối đa {{mb}} MB và {{rows}} dòng. Dòng 1 là tiêu đề cột theo file mẫu.",
+    "fileRequired": "Chọn một file .xlsx hoặc .csv.",
+    "wrongTemplate": "File không đúng mẫu {{label}}. Tải file mẫu.",
+    "wrongTemplateGeneric": "File không đúng mẫu. Tải file mẫu.",
+    "wrongExtension": "Chỉ nhận file .xlsx hoặc .csv.",
+    "tooLarge": "File vượt giới hạn {{mb}} MB.",
+    "size": {
+      "bytes": "{{n}} B",
+      "kb": "{{n}} KB",
+      "mb": "{{n}} MB"
+    },
+    "submit": "Kiểm file",
+    "submitting": "Đang tải file lên…",
+    "loading": "Đang tải lần import…",
+    "loadError": "Không tải được lần import.",
+    "notFound": "Không tìm thấy lần import này.",
+    "retry": "Thử lại",
+    "retrying": "Đang thử lại…",
+    "chooseAnother": "Chọn file khác",
+    "runKind": "Loại dữ liệu: {{label}}",
+    "validating": "Đang kiểm {{n}} dòng…",
+    "validatingUnknown": "Đang kiểm file…",
+    "validateFailed": "Kiểm file thất bại. Chọn file khác rồi thử lại.",
+    "committing": "Đang import {{n}} dòng…",
+    "progressLabel": "Tiến độ import",
+    "progressValue": "{{done}}/{{total}} dòng",
+    "progressUnknown": "Đang bắt đầu",
+    "totals": "{{valid}} dòng hợp lệ · {{errors}} dòng lỗi",
+    "actionTotals": "{{create}} thêm mới · {{update}} cập nhật · {{unchanged}} không đổi",
+    "noValidRows": "File không có dòng hợp lệ. Tải danh sách lỗi.",
+    "commit": "Nhập {{n}} dòng hợp lệ",
+    "commitPending": "Đang gửi…",
+    "commitFailed": "Nhập thất bại. Thử lại.",
+    "downloadErrors": "Tải danh sách lỗi",
+    "downloadingErrors": "Đang tải danh sách lỗi…",
+    "filter": {
+      "label": "Lọc dòng",
+      "all": "Tất cả",
+      "errors": "Chỉ dòng lỗi"
+    },
+    "tableLabel": "Kết quả kiểm từng dòng",
+    "skippedTableLabel": "Các dòng bị bỏ khi nhập",
+    "columns": {
+      "row": "Dòng",
+      "status": "Trạng thái",
+      "action": "Kết quả",
+      "content": "Nội dung",
+      "field": "Trường",
+      "errors": "Lỗi"
+    },
+    "status": {
+      "VALID": "Hợp lệ",
+      "ERROR": "Lỗi"
+    },
+    "action": {
+      "CREATE": "Thêm mới",
+      "UPDATE": "Cập nhật",
+      "UNCHANGED": "Không đổi"
+    },
+    "dash": "—",
+    "noRows": "File không có dòng dữ liệu nào.",
+    "noErrorRows": "Không có dòng lỗi.",
+    "range": "Dòng {{from}}–{{to}} trong {{count}}",
+    "pagination": "Trang của bảng kết quả",
+    "page": "Trang {{page}}/{{count}}",
+    "previous": "Trang trước",
+    "next": "Trang sau",
+    "committed": "Đã nhập {{n}} dòng: {{create}} thêm mới · {{update}} cập nhật · {{unchanged}} không đổi.",
+    "skipped": "{{n}} dòng bị bỏ",
+    "viewVesselVisits": "Xem tàu/chuyến",
+    "importAnother": "Import file khác",
+    "toast": "Đã nhập {{n}} dòng từ {{file}}."
   },
   "blocks": {
     "directions": {
