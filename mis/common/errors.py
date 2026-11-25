@@ -55,8 +55,14 @@ class ErrorCode(StrEnum):
     #   PERMISSION_DENIED, mã này chỉ còn nghĩa "vai trò không có quyền".
     # - LAST_ACTIVE_ADMIN (story 1.7): thao tác làm hệ thống không còn Điều độ/Quản trị
     #   nào hoạt động (AD-17); 409.
+    # - TASK_LEASE_EXPIRED, TASK_HANDLER_FAILED, TASK_KIND_UNKNOWN (story 2.10 phần A):
+    #   lý do một BackgroundTask `FAILED`, lưu trong `error` của task (không phải phản
+    #   hồi của request nào); 409 chỉ để mọi mã có mã HTTP.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
+    TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
+    TASK_HANDLER_FAILED = "TASK_HANDLER_FAILED"
+    TASK_KIND_UNKNOWN = "TASK_KIND_UNKNOWN"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -93,6 +99,15 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.LAST_ACTIVE_ADMIN: (
         "Đây là Điều độ/Quản trị cuối cùng còn hoạt động. Không đổi được vai trò."
     ),
+    ErrorCode.TASK_LEASE_EXPIRED: (
+        "Việc nền bị gián đoạn hai lần (worker dừng giữa chừng). Chạy lại thao tác."
+    ),
+    ErrorCode.TASK_HANDLER_FAILED: (
+        "Việc nền gặp lỗi bất ngờ. Chạy lại thao tác; lỗi lặp lại thì báo quản trị."
+    ),
+    ErrorCode.TASK_KIND_UNKNOWN: (
+        "Hệ thống không còn xử lý được loại việc nền này. Báo quản trị."
+    ),
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -123,6 +138,9 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.BLOCKS_BUSY: HTTPStatus.CONFLICT,
     ErrorCode.CONFLICT_RETRY: HTTPStatus.CONFLICT,
     ErrorCode.LAST_ACTIVE_ADMIN: HTTPStatus.CONFLICT,
+    ErrorCode.TASK_LEASE_EXPIRED: HTTPStatus.CONFLICT,
+    ErrorCode.TASK_HANDLER_FAILED: HTTPStatus.CONFLICT,
+    ErrorCode.TASK_KIND_UNKNOWN: HTTPStatus.CONFLICT,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 

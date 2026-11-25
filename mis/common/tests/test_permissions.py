@@ -118,6 +118,7 @@ def test_check_names_a_row_left_for_a_removed_operation(monkeypatch):
 def test_current_rows():
     assert dict(PERMISSIONS) == {
         "get_meta": PUBLIC,
+        "get_health": PUBLIC,
         "get_me": ALL_ROLES,
         "set_initial_password": ALL_ROLES,
         "get_session": ALL_ROLES,
@@ -454,6 +455,8 @@ def test_public_row_on_a_write_method_is_a_config_error(monkeypatch):
 # sai schema: 422 nghĩa là đã qua ma trận (ma trận kiểm trước schema) mà không ghi gì.
 REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "get_meta": ("get", "/api/meta", None, HTTPStatus.OK),
+    # CSDL test không có heartbeat nào: worker-tasks coi như chết, 503 (chỉ đọc).
+    "get_health": ("get", "/api/health", None, HTTPStatus.SERVICE_UNAVAILABLE),
     "get_me": ("get", "/api/me", None, HTTPStatus.OK),
     "set_initial_password": (
         "post",

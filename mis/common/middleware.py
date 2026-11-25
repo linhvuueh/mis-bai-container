@@ -104,6 +104,8 @@ PASSWORD_CHANGE_ALLOWED: tuple[tuple[frozenset[str], re.Pattern[str]], ...] = (
     # Hồ sơ người dùng và cấu hình runtime.
     (frozenset({"GET"}), re.compile(r"^/api/me$")),
     (frozenset({"GET"}), re.compile(r"^/api/meta$")),
+    # Giám sát worker (story 2.10), công khai.
+    (frozenset({"GET"}), re.compile(r"^/api/health$")),
     # Theo dõi và gia hạn phiên (story 1.5).
     (frozenset({"GET"}), re.compile(r"^/api/session$")),
     (frozenset({"POST"}), re.compile(r"^/api/session/extend$")),

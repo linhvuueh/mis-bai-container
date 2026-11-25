@@ -454,3 +454,66 @@ def test_concurrent_requests_with_the_same_key_run_the_operation_once():
     assert results[0].body == results[1].body == {"ket_qua": {"label": runs[0]}}
     assert User.objects.filter(username__startswith="lan-").count() == 1
     assert IdempotencyRecord.objects.count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_resends_of_an_expired_key_run_the_operation_once(monkeypatch):
+    """Hai lần gửi lại đồng thời của một key đã quá 24 giờ (mục hoãn của 1.8A). Luồng
+    nào khóa được bản ghi (`SELECT … FOR UPDATE` trong `_claim`) thì tới `is_expired`
+    và chờ luồng kia ở Barrier (timeout ngắn). Luồng kia đang chờ khóa dòng nên không
+    tới được Barrier; Barrier hết giờ, luồng đầu giành lại key, chạy thao tác và commit;
+    luồng sau thấy bản ghi mới và nhận phản hồi đã lưu. Bỏ khóa dòng thì cả hai cùng
+    thấy bản ghi quá hạn và cùng chạy thao tác: test fail."""
+
+    @entrypoint
+    def first_send(label: str) -> dict[str, Any]:
+        return {"label": label}
+
+    first_send.idempotent(make(), "cu")
+    age_records(timedelta(hours=25))
+
+    barrier = threading.Barrier(2)
+    start = threading.Barrier(2)
+    original = rules.is_expired
+
+    def blocking_is_expired(*args: Any, **kwargs: Any) -> bool:
+        with contextlib.suppress(threading.BrokenBarrierError):
+            barrier.wait(timeout=2)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(rules, "is_expired", blocking_is_expired)
+    runs: list[str] = []
+    lock = threading.Lock()
+
+    @entrypoint
+    def operation(label: str) -> dict[str, Any]:
+        with lock:
+            runs.append(label)
+        User.objects.create(username=f"lan-{label}", role=Role.GATE)
+        return {"label": label}
+
+    results: list[Any] = [None, None]
+
+    def call(index: int) -> None:
+        try:
+            start.wait(timeout=10)
+            results[index] = operation.idempotent(make(), f"luong-{index}")
+        except Exception as error:  # noqa: BLE001 (trả về để test kiểm)
+            results[index] = error
+        finally:
+            connections.close_all()
+
+    threads = [threading.Thread(target=call, args=(index,)) for index in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert not any(thread.is_alive() for thread in threads), "Luồng bị treo."
+    assert len(runs) == 1, results
+    assert sorted(reply.replayed for reply in results) == [False, True]
+    assert results[0].body == results[1].body == {"ket_qua": {"label": runs[0]}}
+    assert User.objects.filter(username__startswith="lan-").count() == 1
+    record = IdempotencyRecord.objects.get()
+    assert record.response_body == {"ket_qua": {"label": runs[0]}}
+    assert timezone.now() - record.created_at < timedelta(minutes=1)

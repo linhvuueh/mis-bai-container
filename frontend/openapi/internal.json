@@ -2058,6 +2058,39 @@
         "title": "ExitVia",
         "type": "string"
       },
+      "HealthOut": {
+        "description": "Sức khỏe của các tiến trình worker (AD-12). HTTP 200 khi `status` là OK, 503\n(cùng body) khi STALE.",
+        "properties": {
+          "server_now": {
+            "description": "Giờ CSDL lúc đo tuổi heartbeat.",
+            "format": "date-time",
+            "title": "Server Now",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "OK",
+              "STALE"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "workers": {
+            "items": {
+              "$ref": "#/components/schemas/WorkerHealthOut"
+            },
+            "title": "Workers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "status",
+          "server_now",
+          "workers"
+        ],
+        "title": "HealthOut",
+        "type": "object"
+      },
       "HoldCode": {
         "description": "Mã lý do không đủ điều kiện.",
         "enum": [
@@ -2750,6 +2783,53 @@
         ],
         "title": "VisitOrdering",
         "type": "string"
+      },
+      "WorkerHealthOut": {
+        "properties": {
+          "age_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tuổi heartbeat mới nhất, giây; null khi chưa từng ghi.",
+            "title": "Age Seconds"
+          },
+          "last_beat_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Heartbeat mới nhất (giờ CSDL); null khi worker chưa từng ghi.",
+            "title": "Last Beat At"
+          },
+          "name": {
+            "description": "Tên worker, một mục của MIS_EXPECTED_WORKERS.",
+            "title": "Name",
+            "type": "string"
+          },
+          "stale": {
+            "description": "Worker coi như chết: chưa từng ghi heartbeat, hoặc heartbeat cũ hơn MIS_WORKER_STALE_SECONDS.",
+            "title": "Stale",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "last_beat_at",
+          "age_seconds",
+          "stale"
+        ],
+        "title": "WorkerHealthOut",
+        "type": "object"
       },
       "YardBayOut": {
         "properties": {
@@ -4102,6 +4182,44 @@
         "summary": "Set Equipment Status",
         "tags": [
           "equipment"
+        ]
+      }
+    },
+    "/api/health": {
+      "get": {
+        "description": "Tuổi heartbeat của mỗi worker (AD-12). 200 khi mọi worker còn tươi; 503 (cùng\nbody) khi có worker chưa từng ghi heartbeat hoặc heartbeat cũ hơn\nMIS_WORKER_STALE_SECONDS.",
+        "operationId": "get_health",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Health",
+        "tags": [
+          "health"
         ]
       }
     },

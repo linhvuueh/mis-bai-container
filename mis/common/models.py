@@ -2,7 +2,13 @@
 
 `IdempotencyRecord` (AD-26, story 1.8): mỗi dòng là một `Idempotency-Key` một người đã
 dùng cho một đường dẫn, kèm phản hồi đã lưu. Chỉ `@entrypoint` đọc và ghi bảng này
-(`mis/common/idempotency.py`); service bên trong không chạm tới.
+(`mis/common/idempotency.py`); service bên trong không chạm tới. `worker-tasks` xóa
+bản ghi quá 24 giờ.
+
+`BackgroundTask`, `WorkerHeartbeat` (AD-12, story 2.10 phần A): hàng việc nền và nhịp
+của tiến trình worker. Chỉ `mis/common/tasks.py` (xếp việc, báo tiến độ) và
+`mis/common/worker.py` (lấy việc, ghi kết quả, nhịp, dọn) ghi hai bảng này;
+`services.get_health()` chỉ đọc nhịp.
 """
 
 from django.db import models
@@ -27,7 +33,8 @@ class IdempotencyRecord(models.Model):
     )
     response_body = models.JSONField("Body đã lưu", null=True, blank=True)
     # `now()` của PostgreSQL: lúc transaction giành key bắt đầu. Quá 24 giờ thì coi như
-    # không có (kiểm lúc đọc; dọn bảng ở story 2.10).
+    # không có (kiểm lúc đọc); `worker-tasks` xóa bản ghi quá hạn
+    # (`mis/common/worker.py`, `purge_expired`).
     created_at = models.DateTimeField(
         "Thời điểm tạo",
         db_default=models.Func(function="now", output_field=models.DateTimeField()),
@@ -46,3 +53,108 @@ class IdempotencyRecord(models.Model):
 
     def __str__(self) -> str:
         return f"{self.route} {self.key}"
+
+
+# Giá trị chép từ `common/rules/tasks.py` (`TaskStatus`): models là lớp dưới cùng nên
+# không import rules (AD-2). `mis/common/tests/test_tasks.py` giữ hai bên khớp nhau.
+TASK_STATUSES = ("QUEUED", "RUNNING", "SUCCEEDED", "FAILED")
+TASK_QUEUED = "QUEUED"
+KIND_MAX_LENGTH = 64
+WORKER_ID_MAX_LENGTH = 255
+WORKER_NAME_MAX_LENGTH = 64
+
+_DB_NOW = models.Func(function="now", output_field=models.DateTimeField())
+
+
+class BackgroundTask(models.Model):
+    """Một việc nền (AD-12, story 2.10 phần A): import, xuất file, job tối ưu.
+
+    Module chủ xếp việc bằng `mis.common.tasks.enqueue()` (cùng transaction với thay đổi
+    nghiệp vụ); tiến trình `worker-tasks` (`mis/common/worker.py`) lấy việc, chạy
+    handler đã đăng ký cho `kind`, rồi ghi kết quả. Chỉ hai nơi đó ghi bảng này.
+    Vòng đời ở `mis/common/rules/tasks.py`.
+    """
+
+    # Loại việc, khớp tên handler đã đăng ký bằng `tasks.register(kind)`, vd. IMPORT.
+    kind = models.CharField("Loại việc", max_length=KIND_MAX_LENGTH)
+    status = models.CharField(
+        "Trạng thái",
+        max_length=16,
+        choices=[(value, value) for value in TASK_STATUSES],
+        default=TASK_QUEUED,
+    )
+    # Tham số của handler (JSON). Không chứa bí mật.
+    payload = models.JSONField("Tham số", default=dict)
+    # Id User đã xếp việc (handler chạy bằng tác nhân SYSTEM thay mặt người này). Id
+    # trơn, không khóa ngoại: `common` không trỏ khóa ngoại tới `identity` (AD-29).
+    actor_id = models.BigIntegerField("Id người xếp việc", null=True, blank=True)
+    # Tiến độ do handler báo bằng `ctx.report_progress(done, total)`.
+    progress_done = models.PositiveIntegerField("Đã xong", default=0)
+    progress_total = models.PositiveIntegerField("Tổng", null=True, blank=True)
+    # Dict handler trả về khi `SUCCEEDED`.
+    result = models.JSONField("Kết quả", null=True, blank=True)
+    # `{code, message}` khi `FAILED` (mã trong `ErrorCode`); không chứa traceback.
+    error = models.JSONField("Lỗi", null=True, blank=True)
+    # Số lần bị xếp lại vì hết lease (tối đa `rules.tasks.MAX_REQUEUES`).
+    requeue_count = models.PositiveSmallIntegerField("Số lần xếp lại", default=0)
+    # Tiến trình đang giữ task (`{tên}@{máy}:{pid}:{token}`). Xóa khi task bị xếp lại
+    # hoặc FAILED vì hết lease; task do worker chạy xong (SUCCEEDED/FAILED) giữ lại để
+    # truy vết.
+    worker_id = models.CharField(
+        "Worker đang giữ",
+        max_length=WORKER_ID_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    # Hạn giữ task của worker, theo giờ CSDL; thread nhịp của worker gia hạn liên tục.
+    lease_until = models.DateTimeField("Hạn giữ", null=True, blank=True)
+    # Các mốc theo `now()` của PostgreSQL.
+    created_at = models.DateTimeField("Thời điểm xếp việc", db_default=_DB_NOW)
+    started_at = models.DateTimeField("Thời điểm bắt đầu", null=True, blank=True)
+    finished_at = models.DateTimeField("Thời điểm xong", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Việc nền"
+        verbose_name_plural = "Việc nền"
+        indexes = [
+            # Lấy task QUEUED cũ nhất; tìm task RUNNING hết lease.
+            models.Index(
+                fields=["status", "created_at"],
+                name="common_task_status_created",
+            ),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(status__in=TASK_STATUSES),
+                name="common_task_status_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} #{self.pk} {self.status}"
+
+
+class WorkerHeartbeat(models.Model):
+    """Nhịp của một tiến trình worker (AD-12): `/api/health` lấy `max(beat_at)` theo
+    `name`, nên chạy nhiều bản cùng tên vẫn đúng. Dòng cũ hơn một ngày bị dọn."""
+
+    # `{tên}@{máy}:{pid}`: mỗi tiến trình một dòng.
+    instance = models.CharField(
+        "Tiến trình",
+        max_length=WORKER_ID_MAX_LENGTH,
+        primary_key=True,
+    )
+    # Tên worker, vd. worker-tasks (một mục của `MIS_EXPECTED_WORKERS`).
+    name = models.CharField("Tên worker", max_length=WORKER_NAME_MAX_LENGTH)
+    # `now()` của PostgreSQL lúc ghi nhịp cuối.
+    beat_at = models.DateTimeField("Nhịp cuối")
+
+    class Meta:
+        verbose_name = "Nhịp worker"
+        verbose_name_plural = "Nhịp worker"
+        indexes = [
+            models.Index(fields=["name", "beat_at"], name="common_heartbeat_name_beat"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.instance} {self.beat_at}"

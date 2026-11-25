@@ -42,6 +42,9 @@ type Rule = Public | frozenset[Role]
 PERMISSIONS: dict[str, Rule] = {
     # Cấu hình runtime SPA đọc trước khi đăng nhập (ngưỡng phiên, luật mật khẩu).
     "get_meta": PUBLIC,
+    # AD-12 (NFR-14): tuổi heartbeat của worker cho công cụ giám sát, không cần đăng
+    # nhập; chỉ đọc, không có dữ liệu nghiệp vụ.
+    "get_health": PUBLIC,
     # FR-22 (áp dụng cho mọi vai trò): người dùng đang đăng nhập, vai trò, quyền.
     "get_me": ALL_ROLES,
     # FR-22, FR-23: đặt mật khẩu mới ở lần đăng nhập đầu.

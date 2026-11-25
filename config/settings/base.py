@@ -353,3 +353,23 @@ MIS_SEED_PARTS = (
 # trong bãi và 2.700 lượt đã rời cảng. Settings test đặt nhỏ để các test gọi seed_demo
 # chạy nhanh.
 MIS_SEED_YARD_SCALE = 1.0
+# Hàng việc nền và tiến trình `worker-tasks` (AD-12, story 2.10 phần A;
+# mis/common/worker.py). Tương quan giữa các số được kiểm lúc worker khởi động
+# (mis/common/rules/tasks.py `timing_problems`).
+# Worker nhận task thì giữ nó MIS_TASK_LEASE_SECONDS giây (theo giờ CSDL); thread nhịp
+# của worker gia hạn lease mỗi MIS_WORKER_HEARTBEAT_SECONDS, nên lease chỉ hết khi tiến
+# trình chết hoặc treo. Hết lease lần đầu thì task được xếp lại, lần sau thì FAILED.
+MIS_TASK_LEASE_SECONDS = 60
+# Nhịp ghi heartbeat (cho /api/health) và gia hạn lease của task đang chạy.
+MIS_WORKER_HEARTBEAT_SECONDS = 10
+# /api/health báo worker chết (HTTP 503, `stale: true`) khi heartbeat cuối cũ hơn chừng
+# này giây hoặc worker chưa từng ghi heartbeat.
+MIS_WORKER_STALE_SECONDS = 60
+# Không có việc thì worker chờ chừng này giây rồi mới hỏi lại hàng việc.
+MIS_TASK_POLL_SECONDS = 1
+# Worker dọn dữ liệu hết hạn (IdempotencyRecord quá 24 giờ theo NFR-17, heartbeat cũ hơn
+# một ngày) lúc khởi động và sau mỗi chừng này giây.
+MIS_PURGE_INTERVAL_SECONDS = 3600
+# Tên các worker phải đang chạy: /api/health báo mỗi tên một mục. Epic 5 thêm
+# "worker-realtime".
+MIS_EXPECTED_WORKERS = ("worker-tasks",)

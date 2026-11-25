@@ -1,0 +1,21 @@
+#!/bin/bash
+
+set -o errexit
+set -o pipefail
+set -o nounset
+
+
+# Tiến trình worker-tasks (AD-12): việc nền, heartbeat cho /api/health, dọn dữ liệu hết
+# hạn. Không tự chạy migrate: dịch vụ `django` chạy migrate trong /start, ở đây chỉ chờ
+# tới khi CSDL không còn migration nào chưa áp dụng (`migrate --check` trả 0). Chỉ bỏ
+# stdout: lỗi thật (import, settings, mật khẩu CSDL) vẫn hiện trong `dc logs worker-tasks`.
+# Trong lúc chờ, bash là PID 1 và bỏ qua SIGTERM: trap để `docker compose stop` dừng ngay
+# (exec bên dưới thay bash bằng worker, trap hết tác dụng).
+trap 'exit 0' TERM INT
+until python manage.py migrate --check >/dev/null; do
+  >&2 echo 'Đang chờ django chạy xong migrate...'
+  sleep 3
+done
+# exec: python thành tiến trình chính của container, nhận SIGTERM của `docker compose
+# stop` để chạy xong task đang chạy rồi thoát 0.
+exec python manage.py worker_tasks

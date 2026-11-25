@@ -23,7 +23,33 @@ services:
       - ./.envs/.local/.postgres
     ports:
       - '8000:8000'
+    # AD-12: tự bật lại khi tiến trình chết (trừ khi đã dừng bằng tay).
+    restart: unless-stopped
     command: /start
+
+  # Việc nền (BackgroundTask), heartbeat cho /api/health, dọn dữ liệu hết hạn (AD-12).
+  # Cùng image với `django`. /start-worker-tasks chờ `django` migrate xong rồi mới chạy,
+  # không tự migrate. Code nạp một lần lúc khởi động: sửa handler thì
+  # `dc restart worker-tasks`.
+  worker-tasks:
+    build:
+      context: .
+      dockerfile: ./compose/local/django/Dockerfile
+    image: mis_local_django
+    container_name: mis_local_worker_tasks
+    depends_on:
+      - postgres
+      - django
+    volumes:
+      - .:/app:z
+    env_file:
+      - ./.envs/.local/.django
+      - ./.envs/.local/.postgres
+    restart: unless-stopped
+    # SIGTERM: worker chờ task đang chạy tối đa một phút rồi thoát 0. Task dài hơn bị
+    # docker buộc dừng và được xếp lại khi lease hết hạn.
+    stop_grace_period: 1m
+    command: /start-worker-tasks
 
   postgres:
     build:

@@ -7,6 +7,7 @@ header `IdempotencyKeyHeader` và hàm dựng `idempotency(...)` (phần chạy 
 transaction ở `mis/common/idempotency.py`).
 """
 
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 from typing import Any
 from uuid import UUID
@@ -15,12 +16,14 @@ from ninja import HeaderEx
 from ninja import P
 from ninja import Router
 from ninja import Schema
+from ninja import Status
 
 from mis.common import services
 from mis.common.auth import OPERATION_ID_ATTR
 from mis.common.idempotency import Idempotency
 from mis.common.idempotency import IdempotentRequest
 from mis.common.rules import idempotency as idempotency_rules
+from mis.common.schemas import HealthOut
 from mis.common.schemas import MetaOut
 from mis.common.schemas import SessionOut
 
@@ -95,6 +98,23 @@ def get_meta(request):
     """Cấu hình runtime công khai cho SPA (giờ máy chủ, ngưỡng phiên, luật mật khẩu,
     ngưỡng cảnh báo cut-off `cutoff_warning_hours` của màn Tàu/chuyến)."""
     return services.get_meta()
+
+
+# Công khai (PUBLIC) và gọi được khi cờ bắt đổi mật khẩu đang bật: công cụ giám sát
+# gọi không cần đăng nhập.
+@router.get(
+    "/health",
+    response={HTTPStatus.OK: HealthOut, HTTPStatus.SERVICE_UNAVAILABLE: HealthOut},
+    operation_id="get_health",
+    tags=["health"],
+)
+def get_health(request):
+    """Tuổi heartbeat của mỗi worker (AD-12). 200 khi mọi worker còn tươi; 503 (cùng
+    body) khi có worker chưa từng ghi heartbeat hoặc heartbeat cũ hơn
+    MIS_WORKER_STALE_SECONDS."""
+    health = services.get_health()
+    status = HTTPStatus.OK if health.healthy else HTTPStatus.SERVICE_UNAVAILABLE
+    return Status(status, health)
 
 
 # Hai endpoint phiên (AD-17). Middleware luôn coi GET /api/session là poll (không gia

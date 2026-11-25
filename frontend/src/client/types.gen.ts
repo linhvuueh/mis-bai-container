@@ -1405,6 +1405,29 @@ export type EventKind = 'PLACE' | 'MOVE' | 'REMOVE';
 export type ExitVia = 'VESSEL' | 'GATE';
 
 /**
+ * HealthOut
+ *
+ * Sức khỏe của các tiến trình worker (AD-12). HTTP 200 khi `status` là OK, 503
+ * (cùng body) khi STALE.
+ */
+export type HealthOut = {
+    /**
+     * Server Now
+     *
+     * Giờ CSDL lúc đo tuổi heartbeat.
+     */
+    server_now: string;
+    /**
+     * Status
+     */
+    status: 'OK' | 'STALE';
+    /**
+     * Workers
+     */
+    workers: Array<WorkerHealthOut>;
+};
+
+/**
  * HoldCode
  *
  * Mã lý do không đủ điều kiện.
@@ -1924,6 +1947,36 @@ export type VesselVisitUpdateIn = {
  * lượt, `-` là giảm dần.
  */
 export type VisitOrdering = 'number' | '-number' | 'created_at' | '-created_at';
+
+/**
+ * WorkerHealthOut
+ */
+export type WorkerHealthOut = {
+    /**
+     * Age Seconds
+     *
+     * Tuổi heartbeat mới nhất, giây; null khi chưa từng ghi.
+     */
+    age_seconds: number | null;
+    /**
+     * Last Beat At
+     *
+     * Heartbeat mới nhất (giờ CSDL); null khi worker chưa từng ghi.
+     */
+    last_beat_at: string | null;
+    /**
+     * Name
+     *
+     * Tên worker, một mục của MIS_EXPECTED_WORKERS.
+     */
+    name: string;
+    /**
+     * Stale
+     *
+     * Worker coi như chết: chưa từng ghi heartbeat, hoặc heartbeat cũ hơn MIS_WORKER_STALE_SECONDS.
+     */
+    stale: boolean;
+};
 
 /**
  * YardBayOut
@@ -2606,6 +2659,31 @@ export type SetEquipmentStatusResponses = {
 };
 
 export type SetEquipmentStatusResponse = SetEquipmentStatusResponses[keyof SetEquipmentStatusResponses];
+
+export type GetHealthData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/health';
+};
+
+export type GetHealthErrors = {
+    /**
+     * Service Unavailable
+     */
+    503: HealthOut;
+};
+
+export type GetHealthError = GetHealthErrors[keyof GetHealthErrors];
+
+export type GetHealthResponses = {
+    /**
+     * OK
+     */
+    200: HealthOut;
+};
+
+export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
 
 export type GetMeData = {
     body?: never;

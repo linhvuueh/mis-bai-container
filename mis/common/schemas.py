@@ -5,6 +5,7 @@
 
 from datetime import datetime
 from typing import TYPE_CHECKING
+from typing import Literal
 
 from ninja import Field
 from ninja import Schema
@@ -25,6 +26,31 @@ class MetaOut(Schema):
             "(setting MIS_CUTOFF_WARNING_HOURS)."
         ),
     )
+
+
+class WorkerHealthOut(Schema):
+    name: str = Field(description="Tên worker, một mục của MIS_EXPECTED_WORKERS.")
+    last_beat_at: datetime | None = Field(
+        description="Heartbeat mới nhất (giờ CSDL); null khi worker chưa từng ghi.",
+    )
+    age_seconds: float | None = Field(
+        description="Tuổi heartbeat mới nhất, giây; null khi chưa từng ghi.",
+    )
+    stale: bool = Field(
+        description=(
+            "Worker coi như chết: chưa từng ghi heartbeat, hoặc heartbeat cũ hơn "
+            "MIS_WORKER_STALE_SECONDS."
+        ),
+    )
+
+
+class HealthOut(Schema):
+    """Sức khỏe của các tiến trình worker (AD-12). HTTP 200 khi `status` là OK, 503
+    (cùng body) khi STALE."""
+
+    status: Literal["OK", "STALE"]
+    server_now: datetime = Field(description="Giờ CSDL lúc đo tuổi heartbeat.")
+    workers: list[WorkerHealthOut]
 
 
 class SessionOut(Schema):

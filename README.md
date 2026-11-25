@@ -32,15 +32,18 @@ Repo code của MIS: backend Django + Django Ninja (sinh từ cookiecutter-djang
    docker compose -f docker-compose.local.yml up --build
    ```
 
-   Lệnh này dựng ba dịch vụ:
+   Lệnh này dựng bốn dịch vụ:
 
    | Dịch vụ | Địa chỉ | Ghi chú |
    |---|---|---|
    | `frontend` | <http://localhost:5173> | Vite dev server; proxy `/api` tới `django` |
    | `django` | <http://localhost:8000> | API nội bộ tại `/api/`, admin tại `/admin/` |
+   | `worker-tasks` | (không mở cổng) | Việc nền (import, xuất file), heartbeat cho `GET /api/health`, dọn dữ liệu hết hạn |
    | `postgres` | (chỉ trong mạng compose) | PostgreSQL 18 |
 
    `frontend` chỉ chạy `npm ci` khi `package-lock.json` khác lần cài thành công trước (lần đầu mất khoảng một phút); các lần sau khởi động Vite ngay. `django` tự chạy `migrate`, `createcachetable` và `ensure_root_admin` mỗi lần khởi động.
+
+   `worker-tasks` (`python manage.py worker_tasks`, cùng image với `django`) chờ `django` migrate xong rồi mới chạy, không tự migrate. Nó nạp code một lần lúc khởi động: sửa handler việc nền thì chạy `docker compose -f docker-compose.local.yml restart worker-tasks`. `GET /api/health` (công khai) báo tuổi heartbeat của từng worker: 200 khi mọi worker còn ghi heartbeat trong 60 giây gần nhất, 503 (`stale: true`) khi chưa. `django` và `worker-tasks` tự bật lại khi tiến trình chết (`restart: unless-stopped`); `docker compose stop worker-tasks` thì worker chờ việc đang chạy tối đa 1 phút rồi mới dừng; việc dài hơn bị buộc dừng và được xếp lại khi lease hết hạn.
 
 3. Mở <http://localhost:5173>: trang gốc chuyển tới màn đăng nhập (`/dang-nhap`). Đăng nhập lần đầu bằng tài khoản gốc thì sang bước "Đặt mật khẩu mới" (`/dang-nhap/mat-khau-moi`); lưu xong thì vào màn đầu của vai trò (tài khoản gốc là Điều độ/Quản trị: `/bai`, top bar có nút Sáng/Tối và menu tài khoản có "Đăng xuất").
 
@@ -58,9 +61,9 @@ MIS_ROOT_PASSWORD=<mật khẩu tạm, chỉ dùng local>
 - Mỗi lần container `django` khởi động, `python manage.py ensure_root_admin` tạo tài khoản này nếu CSDL chưa có Điều độ/Quản trị nào. Log ghi `Đã tạo tài khoản gốc '…'`; các lần sau ghi `Đã có tài khoản Điều độ/Quản trị, không tạo tài khoản gốc.`
 - Đã có tài khoản thì đổi biến cũng không tạo thêm và không đổi mật khẩu. Muốn tạo lại từ đầu: `dc down -v` (xóa cả dữ liệu CSDL local) rồi `dc up -d`.
 - Thiếu một trong hai biến thì lệnh báo `Thiếu biến môi trường <tên biến>`, container `django` dừng lại (xem `dc logs django`).
-- Tài khoản gốc mang cờ phải đổi mật khẩu: đăng nhập lần đầu thì sang bước "Đặt mật khẩu mới" (ít nhất `PASSWORD_MIN_LENGTH` = 10 ký tự, khác mật khẩu tạm). Khi cờ còn bật, máy chủ chỉ cho gọi: `POST /api/password/initial` (bước này), `GET /api/me`, `GET /api/meta`, `GET /api/session`, `POST /api/session/extend`, và của allauth `GET`/`DELETE …/auth/session` (xem phiên, đăng xuất), `POST …/auth/login`. Mọi API khác dưới `/api/` trả 403 `PASSWORD_CHANGE_REQUIRED`. Lưu xong thì `MIS_ROOT_PASSWORD` không đăng nhập được nữa; muốn trả lại mật khẩu trong env thì `dc down -v` rồi `dc up -d` (xóa cả dữ liệu CSDL local).
+- Tài khoản gốc mang cờ phải đổi mật khẩu: đăng nhập lần đầu thì sang bước "Đặt mật khẩu mới" (ít nhất `PASSWORD_MIN_LENGTH` = 10 ký tự, khác mật khẩu tạm). Khi cờ còn bật, máy chủ chỉ cho gọi: `POST /api/password/initial` (bước này), `GET /api/me`, `GET /api/meta`, `GET /api/health`, `GET /api/session`, `POST /api/session/extend`, và của allauth `GET`/`DELETE …/auth/session` (xem phiên, đăng xuất), `POST …/auth/login`. Mọi API khác dưới `/api/` trả 403 `PASSWORD_CHANGE_REQUIRED`. Lưu xong thì `MIS_ROOT_PASSWORD` không đăng nhập được nữa; muốn trả lại mật khẩu trong env thì `dc down -v` rồi `dc up -d` (xóa cả dữ liệu CSDL local).
 - Đăng nhập sai 5 lần trong 5 phút thì tên đăng nhập đó bị khóa tạm (cả khi nhập đúng mật khẩu), hết khóa sau tối đa 5 phút; 10 lần sai mỗi phút từ cùng một IP cũng bị chặn 1 phút. Sau proxy, đặt `ALLAUTH_TRUSTED_PROXY_COUNT` bằng số proxy tin cậy để đếm theo IP thật.
-- Sửa `compose/local/django/start` thì phải dựng lại image: `dc up -d --build django`.
+- Sửa `compose/local/django/start` hoặc `start-worker-tasks` thì phải dựng lại image: `dc up -d --build django worker-tasks`.
 - Quên mật khẩu và không còn Điều độ/Quản trị nào đăng nhập được: xem mục "Đặt lại mật khẩu khẩn cấp".
 
 ## Dữ liệu demo
@@ -97,11 +100,12 @@ Dựng một CSDL demo mới. Các bước này xóa CSDL local đang dùng, nê
 
 ```bash
 bash scripts/backup.sh          # giữ lại dữ liệu đang có, ghi lại tên file in ra
-dc stop django
+dc stop django worker-tasks
 # Xóa rồi tạo lại CSDL đang dùng (rỗng); kết nối như các script sao lưu
 dc exec postgres sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD"; dropdb --host="$POSTGRES_HOST" --port="$POSTGRES_PORT" --username="$POSTGRES_USER" "$POSTGRES_DB" && createdb --host="$POSTGRES_HOST" --port="$POSTGRES_PORT" --username="$POSTGRES_USER" --owner="$POSTGRES_USER" "$POSTGRES_DB"'
-# /start chạy migrate, createcachetable, ensure_root_admin (tạo tài khoản gốc)
-dc up -d django
+# /start chạy migrate, createcachetable, ensure_root_admin (tạo tài khoản gốc);
+# worker-tasks chờ migrate xong rồi mới chạy
+dc up -d django worker-tasks
 # Đợi dc logs django có dòng "Đã tạo tài khoản gốc" và dòng của runserver_plus, rồi:
 dc exec django python manage.py seed_demo
 ```
@@ -126,6 +130,8 @@ dc exec django python manage.py emergency_reset_password <tên đăng nhập>
 ```bash
 dc up -d --build                                  # chạy nền
 dc logs -f django                                 # xem log một dịch vụ
+dc restart worker-tasks                           # nạp lại code việc nền sau khi sửa handler
+curl -i localhost:8000/api/health                 # tuổi heartbeat của worker: 200 hoặc 503
 dc down                                           # dừng
 dc run --rm django pytest                         # test backend
 dc run --rm django lint-imports                   # luật import AD-2, AD-4
@@ -185,11 +191,11 @@ Hai script dựa trên lệnh bảo trì PostgreSQL của starter (`compose/prod
    dc exec postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" dropdb --host="$POSTGRES_HOST" --port="$POSTGRES_PORT" --username="$POSTGRES_USER" mis_restore_check'
    ```
 
-4. Khôi phục CSDL đang dùng: `bash scripts/restore.sh <tên file>`. Toàn bộ dữ liệu hiện tại bị thay bằng bản sao lưu. Trước đó script tự sao lưu an toàn CSDL đang dùng và in `Bản sao an toàn: <tên file> (hoàn tác: bash scripts/restore.sh <tên file>)`. Rồi script tạm dừng `django` (`dropdb` lỗi khi còn kết nối), chạy `restore` của starter, và bật lại `django` (`/start` chạy `migrate`, `ensure_root_admin`).
+4. Khôi phục CSDL đang dùng: `bash scripts/restore.sh <tên file>`. Toàn bộ dữ liệu hiện tại bị thay bằng bản sao lưu. Trước đó script tự sao lưu an toàn CSDL đang dùng và in `Bản sao an toàn: <tên file> (hoàn tác: bash scripts/restore.sh <tên file>)`. Rồi script tạm dừng `django` và `worker-tasks` nếu đang chạy (`dropdb` lỗi khi còn kết nối), chạy `restore` của starter, và bật lại đúng các dịch vụ đó (`/start` của `django` chạy `migrate`, `ensure_root_admin`).
 
 Trước khi đổi gì, script kiểm: tên file chỉ là tên trong `/backups` và file có thật; file nén đọc được (`gzip -t`, vì `restore` của starter xóa CSDL rồi mới giải nén); tên CSDL đúng dạng, không rỗng (`--db=` hay `--db ""` là lỗi cách dùng, không rơi về CSDL đang dùng), không phải CSDL hệ thống (`postgres`, `template0`, `template1`). Sai thì báo lỗi và không đổi gì.
 
-Bước nạp dừng ở lỗi SQL đầu tiên và trả mã khác 0 (script đưa cho `psql` của starter một file `PSQLRC` có `\set ON_ERROR_STOP on`). Khi đó script in CSDL đích đang ở đâu: chưa bị đổi (lỗi trước bước xóa), đã xóa mà chưa tạo lại, hoặc đã tạo lại nhưng nạp dở (dữ liệu không đầy đủ). Với CSDL đang dùng, script còn in lệnh lấy lại dữ liệu từ bản sao an toàn và lệnh bật lại `django`. Lỗi của lệnh starter hiện nguyên.
+Bước nạp dừng ở lỗi SQL đầu tiên và trả mã khác 0 (script đưa cho `psql` của starter một file `PSQLRC` có `\set ON_ERROR_STOP on`). Khi đó script in CSDL đích đang ở đâu: chưa bị đổi (lỗi trước bước xóa), đã xóa mà chưa tạo lại, hoặc đã tạo lại nhưng nạp dở (dữ liệu không đầy đủ). Với CSDL đang dùng, script còn in lệnh lấy lại dữ liệu từ bản sao an toàn và lệnh bật lại các dịch vụ đã dừng. Lỗi của lệnh starter hiện nguyên.
 
 **Kết quả khôi phục thử, 23/11/2026** (CSDL local đang dùng sau các lần chạy e2e):
 

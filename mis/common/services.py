@@ -14,12 +14,16 @@ from typing import TYPE_CHECKING
 from django.conf import settings
 from django.contrib.auth import SESSION_KEY
 from django.contrib.sessions.models import Session
+from django.db import connection
+from django.db.models import Max
 from django.utils import timezone
 
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
+from mis.common.models import WorkerHeartbeat
 from mis.common.rules.sessions import is_session_expired
 from mis.common.rules.sessions import session_expires_at
+from mis.common.rules.tasks import is_stale
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -55,6 +59,72 @@ def get_meta() -> Meta:
         password_min_length=settings.PASSWORD_MIN_LENGTH,
         cutoff_warning_hours=settings.MIS_CUTOFF_WARNING_HOURS,
     )
+
+
+# ------------------------------------------------------------------------------------
+# Giám sát worker (AD-12, story 2.10 phần A): GET /api/health báo tuổi heartbeat của
+# mỗi worker trong MIS_EXPECTED_WORKERS. Heartbeat do tiến trình worker ghi
+# (mis/common/worker.py `beat`), theo `now()` của CSDL; tuổi cũng tính theo giờ CSDL.
+# ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerHealth:
+    name: str
+    # Heartbeat mới nhất của mọi tiến trình mang tên này; None khi chưa từng ghi.
+    last_beat_at: datetime | None
+    age_seconds: float | None
+    stale: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Health:
+    # OK khi mọi worker còn tươi, STALE khi có worker quá ngưỡng hoặc chưa từng ghi.
+    status: str
+    server_now: datetime
+    workers: list[WorkerHealth]
+
+    @property
+    def healthy(self) -> bool:
+        return self.status == HEALTH_OK
+
+
+HEALTH_OK = "OK"
+HEALTH_STALE = "STALE"
+
+
+def _database_now() -> datetime:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT statement_timestamp()")
+        (now,) = cursor.fetchone()
+    return now
+
+
+def get_health() -> Health:
+    """Chỉ đọc, không cần transaction. Chạy nhiều tiến trình cùng tên (vd. hai bản
+    `worker-tasks`) thì lấy heartbeat mới nhất của tên đó."""
+    expected = tuple(settings.MIS_EXPECTED_WORKERS)
+    latest = dict(
+        WorkerHeartbeat.objects.filter(name__in=expected)
+        .values("name")
+        .annotate(last=Max("beat_at"))
+        .values_list("name", "last"),
+    )
+    now = _database_now()
+    workers = []
+    for name in expected:
+        last = latest.get(name)
+        age = None if last is None else round(max((now - last).total_seconds(), 0), 1)
+        workers.append(
+            WorkerHealth(
+                name=name,
+                last_beat_at=last,
+                age_seconds=age,
+                stale=is_stale(age, settings.MIS_WORKER_STALE_SECONDS),
+            ),
+        )
+    status = HEALTH_STALE if any(worker.stale for worker in workers) else HEALTH_OK
+    return Health(status=status, server_now=now, workers=workers)
 
 
 # ------------------------------------------------------------------------------------

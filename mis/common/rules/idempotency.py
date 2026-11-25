@@ -20,7 +20,8 @@ from typing import Any
 if TYPE_CHECKING:
     from datetime import datetime
 
-# Bản ghi giữ 24 giờ; quá hạn thì coi như chưa có (kiểm lúc đọc, dọn bảng ở story 2.10).
+# Bản ghi giữ 24 giờ; quá hạn thì coi như chưa có (kiểm lúc đọc). `worker-tasks` xóa bản
+# ghi quá hạn lúc khởi động và mỗi MIS_PURGE_INTERVAL_SECONDS (NFR-17, story 2.10).
 RECORD_TTL = timedelta(hours=24)
 
 # Mã HTTP được lưu để trả lại: chỉ 2xx.

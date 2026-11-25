@@ -12,8 +12,8 @@
 # - Bước nạp dừng ở lỗi SQL đầu tiên và trả mã khác 0 (psql của starter đọc PSQLRC có
 #   ON_ERROR_STOP). Lỗi thì script in CSDL đích đang ở trạng thái nào.
 # - CSDL đang dùng (POSTGRES_DB): tự sao lưu an toàn trước (in tên file để hoàn tác), tạm
-#   dừng dịch vụ django (đang nối CSDL; dropdb lỗi khi còn kết nối), khôi phục, rồi bật
-#   lại.
+#   dừng các dịch vụ đang nối CSDL (django, worker-tasks; dropdb lỗi khi còn kết nối),
+#   khôi phục, rồi bật lại.
 # - CSDL khác: chưa có thì tạo trước (restore của starter chạy dropdb trước createdb);
 #   django vẫn chạy.
 # Xong thì in số tài khoản và số bản ghi nhật ký của CSDL vừa khôi phục (và của CSDL đang
@@ -114,21 +114,28 @@ if [[ "$target" == "$main_db" ]]; then
   safety_file="$BACKUP_FILE"
   printf 'Bản sao an toàn: %s (hoàn tác: bash scripts/restore.sh %s)\n' "$safety_file" "$safety_file"
 
-  django_was_running=""
-  if [[ -n "$(dc ps -q --status running django)" ]]; then
-    django_was_running=1
-    echo "Tạm dừng dịch vụ django."
-    dc stop django
+  # Dịch vụ nối CSDL đang chạy; dừng hết trước khi xóa CSDL, bật lại đúng các dịch vụ này.
+  # worker-tasks (story 2.10) chờ việc đang chạy tối đa 1 phút rồi mới dừng.
+  stopped=()
+  for service in django worker-tasks; do
+    if [[ -n "$(dc ps -q --status running "$service")" ]]; then
+      stopped+=("$service")
+    fi
+  done
+  if ((${#stopped[@]} > 0)); then
+    echo "Tạm dừng dịch vụ ${stopped[*]}."
+    dc stop "${stopped[@]}"
   fi
+  start_hint="docker compose -f docker-compose.local.yml start ${stopped[*]:-django}"
   if ! run_restore "$target" "$backup_file"; then
     if [[ -n "$RESTORE_INTACT" ]]; then
-      fail "Khôi phục lỗi. $RESTORE_STATE Bật lại django: docker compose -f docker-compose.local.yml start django"
+      fail "Khôi phục lỗi. $RESTORE_STATE Bật lại dịch vụ: $start_hint"
     fi
-    fail "Khôi phục lỗi. $RESTORE_STATE Dịch vụ django vẫn đang dừng. Lấy lại dữ liệu trước khi khôi phục: bash scripts/restore.sh $safety_file, rồi bật django: docker compose -f docker-compose.local.yml start django"
+    fail "Khôi phục lỗi. $RESTORE_STATE Dịch vụ ${stopped[*]:-django} vẫn đang dừng. Lấy lại dữ liệu trước khi khôi phục: bash scripts/restore.sh $safety_file, rồi bật lại: $start_hint"
   fi
-  if [[ -n "$django_was_running" ]]; then
-    echo "Bật lại dịch vụ django (/start chạy migrate, ensure_root_admin)."
-    dc start django
+  if ((${#stopped[@]} > 0)); then
+    echo "Bật lại dịch vụ ${stopped[*]} (/start của django chạy migrate, ensure_root_admin)."
+    dc start "${stopped[@]}"
   fi
 else
   if [[ -z "$(psql_query postgres "SELECT 1 FROM pg_database WHERE datname = '$target'")" ]]; then

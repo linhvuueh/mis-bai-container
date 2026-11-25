@@ -124,6 +124,9 @@ SPINE_CODES = [
 ADDED_AFTER_SPINE = [
     "CSRF_FAILED",  # story 1.4 phần B
     "LAST_ACTIVE_ADMIN",  # story 1.7 phần A
+    "TASK_LEASE_EXPIRED",  # story 2.10 phần A
+    "TASK_HANDLER_FAILED",  # story 2.10 phần A
+    "TASK_KIND_UNKNOWN",  # story 2.10 phần A
 ]
 # Spine, dòng "Dạng lỗi": chỉ dùng các mã HTTP này.
 ALLOWED_STATUSES = {401, 403, 404, 409, 422, 429}
@@ -132,7 +135,7 @@ ALLOWED_STATUSES = {401, 403, 404, 409, 422, 429}
 def test_error_code_enum_is_exactly_the_spine_catalogue():
     assert [code.value for code in ErrorCode] == SPINE_CODES + ADDED_AFTER_SPINE
     assert len(SPINE_CODES) == 24  # noqa: PLR2004
-    assert len(ErrorCode) == 26  # noqa: PLR2004
+    assert len(ErrorCode) == 29  # noqa: PLR2004
 
 
 @pytest.mark.parametrize("code", list(ErrorCode), ids=str)

@@ -94,6 +94,15 @@ def test_flagged_session_can_read_me_and_meta(flagged):
     assert meta.status_code == HTTPStatus.OK
 
 
+def test_flagged_session_can_read_health(flagged):
+    """GET /api/health (story 2.10) gọi được khi còn cờ: 503 là của health (chưa có
+    heartbeat), không phải 403 của middleware."""
+    response = flagged.get("/api/health")
+
+    assert response.status_code == HTTPStatus.SERVICE_UNAVAILABLE
+    assert response.json()["status"] == "STALE"
+
+
 def test_flagged_session_reaches_the_initial_password_endpoint(flagged):
     response = flagged.post(
         "/api/password/initial",
