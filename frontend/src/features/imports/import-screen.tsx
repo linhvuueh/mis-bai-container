@@ -32,6 +32,7 @@ import {
   type ImportPhase,
 } from '@/features/imports/rules'
 import { PREVIEW_PAGE_SIZE, type ImportSearch } from '@/features/imports/search'
+import { containerKeys } from '@/features/containers/queries'
 import { SCREENS } from '@/features/shell/screens'
 import { vesselVisitKeys } from '@/features/vessel-visits/queries'
 import { useAction } from '@/lib/actions'
@@ -58,7 +59,8 @@ import { cn } from '@/lib/utils'
 // - Xem trước (VALIDATED): tổng, bảng từng dòng (lọc "Tất cả / Chỉ dòng lỗi", 100 dòng một trang ở
 //   máy khách), "Nhập N dòng hợp lệ" (POST commit qua bộ gửi hành động, Idempotency-Key), "Tải
 //   danh sách lỗi", "Chọn file khác".
-// - Xong (COMMITTED): `banner-success`, các dòng bị bỏ kèm lý do, link sang D4, toast.
+// - Xong (COMMITTED): `banner-success`, các dòng bị bỏ kèm lý do, link sang màn đích của loại (D4 cho
+//   tàu/chuyến, D7 cho container; `KIND_TARGETS`), toast; dữ liệu của màn đích đọc lại.
 // - Lỗi (FAILED): lỗi ở pha kiểm thì chọn file khác; lỗi ở pha nhập thì "Thử lại" (bảng vẫn hiện).
 
 export function ImportScreen({ me, search }: { me: Me; search: ImportSearch }) {
@@ -328,9 +330,14 @@ interface ImportRunProps {
   kinds: readonly ImportKindOut[] | undefined
 }
 
-/** Màn đích của "Xem …" sau khi nhập xong, theo loại import. */
-const KIND_TARGETS: Partial<Record<string, { to: '/quan-tri/tau-chuyen'; labelKey: 'imports.viewVesselVisits' }>> = {
-  VESSEL_VISITS: { to: '/quan-tri/tau-chuyen', labelKey: 'imports.viewVesselVisits' },
+/** Màn đích của "Xem …" sau khi nhập xong, và khóa query đọc lại khi nhập xong, theo loại import. */
+type KindTarget =
+  | { to: '/quan-tri/tau-chuyen'; labelKey: 'imports.viewVesselVisits'; refresh: readonly string[] }
+  | { to: '/container'; labelKey: 'imports.viewContainers'; refresh: readonly string[] }
+
+const KIND_TARGETS: Partial<Record<string, KindTarget>> = {
+  VESSEL_VISITS: { to: '/quan-tri/tau-chuyen', labelKey: 'imports.viewVesselVisits', refresh: vesselVisitKeys.all },
+  CONTAINERS: { to: '/container', labelKey: 'imports.viewContainers', refresh: containerKeys.all },
 }
 
 function ImportRun({ id, search, kinds }: ImportRunProps) {
@@ -368,14 +375,16 @@ function ImportRun({ id, search, kinds }: ImportRunProps) {
     },
   )
 
-  // Nhập xong trong lúc đang mở màn (không phải mở lại một lần đã xong): toast, và bảng D4 đọc lại.
+  // Nhập xong trong lúc đang mở màn (không phải mở lại một lần đã xong): toast, và dữ liệu của màn đích
+  // (D4, D7) đọc lại.
   const seenPhase = useRef<ImportPhase | undefined>(undefined)
   const phase = data?.phase
   useEffect(() => {
     const previous = seenPhase.current
     seenPhase.current = phase
     if (phase !== 'COMMITTED' || previous === undefined || previous === 'COMMITTED') return
-    void queryClient.invalidateQueries({ queryKey: vesselVisitKeys.all })
+    const target = data ? KIND_TARGETS[data.kind] : undefined
+    if (target) void queryClient.invalidateQueries({ queryKey: target.refresh })
     if (data?.commit) toast(t('imports.toast', { n: formatInteger(committedCount(data.commit)), file: data.file_name }))
   }, [phase, data, queryClient, t, toast])
 
@@ -767,7 +776,13 @@ function CommittedView({ data, columns, onDownloadErrors }: CommittedViewProps) 
       <div className="flex flex-wrap items-center gap-3">
         {target && (
           <Button asChild>
-            <Link to={target.to}>{t(target.labelKey)}</Link>
+            {target.to === '/container' ? (
+              <Link to={target.to} search={{}}>
+                {t(target.labelKey)}
+              </Link>
+            ) : (
+              <Link to={target.to}>{t(target.labelKey)}</Link>
+            )}
           </Button>
         )}
         <Button asChild variant="secondary">

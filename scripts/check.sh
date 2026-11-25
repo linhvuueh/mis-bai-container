@@ -170,7 +170,7 @@ check_client() {
 check_e2e() {
   ensure_node_modules
 
-  step "E2E 1/3: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị và chuyến e2e (reset_e2e_equipment, reset_e2e_vessel_visits), đặt container e2e (seed_e2e_containers), khởi động lại worker-tasks"
+  step "E2E 1/3: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị, container import và chuyến e2e (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits), đặt container e2e (seed_e2e_containers), khởi động lại worker-tasks"
   # Bước đặt mật khẩu mới đổi trạng thái tài khoản e2e-doi-mat-khau, nên mỗi lần chạy
   # xóa rồi tạo lại các tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
   # đổi (để có MIS_E2E_PASSWORD). Script /start chạy migrate, createcachetable,
@@ -192,6 +192,10 @@ check_e2e() {
   # chừng) trước khi chạy.
   dc exec -T django python manage.py reset_e2e_equipment ||
     fail "Không dọn được thiết bị e2e (manage.py reset_e2e_equipment, xem lỗi ở trên)."
+  # Test import container của D8 nhập lượt EXPECTED mã chủ EZI (có thể gắn chuyến "E2E …"):
+  # dọn trước chuyến vì Container trỏ tới chuyến bằng PROTECT.
+  dc exec -T django python manage.py reset_e2e_containers ||
+    fail "Không dọn được container import e2e (manage.py reset_e2e_containers, xem lỗi ở trên)."
   dc exec -T django python manage.py reset_e2e_vessel_visits ||
     fail "Không dọn được chuyến e2e (manage.py reset_e2e_vessel_visits, xem lỗi ở trên)."
   # Container e2e cố định (EZEU 000001 6 có hai lượt, EZEU 000002 1 bị giữ) cho test API thật
@@ -234,10 +238,11 @@ check_e2e() {
   local e2e_status=0
   dc run --rm -T -e CI="${CI:-}" e2e || e2e_status=$?
 
-  step "E2E 3/3: dọn thiết bị và chuyến e2e sau Playwright (reset_e2e_equipment, reset_e2e_vessel_visits, kể cả khi test fail)"
-  # Chạy cả hai lệnh dọn dù lệnh đầu lỗi; ghi lại lệnh nào lỗi để báo sau.
+  step "E2E 3/3: dọn thiết bị, container import và chuyến e2e sau Playwright (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, kể cả khi test fail)"
+  # Chạy cả ba lệnh dọn dù có lệnh lỗi; ghi lại lệnh nào lỗi để báo sau.
   local cleanup_failed=()
   dc exec -T django python manage.py reset_e2e_equipment || cleanup_failed+=("thiết bị e2e (manage.py reset_e2e_equipment)")
+  dc exec -T django python manage.py reset_e2e_containers || cleanup_failed+=("container import e2e (manage.py reset_e2e_containers)")
   dc exec -T django python manage.py reset_e2e_vessel_visits || cleanup_failed+=("chuyến e2e (manage.py reset_e2e_vessel_visits)")
   local cleanup_message=""
   if ((${#cleanup_failed[@]} > 0)); then

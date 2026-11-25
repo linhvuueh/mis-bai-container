@@ -414,6 +414,7 @@
     "committed": "Đã nhập {{n}} dòng: {{create}} thêm mới · {{update}} cập nhật · {{unchanged}} không đổi.",
     "skipped": "{{n}} dòng bị bỏ",
     "viewVesselVisits": "Xem tàu/chuyến",
+    "viewContainers": "Xem container",
     "importAnother": "Import file khác",
     "toast": "Đã nhập {{n}} dòng từ {{file}}."
   },

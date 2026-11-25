@@ -4,12 +4,16 @@ Transaction, khóa, nạp dữ liệu, gọi rules, ghi ORM.
 
 Container theo lượt và Alert (story 2.5). Các hàm ghi là hàm lõi: gọi
 `require_transaction()` ở đầu, chạy trong transaction của điểm vào gọi nó (cổng,
-import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự ghi).
+import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự ghi). Ngoại lệ duy
+nhất: `import_arrival_visit` tự ghi AuditEntry của lượt nó tạo hay sửa.
 - `ensure_visit`: nơi duy nhất tạo lượt; dùng lại lượt đang mở khi tương thích.
 - `open_alert`: mở một Alert, bỏ qua nếu đã có Alert OPEN cùng loại, cùng `data`.
 - `set_stage`: đổi giai đoạn theo bảng chuyển (khóa dòng trước khi kiểm).
 - `set_customs_status`: đặt cờ hải quan (story 2.6; Epic 3 dùng lại).
 - `lock_container`: khóa dòng một lượt (`yard.services` gọi sau khóa block).
+- `import_arrival_visit`: ghi một dòng import container (story 2.11 phần A):
+  `ensure_visit` (ARRIVAL) rồi tự ghi AuditEntry `CONTAINER_VISIT_CREATE` hoặc
+  `CONTAINER_VISIT_UPDATE` (hàm lõi duy nhất của module có ghi nhật ký).
 Đọc (không cần transaction):
 - `hc_facts`, `hc_facts_for`: dữ kiện nhân HC (`rules.facts.ContainerFacts`) của một
   hay nhiều lượt, cho `yard.services`.
@@ -17,6 +21,8 @@ import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự gh
   cùng kết luận với `rules.eligibility.evaluate()`.
 - `eligibility_facts`, `container_eligibility`: dữ kiện và kết luận của một lượt.
 - `count_visits`: số lượt (lệnh `seed_demo` kiểm CSDL rỗng).
+- `open_visits`: các lượt đang mở theo số container (giai đoạn, hướng, thuộc tính), cho
+  xem trước của import container (story 2.11 phần A).
 - `matching_container_ids`, `in_yard_filter_options`: bộ lọc tàu/POD/loại hàng của
   tổng quan bãi (story 2.7, `reporting`).
 - `panel_facts`: dữ kiện, điều kiện xếp/giao và Alert đang mở của nhiều lượt cho
@@ -29,6 +35,8 @@ import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự gh
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
+from enum import StrEnum
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import NamedTuple
@@ -46,6 +54,7 @@ from django.db.models import Q
 from django.db.models import Subquery
 from django.db.models.functions import Coalesce
 
+from mis.audit import services as audit_services
 from mis.catalog import services as catalog_services
 from mis.catalog.rules.layout import BlockDirection
 from mis.catalog.rules.vessel_visit import visit_code
@@ -75,10 +84,11 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Mapping
     from datetime import datetime
-    from decimal import Decimal
 
     from django.db.models import QuerySet
     from django.db.models.expressions import Combinable
+
+    from mis.common.actors import Actor
 
 # SQLSTATE unique_violation của PostgreSQL.
 UNIQUE_VIOLATION = "23505"
@@ -86,6 +96,17 @@ UNIQUE_VIOLATION = "23505"
 # vừa kịp đóng thì thử lại thêm một lần.
 CREATE_ATTEMPTS = 3
 CLOSED_STAGE_VALUES = tuple(stage.value for stage in visit_rules.CLOSED_STAGES)
+# Các cột thuộc tính của Container (khóa của `_attribute_columns`).
+_ATTRIBUTE_COLUMN_NAMES = (
+    "kind",
+    "imdg_class",
+    "vgm_kg",
+    "set_temperature_c",
+    "seal_no",
+    "vessel_visit_id",
+    "pod",
+    "line",
+)
 
 
 class VisitResult(NamedTuple):
@@ -112,16 +133,23 @@ def _none_if_blank(value: str) -> str | None:
     return value or None
 
 
-def _attributes(container: Container) -> visit_rules.VisitAttributes:
+def _attributes_of(columns: Mapping[str, Any]) -> visit_rules.VisitAttributes:
+    """Thuộc tính từ giá trị các cột của Container (`_ATTRIBUTE_COLUMN_NAMES`)."""
     return visit_rules.VisitAttributes(
-        kind=CargoKind(container.kind),
-        imdg_class=_none_if_blank(container.imdg_class),
-        vgm_kg=container.vgm_kg,
-        set_temperature_c=container.set_temperature_c,
-        seal_no=_none_if_blank(container.seal_no),
-        vessel_visit=container.vessel_visit_id,
-        pod=_none_if_blank(container.pod),
-        line=_none_if_blank(container.line),
+        kind=CargoKind(columns["kind"]),
+        imdg_class=_none_if_blank(columns["imdg_class"]),
+        vgm_kg=columns["vgm_kg"],
+        set_temperature_c=columns["set_temperature_c"],
+        seal_no=_none_if_blank(columns["seal_no"]),
+        vessel_visit=columns["vessel_visit_id"],
+        pod=_none_if_blank(columns["pod"]),
+        line=_none_if_blank(columns["line"]),
+    )
+
+
+def _attributes(container: Container) -> visit_rules.VisitAttributes:
+    return _attributes_of(
+        {name: getattr(container, name) for name in _ATTRIBUTE_COLUMN_NAMES},
     )
 
 
@@ -309,6 +337,129 @@ def open_alert(
         detail=detail,
         data=data,
     )
+
+
+# ---------------------------------------------------------------------------
+# Import container (FR-25, FR-05; story 2.11 phần A).
+# ---------------------------------------------------------------------------
+
+AUDIT_OBJECT_CONTAINER = "Container"
+ACTION_CONTAINER_VISIT_CREATE = "CONTAINER_VISIT_CREATE"
+ACTION_CONTAINER_VISIT_UPDATE = "CONTAINER_VISIT_UPDATE"
+# Khóa của nhật ký: các Alert vừa mở (theo loại) khi ghi lượt.
+AUDIT_ALERTS_OPENED = "alerts_opened"
+# Cột của Container đọc cho `open_visits`.
+_OPEN_VISIT_COLUMNS = ("pk", "number", "stage", "direction", *_ATTRIBUTE_COLUMN_NAMES)
+
+
+@dataclass(frozen=True, slots=True)
+class OpenVisit:
+    """Một lượt đang mở (chưa DEPARTED/VOID): giai đoạn, hướng hàng, thuộc tính."""
+
+    id: int
+    number: str
+    stage: Stage
+    direction: BlockDirection
+    attributes: visit_rules.VisitAttributes
+
+
+def open_visits(numbers: Iterable[str] | None = None) -> dict[str, OpenVisit]:
+    """Các lượt đang mở theo số container (mỗi số tối đa một lượt mở, unique một phần
+    của CSDL); `numbers` khác None thì chỉ các số đó. Một câu SQL `values_list`, không
+    nạp model. Chỉ đọc; xem trước của import container dùng để báo `VISIT_CONFLICT`
+    và phân biệt UPDATE/UNCHANGED."""
+    rows = Container.objects.exclude(stage__in=CLOSED_STAGE_VALUES).order_by()
+    if numbers is not None:
+        rows = rows.filter(number__in=sorted(set(numbers)))
+    visits: dict[str, OpenVisit] = {}
+    for values in rows.values(*_OPEN_VISIT_COLUMNS):
+        visits[values["number"]] = OpenVisit(
+            id=values["pk"],
+            number=values["number"],
+            stage=Stage(values["stage"]),
+            direction=BlockDirection(values["direction"]),
+            attributes=_attributes_of(values),
+        )
+    return visits
+
+
+class ArrivalImport(NamedTuple):
+    """Kết quả `import_arrival_visit`: lượt, vừa tạo hay không, có đổi gì không (điền
+    trường trống, hay mở Alert)."""
+
+    container_id: int
+    created: bool
+    changed: bool
+
+
+def _audit_value(value: object) -> object:
+    if isinstance(value, StrEnum):
+        return value.value
+    if isinstance(value, Decimal):
+        return str(value)
+    return value
+
+
+def _visit_audit(container: Container) -> dict[str, Any]:
+    """Trạng thái của lượt cho nhật ký: giai đoạn, hướng hàng và mọi thuộc tính (tên
+    theo `VisitAttributes`, `vessel_visit` là id chuyến)."""
+    attributes = _attributes(container)
+    return {
+        "stage": container.stage,
+        "direction": container.direction,
+        **{
+            name: _audit_value(getattr(attributes, name))
+            for name in visit_rules.ATTRIBUTE_FIELDS
+        },
+    }
+
+
+def import_arrival_visit(actor: Actor, data: Mapping[str, object]) -> ArrivalImport:
+    """Ghi một dòng import container: `ensure_visit(purpose=ARRIVAL)` rồi nhật ký.
+
+    - Lượt mới: `CONTAINER_VISIT_CREATE`, `after` là trạng thái của lượt (kèm
+      `alerts_opened` khi vừa mở Alert, vd. VGM_EXCEEDED).
+    - Dùng lại lượt đang mở mà có đổi (điền trường trống, hay mở Alert như
+      ATTRIBUTE_MISMATCH): `CONTAINER_VISIT_UPDATE`, `before`/`after` chỉ các khóa đã
+      đổi, `after` kèm `alerts_opened`.
+    - Dùng lại mà không đổi gì: không ghi nhật ký (`changed` False).
+
+    Lỗi như `ensure_visit` (422 `VALIDATION_ERROR`, 409 `VISIT_CONFLICT`); bị từ chối
+    thì không ghi gì. Chạy trong transaction của điểm vào (pipeline import, savepoint
+    của từng dòng); khóa dòng lượt đang mở trước khi đọc trạng thái cũ.
+    """
+    require_transaction()
+    visit_data = _check_data(data)
+    current = _lock_open_visit(visit_data.number)
+    before = _visit_audit(current) if current is not None else {}
+    result = ensure_visit(purpose=VisitPurpose.ARRIVAL, data=data)
+    container = result.container
+    after = _visit_audit(container)
+    opened = [alert.kind for alert in result.alerts]
+    extra = {AUDIT_ALERTS_OPENED: opened} if opened else {}
+    if result.created:
+        audit_services.record(
+            actor,
+            action=ACTION_CONTAINER_VISIT_CREATE,
+            object_type=AUDIT_OBJECT_CONTAINER,
+            object_id=container.pk,
+            object_code=container.number,
+            after={**after, **extra},
+        )
+        return ArrivalImport(container_id=container.pk, created=True, changed=True)
+    changed = [name for name, value in after.items() if before.get(name) != value]
+    if not changed and not opened:
+        return ArrivalImport(container_id=container.pk, created=False, changed=False)
+    audit_services.record(
+        actor,
+        action=ACTION_CONTAINER_VISIT_UPDATE,
+        object_type=AUDIT_OBJECT_CONTAINER,
+        object_id=container.pk,
+        object_code=container.number,
+        before={name: before.get(name) for name in changed},
+        after={**{name: after[name] for name in changed}, **extra},
+    )
+    return ArrivalImport(container_id=container.pk, created=False, changed=True)
 
 
 def set_stage(

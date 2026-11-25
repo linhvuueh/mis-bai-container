@@ -9,6 +9,10 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 //   worker-tasks trước Playwright): CSV một chuyến "E2E …" hợp lệ và một dòng Bến 3, xem trước, lọc,
 //   tải file mẫu và danh sách lỗi, nhập, thấy chuyến ở D4, mở lại bằng URL không poll. API không xóa
 //   được chuyến: `check.sh e2e` chạy `manage.py reset_e2e_vessel_visits` trước và sau Playwright.
+// - Luồng thật import container (story 2.11 phần A): CSV hai container mã chủ `EZI` (một gắn chuyến
+//   "E2E …" tạo qua API), xem trước, nhập, "Xem container" mở D7 và thấy hai số. API không xóa được
+//   lượt container: `check.sh e2e` chạy `manage.py reset_e2e_containers` (trước
+//   `reset_e2e_vessel_visits`) trước và sau Playwright.
 // - Các trạng thái còn lại (sai mẫu từ máy chủ, 0 dòng hợp lệ, đang nhập, nhập lỗi rồi thử lại, 409,
 //   404, phân trang, bố cục) dùng lần import giả bằng page.route; loại import và GET /api/meta là
 //   của máy chủ thật.
@@ -29,8 +33,11 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   freshness: { refresh: string }
   errors: { server: string }
   vesselVisits: { tableLabel: string; import: string }
+  containers: { stages: LabelMap; list: { tableLabel: string } }
   imports: {
     kind: string
+    kindPlaceholder: string
+    runKind: string
     kindUnknown: string
     template: string
     file: string
@@ -64,6 +71,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     committed: string
     skipped: string
     viewVesselVisits: string
+    viewContainers: string
     importAnother: string
     toast: string
   }
@@ -85,6 +93,22 @@ const KIND_LABEL = 'Tàu/chuyến'
 /** Tiêu đề cột của mẫu tàu/chuyến (mis/operations/imports.py). */
 const HEADER = ['Tên tàu', 'Số chuyến', 'Hãng tàu', 'Bến', 'ETA', 'ETB', 'ETD', 'Cut-off']
 const BERTH_INVALID = 'Bến là 1 hoặc 2.'
+const CONTAINER_KIND = 'CONTAINERS'
+const CONTAINER_KIND_LABEL = 'Container'
+/** Tiêu đề cột của mẫu container (mis/containers/imports.py). */
+const CONTAINER_HEADER = [
+  'Số container',
+  'Hướng hàng',
+  'Loại hàng',
+  'Lớp IMDG',
+  'VGM (kg)',
+  'Nhiệt độ cài đặt (°C)',
+  'Số seal',
+  'Tên tàu',
+  'Số chuyến',
+  'Cảng đích (POD)',
+  'Hãng tàu',
+]
 /** Thời gian chờ worker-tasks thật kiểm hoặc ghi xong một lần import. */
 const WORKER_TIMEOUT = 45_000
 
@@ -100,6 +124,38 @@ function fill(template: string, values: Record<string, string | number>): string
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+}
+
+/** Giá trị chữ cái của ISO 6346 (A = 10, bỏ các bội của 11). */
+function letterValue(letter: string): number {
+  let value = 10
+  for (let code = 'A'.charCodeAt(0); code < letter.charCodeAt(0); code += 1) {
+    value += 1
+    if (value % 11 === 0) value += 1
+  }
+  return value
+}
+
+/** Số container mã chủ `EZI` (lệnh dọn `reset_e2e_containers` xóa theo tiền tố "EZIU"), sê-ri 6 chữ
+ *  số, đúng chữ số kiểm tra ISO 6346. */
+function eziNumber(serial: number): string {
+  const prefix = `EZIU${String(serial).padStart(6, '0')}`
+  const sum = [...prefix].reduce(
+    (total, char, index) => total + (/\d/.test(char) ? Number(char) : letterValue(char)) * 2 ** index,
+    0,
+  )
+  return `${prefix}${(sum % 11) % 10}`
+}
+
+/** Dạng hiển thị của số container: `EZIU 000001 0`. */
+function displayNumber(number: string): string {
+  return `${number.slice(0, 4)} ${number.slice(4, 10)} ${number.slice(10)}`
+}
+
+async function csrfHeaders(context: BrowserContext): Promise<Record<string, string>> {
+  const token = (await context.cookies()).find((cookie) => cookie.name === 'csrftoken')?.value
+  expect(token, 'cookie csrftoken').toBeTruthy()
+  return { 'X-CSRFToken': token! }
 }
 
 /** Tên tàu riêng của test: `E2E <5 ký tự>` (lệnh dọn xóa theo tiền tố "E2E "). */
@@ -362,6 +418,83 @@ test('luồng thật: D4 "Import từ file" mở D8 (subnav sau Tàu/chuyến), 
   await expect(toast(page, fill(im.toast, { n: 1, file: 'lich-tau-e2e.csv' }))).toHaveCount(0)
   await page.waitForTimeout(4_000)
   expect(polls).toEqual([])
+  await context.close()
+})
+
+test('luồng thật container: D8 không chọn sẵn loại khi có hai loại; chọn Container, CSV 2 container EZI (1 gắn chuyến E2E, nhãn "nhập") → "2 dòng hợp lệ · 0 dòng lỗi", 2 thêm mới; nhập → "Xem container" mở D7 thấy hai số ở giai đoạn Dự kiến', async ({
+  browser,
+}) => {
+  test.setTimeout(150_000)
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const vessel = uniqueVessel()
+  // Mở một trang để có cookie csrftoken trước khi gọi API ghi.
+  await page.goto('/quan-tri/import')
+  const created = await context.request.post('/api/vessel-visits', {
+    headers: await csrfHeaders(context),
+    data: {
+      vessel_name: vessel,
+      voyage_no: '245N',
+      line: 'MSC',
+      berth: 1,
+      eta: '2020-01-10T06:00:00+07:00',
+      etb: '2020-01-10T09:00:00+07:00',
+      etd: '2020-01-11T09:00:00+07:00',
+      cutoff: '2020-01-10T05:00:00+07:00',
+    },
+  })
+  expect(created.status(), `tạo chuyến e2e: ${await created.text()}`).toBe(200)
+  // Sê-ri ngẫu nhiên: lần chạy lại (retry) không gặp lượt EXPECTED của lần trước.
+  const serial = 100_000 + Math.floor(Math.random() * 800_000)
+  const first = eziNumber(serial)
+  const second = eziNumber(serial + 1)
+
+  // Hai loại đã đăng ký: ô "Loại dữ liệu" không chọn sẵn.
+  await expect(kindSelect(page).locator('option:not([disabled])')).toHaveText([CONTAINER_KIND_LABEL, KIND_LABEL])
+  await expect(kindSelect(page)).toHaveValue('')
+  await expect(kindSelect(page).locator('option:checked')).toHaveText(im.kindPlaceholder)
+  await kindSelect(page).selectOption(CONTAINER_KIND)
+  await expect(page).toHaveURL(new RegExp(`/quan-tri/import\\?loai=${CONTAINER_KIND}$`))
+
+  const templateDownload = page.waitForEvent('download')
+  await button(page, im.template).click()
+  expect((await templateDownload).suggestedFilename()).toBe('mau-import-containers.xlsx')
+
+  await fileInput(page).setInputFiles({
+    name: 'container-e2e.csv',
+    mimeType: 'text/csv',
+    buffer: csv([
+      CONTAINER_HEADER,
+      [displayNumber(first), 'Xuất', 'GP', '', '20400', '', '', '', '', 'SGSIN', 'MSC'],
+      [second.toLowerCase(), 'nhập', 'gp', '', '', '', '', vessel.toLowerCase(), '245n', '', ''],
+    ]),
+  })
+  await button(page, im.submit).click()
+  await expect(page).toHaveURL(/[?&]lan=\d+/)
+
+  await expect(totals(page)).toHaveText(totalsText(2, 0), { timeout: WORKER_TIMEOUT })
+  await expect(actionTotals(page)).toHaveText(fill(im.actionTotals, { create: 2, update: 0, unchanged: 0 }))
+  await expect(page.getByText(fill(im.runKind, { label: CONTAINER_KIND_LABEL }), { exact: true })).toBeVisible()
+  await expect(bodyRows(page)).toHaveCount(2)
+  await expect(bodyRows(page).nth(0).locator('td').nth(2)).toHaveText(im.action.CREATE)
+  await expect(bodyRows(page).nth(1).locator('td').nth(2)).toHaveText(im.action.CREATE)
+
+  await button(page, fill(im.commit, { n: 2 })).click()
+  await expect(banner(page, 'success')).toHaveText(fill(im.committed, { n: 2, create: 2, update: 0, unchanged: 0 }), {
+    timeout: WORKER_TIMEOUT,
+  })
+  await expect(toast(page, fill(im.toast, { n: 2, file: 'container-e2e.csv' }))).toBeVisible()
+  await expect(page.getByRole('link', { name: im.viewVesselVisits, exact: true })).toHaveCount(0)
+
+  await page.getByRole('link', { name: im.viewContainers, exact: true }).click()
+  await expect(page).toHaveURL(/\/container$/)
+  await expect(heading(page)).toHaveText(screens.container)
+  for (const number of [first, second]) {
+    await page.goto(`/container?so=${number}`)
+    const rows = page.getByRole('region', { name: common.containers.list.tableLabel }).locator('tbody tr')
+    const match = rows.filter({ has: page.getByRole('link', { name: new RegExp(escapeRegExp(displayNumber(number))) }) })
+    await expect(match).toHaveCount(1)
+    await expect(match.getByRole('cell').nth(1)).toHaveText(common.containers.stages.EXPECTED)
+  }
   await context.close()
 })
 
@@ -809,7 +942,13 @@ for (const width of [1440, 1024]) {
     await expect(kindSelect(page)).toHaveValue(KIND)
     await heading(page).focus()
     const chooseStops = await tabStops(page)
-    expect(chooseStops.map((stop) => stop.name)).toEqual([KIND_LABEL, im.template, expect.any(String), im.submit])
+    // Tên của ô chọn là chữ của mọi lựa chọn (textContent), theo thứ tự `kind`: Container, Tàu/chuyến.
+    expect(chooseStops.map((stop) => stop.name)).toEqual([
+      `${CONTAINER_KIND_LABEL}${KIND_LABEL}`,
+      im.template,
+      expect.any(String),
+      im.submit,
+    ])
     for (const stop of chooseStops) expect(stop.outline, stop.name).toBe(true)
     expectVisualOrder(chooseStops)
     expect(await horizontalOverflow(page)).toBe(0)
