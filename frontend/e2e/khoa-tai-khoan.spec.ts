@@ -10,7 +10,9 @@ import { expect, test, type Browser, type BrowserContext, type Page, type Reques
 // khóa hay đặt lại tài khoản e2e-*). Các ca lỗi (409, 422, mạng, 5xx, `replayed`) và các hàng
 // cố định (quản trị cuối, hàng của chính mình) giả bằng page.route.
 //
-// Tên đăng nhập mới bắt đầu bằng "a" + mốc thời gian đảo ngược (như e2e/tai-khoan.spec.ts):
+// Tài khoản tạo ở đây được `manage.py reset_e2e_created_accounts` dọn trước và sau Playwright
+// (`scripts/check.sh e2e`). Tên đăng nhập mới bắt đầu bằng "a" + mốc thời gian đảo ngược (như
+// e2e/tai-khoan.spec.ts):
 // tài khoản mới hơn xếp trước, nên luôn nằm trong 200 dòng đầu của bảng. Điều độ/Quản trị
 // đăng nhập một lần (beforeAll); các test chạy nối tiếp, test sau dùng tài khoản test trước
 // tạo. Chữ giao diện đọc từ file dịch; câu do máy chủ soạn ghi thẳng ở đây.

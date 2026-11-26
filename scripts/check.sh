@@ -6,11 +6,13 @@
 #   bash scripts/check.sh frontend   tsc 6.0.x, ESLint (gồm AD-27), test đơn vị, build, route tree,
 #                                    tự kiểm luật three
 #   bash scripts/check.sh client     schema OpenAPI và src/client đã commit khớp backend
-#   bash scripts/check.sh e2e        tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị và
-#                                    chuyến e2e (reset_e2e_equipment, reset_e2e_vessel_visits),
-#                                    đặt container e2e (seed_e2e_containers), khởi động lại
+#   bash scripts/check.sh e2e        tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị,
+#                                    container import, chuyến và tài khoản do e2e tạo
+#                                    (reset_e2e_equipment, reset_e2e_containers,
+#                                    reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt
+#                                    container e2e (seed_e2e_containers), khởi động lại
 #                                    worker-tasks (luồng import thật), Playwright, dọn lại
-#                                    thiết bị và chuyến e2e
+#                                    các dữ liệu e2e đó
 #   bash scripts/check.sh all        cả bốn, theo thứ tự trên
 #
 # Mọi lệnh Python/Node chạy qua docker compose, không cần cài trên máy. Dừng ở lỗi đầu tiên.
@@ -170,7 +172,7 @@ check_client() {
 check_e2e() {
   ensure_node_modules
 
-  step "E2E 1/3: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị, container import và chuyến e2e (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits), đặt container e2e (seed_e2e_containers), khởi động lại worker-tasks"
+  step "E2E 1/3: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị, container import, chuyến và tài khoản do e2e tạo (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt container e2e (seed_e2e_containers), khởi động lại worker-tasks"
   # Bước đặt mật khẩu mới đổi trạng thái tài khoản e2e-doi-mat-khau, nên mỗi lần chạy
   # xóa rồi tạo lại các tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
   # đổi (để có MIS_E2E_PASSWORD). Script /start chạy migrate, createcachetable,
@@ -198,6 +200,10 @@ check_e2e() {
     fail "Không dọn được container import e2e (manage.py reset_e2e_containers, xem lỗi ở trên)."
   dc exec -T django python manage.py reset_e2e_vessel_visits ||
     fail "Không dọn được chuyến e2e (manage.py reset_e2e_vessel_visits, xem lỗi ở trên)."
+  # Test của màn Tài khoản tạo tài khoản nhân viên và Khách hàng (tên ngẫu nhiên) mà API không
+  # xóa được: xóa các tài khoản do tài khoản e2e cố định tạo (theo nhật ký) của lần chạy trước.
+  dc exec -T django python manage.py reset_e2e_created_accounts ||
+    fail "Không dọn được tài khoản do e2e tạo (manage.py reset_e2e_created_accounts, xem lỗi ở trên)."
   # Container e2e cố định (EZEU 000001 6 có hai lượt, EZEU 000002 1 bị giữ) cho test API thật
   # của D2 và D7: CSDL e2e (và CI) không chạy seed_demo. OperationEvent không xóa được nên
   # lệnh chỉ tạo phần còn thiếu, không xóa gì, và không cần dọn sau Playwright.
@@ -234,16 +240,17 @@ check_e2e() {
   step "E2E 2/3: Playwright (dịch vụ e2e; tự bật frontend, django, postgres nếu chưa chạy)"
   # Chuyển biến CI vào container để `forbidOnly: !!process.env.CI` có hiệu lực trên CI
   # (test.only bị cấm); ở máy local CI rỗng, `!!""` là false. Test fail vẫn đi tiếp bước dọn
-  # thiết bị và chuyến, rồi mới báo lỗi.
+  # (thiết bị, container import, chuyến, tài khoản do e2e tạo), rồi mới báo lỗi.
   local e2e_status=0
   dc run --rm -T -e CI="${CI:-}" e2e || e2e_status=$?
 
-  step "E2E 3/3: dọn thiết bị, container import và chuyến e2e sau Playwright (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, kể cả khi test fail)"
-  # Chạy cả ba lệnh dọn dù có lệnh lỗi; ghi lại lệnh nào lỗi để báo sau.
+  step "E2E 3/3: dọn thiết bị, container import, chuyến và tài khoản do e2e tạo sau Playwright (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts, kể cả khi test fail)"
+  # Chạy cả bốn lệnh dọn dù có lệnh lỗi; ghi lại lệnh nào lỗi để báo sau.
   local cleanup_failed=()
   dc exec -T django python manage.py reset_e2e_equipment || cleanup_failed+=("thiết bị e2e (manage.py reset_e2e_equipment)")
   dc exec -T django python manage.py reset_e2e_containers || cleanup_failed+=("container import e2e (manage.py reset_e2e_containers)")
   dc exec -T django python manage.py reset_e2e_vessel_visits || cleanup_failed+=("chuyến e2e (manage.py reset_e2e_vessel_visits)")
+  dc exec -T django python manage.py reset_e2e_created_accounts || cleanup_failed+=("tài khoản do e2e tạo (manage.py reset_e2e_created_accounts)")
   local cleanup_message=""
   if ((${#cleanup_failed[@]} > 0)); then
     local joined

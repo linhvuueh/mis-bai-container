@@ -7,8 +7,9 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 // tạm, toast, nhãn S3 của nhật ký tài khoản. Luồng tạo và sửa đi tới máy chủ thật; các ca 409,
 // lỗi tải và dữ liệu cố định (đủ ba trạng thái, tổng lớn hơn 200) giả bằng page.route.
 //
-// CSDL local giữ lại tài khoản tạo trong e2e qua các lần chạy, nên tên đăng nhập và mã số thuế
-// là ngẫu nhiên. Tên đăng nhập mới bắt đầu bằng "a" + mốc thời gian đảo ngược: tài khoản mới
+// Tài khoản tạo trong e2e không xóa được qua API: `scripts/check.sh e2e` chạy
+// `manage.py reset_e2e_created_accounts` trước và sau Playwright. Chạy tay (hay lần chạy bị ngắt)
+// vẫn có thể để lại tài khoản cũ, nên tên đăng nhập và mã số thuế là ngẫu nhiên. Tên đăng nhập mới bắt đầu bằng "a" + mốc thời gian đảo ngược: tài khoản mới
 // hơn xếp trước (máy chủ sắp theo tên đăng nhập, bảng nạp 200 dòng đầu), nên dòng vừa tạo luôn
 // có trong bảng dù CSDL đã có hàng trăm tài khoản e2e cũ. Không đổi vai trò của e2e-dieu-do.
 //
