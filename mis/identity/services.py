@@ -432,6 +432,19 @@ def get_account(account_id: int) -> AccountView:
     return _view(user, _active_admin_count())
 
 
+def company_id_of(user_id: int | None) -> int | None:
+    """Id doanh nghiệp của tài khoản `user_id`: chỉ tài khoản Khách hàng có (CSDL giữ
+    "Khách hàng khi và chỉ khi có doanh nghiệp"); nhân viên, tài khoản không tồn tại hay
+    `user_id` None (tác nhân SYSTEM) thì None. Chỉ đọc.
+
+    Module khác lọc phạm vi "(r)" của Khách hàng theo id này (vd. giao dịch cổng của
+    `gate.services`), vì `Actor` không mang doanh nghiệp.
+    """
+    if user_id is None:
+        return None
+    return User.objects.filter(pk=user_id).values_list("company_id", flat=True).first()
+
+
 def _checked_new_account(new: account_rules.NewAccount) -> account_rules.NewAccount:
     """Dữ liệu tạo tài khoản đã chuẩn hóa và đã kiểm: luật của `account_rules`, trùng
     tên đăng nhập, trùng mã số thuế. Sai thì 422 `VALIDATION_ERROR` theo trường."""

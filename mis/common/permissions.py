@@ -111,6 +111,17 @@ PERMISSIONS: dict[str, Rule] = {
     "get_import": frozenset({Role.DISPATCHER_ADMIN}),
     "commit_import": frozenset({Role.DISPATCHER_ADMIN}),
     "download_import_errors": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-04, FR-05 (PRD §6): đăng ký giao dịch cổng, Khách hàng ghi (r): doanh nghiệp
+    # lấy từ tài khoản đang đăng nhập (story 3.1). Xem giao dịch: Khách hàng (r, chỉ
+    # doanh nghiệp mình; `gate.services` lọc), GATE, Điều độ/Quản trị, Quản lý. Lái
+    # RTG không có quyền.
+    "create_gate_transaction": frozenset({Role.CUSTOMER}),
+    "list_gate_transactions": frozenset(
+        {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
+    ),
+    "get_gate_transaction": frozenset(
+        {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
+    ),
 }
 
 

@@ -1,1 +1,210 @@
 """Bảng của `gate`. Story nào cần bảng thì mới tạo (AD-3)."""
+
+from decimal import Decimal
+
+from django.conf import settings
+from django.db.models import PROTECT
+from django.db.models import BooleanField
+from django.db.models import CharField
+from django.db.models import CheckConstraint
+from django.db.models import DateField
+from django.db.models import DateTimeField
+from django.db.models import DecimalField
+from django.db.models import ForeignKey
+from django.db.models import Func
+from django.db.models import Index
+from django.db.models import Model
+from django.db.models import PositiveIntegerField
+from django.db.models import Q
+from django.db.models import UniqueConstraint
+
+# Giá trị chép từ `gate/rules/transaction.py` (`TransactionKind`, `TransactionStatus`,
+# `OPEN_STATUSES`, `DOCUMENT_MAX_LENGTH`, `REJECT_REASON_MAX_LENGTH`) và
+# `containers/rules` (`CargoKind`, độ dài, khoảng nhiệt độ): models là lớp dưới cùng
+# nên không import rules (AD-2). `gate/tests/test_models.py` giữ hai bên khớp nhau.
+KINDS = ("EXPORT_DROP", "IMPORT_PICKUP", "EMPTY_DROP", "EMPTY_PICKUP")
+KIND_EXPORT_DROP = "EXPORT_DROP"
+STATUSES = ("PENDING", "APPROVED", "REJECTED")
+OPEN_STATUSES = ("PENDING", "APPROVED")
+CARGO_KINDS = ("GP", "RF", "DG")
+DOCUMENT_MAX_LENGTH = 35
+IMDG_CLASS_MAX_LENGTH = 3
+SEAL_NO_MAX_LENGTH = 20
+LINE_MAX_LENGTH = 60
+REJECT_REASON_MAX_LENGTH = 500
+MIN_TEMPERATURE_C = Decimal("-40.0")
+MAX_TEMPERATURE_C = Decimal("30.0")
+
+# Tên ràng buộc được services đọc khi hai lần đăng ký đồng thời cùng container, cùng
+# loại (409 TRANSACTION_OPEN, không 500).
+OPEN_TRANSACTION_UNIQUE = "gate_gatetransaction_open_unique"
+
+
+def _now() -> Func:
+    return Func(function="now", output_field=DateTimeField())
+
+
+class GateTransaction(Model):
+    """Một giao dịch cổng Khách hàng đăng ký trước khi xe tới (FR-04, FR-05; story 3.1).
+
+    Chỉ `gate.services` ghi. Loại giao dịch: hạ hàng xuất, lấy hàng nhập, hạ rỗng, lấy
+    rỗng. Trạng thái `PENDING → APPROVED | REJECTED` (duyệt, từ chối ở story 3.2).
+    `container` là lượt container (dòng `containers.Container`) mà giao dịch gắn vào:
+    hạ hàng tạo hoặc dùng lại lượt EXPECTED qua `containers.services.ensure_visit()`,
+    lấy hàng gắn lượt đang IN_YARD.
+
+    Luật ở `gate/rules/transaction.py`. CSDL giữ phần không được sai dù ghi không qua
+    service:
+    - các enum; chuyến có khi và chỉ khi hạ hàng xuất;
+    - mỗi lượt container có tối đa một giao dịch cùng loại đang PENDING hoặc APPROVED.
+    Chuỗi trống ("") là không có giá trị (chứng từ, `imdg_class`, `seal_no`, `line`,
+    `reject_reason`).
+    """
+
+    company = ForeignKey(
+        "identity.Company",
+        verbose_name="Doanh nghiệp",
+        on_delete=PROTECT,
+        related_name="gate_transactions",
+    )
+    container = ForeignKey(
+        "containers.Container",
+        verbose_name="Lượt container",
+        on_delete=PROTECT,
+        related_name="gate_transactions",
+    )
+    # Chuyến xếp của hàng xuất; null với mọi loại khác.
+    vessel_visit = ForeignKey(
+        "catalog.VesselVisit",
+        verbose_name="Chuyến tàu",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="gate_transactions",
+    )
+    created_by = ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="Người đăng ký",
+        on_delete=PROTECT,
+        related_name="+",
+    )
+    kind = CharField(
+        "Loại giao dịch",
+        max_length=16,
+        choices=[(value, value) for value in KINDS],
+    )
+    status = CharField(
+        "Trạng thái",
+        max_length=16,
+        choices=[(value, value) for value in STATUSES],
+        default="PENDING",
+    )
+    booking_no = CharField(
+        "Số booking",
+        max_length=DOCUMENT_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    declaration_no = CharField(
+        "Số tờ khai",
+        max_length=DOCUMENT_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    # Lệnh giao hàng (lấy hàng nhập), số chứng từ (hạ rỗng) hoặc lệnh trả rỗng (lấy
+    # rỗng).
+    document_no = CharField(
+        "Số chứng từ",
+        max_length=DOCUMENT_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    # Hạ hàng: loại khai; lấy hàng: chép từ lượt container lúc đăng ký.
+    cargo_kind = CharField(
+        "Loại hàng",
+        max_length=2,
+        choices=[(value, value) for value in CARGO_KINDS],
+    )
+    vgm_kg = PositiveIntegerField("VGM (kg)", null=True, blank=True)
+    imdg_class = CharField(
+        "Lớp IMDG",
+        max_length=IMDG_CLASS_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    set_temperature_c = DecimalField(
+        "Nhiệt độ cài đặt (°C)",
+        max_digits=3,
+        decimal_places=1,
+        null=True,
+        blank=True,
+    )
+    seal_no = CharField(
+        "Số seal",
+        max_length=SEAL_NO_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    line = CharField("Hãng tàu", max_length=LINE_MAX_LENGTH, blank=True, default="")
+    expected_date = DateField("Ngày dự kiến")
+    # Giao dịch này tạo lượt EXPECTED (không dùng lại lượt đã có): từ chối ở story 3.2
+    # thì chuyển lượt đó sang VOID.
+    visit_created = BooleanField("Tạo lượt container", default=False)
+    reject_reason = CharField(
+        "Lý do từ chối",
+        max_length=REJECT_REASON_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    created_at = DateTimeField("Thời điểm đăng ký", db_default=_now())
+    updated_at = DateTimeField("Thời điểm cập nhật", db_default=_now())
+
+    class Meta:
+        verbose_name = "Giao dịch cổng"
+        verbose_name_plural = "Giao dịch cổng"
+        indexes = [
+            Index(
+                fields=["company", "-created_at", "-id"],
+                name="gate_tx_company_created_idx",
+            ),
+            Index(fields=["-created_at", "-id"], name="gate_tx_created_idx"),
+        ]
+        constraints = [
+            UniqueConstraint(
+                fields=["container", "kind"],
+                condition=Q(status__in=OPEN_STATUSES),
+                name=OPEN_TRANSACTION_UNIQUE,
+            ),
+            CheckConstraint(
+                condition=Q(kind__in=KINDS),
+                name="gate_gatetransaction_kind_valid",
+            ),
+            CheckConstraint(
+                condition=Q(status__in=STATUSES),
+                name="gate_gatetransaction_status_valid",
+            ),
+            CheckConstraint(
+                condition=Q(cargo_kind__in=CARGO_KINDS),
+                name="gate_gatetransaction_cargo_kind_valid",
+            ),
+            CheckConstraint(
+                condition=(Q(kind=KIND_EXPORT_DROP) & Q(vessel_visit__isnull=False))
+                | (~Q(kind=KIND_EXPORT_DROP) & Q(vessel_visit__isnull=True)),
+                name="gate_gatetransaction_vessel_visit_only_export_drop",
+            ),
+            CheckConstraint(
+                condition=Q(vgm_kg__isnull=True) | Q(vgm_kg__gt=0),
+                name="gate_gatetransaction_vgm_positive",
+            ),
+            CheckConstraint(
+                condition=Q(set_temperature_c__isnull=True)
+                | Q(
+                    set_temperature_c__gte=MIN_TEMPERATURE_C,
+                    set_temperature_c__lte=MAX_TEMPERATURE_C,
+                ),
+                name="gate_gatetransaction_temperature_range",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} #{self.pk} ({self.status})"

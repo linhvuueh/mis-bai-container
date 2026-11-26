@@ -907,6 +907,22 @@ export type CompanyPatchIn = {
 };
 
 /**
+ * CompanyRefOut
+ */
+export type CompanyRefOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Name
+     *
+     * Tên doanh nghiệp.
+     */
+    name: string;
+};
+
+/**
  * ContainerEventOut
  *
  * Một sự kiện vị trí của lượt. Không có tác nhân hay dữ liệu cá nhân.
@@ -1839,6 +1855,12 @@ export type MetaOut = {
      */
     import_max_rows: number;
     /**
+     * Max Vgm Kg
+     *
+     * VGM tối đa (kg) của một container (setting MIS_MAX_VGM_KG). Đăng ký giao dịch hạ hàng xuất khai VGM vượt số này thì 422 ở `vgm_kg`.
+     */
+    max_vgm_kg: number;
+    /**
      * Password Min Length
      */
     password_min_length: number;
@@ -1858,6 +1880,12 @@ export type MetaOut = {
      * Session Idle Timeout Seconds
      */
     session_idle_timeout_seconds: number;
+    /**
+     * Transaction Max Days Ahead
+     *
+     * Ngày dự kiến của giao dịch cổng từ hôm nay tới hôm nay + chừng này ngày (giờ máy chủ, Asia/Ho_Chi_Minh; setting MIS_TRANSACTION_MAX_DAYS_AHEAD).
+     */
+    transaction_max_days_ahead: number;
 };
 
 /**
@@ -2041,6 +2069,240 @@ export type SpecialZone = 'NONE' | 'REEFER' | 'DG';
 export type Stage = 'EXPECTED' | 'IN_YARD' | 'ON_TRUCK' | 'DEPARTED' | 'VOID';
 
 /**
+ * TransactionCreateIn
+ *
+ * Đăng ký một giao dịch cổng. Trường dùng được tùy `kind`; doanh nghiệp lấy từ tài
+ * khoản đang đăng nhập, không nhận từ body.
+ */
+export type TransactionCreateIn = {
+    /**
+     * Booking No
+     *
+     * Số booking, bắt buộc với EXPORT_DROP. Bỏ khoảng trắng đầu/cuối, chuẩn hóa Unicode NFC, 1-35 ký tự. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.
+     */
+    booking_no?: string | null;
+    /**
+     * Loại hàng GP, RF, DG. Bắt buộc với EXPORT_DROP và EMPTY_DROP (hạ rỗng chỉ GP hoặc RF). Lấy hàng: lấy từ lượt container, không khai. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.
+     */
+    cargo_kind?: CargoKind | null;
+    /**
+     * Container Number
+     *
+     * Số container ISO 6346 (nhận khoảng trắng và chữ thường, vd. `tcxu 075954 3`). Bắt buộc với mọi loại. Lấy hàng: container phải đang trong bãi, đúng hướng (hàng nhập hoặc rỗng), sai thì 422 chỉ `message`.
+     */
+    container_number?: string | null;
+    /**
+     * Declaration No
+     *
+     * Số tờ khai hải quan, bắt buộc với EXPORT_DROP. Bỏ khoảng trắng đầu/cuối, chuẩn hóa Unicode NFC, 1-35 ký tự. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.
+     */
+    declaration_no?: string | null;
+    /**
+     * Document No
+     *
+     * Chứng từ, bắt buộc với IMPORT_PICKUP (lệnh giao hàng), EMPTY_DROP (số chứng từ), EMPTY_PICKUP (lệnh trả rỗng). Bỏ khoảng trắng đầu/cuối, chuẩn hóa Unicode NFC, 1-35 ký tự. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.
+     */
+    document_no?: string | null;
+    /**
+     * Expected Date
+     *
+     * Ngày dự kiến xe tới (YYYY-MM-DD), bắt buộc. Từ hôm nay (giờ Việt Nam của máy chủ) tới hôm nay + `transaction_max_days_ahead` ngày của `/api/meta`. EXPORT_DROP: không sau ngày cut-off của chuyến.
+     */
+    expected_date?: string | null;
+    /**
+     * Imdg Class
+     *
+     * Lớp IMDG dạng chuẩn (vd. 3, 2.1); chỉ EXPORT_DROP hàng DG, và bắt buộc khi đó. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.
+     */
+    imdg_class?: string | null;
+    /**
+     * Loại: EXPORT_DROP (hạ hàng xuất), IMPORT_PICKUP (lấy hàng nhập), EMPTY_DROP (hạ rỗng), EMPTY_PICKUP (lấy rỗng).
+     */
+    kind: TransactionKind;
+    /**
+     * Line
+     *
+     * Hãng tàu (chỉ để hiển thị), tối đa 60 ký tự; tùy chọn, chỉ EMPTY_DROP. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.
+     */
+    line?: string | null;
+    /**
+     * Seal No
+     *
+     * Số seal, 1-20 ký tự chữ không dấu, số, `-`; lưu chữ hoa. Bắt buộc với EXPORT_DROP. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.
+     */
+    seal_no?: string | null;
+    /**
+     * Set Temperature C
+     *
+     * Nhiệt độ cài đặt (°C), -40,0 đến 30,0, một chữ số thập phân; chỉ EXPORT_DROP hàng RF, và bắt buộc khi đó. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.
+     */
+    set_temperature_c?: number | null;
+    /**
+     * Vessel Visit Id
+     *
+     * Id chuyến xếp hàng (danh sách `GET /api/vessel-visits?open=true`). Bắt buộc với EXPORT_DROP: chuyến phải tồn tại và còn trước cut-off, sai thì 422 chỉ `message`. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.
+     */
+    vessel_visit_id?: number | null;
+    /**
+     * Vgm Kg
+     *
+     * VGM (kg), số nguyên 1-99.999, bắt buộc với EXPORT_DROP. Vượt `max_vgm_kg` của `/api/meta` thì 422 ở `vgm_kg`. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.
+     */
+    vgm_kg?: number | null;
+};
+
+/**
+ * TransactionKind
+ *
+ * Loại giao dịch cổng.
+ */
+export type TransactionKind = 'EXPORT_DROP' | 'IMPORT_PICKUP' | 'EMPTY_DROP' | 'EMPTY_PICKUP';
+
+/**
+ * TransactionListQuery
+ *
+ * Tham số query của `GET /api/gate-transactions`.
+ */
+export type TransactionListQuery = {
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Offset
+     */
+    offset?: number;
+    /**
+     * Status
+     *
+     * Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.
+     */
+    status?: Array<'PENDING' | 'APPROVED' | 'REJECTED'>;
+};
+
+/**
+ * TransactionOut
+ *
+ * Một giao dịch cổng. Trường không dùng cho loại giao dịch là null.
+ */
+export type TransactionOut = {
+    /**
+     * Booking No
+     */
+    booking_no: string | null;
+    /**
+     * Loại hàng: khai khi hạ hàng, lấy từ lượt container khi lấy hàng.
+     */
+    cargo_kind: CargoKind;
+    /**
+     * Doanh nghiệp đăng ký.
+     */
+    company: CompanyRefOut;
+    /**
+     * Container Number
+     *
+     * Số container dạng lưu: liền, chữ hoa.
+     */
+    container_number: string;
+    /**
+     * Container Number Display
+     *
+     * Dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    container_number_display: string;
+    /**
+     * Created At
+     *
+     * Thời điểm đăng ký (UTC).
+     */
+    created_at: string;
+    /**
+     * Declaration No
+     */
+    declaration_no: string | null;
+    /**
+     * Document No
+     */
+    document_no: string | null;
+    /**
+     * Expected Date
+     */
+    expected_date: string;
+    /**
+     * Id
+     *
+     * Id giao dịch; dùng trên đường dẫn chi tiết.
+     */
+    id: number;
+    /**
+     * Imdg Class
+     */
+    imdg_class: string | null;
+    kind: TransactionKind;
+    /**
+     * Line
+     */
+    line: string | null;
+    /**
+     * Reject Reason
+     *
+     * Lý do từ chối; chưa có thì null.
+     */
+    reject_reason: string | null;
+    /**
+     * Seal No
+     */
+    seal_no: string | null;
+    /**
+     * Set Temperature C
+     *
+     * Nhiệt độ cài đặt (°C).
+     */
+    set_temperature_c: number | null;
+    /**
+     * PENDING (chờ duyệt), APPROVED (đã duyệt), REJECTED (từ chối).
+     */
+    status: TransactionStatus;
+    /**
+     * Truck Visit Code
+     *
+     * Mã lượt xe `LX-` cấp khi duyệt (story 3.2); chưa có thì null.
+     */
+    truck_visit_code: string | null;
+    /**
+     * Chuyến xếp (chỉ EXPORT_DROP); loại khác là null.
+     */
+    vessel_visit: VesselVisitRefOut | null;
+    /**
+     * Vgm Kg
+     */
+    vgm_kg: number | null;
+};
+
+/**
+ * TransactionPageOut
+ */
+export type TransactionPageOut = {
+    /**
+     * Count
+     *
+     * Tổng số giao dịch khớp lọc (mọi trang).
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<TransactionOut>;
+};
+
+/**
+ * TransactionStatus
+ *
+ * Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2).
+ */
+export type TransactionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+/**
  * VesselVisitCreateIn
  *
  * Thêm một chuyến: mọi trường bắt buộc. Không cần lý do.
@@ -2110,6 +2372,12 @@ export type VesselVisitListQuery = {
      * Offset
      */
     offset?: number;
+    /**
+     * Open
+     *
+     * `true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo cut-off tăng; `count` cũng chỉ đếm các chuyến đó. Không truyền hoặc `false`: mọi chuyến, theo ETA tăng.
+     */
+    open?: boolean | null;
 };
 
 /**
@@ -2212,6 +2480,22 @@ export type VesselVisitPageOut = {
      * Items
      */
     items: Array<VesselVisitOut>;
+};
+
+/**
+ * VesselVisitRefOut
+ */
+export type VesselVisitRefOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Label
+     *
+     * `TÊN TÀU / SỐ CHUYẾN`.
+     */
+    label: string;
 };
 
 /**
@@ -2998,6 +3282,82 @@ export type SetEquipmentStatusResponses = {
 
 export type SetEquipmentStatusResponse = SetEquipmentStatusResponses[keyof SetEquipmentStatusResponses];
 
+export type ListGateTransactionsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+        /**
+         * Status
+         *
+         * Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.
+         */
+        status?: Array<'PENDING' | 'APPROVED' | 'REJECTED'>;
+    };
+    url: '/api/gate-transactions';
+};
+
+export type ListGateTransactionsResponses = {
+    /**
+     * OK
+     */
+    200: TransactionPageOut;
+};
+
+export type ListGateTransactionsResponse = ListGateTransactionsResponses[keyof ListGateTransactionsResponses];
+
+export type CreateGateTransactionData = {
+    body: TransactionCreateIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/gate-transactions';
+};
+
+export type CreateGateTransactionResponses = {
+    /**
+     * OK
+     */
+    200: TransactionOut;
+};
+
+export type CreateGateTransactionResponse = CreateGateTransactionResponses[keyof CreateGateTransactionResponses];
+
+export type GetGateTransactionData = {
+    body?: never;
+    path: {
+        /**
+         * Transaction Id
+         */
+        transaction_id: number;
+    };
+    query?: never;
+    url: '/api/gate-transactions/{transaction_id}';
+};
+
+export type GetGateTransactionResponses = {
+    /**
+     * OK
+     */
+    200: TransactionOut;
+};
+
+export type GetGateTransactionResponse = GetGateTransactionResponses[keyof GetGateTransactionResponses];
+
 export type GetHealthData = {
     body?: never;
     path?: never;
@@ -3251,6 +3611,12 @@ export type ListVesselVisitsData = {
          * Offset
          */
         offset?: number;
+        /**
+         * Open
+         *
+         * `true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo cut-off tăng; `count` cũng chỉ đếm các chuyến đó. Không truyền hoặc `false`: mọi chuyến, theo ETA tăng.
+         */
+        open?: boolean | null;
     };
     url: '/api/vessel-visits';
 };

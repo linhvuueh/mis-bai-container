@@ -169,8 +169,15 @@ def assign_rtg_blocks(request, code: str, payload: RtgBlocksIn):
 )
 def list_vessel_visits(request, query: Query[VesselVisitListQuery]):
     """Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến; phân trang `limit`/`offset`.
-    Chưa có chuyến thì danh sách rỗng."""
-    return services.list_vessel_visits(limit=query.limit, offset=query.offset)
+    Chưa có chuyến thì danh sách rỗng.
+
+    `open=true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo
+    cut-off tăng, cho ô chọn chuyến khi đăng ký hạ hàng xuất."""
+    return services.list_vessel_visits(
+        limit=query.limit,
+        offset=query.offset,
+        open_only=bool(query.open),
+    )
 
 
 @router.post(

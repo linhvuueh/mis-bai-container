@@ -39,6 +39,18 @@ class MetaOut(Schema):
             "MIS_IMPORT_MAX_BYTES); quá thì 422 IMPORT_TOO_LARGE."
         ),
     )
+    max_vgm_kg: int = Field(
+        description=(
+            "VGM tối đa (kg) của một container (setting MIS_MAX_VGM_KG). Đăng ký giao "
+            "dịch hạ hàng xuất khai VGM vượt số này thì 422 ở `vgm_kg`."
+        ),
+    )
+    transaction_max_days_ahead: int = Field(
+        description=(
+            "Ngày dự kiến của giao dịch cổng từ hôm nay tới hôm nay + chừng này ngày "
+            "(giờ máy chủ, Asia/Ho_Chi_Minh; setting MIS_TRANSACTION_MAX_DAYS_AHEAD)."
+        ),
+    )
 
 
 class WorkerHealthOut(Schema):
@@ -85,7 +97,7 @@ class ImportKindColumnOut(Schema):
     required: bool = Field(
         description=(
             "Cột bắt buộc: file thiếu cột này thì 422 IMPORT_TEMPLATE_MISMATCH. Ô trống ở "
-            "cột này do handler kiểm theo luật của nó (vd. tàu/chuyến báo \"Bắt buộc nhập.\")."
+            'cột này do handler kiểm theo luật của nó (vd. tàu/chuyến báo "Bắt buộc nhập.").'
         ),
     )
 

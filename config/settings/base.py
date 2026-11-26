@@ -341,6 +341,10 @@ MIS_CUTOFF_WARNING_HOURS = 6
 # (mis/yard/rules/hc.py) không đọc setting: từ story 2.5, `yard.services` đọc số này rồi
 # truyền vào `check(..., max_vgm_kg=...)`.
 MIS_MAX_VGM_KG = 30480
+# Khách hàng đăng ký giao dịch (story 3.1) với ngày dự kiến từ hôm nay tới hôm nay +
+# chừng này ngày (giờ máy chủ, Asia/Ho_Chi_Minh) [GIẢ ĐỊNH]. SPA đọc qua GET /api/meta
+# (`transaction_max_days_ahead`).
+MIS_TRANSACTION_MAX_DAYS_AHEAD = 30
 # Các phần dữ liệu mẫu của lệnh `manage.py seed_demo` (story 1.9), ghi theo đúng thứ tự
 # này trong một transaction. Mỗi mục là đường dẫn tới một `SeedPart`
 # (mis/common/services.py) nằm trong module sở hữu dữ liệu đó. Epic sau thêm phần của

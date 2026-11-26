@@ -957,3 +957,57 @@ def test_lock_container_of_a_missing_visit_is_404():
         in_transaction(lambda: services.lock_container(999_999))
 
     assert caught.value.code == ErrorCode.NOT_FOUND
+
+
+# ---------------------------------------------------------------------------
+# `lock_open_visit` (story 3.1 phần A): lượt mở theo số, khóa dòng.
+# ---------------------------------------------------------------------------
+
+
+def test_lock_open_visit_returns_the_open_visit_only():
+    create_container(NUMBER, stage="DEPARTED", exit_via="GATE", direction="IMPORT")
+    open_visit = create_container(
+        NUMBER,
+        stage="IN_YARD",
+        direction="IMPORT",
+        kind="RF",
+        set_temperature_c=Decimal("-18.0"),
+    )
+
+    visit = in_transaction(lambda: services.lock_open_visit(NUMBER))
+
+    assert visit is not None
+    assert visit.id == open_visit.pk
+    assert visit.number == NUMBER
+    assert visit.stage is Stage.IN_YARD
+    assert visit.direction is BlockDirection.IMPORT
+    assert visit.attributes.kind is CargoKind.RF
+    assert visit.attributes.set_temperature_c == Decimal("-18.0")
+
+
+def test_lock_open_visit_without_an_open_visit_is_none():
+    create_container(NUMBER, stage="VOID")
+
+    assert in_transaction(lambda: services.lock_open_visit(NUMBER)) is None
+    assert in_transaction(lambda: services.lock_open_visit(container_number(1))) is None
+
+
+def test_lock_open_visit_outside_a_transaction_is_an_assertion_error():
+    with pytest.raises(AssertionError, match="transaction"):
+        services.lock_open_visit(NUMBER)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_lock_open_visit_locks_the_row_until_the_transaction_ends():
+    container = create_container(NUMBER, stage="IN_YARD", direction="IMPORT")
+    seen: list[bool] = []
+
+    @entrypoint
+    def lock() -> None:
+        assert services.lock_open_visit(NUMBER) is not None
+        seen.append(other_connection_can_lock(container.pk))
+
+    lock()
+
+    assert seen == [False]
+    assert other_connection_can_lock(container.pk)

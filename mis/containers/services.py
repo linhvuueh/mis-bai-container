@@ -11,6 +11,8 @@ nhất: `import_arrival_visit` tự ghi AuditEntry của lượt nó tạo hay s
 - `set_stage`: đổi giai đoạn theo bảng chuyển (khóa dòng trước khi kiểm).
 - `set_customs_status`: đặt cờ hải quan (story 2.6; Epic 3 dùng lại).
 - `lock_container`: khóa dòng một lượt (`yard.services` gọi sau khóa block).
+- `lock_open_visit`: khóa dòng lượt đang mở theo số container, trả `OpenVisit`
+  (`gate.services` kiểm lấy hàng, story 3.1).
 - `import_arrival_visit`: ghi một dòng import container (story 2.11 phần A):
   `ensure_visit` (ARRIVAL) rồi tự ghi AuditEntry `CONTAINER_VISIT_CREATE` hoặc
   `CONTAINER_VISIT_UPDATE` (hàm lõi duy nhất của module có ghi nhật ký).
@@ -381,6 +383,24 @@ def open_visits(numbers: Iterable[str] | None = None) -> dict[str, OpenVisit]:
             attributes=_attributes_of(values),
         )
     return visits
+
+
+def lock_open_visit(number: str) -> OpenVisit | None:
+    """Lượt đang mở của số container `number` (dạng lưu: liền, chữ hoa; bên gọi đã chuẩn
+    hóa và kiểm), khóa dòng `FOR UPDATE` tới hết transaction; None nếu số này không có
+    lượt mở. Hàm lõi: `gate.services` gọi khi đăng ký lấy hàng (story 3.1) để giai
+    đoạn và hướng hàng của lượt không đổi giữa lúc kiểm và lúc ghi giao dịch."""
+    require_transaction()
+    container = _lock_open_visit(number)
+    if container is None:
+        return None
+    return OpenVisit(
+        id=container.pk,
+        number=container.number,
+        stage=Stage(container.stage),
+        direction=BlockDirection(container.direction),
+        attributes=_attributes(container),
+    )
 
 
 class ArrivalImport(NamedTuple):

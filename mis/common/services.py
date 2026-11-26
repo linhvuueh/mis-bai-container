@@ -50,6 +50,9 @@ class Meta:
     # Giới hạn file import của màn D8 (story 2.10 phần B).
     import_max_rows: int
     import_max_bytes: int
+    # Ngưỡng VGM (FR-05) và số ngày tối đa của ngày dự kiến giao dịch cổng (story 3.1).
+    max_vgm_kg: int
+    transaction_max_days_ahead: int
 
 
 def get_meta() -> Meta:
@@ -63,6 +66,8 @@ def get_meta() -> Meta:
         cutoff_warning_hours=settings.MIS_CUTOFF_WARNING_HOURS,
         import_max_rows=settings.MIS_IMPORT_MAX_ROWS,
         import_max_bytes=settings.MIS_IMPORT_MAX_BYTES,
+        max_vgm_kg=settings.MIS_MAX_VGM_KG,
+        transaction_max_days_ahead=settings.MIS_TRANSACTION_MAX_DAYS_AHEAD,
     )
 
 

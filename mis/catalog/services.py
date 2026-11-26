@@ -841,17 +841,33 @@ def _visit_view(visit: VesselVisit) -> VesselVisitView:
     )
 
 
-def list_vessel_visits(*, limit: int = MAX_LIMIT, offset: int = 0) -> VesselVisitPage:
+def list_vessel_visits(
+    *,
+    limit: int = MAX_LIMIT,
+    offset: int = 0,
+    cutoff_after: datetime | None = None,
+) -> VesselVisitPage:
     """Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến (cặp duy nhất, nên thứ tự
     không đổi giữa các trang); phân trang `limit`/`offset`. Chỉ đọc.
 
+    `cutoff_after` khác None (story 3.1, ô chọn chuyến của K2): chỉ chuyến có cut-off
+    sau thời điểm đó (còn trước cut-off), sắp theo cut-off tăng rồi tên tàu, số chuyến;
+    `count` cũng chỉ đếm các chuyến đó. Bên gọi truyền giờ máy chủ.
+
     `limit` (1..MAX_LIMIT) và `offset` (>= 0) đã được schema kiểm; giá trị ngoài khoảng
-    là lỗi lập trình. Không lọc chuyến còn mở (Epic 3).
+    là lỗi lập trình.
     """
     if not 1 <= limit <= MAX_LIMIT or offset < 0:
         msg = f"limit phải trong 1..{MAX_LIMIT} và offset >= 0, nhận {limit}, {offset}."
         raise ValueError(msg)
-    visits = VesselVisit.objects.order_by("eta", "vessel_name", "voyage_no")
+    if cutoff_after is None:
+        visits = VesselVisit.objects.order_by("eta", "vessel_name", "voyage_no")
+    else:
+        visits = VesselVisit.objects.filter(cutoff__gt=cutoff_after).order_by(
+            "cutoff",
+            "vessel_name",
+            "voyage_no",
+        )
     return VesselVisitPage(
         items=[_visit_view(visit) for visit in visits[offset : offset + limit]],
         count=visits.count(),

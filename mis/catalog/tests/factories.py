@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC
 from datetime import datetime
+from datetime import timedelta
 from typing import Any
 
 from mis.catalog import services
@@ -19,6 +20,17 @@ SAMPLE_SCHEDULE: dict[str, datetime] = {
     "etd": datetime(2026, 11, 16, 1, 0, tzinfo=UTC),
     "cutoff": datetime(2026, 11, 15, 1, 0, tzinfo=UTC),
 }
+
+
+def schedule_with_cutoff(cutoff: datetime) -> dict[str, datetime]:
+    """Lịch hợp lệ có cut-off `cutoff`: ETA = cut-off, ETB 2 giờ sau, ETD 20 giờ sau
+    (cho test chuyến còn hay đã quá cut-off so với giờ máy chủ)."""
+    return {
+        "eta": cutoff,
+        "etb": cutoff + timedelta(hours=2),
+        "etd": cutoff + timedelta(hours=20),
+        "cutoff": cutoff,
+    }
 
 
 def create_default_blocks() -> list[Block]:

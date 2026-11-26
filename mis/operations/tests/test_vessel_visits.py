@@ -31,6 +31,7 @@ from mis.catalog.rules.vessel_visit import VesselSchedule
 from mis.catalog.rules.vessel_visit import VesselVisitChanges
 from mis.catalog.tests.factories import SAMPLE_SCHEDULE
 from mis.catalog.tests.factories import create_vessel_visit
+from mis.catalog.tests.factories import schedule_with_cutoff
 from mis.common.actors import user_actor
 from mis.common.errors import ERROR_MESSAGES
 from mis.common.errors import DomainError
@@ -1041,3 +1042,95 @@ def test_other_roles_cannot_create_or_change(role):
         assert response.json()["code"] == "PERMISSION_DENIED"
     assert visit_state() == before
     assert not AuditEntry.objects.exists()
+
+
+# ---------------------------------------------------------------------------
+# `open=true` (story 3.1 phần A): chỉ chuyến còn trước cut-off, sắp theo cut-off.
+# ---------------------------------------------------------------------------
+
+
+def test_open_lists_only_visits_before_their_cutoff_by_cutoff():
+    now = datetime.now(tz=UTC)
+    create_vessel_visit(
+        "MSC ANNA",
+        "1N",
+        **schedule_with_cutoff(now + timedelta(hours=30)),
+    )
+    create_vessel_visit(
+        "MSC ANNA",
+        "2N",
+        **schedule_with_cutoff(now - timedelta(hours=1)),
+    )
+    create_vessel_visit(
+        "MSC BELLA",
+        "3N",
+        **schedule_with_cutoff(now + timedelta(hours=5)),
+    )
+    client = client_for(Role.CUSTOMER)
+
+    open_body = client.get(URL, {"open": "true"}).json()
+    all_body = client.get(URL).json()
+    false_body = client.get(URL, {"open": "false"}).json()
+
+    assert [item["voyage_no"] for item in open_body["items"]] == ["3N", "1N"]
+    assert open_body["count"] == 2  # noqa: PLR2004
+    # Không truyền `open` (hay `false`): mọi chuyến, theo ETA tăng, như trước.
+    assert [item["voyage_no"] for item in all_body["items"]] == ["2N", "3N", "1N"]
+    assert all_body == false_body
+
+
+def test_open_compares_with_the_given_moment():
+    moment_ = datetime(2026, 11, 15, 1, 0, tzinfo=UTC)
+    create_vessel_visit("MSC ANNA", "1N", **schedule_with_cutoff(moment_))
+    create_vessel_visit(
+        "MSC ANNA",
+        "2N",
+        **schedule_with_cutoff(moment_ + timedelta(seconds=1)),
+    )
+
+    page = catalog_services.list_vessel_visits(cutoff_after=moment_)
+
+    # Cut-off đúng bằng thời điểm so là đã quá cut-off.
+    assert [item.voyage_no for item in page.items] == ["2N"]
+    assert page.count == 1
+
+
+def test_open_that_is_not_a_boolean_is_422():
+    response = client_for(Role.CUSTOMER).get(URL, {"open": "maybe"})
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert set(response.json()["fields"]) == {"open"}
+
+
+def test_open_sorts_by_cutoff_not_by_eta():
+    now = datetime.now(tz=UTC)
+    # ETA sớm hơn nhưng cut-off muộn hơn: ETA và cut-off cho hai thứ tự ngược nhau.
+    create_vessel_visit(
+        "MSC ANNA",
+        "EARLY-ETA",
+        eta=now + timedelta(hours=1),
+        cutoff=now + timedelta(hours=30),
+        etb=now + timedelta(hours=32),
+        etd=now + timedelta(hours=50),
+    )
+    create_vessel_visit(
+        "MSC ANNA",
+        "EARLY-CUT",
+        eta=now + timedelta(hours=10),
+        cutoff=now + timedelta(hours=5),
+        etb=now + timedelta(hours=12),
+        etd=now + timedelta(hours=20),
+    )
+    client = client_for(Role.CUSTOMER)
+
+    open_body = client.get(URL, {"open": "true"}).json()
+    all_body = client.get(URL).json()
+
+    assert [item["voyage_no"] for item in open_body["items"]] == [
+        "EARLY-CUT",
+        "EARLY-ETA",
+    ]
+    assert [item["voyage_no"] for item in all_body["items"]] == [
+        "EARLY-ETA",
+        "EARLY-CUT",
+    ]

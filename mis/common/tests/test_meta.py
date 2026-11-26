@@ -32,6 +32,8 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
         "cutoff_warning_hours",
         "import_max_rows",
         "import_max_bytes",
+        "max_vgm_kg",
+        "transaction_max_days_ahead",
     }
     assert body["session_idle_timeout_seconds"] == 1800  # noqa: PLR2004
     assert body["session_expiry_warning_seconds"] == 120  # noqa: PLR2004
@@ -42,6 +44,9 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
     # Story 2.10 phần B: file import tối đa 5.000 dòng / 5 MB.
     assert body["import_max_rows"] == 5000  # noqa: PLR2004
     assert body["import_max_bytes"] == 5 * 1024 * 1024
+    # Story 3.1 phần A: ngưỡng VGM 30.480 kg, ngày dự kiến tới hôm nay + 30 [GIẢ ĐỊNH].
+    assert body["max_vgm_kg"] == 30480  # noqa: PLR2004
+    assert body["transaction_max_days_ahead"] == 30  # noqa: PLR2004
 
     server_now = datetime.fromisoformat(body["server_now"])
     assert server_now.tzinfo is not None
@@ -63,6 +68,8 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     settings.MIS_CUTOFF_WARNING_HOURS = 3
     settings.MIS_IMPORT_MAX_ROWS = 100
     settings.MIS_IMPORT_MAX_BYTES = 2048
+    settings.MIS_MAX_VGM_KG = 25000
+    settings.MIS_TRANSACTION_MAX_DAYS_AHEAD = 7
 
     body = client.get(META_URL).json()
 
@@ -73,6 +80,8 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     assert body["cutoff_warning_hours"] == 3  # noqa: PLR2004
     assert body["import_max_rows"] == 100  # noqa: PLR2004
     assert body["import_max_bytes"] == 2048  # noqa: PLR2004
+    assert body["max_vgm_kg"] == 25000  # noqa: PLR2004
+    assert body["transaction_max_days_ahead"] == 7  # noqa: PLR2004
 
 
 def test_password_validators_are_only_the_min_length_shown_on_screen(settings):

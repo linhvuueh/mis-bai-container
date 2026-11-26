@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from django.utils import timezone
+
 from mis.catalog import services as catalog_services
 from mis.catalog.rules import equipment as equipment_rules
 from mis.catalog.rules import vessel_visit as visit_rules
@@ -361,9 +363,17 @@ def list_vessel_visits(
     *,
     limit: int = MAX_LIMIT,
     offset: int = 0,
+    open_only: bool = False,
 ) -> catalog_services.VesselVisitPage:
-    """Danh sách chuyến của `catalog` (`GET /api/vessel-visits`). Chỉ đọc."""
-    return catalog_services.list_vessel_visits(limit=limit, offset=offset)
+    """Danh sách chuyến của `catalog` (`GET /api/vessel-visits`). Chỉ đọc.
+
+    `open_only` (story 3.1): chỉ chuyến có cut-off sau giờ máy chủ lúc đọc, sắp theo
+    cut-off tăng (ô chọn chuyến khi đăng ký hạ hàng xuất)."""
+    return catalog_services.list_vessel_visits(
+        limit=limit,
+        offset=offset,
+        cutoff_after=timezone.now() if open_only else None,
+    )
 
 
 def _refuse_taken_visit(

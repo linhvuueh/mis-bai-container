@@ -163,6 +163,13 @@ def test_current_rows():
         "get_import": frozenset({Role.DISPATCHER_ADMIN}),
         "commit_import": frozenset({Role.DISPATCHER_ADMIN}),
         "download_import_errors": frozenset({Role.DISPATCHER_ADMIN}),
+        "create_gate_transaction": frozenset({Role.CUSTOMER}),
+        "list_gate_transactions": frozenset(
+            {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
+        ),
+        "get_gate_transaction": frozenset(
+            {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
+        ),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -600,6 +607,22 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "download_import_errors": (
         "get",
         "/api/imports/999999999/errors",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    # Giao dịch cổng (story 3.1 phần A). Không gửi Idempotency-Key: 422, không ghi gì.
+    "create_gate_transaction": (
+        "post",
+        "/api/gate-transactions",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Chưa có giao dịch: danh sách rỗng, 200 (chỉ đọc).
+    "list_gate_transactions": ("get", "/api/gate-transactions", None, HTTPStatus.OK),
+    # Không có giao dịch: 404 (chỉ đọc).
+    "get_gate_transaction": (
+        "get",
+        "/api/gate-transactions/999999999",
         None,
         HTTPStatus.NOT_FOUND,
     ),

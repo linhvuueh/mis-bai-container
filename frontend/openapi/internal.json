@@ -1336,6 +1336,25 @@
         "title": "CompanyPatchIn",
         "type": "object"
       },
+      "CompanyRefOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Tên doanh nghiệp.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "CompanyRefOut",
+        "type": "object"
+      },
       "ContainerEventOut": {
         "description": "Một sự kiện vị trí của lượt. Không có tác nhân hay dữ liệu cá nhân.",
         "properties": {
@@ -2683,6 +2702,11 @@
             "title": "Import Max Rows",
             "type": "integer"
           },
+          "max_vgm_kg": {
+            "description": "VGM tối đa (kg) của một container (setting MIS_MAX_VGM_KG). Đăng ký giao dịch hạ hàng xuất khai VGM vượt số này thì 422 ở `vgm_kg`.",
+            "title": "Max Vgm Kg",
+            "type": "integer"
+          },
           "password_min_length": {
             "title": "Password Min Length",
             "type": "integer"
@@ -2703,6 +2727,11 @@
           "session_idle_timeout_seconds": {
             "title": "Session Idle Timeout Seconds",
             "type": "integer"
+          },
+          "transaction_max_days_ahead": {
+            "description": "Ngày dự kiến của giao dịch cổng từ hôm nay tới hôm nay + chừng này ngày (giờ máy chủ, Asia/Ho_Chi_Minh; setting MIS_TRANSACTION_MAX_DAYS_AHEAD).",
+            "title": "Transaction Max Days Ahead",
+            "type": "integer"
           }
         },
         "required": [
@@ -2713,7 +2742,9 @@
           "password_min_length",
           "cutoff_warning_hours",
           "import_max_rows",
-          "import_max_bytes"
+          "import_max_bytes",
+          "max_vgm_kg",
+          "transaction_max_days_ahead"
         ],
         "title": "MetaOut",
         "type": "object"
@@ -2958,6 +2989,440 @@
         "title": "Stage",
         "type": "string"
       },
+      "TransactionCreateIn": {
+        "description": "Đăng ký một giao dịch cổng. Trường dùng được tùy `kind`; doanh nghiệp lấy từ tài\nkhoản đang đăng nhập, không nhận từ body.",
+        "properties": {
+          "booking_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số booking, bắt buộc với EXPORT_DROP. Bỏ khoảng trắng đầu/cuối, chuẩn hóa Unicode NFC, 1-35 ký tự. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.",
+            "title": "Booking No"
+          },
+          "cargo_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CargoKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Loại hàng GP, RF, DG. Bắt buộc với EXPORT_DROP và EMPTY_DROP (hạ rỗng chỉ GP hoặc RF). Lấy hàng: lấy từ lượt container, không khai. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường."
+          },
+          "container_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số container ISO 6346 (nhận khoảng trắng và chữ thường, vd. `tcxu 075954 3`). Bắt buộc với mọi loại. Lấy hàng: container phải đang trong bãi, đúng hướng (hàng nhập hoặc rỗng), sai thì 422 chỉ `message`.",
+            "title": "Container Number"
+          },
+          "declaration_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số tờ khai hải quan, bắt buộc với EXPORT_DROP. Bỏ khoảng trắng đầu/cuối, chuẩn hóa Unicode NFC, 1-35 ký tự. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.",
+            "title": "Declaration No"
+          },
+          "document_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chứng từ, bắt buộc với IMPORT_PICKUP (lệnh giao hàng), EMPTY_DROP (số chứng từ), EMPTY_PICKUP (lệnh trả rỗng). Bỏ khoảng trắng đầu/cuối, chuẩn hóa Unicode NFC, 1-35 ký tự. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.",
+            "title": "Document No"
+          },
+          "expected_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ngày dự kiến xe tới (YYYY-MM-DD), bắt buộc. Từ hôm nay (giờ Việt Nam của máy chủ) tới hôm nay + `transaction_max_days_ahead` ngày của `/api/meta`. EXPORT_DROP: không sau ngày cut-off của chuyến.",
+            "title": "Expected Date"
+          },
+          "imdg_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lớp IMDG dạng chuẩn (vd. 3, 2.1); chỉ EXPORT_DROP hàng DG, và bắt buộc khi đó. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.",
+            "title": "Imdg Class"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TransactionKind",
+            "description": "Loại: EXPORT_DROP (hạ hàng xuất), IMPORT_PICKUP (lấy hàng nhập), EMPTY_DROP (hạ rỗng), EMPTY_PICKUP (lấy rỗng)."
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hãng tàu (chỉ để hiển thị), tối đa 60 ký tự; tùy chọn, chỉ EMPTY_DROP. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.",
+            "title": "Line"
+          },
+          "seal_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số seal, 1-20 ký tự chữ không dấu, số, `-`; lưu chữ hoa. Bắt buộc với EXPORT_DROP. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.",
+            "title": "Seal No"
+          },
+          "set_temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nhiệt độ cài đặt (°C), -40,0 đến 30,0, một chữ số thập phân; chỉ EXPORT_DROP hàng RF, và bắt buộc khi đó. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.",
+            "title": "Set Temperature C"
+          },
+          "vessel_visit_id": {
+            "anyOf": [
+              {
+                "maximum": 9223372036854775807,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id chuyến xếp hàng (danh sách `GET /api/vessel-visits?open=true`). Bắt buộc với EXPORT_DROP: chuyến phải tồn tại và còn trước cut-off, sai thì 422 chỉ `message`. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.",
+            "title": "Vessel Visit Id"
+          },
+          "vgm_kg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "VGM (kg), số nguyên 1-99.999, bắt buộc với EXPORT_DROP. Vượt `max_vgm_kg` của `/api/meta` thì 422 ở `vgm_kg`. Gửi kèm (khác rỗng) với loại không dùng trường này: 422 ở chính trường.",
+            "title": "Vgm Kg"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "TransactionCreateIn",
+        "type": "object"
+      },
+      "TransactionKind": {
+        "description": "Loại giao dịch cổng.",
+        "enum": [
+          "EXPORT_DROP",
+          "IMPORT_PICKUP",
+          "EMPTY_DROP",
+          "EMPTY_PICKUP"
+        ],
+        "title": "TransactionKind",
+        "type": "string"
+      },
+      "TransactionListQuery": {
+        "description": "Tham số query của `GET /api/gate-transactions`.",
+        "properties": {
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "maximum": 9223372036854775607,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "status": {
+            "description": "Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.",
+            "items": {
+              "description": "Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2).",
+              "enum": [
+                "PENDING",
+                "APPROVED",
+                "REJECTED"
+              ],
+              "title": "TransactionStatus",
+              "type": "string"
+            },
+            "maxItems": 3,
+            "title": "Status",
+            "type": "array"
+          }
+        },
+        "title": "TransactionListQuery",
+        "type": "object"
+      },
+      "TransactionOut": {
+        "description": "Một giao dịch cổng. Trường không dùng cho loại giao dịch là null.",
+        "properties": {
+          "booking_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Booking No"
+          },
+          "cargo_kind": {
+            "$ref": "#/components/schemas/CargoKind",
+            "description": "Loại hàng: khai khi hạ hàng, lấy từ lượt container khi lấy hàng."
+          },
+          "company": {
+            "$ref": "#/components/schemas/CompanyRefOut",
+            "description": "Doanh nghiệp đăng ký."
+          },
+          "container_number": {
+            "description": "Số container dạng lưu: liền, chữ hoa.",
+            "title": "Container Number",
+            "type": "string"
+          },
+          "container_number_display": {
+            "description": "Dạng hiển thị, vd. `TCXU 075954 3`.",
+            "title": "Container Number Display",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Thời điểm đăng ký (UTC).",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "declaration_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Declaration No"
+          },
+          "document_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document No"
+          },
+          "expected_date": {
+            "format": "date",
+            "title": "Expected Date",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id giao dịch; dùng trên đường dẫn chi tiết.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "imdg_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imdg Class"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TransactionKind"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "reject_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do từ chối; chưa có thì null.",
+            "title": "Reject Reason"
+          },
+          "seal_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seal No"
+          },
+          "set_temperature_c": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nhiệt độ cài đặt (°C).",
+            "title": "Set Temperature C"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TransactionStatus",
+            "description": "PENDING (chờ duyệt), APPROVED (đã duyệt), REJECTED (từ chối)."
+          },
+          "truck_visit_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã lượt xe `LX-` cấp khi duyệt (story 3.2); chưa có thì null.",
+            "title": "Truck Visit Code"
+          },
+          "vessel_visit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VesselVisitRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chuyến xếp (chỉ EXPORT_DROP); loại khác là null."
+          },
+          "vgm_kg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vgm Kg"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "company",
+          "container_number",
+          "container_number_display",
+          "cargo_kind",
+          "vessel_visit",
+          "booking_no",
+          "declaration_no",
+          "document_no",
+          "vgm_kg",
+          "imdg_class",
+          "set_temperature_c",
+          "seal_no",
+          "line",
+          "expected_date",
+          "truck_visit_code",
+          "reject_reason",
+          "created_at"
+        ],
+        "title": "TransactionOut",
+        "type": "object"
+      },
+      "TransactionPageOut": {
+        "properties": {
+          "count": {
+            "description": "Tổng số giao dịch khớp lọc (mọi trang).",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TransactionOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "TransactionPageOut",
+        "type": "object"
+      },
+      "TransactionStatus": {
+        "description": "Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2).",
+        "enum": [
+          "PENDING",
+          "APPROVED",
+          "REJECTED"
+        ],
+        "title": "TransactionStatus",
+        "type": "string"
+      },
       "VesselVisitCreateIn": {
         "description": "Thêm một chuyến: mọi trường bắt buộc. Không cần lý do.",
         "properties": {
@@ -3035,6 +3500,18 @@
             "minimum": 0,
             "title": "Offset",
             "type": "integer"
+          },
+          "open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo cut-off tăng; `count` cũng chỉ đếm các chuyến đó. Không truyền hoặc `false`: mọi chuyến, theo ETA tăng.",
+            "title": "Open"
           }
         },
         "title": "VesselVisitListQuery",
@@ -3153,6 +3630,25 @@
           "count"
         ],
         "title": "VesselVisitPageOut",
+        "type": "object"
+      },
+      "VesselVisitRefOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "label": {
+            "description": "`TÊN TÀU / SỐ CHUYẾN`.",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "VesselVisitRefOut",
         "type": "object"
       },
       "VesselVisitUpdateIn": {
@@ -4682,6 +5178,170 @@
         ]
       }
     },
+    "/api/gate-transactions": {
+      "get": {
+        "description": "Giao dịch cổng, mới nhất trước; lọc theo trạng thái; phân trang\n`limit`/`offset`. Khách hàng chỉ thấy giao dịch của doanh nghiệp mình; GATE, Điều\nđộ/Quản trị, Quản lý thấy mọi doanh nghiệp. Chỉ đọc.\n\nLọc sai: 422 VALIDATION_ERROR ở chính trường.",
+        "operationId": "list_gate_transactions",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775607,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "description": "Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.",
+              "items": {
+                "description": "Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2).",
+                "enum": [
+                  "PENDING",
+                  "APPROVED",
+                  "REJECTED"
+                ],
+                "title": "TransactionStatus",
+                "type": "string"
+              },
+              "maxItems": 3,
+              "title": "Status",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionPageOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Gate Transactions",
+        "tags": [
+          "gate-transactions"
+        ]
+      },
+      "post": {
+        "description": "Khách hàng đăng ký một giao dịch cổng cho doanh nghiệp của mình; trạng thái\nPENDING (chờ GATE duyệt). Hạ hàng tạo hoặc dùng lại lượt container EXPECTED.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông tạo giao dịch thứ hai. Sai hình thức: 422 VALIDATION_ERROR kèm `fields`. Kiểm\ntự động không đạt (chuyến không có hoặc quá cut-off, container không trong bãi hay\nsai hướng): 422 chỉ `message`. Lượt container xung đột: 409 VISIT_CONFLICT.\nContainer đã có giao dịch cùng loại đang chờ duyệt hoặc đã duyệt: 409\nTRANSACTION_OPEN.",
+        "operationId": "create_gate_transaction",
+        "parameters": [
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransactionCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Create Gate Transaction",
+        "tags": [
+          "gate-transactions"
+        ]
+      }
+    },
+    "/api/gate-transactions/{transaction_id}": {
+      "get": {
+        "description": "Một giao dịch cổng. Không có, hoặc là giao dịch của doanh nghiệp khác (với\nKhách hàng): 404 NOT_FOUND như nhau. Chỉ đọc.",
+        "operationId": "get_gate_transaction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transaction_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Transaction Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Gate Transaction",
+        "tags": [
+          "gate-transactions"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "description": "Tuổi heartbeat của mỗi worker (AD-12). 200 khi mọi worker còn tươi; 503 (cùng\nbody) khi có worker chưa từng ghi heartbeat hoặc heartbeat cũ hơn\nMIS_WORKER_STALE_SECONDS.",
@@ -5119,7 +5779,7 @@
     },
     "/api/vessel-visits": {
       "get": {
-        "description": "Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến; phân trang `limit`/`offset`.\nChưa có chuyến thì danh sách rỗng.",
+        "description": "Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến; phân trang `limit`/`offset`.\nChưa có chuyến thì danh sách rỗng.\n\n`open=true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo\ncut-off tăng, cho ô chọn chuyến khi đăng ký hạ hàng xuất.",
         "operationId": "list_vessel_visits",
         "parameters": [
           {
@@ -5144,6 +5804,24 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "`true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo cut-off tăng; `count` cũng chỉ đếm các chuyến đó. Không truyền hoặc `false`: mọi chuyến, theo ETA tăng.",
+            "in": "query",
+            "name": "open",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo cut-off tăng; `count` cũng chỉ đếm các chuyến đó. Không truyền hoặc `false`: mọi chuyến, theo ETA tăng.",
+              "title": "Open"
             }
           }
         ],

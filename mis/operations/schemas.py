@@ -141,6 +141,14 @@ class VesselVisitListQuery(Schema):
 
     limit: int = Field(MAX_LIMIT, ge=1, le=MAX_LIMIT)
     offset: int = Field(0, ge=0, le=MAX_OFFSET)
+    open: bool | None = Field(
+        None,
+        description=(
+            "`true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo "
+            "cut-off tăng; `count` cũng chỉ đếm các chuyến đó. Không truyền hoặc "
+            "`false`: mọi chuyến, theo ETA tăng."
+        ),
+    )
 
 
 class VesselVisitCreateIn(Schema):

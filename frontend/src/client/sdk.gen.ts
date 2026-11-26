@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CommitImportData, CommitImportResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateVesselVisitData, CreateVesselVisitResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListImportKindsData, ListImportKindsResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
+import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CommitImportData, CommitImportResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateVesselVisitData, CreateVesselVisitResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -386,6 +386,68 @@ export const setEquipmentStatus = <ThrowOnError extends boolean = false>(options
 });
 
 /**
+ * List Gate Transactions
+ *
+ * Giao dịch cổng, mới nhất trước; lọc theo trạng thái; phân trang
+ * `limit`/`offset`. Khách hàng chỉ thấy giao dịch của doanh nghiệp mình; GATE, Điều
+ * độ/Quản trị, Quản lý thấy mọi doanh nghiệp. Chỉ đọc.
+ *
+ * Lọc sai: 422 VALIDATION_ERROR ở chính trường.
+ */
+export const listGateTransactions = <ThrowOnError extends boolean = false>(options?: Options<ListGateTransactionsData, ThrowOnError>): RequestResult<ListGateTransactionsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListGateTransactionsResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/gate-transactions',
+    ...options
+});
+
+/**
+ * Create Gate Transaction
+ *
+ * Khách hàng đăng ký một giao dịch cổng cho doanh nghiệp của mình; trạng thái
+ * PENDING (chờ GATE duyệt). Hạ hàng tạo hoặc dùng lại lượt container EXPECTED.
+ *
+ * Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
+ * không tạo giao dịch thứ hai. Sai hình thức: 422 VALIDATION_ERROR kèm `fields`. Kiểm
+ * tự động không đạt (chuyến không có hoặc quá cut-off, container không trong bãi hay
+ * sai hướng): 422 chỉ `message`. Lượt container xung đột: 409 VISIT_CONFLICT.
+ * Container đã có giao dịch cùng loại đang chờ duyệt hoặc đã duyệt: 409
+ * TRANSACTION_OPEN.
+ */
+export const createGateTransaction = <ThrowOnError extends boolean = false>(options: Options<CreateGateTransactionData, ThrowOnError>): RequestResult<CreateGateTransactionResponses, unknown, ThrowOnError> => (options.client ?? client).post<CreateGateTransactionResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/gate-transactions',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Get Gate Transaction
+ *
+ * Một giao dịch cổng. Không có, hoặc là giao dịch của doanh nghiệp khác (với
+ * Khách hàng): 404 NOT_FOUND như nhau. Chỉ đọc.
+ */
+export const getGateTransaction = <ThrowOnError extends boolean = false>(options: Options<GetGateTransactionData, ThrowOnError>): RequestResult<GetGateTransactionResponses, unknown, ThrowOnError> => (options.client ?? client).get<GetGateTransactionResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/gate-transactions/{transaction_id}',
+    ...options
+});
+
+/**
  * Get Health
  *
  * Tuổi heartbeat của mỗi worker (AD-12). 200 khi mọi worker còn tươi; 503 (cùng
@@ -600,6 +662,9 @@ export const extendSession = <ThrowOnError extends boolean = false>(options?: Op
  *
  * Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến; phân trang `limit`/`offset`.
  * Chưa có chuyến thì danh sách rỗng.
+ *
+ * `open=true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo
+ * cut-off tăng, cho ô chọn chuyến khi đăng ký hạ hàng xuất.
  */
 export const listVesselVisits = <ThrowOnError extends boolean = false>(options?: Options<ListVesselVisitsData, ThrowOnError>): RequestResult<ListVesselVisitsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListVesselVisitsResponses, unknown, ThrowOnError>({
     security: [{

@@ -62,6 +62,8 @@ class ErrorCode(StrEnum):
     #   IMPORT_NO_VALID_ROWS là 409 (story 2.10 phần B, pipeline import chung ở
     #   `mis/common/imports/`). IMPORT_ABORTED chỉ lưu trong `error` của task ghi; mã
     #   409 của nó chỉ để mọi mã có mã HTTP.
+    # - TRANSACTION_OPEN (story 3.1 phần A): container đã có giao dịch cổng cùng
+    #   loại đang chờ duyệt hoặc đã duyệt trên cùng lượt; 409.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
     TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
@@ -72,6 +74,7 @@ class ErrorCode(StrEnum):
     IMPORT_NOT_READY = "IMPORT_NOT_READY"
     IMPORT_NO_VALID_ROWS = "IMPORT_NO_VALID_ROWS"
     IMPORT_ABORTED = "IMPORT_ABORTED"
+    TRANSACTION_OPEN = "TRANSACTION_OPEN"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -124,6 +127,9 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ),
     ErrorCode.IMPORT_NO_VALID_ROWS: "Không có dòng hợp lệ nào để ghi.",
     ErrorCode.IMPORT_ABORTED: "Import dừng giữa chừng. Chưa dòng nào được ghi.",
+    ErrorCode.TRANSACTION_OPEN: (
+        "Container này đã có giao dịch đang chờ duyệt hoặc đã duyệt."
+    ),
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -162,6 +168,7 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.IMPORT_NOT_READY: HTTPStatus.CONFLICT,
     ErrorCode.IMPORT_NO_VALID_ROWS: HTTPStatus.CONFLICT,
     ErrorCode.IMPORT_ABORTED: HTTPStatus.CONFLICT,
+    ErrorCode.TRANSACTION_OPEN: HTTPStatus.CONFLICT,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 
