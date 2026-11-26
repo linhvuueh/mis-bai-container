@@ -216,9 +216,13 @@ def has_blocks() -> bool:
     return Block.objects.exists()
 
 
-def block_snapshots(block_ids: Iterable[int]) -> dict[int, BlockSnapshot]:
-    """Bố cục và cờ `code_used` của các block theo id (id không có thì bỏ qua). Chỉ
-    đọc; `yard.services` gọi sau khi đã lấy khóa `(BLOCK, id)` của các block đó."""
+def block_snapshots(block_ids: Iterable[int] | None) -> dict[int, BlockSnapshot]:
+    """Bố cục và cờ `code_used` của các block theo id (id không có thì bỏ qua; None là
+    mọi block). Chỉ đọc; `yard.services` gọi sau khi đã lấy khóa `(BLOCK, id)` của các
+    block đó, hoặc để đọc bãi dự kiến không khóa (`yard.services.projected_yard`)."""
+    blocks = Block.objects.all()
+    if block_ids is not None:
+        blocks = blocks.filter(pk__in=list(block_ids))
     return {
         block.pk: BlockSnapshot(
             id=block.pk,
@@ -226,7 +230,7 @@ def block_snapshots(block_ids: Iterable[int]) -> dict[int, BlockSnapshot]:
             layout=_layout(block),
             code_used=block.code_used,
         )
-        for block in Block.objects.filter(pk__in=list(block_ids))
+        for block in blocks
     }
 
 

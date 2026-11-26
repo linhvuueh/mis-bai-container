@@ -35,6 +35,8 @@ import { PREVIEW_PAGE_SIZE, type ImportSearch } from '@/features/imports/search'
 import { containerKeys } from '@/features/containers/queries'
 import { SCREENS } from '@/features/shell/screens'
 import { vesselVisitKeys } from '@/features/vessel-visits/queries'
+import { yardBlockKeys } from '@/features/yard-block/queries'
+import { yardOverviewKeys } from '@/features/yard-overview/queries'
 import { useAction } from '@/lib/actions'
 import { unwrap } from '@/lib/api'
 import { ErrorCode, toApiError, type ApiError } from '@/lib/errors'
@@ -60,7 +62,7 @@ import { cn } from '@/lib/utils'
 //   máy khách), "Nhập N dòng hợp lệ" (POST commit qua bộ gửi hành động, Idempotency-Key), "Tải
 //   danh sách lỗi", "Chọn file khác".
 // - Xong (COMMITTED): `banner-success`, các dòng bị bỏ kèm lý do, link sang màn đích của loại (D4 cho
-//   tàu/chuyến, D7 cho container; `KIND_TARGETS`), toast; dữ liệu của màn đích đọc lại.
+//   tàu/chuyến, D7 cho container, D1 cho tồn bãi; `KIND_TARGETS`), toast; dữ liệu của các màn đích đọc lại.
 // - Lỗi (FAILED): lỗi ở pha kiểm thì chọn file khác; lỗi ở pha nhập thì "Thử lại" (bảng vẫn hiện).
 
 export function ImportScreen({ me, search }: { me: Me; search: ImportSearch }) {
@@ -330,14 +332,21 @@ interface ImportRunProps {
   kinds: readonly ImportKindOut[] | undefined
 }
 
-/** Màn đích của "Xem …" sau khi nhập xong, và khóa query đọc lại khi nhập xong, theo loại import. */
+/** Màn đích của "Xem …" sau khi nhập xong, và các khóa query đọc lại khi nhập xong (khớp theo tiền tố), theo loại import. */
 type KindTarget =
-  | { to: '/quan-tri/tau-chuyen'; labelKey: 'imports.viewVesselVisits'; refresh: readonly string[] }
-  | { to: '/container'; labelKey: 'imports.viewContainers'; refresh: readonly string[] }
+  | { to: '/quan-tri/tau-chuyen'; labelKey: 'imports.viewVesselVisits'; refresh: readonly (readonly unknown[])[] }
+  | { to: '/container'; labelKey: 'imports.viewContainers'; refresh: readonly (readonly unknown[])[] }
+  | { to: '/bai'; labelKey: 'imports.viewYard'; refresh: readonly (readonly unknown[])[] }
 
 const KIND_TARGETS: Partial<Record<string, KindTarget>> = {
-  VESSEL_VISITS: { to: '/quan-tri/tau-chuyen', labelKey: 'imports.viewVesselVisits', refresh: vesselVisitKeys.all },
-  CONTAINERS: { to: '/container', labelKey: 'imports.viewContainers', refresh: containerKeys.all },
+  VESSEL_VISITS: { to: '/quan-tri/tau-chuyen', labelKey: 'imports.viewVesselVisits', refresh: [vesselVisitKeys.all] },
+  CONTAINERS: { to: '/container', labelKey: 'imports.viewContainers', refresh: [containerKeys.all] },
+  // Tồn bãi ban đầu: D1, D2 (dải bay và mặt cắt) và D7 cùng đổi.
+  YARD_INVENTORY: {
+    to: '/bai',
+    labelKey: 'imports.viewYard',
+    refresh: [yardOverviewKeys.all, yardBlockKeys.allBlocks, yardBlockKeys.allBays, containerKeys.all],
+  },
 }
 
 function ImportRun({ id, search, kinds }: ImportRunProps) {
@@ -384,7 +393,7 @@ function ImportRun({ id, search, kinds }: ImportRunProps) {
     seenPhase.current = phase
     if (phase !== 'COMMITTED' || previous === undefined || previous === 'COMMITTED') return
     const target = data ? KIND_TARGETS[data.kind] : undefined
-    if (target) void queryClient.invalidateQueries({ queryKey: target.refresh })
+    for (const queryKey of target?.refresh ?? []) void queryClient.invalidateQueries({ queryKey })
     if (data?.commit) toast(t('imports.toast', { n: formatInteger(committedCount(data.commit)), file: data.file_name }))
   }, [phase, data, queryClient, t, toast])
 
@@ -776,12 +785,16 @@ function CommittedView({ data, columns, onDownloadErrors }: CommittedViewProps) 
       <div className="flex flex-wrap items-center gap-3">
         {target && (
           <Button asChild>
-            {target.to === '/container' ? (
+            {target.to === '/quan-tri/tau-chuyen' ? (
+              <Link to={target.to}>{t(target.labelKey)}</Link>
+            ) : target.to === '/container' ? (
               <Link to={target.to} search={{}}>
                 {t(target.labelKey)}
               </Link>
             ) : (
-              <Link to={target.to}>{t(target.labelKey)}</Link>
+              <Link to={target.to} search={{}}>
+                {t(target.labelKey)}
+              </Link>
             )}
           </Button>
         )}

@@ -13,6 +13,9 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 //   "E2E …" tạo qua API), xem trước, nhập, "Xem container" mở D7 và thấy hai số. API không xóa được
 //   lượt container: `check.sh e2e` chạy `manage.py reset_e2e_containers` (trước
 //   `reset_e2e_vessel_visits`) trước và sau Playwright.
+// - Luồng thật import tồn bãi (story 2.11 phần B): CSV ba container mã chủ `EZY` vào vùng ô trống dành
+//   riêng (`YARD_BLOCK`, `YARD_BAYS`), xem trước, nhập, "Xem tổng quan bãi" mở D1, D2 thấy container ở
+//   đúng ô. `reset_e2e_containers` nhấc các container `EZYU…` khỏi bãi trước và sau Playwright.
 // - Các trạng thái còn lại (sai mẫu từ máy chủ, 0 dòng hợp lệ, đang nhập, nhập lỗi rồi thử lại, 409,
 //   404, phân trang, bố cục) dùng lần import giả bằng page.route; loại import và GET /api/meta là
 //   của máy chủ thật.
@@ -34,6 +37,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   errors: { server: string }
   vesselVisits: { tableLabel: string; import: string }
   containers: { stages: LabelMap; list: { tableLabel: string } }
+  yardBlock: { headingBay: string }
   imports: {
     kind: string
     kindPlaceholder: string
@@ -72,6 +76,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     skipped: string
     viewVesselVisits: string
     viewContainers: string
+    viewYard: string
     importAnother: string
     toast: string
   }
@@ -95,6 +100,8 @@ const HEADER = ['Tên tàu', 'Số chuyến', 'Hãng tàu', 'Bến', 'ETA', 'ETB
 const BERTH_INVALID = 'Bến là 1 hoặc 2.'
 const CONTAINER_KIND = 'CONTAINERS'
 const CONTAINER_KIND_LABEL = 'Container'
+const YARD_KIND = 'YARD_INVENTORY'
+const YARD_KIND_LABEL = 'Tồn bãi ban đầu'
 /** Tiêu đề cột của mẫu container (mis/containers/imports.py). */
 const CONTAINER_HEADER = [
   'Số container',
@@ -109,6 +116,17 @@ const CONTAINER_HEADER = [
   'Cảng đích (POD)',
   'Hãng tàu',
 ]
+/** Tiêu đề cột của mẫu tồn bãi (mis/yard/imports.py): Số container, Ô, rồi 10 cột còn lại của mẫu container. */
+const YARD_HEADER = [CONTAINER_HEADER[0], 'Ô', ...CONTAINER_HEADER.slice(1)]
+/**
+ * Vùng ô trống dành riêng cho luồng thật tồn bãi: block H9 (khu nhập thường theo cấu hình mặc định),
+ * bay 70–75. `seed_e2e_containers` chỉ đặt ở block xuất (F6, H6, F2, H2, F1, H1, F4, H4), test D9 chỉ
+ * sửa F3 và H5, seed demo dồn container từ các bay đầu. Test chọn bay đầu tiên còn trống hẳn trong
+ * vùng này (đọc GET /api/yard/blocks/H9); `reset_e2e_containers` nhấc các container `EZYU…` ra trước
+ * và sau Playwright, nên vùng trống lại cho lần chạy sau.
+ */
+const YARD_BLOCK = 'H9'
+const YARD_BAYS = [75, 74, 73, 72, 71, 70]
 /** Thời gian chờ worker-tasks thật kiểm hoặc ghi xong một lần import. */
 const WORKER_TIMEOUT = 45_000
 
@@ -136,15 +154,25 @@ function letterValue(letter: string): number {
   return value
 }
 
-/** Số container mã chủ `EZI` (lệnh dọn `reset_e2e_containers` xóa theo tiền tố "EZIU"), sê-ri 6 chữ
- *  số, đúng chữ số kiểm tra ISO 6346. */
-function eziNumber(serial: number): string {
-  const prefix = `EZIU${String(serial).padStart(6, '0')}`
+/** Số container loại `U` của mã chủ `owner`, sê-ri 6 chữ số, đúng chữ số kiểm tra ISO 6346. */
+function e2eNumber(owner: string, serial: number): string {
+  const prefix = `${owner}U${String(serial).padStart(6, '0')}`
   const sum = [...prefix].reduce(
     (total, char, index) => total + (/\d/.test(char) ? Number(char) : letterValue(char)) * 2 ** index,
     0,
   )
   return `${prefix}${(sum % 11) % 10}`
+}
+
+/** Số container mã chủ `EZI` (lệnh dọn `reset_e2e_containers` xóa theo tiền tố "EZIU"). */
+function eziNumber(serial: number): string {
+  return e2eNumber('EZI', serial)
+}
+
+/** Số container mã chủ `EZY` của import tồn bãi (lệnh dọn `reset_e2e_containers` nhấc khỏi bãi các
+ *  số "EZYU…"). */
+function ezyNumber(serial: number): string {
+  return e2eNumber('EZY', serial)
 }
 
 /** Dạng hiển thị của số container: `EZIU 000001 0`. */
@@ -421,7 +449,7 @@ test('luồng thật: D4 "Import từ file" mở D8 (subnav sau Tàu/chuyến), 
   await context.close()
 })
 
-test('luồng thật container: D8 không chọn sẵn loại khi có hai loại; chọn Container, CSV 2 container EZI (1 gắn chuyến E2E, nhãn "nhập") → "2 dòng hợp lệ · 0 dòng lỗi", 2 thêm mới; nhập → "Xem container" mở D7 thấy hai số ở giai đoạn Dự kiến', async ({
+test('luồng thật container: D8 không chọn sẵn loại khi có nhiều loại; chọn Container, CSV 2 container EZI (1 gắn chuyến E2E, nhãn "nhập") → "2 dòng hợp lệ · 0 dòng lỗi", 2 thêm mới; nhập → "Xem container" mở D7 thấy hai số ở giai đoạn Dự kiến', async ({
   browser,
 }) => {
   test.setTimeout(150_000)
@@ -448,8 +476,8 @@ test('luồng thật container: D8 không chọn sẵn loại khi có hai loại
   const first = eziNumber(serial)
   const second = eziNumber(serial + 1)
 
-  // Hai loại đã đăng ký: ô "Loại dữ liệu" không chọn sẵn.
-  await expect(kindSelect(page).locator('option:not([disabled])')).toHaveText([CONTAINER_KIND_LABEL, KIND_LABEL])
+  // Nhiều loại đã đăng ký: ô "Loại dữ liệu" không chọn sẵn.
+  await expect(kindSelect(page).locator('option:not([disabled])')).toHaveText([CONTAINER_KIND_LABEL, KIND_LABEL, YARD_KIND_LABEL])
   await expect(kindSelect(page)).toHaveValue('')
   await expect(kindSelect(page).locator('option:checked')).toHaveText(im.kindPlaceholder)
   await kindSelect(page).selectOption(CONTAINER_KIND)
@@ -494,6 +522,73 @@ test('luồng thật container: D8 không chọn sẵn loại khi có hai loại
     const match = rows.filter({ has: page.getByRole('link', { name: new RegExp(escapeRegExp(displayNumber(number))) }) })
     await expect(match).toHaveCount(1)
     await expect(match.getByRole('cell').nth(1)).toHaveText(common.containers.stages.EXPECTED)
+  }
+  await context.close()
+})
+
+test('luồng thật tồn bãi: CSV 3 container EZY ở vùng ô dành riêng của H9 (tier 2 đứng trước tier 1) → "3 dòng hợp lệ · 0 dòng lỗi", 3 thêm mới; nhập → "Xem tổng quan bãi" mở D1; D2 thấy container ở đúng ô', async ({
+  browser,
+}) => {
+  test.setTimeout(150_000)
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await page.goto(`/quan-tri/import?loai=${YARD_KIND}`)
+  await expect(kindSelect(page)).toHaveValue(YARD_KIND)
+
+  // Bay trống hẳn đầu tiên của vùng dành riêng (docstring YARD_BAYS).
+  const blockResponse = await context.request.get(`/api/yard/blocks/${YARD_BLOCK}`)
+  expect(blockResponse.status(), `đọc block ${YARD_BLOCK}: ${await blockResponse.text()}`).toBe(200)
+  const block = (await blockResponse.json()) as { bays: { bay: number; occupied: number; reserved: number }[] }
+  const bay = YARD_BAYS.find((candidate) => {
+    const item = block.bays.find((entry) => entry.bay === candidate)
+    return item !== undefined && item.occupied === 0 && item.reserved === 0
+  })
+  expect(bay, `vùng ô dành riêng ${YARD_BLOCK} bay ${YARD_BAYS.join(', ')} phải còn một bay trống`).toBeDefined()
+  // Sê-ri ngẫu nhiên: lần chạy lại (retry) không gặp lượt của lần trước.
+  const serial = 100_000 + Math.floor(Math.random() * 800_000)
+  const upper = ezyNumber(serial)
+  const lower = ezyNumber(serial + 1)
+  const beside = ezyNumber(serial + 2)
+  const slot = (row: number, tier: number) => `${YARD_BLOCK}-${bay}-${row}-${tier}`
+
+  await fileInput(page).setInputFiles({
+    name: 'ton-bai-e2e.csv',
+    mimeType: 'text/csv',
+    buffer: csv([
+      YARD_HEADER,
+      // Tier 2 đứng trước tier 1 cùng chồng: máy chủ ghi tier 1 trước.
+      [upper, slot(1, 2), 'Nhập', 'GP', '', '', '', '', '', '', '', ''],
+      [displayNumber(lower), slot(1, 1).toLowerCase(), 'nhap', 'gp', '', '', '', '', '', '', '', ''],
+      [beside, slot(2, 1), 'Nhập', 'GP', '', '20400', '', '', '', '', 'SGSIN', 'MSC'],
+    ]),
+  })
+  await button(page, im.submit).click()
+  await expect(page).toHaveURL(/[?&]lan=\d+/)
+
+  await expect(totals(page)).toHaveText(totalsText(3, 0), { timeout: WORKER_TIMEOUT })
+  await expect(actionTotals(page)).toHaveText(fill(im.actionTotals, { create: 3, update: 0, unchanged: 0 }))
+  await expect(page.getByText(fill(im.runKind, { label: YARD_KIND_LABEL }), { exact: true })).toBeVisible()
+  await expect(bodyRows(page)).toHaveCount(3)
+
+  await button(page, fill(im.commit, { n: 3 })).click()
+  await expect(banner(page, 'success')).toHaveText(fill(im.committed, { n: 3, create: 3, update: 0, unchanged: 0 }), {
+    timeout: WORKER_TIMEOUT,
+  })
+  await expect(toast(page, fill(im.toast, { n: 3, file: 'ton-bai-e2e.csv' }))).toBeVisible()
+
+  await page.getByRole('link', { name: im.viewYard, exact: true }).click()
+  await expect(page).toHaveURL(/\/bai$/)
+  await expect(heading(page)).toHaveText(screens.bai)
+
+  // D2: mặt cắt của bay có ba container ở đúng ô, tier 2 nằm trên tier 1.
+  await page.goto(`/bai/${YARD_BLOCK}/${bay}`)
+  await expect(heading(page)).toHaveText(fill(common.yardBlock.headingBay, { code: YARD_BLOCK, bay: bay! }))
+  const cell = (row: number, tier: number) => page.getByRole('grid').locator(`[data-cell="${row}-${tier}"]`)
+  for (const [row, tier, number] of [
+    [1, 1, lower],
+    [1, 2, upper],
+    [2, 1, beside],
+  ] as const) {
+    await expect(cell(row, tier)).toHaveAccessibleName(new RegExp(`^${slot(row, tier)}, ${escapeRegExp(displayNumber(number))}`))
   }
   await context.close()
 })
@@ -942,9 +1037,10 @@ for (const width of [1440, 1024]) {
     await expect(kindSelect(page)).toHaveValue(KIND)
     await heading(page).focus()
     const chooseStops = await tabStops(page)
-    // Tên của ô chọn là chữ của mọi lựa chọn (textContent), theo thứ tự `kind`: Container, Tàu/chuyến.
+    // Tên của ô chọn là chữ của mọi lựa chọn (textContent), theo thứ tự `kind`: Container, Tàu/chuyến,
+    // Tồn bãi ban đầu.
     expect(chooseStops.map((stop) => stop.name)).toEqual([
-      `${CONTAINER_KIND_LABEL}${KIND_LABEL}`,
+      `${CONTAINER_KIND_LABEL}${KIND_LABEL}${YARD_KIND_LABEL}`,
       im.template,
       expect.any(String),
       im.submit,

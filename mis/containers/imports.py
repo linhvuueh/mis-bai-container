@@ -24,7 +24,11 @@ cả lần ghi chạy trong một transaction, mỗi dòng một savepoint.
 - Ghi bằng `containers.services.import_arrival_visit` (`ensure_visit` ARRIVAL là chốt
   chặn cuối, rồi AuditEntry `CONTAINER_VISIT_CREATE`/`CONTAINER_VISIT_UPDATE`).
   VGM vượt `MIS_MAX_VGM_KG` vẫn nhập; `ensure_visit` mở Alert VGM_EXCEEDED. Lỗi của
-  lần ghi gắn về cột của mẫu (`_on_columns`).
+  lần ghi gắn về cột của mẫu (`on_columns`).
+
+Import tồn bãi ban đầu (`mis/yard/imports.py`, story 2.11 phần B) dùng lại phần đọc dòng
+ở đây, không chép: `COLUMNS`, `snapshot`/`ContainerSnapshot`, `check_row`, `number_key`,
+`visit_action`, `on_columns`, `DUPLICATE_IN_FILE`.
 """
 
 from __future__ import annotations
@@ -236,7 +240,7 @@ def _visit_input(
     return data
 
 
-def _check_row(
+def check_row(
     values: Mapping[str, Any],
     snap: ContainerSnapshot,
 ) -> tuple[visit_rules.VisitData | None, dict[str, object], list[FieldError]]:
@@ -255,7 +259,7 @@ def _check_row(
     return visit_data, data, errors
 
 
-def _number_key(values: Mapping[str, Any]) -> str | None:
+def number_key(values: Mapping[str, Any]) -> str | None:
     """Số container như sẽ lưu, khi số đúng ISO 6346; không thì None."""
     raw = values.get(visit_rules.NUMBER)
     if not isinstance(raw, str) or _blank(raw) or check_number(raw) is not None:
@@ -263,7 +267,7 @@ def _number_key(values: Mapping[str, Any]) -> str | None:
     return normalize_number(raw)
 
 
-def _action(
+def visit_action(
     visit_data: visit_rules.VisitData,
     snap: ContainerSnapshot,
 ) -> tuple[RowAction | None, FieldError | None]:
@@ -302,8 +306,8 @@ def validate(rows: Sequence[ImportRow], snap: ContainerSnapshot) -> list[RowChec
     first_row: dict[str, int] = {}
     checks = []
     for row in rows:
-        visit_data, _, errors = _check_row(row.values, snap)
-        number = _number_key(row.values)
+        visit_data, _, errors = check_row(row.values, snap)
+        number = number_key(row.values)
         if number is not None and number in first_row:
             errors.append(
                 FieldError(
@@ -313,7 +317,7 @@ def validate(rows: Sequence[ImportRow], snap: ContainerSnapshot) -> list[RowChec
             )
         action = None
         if not errors and visit_data is not None:
-            action, conflict = _action(visit_data, snap)
+            action, conflict = visit_action(visit_data, snap)
             if conflict is not None:
                 errors.append(conflict)
         if errors or action is None or visit_data is None:
@@ -325,7 +329,7 @@ def validate(rows: Sequence[ImportRow], snap: ContainerSnapshot) -> list[RowChec
     return checks
 
 
-def _on_columns(error: DomainError) -> DomainError:
+def on_columns(error: DomainError) -> DomainError:
     """Lỗi của services gắn về cột của file mẫu (cùng mã, cùng câu): lỗi không theo
     trường (vd. 409 VISIT_CONFLICT) về "Số container"; `vessel_visit_id` về "Tên
     tàu"."""
@@ -346,7 +350,7 @@ def commit_row(actor: Actor, row: ImportRow, snap: ContainerSnapshot) -> RowActi
     """Ghi một dòng hợp lệ (trong transaction và savepoint của pipeline) qua
     `import_arrival_visit`; `ensure_visit` là chốt chặn cuối (lượt đổi giữa lúc kiểm
     lại và lúc ghi thì 409 `VISIT_CONFLICT`, dòng bị bỏ)."""
-    visit_data, data, errors = _check_row(row.values, snap)
+    visit_data, data, errors = check_row(row.values, snap)
     if visit_data is None or errors:
         fields: dict[str, list[str]] = {}
         for error in errors:
@@ -357,7 +361,7 @@ def commit_row(actor: Actor, row: ImportRow, snap: ContainerSnapshot) -> RowActi
     try:
         result = services.import_arrival_visit(actor, data)
     except DomainError as error:
-        raise _on_columns(error) from error
+        raise on_columns(error) from error
     if result.created:
         return RowAction.CREATE
     return RowAction.UPDATE if result.changed else RowAction.UNCHANGED

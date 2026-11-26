@@ -378,6 +378,10 @@ MIS_EXPECTED_WORKERS = ("worker-tasks",)
 # đề và dòng trống), quá thì 422 IMPORT_TOO_LARGE. Màn D8 đọc hai số qua GET /api/meta.
 MIS_IMPORT_MAX_ROWS = 5000
 MIS_IMPORT_MAX_BYTES = 5 * 1024 * 1024
+# Handler import chạm `yard` (tồn bãi ban đầu, story 2.11 phần B) ghi theo lô chừng này
+# dòng, mỗi lô một transaction có bản ghi `committed_at` (AD-20): import không giữ khóa
+# block quá lâu, lỗi giữa chừng thì "Thử lại" ghi tiếp từ lô chưa ghi.
+MIS_IMPORT_COMMIT_BATCH = 200
 # File tải lên nhỏ hơn số này nằm trong bộ nhớ, không ghi ra file tạm trên đĩa: file
 # import hợp lệ không bao giờ chạm đĩa (mặc định của Django là 2,5 MB).
 FILE_UPLOAD_MAX_MEMORY_SIZE = MIS_IMPORT_MAX_BYTES + 64 * 1024

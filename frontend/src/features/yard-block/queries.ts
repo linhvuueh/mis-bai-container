@@ -8,6 +8,9 @@ import { usePolledQuery, type PolledQuery } from '@/lib/polled-query'
 // (mặt cắt). Bộ lọc của D1 không đổi số liệu ở đây nên không nằm trong khóa.
 
 export const yardBlockKeys = {
+  // Tiền tố của mọi dải bay và mọi mặt cắt (đọc lại sau khi import tồn bãi).
+  allBlocks: ['yard-block'] as const,
+  allBays: ['yard-bay'] as const,
   block: (code: string) => ['yard-block', code] as const,
   bay: (code: string, bay: number) => ['yard-bay', code, bay] as const,
 }

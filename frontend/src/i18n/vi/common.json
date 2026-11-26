@@ -415,6 +415,7 @@
     "skipped": "{{n}} dòng bị bỏ",
     "viewVesselVisits": "Xem tàu/chuyến",
     "viewContainers": "Xem container",
+    "viewYard": "Xem tổng quan bãi",
     "importAnother": "Import file khác",
     "toast": "Đã nhập {{n}} dòng từ {{file}}."
   },

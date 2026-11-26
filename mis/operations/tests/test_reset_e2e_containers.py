@@ -1,4 +1,5 @@
-"""Lệnh dev `reset_e2e_containers`: xóa container import e2e (số `EZIU…`) còn EXPECTED
+"""Lệnh dev `reset_e2e_containers`: nhấc khỏi bãi container tồn bãi e2e (`EZYU…`),
+xóa container import e2e (số `EZIU…`) còn EXPECTED
 và chưa có OperationEvent, chỉ khi DEBUG=True."""
 
 from __future__ import annotations
@@ -12,12 +13,19 @@ from django.core.management.base import CommandError
 
 from mis.audit.models import AuditEntry
 from mis.audit.models import OperationEvent
+from mis.audit.rules.events import EventCause
+from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_vessel_visit
+from mis.common.actors import SYSTEM
+from mis.common.entrypoint import entrypoint
+from mis.common.rules.slot import Slot
 from mis.containers.models import Alert
 from mis.containers.models import Container
 from mis.containers.tests.factories import container_number
 from mis.containers.tests.factories import create_alert
 from mis.containers.tests.factories import create_container
+from mis.yard import services as yard_services
+from mis.yard.models import SlotClaim
 
 pytestmark = pytest.mark.django_db
 
@@ -101,3 +109,92 @@ def test_refuses_when_debug_is_off(settings):
         _run()
 
     assert _numbers() == {(EZI_1, "EXPECTED")}
+
+
+# ---------------------------------------------------------------------------
+# Container import tồn bãi e2e (`EZYU…`, story 2.11 phần B).
+# ---------------------------------------------------------------------------
+
+EZY_1 = container_number(1, "EZY")
+EZY_2 = container_number(2, "EZY")
+
+
+@entrypoint
+def _in_yard(number: str, slot: str, direction: str = "IMPORT") -> int:
+    """Một lượt đặt vào bãi qua `yard.services.place` (có OperationEvent PLACE)."""
+    container = create_container(number, direction=direction)
+    yard_services.place(
+        SYSTEM,
+        container_id=container.pk,
+        slot=Slot.parse(slot),
+        cause=EventCause.IMPORT,
+    )
+    return container.pk
+
+
+def test_lifts_ezy_containers_out_of_the_yard_top_tier_first(settings):
+    settings.DEBUG = True
+    create_default_blocks()
+    bottom = _in_yard(EZY_1, "H9-75-1-1")
+    top = _in_yard(EZY_2, "H9-75-1-2")
+    other = _in_yard(EZE_1, "F1-75-1-1", "EXPORT")
+
+    output = _run()
+
+    assert _numbers() == {
+        (EZY_1, "DEPARTED"),
+        (EZY_2, "DEPARTED"),
+        (EZE_1, "IN_YARD"),
+    }
+    assert set(
+        Container.objects.filter(number__startswith="EZYU").values_list(
+            "exit_via",
+            flat=True,
+        ),
+    ) == {"GATE"}
+    assert list(SlotClaim.objects.values_list("container_id", flat=True)) == [other]
+    removes = list(
+        OperationEvent.objects.filter(kind="REMOVE")
+        .order_by("id")
+        .values_list(
+            "container_id",
+            "cause",
+            "exit_via",
+        ),
+    )
+    assert removes == [(top, "CORRECTION", "TRUCK"), (bottom, "CORRECTION", "TRUCK")]
+    assert f"Đã nhấc 2 container e2e khỏi bãi ({EZY_1}, {EZY_2})." in output
+    # Lần chạy sau không còn gì để nhấc.
+    assert "Không có container EZYU … nào trong bãi." in _run()
+
+
+def test_refuses_to_lift_when_debug_is_off(settings):
+    settings.DEBUG = False
+    create_default_blocks()
+    _in_yard(EZY_1, "H9-75-1-1")
+
+    with pytest.raises(CommandError, match="DEBUG=True"):
+        _run()
+
+    assert _numbers() == {(EZY_1, "IN_YARD")}
+
+
+def test_a_lift_that_fails_is_reported_and_the_ezi_delete_still_runs(settings):
+    settings.DEBUG = True
+    create_default_blocks()
+    # EZY_1 nằm dưới một container khác (không phải e2e import): nhấc là HC-2.
+    _in_yard(EZY_1, "H9-74-1-1")
+    _in_yard(EZE_1, "H9-74-1-2")
+    _in_yard(EZY_2, "H9-74-2-1")
+    create_container(EZI_1)
+
+    output = _run()
+
+    assert _numbers() == {
+        (EZY_1, "IN_YARD"),
+        (EZE_1, "IN_YARD"),
+        (EZY_2, "DEPARTED"),
+    }
+    assert f"Không nhấc được 1 container e2e khỏi bãi: {EZY_1} (" in output
+    assert f"Đã nhấc 1 container e2e khỏi bãi ({EZY_2})." in output
+    assert f"Đã xóa 1 container e2e ({EZI_1})." in output

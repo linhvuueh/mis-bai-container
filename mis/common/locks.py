@@ -7,6 +7,10 @@ tay. Chỉ gọi trong transaction do `@entrypoint` mở (hàm lõi của servic
 Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau thành vòng (deadlock):
 1. khóa `(RTG_ASSIGNMENT, 0)` (gán RTG phụ trách block, story 2.2): đứng trước mọi
    khóa dòng;
+1b. khóa dòng BackgroundTask của task kiểm (`IMPORT_VALIDATE`) của lần import đang ghi
+   theo lô (`common.imports.pipeline._commit_batch`, story 2.11 phần B): lệnh đầu tiên
+   của transaction mỗi lô, trước khóa block. Chỉ `_commit_batch` và `commit_import` khóa
+   dòng này, và cả hai không giữ khóa nào khác khi khóa nó;
 2. khóa block `(BLOCK, block_id)`, nhiều block thì theo id tăng dần
    (`yard.services.lock_blocks`);
 3. khóa dòng Container (`select_for_update`);

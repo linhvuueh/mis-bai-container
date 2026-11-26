@@ -22,7 +22,9 @@ của `containers`, `catalog`, `audit`: chỉ gọi services của chúng.
   tổng quan bãi;
 - `bay_counts`, `bay_claims` (story 2.8): số claim `OCCUPIED`/`RESERVED` theo bay của
   một block (dải bay D2) và mọi claim của một bay (mặt cắt D2);
-- `occupied_slots` (story 2.9): ô `OCCUPIED` hiện tại của nhiều lượt (tra cứu D7).
+- `occupied_slots` (story 2.9): ô `OCCUPIED` hiện tại của nhiều lượt (tra cứu D7);
+- `projected_yard` (story 2.11 phần B): bãi dự kiến của cả bãi cho xem trước import tồn
+  bãi.
 """
 
 from __future__ import annotations
@@ -362,7 +364,21 @@ def _claims(rows: Iterable[SlotClaim], codes: dict[int, str]) -> list[hc.Claim]:
 
 def _yard(block_ids: frozenset[int]) -> _Yard:
     """Bước 6: bãi dự kiến (`hc.project`) từ bố cục và claim của các block đã khóa."""
-    blocks = catalog_services.block_snapshots(block_ids)
+    return _yard_of(catalog_services.block_snapshots(block_ids))
+
+
+def projected_yard() -> hc.Projection:
+    """Bãi dự kiến của cả bãi (`hc.project`): bố cục mọi block và mọi claim `OCCUPIED`
+    + `RESERVED`, cùng cách dựng với `place`/`move`/`remove`. Chỉ đọc, không khóa: bên
+    gọi cần bãi không đổi tới hết transaction thì khóa block trước (`lock_blocks`).
+
+    Xem trước và kiểm lại của import tồn bãi (story 2.11 phần B) duyệt các dòng trên bãi
+    này bằng `hc.check` rồi `hc.apply`. Ba câu SQL (block, claim, dữ kiện container).
+    """
+    return _yard_of(catalog_services.block_snapshots(None)).projection
+
+
+def _yard_of(blocks: dict[int, catalog_services.BlockSnapshot]) -> _Yard:
     codes = {block_id: block.code for block_id, block in blocks.items()}
     rows = SlotClaim.objects.filter(block_id__in=list(blocks))
     projection = hc.project(

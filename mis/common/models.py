@@ -9,6 +9,9 @@ bản ghi quá 24 giờ.
 của tiến trình worker. Chỉ `mis/common/tasks.py` (xếp việc, báo tiến độ) và
 `mis/common/worker.py` (lấy việc, ghi kết quả, nhịp, dọn) ghi hai bảng này;
 `services.get_health()` chỉ đọc nhịp.
+
+`ImportCommitBatch` (AD-20, story 2.11 phần B): đánh dấu `committed_at` của từng lô của
+một lần import ghi theo lô. Chỉ `mis/common/imports/pipeline.py` ghi bảng này.
 """
 
 from django.db import models
@@ -132,6 +135,44 @@ class BackgroundTask(models.Model):
 
     def __str__(self) -> str:
         return f"{self.kind} #{self.pk} {self.status}"
+
+
+class ImportCommitBatch(models.Model):
+    """Một lô đã ghi của một lần import theo lô (AD-20, story 2.11 phần B): đánh dấu
+    `committed_at`.
+
+    Ghi trong cùng transaction với dữ liệu của lô (`mis/common/imports/pipeline.py`,
+    nơi duy nhất ghi bảng này), nên có bản ghi là lô đã ghi, không có là chưa. Lần chạy
+    lại (bấm "Thử lại", hay lease hết hạn) bỏ qua các dòng đã nằm trong một lô đã ghi;
+    kết quả cuối gộp `rows` của mọi lô.
+    """
+
+    # Lần import: task `IMPORT_VALIDATE` (id lần import là id task này).
+    import_task = models.ForeignKey(
+        BackgroundTask,
+        on_delete=models.CASCADE,
+        related_name="commit_batches",
+        verbose_name="Lần import",
+    )
+    # Số lô, từ 1, tăng dần qua các lần chạy của cùng lần import.
+    batch_no = models.PositiveIntegerField("Số lô")
+    # Kết quả từng dòng của lô (cùng dạng `commit_rows` của GET /api/imports/{id}).
+    rows = models.JSONField("Kết quả từng dòng", default=list)
+    # `now()` của PostgreSQL: lúc transaction của lô bắt đầu.
+    committed_at = models.DateTimeField("Thời điểm ghi", db_default=_DB_NOW)
+
+    class Meta:
+        verbose_name = "Lô import đã ghi"
+        verbose_name_plural = "Lô import đã ghi"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["import_task", "batch_no"],
+                name="common_import_batch_unique",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Import #{self.import_task_id} lô {self.batch_no}"
 
 
 class WorkerHeartbeat(models.Model):

@@ -22,7 +22,9 @@ Handler cấp:
 - `commit_row(actor, row, snapshot)`: ghi một dòng hợp lệ bằng hàm lõi của services
   (đang ở trong transaction và savepoint của dòng đó, không gọi vỏ `@entrypoint`); trả
   `action` đã làm. Ném `DomainError` thì dòng bị bỏ (savepoint rollback) và kết quả nêu
-  câu của lỗi; lỗi khác dừng cả lần ghi.
+  câu của lỗi; lỗi khác dừng cả lần ghi;
+- `batches` (tùy chọn, `CommitBatches`): ghi theo lô thay vì một transaction (handler
+  chạm `yard`, AD-20).
 
 Python thuần: không import django.
 """
@@ -99,8 +101,27 @@ class RowCheck:
 
 
 @dataclass(frozen=True, slots=True)
+class CommitBatches:
+    """Tùy chọn ghi theo lô (AD-20, story 2.11 phần B) cho handler chạm `yard`.
+
+    - `order(row)`: khóa sắp xếp các dòng hợp lệ trước khi chia lô (vd. theo ô block,
+      bay, row, tier); cùng dòng luôn cho cùng khóa, nên lần chạy lại chia lô như cũ.
+    - `lock(rows)`: gọi đầu tiên trong transaction của mỗi lô, trước `snapshot()`, với
+      mọi dòng hợp lệ của file (vd. khóa mọi block của file).
+
+    Mỗi lô `MIS_IMPORT_COMMIT_BATCH` dòng là một transaction, ghi kèm một bản ghi
+    `committed_at` (`ImportCommitBatch`); lỗi bất ngờ dừng ở lô đang ghi, chạy lại thì bỏ
+    qua các dòng đã nằm trong lô đã ghi.
+    """
+
+    order: Callable[[ImportRow], Any]
+    lock: Callable[[Sequence[ImportRow]], None]
+
+
+@dataclass(frozen=True, slots=True)
 class ImportHandler:
-    """Một loại import (docstring module)."""
+    """Một loại import (docstring module). `batches` None (mặc định): cả lần ghi là một
+    transaction, theo thứ tự file."""
 
     kind: str
     label: str
@@ -108,6 +129,7 @@ class ImportHandler:
     snapshot: Callable[[], Any]
     validate: Callable[[Sequence[ImportRow], Any], Sequence[RowCheck]]
     commit_row: Callable[[Actor, ImportRow, Any], RowAction]
+    batches: CommitBatches | None = None
 
     def __post_init__(self) -> None:
         if not self.kind or not self.kind.replace("_", "").isalnum():

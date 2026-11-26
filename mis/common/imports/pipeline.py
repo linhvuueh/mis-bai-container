@@ -20,6 +20,12 @@ này.
    thì rollback cả transaction, task `FAILED` `IMPORT_ABORTED` "Import dừng ở dòng r.
    Chưa dòng nào được ghi.", traceback chỉ vào log. Dòng đọc lại từ task kiểm, không đọc
    lại file.
+   Handler có `batches` (ghi theo lô, AD-20; story 2.11 phần B): dòng sắp theo
+   `batches.order`, mỗi lô `MIS_IMPORT_COMMIT_BATCH` dòng là một vỏ `@entrypoint` riêng
+   (khóa của handler, kiểm lại, ghi, bản ghi `ImportCommitBatch` có `committed_at`);
+   tiến độ báo sau mỗi lô. Lỗi bất ngờ chỉ rollback lô đang ghi: "Import dừng ở dòng r.
+   Đã ghi n dòng, bấm Thử lại để ghi tiếp."; lần chạy lại bỏ các dòng đã nằm trong lô
+   đã ghi, kết quả cuối gộp mọi lô.
 
 `get_import` (GET /api/imports/{id}) gộp task kiểm và task ghi mới nhất của nó thành một
 `phase`. Hai file tải về (`error_workbook`, `template_workbook`) sinh lúc tải.
@@ -56,6 +62,7 @@ from mis.common.imports.registry import ImportRow
 from mis.common.imports.registry import RowAction
 from mis.common.imports.registry import RowCheck
 from mis.common.models import BackgroundTask
+from mis.common.models import ImportCommitBatch
 from mis.common.rules.tasks import TaskStatus
 
 if TYPE_CHECKING:
@@ -413,8 +420,19 @@ def commit_import(actor: Actor, import_id: int) -> ImportView:
 
 
 def _skip_reasons(error: DomainError) -> list[FieldError]:
-    """Lỗi của một dòng bị hàm lõi từ chối: theo trường nếu có, không thì câu của
-    lỗi."""
+    """Lỗi của một dòng bị hàm lõi từ chối.
+
+    - Có `hc_violations` (409 `HC_VIOLATION`): mỗi HC một lỗi, `code` là mã HC, câu của
+      nhân HC; gắn vào trường của lỗi khi `fields` có đúng một trường, không thì None.
+    - Có `fields`: theo trường, cùng mã của lỗi.
+    - Còn lại: câu của lỗi, không thuộc trường nào.
+    """
+    if error.hc_violations:
+        field = next(iter(error.fields)) if len(error.fields) == 1 else None
+        return [
+            FieldError(field, violation["message"], violation["code"])
+            for violation in error.hc_violations
+        ]
     if error.fields:
         return [
             FieldError(field, message, error.code)
@@ -424,31 +442,48 @@ def _skip_reasons(error: DomainError) -> list[FieldError]:
     return [FieldError(None, error.message, error.code)]
 
 
-def _aborted(row: int) -> DomainError:
+def _format_count(value: int) -> str:
+    """Số có dấu chấm ngăn hàng nghìn (1.000)."""
+    return f"{value:,}".replace(",", ".")
+
+
+def _aborted(row: int, written: int = 0) -> DomainError:
+    """`IMPORT_ABORTED` của lần ghi dừng ở dòng `row`; `written`: số dòng đã ghi trong
+    các lô đã ghi (luôn 0 với lần ghi một transaction)."""
+    if written == 0:
+        tail = "Chưa dòng nào được ghi."
+    else:
+        tail = f"Đã ghi {_format_count(written)} dòng, bấm Thử lại để ghi tiếp."
     return DomainError(
         ErrorCode.IMPORT_ABORTED,
-        message=f"Import dừng ở dòng {row}. Chưa dòng nào được ghi.",
+        message=f"Import dừng ở dòng {row}. {tail}",
     )
 
 
-@entrypoint
-def _commit_rows(
+class _RowAbortedError(Exception):
+    """Lỗi bất ngờ ở dòng `row` (đã ghi log kèm traceback): dừng lần ghi; transaction
+    đang mở rollback khi lỗi đi qua `@entrypoint`."""
+
+    def __init__(self, row: int) -> None:
+        super().__init__(row)
+        self.row = row
+
+
+def _write_rows(
+    handler: ImportHandler,
     actor: Actor,
-    kind: str,
-    rows: tuple[ImportRow, ...],
-) -> dict[str, Any]:
-    """Kiểm lại trên snapshot mới rồi ghi từng dòng trong savepoint riêng (docstring
-    module, bước 4). Trả kết quả từng dòng và tổng."""
-    handler = _handler(kind)
-    snapshot = handler.snapshot()
+    rows: Sequence[ImportRow],
+    snapshot: Any,
+) -> list[dict[str, Any]]:
+    """Kiểm lại `rows` trên `snapshot` rồi ghi từng dòng hợp lệ trong savepoint riêng
+    (docstring module, bước 4); trả kết quả từng dòng theo thứ tự `rows`. Lỗi bất ngờ:
+    `_RowAbortedError`. Deadlock, khóa bận: ném lại để `@entrypoint` chạy lại cả lời
+    gọi."""
     checks = _checked(handler, rows, snapshot)
     results = []
-    actions = dict.fromkeys(RowAction, 0)
-    skipped = 0
     for row, check in zip(rows, checks, strict=True):
         if not check.valid:
             results.append(_row_result(row, None, check.errors))
-            skipped += 1
             continue
         try:
             with transaction.atomic():
@@ -456,19 +491,33 @@ def _commit_rows(
                 action = RowAction(handler.commit_row(actor, row, snapshot))
         except DomainError as error:
             results.append(_row_result(row, None, _skip_reasons(error)))
-            skipped += 1
             continue
         except DatabaseError as error:
             if sqlstate(error) in RETRYABLE_SQLSTATES:
-                # Deadlock, khóa bận: để `@entrypoint` chạy lại cả lần ghi.
                 raise
-            logger.exception("Import %s: dòng %s gặp lỗi CSDL.", kind, row.row)
-            raise _aborted(row.row) from error
+            logger.exception("Import %s: dòng %s gặp lỗi CSDL.", handler.kind, row.row)
+            raise _RowAbortedError(row.row) from error
         except Exception as error:
-            logger.exception("Import %s: dòng %s gặp lỗi bất ngờ.", kind, row.row)
-            raise _aborted(row.row) from error
+            logger.exception(
+                "Import %s: dòng %s gặp lỗi bất ngờ.",
+                handler.kind,
+                row.row,
+            )
+            raise _RowAbortedError(row.row) from error
         results.append(_row_result(row, action, ()))
-        actions[action] += 1
+    return results
+
+
+def _commit_result(results: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Kết quả của lần ghi (lưu vào `result` của task ghi): tổng theo hành động và kết
+    quả từng dòng."""
+    actions = dict.fromkeys(RowAction, 0)
+    skipped = 0
+    for item in results:
+        if item["status"] == RowStatus.ERROR:
+            skipped += 1
+        else:
+            actions[RowAction(item["action"])] += 1
     return {
         "totals": {
             "total": len(results),
@@ -477,8 +526,128 @@ def _commit_rows(
             "unchanged": actions[RowAction.UNCHANGED],
             "skipped": skipped,
         },
-        "rows": results,
+        "rows": list(results),
     }
+
+
+@entrypoint
+def _commit_rows(
+    actor: Actor,
+    kind: str,
+    rows: tuple[ImportRow, ...],
+) -> dict[str, Any]:
+    """Lần ghi một transaction (handler không ghi theo lô): kiểm lại trên snapshot mới
+    rồi ghi từng dòng (docstring module, bước 4). Trả kết quả từng dòng và tổng."""
+    handler = _handler(kind)
+    try:
+        results = _write_rows(handler, actor, rows, handler.snapshot())
+    except _RowAbortedError as error:
+        raise _aborted(error.row) from error
+    return _commit_result(results)
+
+
+def _committed_batches(import_id: int) -> list[ImportCommitBatch]:
+    """Các lô đã ghi của lần import, theo số lô."""
+    return list(
+        ImportCommitBatch.objects.filter(import_task_id=import_id).order_by("batch_no"),
+    )
+
+
+def _committed_rows(batches: Sequence[ImportCommitBatch]) -> set[int]:
+    """Số dòng (trong file) đã nằm trong một lô đã ghi."""
+    return {item["row"] for batch in batches for item in batch.rows}
+
+
+def _written_count(batches: Sequence[ImportCommitBatch]) -> int:
+    """Số dòng đã ghi trong các lô đã ghi (mọi lần chạy): không tính dòng bị bỏ
+    (`ERROR`)."""
+    return sum(
+        1
+        for batch in batches
+        for item in batch.rows
+        if item["status"] != RowStatus.ERROR
+    )
+
+
+@entrypoint
+def _commit_batch(
+    actor: Actor,
+    *,
+    import_id: int,
+    kind: str,
+    rows: tuple[ImportRow, ...],
+    file_rows: tuple[ImportRow, ...],
+) -> int:
+    """Ghi một lô trong transaction riêng và đánh dấu `committed_at` (AD-20); trả số
+    dòng vừa ghi (0 khi mọi dòng của lô đã nằm trong lô đã ghi).
+
+    1. Khóa dòng task kiểm của lần import: hai lần chạy cùng lần import (lease hết hạn
+       khi worker cũ còn chạy) ghi lần lượt; lần sau đọc lại các lô đã ghi trong khóa và
+       bỏ các dòng đã có.
+    2. `batches.lock(file_rows)` của handler (vd. khóa mọi block của file), rồi mới
+       snapshot, kiểm lại và ghi từng dòng (`_write_rows`).
+    3. Bản ghi `ImportCommitBatch` (số lô kế tiếp, kết quả từng dòng) trong cùng
+       transaction. Lỗi bất ngờ: `_RowAbortedError`, cả lô rollback, không có bản ghi.
+    """
+    handler = _handler(kind)
+    if handler.batches is None:
+        msg = f"Import {kind} không ghi theo lô."
+        raise AssertionError(msg)
+    list(_import_tasks(import_id).select_for_update().values_list("pk", flat=True))
+    batches = _committed_batches(import_id)
+    done = _committed_rows(batches)
+    rows = tuple(row for row in rows if row.row not in done)
+    if not rows:
+        return 0
+    handler.batches.lock(file_rows)
+    results = _write_rows(handler, actor, rows, handler.snapshot())
+    ImportCommitBatch.objects.create(
+        import_task_id=import_id,
+        batch_no=(batches[-1].batch_no if batches else 0) + 1,
+        rows=results,
+    )
+    return len(rows)
+
+
+def _run_batches(
+    ctx: tasks.TaskContext,
+    handler: ImportHandler,
+    import_id: int,
+    rows: tuple[ImportRow, ...],
+) -> dict[str, Any]:
+    """Lần ghi theo lô (`CommitBatches`, AD-20).
+
+    Sắp các dòng hợp lệ theo `order` của handler, bỏ các dòng đã nằm trong lô đã ghi
+    (lần chạy trước: "Thử lại", hay lease hết hạn), chia lô `MIS_IMPORT_COMMIT_BATCH`
+    dòng, mỗi lô một lời gọi `_commit_batch` (một transaction); báo tiến độ sau mỗi lô.
+    Lỗi bất ngờ ở dòng r: `IMPORT_ABORTED` "Import dừng ở dòng r. Đã ghi n dòng, bấm Thử
+    lại để ghi tiếp." (n: số dòng đã ghi trong mọi lô đã ghi, kể cả của lần chạy trước,
+    không tính dòng bị bỏ; n = 0 thì câu cũ). Xong thì kết quả gộp mọi lô, theo số dòng.
+    """
+    if handler.batches is None:
+        msg = f"Import {handler.kind} không ghi theo lô."
+        raise AssertionError(msg)
+    ordered = tuple(sorted(rows, key=handler.batches.order))
+    size = settings.MIS_IMPORT_COMMIT_BATCH
+    done = _committed_rows(_committed_batches(import_id))
+    pending = [row for row in ordered if row.row not in done]
+    ctx.report_progress(len(rows) - len(pending), len(rows))
+    for start in range(0, len(pending), size):
+        try:
+            _commit_batch(
+                ctx.actor,
+                import_id=import_id,
+                kind=handler.kind,
+                rows=tuple(pending[start : start + size]),
+                file_rows=ordered,
+            )
+        except _RowAbortedError as error:
+            written = _written_count(_committed_batches(import_id))
+            raise _aborted(error.row, written) from error
+        done = _committed_rows(_committed_batches(import_id))
+        ctx.report_progress(sum(1 for row in rows if row.row in done), len(rows))
+    results = [item for batch in _committed_batches(import_id) for item in batch.rows]
+    return _commit_result(sorted(results, key=lambda item: item["row"]))
 
 
 def run_commit(ctx: tasks.TaskContext) -> dict[str, Any]:
@@ -492,8 +661,11 @@ def run_commit(ctx: tasks.TaskContext) -> dict[str, Any]:
         for item in validate.result["rows"]
         if item["status"] == RowStatus.VALID
     )
+    handler = _handler(validate.payload["kind"])
+    if handler.batches is not None:
+        return _run_batches(ctx, handler, import_id, rows)
     ctx.report_progress(0, len(rows))
-    result = _commit_rows(ctx.actor, validate.payload["kind"], rows)
+    result = _commit_rows(ctx.actor, handler.kind, rows)
     ctx.report_progress(len(rows), len(rows))
     return result
 

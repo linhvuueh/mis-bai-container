@@ -17,6 +17,7 @@ Gói đứng ngoài các lớp `api > services > rules > models` của `common` 
 
 from mis.common.imports.cells import CellType
 from mis.common.imports.registry import Column
+from mis.common.imports.registry import CommitBatches
 from mis.common.imports.registry import FieldError
 from mis.common.imports.registry import ImportHandler
 from mis.common.imports.registry import ImportRow
@@ -27,6 +28,7 @@ from mis.common.imports.registry import register
 __all__ = [
     "CellType",
     "Column",
+    "CommitBatches",
     "FieldError",
     "ImportHandler",
     "ImportRow",
