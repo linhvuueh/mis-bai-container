@@ -28,11 +28,14 @@ import { cn } from '@/lib/utils'
 // không bị ngắt, chữ đang gõ và việc "đang giữ con trỏ" được trao qua `handoff` (cấp module): ô
 // mới dựng trong lúc trao nhận lại chữ, nhận con trỏ (trước khi màn mới đưa focus về h1, xem
 // src/features/shell/use-screen-heading.ts) và tìm tiếp nếu người dùng đã gõ thêm trong lúc
-// chuyển màn. Đổi màn theo cách khác thì ô mới để trống.
+// chuyển màn. Ô mới chỉ nhận khi nó dựng đúng ở địa chỉ đích của lần tìm (`handoff.href`): đổi
+// màn theo cách khác (vd. bấm menu ngay sau khi tìm ở D7, trước khi hạn được bỏ) thì ô mới để
+// trống, h1 nhận con trỏ.
 
 /** Thời gian ngừng gõ trước khi tìm (UX-DR7). */
 const SEARCH_DEBOUNCE_MS = 300
-/** Trao nhận giữa ô cũ và ô của màn mới còn hiệu lực trong chừng này (chờ route guard). */
+/** Trao nhận còn hiệu lực trong chừng này (chờ route guard); điều kiện chính là ô mới dựng đúng ở
+ *  địa chỉ đích (`handoff.href`), hạn chỉ chặn trường hợp người dùng quay lại địa chỉ đó rất lâu sau. */
 const HANDOFF_MS = 10_000
 const D7_PATH = '/container'
 
@@ -43,6 +46,21 @@ const handoff = {
   searched: '',
   /** Hạn trao nhận (ms); 0 là không có. */
   until: 0,
+  /** Địa chỉ đích (`href`) của lần tìm vừa điều hướng; '' là không có. Chỉ ô dựng đúng ở địa
+   *  chỉ này mới nhận lại chữ và con trỏ. Bấm menu sang màn khác trước khi hạn được bỏ thì ô mới
+   *  để trống. */
+  href: '',
+}
+
+/** Ô vừa dựng ở `href` có đang được trao nhận không: còn hạn và đúng địa chỉ đích. */
+function isHandoffTarget(href: string): boolean {
+  return handoff.until > Date.now() && handoff.href === href
+}
+
+/** Kết thúc trao nhận (ô đích đã nhận, hay người dùng đã sang chỗ khác): bỏ hạn và địa chỉ đích. */
+function endHandoff(): void {
+  handoff.until = 0
+  handoff.href = ''
 }
 
 export function ContainerSearch() {
@@ -52,10 +70,15 @@ export function ContainerSearch() {
   const statusId = `${inputId}-kiem-tra`
   const inputRef = useRef<HTMLInputElement>(null)
   const timer = useRef<number | undefined>(undefined)
-  // Ô của màn mới dựng trong lúc trao nhận: nhận lại chữ và con trỏ.
-  const [restoring] = useState(() => handoff.until > Date.now())
+  // Ô của màn mới dựng đúng ở địa chỉ đích trong lúc trao nhận: nhận lại chữ và con trỏ. Ô dựng ở
+  // chỗ khác (vd. bấm menu giữa chừng) nghĩa là trao nhận đã bị bỏ: kết thúc luôn, để Back về địa
+  // chỉ đích trong hạn không giành con trỏ khỏi h1.
+  const [restoring] = useState(() => isHandoffTarget(router.state.location.href))
   const [text, setText] = useState(() => {
-    if (!restoring) handoff.text = ''
+    if (!restoring) {
+      handoff.text = ''
+      endHandoff()
+    }
     return handoff.text
   })
   const typed = normalizeContainerNumber(text)
@@ -71,9 +94,11 @@ export function ContainerSearch() {
         ? ({ to: '/container/$number', params: { number: normalized } } as const)
         : ({ to: '/container', search: { so: normalized } } as const)
     // Đã ở đúng trang đó: không đổi màn nên không trao nhận (hạn trao nhận sẽ không được bỏ).
-    if (router.buildLocation(target).href === router.state.location.href) return
+    const href = router.buildLocation(target).href
+    if (href === router.state.location.href) return
     const replace = isUnder(router.state.location.pathname, D7_PATH)
     handoff.searched = normalized
+    handoff.href = href
     handoff.until = Date.now() + HANDOFF_MS
     void router.navigate({ ...target, replace })
   }
@@ -98,7 +123,7 @@ export function ContainerSearch() {
   // Trao nhận: chạy trước effect của màn (useLayoutEffect), nên h1 không lấy mất con trỏ.
   useLayoutEffect(() => {
     if (!restoring) return
-    handoff.until = 0
+    endHandoff()
     const input = inputRef.current
     if (input) {
       input.focus({ preventScroll: true })
@@ -110,12 +135,12 @@ export function ContainerSearch() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [restoring])
 
-  // Màn đã đổi xong mà ô này vẫn còn (cùng route, vd. chỉ đổi `?so=`): không cần trao nhận, bỏ
-  // hạn, để lần đổi màn sau (bấm menu) không lấy lại chữ và con trỏ.
+  // Màn đã đổi xong mà ô này vẫn còn (cùng route, vd. chỉ đổi `?so=`): không cần trao nhận, kết
+  // thúc, để quay lại đúng địa chỉ đó trong hạn (Back) không lấy lại chữ và con trỏ.
   const resolvedHref = useRouterState({ select: (state) => state.resolvedLocation?.href })
   const mountedHref = useRef(resolvedHref)
   useEffect(() => {
-    if (resolvedHref !== mountedHref.current) handoff.until = 0
+    if (resolvedHref !== mountedHref.current) endHandoff()
   }, [resolvedHref])
 
   useEffect(() => () => window.clearTimeout(timer.current), [])
