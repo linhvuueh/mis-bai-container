@@ -46,6 +46,7 @@ const common = JSON.parse(
   }
   errors: { network: string }
   yardOverview: { map: { heading: string } }
+  gateTransactions: { tableLabel: string; empty: string }
 }
 
 type Screen = 'giao-dich' | 'cong' | 'cabin' | 'bai' | 'bao-cao'
@@ -191,6 +192,14 @@ for (const role of ROLE_KEYS) {
     if (screen === 'bai') {
       // D1 đã có màn thật (story 2.7): vùng sơ đồ bãi thay cho trạng thái trống.
       await expect(page.getByRole('region', { name: common.yardOverview.map.heading, exact: true })).toBeVisible()
+      await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
+    } else if (screen === 'giao-dich') {
+      // K1 đã có màn thật (story 3.1 phần B): bảng giao dịch, hoặc câu trống của K1; không còn câu
+      // khung trống.
+      const k1 = page
+        .getByRole('region', { name: common.gateTransactions.tableLabel, exact: true })
+        .or(page.getByText(common.gateTransactions.empty, { exact: true }))
+      await expect(k1).toBeVisible()
       await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
     } else {
       await expect(page.getByRole('main').getByText(common.shell.emptyState, { exact: true })).toBeVisible()

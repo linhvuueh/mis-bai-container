@@ -19,6 +19,8 @@ import { cn } from '@/lib/utils'
 // - Kiểm: từ 11 ký tự (hoặc có ký tự không phải chữ, số) thì kiểm qua src/lib/container-number.ts,
 //   kết quả đọc qua vùng `aria-live="polite"` dưới ô: "Đúng chữ số kiểm tra" hoặc câu lỗi.
 // - Sao chép, cắt: ra chuỗi liền (bỏ khoảng trắng tách nhóm).
+// - Lỗi từ nơi dùng (`error`, vd. ô trống khi rời ô của form K2, câu của máy chủ) hiện ở cùng dòng
+//   kết quả; khi ô đang tự báo lỗi thì câu của ô được ưu tiên.
 
 type ContainerNumberInputProps = Omit<
   ComponentProps<'input'>,
@@ -28,13 +30,23 @@ type ContainerNumberInputProps = Omit<
   /** Số đang nhập, dạng đã chuẩn hóa (liền, chữ hoa). */
   value: string
   onValueChange: (value: string) => void
+  /** Lỗi do nơi dùng kiểm (ô trống, câu của máy chủ); có thì ô mang aria-invalid. */
+  error?: string
   /** Lớp cho khối bao (nhãn + ô + dòng kết quả). */
   className?: string
 }
 
 const INVALID_CHARACTER = /[^A-Z0-9]/
 
-export function ContainerNumberInput({ label, value, onValueChange, className, id, ...props }: ContainerNumberInputProps) {
+export function ContainerNumberInput({
+  label,
+  value,
+  onValueChange,
+  error,
+  className,
+  id,
+  ...props
+}: ContainerNumberInputProps) {
   const { t } = useTranslation()
   const autoId = useId()
   const inputId = id ?? autoId
@@ -55,7 +67,8 @@ export function ContainerNumberInput({ label, value, onValueChange, className, i
         checkDigit: t('containers.number.checkDigit'),
       })
     : null
-  const ok = checked && problem === null
+  const ok = checked && problem === null && !error
+  const message = problem ?? error ?? null
 
   useLayoutEffect(() => {
     const input = inputRef.current
@@ -119,7 +132,7 @@ export function ContainerNumberInput({ label, value, onValueChange, className, i
         spellCheck={false}
         inputMode="text"
         describedBy={statusId}
-        aria-invalid={problem ? true : undefined}
+        aria-invalid={message ? true : undefined}
         inputClassName="font-mono tracking-[0.01em]"
         {...props}
       />
@@ -129,13 +142,13 @@ export function ContainerNumberInput({ label, value, onValueChange, className, i
         data-slot="container-number-status"
         className={cn(
           'body-sm mt-2 flex min-h-[1.5em] items-start gap-2 font-medium',
-          problem ? 'text-destructive' : 'text-status-success-text',
+          message ? 'text-destructive' : 'text-status-success-text',
         )}
       >
-        {problem ? (
+        {message ? (
           <>
             <OctagonX aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <span>{problem}</span>
+            <span>{message}</span>
           </>
         ) : ok ? (
           <>

@@ -21,6 +21,7 @@ import { Route as NhatKyRouteImport } from './routes/nhat-ky'
 import { Route as BaiCodeRouteImport } from './routes/bai_.$code'
 import { Route as ContainerNumberRouteImport } from './routes/container_.$number'
 import { Route as DangNhapMatKhauMoiRouteImport } from './routes/dang-nhap_.mat-khau-moi'
+import { Route as GiaoDichDangKyRouteImport } from './routes/giao-dich_.dang-ky'
 import { Route as QuanTriIndexRouteImport } from './routes/quan-tri.index'
 import { Route as QuanTriCauHinhBaiRouteImport } from './routes/quan-tri.cau-hinh-bai'
 import { Route as QuanTriImportRouteImport } from './routes/quan-tri.import'
@@ -95,6 +96,11 @@ const ContainerNumberRoute = ContainerNumberRouteImport.update({
 const DangNhapMatKhauMoiRoute = DangNhapMatKhauMoiRouteImport.update({
   id: '/dang-nhap_/mat-khau-moi',
   path: '/dang-nhap/mat-khau-moi',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GiaoDichDangKyRoute = GiaoDichDangKyRouteImport.update({
+  id: '/giao-dich_/dang-ky',
+  path: '/giao-dich/dang-ky',
   getParentRoute: () => rootRouteImport,
 } as any)
 const QuanTriIndexRoute = QuanTriIndexRouteImport.update({
@@ -187,6 +193,7 @@ export interface FileRoutesByFullPath {
   '/bai/$code': typeof BaiCodeRoute
   '/container/$number': typeof ContainerNumberRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
+  '/giao-dich/dang-ky': typeof GiaoDichDangKyRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/import': typeof QuanTriImportRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -216,6 +223,7 @@ export interface FileRoutesByTo {
   '/bai/$code': typeof BaiCodeRoute
   '/container/$number': typeof ContainerNumberRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
+  '/giao-dich/dang-ky': typeof GiaoDichDangKyRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/import': typeof QuanTriImportRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -246,6 +254,7 @@ export interface FileRoutesById {
   '/bai_/$code': typeof BaiCodeRoute
   '/container_/$number': typeof ContainerNumberRoute
   '/dang-nhap_/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
+  '/giao-dich_/dang-ky': typeof GiaoDichDangKyRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/import': typeof QuanTriImportRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -277,6 +286,7 @@ export interface FileRouteTypes {
     | '/bai/$code'
     | '/container/$number'
     | '/dang-nhap/mat-khau-moi'
+    | '/giao-dich/dang-ky'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/import'
     | '/quan-tri/tai-khoan'
@@ -306,6 +316,7 @@ export interface FileRouteTypes {
     | '/bai/$code'
     | '/container/$number'
     | '/dang-nhap/mat-khau-moi'
+    | '/giao-dich/dang-ky'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/import'
     | '/quan-tri/tai-khoan'
@@ -335,6 +346,7 @@ export interface FileRouteTypes {
     | '/bai_/$code'
     | '/container_/$number'
     | '/dang-nhap_/mat-khau-moi'
+    | '/giao-dich_/dang-ky'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/import'
     | '/quan-tri/tai-khoan'
@@ -365,6 +377,7 @@ export interface RootRouteChildren {
   BaiCodeRoute: typeof BaiCodeRoute
   ContainerNumberRoute: typeof ContainerNumberRoute
   DangNhapMatKhauMoiRoute: typeof DangNhapMatKhauMoiRoute
+  GiaoDichDangKyRoute: typeof GiaoDichDangKyRoute
   QuanTriCauHinhBaiRoute: typeof QuanTriCauHinhBaiRoute
   QuanTriImportRoute: typeof QuanTriImportRoute
   QuanTriTaiKhoanRoute: typeof QuanTriTaiKhoanRoute
@@ -466,6 +479,13 @@ declare module '@tanstack/react-router' {
       path: '/dang-nhap/mat-khau-moi'
       fullPath: '/dang-nhap/mat-khau-moi'
       preLoaderRoute: typeof DangNhapMatKhauMoiRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/giao-dich_/dang-ky': {
+      id: '/giao-dich_/dang-ky'
+      path: '/giao-dich/dang-ky'
+      fullPath: '/giao-dich/dang-ky'
+      preLoaderRoute: typeof GiaoDichDangKyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/quan-tri/': {
@@ -589,6 +609,7 @@ const rootRouteChildren: RootRouteChildren = {
   BaiCodeRoute: BaiCodeRoute,
   ContainerNumberRoute: ContainerNumberRoute,
   DangNhapMatKhauMoiRoute: DangNhapMatKhauMoiRoute,
+  GiaoDichDangKyRoute: GiaoDichDangKyRoute,
   QuanTriCauHinhBaiRoute: QuanTriCauHinhBaiRoute,
   QuanTriImportRoute: QuanTriImportRoute,
   QuanTriTaiKhoanRoute: QuanTriTaiKhoanRoute,

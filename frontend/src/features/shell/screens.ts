@@ -35,7 +35,10 @@ interface Screen {
 
 /** Các màn đã có, theo thứ tự mục menu (mục của nhóm đứng ở vị trí màn đầu tiên của nhóm). */
 export const SCREENS = {
-  '/giao-dich': { titleKey: 'shell.screens.giao-dich', roles: ['CUSTOMER'], width: 'page' },
+  // K1 · Giao dịch (story 3.1 phần B): cùng vai trò với dòng `create_gate_transaction` của ma trận
+  // quyền (API `list_gate_transactions` còn cho GATE, Điều độ/Quản trị, Quản lý, nhưng màn của họ ở
+  // story 3.2 và sau). K2 /giao-dich/dang-ky là trang con (`nested`): mục "Giao dịch" vẫn đang chọn.
+  '/giao-dich': { titleKey: 'shell.screens.giao-dich', roles: ['CUSTOMER'], width: 'page', nested: true },
   '/cong': { titleKey: 'shell.screens.cong', roles: ['GATE'] },
   '/cabin': { titleKey: 'shell.screens.cabin', roles: ['RTG_OPERATOR'] },
   // D1 · Tổng quan bãi (story 2.7): tập vai trò của dòng `get_yard_overview` trong ma trận quyền,

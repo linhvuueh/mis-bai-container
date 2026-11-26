@@ -172,7 +172,7 @@ check_client() {
 check_e2e() {
   ensure_node_modules
 
-  step "E2E 1/3: bật django, chờ /start chạy xong, tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị, container import, chuyến và tài khoản do e2e tạo (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt container e2e (seed_e2e_containers), khởi động lại worker-tasks"
+  step "E2E 1/3: bật django, chờ /start chạy xong, dọn giao dịch cổng e2e (reset_e2e_gate_transactions), tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị, container import, chuyến và tài khoản do e2e tạo (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt container e2e (seed_e2e_containers), khởi động lại worker-tasks"
   # Bước đặt mật khẩu mới đổi trạng thái tài khoản e2e-doi-mat-khau, nên mỗi lần chạy
   # xóa rồi tạo lại các tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
   # đổi (để có MIS_E2E_PASSWORD). Script /start chạy migrate, createcachetable,
@@ -187,6 +187,11 @@ check_e2e() {
     fi
     sleep 2
   done
+  # Test của K1/K2 đăng ký giao dịch thật bằng e2e-khach-hang. GateTransaction giữ doanh
+  # nghiệp, người đăng ký và lượt container bằng PROTECT: dọn trước khi tạo lại tài khoản
+  # e2e và trước các lệnh dọn container.
+  dc exec -T django python manage.py reset_e2e_gate_transactions ||
+    fail "Không dọn được giao dịch cổng e2e (manage.py reset_e2e_gate_transactions, xem lỗi ở trên)."
   dc exec -T django python manage.py reset_e2e_accounts ||
     fail "Không tạo lại được tài khoản e2e. Kiểm MIS_E2E_PASSWORD trong .envs/.local/.django (xem file .example; ít nhất PASSWORD_MIN_LENGTH ký tự)."
   # API không xóa được thiết bị hay chuyến: test của D10 thêm thiết bị E2E-…, test của D4 thêm
@@ -240,14 +245,16 @@ check_e2e() {
   step "E2E 2/3: Playwright (dịch vụ e2e; tự bật frontend, django, postgres nếu chưa chạy)"
   # Chuyển biến CI vào container để `forbidOnly: !!process.env.CI` có hiệu lực trên CI
   # (test.only bị cấm); ở máy local CI rỗng, `!!""` là false. Test fail vẫn đi tiếp bước dọn
-  # (thiết bị, container import, chuyến, tài khoản do e2e tạo), rồi mới báo lỗi.
+  # (thiết bị, giao dịch cổng, container import, chuyến, tài khoản do e2e tạo), rồi mới báo lỗi.
   local e2e_status=0
   dc run --rm -T -e CI="${CI:-}" e2e || e2e_status=$?
 
-  step "E2E 3/3: dọn thiết bị, container import, chuyến và tài khoản do e2e tạo sau Playwright (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts, kể cả khi test fail)"
-  # Chạy cả bốn lệnh dọn dù có lệnh lỗi; ghi lại lệnh nào lỗi để báo sau.
+  step "E2E 3/3: dọn thiết bị, giao dịch cổng, container import, chuyến và tài khoản do e2e tạo sau Playwright (reset_e2e_equipment, reset_e2e_gate_transactions, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts, kể cả khi test fail)"
+  # Chạy cả năm lệnh dọn dù có lệnh lỗi; ghi lại lệnh nào lỗi để báo sau. Giao dịch cổng
+  # trước container (PROTECT).
   local cleanup_failed=()
   dc exec -T django python manage.py reset_e2e_equipment || cleanup_failed+=("thiết bị e2e (manage.py reset_e2e_equipment)")
+  dc exec -T django python manage.py reset_e2e_gate_transactions || cleanup_failed+=("giao dịch cổng e2e (manage.py reset_e2e_gate_transactions)")
   dc exec -T django python manage.py reset_e2e_containers || cleanup_failed+=("container import e2e (manage.py reset_e2e_containers)")
   dc exec -T django python manage.py reset_e2e_vessel_visits || cleanup_failed+=("chuyến e2e (manage.py reset_e2e_vessel_visits)")
   dc exec -T django python manage.py reset_e2e_created_accounts || cleanup_failed+=("tài khoản do e2e tạo (manage.py reset_e2e_created_accounts)")

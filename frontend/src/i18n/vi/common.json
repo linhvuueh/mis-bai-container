@@ -97,7 +97,8 @@
       "import": "Import",
       "cau-hinh-bai": "Cấu hình bãi",
       "thiet-bi": "Thiết bị",
-      "tai-khoan": "Tài khoản"
+      "tai-khoan": "Tài khoản",
+      "dang-ky-giao-dich": "Đăng ký giao dịch"
     },
     "groups": {
       "quan-tri": "Quản trị"
@@ -244,6 +245,111 @@
   "admin": {
     "subnav": "Mục Quản trị",
     "subnavHint": "Chọn mục khác là mở trang của mục đó."
+  },
+  "gateTransactions": {
+    "kinds": {
+      "EXPORT_DROP": "Hạ hàng xuất",
+      "IMPORT_PICKUP": "Lấy hàng nhập",
+      "EMPTY_DROP": "Hạ rỗng",
+      "EMPTY_PICKUP": "Lấy rỗng"
+    },
+    "statuses": {
+      "PENDING": "Chờ duyệt",
+      "APPROVED": "Đã duyệt",
+      "REJECTED": "Từ chối"
+    },
+    "cargoKinds": {
+      "GP": "Hàng khô (GP)",
+      "RF": "Reefer (RF)",
+      "DG": "DG"
+    },
+    "tableLabel": "Bảng giao dịch, mới nhất trước",
+    "columns": {
+      "kind": "Loại",
+      "container": "Container",
+      "vessel": "Chuyến",
+      "expectedDate": "Ngày dự kiến",
+      "status": "Trạng thái",
+      "truckVisit": "Mã lượt"
+    },
+    "create": "Đăng ký giao dịch",
+    "loading": "Đang tải danh sách giao dịch…",
+    "error": "Không tải được danh sách giao dịch.",
+    "retry": "Thử lại",
+    "retrying": "Đang thử lại…",
+    "empty": "Chưa có giao dịch nào. Đăng ký giao dịch đầu tiên.",
+    "partial": "Đang hiện {{shown}}/{{count}} giao dịch",
+    "toast": {
+      "created": "Đã gửi đăng ký. Chờ GATE duyệt."
+    },
+    "form": {
+      "lead": "Sau khi gửi, GATE duyệt giao dịch và cấp mã lượt cho xe.",
+      "loading": "Đang tải form…",
+      "loadError": "Không tải được cấu hình của form.",
+      "kind": "Loại giao dịch",
+      "kindHint": "Các ô bên dưới đổi theo loại giao dịch.",
+      "containerNumber": "Số container",
+      "cargoKind": "Loại hàng",
+      "cargoHintExport": "Reefer thêm ô nhiệt độ cài đặt. DG thêm ô lớp IMDG.",
+      "cargoHintEmpty": "Container rỗng không khai DG.",
+      "imdgClass": "Lớp IMDG",
+      "imdgPlaceholder": "Chọn lớp IMDG",
+      "setTemperature": "Nhiệt độ cài đặt (°C)",
+      "setTemperaturePlaceholder": "Ví dụ: -18,0",
+      "setTemperatureHint": "Từ -40,0 đến 30,0 °C, tối đa một chữ số thập phân.",
+      "bookingNo": "Booking",
+      "bookingNoPlaceholder": "Ví dụ: BKG2611-0457",
+      "declarationNo": "Tờ khai",
+      "declarationNoHint": "Chỉ nhập số tờ khai, không đính kèm file. Tối đa {{max}} ký tự.",
+      "documentNo": {
+        "IMPORT_PICKUP": "Lệnh giao hàng",
+        "EMPTY_DROP": "Số chứng từ (lệnh trả rỗng)",
+        "EMPTY_PICKUP": "Số chứng từ"
+      },
+      "documentNoHint": "Tối đa {{max}} ký tự.",
+      "vgm": "VGM (kg)",
+      "vgmPlaceholder": "Ví dụ: 24600",
+      "vgmHint": "Tính bằng kg. Giới hạn {{limit}} kg.",
+      "sealNo": "Seal",
+      "sealNoPlaceholder": "Ví dụ: VN88412",
+      "sealNoHint": "GATE đối chiếu số này với seal trên container ở làn cổng.",
+      "vesselVisit": "Chuyến tàu",
+      "vesselVisitPlaceholder": "Chọn chuyến",
+      "vesselVisitOption": "{{code}} · {{remaining}}",
+      "vesselVisitHint": "Chỉ hiện chuyến chưa quá cut-off.",
+      "vesselVisitCutoff": "Cut-off {{cutoff}}.",
+      "vesselVisitEmpty": "Chưa có chuyến nào còn trước cut-off.",
+      "vesselVisitLoading": "Đang tải chuyến…",
+      "vesselVisitError": "Không tải được danh sách chuyến.",
+      "line": "Hãng tàu",
+      "linePlaceholder": "Ví dụ: MSC",
+      "lineHint": "Không bắt buộc. Tối đa {{max}} ký tự.",
+      "expectedDate": "Ngày dự kiến",
+      "expectedDateHint": "Chỉ chọn ngày, không có khung giờ. Từ hôm nay ({{min}}) đến {{max}}.",
+      "submit": "Gửi đăng ký",
+      "submitting": "Đang gửi…",
+      "cancel": "Hủy",
+      "blockedFields": "Còn {{count}} ô lỗi: {{fields}}.",
+      "blockedVgm": "VGM vượt giới hạn. Sửa VGM để gửi.",
+      "errors": {
+        "required": "Bắt buộc nhập.",
+        "cargoRequired": "Chọn loại hàng.",
+        "vesselVisitRequired": "Chọn chuyến tàu.",
+        "expectedDateRequired": "Chọn ngày dự kiến.",
+        "imdgRequired": "Hàng DG phải có lớp IMDG.",
+        "imdgInvalid": "Lớp IMDG phải ở dạng chuẩn: 1.1-1.6, 2.1-2.3, 3, 4.1-4.3, 5.1, 5.2, 6.1, 6.2, 7, 8 hoặc 9.",
+        "temperatureRequired": "Container reefer (RF) phải có nhiệt độ cài đặt.",
+        "temperatureInvalid": "Nhiệt độ cài đặt từ -40,0 đến 30,0 °C, tối đa một chữ số thập phân.",
+        "vgmInvalid": "VGM là số nguyên từ 1 đến 99.999 kg.",
+        "vgmOver": "VGM vượt {{excess}} kg (khai {{vgm}} kg, giới hạn {{limit}} kg)",
+        "sealInvalid": "Số seal dài 1 đến 20 ký tự, chỉ gồm chữ không dấu, số và dấu gạch ngang.",
+        "tooLong": "Tối đa {{max}} ký tự.",
+        "invalidCharacter": "Có ký tự không hợp lệ.",
+        "datePast": "Ngày dự kiến không được trước hôm nay.",
+        "dateTooFar": "Ngày dự kiến tối đa {{days}} ngày kể từ hôm nay (đến hết {{last}}).",
+        "dateAfterCutoff": "Ngày dự kiến không được sau ngày cut-off của chuyến ({{cutoff}})."
+      }
+    }
   },
   "vesselVisits": {
     "tableLabel": "Bảng chuyến, ETA sớm trước",
