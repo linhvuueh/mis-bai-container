@@ -12,7 +12,16 @@ DEBUG = True
 # Bí mật chỉ lấy từ biến môi trường (.envs/.local/.django), không có giá trị mặc định.
 SECRET_KEY = env("DJANGO_SECRET_KEY")
 # https://docs.djangoproject.com/en/dev/ref/settings/#allowed-hosts
-ALLOWED_HOSTS = ["localhost", "0.0.0.0", "127.0.0.1"]  # noqa: S104
+# Mở bản demo trên điện thoại cùng Wi-Fi (http://<IP máy>:5173): thêm IP LAN của máy
+# vào DJANGO_LAN_HOSTS (phân cách bằng dấu phẩy) trong .envs/.local/.django. Vite chuyển
+# nguyên Host của điện thoại sang Django (changeOrigin: false), nên Django phải nhận
+# IP đó.
+ALLOWED_HOSTS = [
+    "localhost",
+    "0.0.0.0",  # noqa: S104
+    "127.0.0.1",
+    *env.list("DJANGO_LAN_HOSTS", default=[]),
+]
 
 # EMAIL
 # ------------------------------------------------------------------------------

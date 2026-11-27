@@ -22,3 +22,7 @@ MIS_E2E_PASSWORD=E2e-mat-khau-local-2026
 # manage.py seed_demo tạo trên CSDL mới (xem README, mục "Dữ liệu demo"). Ít nhất
 # PASSWORD_MIN_LENGTH (10) ký tự; tài khoản demo không phải đổi mật khẩu ở lần đầu.
 MIS_DEMO_PASSWORD=Demo-mat-khau-local-2026
+
+# Mở bản demo trên điện thoại cùng Wi-Fi: IP LAN của máy chạy Docker (xem bằng ipconfig),
+# phân cách bằng dấu phẩy. Điện thoại mở http://<IP>:5173. Để trống nếu chỉ dùng localhost.
+DJANGO_LAN_HOSTS=
