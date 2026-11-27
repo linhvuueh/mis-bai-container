@@ -90,6 +90,7 @@
       "luot-xe": "Lượt xe",
       "cho-duyet": "Chờ duyệt",
       "da-xu-ly": "Đã xử lý",
+      "tra-cuu-container": "Container",
       "ho-so-giao-dich": "Hồ sơ giao dịch",
       "cabin": "Cabin RTG",
       "bai": "Tổng quan bãi",
@@ -1059,7 +1060,42 @@
         "gateOut": "Ra cổng",
         "source": "Nguồn: {{cause}}"
       }
+    },
+    "lookup": {
+      "formLabel": "Tra cứu container",
+      "numberLabel": "Số container",
+      "submit": "Tra cứu",
+      "notFound": "Không tìm thấy container {{number}}.",
+      "noOpenVisit": "Container này không có lượt đang mở.",
+      "eligible": "Đủ điều kiện",
+      "noAlerts": "Không có cảnh báo mở."
     }
+  },
+  "containerFacts": {
+    "customs": {
+      "CLEARED": "Đủ",
+      "NOT_CLEARED": "Chưa đủ",
+      "current": "(hiện tại)",
+      "open": "Cập nhật cờ hải quan",
+      "legend": "Cờ hải quan",
+      "placeholder": "Ví dụ: Hải quan đã thông quan tờ khai 305712345610.",
+      "unchanged": "Cờ hải quan đang là {{status}}. Chọn giá trị khác để lưu.",
+      "save": "Lưu",
+      "saving": "Đang lưu…",
+      "done": "Đã cập nhật cờ hải quan: {{status}}."
+    },
+    "alert": {
+      "open": "Gỡ cảnh báo",
+      "formLabel": "Gỡ cảnh báo {{kind}}",
+      "placeholder": "Ví dụ: Đã kiểm lại seal tại cổng, khớp chứng từ.",
+      "submit": "Gỡ",
+      "submitting": "Đang gỡ…",
+      "done": "Đã gỡ cảnh báo: {{kind}}.",
+      "hcHint": "Dời container sang ô hợp lệ, cảnh báo tự gỡ."
+    },
+    "cancel": "Hủy",
+    "retry": "Thử lại",
+    "retrying": "Đang thử lại…"
   },
   "equipment": {
     "types": {
@@ -1323,5 +1359,9 @@
     "pageTitle": "Màn hình gặp lỗi",
     "heading": "Màn hình gặp lỗi",
     "hint": "Tải lại trang. Nếu vẫn lỗi, báo cho người phụ trách hệ thống."
+  },
+  "loadError": {
+    "retry": "Thử lại",
+    "retrying": "Đang thử lại…"
   }
 }

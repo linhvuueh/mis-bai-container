@@ -8,8 +8,15 @@ import type { ContainerVisitOut } from '@/client'
 import { Chip } from '@/components/ui/chip'
 import { Freshness } from '@/components/ui/freshness'
 import { HistoryLink } from '@/features/audit/history-link'
+import {
+  AlertResolveAction,
+  CustomsStatusAction,
+  FactsNoticeBanner,
+} from '@/features/containers/container-facts-actions'
+import { canResolveAlerts, canSetCustoms } from '@/features/containers/facts'
 import { useContainerLookup } from '@/features/containers/queries'
 import { conditionKind, isClosedStage, timelineOf } from '@/features/containers/rules'
+import { useFactsBlocks } from '@/features/containers/use-facts-blocks'
 import { AppShell } from '@/features/shell/app-shell'
 import { screenWidth } from '@/features/shell/screens'
 import { LoadError } from '@/features/yard-block/load-error'
@@ -28,8 +35,14 @@ import { cn } from '@/lib/utils'
 // Số trên URL được chuẩn hóa và kiểm chữ số kiểm tra qua src/lib/container-number.ts trước khi gọi
 // API: sai thì báo câu lỗi của ô số (máy chủ trả 422 cũng vậy), không gọi API. Chưa có lượt nào
 // (404) thì "Chưa có lượt nào của …". Cả hai có link về danh sách. Dữ liệu: GET
-// /api/containers/{number}, poll 3 giây, dòng độ mới. Màn chỉ đọc (nút cờ hải quan, gỡ cảnh báo
-// ở Epic 3).
+// /api/containers/{number}, poll 3 giây, dòng độ mới.
+//
+// Thao tác (story 3.4 phần B, container-facts-actions.tsx, cùng khối với G5 của GATE) gắn vào lượt
+// đang mở (không phải DEPARTED/VOID): "Cập nhật cờ hải quan" (lượt EXPECTED/IN_YARD) ngay dưới dữ
+// kiện, "Gỡ cảnh báo" ở từng cảnh báo mở. Chỉ hiện theo `me.permissions` (`set_customs_status`,
+// `resolve_container_alert`): Điều độ/Quản trị có nút, Quản lý không thấy nút (ẩn hẳn, không nút xám).
+// Thành công: dải `banner-success` ngay trên các lượt, tra cứu đọc lại nên chip, lý do bị giữ và cảnh
+// báo đổi theo máy chủ.
 
 export function ContainerDetailScreen({ me, number: raw }: { me: Me; number: string }) {
   const { t } = useTranslation()
@@ -154,18 +167,23 @@ function VisitSkeleton() {
 function Visits({ me, visits }: { me: Me; visits: ContainerVisitOut[] }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set())
+  // Dải xác nhận của thao tác cờ hải quan / gỡ cảnh báo gần nhất (story 3.4 phần B).
+  // Mỗi lúc một khối thao tác mở trên cả trang, và dải trên các lượt (use-facts-blocks.ts).
+  const blocks = useFactsBlocks()
   const [latest, ...older] = visits
   if (!latest) return null
 
   return (
     <section aria-label={t('containers.detail.visits')} className="flex flex-col gap-3">
+      <FactsNoticeBanner notice={blocks.notice} />
       <VisitCard heading={<h2 className="title">{t('containers.detail.latest')}</h2>} visit={latest}>
-        <VisitDetails me={me} visit={latest} />
+        <VisitDetails me={me} visit={latest} blocks={blocks} />
       </VisitCard>
       {older.map((visit) => (
         <OlderVisit
           key={visit.id}
           me={me}
+          blocks={blocks}
           visit={visit}
           expanded={open.has(visit.id)}
           onToggle={() =>
@@ -207,11 +225,13 @@ function OlderVisit({
   visit,
   expanded,
   onToggle,
+  blocks,
 }: {
   me: Me
   visit: ContainerVisitOut
   expanded: boolean
   onToggle: () => void
+  blocks: FactsBlocks
 }) {
   const { t } = useTranslation()
   const contentId = useId()
@@ -237,16 +257,22 @@ function OlderVisit({
         </button>
       </h2>
       <div id={contentId} hidden={!expanded}>
-        {expanded && <VisitDetails me={me} visit={visit} />}
+        {expanded && <VisitDetails me={me} visit={visit} blocks={blocks} />}
       </div>
     </article>
   )
 }
 
-function VisitDetails({ me, visit }: { me: Me; visit: ContainerVisitOut }) {
+/** Trạng thái khối thao tác và dải của trang (`useFactsBlocks`). */
+type FactsBlocks = ReturnType<typeof useFactsBlocks>
+
+function VisitDetails({ me, visit, blocks }: { me: Me; visit: ContainerVisitOut; blocks: FactsBlocks }) {
   const { t } = useTranslation()
   const dash = t('containers.dash')
   const kind = conditionKind(visit.direction)
+  // Thao tác chỉ ở lượt đang mở, theo quyền (facts.ts); Quản lý không có nút.
+  const canCustoms = canSetCustoms(me.permissions, visit.stage)
+  const canResolve = canResolveAlerts(me.permissions, visit.stage)
   const rows: { key: string; term: string; value: ReactNode }[] = [
     { key: 'stage', term: t('containers.detail.fields.stage'), value: t(`containers.stages.${visit.stage}`) },
     { key: 'kind', term: t('containers.detail.fields.kind'), value: t(`yardOverview.kinds.${visit.kind}`) },
@@ -278,7 +304,8 @@ function VisitDetails({ me, visit }: { me: Me; visit: ContainerVisitOut }) {
     {
       key: 'customs',
       term: t('containers.detail.fields.customs'),
-      value: t(`yardBlock.panel.customs.${visit.customs_status}`),
+      // Cùng nhãn "Đủ" / "Chưa đủ" với khối đổi cờ và dải xác nhận.
+      value: t(`containerFacts.customs.${visit.customs_status}`),
     },
   )
   if (visit.stage === 'DEPARTED' && visit.exit_via) {
@@ -298,6 +325,8 @@ function VisitDetails({ me, visit }: { me: Me; visit: ContainerVisitOut }) {
             </div>
           ))}
         </dl>
+
+        {canCustoms && <CustomsStatusAction visit={visit} field={false} control={blocks.control(`customs-${visit.id}`)} />}
 
         <div className="flex flex-col gap-1.5" data-slot="visit-condition">
           <span className="label text-muted-foreground">{t(`containers.detail.condition.${kind}`)}</span>
@@ -330,12 +359,24 @@ function VisitDetails({ me, visit }: { me: Me; visit: ContainerVisitOut }) {
             <span className="body-sm text-slate">{t('containers.detail.noAlerts')}</span>
           ) : (
             <ul className="flex flex-col gap-2">
-              {visit.open_alerts.map((alert, index) => (
-                <li key={`${alert.kind}-${index}`} className="flex flex-col items-start gap-1">
-                  <Chip variant="warning">{t(`yardBlock.alertKinds.${alert.kind}`, { defaultValue: alert.kind })}</Chip>
-                  <span className="body-sm text-pretty text-ink">{alert.detail}</span>
-                </li>
-              ))}
+              {visit.open_alerts.map((alert) => {
+                const kindLabel = t(`yardBlock.alertKinds.${alert.kind}`, { defaultValue: alert.kind })
+                return (
+                  <li key={alert.id} data-slot="alert" data-alert-id={alert.id} className="flex flex-col items-start gap-1">
+                    <Chip variant="warning">{kindLabel}</Chip>
+                    <span className="body-sm text-pretty text-ink">{alert.detail}</span>
+                    {canResolve && (
+                      <AlertResolveAction
+                        containerId={visit.id}
+                        alert={alert}
+                        kindLabel={kindLabel}
+                        field={false}
+                        control={blocks.control(`alert-${alert.id}`)}
+                      />
+                    )}
+                  </li>
+                )
+              })}
             </ul>
           )}
         </div>

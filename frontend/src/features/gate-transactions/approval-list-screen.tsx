@@ -1,14 +1,14 @@
 import { Link } from '@tanstack/react-router'
-import { ChevronRight, OctagonX } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { listGateTransactions, type TransactionOut, type TransactionPageOut } from '@/client'
 import { Banner } from '@/components/ui/banner'
-import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table'
 import { Freshness } from '@/components/ui/freshness'
+import { LoadError } from '@/components/ui/load-error'
 import { clearDecision, peekDecision, type DecisionNotice } from '@/features/gate-transactions/decision-notice'
 import { KIND_KEYS } from '@/features/gate-transactions/labels'
 import { gateTransactionKeys, PENDING_LIST_LIMIT } from '@/features/gate-transactions/queries'
@@ -17,7 +17,6 @@ import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS, screenWidth } from '@/features/shell/screens'
 import { useFrame } from '@/features/shell/use-frame'
 import { unwrap } from '@/lib/api'
-import { toApiError } from '@/lib/errors'
 import { formatShortDateTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { usePolledQuery } from '@/lib/polled-query'
@@ -271,39 +270,3 @@ export function CardSkeleton() {
   )
 }
 
-/** Lỗi tải lần đầu: câu chung (`message`), câu của máy chủ (hoặc lỗi mạng), nút "Thử lại".
- *  `field`: cỡ hiện trường (nút rộng hết khung, cao 48px); không thì cỡ máy tính như K1. Cũng dùng ở
- *  màn "Đã xử lý". */
-export function LoadError({
-  message,
-  error,
-  retrying,
-  onRetry,
-  field,
-}: {
-  message: string
-  error: unknown
-  retrying: boolean
-  onRetry: () => void
-  field: boolean
-}) {
-  const { t } = useTranslation()
-
-  return (
-    <div
-      role="alert"
-      className={cn('flex flex-col gap-3', field ? 'items-stretch' : 'items-start rounded-xl bg-panel p-4 sm:p-6')}
-    >
-      <div className="flex flex-col gap-1">
-        <p className={cn('flex items-start gap-2 text-destructive', field ? 'body-field font-semibold' : 'body font-medium')}>
-          <OctagonX aria-hidden="true" className={cn('size-5 shrink-0', field ? 'mt-1' : 'mt-0.5')} />
-          <span>{message}</span>
-        </p>
-        <p className={cn(field ? 'label-field' : 'body-sm', 'text-pretty text-slate')}>{toApiError(error).message}</p>
-      </div>
-      <Button variant="secondary" className={field ? 'h-12' : undefined} pending={retrying} onClick={onRetry}>
-        {retrying ? t('gateTransactions.retrying') : t('gateTransactions.retry')}
-      </Button>
-    </div>
-  )
-}

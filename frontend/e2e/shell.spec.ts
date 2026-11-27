@@ -32,7 +32,7 @@ const common = JSON.parse(
   shell: {
     demoEnvironment: string
     mainNav: string
-    screens: Record<Screen | 'nhat-ky' | 'container' | 'luot-xe' | 'da-xu-ly', string>
+    screens: Record<Screen | 'nhat-ky' | 'container' | 'luot-xe' | 'da-xu-ly' | 'tra-cuu-container', string>
     search: { label: string }
     groups: { 'quan-tri': string }
     emptyState: string
@@ -96,8 +96,8 @@ function navLabels(role: RoleKey): string[] {
   const labels = [common.shell.screens[ROLES[role].screen]]
   // Khách hàng: "Giao dịch · Lượt xe" (K3, story 3.3).
   if (role === 'CUSTOMER') labels.push(common.shell.screens['luot-xe'])
-  // GATE: "Chờ duyệt · Đã xử lý" (story 3.2 phần D).
-  if (role === 'GATE') labels.push(common.shell.screens['da-xu-ly'])
+  // GATE: "Chờ duyệt · Đã xử lý · Container" (story 3.2 phần D, G5 story 3.4 phần B).
+  if (role === 'GATE') labels.push(common.shell.screens['da-xu-ly'], common.shell.screens['tra-cuu-container'])
   if (CONTAINER_ROLES.includes(role)) labels.push(common.shell.screens.container)
   // Quản lý: "Báo cáo" (S1) đứng sau "Container" (thứ tự SCREENS).
   if (role === 'MANAGER') labels.push(common.shell.screens['bao-cao'])

@@ -222,9 +222,9 @@ test('máy tính 1280×800: nav-pill "Đã xử lý" đang chọn sau "Chờ duy
   await page.goto('/da-xu-ly')
   await expect(heading(page)).toHaveText(screens['da-xu-ly'])
 
-  // Nav-pill: "Chờ duyệt (n)" rồi "Đã xử lý"; mục đang chọn là "Đã xử lý".
+  // Nav-pill: "Chờ duyệt (n)", "Đã xử lý", "Container" (G5, story 3.4 phần B); mục đang chọn là "Đã xử lý".
   const pills = mainNav(page).getByRole('link')
-  await expect(pills).toHaveText([/^Chờ duyệt/, screens['da-xu-ly']])
+  await expect(pills).toHaveText([/^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
   await expect(pills.nth(1)).toHaveAttribute('aria-current', 'page')
   await expect(pills.first()).not.toHaveAttribute('aria-current', 'page')
   await expect(menuButton(page)).toHaveCount(0)
@@ -433,10 +433,10 @@ test('điện thoại 390×844: mục "Đã xử lý" trên header (đang chọn
   const { context, page } = await openAs(browser, 'GATE', PHONE)
   await mockDecided(page, byFilter)
 
-  // Từ G1, header có "Chờ duyệt" rồi "Đã xử lý" cạnh tên vai trò.
+  // Từ G1, header có "Chờ duyệt", "Đã xử lý" rồi "Container" cạnh tên vai trò.
   await page.goto('/cho-duyet')
   const links = menuNav(page).getByRole('link')
-  await expect(links).toHaveText([/^Chờ duyệt/, screens['da-xu-ly']])
+  await expect(links).toHaveText([/^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
   const item = links.nth(1)
   expect((await item.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48)
   await item.click()

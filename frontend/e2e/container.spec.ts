@@ -11,6 +11,8 @@ import { expect, test, type Browser, type BrowserContext, type Page, type Reques
 // - Vài test đi tới API thật, trên dữ liệu e2e cố định của `manage.py seed_e2e_containers`
 //   (scripts/check.sh e2e chạy trước Playwright): EZEU 000001 6 có một lượt cũ đã rời (đặt, dời,
 //   lên tàu) và một lượt trong bãi; EZEU 000002 1 bị giữ (chưa thông quan).
+// - Story 3.4 phần B: nút "Cập nhật cờ hải quan" và "Gỡ cảnh báo" ở lượt đang mở (Điều độ/Quản trị có,
+//   Quản lý không) qua API giả, không ghi CSDL. G5 của GATE ở e2e/tra-cuu-container.spec.ts.
 //
 // Các test trong file chạy nối tiếp. Mỗi vai trò đăng nhập một lần (`sessionOf`). Chữ giao diện
 // đọc từ file dịch.
@@ -25,7 +27,9 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   x1: { forbidden: { heading: string } }
   audit: { history: string }
   yardOverview: { kinds: LabelMap }
+  reasonField: { label: string; missing: string }
   yardBlock: { panel: { heading: string; viewContainer: string; causes: LabelMap }; alertKinds: LabelMap }
+  containerFacts: { customs: LabelMap; alert: LabelMap; cancel: string }
   containers: {
     dash: string
     number: { placeholder: string; ok: string; checkDigit: string; format: string }
@@ -775,6 +779,113 @@ test('dòng thời gian: "Tạo lượt" → "Vào bãi tại …" → "Dời �
   await context.close()
 })
 
+test('cờ hải quan và gỡ cảnh báo (story 3.4 phần B): Điều độ/Quản trị có hai nút ở lượt đang mở, lượt đã rời không có; đổi cờ và gỡ cảnh báo hiện dải, chip và lý do đổi theo máy chủ; Quản lý không thấy nút', async ({
+  browser,
+}) => {
+  // Một bộ dữ liệu (id lượt cố định); POST đổi dữ kiện như máy chủ, lần đọc sau trả điều kiện mới.
+  const data = twoVisits()
+  const latest = data.visits[0] as Record<string, unknown>
+  const latestId = latest.id as number
+  const posts: Request[] = []
+  const lookup = (path: string, request: Request): Answer => {
+    if (request.method() === 'POST') {
+      posts.push(request)
+      if (path === `${latestId}/customs-status`) {
+        latest.customs_status = (request.postDataJSON() as { status: string }).status
+        latest.held_reasons = [{ code: 'OPEN_ALERT', message: 'Container còn cảnh báo mở: Sai seal.' }]
+      } else if (path === `${latestId}/alerts/501/resolve`) {
+        latest.open_alerts = []
+        latest.held_reasons = []
+        latest.held = false
+        latest.load_eligible = true
+      } else {
+        return NOT_FOUND
+      }
+      return {
+        json: {
+          container_id: latestId,
+          number: data.number,
+          number_display: data.number_display,
+          customs_status: latest.customs_status,
+          held: latest.held,
+          held_reasons: latest.held_reasons,
+          open_alerts: latest.open_alerts,
+        },
+      }
+    }
+    return path === 'TCXU0759543' ? { json: data } : NOT_FOUND
+  }
+
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockContainers(page, { lookup })
+  await page.goto('/container/TCXU0759543')
+  const first = visits(page).first()
+  const openCustoms = first.getByRole('button', { name: common.containerFacts.customs.open, exact: true })
+  const alertRow = first.locator('[data-slot="alert"]')
+  await expect(openCustoms).toBeVisible()
+  await expect(alertRow.getByRole('button', { name: common.containerFacts.alert.open, exact: true })).toBeVisible()
+  // Lượt cũ đã rời: mở ra cũng không có nút thao tác.
+  const older = visits(page).nth(1)
+  await older.getByRole('button').first().click()
+  await expect(older.getByRole('button', { name: common.containerFacts.customs.open })).toHaveCount(0)
+  await expect(older.getByRole('button', { name: common.containerFacts.alert.open })).toHaveCount(0)
+
+  // Mỗi lúc một khối: mở đổi cờ rồi mở gỡ cảnh báo thì khối đổi cờ đóng; "Hủy" đóng khối gỡ.
+  await openCustoms.click()
+  await alertRow.getByRole('button', { name: common.containerFacts.alert.open, exact: true }).click()
+  await expect(page.getByRole('form', { name: common.containerFacts.customs.open })).toHaveCount(0)
+  await expect(page.locator('[data-slot="alert-form"]')).toHaveCount(1)
+  await page.getByRole('button', { name: common.containerFacts.cancel, exact: true }).click()
+  await expect(page.locator('[data-slot="alert-form"]')).toHaveCount(0)
+
+  // Đổi cờ: ô lý do mở ngay trong trang (không modal), "Lưu" chờ lý do.
+  await openCustoms.click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const reason = page.getByLabel(`${common.reasonField.label} ${common.form.required}`, { exact: true })
+  await expect(reason).toBeFocused()
+  const save = page.getByRole('button', { name: common.containerFacts.customs.save, exact: true })
+  await expect(save).toHaveAttribute('aria-disabled', 'true')
+  await expect(first).toContainText(common.reasonField.missing)
+  await reason.fill('Hải quan đã thông quan')
+  await save.click()
+  const notice = page.locator('[data-slot="facts-notice"]')
+  await expect(notice).toHaveText(fill(common.containerFacts.customs.done, { status: common.containerFacts.customs.CLEARED }))
+  // Ô "Hải quan" của D7 dùng cùng nhãn "Đủ" / "Chưa đủ" với khối đổi cờ.
+  await expect(first.locator('[data-field="customs"]')).toHaveText(common.containerFacts.customs.CLEARED)
+  await expect(first.locator('[data-slot="visit-held-reasons"] li')).toHaveText(['Container còn cảnh báo mở: Sai seal.'])
+  // Còn cảnh báo mở: vẫn "Bị giữ".
+  await expect(first.locator('[data-slot="visit-condition"] [data-slot="chip"][data-variant="blocked"]')).toHaveText(c.detail.held)
+
+  // Gỡ cảnh báo: ô lý do mở ngay dưới dòng; gỡ xong cảnh báo biến mất, hết "Bị giữ".
+  await alertRow.getByRole('button', { name: common.containerFacts.alert.open, exact: true }).click()
+  await expect(reason).toBeFocused()
+  await reason.fill('Đã kiểm lại seal')
+  await alertRow.getByRole('button', { name: common.containerFacts.alert.submit, exact: true }).click()
+  await expect(notice).toHaveText(fill(common.containerFacts.alert.done, { kind: common.yardBlock.alertKinds.SEAL_MISMATCH }))
+  await expect(first.locator('[data-slot="alert"]')).toHaveCount(0)
+  await expect(first.locator('[data-slot="visit-condition"] [data-slot="chip"][data-variant="success"]')).toHaveText(
+    c.detail.eligible.load,
+  )
+  expect(posts.map((request) => new URL(request.url()).pathname)).toEqual([
+    `${LIST_PATH}/${latestId}/customs-status`,
+    `${LIST_PATH}/${latestId}/alerts/501/resolve`,
+  ])
+  expect(posts[0].postDataJSON()).toEqual({ status: 'CLEARED', reason: 'Hải quan đã thông quan' })
+  expect(posts.every((request) => Boolean(request.headers()['idempotency-key']))).toBe(true)
+  await context.close()
+
+  // Quản lý: cùng container bị giữ, không có nút nào (ẩn hẳn, không nút xám).
+  const manager = await openAs(browser, 'MANAGER')
+  await mockContainers(manager.page, { lookup: (number) => (number === 'TCXU0759543' ? { json: twoVisits() } : NOT_FOUND) })
+  await manager.page.goto('/container/TCXU0759543')
+  await expect(visits(manager.page).first().locator('[data-slot="visit-alerts"]')).toContainText(
+    common.yardBlock.alertKinds.SEAL_MISMATCH,
+  )
+  await expect(manager.page.getByRole('button', { name: common.containerFacts.customs.open })).toHaveCount(0)
+  await expect(manager.page.getByRole('button', { name: common.containerFacts.alert.open })).toHaveCount(0)
+  await manager.context.close()
+})
+
 test('404: số hợp lệ chưa vào cảng thì "Chưa có lượt nào của …" và link về danh sách; số sai chữ số kiểm tra báo câu của ô số, không gọi API', async ({
   browser,
 }) => {
@@ -863,7 +974,7 @@ test('từ D2: bấm "Xem container" ở panel ô mở /container/<số> không 
   await context.close()
 })
 
-test('quyền: GATE mở /container và /container/<số> thấy X1 không có quyền, không gọi API; không có ô tìm, không có mục menu', async ({
+test('quyền: GATE mở /container và /container/<số> thấy X1 không có quyền, không gọi API; không có ô tìm, không có link tới D7 (mục "Container" của GATE là G5)', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'GATE')
@@ -878,7 +989,13 @@ test('quyền: GATE mở /container và /container/<số> thấy X1 không có q
     await page.goto(path)
     await expect(heading(page)).toHaveText(common.x1.forbidden.heading)
     await expect(searchBox(page)).toHaveCount(0)
-    await expect(page.getByRole('link', { name: common.shell.screens.container, exact: true })).toHaveCount(0)
+    // Không có link tới D7; mục "Container" của GATE là G5 (/tra-cuu-container, story 3.4 phần B).
+    await expect(page.locator('a[href="/container"]')).toHaveCount(0)
+    await expect(
+      page
+        .getByRole('navigation', { name: common.shell.mainNav })
+        .getByRole('link', { name: common.shell.screens['tra-cuu-container'], exact: true }),
+    ).toHaveAttribute('href', '/tra-cuu-container')
   }
   expect(calls).toEqual([])
   await context.close()

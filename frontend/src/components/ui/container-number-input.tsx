@@ -21,6 +21,7 @@ import { cn } from '@/lib/utils'
 // - Sao chép, cắt: ra chuỗi liền (bỏ khoảng trắng tách nhóm).
 // - Lỗi từ nơi dùng (`error`, vd. ô trống khi rời ô của form K2, câu của máy chủ) hiện ở cùng dòng
 //   kết quả; khi ô đang tự báo lỗi thì câu của ô được ưu tiên.
+// - Cỡ `field` (màn hiện trường G5): ô cao 48px, nhãn và dòng kết quả 15px.
 
 type ContainerNumberInputProps = Omit<
   ComponentProps<'input'>,
@@ -32,6 +33,8 @@ type ContainerNumberInputProps = Omit<
   onValueChange: (value: string) => void
   /** Lỗi do nơi dùng kiểm (ô trống, câu của máy chủ); có thì ô mang aria-invalid. */
   error?: string
+  /** `default` (máy tính) hoặc `field` (hiện trường). */
+  size?: 'default' | 'field'
   /** Lớp cho khối bao (nhãn + ô + dòng kết quả). */
   className?: string
 }
@@ -43,6 +46,7 @@ export function ContainerNumberInput({
   value,
   onValueChange,
   error,
+  size = 'default',
   className,
   id,
   ...props
@@ -134,6 +138,7 @@ export function ContainerNumberInput({
         describedBy={statusId}
         aria-invalid={message ? true : undefined}
         inputClassName="font-mono tracking-[0.01em]"
+        size={size}
         {...props}
       />
       <p
@@ -141,7 +146,8 @@ export function ContainerNumberInput({
         aria-live="polite"
         data-slot="container-number-status"
         className={cn(
-          'body-sm mt-2 flex min-h-[1.5em] items-start gap-2 font-medium',
+          size === 'field' ? 'label-field' : 'body-sm',
+          'mt-2 flex min-h-[1.5em] items-start gap-2 font-medium',
           message ? 'text-destructive' : 'text-status-success-text',
         )}
       >

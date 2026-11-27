@@ -55,6 +55,11 @@ export const SCREENS = {
   // cho Khách hàng, Điều độ/Quản trị, Quản lý, nhưng màn này chỉ của GATE; S3 Nhật ký không mở cho
   // GATE). Không phải màn đầu: GATE vẫn vào /cho-duyet.
   '/da-xu-ly': { titleKey: 'shell.screens.da-xu-ly', roles: ['GATE'], width: 'page' },
+  // G5 · Container (story 3.4 phần B), ngay sau "Đã xử lý": GATE tra một số container (ô số dùng
+  // chung), kết quả /tra-cuu-container/<số> là trang con (`nested`; đọc `get_container`). Cờ hải quan
+  // và gỡ cảnh báo theo `me.permissions` (`set_customs_status`, `resolve_container_alert`). API
+  // `get_container` còn cho Điều độ/Quản trị và Quản lý, nhưng màn của họ là D7 (/container).
+  '/tra-cuu-container': { titleKey: 'shell.screens.tra-cuu-container', roles: ['GATE'], width: 'page', nested: true },
   '/cabin': { titleKey: 'shell.screens.cabin', roles: ['RTG_OPERATOR'] },
   // D1 · Tổng quan bãi (story 2.7): tập vai trò của dòng `get_yard_overview` trong ma trận quyền,
   // trừ GATE và Lái RTG (màn của họ ở Epic 4, 5). Quản lý chỉ xem (màn chỉ đọc). D2 (story 2.8):
@@ -67,7 +72,7 @@ export const SCREENS = {
   },
   // D7 · Container (story 2.9): danh sách /container và trang một số /container/<số> (`nested`).
   // Chỉ Điều độ/Quản trị và Quản lý (API `list_containers`, `get_container` còn cho GATE, nhưng
-  // màn G5 của GATE ở Epic 3). Ô tìm ở top bar chỉ hiện với vai trò xem được màn này.
+  // màn của GATE là G5 /tra-cuu-container). Ô tìm ở top bar chỉ hiện với vai trò xem được màn này.
   '/container': {
     titleKey: 'shell.screens.container',
     roles: ['DISPATCHER_ADMIN', 'MANAGER'],

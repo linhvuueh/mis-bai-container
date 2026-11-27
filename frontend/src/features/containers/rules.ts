@@ -1,6 +1,7 @@
 import type { TFunction } from 'i18next'
 
 import type { BlockDirection, ContainerEventOut, ContainerVisitOut, Stage } from '@/client'
+import { isOpenStage } from '@/features/containers/facts'
 
 // Luật hiển thị của D7 · Container (story 2.9), hàm thuần: điều kiện cần hiện của một lượt và dòng
 // thời gian vòng đời (mốc chữ, không chip). Số liệu do máy chủ tính; ở đây chỉ soạn chữ.
@@ -14,7 +15,7 @@ export function conditionKind(direction: BlockDirection): 'load' | 'deliver' {
 /** Lượt đã đóng (DEPARTED, VOID): không hiện chip điều kiện mà ghi "—", vì máy chủ tính điều kiện
  *  không theo giai đoạn (quyết định review 2.9B). */
 export function isClosedStage(stage: Stage): boolean {
-  return stage === 'DEPARTED' || stage === 'VOID'
+  return !isOpenStage(stage)
 }
 
 /** Một mốc của dòng thời gian. */

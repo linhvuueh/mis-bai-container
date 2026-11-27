@@ -11,6 +11,9 @@ import { cn } from '@/lib/utils'
 // on-mint 600 (dấu chọn của radio vẫn là tín hiệu chính, không chỉ có màu); focus là vòng focus
 // chung quanh cả ô. Lỗi: dòng có icon octagon-x ngay dưới nhóm, mỗi radio mang `aria-invalid` và
 // đọc kèm dòng lỗi, gợi ý qua `aria-describedby`.
+//
+// Cỡ `field` (màn hiện trường, vd. G5 của GATE trên điện thoại): ô cao tối thiểu 48px, chữ lựa chọn,
+// legend, dòng lỗi và gợi ý 15px.
 
 export interface RadioOption<Value extends string> {
   value: Value
@@ -34,6 +37,8 @@ interface RadioGroupProps<Value extends string> {
   id?: string
   /** Số cột từ 640px (dưới 640px: hai cột). */
   columns?: 2 | 3 | 4
+  /** `default` (máy tính) hoặc `field` (hiện trường). */
+  size?: 'default' | 'field'
   className?: string
 }
 
@@ -55,9 +60,12 @@ export function RadioGroup<Value extends string>({
   hint,
   id,
   columns = 2,
+  size = 'default',
   className,
 }: RadioGroupProps<Value>) {
   const { t } = useTranslation()
+  const field = size === 'field'
+  const messageClass = field ? 'label-field' : 'body-sm'
   const autoId = useId()
   const groupId = id ?? autoId
   const errorId = `${groupId}-loi`
@@ -73,7 +81,7 @@ export function RadioGroup<Value extends string>({
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onBlur?.()
       }}
     >
-      <legend className="label mb-2 text-slate">
+      <legend className={cn(field ? 'label-field' : 'label', 'mb-2 text-slate')}>
         {legend}
         {required && <span className="font-normal text-muted-foreground"> {t('form.required')}</span>}
       </legend>
@@ -82,8 +90,9 @@ export function RadioGroup<Value extends string>({
           <label
             key={option.value}
             className={cn(
-              'flex min-h-11 min-w-0 cursor-pointer items-center gap-2 rounded-md border border-input bg-card px-3 py-2',
-              'text-sm leading-[1.25] font-medium text-ink',
+              'flex min-w-0 cursor-pointer items-center gap-2 rounded-md border border-input bg-card px-3 py-2',
+              field ? 'min-h-12 text-[15px]' : 'min-h-11 text-sm',
+              'leading-[1.25] font-medium text-ink',
               'transition-[background-color,border-color] duration-(--m-out) ease-control motion-reduce:transition-none',
               'not-has-checked:hover:bg-mist hover:duration-(--m-in)',
               'has-checked:border-ink has-checked:bg-mint has-checked:font-semibold has-checked:text-on-mint',
@@ -108,13 +117,13 @@ export function RadioGroup<Value extends string>({
         ))}
       </div>
       {error && (
-        <p id={errorId} className="body-sm mt-2 flex items-start gap-2 font-medium text-destructive">
+        <p id={errorId} className={cn(messageClass, 'mt-2 flex items-start gap-2 font-medium text-destructive')}>
           <OctagonX aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{error}</span>
         </p>
       )}
       {hint && (
-        <div id={hintId} className="body-sm mt-2 text-pretty text-slate">
+        <div id={hintId} className={cn(messageClass, 'mt-2 text-pretty text-slate')}>
           {hint}
         </div>
       )}

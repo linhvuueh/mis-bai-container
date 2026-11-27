@@ -21,9 +21,11 @@ import { cn } from '@/lib/utils'
 //
 // - Mục điều hướng (người dùng chọn 28/11/2026: nằm ngay cạnh tên vai trò, không trong menu): với
 //   GATE là "Chờ duyệt (n)" (n là số giao dịch chờ duyệt, tự cập nhật; chưa có số thì chỉ "Chờ
-//   duyệt") và "Đã xử lý". Mục của màn đang mở mang `aria-current="page"`, kể cả trang con. Hẹp quá
-//   thì cả nhóm xuống dòng dưới tên vai trò. Lái RTG chưa có mục nào (cabin R1 ở Epic 4). Các mục
-//   khác ("Container", "Làn cổng") do story 3.4 và Epic 5 thêm.
+//   duyệt"), "Đã xử lý" và "Container" (G5, story 3.4 phần B). Mục của màn đang mở mang
+//   `aria-current="page"`, kể cả trang con. Dưới 640px cả nhóm nằm ở dòng thứ hai, rộng hết dòng; dòng
+//   đầu là tên vai trò và nút "Cài đặt" (căn phải), nên header tối đa hai dòng ở 390px. Từ 640px nhóm
+//   nằm giữa tên vai trò và nút trên một dòng. Lái RTG chưa có mục nào (cabin R1 ở Epic 4). Mục "Làn
+//   cổng" do Epic 5 thêm.
 // - Nút "Cài đặt" (biểu tượng bánh răng, tên đọc "Cài đặt") mở menu toàn màn (dialog `aria-modal`,
 //   một tầng): dòng tài khoản, Sáng/Tối, "Đăng xuất". Esc hoặc nút "Đóng" đóng dialog và trả focus
 //   về nút (Radix Dialog).
@@ -131,7 +133,9 @@ function FieldNav({ items, pendingCount }: { items: readonly NavItem[]; pendingC
   const pathname = useRouterState({ select: (state) => state.location.pathname })
 
   return (
-    <nav aria-label={t('shell.fieldMenu.nav')} className="min-w-0">
+    // Điện thoại (< 640px): cả nhóm xuống dòng thứ hai, rộng hết dòng (tên vai trò và nút "Cài đặt" ở
+    // dòng đầu); từ 640px: nằm giữa tên vai trò và nút, trên cùng một dòng.
+    <nav aria-label={t('shell.fieldMenu.nav')} className="order-last min-w-0 basis-full sm:order-none sm:basis-auto">
       <ul className="flex flex-wrap gap-1">
         {items.map((item) => {
           const label = t(item.labelKey)
