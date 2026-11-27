@@ -21,6 +21,9 @@ type InputFieldProps = Omit<ComponentProps<'input'>, 'size'> & {
   className?: string
   /** Lớp thêm cho chính ô nhập, ví dụ `font-mono` cho ô mã định danh. */
   inputClassName?: string
+  /** Cỡ dòng lỗi và gợi ý: `default` là `body-sm`; `field` là `label-field` (15px, màn hiện
+   *  trường G1, G5: chữ không dưới 15px). */
+  messageSize?: 'default' | 'field'
 }
 
 function InputField({
@@ -31,6 +34,7 @@ function InputField({
   hint,
   className,
   inputClassName,
+  messageSize = 'default',
   id,
   type = 'text',
   required,
@@ -44,6 +48,7 @@ function InputField({
   const [revealed, setRevealed] = useState(false)
   const isPassword = type === 'password'
   const isField = size === 'field'
+  const messageClass = messageSize === 'field' ? 'label-field' : 'body-sm'
   const describedByIds = [describedBy, error ? errorId : undefined, hint ? hintId : undefined]
     .filter(Boolean)
     .join(' ')
@@ -100,13 +105,13 @@ function InputField({
         )}
       </div>
       {error && (
-        <p id={errorId} className="body-sm mt-2 flex items-start gap-2 font-medium text-destructive">
+        <p id={errorId} className={cn(messageClass, 'mt-2 flex items-start gap-2 font-medium text-destructive')}>
           <OctagonX aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{error}</span>
         </p>
       )}
       {hint && (
-        <div id={hintId} className="body-sm mt-2 text-pretty text-slate">
+        <div id={hintId} className={cn(messageClass, 'mt-2 text-pretty text-slate')}>
           {hint}
         </div>
       )}

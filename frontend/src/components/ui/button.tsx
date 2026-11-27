@@ -5,7 +5,9 @@ import { Slot } from 'radix-ui'
 import { cn } from '@/lib/utils'
 
 // Hai kiểu nút duy nhất của mỗi màn (DESIGN.md button-primary, button-secondary), ba cỡ:
-// app 44px, landing 48px, trong hàng bảng (32px từ 1024px, 44px dưới 1024px).
+// app 44px, landing 48px, trong hàng bảng (32px từ 1024px, 44px dưới 1024px). Màn hiện trường
+// có thêm cỡ `field-primary`, `field` và kiểu `exception`, dùng qua
+// src/components/ui/field-actions.tsx (UX-DR6).
 // Hover của Tailwind v4 chỉ áp khi thiết bị có (hover: hover). Nhấn: lún 1px, thu 0,985.
 // Vô hiệu dùng aria-disabled (vẫn nhận focus, đọc được lý do) thay cho `disabled`.
 const buttonVariants = cva(
@@ -36,6 +38,13 @@ const buttonVariants = cva(
           'aria-disabled:not-aria-busy:border-ash aria-disabled:not-aria-busy:text-slate',
           'aria-busy:hover:border-slate aria-busy:hover:text-slate',
         ],
+        // Nút ngoại lệ hiện trường (DESIGN.md button-field-exception): nền trong, viền 2px và chữ
+        // cùng màu status-blocked-text (theme tối tự đổi theo token). Chỉ dùng với cỡ `field`, qua
+        // src/components/ui/field-actions.tsx.
+        exception: [
+          'border-2 border-status-blocked-text bg-transparent text-status-blocked-text',
+          'aria-disabled:not-aria-busy:border-ash aria-disabled:not-aria-busy:text-slate',
+        ],
       },
       size: {
         // App: cao 44px (spacing.touch-min); landing và C2: 48px (spacing.12).
@@ -45,6 +54,11 @@ const buttonVariants = cva(
         // 14px, để nhiều nút vừa cột thao tác của hàng 40px; dưới 1024px (màn chạm) cao 44px như
         // cỡ app (spacing.touch-min).
         row: 'h-8 px-3 text-sm max-lg:h-11',
+        // Hiện trường (DESIGN.md button-field-primary, button-field-exception), rộng hết khung, bo
+        // 12px, chữ 600, xuống dòng khi chữ dài ở 320px: nút chính 56px chữ 17px
+        // (spacing.touch-field-primary, body-field); nút ngoại lệ 48px chữ 16px (spacing.touch-field).
+        'field-primary': 'h-auto min-h-14 w-full rounded-lg px-4 py-2 text-[17px] font-semibold whitespace-normal',
+        field: 'h-auto min-h-12 w-full rounded-lg px-4 py-2 font-semibold whitespace-normal',
       },
     },
     compoundVariants: [{ variant: 'secondary', size: ['default', 'landing'], class: 'px-4' }],

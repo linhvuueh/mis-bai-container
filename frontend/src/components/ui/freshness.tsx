@@ -15,6 +15,8 @@ import { cn } from '@/lib/utils'
 // "n giây trước" tính theo giờ máy chủ và đổi mỗi giây, nên không nằm trong vùng `aria-live`
 // (trình đọc màn hình không đọc mỗi giây). Chỉ chip "cũ" nằm trong vùng `role="status"`: hiện ra
 // thì được đọc một lần.
+//
+// Cỡ `field` (màn hiện trường G1): chữ `label-field` 15px, `chip-field`, nút "Làm mới" cao 48px.
 
 interface FreshnessProps {
   /** Giờ máy chủ (ms) của lần cập nhật thành công gần nhất; chưa có thì chỉ hiện nút. */
@@ -22,12 +24,14 @@ interface FreshnessProps {
   stale: boolean
   refreshing: boolean
   onRefresh: () => void
+  size?: 'default' | 'field'
   className?: string
 }
 
-export function Freshness({ updatedAt, stale, refreshing, onRefresh, className }: FreshnessProps) {
+export function Freshness({ updatedAt, stale, refreshing, onRefresh, size = 'default', className }: FreshnessProps) {
   const { t } = useTranslation()
   const seconds = useSecondsSince(updatedAt)
+  const field = size === 'field'
 
   return (
     <div data-slot="freshness" className={cn('flex flex-wrap items-center gap-x-3 gap-y-1', className)}>
@@ -36,15 +40,28 @@ export function Freshness({ updatedAt, stale, refreshing, onRefresh, className }
           đọc màn hình bỏ vai trò của phần tử đó). */}
       <span className="inline-flex items-center">
         <span role="status">
-          {stale && <Chip variant="warning">{t('freshness.stale')}</Chip>}
+          {stale && (
+            <Chip variant="warning" size={field ? 'field' : 'default'}>
+              {t('freshness.stale')}
+            </Chip>
+          )}
         </span>
         {!stale && updatedAt !== undefined && (
-          <span data-slot="freshness-age" className="label text-muted-foreground tabular-nums">
+          <span
+            data-slot="freshness-age"
+            className={cn(field ? 'label-field' : 'label', 'text-muted-foreground tabular-nums')}
+          >
             {t('freshness.updated', { seconds })}
           </span>
         )}
       </span>
-      <Button variant="secondary" size="row" pending={refreshing} onClick={onRefresh}>
+      <Button
+        variant="secondary"
+        size={field ? 'default' : 'row'}
+        className={field ? 'h-12' : undefined}
+        pending={refreshing}
+        onClick={onRefresh}
+      >
         <RefreshCw aria-hidden="true" className="size-4" />
         {refreshing ? t('freshness.refreshing') : t('freshness.refresh')}
       </Button>

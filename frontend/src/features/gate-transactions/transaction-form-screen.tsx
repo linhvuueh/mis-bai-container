@@ -19,7 +19,7 @@ import { RadioGroup } from '@/components/ui/radio-group'
 import { SelectField } from '@/components/ui/select-field'
 import { useToast } from '@/components/ui/toast'
 import { clearDraft, readDraft, writeDraft } from '@/features/gate-transactions/draft'
-import { KIND_KEYS } from '@/features/gate-transactions/labels'
+import { CARGO_KEYS, DOCUMENT_LABEL_KEYS, KIND_KEYS, LABEL_KEYS } from '@/features/gate-transactions/labels'
 import { gateTransactionKeys, OPEN_VISIT_LIMIT } from '@/features/gate-transactions/queries'
 import {
   CARGO_KINDS,
@@ -126,34 +126,6 @@ const FIELD_IDS: Record<FormField, string> = {
   line: 'gd-hang-tau',
   expected_date: 'gd-ngay-du-kien',
 }
-
-const CARGO_KEYS = {
-  GP: 'gateTransactions.cargoKinds.GP',
-  RF: 'gateTransactions.cargoKinds.RF',
-  DG: 'gateTransactions.cargoKinds.DG',
-} as const
-
-const DOCUMENT_LABEL_KEYS = {
-  // Hạ hàng xuất không có ô số chứng từ; khóa chỉ để bảng đủ loại.
-  EXPORT_DROP: 'gateTransactions.form.documentNo.EMPTY_PICKUP',
-  IMPORT_PICKUP: 'gateTransactions.form.documentNo.IMPORT_PICKUP',
-  EMPTY_DROP: 'gateTransactions.form.documentNo.EMPTY_DROP',
-  EMPTY_PICKUP: 'gateTransactions.form.documentNo.EMPTY_PICKUP',
-} as const satisfies Record<TransactionKind, string>
-
-const LABEL_KEYS = {
-  container_number: 'gateTransactions.form.containerNumber',
-  cargo_kind: 'gateTransactions.form.cargoKind',
-  imdg_class: 'gateTransactions.form.imdgClass',
-  set_temperature_c: 'gateTransactions.form.setTemperature',
-  booking_no: 'gateTransactions.form.bookingNo',
-  declaration_no: 'gateTransactions.form.declarationNo',
-  vgm_kg: 'gateTransactions.form.vgm',
-  seal_no: 'gateTransactions.form.sealNo',
-  vessel_visit_id: 'gateTransactions.form.vesselVisit',
-  line: 'gateTransactions.form.line',
-  expected_date: 'gateTransactions.form.expectedDate',
-} as const satisfies Record<Exclude<FormField, 'document_no'>, string>
 
 type FieldErrors = Partial<Record<FormField, string>>
 

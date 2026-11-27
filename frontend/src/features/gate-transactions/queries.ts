@@ -1,13 +1,18 @@
-// Khóa react-query và cách đọc giao dịch cổng (K1, K2). Dữ liệu từ API của story 3.1 phần A qua
-// client sinh: GET /api/gate-transactions trả từng trang (`limit` tối đa 200) mới nhất trước, kèm
-// `count`; Khách hàng chỉ nhận giao dịch của doanh nghiệp mình (máy chủ lọc, frontend không lọc).
-// Ô chuyến của K2 đọc GET /api/vessel-visits?open=true (chỉ chuyến còn trước cut-off, cut-off sớm
-// trước).
+// Khóa react-query và cách đọc giao dịch cổng (K1, K2, G1). Dữ liệu từ API của story 3.1 phần A và
+// 3.2 phần A qua client sinh: GET /api/gate-transactions trả từng trang (`limit` tối đa 200) mới
+// nhất trước (G1 đổi sang cũ nhất trước bằng `ordering=created_at`), kèm `count`; Khách hàng chỉ
+// nhận giao dịch của doanh nghiệp mình (máy chủ lọc, frontend không lọc). Ô chuyến của K2 đọc GET
+// /api/vessel-visits?open=true (chỉ chuyến còn trước cut-off, cut-off sớm trước).
+//
+// Sau khi GATE duyệt hoặc từ chối, mọi khóa dưới `gateTransactionKeys.all` được làm mới (danh sách
+// chờ duyệt, số "Chờ duyệt (n)" của menu, hồ sơ).
 
 /** K1 nạp một lần tối đa 200 dòng (MAX_LIMIT của API), không phân trang. */
 export const TRANSACTION_LIST_LIMIT = 200
 /** Số chuyến tối đa của ô chọn chuyến (MAX_LIMIT của API). */
 export const OPEN_VISIT_LIMIT = 200
+/** G1 nạp một lần tối đa 200 thẻ chờ duyệt (MAX_LIMIT của API), cũ nhất trước. */
+export const PENDING_LIST_LIMIT = 200
 
 export const gateTransactionKeys = {
   all: ['gate-transactions'] as const,
@@ -15,4 +20,10 @@ export const gateTransactionKeys = {
   list: ['gate-transactions', 'list'] as const,
   /** Chuyến còn trước cut-off cho ô chọn chuyến của K2. */
   openVisits: ['gate-transactions', 'open-vessel-visits'] as const,
+  /** Danh sách thẻ chờ duyệt của G1 (poll). */
+  pending: ['gate-transactions', 'pending'] as const,
+  /** Số giao dịch chờ duyệt cho mục "Chờ duyệt (n)" của menu GATE (poll, `limit=1`). */
+  pendingCount: ['gate-transactions', 'pending-count'] as const,
+  /** Hồ sơ một giao dịch (G1 /cho-duyet/<id>). */
+  detail: (id: number) => ['gate-transactions', 'detail', id] as const,
 }

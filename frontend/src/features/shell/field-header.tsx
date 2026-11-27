@@ -1,9 +1,12 @@
-import { Menu, OctagonX, X } from 'lucide-react'
+import { Link, useRouterState } from '@tanstack/react-router'
+import { ChevronRight, Menu, OctagonX, X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { usePendingCount } from '@/features/gate-transactions/pending-count'
+import { isUnder, navItemsFor, type NavItem } from '@/features/shell/screens'
 import { SessionWarningBanner } from '@/features/shell/session-warning'
 import { ThemeToggle } from '@/features/shell/theme-toggle'
 import { useSignOut } from '@/features/shell/use-sign-out'
@@ -11,10 +14,14 @@ import { toApiError } from '@/lib/errors'
 import { accountLine } from '@/lib/account-line'
 import type { Me } from '@/lib/me'
 import { useSessionWarning } from '@/lib/session'
+import { cn } from '@/lib/utils'
 
 // Header hiện trường cho GATE và Lái RTG, ở mọi độ rộng (UX-DR8): tên vai trò và nút "Menu".
-// Nút mở menu toàn màn (dialog `aria-modal`, một tầng) có Sáng/Tối và "Đăng xuất"; các mục
-// khác do epic sau thêm. Esc hoặc nút "Đóng" đóng dialog và trả focus về nút "Menu" (Radix
+// Nút mở menu toàn màn (dialog `aria-modal`, một tầng) có Sáng/Tối và "Đăng xuất". Với GATE, đầu
+// menu là các mục điều hướng (story 3.2 phần B: "Chờ duyệt (n)", n là số giao dịch chờ duyệt, tự
+// cập nhật; chưa có số thì chỉ "Chờ duyệt"); mục của màn đang mở mang `aria-current="page"`; bấm
+// mục thì menu đóng. Lái RTG chưa có mục nào (cabin R1 ở Epic 4). Các mục khác ("Container", "Làn
+// cổng") do story 3.4 và Epic 5 thêm. Esc hoặc nút "Đóng" đóng dialog và trả focus về nút "Menu" (Radix
 // Dialog). Vùng chạm 48px (spacing.touch-field). Sắp hết phiên (story 1.5) thì
 // `banner-warning` hiện ngay dưới dòng này, vẫn trong header dính trên cùng; menu đang mở thì
 // tự đóng (nó che kín màn và ẩn banner khỏi trình đọc màn hình), focus về nút "Menu".
@@ -25,6 +32,9 @@ export function FieldHeader({ me }: { me: Me }) {
   const themeLabelId = useId()
   const { warning } = useSessionWarning()
   const [menuOpen, setMenuOpen] = useState(false)
+  const gate = me.role === 'GATE'
+  // Số "Chờ duyệt (n)": poll cả khi menu đóng, để mở menu là thấy số mới.
+  const pendingCount = usePendingCount(gate)
   // Cảnh báo vừa bật: đóng menu (điều chỉnh state ngay lúc render khi giá trị đổi).
   const [warningSeen, setWarningSeen] = useState(warning)
   if (warning !== warningSeen) {
@@ -65,6 +75,10 @@ export function FieldHeader({ me }: { me: Me }) {
               </div>
 
               <div className="flex flex-col gap-6 px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+                {gate && (
+                  <FieldNav items={navItemsFor(me.role)} pendingCount={pendingCount} onNavigate={() => setMenuOpen(false)} />
+                )}
+
                 <p className="body-field break-words">
                   {accountLine(me)}
                   <span className="text-slate"> · {me.role_label}</span>
@@ -100,5 +114,54 @@ export function FieldHeader({ me }: { me: Me }) {
       </div>
       <SessionWarningBanner />
     </header>
+  )
+}
+
+/** Mục điều hướng của menu toàn màn: mỗi mục một link cao 48px, chữ `body-field`. Mục G1 kèm số
+ *  giao dịch chờ duyệt. */
+function FieldNav({
+  items,
+  pendingCount,
+  onNavigate,
+}: {
+  items: readonly NavItem[]
+  pendingCount: number | undefined
+  onNavigate: () => void
+}) {
+  const { t } = useTranslation()
+  const pathname = useRouterState({ select: (state) => state.location.pathname })
+
+  return (
+    <nav aria-label={t('shell.fieldMenu.nav')}>
+      <ul className="flex flex-col gap-1">
+        {items.map((item) => {
+          const label = t(item.labelKey)
+          return (
+            <li key={item.key}>
+              {/* Mục đang mở như mục đang chọn của subnav: nền mint, chữ 600. Đặt tay theo tiền tố
+                  (hồ sơ /cho-duyet/<id> cũng thuộc màn G1). */}
+              <Link
+                to={item.to}
+                aria-current={isUnder(pathname, item.prefix ?? item.to) ? 'page' : undefined}
+                onClick={onNavigate}
+                className={cn(
+                  'body-field flex min-h-12 items-center justify-between gap-3 rounded-md px-3 py-2 text-ink no-underline',
+                  'transition-[background-color] duration-(--m-out) ease-control motion-reduce:transition-none',
+                  'not-aria-[current=page]:hover:bg-mist hover:duration-(--m-in)',
+                  'aria-[current=page]:bg-mint aria-[current=page]:font-semibold aria-[current=page]:text-on-mint',
+                )}
+              >
+                <span className="min-w-0 break-words">
+                  {item.to === '/cho-duyet' && pendingCount !== undefined
+                    ? t('shell.fieldMenu.withCount', { label, count: pendingCount })
+                    : label}
+                </span>
+                <ChevronRight aria-hidden="true" className="size-5 shrink-0" />
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </nav>
   )
 }

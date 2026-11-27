@@ -470,7 +470,7 @@ test('AC, người bị khóa: tài khoản Cổng đang đăng nhập ở trìn
   // Người dùng Cổng đăng nhập ở trình duyệt khác và đang ở màn đầu.
   const user = await browser.newContext({ viewport: DESKTOP })
   const userPage = await user.newPage()
-  const password = await activate(userPage, created.username, created.password, /\/cong$/)
+  const password = await activate(userPage, created.username, created.password, /\/cho-duyet$/)
 
   // Điều độ/Quản trị khóa trên D11.
   await page.reload()
@@ -494,7 +494,7 @@ test('AC, người bị khóa: tài khoản Cổng đang đăng nhập ở trìn
   await panelButton(page, actions.unlock.submit).click()
   await expect(statusCell(page, created.username)).toHaveText(accounts.status.ACTIVE)
   await login(userPage, created.username, password)
-  await expect(userPage).toHaveURL(/\/cong$/)
+  await expect(userPage).toHaveURL(/\/cho-duyet$/)
   await user.close()
   await context.close()
 })

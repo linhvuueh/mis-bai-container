@@ -39,7 +39,11 @@ export const SCREENS = {
   // quyền (API `list_gate_transactions` còn cho GATE, Điều độ/Quản trị, Quản lý, nhưng màn của họ ở
   // story 3.2 và sau). K2 /giao-dich/dang-ky là trang con (`nested`): mục "Giao dịch" vẫn đang chọn.
   '/giao-dich': { titleKey: 'shell.screens.giao-dich', roles: ['CUSTOMER'], width: 'page', nested: true },
-  '/cong': { titleKey: 'shell.screens.cong', roles: ['GATE'] },
+  // G1 · Chờ duyệt (story 3.2 phần B), màn đầu của GATE trên điện thoại cho tới Epic 5: cùng vai trò
+  // với các dòng `approve_gate_transaction`, `reject_gate_transaction` của ma trận quyền. Hồ sơ
+  // /cho-duyet/<id> là trang con (`nested`). Mục menu "Chờ duyệt (n)" của menu toàn màn hiện trường
+  // (src/features/shell/field-header.tsx).
+  '/cho-duyet': { titleKey: 'shell.screens.cho-duyet', roles: ['GATE'], nested: true },
   '/cabin': { titleKey: 'shell.screens.cabin', roles: ['RTG_OPERATOR'] },
   // D1 · Tổng quan bãi (story 2.7): tập vai trò của dòng `get_yard_overview` trong ma trận quyền,
   // trừ GATE và Lái RTG (màn của họ ở Epic 4, 5). Quản lý chỉ xem (màn chỉ đọc). D2 (story 2.8):
@@ -120,7 +124,7 @@ export type ScreenPath = keyof typeof SCREENS
 /** Màn đầu và khung của từng vai trò (K1, màn đầu GATE, R1, D1, S1). */
 export const ROLE_SHELLS = {
   CUSTOMER: { home: '/giao-dich', frame: 'top-bar' },
-  GATE: { home: '/cong', frame: 'field' },
+  GATE: { home: '/cho-duyet', frame: 'field' },
   RTG_OPERATOR: { home: '/cabin', frame: 'field' },
   DISPATCHER_ADMIN: { home: '/bai', frame: 'top-bar' },
   // Quản lý vào D1 cho tới khi có S1 (Epic 8); /bao-cao vẫn là một mục menu.

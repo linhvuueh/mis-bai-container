@@ -85,7 +85,7 @@ const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
   MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich' },
-  GATE: { username: 'e2e-vao-thang', home: '/cong' },
+  GATE: { username: 'e2e-vao-thang', home: '/cho-duyet' },
   RTG_OPERATOR: { username: 'e2e-rtg', home: '/cabin' },
 }
 const OTHER_ROLES: readonly RoleKey[] = ['MANAGER', 'CUSTOMER', 'GATE', 'RTG_OPERATOR']
@@ -673,7 +673,7 @@ test('AC: tài khoản Cổng vừa tạo đăng nhập bằng mật khẩu tạ
   await userPage.getByLabel(`${common.initialPassword.newPassword} ${common.form.required}`, { exact: true }).fill(newPassword)
   await userPage.getByLabel(`${common.initialPassword.confirm} ${common.form.required}`, { exact: true }).fill(newPassword)
   await userPage.getByRole('button', { name: common.initialPassword.submit, exact: true }).click()
-  await expect(userPage).toHaveURL(/\/cong$/)
+  await expect(userPage).toHaveURL(/\/cho-duyet$/)
   await userContext.close()
 
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')

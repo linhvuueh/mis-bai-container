@@ -87,7 +87,8 @@
     "mainNav": "Điều hướng chính",
     "screens": {
       "giao-dich": "Giao dịch",
-      "cong": "Cổng",
+      "cho-duyet": "Chờ duyệt",
+      "ho-so-giao-dich": "Hồ sơ giao dịch",
       "cabin": "Cabin RTG",
       "bai": "Tổng quan bãi",
       "container": "Container",
@@ -120,7 +121,9 @@
     "fieldMenu": {
       "open": "Menu",
       "title": "Menu",
-      "close": "Đóng"
+      "close": "Đóng",
+      "nav": "Điều hướng",
+      "withCount": "{{label}} ({{count}})"
     },
     "sessionWarning": {
       "title": "Phiên sắp hết",
@@ -281,6 +284,36 @@
     "partial": "Đang hiện {{shown}}/{{count}} giao dịch",
     "toast": {
       "created": "Đã gửi đăng ký. Chờ GATE duyệt."
+    },
+    "approval": {
+      "listLabel": "Giao dịch chờ duyệt, cũ nhất trước",
+      "loading": "Đang tải giao dịch chờ duyệt…",
+      "error": "Không tải được danh sách chờ duyệt.",
+      "empty": "Không có giao dịch chờ duyệt.",
+      "partial": "Đang hiện {{shown}}/{{count}} giao dịch chờ duyệt",
+      "expectedDate": "Ngày dự kiến {{date}}",
+      "held": "Bị giữ",
+      "approved": "Đã duyệt {{code}}. Mã lượt {{truckVisit}}.",
+      "rejected": "Đã từ chối giao dịch của {{container}}.",
+      "detail": {
+        "loading": "Đang tải hồ sơ…",
+        "loadError": "Không tải được hồ sơ giao dịch.",
+        "notFound": "Không tìm thấy giao dịch này.",
+        "backToList": "Về danh sách chờ duyệt",
+        "condition": "Điều kiện container",
+        "eligible": "Đủ điều kiện",
+        "documents": "Chứng từ",
+        "company": "Doanh nghiệp",
+        "processedApproved": "Giao dịch này đã được xử lý: Đã duyệt {{code}}.",
+        "processedRejected": "Giao dịch này đã được xử lý: Từ chối: {{reason}}",
+        "approve": "Duyệt",
+        "approving": "Đang duyệt…",
+        "reject": "Từ chối",
+        "submitReject": "Gửi từ chối",
+        "rejecting": "Đang gửi từ chối…",
+        "cancel": "Hủy",
+        "rejectPlaceholder": "Ví dụ: Lệnh giao hàng đã hết hạn"
+      }
     },
     "form": {
       "lead": "Sau khi gửi, GATE duyệt giao dịch và cấp mã lượt cho xe.",

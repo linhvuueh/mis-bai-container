@@ -13,12 +13,13 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as BaiRouteImport } from './routes/bai'
 import { Route as BaoCaoRouteImport } from './routes/bao-cao'
 import { Route as CabinRouteImport } from './routes/cabin'
-import { Route as CongRouteImport } from './routes/cong'
+import { Route as ChoDuyetRouteImport } from './routes/cho-duyet'
 import { Route as ContainerRouteImport } from './routes/container'
 import { Route as DangNhapRouteImport } from './routes/dang-nhap'
 import { Route as GiaoDichRouteImport } from './routes/giao-dich'
 import { Route as NhatKyRouteImport } from './routes/nhat-ky'
 import { Route as BaiCodeRouteImport } from './routes/bai_.$code'
+import { Route as ChoDuyetIdRouteImport } from './routes/cho-duyet_.$id'
 import { Route as ContainerNumberRouteImport } from './routes/container_.$number'
 import { Route as DangNhapMatKhauMoiRouteImport } from './routes/dang-nhap_.mat-khau-moi'
 import { Route as GiaoDichDangKyRouteImport } from './routes/giao-dich_.dang-ky'
@@ -58,9 +59,9 @@ const CabinRoute = CabinRouteImport.update({
   path: '/cabin',
   getParentRoute: () => rootRouteImport,
 } as any)
-const CongRoute = CongRouteImport.update({
-  id: '/cong',
-  path: '/cong',
+const ChoDuyetRoute = ChoDuyetRouteImport.update({
+  id: '/cho-duyet',
+  path: '/cho-duyet',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ContainerRoute = ContainerRouteImport.update({
@@ -86,6 +87,11 @@ const NhatKyRoute = NhatKyRouteImport.update({
 const BaiCodeRoute = BaiCodeRouteImport.update({
   id: '/bai_/$code',
   path: '/bai/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChoDuyetIdRoute = ChoDuyetIdRouteImport.update({
+  id: '/cho-duyet_/$id',
+  path: '/cho-duyet/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ContainerNumberRoute = ContainerNumberRouteImport.update({
@@ -185,12 +191,13 @@ export interface FileRoutesByFullPath {
   '/bai': typeof BaiRoute
   '/bao-cao': typeof BaoCaoRoute
   '/cabin': typeof CabinRoute
-  '/cong': typeof CongRoute
+  '/cho-duyet': typeof ChoDuyetRoute
   '/container': typeof ContainerRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
   '/nhat-ky': typeof NhatKyRoute
   '/bai/$code': typeof BaiCodeRoute
+  '/cho-duyet/$id': typeof ChoDuyetIdRoute
   '/container/$number': typeof ContainerNumberRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
   '/giao-dich/dang-ky': typeof GiaoDichDangKyRoute
@@ -215,12 +222,13 @@ export interface FileRoutesByTo {
   '/bai': typeof BaiRoute
   '/bao-cao': typeof BaoCaoRoute
   '/cabin': typeof CabinRoute
-  '/cong': typeof CongRoute
+  '/cho-duyet': typeof ChoDuyetRoute
   '/container': typeof ContainerRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
   '/nhat-ky': typeof NhatKyRoute
   '/bai/$code': typeof BaiCodeRoute
+  '/cho-duyet/$id': typeof ChoDuyetIdRoute
   '/container/$number': typeof ContainerNumberRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
   '/giao-dich/dang-ky': typeof GiaoDichDangKyRoute
@@ -246,12 +254,13 @@ export interface FileRoutesById {
   '/bai': typeof BaiRoute
   '/bao-cao': typeof BaoCaoRoute
   '/cabin': typeof CabinRoute
-  '/cong': typeof CongRoute
+  '/cho-duyet': typeof ChoDuyetRoute
   '/container': typeof ContainerRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
   '/nhat-ky': typeof NhatKyRoute
   '/bai_/$code': typeof BaiCodeRoute
+  '/cho-duyet_/$id': typeof ChoDuyetIdRoute
   '/container_/$number': typeof ContainerNumberRoute
   '/dang-nhap_/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
   '/giao-dich_/dang-ky': typeof GiaoDichDangKyRoute
@@ -278,12 +287,13 @@ export interface FileRouteTypes {
     | '/bai'
     | '/bao-cao'
     | '/cabin'
-    | '/cong'
+    | '/cho-duyet'
     | '/container'
     | '/dang-nhap'
     | '/giao-dich'
     | '/nhat-ky'
     | '/bai/$code'
+    | '/cho-duyet/$id'
     | '/container/$number'
     | '/dang-nhap/mat-khau-moi'
     | '/giao-dich/dang-ky'
@@ -308,12 +318,13 @@ export interface FileRouteTypes {
     | '/bai'
     | '/bao-cao'
     | '/cabin'
-    | '/cong'
+    | '/cho-duyet'
     | '/container'
     | '/dang-nhap'
     | '/giao-dich'
     | '/nhat-ky'
     | '/bai/$code'
+    | '/cho-duyet/$id'
     | '/container/$number'
     | '/dang-nhap/mat-khau-moi'
     | '/giao-dich/dang-ky'
@@ -338,12 +349,13 @@ export interface FileRouteTypes {
     | '/bai'
     | '/bao-cao'
     | '/cabin'
-    | '/cong'
+    | '/cho-duyet'
     | '/container'
     | '/dang-nhap'
     | '/giao-dich'
     | '/nhat-ky'
     | '/bai_/$code'
+    | '/cho-duyet_/$id'
     | '/container_/$number'
     | '/dang-nhap_/mat-khau-moi'
     | '/giao-dich_/dang-ky'
@@ -369,12 +381,13 @@ export interface RootRouteChildren {
   BaiRoute: typeof BaiRoute
   BaoCaoRoute: typeof BaoCaoRoute
   CabinRoute: typeof CabinRoute
-  CongRoute: typeof CongRoute
+  ChoDuyetRoute: typeof ChoDuyetRoute
   ContainerRoute: typeof ContainerRoute
   DangNhapRoute: typeof DangNhapRoute
   GiaoDichRoute: typeof GiaoDichRoute
   NhatKyRoute: typeof NhatKyRoute
   BaiCodeRoute: typeof BaiCodeRoute
+  ChoDuyetIdRoute: typeof ChoDuyetIdRoute
   ContainerNumberRoute: typeof ContainerNumberRoute
   DangNhapMatKhauMoiRoute: typeof DangNhapMatKhauMoiRoute
   GiaoDichDangKyRoute: typeof GiaoDichDangKyRoute
@@ -425,11 +438,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof CabinRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/cong': {
-      id: '/cong'
-      path: '/cong'
-      fullPath: '/cong'
-      preLoaderRoute: typeof CongRouteImport
+    '/cho-duyet': {
+      id: '/cho-duyet'
+      path: '/cho-duyet'
+      fullPath: '/cho-duyet'
+      preLoaderRoute: typeof ChoDuyetRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/container': {
@@ -465,6 +478,13 @@ declare module '@tanstack/react-router' {
       path: '/bai/$code'
       fullPath: '/bai/$code'
       preLoaderRoute: typeof BaiCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cho-duyet_/$id': {
+      id: '/cho-duyet_/$id'
+      path: '/cho-duyet/$id'
+      fullPath: '/cho-duyet/$id'
+      preLoaderRoute: typeof ChoDuyetIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/container_/$number': {
@@ -601,12 +621,13 @@ const rootRouteChildren: RootRouteChildren = {
   BaiRoute: BaiRoute,
   BaoCaoRoute: BaoCaoRoute,
   CabinRoute: CabinRoute,
-  CongRoute: CongRoute,
+  ChoDuyetRoute: ChoDuyetRoute,
   ContainerRoute: ContainerRoute,
   DangNhapRoute: DangNhapRoute,
   GiaoDichRoute: GiaoDichRoute,
   NhatKyRoute: NhatKyRoute,
   BaiCodeRoute: BaiCodeRoute,
+  ChoDuyetIdRoute: ChoDuyetIdRoute,
   ContainerNumberRoute: ContainerNumberRoute,
   DangNhapMatKhauMoiRoute: DangNhapMatKhauMoiRoute,
   GiaoDichDangKyRoute: GiaoDichDangKyRoute,

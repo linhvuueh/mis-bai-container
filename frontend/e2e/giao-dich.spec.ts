@@ -68,7 +68,7 @@ const FORM_URL = /\/giao-dich\/dang-ky$/
 type RoleKey = 'CUSTOMER' | 'GATE'
 const SESSIONS: Record<RoleKey, { username: string; home: string; viewport: { width: number; height: number } }> = {
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich', viewport: DESKTOP },
-  GATE: { username: 'e2e-vao-thang', home: '/cong', viewport: PHONE },
+  GATE: { username: 'e2e-vao-thang', home: '/cho-duyet', viewport: PHONE },
 }
 
 /** "Bây giờ" của máy chủ trong các test dùng API giả: 10:00 26/11/2026 giờ Việt Nam. */

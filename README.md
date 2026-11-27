@@ -73,7 +73,7 @@ MIS_ROOT_PASSWORD=<mật khẩu tạm, chỉ dùng local>
 | Tên đăng nhập | Tên hiển thị | Vai trò | Màn đầu |
 |---|---|---|---|
 | `milu` | Milu (giả lập) | Khách hàng | Giao dịch (`/giao-dich`) |
-| `miko` | Miko | Cổng | Cổng (`/cong`) |
+| `miko` | Miko | Cổng | G1 · Chờ duyệt (`/cho-duyet`) |
 | `milo` | Milo | Lái RTG | Cabin RTG (`/cabin`) |
 | `misu` | Misu | Điều độ/Quản trị | Tổng quan bãi (`/bai`) |
 | `mina` | Mina | Quản lý | Tổng quan bãi (`/bai`; Báo cáo `/bao-cao` là mục menu thứ hai, tới khi có S1) |

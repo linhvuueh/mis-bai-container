@@ -69,7 +69,7 @@ type RoleKey = 'GATE' | 'DISPATCHER_ADMIN' | 'MANAGER'
 const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
   MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
-  GATE: { username: 'e2e-vao-thang', home: '/cong' },
+  GATE: { username: 'e2e-vao-thang', home: '/cho-duyet' },
 }
 
 const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
@@ -872,7 +872,7 @@ test('quyền: GATE mở /container và /container/<số> thấy X1 không có q
     const url = new URL(request.url())
     if (url.pathname.startsWith(LIST_PATH)) calls.push(url.pathname)
   })
-  await page.goto('/cong')
+  await page.goto('/cho-duyet')
   await expect(searchBox(page)).toHaveCount(0)
   for (const path of ['/container', '/container/TCXU0759543']) {
     await page.goto(path)

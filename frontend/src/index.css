@@ -20,6 +20,10 @@
    landing) đặt class `light`: token và biến thể `dark:` không áp vào bên trong nó. */
 @custom-variant dark (&:is(.dark *):not(:is(.light, .light *)));
 
+/* Điện thoại xoay ngang (cabin gắn giá, GATE; EXPERIENCE.md Responsive): thấp và nằm ngang. Màn
+   hiện trường đưa nút từ thanh đáy sang cột phải (src/components/ui/field-actions.tsx). */
+@custom-variant field-landscape (@media (orientation: landscape) and (max-height: 500px));
+
 /* ---------------------------------------------------------------------------------
    Token màu: giá trị lấy nguyên từ DESIGN.md (colors). Hậu tố -dark của DESIGN.md
    là giá trị trong `.dark`. Component chỉ dùng token, không viết mã màu rời.
@@ -370,6 +374,15 @@
   letter-spacing: 0.01em;
 }
 
+/* Mã cỡ lớn ở hiện trường (DESIGN.md mono-key): số container, mã lượt mà GATE đọc to cho tài xế. */
+@utility mono-key {
+  font-family: var(--font-mono);
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+}
+
 /* Hoa văn gạch chéo 135° của bậc heatmap 95–100% (DESIGN.md heatmap-block step-5), phủ lên
    nền bậc 5; cũng dùng cho mẫu bậc 5 của chú giải. */
 @utility heatmap-hatch {
@@ -404,6 +417,16 @@
 
   html.dark {
     color-scheme: dark;
+  }
+
+  /* Ô nhận focus không nằm dưới thanh đáy hiện trường (EXPERIENCE.md "Focus không bị che"):
+     chiều cao thanh do src/components/ui/field-actions.tsx đặt; xoay ngang thì không có thanh. */
+  html {
+    scroll-padding-bottom: var(--field-bar-height, 0px);
+
+    @variant field-landscape {
+      scroll-padding-bottom: 0px;
+    }
   }
 
   .light {

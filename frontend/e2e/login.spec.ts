@@ -26,7 +26,7 @@ const common = JSON.parse(
     entry: Record<'noi-bo' | 'khach-hang', { heading: string; group: string }>
   }
   shell: {
-    screens: { cong: string }
+    screens: { 'cho-duyet': string }
     fieldMenu: { open: string }
     account: { logout: string }
   }
@@ -37,9 +37,9 @@ const common = JSON.parse(
 // Tài khoản e2e không mang cờ phải đổi mật khẩu, tạo lại trước mỗi lần chạy bằng
 // manage.py reset_e2e_accounts với mật khẩu MIS_E2E_PASSWORD (.envs/.local/.django).
 // Không dùng tài khoản gốc: nó mang cờ, đăng nhập là sang bước đặt mật khẩu mới.
-// Vai trò GATE: màn đầu /cong, header hiện trường có nút "Menu" (menu toàn màn).
+// Vai trò GATE: màn đầu /cho-duyet (G1 · Chờ duyệt), header hiện trường có nút "Menu" (menu toàn màn).
 const DIRECT_USERNAME = 'e2e-vao-thang'
-const DIRECT_HOME = /\/cong$/
+const DIRECT_HOME = /\/cho-duyet$/
 const E2E_PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DIRECT_ROLE_LABEL = 'Cổng'
 // Tài khoản gốc do compose/local/django/start tạo từ cùng file env.
@@ -116,7 +116,7 @@ test('đăng nhập tài khoản không có cờ, đăng xuất từ menu toàn 
   await submitLogin(page, DIRECT_USERNAME, E2E_PASSWORD)
 
   await expect(page).toHaveURL(DIRECT_HOME)
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens.cong)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens['cho-duyet'])
   await expect(page.getByRole('banner').getByText(DIRECT_ROLE_LABEL, { exact: true })).toBeVisible()
 
   const cookies = await page.context().cookies()
@@ -129,8 +129,8 @@ test('đăng nhập tài khoản không có cờ, đăng xuất từ menu toàn 
 
   // Thêm một mục lịch sử mới của màn đầu (URL khác thì trình duyệt mới thêm mục, tải lại
   // cả trang): Back sau đăng xuất quay về đúng một trang đã đăng nhập.
-  await page.goto('/cong?lan=2')
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens.cong)
+  await page.goto('/cho-duyet?lan=2')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens['cho-duyet'])
 
   // Tài khoản e2e chưa có tên nên menu hiện tên đăng nhập.
   await fieldMenuButton(page).click()
@@ -144,7 +144,7 @@ test('đăng nhập tài khoản không có cờ, đăng xuất từ menu toàn 
   await expect(page.getByText(DIRECT_USERNAME)).toHaveCount(0)
   await expect(fieldMenuButton(page)).toHaveCount(0)
 
-  await page.goto('/cong')
+  await page.goto('/cho-duyet')
   await expect(page).toHaveURL(/\/dang-nhap$/)
 
   // Phiên đã hủy ở máy chủ: allauth báo chưa đăng nhập, API Ninja trả 401 dạng chung.
@@ -251,10 +251,10 @@ test('trang khôi phục từ bfcache sau khi đăng xuất ở tab khác thì v
   page,
 }) => {
   await loginDirect(page)
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens.cong)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens['cho-duyet'])
 
   const other = await context.newPage()
-  await other.goto('/cong')
+  await other.goto('/cho-duyet')
   await logoutFromFieldMenu(other)
   await expect(other).toHaveURL(/\/dang-nhap$/)
 

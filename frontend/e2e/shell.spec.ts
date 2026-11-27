@@ -46,10 +46,10 @@ const common = JSON.parse(
   }
   errors: { network: string }
   yardOverview: { map: { heading: string } }
-  gateTransactions: { tableLabel: string; empty: string }
+  gateTransactions: { tableLabel: string; empty: string; approval: { listLabel: string; empty: string } }
 }
 
-type Screen = 'giao-dich' | 'cong' | 'cabin' | 'bai' | 'bao-cao'
+type Screen = 'giao-dich' | 'cho-duyet' | 'cabin' | 'bai' | 'bao-cao'
 type RoleKey = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANAGER'
 
 // Bảng màn đầu của spec (src/features/shell/screens.ts là bản trong code). Nhãn vai trò do
@@ -59,7 +59,7 @@ const ROLES: Record<
   { username: string; screen: Screen; frame: 'top-bar' | 'field'; label: string }
 > = {
   CUSTOMER: { username: 'e2e-khach-hang', screen: 'giao-dich', frame: 'top-bar', label: 'Khách hàng' },
-  GATE: { username: 'e2e-vao-thang', screen: 'cong', frame: 'field', label: 'Cổng' },
+  GATE: { username: 'e2e-vao-thang', screen: 'cho-duyet', frame: 'field', label: 'Cổng' },
   RTG_OPERATOR: { username: 'e2e-rtg', screen: 'cabin', frame: 'field', label: 'Lái RTG' },
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', screen: 'bai', frame: 'top-bar', label: 'Điều độ/Quản trị' },
   // Quản lý vào D1 cho tới khi có S1 (story 2.7); "Báo cáo" là mục menu thứ hai.
@@ -70,7 +70,7 @@ const ROLE_KEYS = Object.keys(ROLES) as RoleKey[]
  *  lý (story 2.7), S1 (Báo cáo) chỉ Quản lý. */
 const SCREEN_ROLES: Record<Screen, readonly RoleKey[]> = {
   'giao-dich': ['CUSTOMER'],
-  cong: ['GATE'],
+  'cho-duyet': ['GATE'],
   cabin: ['RTG_OPERATOR'],
   bai: ['DISPATCHER_ADMIN', 'MANAGER'],
   'bao-cao': ['MANAGER'],
@@ -201,6 +201,13 @@ for (const role of ROLE_KEYS) {
         .or(page.getByText(common.gateTransactions.empty, { exact: true }))
       await expect(k1).toBeVisible()
       await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
+    } else if (screen === 'cho-duyet') {
+      // G1 đã có màn thật (story 3.2 phần B): danh sách thẻ chờ duyệt, hoặc câu trống của G1.
+      const g1 = page
+        .getByRole('list', { name: common.gateTransactions.approval.listLabel, exact: true })
+        .or(page.getByText(common.gateTransactions.approval.empty, { exact: true }))
+      await expect(g1).toBeVisible()
+      await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
     } else {
       await expect(page.getByRole('main').getByText(common.shell.emptyState, { exact: true })).toBeVisible()
     }
@@ -318,7 +325,7 @@ test('header hiện trường: tên vai trò, nút "Menu"; dialog có Sáng/Tố
 test('X1: sai vai trò thì "không có quyền" trong khung của vai trò; link về màn đầu', async ({
   browser,
 }) => {
-  // GATE mở /bai: X1 không có quyền trong khung của GATE, link về /cong.
+  // GATE mở /bai: X1 không có quyền trong khung của GATE, link về /cho-duyet.
   const gate = await openAs(browser, 'GATE')
   await gate.page.goto('/bai')
   await expect(gate.page).toHaveURL(/\/bai$/)
@@ -329,11 +336,11 @@ test('X1: sai vai trò thì "không có quyền" trong khung của vai trò; lin
   await expect(gate.page.getByText('403')).toHaveCount(0)
   await expect(gate.page.getByText(common.shell.emptyState)).toHaveCount(0)
   // Đổi màn: focus vào h1 mới, tiêu đề đổi theo.
-  await gate.page.getByRole('link', { name: fill(common.x1.backTo, { page: common.shell.screens.cong }) }).click()
+  await gate.page.getByRole('link', { name: fill(common.x1.backTo, { page: common.shell.screens['cho-duyet'] }) }).click()
   await expect(gate.page).toHaveURL(homeUrl('GATE'))
-  await expect(heading(gate.page)).toHaveText(common.shell.screens.cong)
+  await expect(heading(gate.page)).toHaveText(common.shell.screens['cho-duyet'])
   await expect(heading(gate.page)).toBeFocused()
-  await expect(gate.page).toHaveTitle(title(common.shell.screens.cong))
+  await expect(gate.page).toHaveTitle(title(common.shell.screens['cho-duyet']))
   await gate.context.close()
 })
 
@@ -484,7 +491,7 @@ test('tiếp cận: "Bỏ qua tới nội dung", focus h1, document.title, thứ
 
   // Hiện trường: link bỏ qua rồi nút "Menu".
   const gate = await openAs(browser, 'GATE')
-  await gate.page.goto('/cong')
+  await gate.page.goto('/cho-duyet')
   await expect(heading(gate.page)).toBeFocused()
   await tabOutOfPage(gate.page)
   await gate.page.keyboard.press('Tab')
@@ -648,7 +655,7 @@ test('sắp hết phiên ở hiện trường: banner-warning role="alert" trong
   const message = await warningMessage(page)
   const state = { extended: false }
   await mockNearExpiry(page, state)
-  await page.goto('/cong')
+  await page.goto('/cho-duyet')
 
   // Không tương tác: banner vẫn hiện.
   const header = page.getByRole('banner')
@@ -681,8 +688,8 @@ test('menu toàn màn hiện trường đang mở thì tự đóng khi cảnh b�
   await page.route(SESSION_API, (route) => route.fulfill({ json: body() }))
   // Bấm "Menu" là một tương tác (heartbeat): gia hạn giả trả cùng hạn với GET /api/session.
   await page.route(EXTEND_API, (route) => route.fulfill({ json: body() }))
-  await page.goto('/cong')
-  await expect(heading(page)).toHaveText(common.shell.screens.cong)
+  await page.goto('/cho-duyet')
+  await expect(heading(page)).toHaveText(common.shell.screens['cho-duyet'])
 
   const header = page.getByRole('banner')
   const menuButton = header.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })
@@ -732,25 +739,27 @@ test('heartbeat ở hiện trường: tương tác gửi extend tối đa 1 lầ
     heartbeats += 1
     return route.continue()
   })
-  await openTracked(page, '/cong')
-  await expect(heading(page)).toHaveText(common.shell.screens.cong)
+  await openTracked(page, '/cho-duyet')
+  await expect(heading(page)).toHaveText(common.shell.screens['cho-duyet'])
   expect(heartbeats).toBe(0)
 
   // Một loạt chạm và phím: một heartbeat.
   const firstExtend = page.waitForResponse((response) => response.url().endsWith('/api/session/extend'))
+  // Chạm vào lề của <main> (góc trên trái), không trúng thẻ G1 nào (thẻ là link mở hồ sơ).
   const main = page.getByRole('main')
-  await main.click()
-  await main.click()
+  const corner = { position: { x: 4, y: 4 } }
+  await main.click(corner)
+  await main.click(corner)
   await page.keyboard.press('Shift')
   await expect.poll(() => heartbeats).toBe(1)
   // Chờ lần gia hạn đầu xong rồi mới tua đồng hồ: heartbeat đến hạn khi lần trước còn đang gửi
   // thì dùng chung request đó (src/lib/session.ts `extend`), máy bận sẽ đếm thiếu một lần.
   await firstExtend
-  await main.click()
+  await main.click(corner)
 
   // Còn trong khoảng chờ: tương tác tiếp không gửi thêm.
   await page.clock.runFor(interval / 2)
-  await main.click()
+  await main.click(corner)
   await page.keyboard.press('Shift')
   await page.clock.runFor(interval / 2 - 5000)
   expect(heartbeats).toBe(1)
@@ -795,7 +804,7 @@ test('next: ngoài, C2 hoặc màn vai trò không xem được thì bỏ, về 
     'javascript:alert(1)',
     'bai',
     '/dang-nhap',
-    '/cong',
+    '/cho-duyet',
     '/khong-co',
   ]) {
     await page.goto(`/dang-nhap?next=${encodeURIComponent(next)}`)

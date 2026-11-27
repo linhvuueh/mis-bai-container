@@ -13,6 +13,9 @@ import { cn } from '@/lib/utils'
 // Chưa có lý do (rỗng hoặc chỉ khoảng trắng, `hasReason`) thì nút lưu của khối mang
 // `aria-disabled` và đứng cạnh dòng `ReasonMissingNote` ("Cần lý do để lưu"), nối bằng
 // `aria-describedby`.
+//
+// Cỡ `field` (màn hiện trường G1, G5): ô cao 48px, nhãn `label-field`, dòng lỗi, gợi ý và
+// "Cần lý do để lưu" 15px.
 
 /** Bằng giới hạn của máy chủ (độ dài cột `AuditEntry.reason`). */
 export const REASON_MAX_LENGTH = 500
@@ -34,10 +37,20 @@ type ReasonFieldProps = Omit<
   error?: string
   /** Nhận focus ngay khi ô xuất hiện (khối vừa mở). */
   focusOnMount?: boolean
+  /** `default` (máy tính) hoặc `field` (hiện trường). */
+  size?: 'default' | 'field'
   className?: string
 }
 
-function ReasonField({ value, onChange, error, focusOnMount = false, className, ...props }: ReasonFieldProps) {
+function ReasonField({
+  value,
+  onChange,
+  error,
+  focusOnMount = false,
+  size = 'default',
+  className,
+  ...props
+}: ReasonFieldProps) {
   const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
   // Chỉ đọc một lần lúc ô xuất hiện.
@@ -59,6 +72,8 @@ function ReasonField({ value, onChange, error, focusOnMount = false, className, 
       onChange={(event) => onChange(event.target.value)}
       error={error}
       hint={t('reasonField.hint', { max: REASON_MAX_LENGTH })}
+      size={size}
+      messageSize={size}
       className={cn('w-full', className)}
       {...props}
     />
@@ -66,10 +81,19 @@ function ReasonField({ value, onChange, error, focusOnMount = false, className, 
 }
 
 /** Dòng "Cần lý do để lưu" cạnh nút lưu đang chờ lý do; `id` cho `aria-describedby` của nút. */
-function ReasonMissingNote({ id, className }: { id: string; className?: string }) {
+function ReasonMissingNote({
+  id,
+  size = 'default',
+  className,
+}: {
+  id: string
+  /** `field`: chữ 15px (hiện trường). */
+  size?: 'default' | 'field'
+  className?: string
+}) {
   const { t } = useTranslation()
   return (
-    <span id={id} className={cn('body-sm text-slate', className)}>
+    <span id={id} className={cn(size === 'field' ? 'label-field' : 'body-sm', 'text-slate', className)}>
       {t('reasonField.missing')}
     </span>
   )
