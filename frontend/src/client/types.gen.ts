@@ -281,6 +281,21 @@ export type ActorKind = 'USER' | 'API_KEY' | 'SYSTEM';
 export type AlertKind = 'ATTRIBUTE_MISMATCH' | 'VGM_EXCEEDED' | 'SEAL_MISMATCH' | 'CONTAINER_MISMATCH' | 'HC_VIOLATION';
 
 /**
+ * AlertResolveIn
+ *
+ * Body của gỡ cảnh báo (story 3.4). Không gửi body (hoặc body null) cũng là thiếu
+ * lý do: 422 REASON_REQUIRED.
+ */
+export type AlertResolveIn = {
+    /**
+     * Reason
+     *
+     * Lý do, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
+};
+
+/**
  * AuditEntryOut
  */
 export type AuditEntryOut = {
@@ -929,6 +944,10 @@ export type CompanyRefOut = {
  */
 export type ContainerConditionOut = {
     /**
+     * Cờ hải quan: CLEARED (đã thông quan), NOT_CLEARED (chưa đủ).
+     */
+    customs_status: CustomsStatus;
+    /**
      * Held
      *
      * Container đang "Bị giữ".
@@ -992,6 +1011,76 @@ export type ContainerEventOut = {
      * Nguồn gợi ý ô (vd. OPTIMIZER); không có thì null.
      */
     suggestion_source: string | null;
+};
+
+/**
+ * ContainerFactsAlertOut
+ *
+ * Một cảnh báo đang mở của container.
+ */
+export type ContainerFactsAlertOut = {
+    /**
+     * Detail
+     *
+     * Câu tiếng Việt cho người đọc.
+     */
+    detail: string;
+    /**
+     * Id
+     *
+     * Id cảnh báo; dùng để gỡ.
+     */
+    id: number;
+    kind: AlertKind;
+};
+
+/**
+ * ContainerFactsOut
+ *
+ * Cờ hải quan, điều kiện và cảnh báo đang mở của một lượt container, sau khi đổi
+ * (đọc lúc trả lời).
+ */
+export type ContainerFactsOut = {
+    /**
+     * Container Id
+     *
+     * Id lượt container.
+     */
+    container_id: number;
+    /**
+     * Cờ hải quan: CLEARED (đã thông quan), NOT_CLEARED (chưa đủ).
+     */
+    customs_status: CustomsStatus;
+    /**
+     * Held
+     *
+     * Container đang "Bị giữ".
+     */
+    held: boolean;
+    /**
+     * Held Reasons
+     *
+     * Lý do bị giữ; rỗng khi không bị giữ.
+     */
+    held_reasons: Array<TransactionHoldReasonOut>;
+    /**
+     * Number
+     *
+     * Số container dạng lưu: liền, chữ hoa.
+     */
+    number: string;
+    /**
+     * Number Display
+     *
+     * Dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    number_display: string;
+    /**
+     * Open Alerts
+     *
+     * Cảnh báo đang mở, theo thứ tự mở.
+     */
+    open_alerts: Array<ContainerFactsAlertOut>;
 };
 
 /**
@@ -1300,6 +1389,24 @@ export type ContainerVisitOut = {
  * Trạng thái hải quan.
  */
 export type CustomsStatus = 'CLEARED' | 'NOT_CLEARED';
+
+/**
+ * CustomsStatusIn
+ *
+ * Body của đổi cờ hải quan (story 3.4).
+ */
+export type CustomsStatusIn = {
+    /**
+     * Reason
+     *
+     * Lý do, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
+    /**
+     * Cờ mới: CLEARED (đã thông quan), NOT_CLEARED (chưa đủ).
+     */
+    status: CustomsStatus;
+};
 
 /**
  * EquipmentCreateIn
@@ -1920,6 +2027,12 @@ export type OpenAlertOut = {
      * Câu tiếng Việt cho người đọc.
      */
     detail: string;
+    /**
+     * Id
+     *
+     * Id cảnh báo; dùng cho `POST /api/containers/{container_id}/alerts/{alert_id}/resolve` (gỡ cảnh báo).
+     */
+    id: number;
     kind: AlertKind;
 };
 
@@ -3300,6 +3413,68 @@ export type ListContainersResponses = {
 };
 
 export type ListContainersResponse = ListContainersResponses[keyof ListContainersResponses];
+
+export type ResolveContainerAlertData = {
+    body?: AlertResolveIn | null;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Container Id
+         */
+        container_id: number;
+        /**
+         * Alert Id
+         */
+        alert_id: number;
+    };
+    query?: never;
+    url: '/api/containers/{container_id}/alerts/{alert_id}/resolve';
+};
+
+export type ResolveContainerAlertResponses = {
+    /**
+     * OK
+     */
+    200: ContainerFactsOut;
+};
+
+export type ResolveContainerAlertResponse = ResolveContainerAlertResponses[keyof ResolveContainerAlertResponses];
+
+export type SetCustomsStatusData = {
+    body: CustomsStatusIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Container Id
+         */
+        container_id: number;
+    };
+    query?: never;
+    url: '/api/containers/{container_id}/customs-status';
+};
+
+export type SetCustomsStatusResponses = {
+    /**
+     * OK
+     */
+    200: ContainerFactsOut;
+};
+
+export type SetCustomsStatusResponse = SetCustomsStatusResponses[keyof SetCustomsStatusResponses];
 
 export type GetContainerData = {
     body?: never;

@@ -195,7 +195,7 @@ function twoVisits() {
           { code: 'NOT_CLEARED', message: 'Chưa đủ điều kiện qua khu vực giám sát.' },
           { code: 'OPEN_ALERT', message: 'Container còn cảnh báo mở: Sai seal.' },
         ],
-        open_alerts: [{ kind: 'SEAL_MISMATCH', detail: 'Seal thực tế VN 88413 khác seal khai báo VN 88412.' }],
+        open_alerts: [{ id: 501, kind: 'SEAL_MISMATCH', detail: 'Seal thực tế VN 88413 khác seal khai báo VN 88412.' }],
         events: [eventJson(90, 'PLACE', { dst: slotJson('F5-32-1-1'), occurred_at: '2026-11-25T05:01:00Z' })],
       }),
       visitJson(number, {

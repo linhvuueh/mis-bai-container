@@ -86,8 +86,8 @@ def test_blank_columns_are_none_and_dg_has_its_class():
 
 def test_held_export_not_cleared_and_open_alerts_in_opening_order():
     box = create_container(container_number(2), vgm_kg=20_000)
-    create_alert(box, "SEAL_MISMATCH", detail="Seal lệch.")
-    create_alert(box, "VGM_EXCEEDED", detail="VGM vượt.")
+    seal = create_alert(box, "SEAL_MISMATCH", detail="Seal lệch.")
+    vgm = create_alert(box, "VGM_EXCEEDED", detail="VGM vượt.")
     create_alert(box, "CONTAINER_MISMATCH", detail="Đã gỡ.", status="RESOLVED")
 
     facts = services.panel_facts([box.pk])[box.pk]
@@ -98,8 +98,12 @@ def test_held_export_not_cleared_and_open_alerts_in_opening_order():
     assert facts.held_reasons[0].code == HoldCode.NOT_CLEARED
     assert facts.held_reasons[0].message == NOT_CLEARED
     assert facts.open_alerts == (
-        services.OpenAlert(kind=AlertKind.SEAL_MISMATCH, detail="Seal lệch."),
-        services.OpenAlert(kind=AlertKind.VGM_EXCEEDED, detail="VGM vượt."),
+        services.OpenAlert(
+            id=seal.pk,
+            kind=AlertKind.SEAL_MISMATCH,
+            detail="Seal lệch.",
+        ),
+        services.OpenAlert(id=vgm.pk, kind=AlertKind.VGM_EXCEEDED, detail="VGM vượt."),
     )
 
 

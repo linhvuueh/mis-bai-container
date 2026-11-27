@@ -1,6 +1,9 @@
 """Lớp services của `common` (AD-2, AD-28).
 
 Transaction, khóa, nạp dữ liệu, gọi rules, ghi ORM.
+
+`clean_reason` (story 3.4 phần A, chuyển từ `gate.services`): lý do bắt buộc của thao
+tác ghi (từ chối giao dịch, đổi cờ hải quan, gỡ cảnh báo), báo lỗi bằng `DomainError`.
 """
 
 from __future__ import annotations
@@ -20,7 +23,11 @@ from django.utils import timezone
 
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
+from mis.common.errors import ERROR_MESSAGES
+from mis.common.errors import DomainError
+from mis.common.errors import ErrorCode
 from mis.common.models import WorkerHeartbeat
+from mis.common.rules import reason as reason_rules
 from mis.common.rules.sessions import is_session_expired
 from mis.common.rules.sessions import session_expires_at
 from mis.common.rules.tasks import is_stale
@@ -226,6 +233,30 @@ def end_user_sessions(user_id: int) -> int:
     ]
     deleted, _ = Session.objects.filter(session_key__in=keys).delete()
     return deleted
+
+
+# ------------------------------------------------------------------------------------
+# Lý do bắt buộc của thao tác ghi (story 3.2, dùng chung từ story 3.4 phần A).
+# ------------------------------------------------------------------------------------
+
+
+def clean_reason(reason: str | None) -> str:
+    """Lý do đã chuẩn hóa (`common.rules.reason`). Thiếu, rỗng hay chỉ có khoảng
+    trắng: 422 `REASON_REQUIRED` ở trường `reason`; quá 500 ký tự hay có ký tự NUL:
+    422 `VALIDATION_ERROR` ở trường `reason`. Không đọc CSDL: services gọi trước khi
+    khóa."""
+    reason = reason_rules.normalize_reason(reason)
+    if not reason:
+        raise DomainError(
+            ErrorCode.REASON_REQUIRED,
+            fields={reason_rules.REASON: [ERROR_MESSAGES[ErrorCode.REASON_REQUIRED]]},
+        )
+    if errors := reason_rules.check_reason(reason):
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={reason_rules.REASON: errors},
+        )
+    return reason
 
 
 # ------------------------------------------------------------------------------------

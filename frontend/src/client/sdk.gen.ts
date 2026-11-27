@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, CommitImportData, CommitImportResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateVesselVisitData, CreateVesselVisitResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, RejectGateTransactionData, RejectGateTransactionResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
+import type { ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, CommitImportData, CommitImportResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateVesselVisitData, CreateVesselVisitResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, RejectGateTransactionData, RejectGateTransactionResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -253,6 +253,58 @@ export const listContainers = <ThrowOnError extends boolean = false>(options?: O
         }],
     url: '/api/containers',
     ...options
+});
+
+/**
+ * Resolve Container Alert
+ *
+ * Gỡ một cảnh báo đang mở của lượt container, kèm lý do. Trả cờ, điều kiện và
+ * cảnh báo còn mở sau khi gỡ. Gỡ được ở mọi giai đoạn của lượt (kể cả đã rời cảng,
+ * đã hủy, đang trên xe), khác với đổi cờ hải quan.
+ *
+ * Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Lý do quá dài:
+ * 422 VALIDATION_ERROR ở `reason`. Không có lượt, hoặc cảnh báo không thuộc lượt: 404.
+ * Cảnh báo đã gỡ (kể cả khi người khác vừa gỡ): 409 INVALID_TRANSITION. Cảnh báo
+ * HC_VIOLATION mà container vẫn vi phạm HC ở ô hiện tại: 409 INVALID_TRANSITION (dời
+ * container sang ô hợp lệ, hệ thống tự gỡ).
+ */
+export const resolveContainerAlert = <ThrowOnError extends boolean = false>(options: Options<ResolveContainerAlertData, ThrowOnError>): RequestResult<ResolveContainerAlertResponses, unknown, ThrowOnError> => (options.client ?? client).post<ResolveContainerAlertResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/containers/{container_id}/alerts/{alert_id}/resolve',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Set Customs Status
+ *
+ * Đổi cờ hải quan của một lượt container (id lượt), kèm lý do. Trả cờ, điều kiện
+ * ("Bị giữ" kèm lý do) và cảnh báo đang mở sau khi đổi. Cờ không đổi thì trả như cũ,
+ * không ghi nhật ký.
+ *
+ * Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Lý do quá dài:
+ * 422 VALIDATION_ERROR ở `reason`. Không có lượt: 404. Lượt không còn mở (đã rời cảng,
+ * đã hủy, đang trên xe): 409 INVALID_TRANSITION.
+ */
+export const setCustomsStatus = <ThrowOnError extends boolean = false>(options: Options<SetCustomsStatusData, ThrowOnError>): RequestResult<SetCustomsStatusResponses, unknown, ThrowOnError> => (options.client ?? client).post<SetCustomsStatusResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/containers/{container_id}/customs-status',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**

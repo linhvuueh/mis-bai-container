@@ -8,6 +8,8 @@ import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự gh
 nhất: `import_arrival_visit` tự ghi AuditEntry của lượt nó tạo hay sửa.
 - `ensure_visit`: nơi duy nhất tạo lượt; dùng lại lượt đang mở khi tương thích.
 - `open_alert`: mở một Alert, bỏ qua nếu đã có Alert OPEN cùng loại, cùng `data`.
+- `lock_open_alert`, `resolve_alert`: khóa, gỡ một Alert OPEN kèm lý do (story 3.4);
+  `open_alert_data`: `data` các Alert OPEN một loại của lượt.
 - `set_stage`: đổi giai đoạn theo bảng chuyển (khóa dòng trước khi kiểm).
 - `set_customs_status`: đặt cờ hải quan (story 2.6; Epic 3 dùng lại).
 - `lock_container`: khóa dòng một lượt (`yard.services` gọi sau khóa block).
@@ -55,6 +57,7 @@ from django.db.models import OuterRef
 from django.db.models import Q
 from django.db.models import Subquery
 from django.db.models.functions import Coalesce
+from django.utils import timezone
 
 from mis.audit import services as audit_services
 from mis.catalog import services as catalog_services
@@ -341,6 +344,67 @@ def open_alert(
     )
 
 
+def lock_open_alert(alert_id: int, container_id: int) -> Alert:
+    """Alert OPEN `alert_id` của lượt `container_id` (hàm lõi, story 3.4): khóa dòng
+    Container rồi dòng Alert (`FOR UPDATE`) rồi mới kiểm. Lượt không tồn tại, hay Alert
+    không có hoặc thuộc lượt khác: 404 `NOT_FOUND`; Alert không còn OPEN: 409
+    `INVALID_TRANSITION`. Không ghi gì; bên gọi đọc `kind` để quyết có gỡ không."""
+    require_transaction()
+    lock_container(container_id)
+    alert = (
+        Alert.objects.select_for_update()
+        .filter(pk=alert_id, container_id=container_id)
+        .first()
+    )
+    if alert is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if alert.status != AlertStatus.OPEN.value:
+        raise DomainError(ErrorCode.INVALID_TRANSITION, visit_rules.ALERT_NOT_OPEN)
+    return alert
+
+
+def open_alert_data(container_id: int, kind: AlertKind) -> dict[int, Any]:
+    """`data` của các Alert OPEN loại `kind` của lượt, theo id (id tăng); một câu SQL.
+    Chỉ đọc; `yard.services.revalidate` dùng để gỡ hay thay Alert HC_VIOLATION cũ."""
+    rows = (
+        Alert.objects.filter(
+            container_id=container_id,
+            kind=AlertKind(kind).value,
+            status=AlertStatus.OPEN.value,
+        )
+        .order_by("pk")
+        .values_list("pk", "data")
+    )
+    return dict(rows)
+
+
+def resolve_alert(
+    alert_id: int,
+    container_id: int,
+    *,
+    by: int | None,
+    reason: str,
+) -> Alert:
+    """Gỡ một Alert OPEN của lượt `container_id` (hàm lõi; story 3.4, FR-06): đặt
+    RESOLVED, thời điểm gỡ, người gỡ (`by`, id tài khoản; None với tác nhân SYSTEM) và
+    lý do (bên gọi đã chuẩn hóa và kiểm). Trả Alert đã gỡ.
+
+    Khóa dòng Container rồi dòng Alert (`FOR UPDATE`) trước khi kiểm, nên hai lần gỡ
+    đồng thời cùng một Alert chạy lần lượt: lần sau thấy RESOLVED. Lượt không tồn tại,
+    hay Alert không có hoặc thuộc lượt khác: 404 `NOT_FOUND`; Alert không còn OPEN: 409
+    `INVALID_TRANSITION`. Không ghi AuditEntry: điểm vào gọi hàm này tự ghi.
+    """
+    alert = lock_open_alert(alert_id, container_id)
+    alert.status = AlertStatus.RESOLVED.value
+    alert.resolved_at = timezone.now()
+    alert.resolved_by_id = by
+    alert.resolve_reason = reason
+    alert.save(
+        update_fields=["status", "resolved_at", "resolved_by", "resolve_reason"],
+    )
+    return alert
+
+
 # ---------------------------------------------------------------------------
 # Import container (FR-25, FR-05; story 2.11 phần A).
 # ---------------------------------------------------------------------------
@@ -350,6 +414,8 @@ ACTION_CONTAINER_VISIT_CREATE = "CONTAINER_VISIT_CREATE"
 ACTION_CONTAINER_VISIT_UPDATE = "CONTAINER_VISIT_UPDATE"
 # Khóa của nhật ký: các Alert vừa mở (theo loại) khi ghi lượt.
 AUDIT_ALERTS_OPENED = "alerts_opened"
+# Khóa của nhật ký: các Alert hệ thống vừa tự gỡ (theo loại; story 3.4, HC_VIOLATION).
+AUDIT_ALERTS_RESOLVED = "alerts_resolved"
 # Cột của Container đọc cho `open_visits`.
 _OPEN_VISIT_COLUMNS = ("pk", "number", "stage", "direction", *_ATTRIBUTE_COLUMN_NAMES)
 
@@ -764,8 +830,10 @@ def container_eligibility(
 
 @dataclass(frozen=True, slots=True)
 class OpenAlert:
-    """Một Alert đang mở: loại và câu tiếng Việt cho người đọc."""
+    """Một Alert đang mở: id (để gỡ, story 3.4), loại và câu tiếng Việt cho người
+    đọc."""
 
+    id: int
     kind: AlertKind
     detail: str
 
@@ -841,19 +909,20 @@ def panel_facts(
     return result
 
 
-type _OwnAlerts = list[tuple[str, str, object]]
+type _OwnAlerts = list[tuple[int, str, str, object]]
 
 
 def _open_alerts_by_container(ids: list[int]) -> dict[int, _OwnAlerts]:
-    """`(loại, câu, data)` các Alert OPEN theo lượt, theo thứ tự mở; một câu SQL."""
+    """`(id, loại, câu, data)` các Alert OPEN theo lượt, theo thứ tự mở; một câu
+    SQL."""
     alerts: dict[int, _OwnAlerts] = {}
     open_alerts = (
         Alert.objects.filter(container_id__in=ids, status=AlertStatus.OPEN.value)
         .order_by("container_id", "pk")
-        .values_list("container_id", "kind", "detail", "data")
+        .values_list("container_id", "pk", "kind", "detail", "data")
     )
-    for container_id, kind, detail, data in open_alerts:
-        alerts.setdefault(container_id, []).append((kind, detail, data))
+    for container_id, alert_id, kind, detail, data in open_alerts:
+        alerts.setdefault(container_id, []).append((alert_id, kind, detail, data))
     return alerts
 
 
@@ -863,14 +932,15 @@ def _evaluate_with(
     limit: int,
 ) -> eligibility_rules.Eligibility:
     return eligibility_rules.evaluate(
-        _eligibility_facts(container, [(kind, data) for kind, _, data in own]),
+        _eligibility_facts(container, [(kind, data) for _, kind, _, data in own]),
         max_vgm_kg=limit,
     )
 
 
 def _open_alert_views(own: _OwnAlerts) -> tuple[OpenAlert, ...]:
     return tuple(
-        OpenAlert(kind=AlertKind(kind), detail=detail) for kind, detail, _ in own
+        OpenAlert(id=alert_id, kind=AlertKind(kind), detail=detail)
+        for alert_id, kind, detail, _ in own
     )
 
 

@@ -24,6 +24,8 @@ from mis.common.pagination import DEFAULT_LIMIT
 from mis.common.pagination import MAX_LIMIT
 from mis.containers.rules.eligibility import HoldCode
 from mis.containers.rules.facts import CargoKind
+from mis.containers.rules.visit import AlertKind
+from mis.containers.rules.visit import CustomsStatus
 from mis.gate.rules.transaction import DOCUMENT_MAX_LENGTH
 from mis.gate.rules.transaction import TransactionKind
 from mis.gate.rules.transaction import TransactionOrdering
@@ -37,6 +39,8 @@ MAX_OFFSET = 2**63 - 1 - MAX_LIMIT
 # khoảng thì 422, không 500.
 MAX_ID = 2**63 - 1
 TransactionIdPath = PathEx[int, P(ge=1, le=MAX_ID)]
+ContainerIdPath = PathEx[int, P(ge=1, le=MAX_ID)]
+AlertIdPath = PathEx[int, P(ge=1, le=MAX_ID)]
 VesselVisitId = Annotated[StrictInt, Field(ge=1, le=MAX_ID)]
 
 NOT_FOR_KIND_NOTE = (
@@ -227,6 +231,9 @@ class TransactionHoldReasonOut(Schema):
 class ContainerConditionOut(Schema):
     """Điều kiện hiện tại của container của giao dịch (đọc lúc gọi API)."""
 
+    customs_status: CustomsStatus = Field(
+        description="Cờ hải quan: CLEARED (đã thông quan), NOT_CLEARED (chưa đủ).",
+    )
     held: bool = Field(description='Container đang "Bị giữ".')
     held_reasons: list[TransactionHoldReasonOut] = Field(
         description="Lý do bị giữ; rỗng khi không bị giữ.",
@@ -316,4 +323,55 @@ class TransactionRejectIn(Schema):
             "thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán và "
             "hiện cho Khách hàng."
         ),
+    )
+
+
+# Không đặt ràng buộc ở schema cho `reason`: thiếu hay rỗng là 422 REASON_REQUIRED, quá
+# dài là 422 VALIDATION_ERROR ở `reason`, cả hai do services kiểm (như từ chối).
+REASON_DESCRIPTION = (
+    "Lý do, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng "
+    "thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán."
+)
+
+
+class CustomsStatusIn(Schema):
+    """Body của đổi cờ hải quan (story 3.4)."""
+
+    status: CustomsStatus = Field(
+        description="Cờ mới: CLEARED (đã thông quan), NOT_CLEARED (chưa đủ).",
+    )
+    reason: str | None = Field(None, description=REASON_DESCRIPTION)
+
+
+class AlertResolveIn(Schema):
+    """Body của gỡ cảnh báo (story 3.4). Không gửi body (hoặc body null) cũng là thiếu
+    lý do: 422 REASON_REQUIRED."""
+
+    reason: str | None = Field(None, description=REASON_DESCRIPTION)
+
+
+class ContainerFactsAlertOut(Schema):
+    """Một cảnh báo đang mở của container."""
+
+    id: int = Field(description="Id cảnh báo; dùng để gỡ.")
+    kind: AlertKind
+    detail: str = Field(description="Câu tiếng Việt cho người đọc.")
+
+
+class ContainerFactsOut(Schema):
+    """Cờ hải quan, điều kiện và cảnh báo đang mở của một lượt container, sau khi đổi
+    (đọc lúc trả lời)."""
+
+    container_id: int = Field(description="Id lượt container.")
+    number: str = Field(description="Số container dạng lưu: liền, chữ hoa.")
+    number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
+    customs_status: CustomsStatus = Field(
+        description="Cờ hải quan: CLEARED (đã thông quan), NOT_CLEARED (chưa đủ).",
+    )
+    held: bool = Field(description='Container đang "Bị giữ".')
+    held_reasons: list[TransactionHoldReasonOut] = Field(
+        description="Lý do bị giữ; rỗng khi không bị giữ.",
+    )
+    open_alerts: list[ContainerFactsAlertOut] = Field(
+        description="Cảnh báo đang mở, theo thứ tự mở.",
     )

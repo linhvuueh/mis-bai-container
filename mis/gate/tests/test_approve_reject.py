@@ -182,6 +182,7 @@ def test_approve_a_held_container_is_allowed_and_shows_the_hold():
     body = response.json()
     assert body["status"] == "APPROVED"
     assert body["container_condition"] == {
+        "customs_status": "NOT_CLEARED",
         "held": True,
         "held_reasons": [
             {"code": "NOT_CLEARED", "message": eligibility_rules.NOT_CLEARED},
@@ -194,7 +195,11 @@ def test_eligible_container_is_not_held():
 
     body = client_for(Role.GATE).get(f"{URL}/{transaction_id}").json()
 
-    assert body["container_condition"] == {"held": False, "held_reasons": []}
+    assert body["container_condition"] == {
+        "customs_status": "CLEARED",
+        "held": False,
+        "held_reasons": [],
+    }
     assert body["code"] is None
     assert body["truck_visit_code"] is None
     assert body["decided_at"] is None

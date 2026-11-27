@@ -117,7 +117,7 @@ function transactionJson(id: number, extra: Record<string, unknown> = {}) {
     expected_date: '2026-11-27',
     truck_visit_code: `LX-${String(id + 500).padStart(6, '0')}`,
     reject_reason: null,
-    container_condition: { held: false, held_reasons: [] },
+    container_condition: { customs_status: 'CLEARED', held: false, held_reasons: [] },
     // 03:15 UTC là 10:15 giờ Việt Nam.
     decided_at: '2026-11-28T03:15:00Z',
     decided_by: ME,

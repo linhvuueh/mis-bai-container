@@ -133,7 +133,7 @@ interface ContainerJson {
   deliver_eligible: boolean
   held: boolean
   held_reasons: { code: string; message: string }[]
-  open_alerts: { kind: string; detail: string }[]
+  open_alerts: { id: number; kind: string; detail: string }[]
   imdg_class: string | null
   set_temperature_c: number | null
   pod: string | null
@@ -221,7 +221,7 @@ const ALERTED = () =>
     load_eligible: false,
     held: true,
     held_reasons: [{ code: 'OPEN_ALERT', message: 'Container còn cảnh báo mở: Sai seal.' }],
-    open_alerts: [{ kind: 'SEAL_MISMATCH', detail: 'Seal thực tế VN 88413 khác seal khai báo VN 88412.' }],
+    open_alerts: [{ id: 501, kind: 'SEAL_MISMATCH', detail: 'Seal thực tế VN 88413 khác seal khai báo VN 88412.' }],
   })
 
 /** Mặt cắt bay 31 mẫu: 22 container (R2T1 bị giữ, R3T1 có cảnh báo), R5T4 và R6T4 giữ chỗ cho
@@ -729,7 +729,7 @@ test('panel theo loại hàng và dữ liệu thiếu: nhập bị giữ, rỗng
       { code: 'OPEN_ALERT', message: 'Container còn cảnh báo mở: Sai seal.' },
       { code: 'OPEN_ALERT', message: 'Container còn cảnh báo mở: VGM vượt mức.' },
     ],
-    open_alerts: [{ kind: 'NEW_KIND', detail: 'Cảnh báo loại mới.' }],
+    open_alerts: [{ id: 502, kind: 'NEW_KIND', detail: 'Cảnh báo loại mới.' }],
   })
   const cells: CellJson[] = [
     { ...occupied(1, 1, imported), position: { cause: 'FUTURE_CAUSE', occurred_at: SEEDED_AT, suggestion_source: null } },

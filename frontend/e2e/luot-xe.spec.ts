@@ -191,7 +191,7 @@ function transactionJson(id: number, extra: Record<string, unknown> = {}) {
     expected_date: '2026-11-27',
     truck_visit_code: null,
     reject_reason: null,
-    container_condition: { held: false, held_reasons: [] },
+    container_condition: { customs_status: 'CLEARED', held: false, held_reasons: [] },
     decided_at: null,
     decided_by: null,
     created_at: '2026-11-26T02:00:00Z',
@@ -202,6 +202,7 @@ function transactionJson(id: number, extra: Record<string, unknown> = {}) {
 /** Mã `HoldCode` thật (mis/containers/rules/eligibility.py). Hai cảnh báo mở cùng mã OPEN_ALERT (mỗi
  *  loại Alert một lý do): danh sách lý do không được trùng khóa. */
 const HELD = {
+  customs_status: 'NOT_CLEARED',
   held: true,
   held_reasons: [
     { code: 'NOT_CLEARED', message: 'Chưa đủ điều kiện qua khu vực giám sát (cờ hải quan "Chưa đủ").' },
@@ -245,7 +246,7 @@ const ROWS = [
     container_number: 'OOLU1234568',
     container_number_display: 'OOLU 123456 8',
     document_no: 'LTR-0459',
-    container_condition: { held: true, held_reasons: [HELD.held_reasons[0]] },
+    container_condition: { customs_status: 'NOT_CLEARED', held: true, held_reasons: [HELD.held_reasons[0]] },
   }),
 ]
 

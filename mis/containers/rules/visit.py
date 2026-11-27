@@ -9,7 +9,8 @@ DEPARTED/VOID); lượt đã xong thì lượt sau cùng số là dòng mới.
   (`VisitPurpose`); không được thì `visit_conflict_message`.
 - `merge_attributes`: dùng lại lượt có thuộc tính khác: trường trống thì điền, trường
   đã có giá trị khác thì giữ giá trị cũ và báo lệch (không ghi đè ngầm);
-  `mismatch_alert`, `vgm_alert` là câu và dữ liệu của Alert.
+  `mismatch_alert`, `vgm_alert`, `hc_violation_alert` (story 3.4) là câu và dữ liệu
+  của Alert.
 - `check_transition`: bảng chuyển `stage`.
 - `VisitOrdering`: các thứ tự của danh sách lượt (story 2.9).
 
@@ -35,6 +36,7 @@ from mis.containers.rules.iso6346 import format_number_display
 from mis.containers.rules.iso6346 import normalize_number
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from collections.abc import Mapping
 
 type FieldErrors = dict[str, list[str]]
@@ -625,6 +627,34 @@ def vgm_alert(vgm_kg: int, max_vgm_kg: int) -> tuple[str, dict[str, Any]]:
     """(`detail`, `data`) của Alert VGM_EXCEEDED."""
     detail = f"VGM {_format_kg(vgm_kg)} kg vượt mức tối đa {_format_kg(max_vgm_kg)} kg."
     return detail, {"vgm_kg": vgm_kg, "max_vgm_kg": max_vgm_kg}
+
+
+# Bằng độ dài cột `Alert.detail` (test so với model).
+ALERT_DETAIL_MAX_LENGTH = 500
+ELLIPSIS = "…"
+# 409 khi gỡ một Alert đã gỡ (story 3.4).
+ALERT_NOT_OPEN = "Cảnh báo này đã được gỡ."
+# 409 khi gỡ Alert HC_VIOLATION mà claim của container vẫn vi phạm (story 3.4).
+HC_STILL_VIOLATED = (
+    "Vi phạm HC vẫn còn. Dời container sang ô hợp lệ rồi cảnh báo tự gỡ."
+)
+# Lý do tự động khi hệ thống gỡ Alert HC_VIOLATION (tác nhân SYSTEM, story 3.4).
+HC_AUTO_RESOLVED = "Hệ thống tự gỡ: vi phạm HC đã hết."
+HC_AUTO_REPLACED = "Hệ thống tự gỡ: mã HC vi phạm đã đổi, thay bằng cảnh báo mới."
+
+
+def hc_violation_alert(
+    violations: Iterable[tuple[str, str]],
+) -> tuple[str, dict[str, Any]]:
+    """(`detail`, `data`) của Alert HC_VIOLATION (story 3.4, `yard.services.revalidate`)
+    từ các `(mã HC, câu)` theo thứ tự nhân HC trả: `detail` ghép các câu (cắt còn
+    `ALERT_DETAIL_MAX_LENGTH` ký tự, kết thúc bằng "…" khi dài quá), `data` =
+    `{"codes": [mã HC]}`."""
+    pairs = list(violations)
+    detail = " ".join(message for _, message in pairs)
+    if len(detail) > ALERT_DETAIL_MAX_LENGTH:
+        detail = detail[: ALERT_DETAIL_MAX_LENGTH - len(ELLIPSIS)] + ELLIPSIS
+    return detail, {"codes": [code for code, _ in pairs]}
 
 
 # ---------------------------------------------------------------------------

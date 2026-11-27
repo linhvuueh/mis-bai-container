@@ -253,6 +253,12 @@ class HoldReasonOut(Schema):
 class OpenAlertOut(Schema):
     """Một cảnh báo đang mở."""
 
+    id: int = Field(
+        description=(
+            "Id cảnh báo; dùng cho `POST /api/containers/{container_id}/alerts/"
+            "{alert_id}/resolve` (gỡ cảnh báo)."
+        ),
+    )
     kind: AlertKind
     detail: str = Field(description="Câu tiếng Việt cho người đọc.")
 

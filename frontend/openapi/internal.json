@@ -422,6 +422,25 @@
         "title": "AlertKind",
         "type": "string"
       },
+      "AlertResolveIn": {
+        "description": "Body của gỡ cảnh báo (story 3.4). Không gửi body (hoặc body null) cũng là thiếu\nlý do: 422 REASON_REQUIRED.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.",
+            "title": "Reason"
+          }
+        },
+        "title": "AlertResolveIn",
+        "type": "object"
+      },
       "AuditEntryOut": {
         "properties": {
           "action": {
@@ -1358,6 +1377,10 @@
       "ContainerConditionOut": {
         "description": "Điều kiện hiện tại của container của giao dịch (đọc lúc gọi API).",
         "properties": {
+          "customs_status": {
+            "$ref": "#/components/schemas/CustomsStatus",
+            "description": "Cờ hải quan: CLEARED (đã thông quan), NOT_CLEARED (chưa đủ)."
+          },
           "held": {
             "description": "Container đang \"Bị giữ\".",
             "title": "Held",
@@ -1373,6 +1396,7 @@
           }
         },
         "required": [
+          "customs_status",
           "held",
           "held_reasons"
         ],
@@ -1471,6 +1495,87 @@
           "occurred_at"
         ],
         "title": "ContainerEventOut",
+        "type": "object"
+      },
+      "ContainerFactsAlertOut": {
+        "description": "Một cảnh báo đang mở của container.",
+        "properties": {
+          "detail": {
+            "description": "Câu tiếng Việt cho người đọc.",
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id cảnh báo; dùng để gỡ.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AlertKind"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "detail"
+        ],
+        "title": "ContainerFactsAlertOut",
+        "type": "object"
+      },
+      "ContainerFactsOut": {
+        "description": "Cờ hải quan, điều kiện và cảnh báo đang mở của một lượt container, sau khi đổi\n(đọc lúc trả lời).",
+        "properties": {
+          "container_id": {
+            "description": "Id lượt container.",
+            "title": "Container Id",
+            "type": "integer"
+          },
+          "customs_status": {
+            "$ref": "#/components/schemas/CustomsStatus",
+            "description": "Cờ hải quan: CLEARED (đã thông quan), NOT_CLEARED (chưa đủ)."
+          },
+          "held": {
+            "description": "Container đang \"Bị giữ\".",
+            "title": "Held",
+            "type": "boolean"
+          },
+          "held_reasons": {
+            "description": "Lý do bị giữ; rỗng khi không bị giữ.",
+            "items": {
+              "$ref": "#/components/schemas/TransactionHoldReasonOut"
+            },
+            "title": "Held Reasons",
+            "type": "array"
+          },
+          "number": {
+            "description": "Số container dạng lưu: liền, chữ hoa.",
+            "title": "Number",
+            "type": "string"
+          },
+          "number_display": {
+            "description": "Dạng hiển thị, vd. `TCXU 075954 3`.",
+            "title": "Number Display",
+            "type": "string"
+          },
+          "open_alerts": {
+            "description": "Cảnh báo đang mở, theo thứ tự mở.",
+            "items": {
+              "$ref": "#/components/schemas/ContainerFactsAlertOut"
+            },
+            "title": "Open Alerts",
+            "type": "array"
+          }
+        },
+        "required": [
+          "container_id",
+          "number",
+          "number_display",
+          "customs_status",
+          "held",
+          "held_reasons",
+          "open_alerts"
+        ],
+        "title": "ContainerFactsOut",
         "type": "object"
       },
       "ContainerListItemOut": {
@@ -1927,6 +2032,32 @@
         ],
         "title": "CustomsStatus",
         "type": "string"
+      },
+      "CustomsStatusIn": {
+        "description": "Body của đổi cờ hải quan (story 3.4).",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.",
+            "title": "Reason"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CustomsStatus",
+            "description": "Cờ mới: CLEARED (đã thông quan), NOT_CLEARED (chưa đủ)."
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "CustomsStatusIn",
+        "type": "object"
       },
       "EquipmentCreateIn": {
         "description": "Thêm một thiết bị: mã và loại. Trạng thái bắt đầu là ACTIVE.",
@@ -2781,11 +2912,17 @@
             "title": "Detail",
             "type": "string"
           },
+          "id": {
+            "description": "Id cảnh báo; dùng cho `POST /api/containers/{container_id}/alerts/{alert_id}/resolve` (gỡ cảnh báo).",
+            "title": "Id",
+            "type": "integer"
+          },
           "kind": {
             "$ref": "#/components/schemas/AlertKind"
           }
         },
         "required": [
+          "id",
           "kind",
           "detail"
         ],
@@ -5114,6 +5251,148 @@
           }
         ],
         "summary": "List Containers",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/containers/{container_id}/alerts/{alert_id}/resolve": {
+      "post": {
+        "description": "Gỡ một cảnh báo đang mở của lượt container, kèm lý do. Trả cờ, điều kiện và\ncảnh báo còn mở sau khi gỡ. Gỡ được ở mọi giai đoạn của lượt (kể cả đã rời cảng,\nđã hủy, đang trên xe), khác với đổi cờ hải quan.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Lý do quá dài:\n422 VALIDATION_ERROR ở `reason`. Không có lượt, hoặc cảnh báo không thuộc lượt: 404.\nCảnh báo đã gỡ (kể cả khi người khác vừa gỡ): 409 INVALID_TRANSITION. Cảnh báo\nHC_VIOLATION mà container vẫn vi phạm HC ở ô hiện tại: 409 INVALID_TRANSITION (dời\ncontainer sang ô hợp lệ, hệ thống tự gỡ).",
+        "operationId": "resolve_container_alert",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "container_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Container Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "alert_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Alert Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AlertResolveIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerFactsOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Resolve Container Alert",
+        "tags": [
+          "containers"
+        ]
+      }
+    },
+    "/api/containers/{container_id}/customs-status": {
+      "post": {
+        "description": "Đổi cờ hải quan của một lượt container (id lượt), kèm lý do. Trả cờ, điều kiện\n(\"Bị giữ\" kèm lý do) và cảnh báo đang mở sau khi đổi. Cờ không đổi thì trả như cũ,\nkhông ghi nhật ký.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Lý do quá dài:\n422 VALIDATION_ERROR ở `reason`. Không có lượt: 404. Lượt không còn mở (đã rời cảng,\nđã hủy, đang trên xe): 409 INVALID_TRANSITION.",
+        "operationId": "set_customs_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "container_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Container Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CustomsStatusIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContainerFactsOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Set Customs Status",
         "tags": [
           "containers"
         ]

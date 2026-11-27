@@ -175,6 +175,8 @@ def test_current_rows():
         "get_truck_visit": frozenset(
             {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
         ),
+        "set_customs_status": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
+        "resolve_container_alert": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -650,6 +652,20 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "/api/truck-visits/LX-999999",
         None,
         HTTPStatus.NOT_FOUND,
+    ),
+    # Cờ hải quan, gỡ cảnh báo (story 3.4 phần A). Không gửi Idempotency-Key: 422, không
+    # đổi gì.
+    "set_customs_status": (
+        "post",
+        "/api/containers/999999999/customs-status",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "resolve_container_alert": (
+        "post",
+        "/api/containers/999999999/alerts/999999999/resolve",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
 }
 

@@ -137,7 +137,7 @@ interface TransactionJson {
   reject_reason: string | null
   container_number: string
   container_number_display: string
-  container_condition: { held: boolean; held_reasons: { code: string; message: string }[] }
+  container_condition: { customs_status: string; held: boolean; held_reasons: { code: string; message: string }[] }
 }
 
 /** Khách hàng e2e đăng ký một giao dịch hạ rỗng thật qua API. */
@@ -193,7 +193,7 @@ function transactionJson(id: number, extra: Record<string, unknown> = {}) {
     expected_date: '2026-11-27',
     truck_visit_code: null,
     reject_reason: null,
-    container_condition: { held: false, held_reasons: [] },
+    container_condition: { customs_status: 'CLEARED', held: false, held_reasons: [] },
     decided_at: null,
     decided_by: null,
     created_at: '2026-11-26T02:00:00Z',
@@ -202,6 +202,7 @@ function transactionJson(id: number, extra: Record<string, unknown> = {}) {
 }
 
 const HELD = {
+  customs_status: 'NOT_CLEARED',
   held: true,
   held_reasons: [
     { code: 'CUSTOMS_NOT_CLEARED', message: 'Chưa đủ điều kiện qua khu vực giám sát (cờ hải quan "Chưa đủ").' },

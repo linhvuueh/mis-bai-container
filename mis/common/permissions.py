@@ -132,6 +132,12 @@ PERMISSIONS: dict[str, Rule] = {
     "get_truck_visit": frozenset(
         {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
     ),
+    # FR-05, FR-06 (PRD §6): đổi cờ hải quan và gỡ cảnh báo của container, kèm lý do
+    # (story 3.4): GATE và Điều độ/Quản trị ghi. Quản lý chỉ xem (qua tra cứu
+    # container); Khách hàng chỉ xem cờ qua giao dịch của doanh nghiệp mình; Lái RTG
+    # không có quyền.
+    "set_customs_status": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
+    "resolve_container_alert": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
 }
 
 

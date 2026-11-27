@@ -17,6 +17,10 @@ kiểm bằng nhân HC (`rules.hc`), ghi `SlotClaim`, ghi đúng một Operation
 trong cùng transaction. Không ghi AuditEntry: điểm vào tự quyết. `yard` không đọc ORM
 của `containers`, `catalog`, `audit`: chỉ gọi services của chúng.
 
+Dữ kiện container đổi (story 3.4 phần A, qua `operations`): `lock_container_block` khóa
+block của claim `OCCUPIED` rồi dòng Container; `hc_violations_of` kiểm lại claim đó;
+`revalidate` giữ Alert HC_VIOLATION khớp kết quả (mở, thay, hoặc tự gỡ).
+
 Đọc (không cần transaction), cho `reporting`:
 - `occupancy_by_block` (story 2.7) đếm claim `OCCUPIED` theo block và theo bay cho
   tổng quan bãi;
@@ -55,7 +59,9 @@ from mis.common.locks import LockNamespace
 from mis.common.locks import advisory_xact_lock
 from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
+from mis.containers.rules import visit as visit_rules
 from mis.containers.rules.visit import STAGE_LABELS
+from mis.containers.rules.visit import AlertKind
 from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
 from mis.yard.models import CLAIM_SLOT
@@ -657,6 +663,112 @@ def remove(
         source=source,
         event_id=event_id,
         orphaned=result.orphaned,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Kiểm lại claim khi dữ kiện container đổi (AD-4; story 3.4 phần A). Đi qua
+# `operations` (gate không import yard).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Revalidation:
+    """Kết quả `revalidate`: vi phạm HC của claim `OCCUPIED` với dữ kiện mới (rỗng khi
+    hợp lệ hoặc không có claim), loại các Alert vừa mở và loại các Alert hệ thống vừa
+    tự gỡ (rỗng khi không có)."""
+
+    violations: tuple[hc.HcViolation, ...] = ()
+    alerts_opened: tuple[AlertKind, ...] = ()
+    alerts_resolved: tuple[AlertKind, ...] = ()
+
+
+def lock_container_block(container_id: int) -> None:
+    """Khóa trước của điểm vào đổi dữ kiện container (hàm lõi): khóa block của claim
+    `OCCUPIED` của container (nếu có, `lock_blocks`), rồi khóa dòng Container (thứ tự
+    ở `common/locks.py`). Container vừa bị dời sang block khác giữa lúc đọc và lúc khóa
+    thì thử lại như `place`/`move`/`remove` (hết lượt: 409 `CONFLICT_RETRY`). Lượt
+    không tồn tại: 404 `NOT_FOUND`."""
+    require_transaction()
+    _lock(container_id, None)
+
+
+def hc_violations_of(container_id: int) -> tuple[hc.HcViolation, ...]:
+    """Vi phạm HC hiện tại của claim `OCCUPIED` của container (hàm lõi; rỗng khi không
+    có claim hoặc claim hợp lệ): bỏ claim khỏi bãi dự kiến của block rồi kiểm lại
+    `Place` cùng ô (`rules.hc.claim_violations`). Chỉ kiểm claim của chính container.
+    Khóa block rồi dòng Container như `lock_container_block` (đã giữ thì không chờ
+    thêm). Không ghi gì."""
+    require_transaction()
+    locked = _lock(container_id, None)
+    claim = locked.claim
+    if claim is None:
+        return ()
+    yard = _yard(locked.block_ids)
+    return hc.claim_violations(
+        yard.projection,
+        _slot_of(claim, yard),
+        max_vgm_kg=settings.MIS_MAX_VGM_KG,
+    )
+
+
+def revalidate(container_id: int) -> Revalidation:
+    """Kiểm lại claim `OCCUPIED` của container với dữ kiện hiện tại và giữ Alert
+    HC_VIOLATION khớp thực tế bãi (hàm lõi; gọi sau khi dữ kiện đổi, qua
+    `operations.services.on_facts_changed`).
+
+    1. Vi phạm hiện tại: `hc_violations_of` (không có claim thì rỗng).
+    2. Alert HC_VIOLATION đang mở mà không còn vi phạm (kể cả khi không còn claim),
+       hoặc mã HC khác (`data` khác): hệ thống tự gỡ (`containers.services
+       .resolve_alert`, tác nhân SYSTEM nên không có người gỡ, lý do tự động).
+    3. Có vi phạm mà chưa có Alert OPEN cùng `data` thì mở Alert HC_VIOLATION
+       (`containers.services.open_alert`, `data` = `{"codes": [mã HC]}`, `detail` ghép
+       câu của từng HC). Nhờ bước 2, tối đa một Alert HC_VIOLATION mở.
+    Không từ chối dữ kiện, không dời container.
+
+    Giới hạn: chỉ kiểm claim của chính container. Dữ kiện đổi có thể làm claim của
+    container lân cận vi phạm (vd. HC-2, HC-7); kiểm các claim đó, và claim `RESERVED`,
+    là việc của Epic 4. Không ghi AuditEntry: điểm vào tự ghi (`alerts_opened`,
+    `alerts_resolved`).
+    """
+    require_transaction()
+    violations = hc_violations_of(container_id)
+    wanted: dict[str, object] | None = None
+    detail = ""
+    if violations:
+        detail, wanted = visit_rules.hc_violation_alert(
+            (violation.code.value, violation.message) for violation in violations
+        )
+    resolved: list[AlertKind] = []
+    current = containers_services.open_alert_data(container_id, AlertKind.HC_VIOLATION)
+    for alert_id, data in current.items():
+        if data == wanted:
+            continue
+        containers_services.resolve_alert(
+            alert_id,
+            container_id,
+            by=None,
+            reason=(
+                visit_rules.HC_AUTO_RESOLVED
+                if wanted is None
+                else visit_rules.HC_AUTO_REPLACED
+            ),
+        )
+        resolved.append(AlertKind.HC_VIOLATION)
+    opened: tuple[AlertKind, ...] = ()
+    if wanted is not None:
+        alert = containers_services.open_alert(
+            container_id,
+            AlertKind.HC_VIOLATION,
+            detail=detail,
+            data=wanted,
+        )
+        if alert is not None:
+            opened = (AlertKind.HC_VIOLATION,)
+    return Revalidation(
+        violations=violations,
+        alerts_opened=opened,
+        alerts_resolved=tuple(resolved),
     )
 
 

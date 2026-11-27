@@ -381,7 +381,11 @@ def test_events_belong_to_their_own_visit():
 def test_held_export_with_open_seal_alert():
     create_default_blocks()
     container = in_yard("F5-31-1-1", NUMBER, vgm_kg=20_000)
-    create_alert(container, "SEAL_MISMATCH", detail="Seal khai lệch seal thực tế.")
+    seal = create_alert(
+        container,
+        "SEAL_MISMATCH",
+        detail="Seal khai lệch seal thực tế.",
+    )
     create_alert(container, "VGM_EXCEEDED", detail="Đã gỡ.", status="RESOLVED")
 
     [item] = get(f"/{NUMBER}")["visits"]
@@ -394,8 +398,13 @@ def test_held_export_with_open_seal_alert():
         "NOT_CLEARED",
         "OPEN_ALERT",
     ]
+    # `id` để gỡ cảnh báo từ D7 (story 3.4).
     assert item["open_alerts"] == [
-        {"kind": "SEAL_MISMATCH", "detail": "Seal khai lệch seal thực tế."},
+        {
+            "id": seal.pk,
+            "kind": "SEAL_MISMATCH",
+            "detail": "Seal khai lệch seal thực tế.",
+        },
     ]
     eligibility = containers_services.container_eligibility(container)
     assert [reason.message for reason in eligibility.held_reasons] == [

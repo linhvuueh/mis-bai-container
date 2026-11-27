@@ -25,6 +25,16 @@ Duyệt, từ chối (story 3.2 phần A), GATE:
   thì VOID (`containers.services.set_stage`).
 Không chặn duyệt theo điều kiện container (FR-04: GATE tự đánh giá).
 
+Đổi dữ kiện container (story 3.4 phần A), GATE và Điều độ/Quản trị:
+- `update_container_facts` (lõi `update_container_facts_core`, AD-4): điểm vào cho thao
+  tác của người dùng đổi dữ kiện ảnh hưởng điều kiện xếp/giao hoặc HC (cờ hải quan, gỡ
+  cảnh báo; sau này VGM, reefer, IMDG). Trình tự: khóa (block qua `operations`, rồi
+  Container) → ghi `containers` → `operations.services.on_facts_changed` →
+  `complete_pickup` (Epic 5) → nhật ký. Lý do bắt buộc (`common.services.clean_reason`).
+  Ngoại lệ: import container (`containers.services.import_arrival_visit` /
+  `ensure_visit`) vẫn điền VGM, seal... vào lượt đang mở mà không qua điểm vào này;
+  import cờ hải quan (story 3.5) thì đi qua đây.
+
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
 """
@@ -34,6 +44,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import assert_never
 
 from django.conf import settings
 from django.db import IntegrityError
@@ -49,24 +60,30 @@ from mis.common.codes import next_code
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
 from mis.common.entrypoint import sqlstate
-from mis.common.errors import ERROR_MESSAGES
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
-from mis.common.rules import reason as reason_rules
+from mis.common.services import clean_reason
 from mis.containers import services as containers_services
 from mis.containers.rules.facts import CargoKind
 from mis.containers.rules.iso6346 import format_number_display
+from mis.containers.rules.visit import HC_STILL_VIOLATED
+from mis.containers.rules.visit import AlertKind
+from mis.containers.rules.visit import CustomsStatus
 from mis.containers.rules.visit import Stage
 from mis.containers.rules.visit import VisitPurpose
 from mis.gate.models import OPEN_TRANSACTION_UNIQUE
 from mis.gate.models import GateTransaction
 from mis.gate.models import TruckVisit
+from mis.gate.rules import facts as facts_rules
 from mis.gate.rules import transaction as rules
+from mis.gate.rules.facts import ResolveAlert
+from mis.gate.rules.facts import SetCustoms
 from mis.gate.rules.transaction import TransactionKind
 from mis.gate.rules.transaction import TransactionOrdering
 from mis.gate.rules.transaction import TransactionStatus
 from mis.gate.rules.transaction import TruckVisitStatus
 from mis.identity import services as identity_services
+from mis.operations import services as operations_services
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -78,7 +95,9 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
     from mis.common.actors import Actor
+    from mis.containers.models import Container
     from mis.containers.rules.eligibility import HoldReason
+    from mis.gate.rules.facts import FactChange
 
 ACTION_GATE_TRANSACTION_CREATE = "GATE_TRANSACTION_CREATE"
 ACTION_GATE_TRANSACTION_APPROVE = "GATE_TRANSACTION_APPROVE"
@@ -124,9 +143,11 @@ class UserRef:
 
 @dataclass(frozen=True, slots=True)
 class ContainerCondition:
-    """Điều kiện hiện tại của lượt container của giao dịch: "Bị giữ" kèm lý do, đúng như
-    `containers.services.panel_facts` (không tự tính ở gate)."""
+    """Điều kiện hiện tại của lượt container của giao dịch: cờ hải quan (story 3.4),
+    "Bị giữ" kèm lý do, đúng như `containers.services.panel_facts` (không tự tính ở
+    gate)."""
 
+    customs_status: CustomsStatus
     held: bool
     held_reasons: tuple[HoldReason, ...]
 
@@ -201,7 +222,11 @@ def _conditions(rows: list[GateTransaction]) -> dict[int, ContainerCondition]:
         max_vgm_kg=settings.MIS_MAX_VGM_KG,
     )
     return {
-        container_id: ContainerCondition(held=fact.held, held_reasons=fact.held_reasons)
+        container_id: ContainerCondition(
+            customs_status=fact.customs_status,
+            held=fact.held,
+            held_reasons=fact.held_reasons,
+        )
         for container_id, fact in facts.items()
     }
 
@@ -574,24 +599,6 @@ def create_transaction(
 # ---------------------------------------------------------------------------
 
 
-def _clean_reason(reason: str | None) -> str:
-    """Lý do đã chuẩn hóa (`common.rules.reason`). Thiếu, rỗng hay chỉ có khoảng
-    trắng: 422 `REASON_REQUIRED`; quá 500 ký tự hay có ký tự NUL: 422
-    `VALIDATION_ERROR` ở trường `reason`."""
-    reason = reason_rules.normalize_reason(reason)
-    if not reason:
-        raise DomainError(
-            ErrorCode.REASON_REQUIRED,
-            fields={reason_rules.REASON: [ERROR_MESSAGES[ErrorCode.REASON_REQUIRED]]},
-        )
-    if errors := reason_rules.check_reason(reason):
-        raise DomainError(
-            ErrorCode.VALIDATION_ERROR,
-            fields={reason_rules.REASON: errors},
-        )
-    return reason
-
-
 def _lock_pending_row(transaction_id: int) -> GateTransaction:
     """Khóa dòng giao dịch `FOR UPDATE` (bước đầu của thứ tự khóa toàn cục, trước lượt
     container) rồi mới kiểm trạng thái: không có thì 404 `NOT_FOUND`; không còn PENDING
@@ -714,7 +721,7 @@ def reject_transaction_core(
     lý do.
     """
     require_transaction()
-    reason = _clean_reason(reason)
+    reason = clean_reason(reason)
     row = _lock_pending_row(transaction_id)
     voided = _void_created_visit(row)
     now = timezone.now()
@@ -756,3 +763,202 @@ def reject_transaction(
     """Vỏ `@entrypoint` của `reject_transaction_core`
     (POST /api/gate-transactions/{id}/reject)."""
     return reject_transaction_core(actor, transaction_id, reason)
+
+
+# ---------------------------------------------------------------------------
+# Đổi dữ kiện container: cờ hải quan, gỡ cảnh báo (AD-4, FR-05, FR-06; story 3.4
+# phần A). `update_container_facts` là điểm vào cho thao tác của người dùng đổi dữ
+# kiện ảnh hưởng điều kiện xếp/giao hoặc HC (ngoại lệ: import container, xem docstring
+# module); lớp api gọi vỏ kèm `Idempotency-Key`.
+# ---------------------------------------------------------------------------
+
+ACTION_CONTAINER_CUSTOMS_UPDATE = "CONTAINER_CUSTOMS_UPDATE"
+ACTION_ALERT_RESOLVE = "ALERT_RESOLVE"
+
+
+@dataclass(frozen=True, slots=True)
+class ContainerFactsView:
+    """Cờ hải quan, điều kiện ("Bị giữ" kèm lý do) và cảnh báo đang mở của một lượt,
+    đúng như `containers.services.panel_facts` (không tự tính ở gate)."""
+
+    container_id: int
+    number: str
+    number_display: str
+    customs_status: CustomsStatus
+    held: bool
+    held_reasons: tuple[HoldReason, ...]
+    open_alerts: tuple[containers_services.OpenAlert, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Written:
+    """Một thay đổi đã ghi vào `containers`: tên nhật ký, `before`, `after`."""
+
+    action: str
+    before: dict[str, Any] | None
+    after: dict[str, Any]
+
+
+def container_facts(container_id: int) -> ContainerFactsView:
+    """Dữ kiện của lượt cho phản hồi khi không có gì đổi (hai câu SQL, `panel_facts`
+    với `MIS_MAX_VGM_KG`). Lượt không tồn tại: 404 `NOT_FOUND`. Chỉ đọc."""
+    fact = containers_services.panel_facts(
+        [container_id],
+        max_vgm_kg=settings.MIS_MAX_VGM_KG,
+    ).get(container_id)
+    if fact is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return _facts_view(fact)
+
+
+def _facts_view(fact: containers_services.PanelFacts) -> ContainerFactsView:
+    return ContainerFactsView(
+        container_id=fact.id,
+        number=fact.number,
+        number_display=fact.number_display,
+        customs_status=fact.customs_status,
+        held=fact.held,
+        held_reasons=fact.held_reasons,
+        open_alerts=fact.open_alerts,
+    )
+
+
+def complete_pickup(container_id: int) -> None:
+    """Bước 4 của `update_container_facts` (hàm lõi), sau
+    `operations.services.on_facts_changed`, cùng transaction.
+
+    Epic 5 gắn vào đây: container vừa đủ điều kiện giao mà có xe lấy hàng đang chờ ở
+    cổng thì tạo lệnh lấy ra cho xe đó. Ở Epic 3 chưa có xe ở cổng nên không làm gì.
+    Đang giữ khóa block và dòng Container: chỉ được lấy khóa đứng sau trong thứ tự ở
+    `common/locks.py`.
+    """
+
+
+def _set_customs(container: Container, status: CustomsStatus) -> _Written | None:
+    """Đổi cờ hải quan của lượt đã khóa; lượt không còn mở thì 409
+    `INVALID_TRANSITION`; cờ không đổi thì None (không ghi gì)."""
+    problem = facts_rules.customs_problem(container.number, Stage(container.stage))
+    if problem is not None:
+        raise DomainError(ErrorCode.INVALID_TRANSITION, problem)
+    current = CustomsStatus(container.customs_status)
+    if current == status:
+        return None
+    containers_services.set_customs_status(container.pk, status)
+    before, after = facts_rules.customs_audit(current, status)
+    return _Written(
+        action=ACTION_CONTAINER_CUSTOMS_UPDATE,
+        before=before,
+        after=after,
+    )
+
+
+def _resolve_alert(
+    actor: Actor,
+    container_id: int,
+    alert_id: int,
+    reason: str,
+) -> _Written:
+    """Gỡ cảnh báo của lượt (`containers.services.lock_open_alert`, `resolve_alert`):
+    404 khi không thuộc lượt, 409 `INVALID_TRANSITION` khi không còn OPEN. Alert
+    HC_VIOLATION mà claim `OCCUPIED` của container vẫn vi phạm HC
+    (`operations.services.hc_still_violated`) thì 409 `INVALID_TRANSITION` và không đổi
+    gì: hệ thống tự gỡ khi vi phạm hết. Không xét giai đoạn của lượt."""
+    alert = containers_services.lock_open_alert(alert_id, container_id)
+    kind = AlertKind(alert.kind)
+    if kind == AlertKind.HC_VIOLATION and operations_services.hc_still_violated(
+        container_id,
+    ):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, HC_STILL_VIOLATED)
+    containers_services.resolve_alert(
+        alert_id,
+        container_id,
+        by=actor.id,
+        reason=reason,
+    )
+    return _Written(
+        action=ACTION_ALERT_RESOLVE,
+        before=None,
+        after=facts_rules.alert_resolve_audit(alert.pk, kind, alert.detail),
+    )
+
+
+def update_container_facts_core(
+    actor: Actor,
+    container_id: int,
+    change: FactChange,
+    *,
+    reason: str | None,
+) -> ContainerFactsView:
+    """Đổi một dữ kiện của lượt container (AD-4): điểm vào cho thao tác của người dùng
+    đổi dữ kiện ảnh hưởng điều kiện xếp/giao hoặc HC (ngoại lệ: import container, xem
+    docstring module). `change` là `SetCustoms` hoặc `ResolveAlert`; Epic sau thêm loại
+    (VGM, reefer, IMDG) mà không đổi chữ ký.
+
+    Trình tự, trong transaction của vỏ:
+    0. lý do bắt buộc (`common.services.clean_reason`), kiểm trước khi khóa: thiếu hay
+       rỗng thì 422 `REASON_REQUIRED`, sai thì 422 `VALIDATION_ERROR` ở `reason`;
+    1. khóa block của claim `OCCUPIED` (nếu có) qua `operations`, rồi dòng Container
+       (thứ tự khóa ở `common/locks.py`); lượt không có: 404;
+    2. ghi `containers`:
+       - `SetCustoms`: lượt không còn EXPECTED/IN_YARD thì 409 `INVALID_TRANSITION`;
+         cờ không đổi thì trả dữ kiện như cũ, không gọi bước 3-5, không nhật ký;
+       - `ResolveAlert` (mọi giai đoạn lượt): Alert không thuộc lượt thì 404, không còn
+         OPEN thì 409 `INVALID_TRANSITION`; HC_VIOLATION mà claim vẫn vi phạm thì 409
+         `INVALID_TRANSITION` "Vi phạm HC vẫn còn…";
+    3. `operations.services.on_facts_changed` (kiểm lại claim `OCCUPIED`: mở, thay hoặc
+       tự gỡ Alert HC_VIOLATION; đọc điều kiện sau đó);
+    4. `complete_pickup` (Epic 5);
+    5. nhật ký `CONTAINER_CUSTOMS_UPDATE` hoặc `ALERT_RESOLVE` (`object_code` là số
+       container, lý do ở `AuditEntry.reason`; Alert hệ thống vừa mở / tự gỡ ở bước 3
+       ghi ở `after.alerts_opened` / `after.alerts_resolved`).
+    Trả dữ kiện của lượt đọc ở bước 3 (`complete_pickup` không đổi dữ kiện lượt).
+    """
+    require_transaction()
+    reason = clean_reason(reason)
+    operations_services.lock_container_facts(container_id)
+    container = containers_services.lock_container(container_id)
+    match change:
+        case SetCustoms(status=status):
+            written = _set_customs(container, CustomsStatus(status))
+        case ResolveAlert(alert_id=alert_id):
+            written = _resolve_alert(actor, container_id, alert_id, reason)
+        case _:
+            assert_never(change)
+    if written is None:
+        return container_facts(container_id)
+    reaction = operations_services.on_facts_changed(container_id)
+    complete_pickup(container_id)
+    extra: dict[str, list[str]] = {}
+    if reaction.alerts_opened:
+        extra[containers_services.AUDIT_ALERTS_OPENED] = [
+            kind.value for kind in reaction.alerts_opened
+        ]
+    if reaction.alerts_resolved:
+        extra[containers_services.AUDIT_ALERTS_RESOLVED] = [
+            kind.value for kind in reaction.alerts_resolved
+        ]
+    audit_services.record(
+        actor,
+        action=written.action,
+        object_type=containers_services.AUDIT_OBJECT_CONTAINER,
+        object_id=container_id,
+        object_code=container.number,
+        before=written.before,
+        after={**written.after, **extra},
+        reason=reason,
+    )
+    return _facts_view(reaction.facts)
+
+
+@entrypoint
+def update_container_facts(
+    actor: Actor,
+    container_id: int,
+    change: FactChange,
+    *,
+    reason: str | None,
+) -> ContainerFactsView:
+    """Vỏ `@entrypoint` của `update_container_facts_core`
+    (POST /api/containers/{container_id}/customs-status,
+    POST /api/containers/{container_id}/alerts/{alert_id}/resolve)."""
+    return update_container_facts_core(actor, container_id, change, reason=reason)

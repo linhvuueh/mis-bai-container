@@ -168,3 +168,51 @@ def test_claim_outside_its_block_is_a_value_error():
 
     with pytest.raises(ValueError, match="nằm ngoài block F1"):
         hc.existing_violations(projection, max_vgm_kg=MAX_VGM_KG)
+
+
+# ---------------------------------------------------------------------------
+# `claim_violations` (story 3.4): kiểm lại một claim đang có.
+# ---------------------------------------------------------------------------
+
+
+def test_claim_violations_checks_only_the_given_claim():
+    claims = [
+        occupied("F1-10-1-1", gp(1, vgm_kg=40_000)),
+        occupied("F1-11-1-1", gp(2, IMPORT)),
+        occupied("F1-12-1-1", gp(3)),
+    ]
+    projection = hc.project(LAYOUTS, claims)
+
+    heavy = hc.claim_violations(projection, S("F1-10-1-1"), max_vgm_kg=MAX_VGM_KG)
+    wrong_way = hc.claim_violations(projection, S("F1-11-1-1"), max_vgm_kg=MAX_VGM_KG)
+    valid = hc.claim_violations(projection, S("F1-12-1-1"), max_vgm_kg=MAX_VGM_KG)
+
+    assert [violation.code for violation in heavy] == [HcCode.HC_8]
+    assert heavy[0].message == "Vi phạm HC-8: VGM 40.000 kg vượt mức tối đa 30.480 kg."
+    assert [violation.code for violation in wrong_way] == [HcCode.HC_4]
+    assert valid == ()
+
+
+def test_claim_violations_agree_with_existing_violations():
+    claims = [
+        occupied("F1-10-1-1", gp(1, vgm_kg=40_000)),
+        occupied("F1-10-2-2", gp(2)),
+        occupied("F10-5-1-1", dg(3, None)),
+    ]
+    projection = hc.project(LAYOUTS, claims)
+
+    found = hc.existing_violations(projection, max_vgm_kg=MAX_VGM_KG)
+
+    for claim in claims:
+        assert hc.claim_violations(
+            projection,
+            claim.slot,
+            max_vgm_kg=MAX_VGM_KG,
+        ) == found.get(claim.slot, ())
+
+
+def test_claim_violations_of_an_empty_slot_is_a_value_error():
+    projection = hc.project(LAYOUTS, [])
+
+    with pytest.raises(ValueError, match="không có claim"):
+        hc.claim_violations(projection, S("F1-10-1-1"), max_vgm_kg=MAX_VGM_KG)

@@ -85,8 +85,8 @@ describe('copyText', () => {
 })
 
 describe('showsHold', () => {
-  const held = { held: true, held_reasons: [{ code: 'NOT_CLEARED' as const, message: 'Hải quan chưa thông quan.' }] }
-  const clear = { held: false, held_reasons: [] }
+  const held = { customs_status: 'NOT_CLEARED' as const, held: true, held_reasons: [{ code: 'NOT_CLEARED' as const, message: 'Hải quan chưa thông quan.' }] }
+  const clear = { customs_status: 'CLEARED' as const, held: false, held_reasons: [] }
 
   test('lấy hàng nhập và lấy rỗng chưa bị từ chối, máy chủ báo bị giữ: hiện', () => {
     for (const kind of ['IMPORT_PICKUP', 'EMPTY_PICKUP'] as const) {

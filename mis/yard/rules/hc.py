@@ -12,6 +12,8 @@ Một nhân dùng chung cho mọi thao tác gán ô: `place`/`move`/`remove` c�
   vượt kích thước). Tier vượt không phải lỗi này mà là HC-3.
 - `layout_violations()` (story 2.5) xét claim đang có của một block theo bố cục mới
   (D9): ngoài kích thước, HC-3, HC-4, HC-5, HC-6.
+- `claim_violations()` (story 3.4) kiểm lại một claim đang có
+  (`yard.services.revalidate` khi dữ kiện container đổi).
 - `existing_violations()` (story 2.6) kiểm toàn bãi: mọi claim đang có, đủ 8 HC (test,
   dữ liệu mẫu).
 
@@ -821,22 +823,42 @@ def existing_violations(
     """
     found: dict[Slot, tuple[HcViolation, ...]] = {}
     ordered = sorted(projection.claims.items(), key=lambda item: _map_order(item[0]))
-    for slot, claim in ordered:
-        others = {
-            other: value for other, value in projection.claims.items() if other != slot
-        }
-        without = Projection(blocks=projection.blocks, claims=MappingProxyType(others))
-        result = check(
-            without,
-            Place(
-                target=slot,
-                container=claim.container,
-                kind=claim.kind,
-                holder_order_id=claim.holder_order_id,
-                seq=claim.seq,
-            ),
-            max_vgm_kg=max_vgm_kg,
-        )
-        if result.violations:
-            found[slot] = result.violations
+    for slot, _claim in ordered:
+        if violations := claim_violations(projection, slot, max_vgm_kg=max_vgm_kg):
+            found[slot] = violations
     return found
+
+
+def claim_violations(
+    projection: Projection,
+    slot: Slot,
+    *,
+    max_vgm_kg: int,
+) -> tuple[HcViolation, ...]:
+    """Vi phạm HC của một claim đang có ở ô `slot` (sắp theo số HC; rỗng khi hợp lệ).
+
+    Bỏ claim ra khỏi bãi rồi kiểm lại `Place` của nó (cùng container, loại, `seq`,
+    `holder_order_id`) bằng `check()`, như `existing_violations` nhưng cho một claim:
+    `yard.services.revalidate` (story 3.4) kiểm lại claim `OCCUPIED` của một container
+    khi dữ kiện của nó đổi. `leaving_order_id` không được giữ lại khi kiểm. Ô không có
+    claim là ValueError (lỗi lập trình)."""
+    claim = projection.claims.get(slot)
+    if claim is None:
+        msg = f"Ô {slot} không có claim trong bãi dự kiến."
+        raise ValueError(msg)
+    others = {
+        other: value for other, value in projection.claims.items() if other != slot
+    }
+    without = Projection(blocks=projection.blocks, claims=MappingProxyType(others))
+    result = check(
+        without,
+        Place(
+            target=slot,
+            container=claim.container,
+            kind=claim.kind,
+            holder_order_id=claim.holder_order_id,
+            seq=claim.seq,
+        ),
+        max_vgm_kg=max_vgm_kg,
+    )
+    return result.violations

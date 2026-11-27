@@ -15,9 +15,16 @@ from mis.common.actors import user_actor
 from mis.common.api import IdempotencyKeyHeader
 from mis.common.api import idempotency
 from mis.gate import services
+from mis.gate.rules.facts import ResolveAlert
+from mis.gate.rules.facts import SetCustoms
 from mis.gate.rules.transaction import NewTransaction
 
 # Ninja đọc annotation của endpoint lúc chạy: schema phải import thật.
+from mis.gate.schemas import AlertIdPath
+from mis.gate.schemas import AlertResolveIn
+from mis.gate.schemas import ContainerFactsOut
+from mis.gate.schemas import ContainerIdPath
+from mis.gate.schemas import CustomsStatusIn
 from mis.gate.schemas import TransactionCreateIn
 from mis.gate.schemas import TransactionIdPath
 from mis.gate.schemas import TransactionListQuery
@@ -27,6 +34,7 @@ from mis.gate.schemas import TransactionRejectIn
 from mis.gate.schemas import TruckVisitOut
 
 if TYPE_CHECKING:
+    from mis.gate.services import ContainerFactsView
     from mis.gate.services import TransactionView
 
 router = Router(tags=["gate-transactions"])
@@ -186,3 +194,83 @@ def get_truck_visit(request, code: str):
     thường: `lx-000001` như `LX-000001`), kèm giao dịch của lượt. Không có, hoặc là
     lượt của doanh nghiệp khác (với Khách hàng): 404 NOT_FOUND như nhau. Chỉ đọc."""
     return services.get_truck_visit(user_actor(request.user), code)
+
+
+def _facts_body(view: ContainerFactsView) -> dict[str, Any]:
+    """Body JSON của `ContainerFactsOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return ContainerFactsOut.model_validate(view).model_dump(mode="json")
+
+
+@router.post(
+    "/containers/{container_id}/customs-status",
+    response=ContainerFactsOut,
+    operation_id="set_customs_status",
+    tags=["containers"],
+)
+def set_customs_status(
+    request,
+    container_id: ContainerIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: CustomsStatusIn,
+):
+    """Đổi cờ hải quan của một lượt container (id lượt), kèm lý do. Trả cờ, điều kiện
+    ("Bị giữ" kèm lý do) và cảnh báo đang mở sau khi đổi. Cờ không đổi thì trả như cũ,
+    không ghi nhật ký.
+
+    Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Lý do quá dài:
+    422 VALIDATION_ERROR ở `reason`. Không có lượt: 404. Lượt không còn mở (đã rời cảng,
+    đã hủy, đang trên xe): 409 INVALID_TRANSITION.
+    """
+    reply = services.update_container_facts.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=container_id,
+            body=_facts_body,
+        ),
+        user_actor(request.user),
+        container_id,
+        SetCustoms(status=payload.status),
+        reason=payload.reason,
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/containers/{container_id}/alerts/{alert_id}/resolve",
+    response=ContainerFactsOut,
+    operation_id="resolve_container_alert",
+    tags=["containers"],
+)
+def resolve_container_alert(
+    request,
+    container_id: ContainerIdPath,
+    alert_id: AlertIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: AlertResolveIn | None = None,
+):
+    """Gỡ một cảnh báo đang mở của lượt container, kèm lý do. Trả cờ, điều kiện và
+    cảnh báo còn mở sau khi gỡ. Gỡ được ở mọi giai đoạn của lượt (kể cả đã rời cảng,
+    đã hủy, đang trên xe), khác với đổi cờ hải quan.
+
+    Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Lý do quá dài:
+    422 VALIDATION_ERROR ở `reason`. Không có lượt, hoặc cảnh báo không thuộc lượt: 404.
+    Cảnh báo đã gỡ (kể cả khi người khác vừa gỡ): 409 INVALID_TRANSITION. Cảnh báo
+    HC_VIOLATION mà container vẫn vi phạm HC ở ô hiện tại: 409 INVALID_TRANSITION (dời
+    container sang ô hợp lệ, hệ thống tự gỡ).
+    """
+    reply = services.update_container_facts.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=alert_id,
+            body=_facts_body,
+        ),
+        user_actor(request.user),
+        container_id,
+        ResolveAlert(alert_id=alert_id),
+        reason=None if payload is None else payload.reason,
+    )
+    return Status(reply.status, reply.body)

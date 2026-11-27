@@ -63,6 +63,7 @@ def test_model_literals_match_the_rules():
     assert Container().stage == rules.Stage.EXPECTED
     assert Container().customs_status == rules.CustomsStatus.NOT_CLEARED
     assert Alert().status == rules.AlertStatus.OPEN
+    assert Alert._meta.get_field("detail").max_length == rules.ALERT_DETAIL_MAX_LENGTH  # noqa: SLF001
     temperature = Container._meta.get_field("set_temperature_c")  # noqa: SLF001
     assert isinstance(temperature, DecimalField)
     assert temperature.decimal_places == rules.TEMPERATURE_PLACES

@@ -382,13 +382,21 @@ def test_held_export_not_cleared():
 def test_open_alerts_only():
     create_default_blocks()
     container = box("F5-31-1-1", vgm_kg=20_000, customs_status="CLEARED")
-    create_alert(container, "SEAL_MISMATCH", detail="Seal khai lệch seal thực tế.")
+    seal = create_alert(
+        container,
+        "SEAL_MISMATCH",
+        detail="Seal khai lệch seal thực tế.",
+    )
     create_alert(container, "VGM_EXCEEDED", detail="Đã gỡ.", status="RESOLVED")
 
     panel = get("F5/bays/31")["cells"][0]["container"]
 
     assert panel["open_alerts"] == [
-        {"kind": "SEAL_MISMATCH", "detail": "Seal khai lệch seal thực tế."},
+        {
+            "id": seal.pk,
+            "kind": "SEAL_MISMATCH",
+            "detail": "Seal khai lệch seal thực tế.",
+        },
     ]
     assert panel["held"] is True
     assert [reason["code"] for reason in panel["held_reasons"]] == ["OPEN_ALERT"]

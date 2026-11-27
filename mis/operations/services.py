@@ -13,10 +13,15 @@ nhân là người gọi).
 
 Tàu/chuyến (story 2.3): `operations` là điểm vào thêm và sửa VesselVisit (bảng của
 `catalog`, AD-4), cùng cách như thiết bị.
+
+Dữ kiện container đổi (story 3.4 phần A): `lock_container_facts` (khóa trước) và
+`on_facts_changed` (phản ứng: `yard.services.revalidate`, rồi đọc điều kiện) cho điểm
+vào `gate.services.update_container_facts`.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from django.utils import timezone
@@ -31,11 +36,14 @@ from mis.common.errors import ErrorCode
 from mis.common.locks import LockNamespace
 from mis.common.locks import advisory_xact_lock
 from mis.common.pagination import MAX_LIMIT
+from mis.containers import services as containers_services
+from mis.yard import services as yard_services
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from mis.common.actors import Actor
+    from mis.containers.rules.visit import AlertKind
 
 # Key duy nhất của khóa `(RTG_ASSIGNMENT, key)`: mọi lần gán block chạy lần lượt.
 RTG_ASSIGNMENT_KEY = 0
@@ -500,3 +508,57 @@ def update_vessel_visit(
     """Vỏ `@entrypoint` của `update_vessel_visit_core`
     (PATCH /api/vessel-visits/{vessel_visit_id})."""
     return update_vessel_visit_core(actor, visit_id, changes)
+
+
+# ---------------------------------------------------------------------------
+# Dữ kiện container đổi (AD-4; story 3.4 phần A). `gate.services.update_container_facts`
+# là điểm vào cho thao tác của người dùng; gate không import yard nên đi qua đây.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class FactsReaction:
+    """Kết quả `on_facts_changed`: loại các Alert vừa mở và vừa tự gỡ như hệ quả phụ
+    (HC_VIOLATION của `yard.revalidate`), và điều kiện của lượt đọc **sau** khi kiểm
+    lại (`containers.services.panel_facts`: "Bị giữ" kèm lý do, đủ điều kiện
+    xếp/giao, cảnh báo đang mở). Gate trả `facts` làm phản hồi."""
+
+    alerts_opened: tuple[AlertKind, ...]
+    alerts_resolved: tuple[AlertKind, ...]
+    facts: containers_services.PanelFacts
+
+
+def lock_container_facts(container_id: int) -> None:
+    """Khóa trước của `gate.services.update_container_facts` (hàm lõi): khóa block của
+    claim `OCCUPIED` (nếu có) rồi dòng Container (`yard.services.lock_container_block`,
+    thứ tự ở `common/locks.py`). Lượt không tồn tại: 404 `NOT_FOUND`."""
+    yard_services.lock_container_block(container_id)
+
+
+def hc_still_violated(container_id: int) -> bool:
+    """Claim `OCCUPIED` của container còn vi phạm HC với dữ kiện hiện tại (hàm lõi;
+    `yard.services.hc_violations_of`, chỉ claim của chính container). Gate gọi trước
+    khi gỡ Alert HC_VIOLATION: còn vi phạm thì không cho gỡ."""
+    return bool(yard_services.hc_violations_of(container_id))
+
+
+def on_facts_changed(container_id: int) -> FactsReaction:
+    """Phản ứng khi dữ kiện của lượt đổi (hàm lõi;
+    `gate.services.update_container_facts` gọi ngay sau khi ghi `containers`, cùng
+    transaction, đã giữ khóa block và dòng Container).
+
+    1. `yard.services.revalidate`: claim `OCCUPIED` vi phạm HC với dữ kiện mới thì mở
+       (hoặc thay) Alert HC_VIOLATION kèm mã HC; hết vi phạm thì tự gỡ Alert đó; dữ
+       kiện không bị từ chối.
+    2. Đọc điều kiện của lượt sau bước 1 (`MIS_MAX_VGM_KG`).
+    Epic sau gắn thêm phản ứng ở đây mà không đổi chữ ký: Epic 4 claim `RESERVED` vi
+    phạm thì tạm dừng lệnh; Epic 6 lệnh xếp tàu `HELD` hết vướng thì phát hành.
+    """
+    require_transaction()
+    revalidation = yard_services.revalidate(container_id)
+    facts = containers_services.panel_facts([container_id])[container_id]
+    return FactsReaction(
+        alerts_opened=revalidation.alerts_opened,
+        alerts_resolved=revalidation.alerts_resolved,
+        facts=facts,
+    )
