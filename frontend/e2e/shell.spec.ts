@@ -312,10 +312,11 @@ test('header hiện trường: tên vai trò, nút "Menu"; dialog có Sáng/Tố
       await page.goto(homePath(role))
       await expect(heading(page)).toHaveText(common.shell.screens[screen])
 
-      // Header hiện trường: không có top bar (nav-pill).
+      // Header hiện trường: không có nav-pill của top bar (mục điều hướng của GATE nằm cạnh tên vai
+      // trò, kiểm ở e2e/cho-duyet.spec.ts).
       const banner = page.getByRole('banner')
       await expect(banner.getByText(label, { exact: true })).toBeVisible()
-      await expect(page.getByRole('navigation')).toHaveCount(0)
+      await expect(page.getByRole('navigation', { name: common.shell.mainNav })).toHaveCount(0)
 
       const menuButton = banner.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })
       await menuButton.click()

@@ -180,8 +180,9 @@ const filterGroup = (page: Page) => page.getByRole('group', { name: decidedText.
 const allButton = (page: Page) => filterGroup(page).getByRole('button', { name: decidedText.filter.all, exact: true })
 const mineButton = (page: Page) => filterGroup(page).getByRole('button', { name: decidedText.filter.mine, exact: true })
 const menuButton = (page: Page) => page.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })
+// Mục điều hướng của GATE trên điện thoại nằm trên header, cạnh tên vai trò (không trong menu).
 const menuNav = (page: Page) =>
-  page.getByRole('dialog', { name: common.shell.fieldMenu.title }).getByRole('navigation', { name: common.shell.fieldMenu.nav })
+  page.getByRole('banner').getByRole('navigation', { name: common.shell.fieldMenu.nav })
 
 async function horizontalOverflow(page: Page): Promise<number> {
   return page.evaluate<number>('document.documentElement.scrollWidth - document.documentElement.clientWidth')
@@ -426,26 +427,22 @@ test('vừa duyệt ở G1 thì mở "Đã xử lý" thấy giao dịch đó ở
 // Điện thoại
 // ---------------------------------------------------------------------------------------
 
-test('điện thoại 390×844: mục "Đã xử lý" trong menu toàn màn (đang chọn, ≥ 48px); thẻ đủ thông tin, chữ ≥ 15px, nút lọc ≥ 48px, không cuộn ngang', async ({
+test('điện thoại 390×844: mục "Đã xử lý" trên header (đang chọn, ≥ 48px); thẻ đủ thông tin, chữ ≥ 15px, nút lọc ≥ 48px, không cuộn ngang', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'GATE', PHONE)
   await mockDecided(page, byFilter)
 
-  // Từ G1 mở menu toàn màn: "Chờ duyệt" rồi "Đã xử lý".
+  // Từ G1, header có "Chờ duyệt" rồi "Đã xử lý" cạnh tên vai trò.
   await page.goto('/cho-duyet')
-  await menuButton(page).click()
   const links = menuNav(page).getByRole('link')
   await expect(links).toHaveText([/^Chờ duyệt/, screens['da-xu-ly']])
   const item = links.nth(1)
   expect((await item.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48)
   await item.click()
   await expect(page).toHaveURL(DECIDED_URL)
-  await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(heading(page)).toHaveText(screens['da-xu-ly'])
-  await menuButton(page).click()
   await expect(menuNav(page).getByRole('link').nth(1)).toHaveAttribute('aria-current', 'page')
-  await page.keyboard.press('Escape')
 
   // Thẻ, không có bảng.
   await expect(cards(page)).toHaveCount(2)

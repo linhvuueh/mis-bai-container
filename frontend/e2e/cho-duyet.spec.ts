@@ -266,8 +266,9 @@ const decisionBanner = (page: Page) => page.locator('[data-slot=banner][data-dec
 const processedBanner = (page: Page) => page.locator('[data-slot=banner][data-processed]')
 const backToList = (page: Page) => page.getByRole('link', { name: detailText.backToList, exact: true })
 const menuButton = (page: Page) => page.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })
+// Mục điều hướng của GATE trên điện thoại nằm trên header, cạnh tên vai trò (không trong menu).
 const menuNav = (page: Page) =>
-  page.getByRole('dialog', { name: common.shell.fieldMenu.title }).getByRole('navigation', { name: common.shell.fieldMenu.nav })
+  page.getByRole('banner').getByRole('navigation', { name: common.shell.fieldMenu.nav })
 
 async function horizontalOverflow(page: Page): Promise<number> {
   return page.evaluate<number>('document.documentElement.scrollWidth - document.documentElement.clientWidth')
@@ -360,7 +361,7 @@ test('G1 danh sách: 3 thẻ PENDING của 2 doanh nghiệp, cũ trước như m
   await context.close()
 })
 
-test('menu GATE: "Chờ duyệt (n)" mang aria-current, n tự giảm trong ≤ 5 giây; chưa có số thì chỉ "Chờ duyệt"; bấm mục thì menu đóng; Lái RTG không có mục', async ({
+test('header GATE điện thoại: "Chờ duyệt (n)" cạnh tên vai trò, mang aria-current, n tự giảm trong ≤ 5 giây; chưa có số thì chỉ "Chờ duyệt"; nút "Cài đặt" bánh răng mở menu; Lái RTG không có mục', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'GATE')
@@ -369,30 +370,38 @@ test('menu GATE: "Chờ duyệt (n)" mang aria-current, n tự giảm trong ≤ 
   await page.goto('/cho-duyet')
   await expect(heading(page)).toHaveText(screens['cho-duyet'])
 
-  await menuButton(page).click()
-  // Hai mục: "Chờ duyệt (n)" rồi "Đã xử lý" (story 3.2 phần D, e2e/da-xu-ly.spec.ts).
+  // Hai mục trên header: "Chờ duyệt (n)" rồi "Đã xử lý" (story 3.2 phần D, e2e/da-xu-ly.spec.ts).
   await expect(menuNav(page).getByRole('link')).toHaveText([/^Chờ duyệt/, screens['da-xu-ly']])
   const item = menuNav(page).getByRole('link').first()
   await expect(item).toHaveText(fill(common.shell.fieldMenu.withCount, { label: screens['cho-duyet'], count: 3 }))
   await expect(item).toHaveAttribute('aria-current', 'page')
   expect((await item.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48)
 
-  // GATE khác duyệt một giao dịch: số trong menu giảm trong ≤ 5 giây (poll 3 giây).
+  // GATE khác duyệt một giao dịch: số trên header giảm trong ≤ 5 giây (poll 3 giây).
   count = 2
   await expect(item).toHaveText(fill(common.shell.fieldMenu.withCount, { label: screens['cho-duyet'], count: 2 }), {
     timeout: 5_000,
   })
 
-  // Ở hồ sơ (trang con) mục vẫn đang chọn; bấm mục thì menu đóng và về danh sách.
+  // Nút "Cài đặt" (biểu tượng, tên đọc "Cài đặt", 48px) mở menu toàn màn không có mục điều hướng.
+  const settings = menuButton(page)
+  const box = await settings.boundingBox()
+  expect(box?.height ?? 0).toBeGreaterThanOrEqual(48)
+  expect(box?.width ?? 0).toBeGreaterThanOrEqual(48)
+  await settings.click()
+  const dialog = page.getByRole('dialog', { name: common.shell.fieldMenu.title })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('navigation')).toHaveCount(0)
   await page.keyboard.press('Escape')
+  await expect(settings).toBeFocused()
+
+  // Ở hồ sơ (trang con) mục vẫn đang chọn; bấm mục thì về danh sách.
   await mockDetail(page, 77, () => transactionJson(77))
   await page.goto('/cho-duyet/77')
   await expect(heading(page)).toHaveText(screens['ho-so-giao-dich'])
-  await menuButton(page).click()
   await expect(item).toHaveAttribute('aria-current', 'page')
   await item.click()
   await expect(page).toHaveURL(LIST_URL)
-  await expect(page.getByRole('dialog')).toHaveCount(0)
   await context.close()
 
   // Chưa có số (yêu cầu đếm chưa trả lời): chỉ "Chờ duyệt".
@@ -402,16 +411,15 @@ test('menu GATE: "Chờ duyệt (n)" mang aria-current, n tự giảm trong ≤ 
     () => new Promise<void>(() => {}),
   )
   await slow.page.goto('/cho-duyet')
-  await menuButton(slow.page).click()
   await expect(menuNav(slow.page).getByRole('link').first()).toHaveText(screens['cho-duyet'])
   await slow.context.close()
 
-  // Lái RTG: menu toàn màn không có mục điều hướng.
+  // Lái RTG: header không có mục điều hướng; menu vẫn mở được.
   const rtg = await openAs(browser, 'RTG_OPERATOR')
   await rtg.page.goto('/cabin')
+  await expect(menuNav(rtg.page)).toHaveCount(0)
   await menuButton(rtg.page).click()
   await expect(rtg.page.getByRole('dialog', { name: common.shell.fieldMenu.title })).toBeVisible()
-  await expect(menuNav(rtg.page)).toHaveCount(0)
   await expect(rtg.page.getByRole('dialog').getByRole('link', { name: screens['cho-duyet'] })).toHaveCount(0)
   await rtg.context.close()
 })

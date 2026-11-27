@@ -122,8 +122,8 @@
       "loggingOut": "Đang đăng xuất…"
     },
     "fieldMenu": {
-      "open": "Menu",
-      "title": "Menu",
+      "open": "Cài đặt",
+      "title": "Cài đặt",
       "close": "Đóng",
       "nav": "Điều hướng",
       "withCount": "{{label}} ({{count}})"
