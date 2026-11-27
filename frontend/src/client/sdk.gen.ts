@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AssignRtgBlocksData, AssignRtgBlocksResponses, CommitImportData, CommitImportResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateVesselVisitData, CreateVesselVisitResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
+import type { ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, CommitImportData, CommitImportResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateVesselVisitData, CreateVesselVisitResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, RejectGateTransactionData, RejectGateTransactionResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -388,9 +388,10 @@ export const setEquipmentStatus = <ThrowOnError extends boolean = false>(options
 /**
  * List Gate Transactions
  *
- * Giao dịch cổng, mới nhất trước; lọc theo trạng thái; phân trang
- * `limit`/`offset`. Khách hàng chỉ thấy giao dịch của doanh nghiệp mình; GATE, Điều
- * độ/Quản trị, Quản lý thấy mọi doanh nghiệp. Chỉ đọc.
+ * Giao dịch cổng, mới nhất trước (hoặc cũ nhất trước với
+ * `ordering=created_at`); lọc theo trạng thái; phân trang `limit`/`offset`. Mỗi dòng
+ * có điều kiện hiện tại của container. Khách hàng chỉ thấy giao dịch của doanh nghiệp
+ * mình; GATE, Điều độ/Quản trị, Quản lý thấy mọi doanh nghiệp. Chỉ đọc.
  *
  * Lọc sai: 422 VALIDATION_ERROR ở chính trường.
  */
@@ -445,6 +446,50 @@ export const getGateTransaction = <ThrowOnError extends boolean = false>(options
         }],
     url: '/api/gate-transactions/{transaction_id}',
     ...options
+});
+
+/**
+ * Approve Gate Transaction
+ *
+ * GATE duyệt giao dịch đang chờ: cấp mã giao dịch `GD-` và mã lượt xe `LX-`.
+ * Container đang "Bị giữ" vẫn duyệt được (GATE tự đánh giá).
+ *
+ * Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
+ * không cấp mã mới. Không có giao dịch: 404. Giao dịch đã duyệt hoặc từ chối (kể cả
+ * khi GATE khác vừa thao tác): 409 INVALID_TRANSITION.
+ */
+export const approveGateTransaction = <ThrowOnError extends boolean = false>(options: Options<ApproveGateTransactionData, ThrowOnError>): RequestResult<ApproveGateTransactionResponses, unknown, ThrowOnError> => (options.client ?? client).post<ApproveGateTransactionResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/gate-transactions/{transaction_id}/approve',
+    ...options
+});
+
+/**
+ * Reject Gate Transaction
+ *
+ * GATE từ chối giao dịch đang chờ, kèm lý do. Lượt container chờ vào bãi do giao
+ * dịch tạo ra thì bị hủy (VOID).
+ *
+ * Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Lý do quá dài:
+ * 422 VALIDATION_ERROR ở `reason`. Không có giao dịch: 404. Giao dịch đã duyệt hoặc
+ * từ chối: 409 INVALID_TRANSITION.
+ */
+export const rejectGateTransaction = <ThrowOnError extends boolean = false>(options: Options<RejectGateTransactionData, ThrowOnError>): RequestResult<RejectGateTransactionResponses, unknown, ThrowOnError> => (options.client ?? client).post<RejectGateTransactionResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/gate-transactions/{transaction_id}/reject',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**

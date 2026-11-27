@@ -51,6 +51,9 @@ URL = "/api/gate-transactions"
 NUMBER = container_number(75954)  # TCXU0759543
 TRANSACTION_OPEN_MESSAGE = ERROR_MESSAGES[ErrorCode.TRANSACTION_OPEN]
 ITEM_FIELDS = {
+    "code",
+    "decided_at",
+    "container_condition",
     "id",
     "kind",
     "status",
@@ -139,6 +142,17 @@ def post(client: Client, body: dict[str, Any], key: str | None = None):
         content_type="application/json",
         headers={"Idempotency-Key": key or str(uuid4())},
     )
+
+
+def rejected_fields() -> dict[str, Any]:
+    """Trường của giao dịch đã từ chối, khớp ràng buộc trạng thái/quyết của CSDL (để ghi
+    thẳng bằng ORM trong test)."""
+    return {
+        "status": "REJECTED",
+        "reject_reason": "Sai chứng từ",
+        "decided_at": timezone.now(),
+        "decided_by": UserFactory.create(role=Role.GATE),
+    }
 
 
 def assert_nothing_written() -> None:
@@ -551,7 +565,7 @@ def test_rejected_transaction_does_not_block_a_new_one():
     client, _ = customer()
     visit = open_visit()
     post(client, export_body(visit))
-    GateTransaction.objects.update(status="REJECTED")
+    GateTransaction.objects.update(**rejected_fields())
 
     response = post(client, export_body(visit))
 
@@ -768,7 +782,7 @@ def test_staff_see_every_company(role: Role):
 
 def test_list_filters_by_status_and_pages_newest_first():
     (_, _, a_id), (_, _, b_id) = make_transactions()
-    GateTransaction.objects.filter(pk=a_id).update(status="REJECTED")
+    GateTransaction.objects.filter(pk=a_id).update(**rejected_fields())
     client = client_for(Role.GATE)
 
     pending = client.get(URL, {"status": "PENDING"}).json()

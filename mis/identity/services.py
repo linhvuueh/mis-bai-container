@@ -25,6 +25,7 @@ from django.db import transaction
 
 from mis.audit import services as audit_services
 from mis.common import services as common_services
+from mis.common.actors import user_actor
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
 from mis.common.entrypoint import sqlstate
@@ -430,6 +431,16 @@ def get_account(account_id: int) -> AccountView:
     if user is None:
         raise DomainError(ErrorCode.NOT_FOUND)
     return _view(user, _active_admin_count())
+
+
+def actor_of_username(username: str) -> Actor | None:
+    """Tác nhân USER của tài khoản `username` (tên đăng nhập đúng như đã lưu), hoặc None
+    nếu không có. Chỉ đọc. Dữ liệu mẫu của module khác dùng để ghi thay một tài khoản
+    demo (vd. giao dịch cổng của `milu`, `gate.seed`)."""
+    user = User.objects.filter(username=username).first()
+    if user is None:
+        return None
+    return user_actor(user)
 
 
 def company_id_of(user_id: int | None) -> int | None:

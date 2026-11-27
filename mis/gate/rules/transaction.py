@@ -11,7 +11,9 @@ rỗng (`EMPTY_DROP`), lấy rỗng (`EMPTY_PICKUP`). Mỗi loại có tập tr�
   lỗi trả theo tên trường của API gate.
 - Kiểm tự động (services gọi sau khi đã nạp dữ liệu): `cutoff_problem`,
   `expected_after_cutoff` (hạ hàng xuất), `pickup_problem` (lấy hàng).
-- Nhật ký: `creation_audit`.
+- Nhật ký: `creation_audit`, `approval_audit`, `rejection_audit`.
+- Duyệt, từ chối (story 3.2): `can_decide`, `voids_visit`; trạng thái lượt xe
+  `TruckVisitStatus`.
 
 Python thuần: không import django, không đọc giờ hệ thống (giờ và ngày truyền vào).
 """
@@ -61,6 +63,24 @@ class TransactionStatus(StrEnum):
     PENDING = "PENDING"
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
+
+
+class TruckVisitStatus(StrEnum):
+    """Trạng thái lượt xe (spine): `APPROVED → GATE_IN_PENDING → GATED_IN →
+    GATED_OUT`. Story 3.2 chỉ tạo `APPROVED`; các bước sau ở Epic 5."""
+
+    APPROVED = "APPROVED"
+    GATE_IN_PENDING = "GATE_IN_PENDING"
+    GATED_IN = "GATED_IN"
+    GATED_OUT = "GATED_OUT"
+
+
+class TransactionOrdering(StrEnum):
+    """Thứ tự của danh sách giao dịch: mới nhất trước (mặc định) hoặc cũ nhất trước
+    (hàng chờ duyệt G1 của GATE, story 3.2)."""
+
+    CREATED_AT_DESC = "-created_at"
+    CREATED_AT = "created_at"
 
 
 # Giao dịch còn hiệu lực: container không có thêm giao dịch cùng loại (409
@@ -535,3 +555,65 @@ def creation_audit(
         "expected_date": data.expected_date.isoformat(),
         "visit_created": visit_created,
     }
+
+
+# ---------------------------------------------------------------------------
+# Duyệt, từ chối (FR-04; story 3.2).
+# ---------------------------------------------------------------------------
+
+
+def can_decide(status: TransactionStatus) -> bool:
+    """Chỉ giao dịch `PENDING` được duyệt hay từ chối (một lần, không hoàn tác);
+    trạng thái khác là 409 `INVALID_TRANSITION`."""
+    return TransactionStatus(status) == TransactionStatus.PENDING
+
+
+def voids_visit(
+    *,
+    visit_created: bool,
+    visit_stage: Stage,
+    other_open_transactions: bool,
+) -> bool:
+    """Từ chối giao dịch thì lượt container chuyển sang VOID khi và chỉ khi: giao dịch
+    này tạo lượt (`visit_created`), lượt còn EXPECTED và không còn giao dịch mở nào
+    khác trên lượt. Ngoài ra lượt giữ nguyên."""
+    return (
+        visit_created
+        and Stage(visit_stage) == Stage.EXPECTED
+        and not other_open_transactions
+    )
+
+
+def approval_audit(
+    *,
+    code: str,
+    truck_visit_code: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`before`, `after` của nhật ký `GATE_TRANSACTION_APPROVE`: trạng thái, mã giao
+    dịch và mã lượt xe."""
+    return (
+        {"status": TransactionStatus.PENDING.value},
+        {
+            "status": TransactionStatus.APPROVED.value,
+            "code": code,
+            "truck_visit_code": truck_visit_code,
+            "truck_visit_status": TruckVisitStatus.APPROVED.value,
+        },
+    )
+
+
+def rejection_audit(
+    *,
+    container_id: int,
+    visit_voided: bool,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`before`, `after` của nhật ký `GATE_TRANSACTION_REJECT` (lý do ghi ở
+    `AuditEntry.reason`): trạng thái và lượt container có bị VOID không."""
+    return (
+        {"status": TransactionStatus.PENDING.value},
+        {
+            "status": TransactionStatus.REJECTED.value,
+            "container_id": container_id,
+            "visit_voided": visit_voided,
+        },
+    )

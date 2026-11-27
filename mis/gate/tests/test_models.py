@@ -1,5 +1,5 @@
-"""Bảng GateTransaction (story 3.1 phần A): ràng buộc CSDL giữ dữ liệu đúng cả khi ghi
-không qua service.
+"""Bảng GateTransaction (story 3.1 phần A) và TruckVisit (story 3.2): ràng buộc CSDL
+giữ dữ liệu đúng cả khi ghi không qua service.
 
 Giá trị chép trong `gate/models.py` (models không import rules, AD-2) phải khớp luật.
 """
@@ -13,13 +13,16 @@ from typing import Any
 import pytest
 from django.db import IntegrityError
 from django.db import transaction
+from django.utils import timezone
 
 from mis.catalog.tests.factories import create_vessel_visit
 from mis.containers.rules import visit as visit_rules
 from mis.containers.rules.facts import CargoKind
+from mis.containers.tests.factories import container_number
 from mis.containers.tests.factories import create_container
 from mis.gate import models
 from mis.gate.models import GateTransaction
+from mis.gate.models import TruckVisit
 from mis.gate.rules import transaction as rules
 from mis.identity.tests.factories import UserFactory
 
@@ -61,6 +64,26 @@ def create_row(**values: Any) -> GateTransaction:
     return GateTransaction.objects.create(**fields)
 
 
+def approved(code: str = "GD-900001") -> dict[str, Any]:
+    """Trường của một giao dịch đã duyệt (khớp ràng buộc trạng thái/quyết)."""
+    return {
+        "status": "APPROVED",
+        "code": code,
+        "decided_at": timezone.now(),
+        "decided_by": UserFactory.create(role="GATE"),
+    }
+
+
+def rejected() -> dict[str, Any]:
+    """Trường của một giao dịch đã từ chối."""
+    return {
+        "status": "REJECTED",
+        "reject_reason": "Sai chứng từ",
+        "decided_at": timezone.now(),
+        "decided_by": UserFactory.create(role="GATE"),
+    }
+
+
 def test_defaults_to_pending_with_timestamps():
     row = create_row()
     row.refresh_from_db()
@@ -81,9 +104,9 @@ def test_one_open_transaction_of_a_kind_per_visit():
             match=violates(models.OPEN_TRANSACTION_UNIQUE),
         ),
     ):
-        create_row(container=first.container, status="APPROVED")
+        create_row(container=first.container, **approved())
     # Giao dịch đã từ chối không giữ chỗ; loại khác cũng không.
-    create_row(container=first.container, status="REJECTED")
+    create_row(container=first.container, **rejected())
     create_row(container=first.container, kind="EMPTY_PICKUP")
 
 
@@ -125,3 +148,101 @@ def test_invalid_values_are_refused(values: dict[str, Any], constraint: str):
         pytest.raises(IntegrityError, match=violates(constraint)),
     ):
         create_row(**values)
+
+
+def test_truck_visit_literals_match_the_rules():
+    assert tuple(rules.TruckVisitStatus) == models.TRUCK_VISIT_STATUSES
+
+
+def test_truck_visit_defaults_and_one_per_transaction():
+    row = create_row(**approved())
+    visit = TruckVisit.objects.create(code="LX-900001", transaction=row)
+    visit.refresh_from_db()
+
+    assert visit.status == "APPROVED"
+    assert visit.created_at is not None
+    assert visit.updated_at is not None
+    with transaction.atomic(), pytest.raises(IntegrityError):
+        TruckVisit.objects.create(code="LX-900002", transaction=row)
+
+
+def _in_yard(serial: int):
+    return create_container(
+        container_number(serial),
+        stage="IN_YARD",
+        direction="IMPORT",
+    )
+
+
+def test_codes_are_unique():
+    create_row(**approved())
+    with transaction.atomic(), pytest.raises(IntegrityError):
+        create_row(container=_in_yard(1), **approved())
+    # Chưa duyệt thì chưa có mã: nhiều dòng null không trùng nhau.
+    create_row(container=_in_yard(2))
+    create_row(container=_in_yard(3))
+
+
+def test_truck_visit_status_is_checked():
+    row = create_row(**approved())
+
+    with (
+        transaction.atomic(),
+        pytest.raises(IntegrityError, match=violates("gate_truckvisit_status_valid")),
+    ):
+        TruckVisit.objects.create(code="LX-900001", transaction=row, status="DONE")
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param(approved, id="du-duyet"),
+        pytest.param(rejected, id="du-tu-choi"),
+    ],
+)
+def test_decided_rows_with_matching_fields_are_accepted(values):
+    row = create_row(**values())
+
+    assert row.pk is not None
+
+
+def _without(make, *names: str) -> dict[str, Any]:
+    values = make()
+    for name in names:
+        values[name] = "" if name == "reject_reason" else None
+    return values
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        pytest.param(lambda: {"code": "GD-900001"}, id="cho-co-ma"),
+        pytest.param(lambda: {"decided_at": timezone.now()}, id="cho-co-luc-quyet"),
+        pytest.param(
+            lambda: {"decided_by": UserFactory.create(role="GATE")},
+            id="cho-co-nguoi-quyet",
+        ),
+        pytest.param(lambda: _without(approved, "code"), id="duyet-thieu-ma"),
+        pytest.param(lambda: _without(approved, "decided_at"), id="duyet-thieu-luc"),
+        pytest.param(lambda: _without(approved, "decided_by"), id="duyet-thieu-nguoi"),
+        pytest.param(
+            lambda: {**rejected(), "code": "GD-900001"},
+            id="tu-choi-co-ma",
+        ),
+        pytest.param(lambda: _without(rejected, "decided_at"), id="tu-choi-thieu-luc"),
+        pytest.param(
+            lambda: _without(rejected, "decided_by"),
+            id="tu-choi-thieu-nguoi",
+        ),
+        pytest.param(
+            lambda: _without(rejected, "reject_reason"),
+            id="tu-choi-thieu-ly-do",
+        ),
+    ],
+)
+def test_decision_fields_must_match_the_status(values):
+    with (
+        transaction.atomic(),
+        pytest.raises(IntegrityError, match=violates(models.DECISION_MATCHES_STATUS)),
+    ):
+        create_row(**values())

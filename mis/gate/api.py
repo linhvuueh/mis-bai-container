@@ -23,6 +23,7 @@ from mis.gate.schemas import TransactionIdPath
 from mis.gate.schemas import TransactionListQuery
 from mis.gate.schemas import TransactionOut
 from mis.gate.schemas import TransactionPageOut
+from mis.gate.schemas import TransactionRejectIn
 
 if TYPE_CHECKING:
     from mis.gate.services import TransactionView
@@ -79,15 +80,17 @@ def create_gate_transaction(
     operation_id="list_gate_transactions",
 )
 def list_gate_transactions(request, query: Query[TransactionListQuery]):
-    """Giao dịch cổng, mới nhất trước; lọc theo trạng thái; phân trang
-    `limit`/`offset`. Khách hàng chỉ thấy giao dịch của doanh nghiệp mình; GATE, Điều
-    độ/Quản trị, Quản lý thấy mọi doanh nghiệp. Chỉ đọc.
+    """Giao dịch cổng, mới nhất trước (hoặc cũ nhất trước với
+    `ordering=created_at`); lọc theo trạng thái; phân trang `limit`/`offset`. Mỗi dòng
+    có điều kiện hiện tại của container. Khách hàng chỉ thấy giao dịch của doanh nghiệp
+    mình; GATE, Điều độ/Quản trị, Quản lý thấy mọi doanh nghiệp. Chỉ đọc.
 
     Lọc sai: 422 VALIDATION_ERROR ở chính trường.
     """
     return services.list_transactions(
         user_actor(request.user),
         statuses=query.status,
+        ordering=query.ordering,
         limit=query.limit,
         offset=query.offset,
     )
@@ -102,3 +105,67 @@ def get_gate_transaction(request, transaction_id: TransactionIdPath):
     """Một giao dịch cổng. Không có, hoặc là giao dịch của doanh nghiệp khác (với
     Khách hàng): 404 NOT_FOUND như nhau. Chỉ đọc."""
     return services.get_transaction(user_actor(request.user), transaction_id)
+
+
+@router.post(
+    "/gate-transactions/{transaction_id}/approve",
+    response=TransactionOut,
+    operation_id="approve_gate_transaction",
+)
+def approve_gate_transaction(
+    request,
+    transaction_id: TransactionIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """GATE duyệt giao dịch đang chờ: cấp mã giao dịch `GD-` và mã lượt xe `LX-`.
+    Container đang "Bị giữ" vẫn duyệt được (GATE tự đánh giá).
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
+    không cấp mã mới. Không có giao dịch: 404. Giao dịch đã duyệt hoặc từ chối (kể cả
+    khi GATE khác vừa thao tác): 409 INVALID_TRANSITION.
+    """
+    reply = services.approve_transaction.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            None,
+            target=transaction_id,
+            body=_transaction_body,
+        ),
+        user_actor(request.user),
+        transaction_id,
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/gate-transactions/{transaction_id}/reject",
+    response=TransactionOut,
+    operation_id="reject_gate_transaction",
+)
+def reject_gate_transaction(
+    request,
+    transaction_id: TransactionIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: TransactionRejectIn | None = None,
+):
+    """GATE từ chối giao dịch đang chờ, kèm lý do. Lượt container chờ vào bãi do giao
+    dịch tạo ra thì bị hủy (VOID).
+
+    Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Lý do quá dài:
+    422 VALIDATION_ERROR ở `reason`. Không có giao dịch: 404. Giao dịch đã duyệt hoặc
+    từ chối: 409 INVALID_TRANSITION.
+    """
+    reply = services.reject_transaction.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=transaction_id,
+            body=_transaction_body,
+        ),
+        user_actor(request.user),
+        transaction_id,
+        None if payload is None else payload.reason,
+    )
+    return Status(reply.status, reply.body)

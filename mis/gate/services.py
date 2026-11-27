@@ -8,7 +8,18 @@ Giao dịch cổng (story 3.1 phần A):
   dùng lại lượt container (hạ hàng), ghi GateTransaction PENDING và nhật ký.
 - `list_transactions`, `get_transaction`: đọc, có phạm vi "(r)": Khách hàng chỉ thấy
   giao dịch của doanh nghiệp mình (lọc ở đây, không ở api hay frontend); nhân viên thấy
-  mọi doanh nghiệp. Giao dịch của doanh nghiệp khác là 404, như id không tồn tại.
+  mọi doanh nghiệp. Giao dịch của doanh nghiệp khác là 404, như id không tồn tại. Mỗi
+  dòng mang điều kiện hiện tại của container (`containers.services.panel_facts`, đọc
+  theo lô) và mã lượt xe.
+
+Duyệt, từ chối (story 3.2 phần A), GATE:
+- `approve_transaction` (lõi `approve_transaction_core`): khóa dòng giao dịch, PENDING →
+  APPROVED, cấp mã `GD-` (`common.codes`), tạo TruckVisit APPROVED mã `LX-`.
+- `reject_transaction` (lõi `reject_transaction_core`): lý do bắt buộc
+  (`common.rules.reason`); khóa dòng giao dịch rồi lượt container (thứ tự khóa toàn cục
+  ở `common/locks.py`); lượt EXPECTED do giao dịch tạo mà không còn giao dịch mở khác
+  thì VOID (`containers.services.set_stage`).
+Không chặn duyệt theo điều kiện container (FR-04: GATE tự đánh giá).
 
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
@@ -18,6 +29,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from typing import Any
 
 from django.conf import settings
 from django.db import IntegrityError
@@ -27,20 +39,28 @@ from django.utils import timezone
 from mis.audit import services as audit_services
 from mis.catalog import services as catalog_services
 from mis.catalog.rules.vessel_visit import visit_code
+from mis.common.codes import CodePrefix
+from mis.common.codes import next_code
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
 from mis.common.entrypoint import sqlstate
+from mis.common.errors import ERROR_MESSAGES
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
+from mis.common.rules import reason as reason_rules
 from mis.containers import services as containers_services
 from mis.containers.rules.facts import CargoKind
 from mis.containers.rules.iso6346 import format_number_display
+from mis.containers.rules.visit import Stage
 from mis.containers.rules.visit import VisitPurpose
 from mis.gate.models import OPEN_TRANSACTION_UNIQUE
 from mis.gate.models import GateTransaction
+from mis.gate.models import TruckVisit
 from mis.gate.rules import transaction as rules
 from mis.gate.rules.transaction import TransactionKind
+from mis.gate.rules.transaction import TransactionOrdering
 from mis.gate.rules.transaction import TransactionStatus
+from mis.gate.rules.transaction import TruckVisitStatus
 from mis.identity import services as identity_services
 
 if TYPE_CHECKING:
@@ -52,14 +72,20 @@ if TYPE_CHECKING:
     from django.db.models import QuerySet
 
     from mis.common.actors import Actor
+    from mis.containers.rules.eligibility import HoldReason
 
 ACTION_GATE_TRANSACTION_CREATE = "GATE_TRANSACTION_CREATE"
+ACTION_GATE_TRANSACTION_APPROVE = "GATE_TRANSACTION_APPROVE"
+ACTION_GATE_TRANSACTION_REJECT = "GATE_TRANSACTION_REJECT"
 AUDIT_OBJECT_GATE_TRANSACTION = "GateTransaction"
 # SQLSTATE unique_violation của PostgreSQL.
 UNIQUE_VIOLATION = "23505"
-# Thứ tự của danh sách: mới nhất trước; `id` để thứ tự không đổi giữa các trang (nhiều
-# giao dịch có thể cùng `created_at`).
-LIST_ORDER = ("-created_at", "-id")
+# Thứ tự của danh sách: mới nhất trước (mặc định) hoặc cũ nhất trước; `id` để thứ tự
+# không đổi giữa các trang (nhiều giao dịch có thể cùng `created_at`).
+LIST_ORDER: dict[TransactionOrdering, tuple[str, str]] = {
+    TransactionOrdering.CREATED_AT_DESC: ("-created_at", "-id"),
+    TransactionOrdering.CREATED_AT: ("created_at", "id"),
+}
 OPEN_STATUS_VALUES = tuple(sorted(status.value for status in rules.OPEN_STATUSES))
 
 
@@ -78,11 +104,21 @@ class VesselVisitRef:
 
 
 @dataclass(frozen=True, slots=True)
+class ContainerCondition:
+    """Điều kiện hiện tại của lượt container của giao dịch: "Bị giữ" kèm lý do, đúng như
+    `containers.services.panel_facts` (không tự tính ở gate)."""
+
+    held: bool
+    held_reasons: tuple[HoldReason, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class TransactionView:
-    """Một giao dịch cho API. Chuỗi trống của CSDL là None. `truck_visit_code` luôn
-    None ở story 3.1 (mã lượt xe `LX-` cấp khi duyệt, story 3.2)."""
+    """Một giao dịch cho API. Chuỗi trống của CSDL là None. `code` (mã `GD-`) và
+    `truck_visit_code` (mã `LX-`) có khi đã duyệt, còn lại None."""
 
     id: int
+    code: str | None
     kind: TransactionKind
     status: TransactionStatus
     company: CompanyRef
@@ -101,6 +137,8 @@ class TransactionView:
     expected_date: date
     truck_visit_code: str | None
     reject_reason: str | None
+    container_condition: ContainerCondition
+    decided_at: datetime | None
     created_at: datetime
 
 
@@ -115,11 +153,39 @@ def _none_if_blank(value: str) -> str | None:
     return value or None
 
 
-def _view(row: GateTransaction) -> TransactionView:
-    """`row` đã nạp `company`, `container`, `vessel_visit` (select_related)."""
+def _truck_visit_code(row: GateTransaction) -> str | None:
+    """Mã lượt xe của giao dịch (`truck_visit` đã nạp qua select_related), hoặc None."""
+    try:
+        return row.truck_visit.code
+    except TruckVisit.DoesNotExist:
+        return None
+
+
+def _conditions(rows: list[GateTransaction]) -> dict[int, ContainerCondition]:
+    """Điều kiện hiện tại của lượt container của các giao dịch, theo id lượt; đọc theo
+    lô (`panel_facts`: hai câu SQL dù bao nhiêu dòng) với `MIS_MAX_VGM_KG`."""
+    facts = containers_services.panel_facts(
+        [row.container_id for row in rows],
+        max_vgm_kg=settings.MIS_MAX_VGM_KG,
+    )
+    return {
+        container_id: ContainerCondition(held=fact.held, held_reasons=fact.held_reasons)
+        for container_id, fact in facts.items()
+    }
+
+
+def _views(rows: list[GateTransaction]) -> list[TransactionView]:
+    conditions = _conditions(rows)
+    return [_view(row, conditions[row.container_id]) for row in rows]
+
+
+def _view(row: GateTransaction, condition: ContainerCondition) -> TransactionView:
+    """`row` đã nạp `company`, `container`, `vessel_visit`, `truck_visit`
+    (select_related)."""
     visit = row.vessel_visit
     return TransactionView(
         id=row.pk,
+        code=row.code,
         kind=TransactionKind(row.kind),
         status=TransactionStatus(row.status),
         company=CompanyRef(id=row.company.pk, name=row.company.name),
@@ -143,8 +209,10 @@ def _view(row: GateTransaction) -> TransactionView:
         seal_no=_none_if_blank(row.seal_no),
         line=_none_if_blank(row.line),
         expected_date=row.expected_date,
-        truck_visit_code=None,
+        truck_visit_code=_truck_visit_code(row),
         reject_reason=_none_if_blank(row.reject_reason),
+        container_condition=condition,
+        decided_at=row.decided_at,
         created_at=row.created_at,
     )
 
@@ -157,6 +225,7 @@ def _scoped(actor: Actor) -> QuerySet[GateTransaction]:
         "company",
         "container",
         "vessel_visit",
+        "truck_visit",
     )
     company_id = identity_services.company_id_of(actor.id)
     if company_id is not None:
@@ -168,12 +237,14 @@ def list_transactions(
     actor: Actor,
     *,
     statuses: Iterable[TransactionStatus] = (),
+    ordering: TransactionOrdering = TransactionOrdering.CREATED_AT_DESC,
     limit: int,
     offset: int = 0,
 ) -> TransactionPage:
     """Một trang giao dịch trong phạm vi của tác nhân, mới nhất trước (`created_at`
-    rồi `id` giảm); `statuses` rỗng thì không lọc trạng thái. Hai câu SQL (đếm, trang)
-    cộng một câu đọc doanh nghiệp của tác nhân. Chỉ đọc.
+    rồi `id` giảm) hoặc cũ nhất trước (`ordering=created_at`, hàng chờ G1); `statuses`
+    rỗng thì không lọc trạng thái. Bốn câu SQL dù bao nhiêu dòng (đếm, trang, hai câu
+    điều kiện container) cộng một câu đọc doanh nghiệp của tác nhân. Chỉ đọc.
 
     `limit` (>= 1) và `offset` (>= 0) đã được schema kiểm; giá trị ngoài khoảng là lỗi
     lập trình.
@@ -185,8 +256,15 @@ def list_transactions(
     wanted = sorted({TransactionStatus(status).value for status in statuses})
     if wanted:
         queryset = queryset.filter(status__in=wanted)
-    rows = queryset.order_by(*LIST_ORDER)[offset : offset + limit]
-    return TransactionPage(items=[_view(row) for row in rows], count=queryset.count())
+    order = LIST_ORDER[TransactionOrdering(ordering)]
+    rows = list(queryset.order_by(*order)[offset : offset + limit])
+    return TransactionPage(items=_views(rows), count=queryset.count())
+
+
+def count_transactions() -> int:
+    """Số giao dịch cổng (mọi doanh nghiệp, mọi trạng thái). Chỉ đọc; `seed_demo` dùng
+    để biết CSDL đã có giao dịch chưa."""
+    return GateTransaction.objects.count()
 
 
 def get_transaction(actor: Actor, transaction_id: int) -> TransactionView:
@@ -195,7 +273,7 @@ def get_transaction(actor: Actor, transaction_id: int) -> TransactionView:
     row = _scoped(actor).filter(pk=transaction_id).first()
     if row is None:
         raise DomainError(ErrorCode.NOT_FOUND)
-    return _view(row)
+    return _views([row])[0]
 
 
 # ---------------------------------------------------------------------------
@@ -385,3 +463,194 @@ def create_transaction(
 ) -> TransactionView:
     """Vỏ `@entrypoint` của `create_transaction_core` (POST /api/gate-transactions)."""
     return create_transaction_core(actor, new)
+
+
+# ---------------------------------------------------------------------------
+# Duyệt, từ chối (FR-04; story 3.2). Lớp api gọi vỏ kèm `Idempotency-Key`
+# (`vỏ.idempotent(...)`, AD-26): gửi lại cùng key thì nhận lại phản hồi cũ, không cấp
+# mã mới.
+# ---------------------------------------------------------------------------
+
+
+def _clean_reason(reason: str | None) -> str:
+    """Lý do đã chuẩn hóa (`common.rules.reason`). Thiếu, rỗng hay chỉ có khoảng
+    trắng: 422 `REASON_REQUIRED`; quá 500 ký tự hay có ký tự NUL: 422
+    `VALIDATION_ERROR` ở trường `reason`."""
+    reason = reason_rules.normalize_reason(reason)
+    if not reason:
+        raise DomainError(
+            ErrorCode.REASON_REQUIRED,
+            fields={reason_rules.REASON: [ERROR_MESSAGES[ErrorCode.REASON_REQUIRED]]},
+        )
+    if errors := reason_rules.check_reason(reason):
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={reason_rules.REASON: errors},
+        )
+    return reason
+
+
+def _lock_pending_row(transaction_id: int) -> GateTransaction:
+    """Khóa dòng giao dịch `FOR UPDATE` (bước đầu của thứ tự khóa toàn cục, trước lượt
+    container) rồi mới kiểm trạng thái: không có thì 404 `NOT_FOUND`; không còn PENDING
+    thì 409 `INVALID_TRANSITION`. Hai GATE duyệt/từ chối cùng lúc: người sau chờ khóa,
+    đọc lại trạng thái đã đổi và nhận 409."""
+    row = GateTransaction.objects.select_for_update().filter(pk=transaction_id).first()
+    if row is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if not rules.can_decide(TransactionStatus(row.status)):
+        raise DomainError(ErrorCode.INVALID_TRANSITION)
+    return row
+
+
+def _record_decision(  # noqa: PLR0913 (các phần của một bản ghi nhật ký, gọi bằng tên)
+    actor: Actor,
+    row: GateTransaction,
+    *,
+    action: str,
+    before: dict[str, Any],
+    after: dict[str, Any],
+    reason: str = "",
+) -> None:
+    audit_services.record(
+        actor,
+        action=action,
+        object_type=AUDIT_OBJECT_GATE_TRANSACTION,
+        object_id=row.pk,
+        object_code=row.container.number,
+        before=before,
+        after=after,
+        reason=reason,
+    )
+
+
+def approve_transaction_core(actor: Actor, transaction_id: int) -> TransactionView:
+    """GATE duyệt giao dịch (FR-04): PENDING → APPROVED.
+
+    1. Khóa dòng giao dịch; không có thì 404, không còn PENDING thì 409
+       `INVALID_TRANSITION` (không ghi gì).
+    2. Cấp mã giao dịch `GD-` (`common.codes.next_code`), ghi thời điểm và người duyệt.
+    3. Tạo TruckVisit APPROVED mã `LX-`.
+    4. Ghi `GATE_TRANSACTION_APPROVE` có cả hai mã.
+
+    Container đang "Bị giữ" vẫn duyệt được: GATE tự đánh giá, không chạy lại kiểm tự
+    động.
+    """
+    require_transaction()
+    row = _lock_pending_row(transaction_id)
+    now = timezone.now()
+    code = next_code(CodePrefix.GD)
+    truck_visit_code = next_code(CodePrefix.LX)
+    row.status = TransactionStatus.APPROVED.value
+    row.code = code
+    row.decided_at = now
+    row.decided_by_id = actor.id
+    row.updated_at = now
+    row.save(update_fields=["status", "code", "decided_at", "decided_by", "updated_at"])
+    TruckVisit.objects.create(
+        code=truck_visit_code,
+        transaction=row,
+        status=TruckVisitStatus.APPROVED.value,
+    )
+    before, after = rules.approval_audit(code=code, truck_visit_code=truck_visit_code)
+    _record_decision(
+        actor,
+        row,
+        action=ACTION_GATE_TRANSACTION_APPROVE,
+        before=before,
+        after=after,
+    )
+    return get_transaction(actor, row.pk)
+
+
+@entrypoint
+def approve_transaction(actor: Actor, transaction_id: int) -> TransactionView:
+    """Vỏ `@entrypoint` của `approve_transaction_core`
+    (POST /api/gate-transactions/{id}/approve)."""
+    return approve_transaction_core(actor, transaction_id)
+
+
+def _void_created_visit(row: GateTransaction) -> bool:
+    """Từ chối: lượt container do giao dịch này tạo (`visit_created`) mà còn EXPECTED
+    và không còn giao dịch mở nào khác thì chuyển sang VOID
+    (`containers.services.set_stage`). Khóa lượt sau dòng giao dịch (thứ tự khóa toàn
+    cục). Trả lượt có bị VOID không."""
+    if not row.visit_created:
+        return False
+    visit = containers_services.lock_container(row.container_id)
+    others = (
+        GateTransaction.objects.filter(
+            container_id=row.container_id,
+            status__in=OPEN_STATUS_VALUES,
+        )
+        .exclude(pk=row.pk)
+        .exists()
+    )
+    if not rules.voids_visit(
+        visit_created=row.visit_created,
+        visit_stage=Stage(visit.stage),
+        other_open_transactions=others,
+    ):
+        return False
+    containers_services.set_stage(row.container_id, Stage.VOID)
+    return True
+
+
+def reject_transaction_core(
+    actor: Actor,
+    transaction_id: int,
+    reason: str | None,
+) -> TransactionView:
+    """GATE từ chối giao dịch kèm lý do (FR-04): PENDING → REJECTED.
+
+    Thứ tự từ chối (không ghi gì): lý do thiếu hay rỗng thì 422 `REASON_REQUIRED`, lý
+    do sai thì 422 `VALIDATION_ERROR` ở `reason` (kiểm trước khi khóa); không có giao
+    dịch thì 404; không còn PENDING thì 409 `INVALID_TRANSITION`.
+
+    Lượt EXPECTED do giao dịch tạo (và không còn giao dịch mở khác) chuyển sang VOID;
+    lượt dùng lại hay lượt đang trong bãi giữ nguyên. Ghi `GATE_TRANSACTION_REJECT` với
+    lý do.
+    """
+    require_transaction()
+    reason = _clean_reason(reason)
+    row = _lock_pending_row(transaction_id)
+    voided = _void_created_visit(row)
+    now = timezone.now()
+    row.status = TransactionStatus.REJECTED.value
+    row.reject_reason = reason
+    row.decided_at = now
+    row.decided_by_id = actor.id
+    row.updated_at = now
+    row.save(
+        update_fields=[
+            "status",
+            "reject_reason",
+            "decided_at",
+            "decided_by",
+            "updated_at",
+        ],
+    )
+    before, after = rules.rejection_audit(
+        container_id=row.container_id,
+        visit_voided=voided,
+    )
+    _record_decision(
+        actor,
+        row,
+        action=ACTION_GATE_TRANSACTION_REJECT,
+        before=before,
+        after=after,
+        reason=reason,
+    )
+    return get_transaction(actor, row.pk)
+
+
+@entrypoint
+def reject_transaction(
+    actor: Actor,
+    transaction_id: int,
+    reason: str | None,
+) -> TransactionView:
+    """Vỏ `@entrypoint` của `reject_transaction_core`
+    (POST /api/gate-transactions/{id}/reject)."""
+    return reject_transaction_core(actor, transaction_id, reason)

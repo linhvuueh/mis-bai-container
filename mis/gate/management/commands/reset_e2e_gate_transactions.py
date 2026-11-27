@@ -8,13 +8,17 @@ e2e), `reset_e2e_created_accounts`, `reset_e2e_containers`. `scripts/check.sh e2
 lệnh này đầu tiên (trước `reset_e2e_accounts`) và ở bước dọn sau Playwright (trước
 `reset_e2e_containers`, kể cả khi test fail).
 
-1. Xóa mọi GateTransaction của doanh nghiệp e2e (mã số thuế bắt đầu `9999999999-`, do
-   `identity.services.recreate_accounts` đặt).
+1. Giao dịch e2e là giao dịch của doanh nghiệp e2e (mã số thuế bắt đầu `9999999999-`,
+   do `identity.services.recreate_accounts` đặt) hoặc do một tài khoản e2e cố định
+   (`reset_e2e_accounts.E2E_ACCOUNTS`, vd. GATE `e2e-vao-thang`) duyệt hay từ chối:
+   `decided_by` là PROTECT, nên giao dịch (kể cả của Milu) mà e2e đã quyết sẽ chặn
+   `reset_e2e_accounts` xóa tài khoản. Xóa TruckVisit của các giao dịch đó (story 3.2;
+   TruckVisit trỏ tới giao dịch bằng PROTECT), rồi chính các giao dịch.
 2. Xóa lượt container mà các giao dịch đó tạo ra (`visit_created`) nếu lượt còn
-   `EXPECTED`, chưa có OperationEvent (chưa từng vào bãi; nhật ký vị trí không xóa
-   được), không có SlotClaim và không còn giao dịch nào khác (của doanh nghiệp không
-   phải e2e). Lượt bị giữ lại được nêu số kèm lý do. Alert của lượt bị xóa theo
-   (CASCADE).
+   `EXPECTED` hoặc đã `VOID` (giao dịch bị GATE từ chối, story 3.2), chưa có
+   OperationEvent (chưa từng vào bãi; nhật ký vị trí không xóa được), không có
+   SlotClaim và không còn giao dịch nào khác (của doanh nghiệp không phải e2e). Lượt bị
+   giữ lại được nêu số kèm lý do. Alert của lượt bị xóa theo (CASCADE).
 
 Ghi thẳng bằng ORM như các lệnh dọn e2e khác, không ghi nhật ký kiểm toán; nhật ký cũ
 giữ nguyên. `gate` không được import `yard` (import-linter, AD-4), nên bảng SlotClaim
@@ -30,21 +34,29 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.core.management.base import CommandError
 from django.db import transaction
+from django.db.models import Q
 
 from mis.audit.models import OperationEvent
 from mis.containers.models import Container
 from mis.gate.models import GateTransaction
+from mis.gate.models import TruckVisit
+from mis.identity.management.commands.reset_e2e_accounts import E2E_ACCOUNTS
 
 # Mã số thuế của doanh nghiệp giả lập do `reset_e2e_accounts` tạo (`9999999999-NNN`).
 E2E_TAX_CODE_PREFIX = "9999999999-"
-EXPECTED = "EXPECTED"
+# Tài khoản e2e cố định (so đúng tên, không theo tiền tố).
+E2E_USERNAMES = frozenset(account.username for account in E2E_ACCOUNTS)
+# Giai đoạn của lượt do giao dịch e2e tạo mà lệnh được xóa: chưa vào bãi, hoặc đã hủy
+# khi giao dịch bị từ chối.
+REMOVABLE_STAGES = frozenset({"EXPECTED", "VOID"})
 
 
 class Command(BaseCommand):
     help = (
         "Xóa giao dịch cổng của doanh nghiệp e2e (mã số thuế bắt đầu "
-        f"'{E2E_TAX_CODE_PREFIX}') và lượt EXPECTED do các giao dịch đó tạo. Chỉ chạy "
-        "khi DEBUG=True."
+        f"'{E2E_TAX_CODE_PREFIX}') hoặc do tài khoản e2e duyệt/từ chối, lượt xe của "
+        "chúng và lượt EXPECTED hoặc VOID do các giao dịch đó tạo. Chỉ chạy khi "
+        "DEBUG=True."
     )
 
     def handle(self, *args, **options):
@@ -57,11 +69,16 @@ class Command(BaseCommand):
 
         with transaction.atomic():
             rows = list(
-                GateTransaction.objects.select_for_update()
-                .filter(company__tax_code__startswith=E2E_TAX_CODE_PREFIX)
+                GateTransaction.objects.select_for_update(of=("self",))
+                .filter(
+                    Q(company__tax_code__startswith=E2E_TAX_CODE_PREFIX)
+                    | Q(decided_by__username__in=E2E_USERNAMES),
+                )
                 .values_list("pk", "container_id", "visit_created"),
             )
-            GateTransaction.objects.filter(pk__in=[pk for pk, _, _ in rows]).delete()
+            ids = [pk for pk, _, _ in rows]
+            TruckVisit.objects.filter(transaction_id__in=ids).delete()
+            GateTransaction.objects.filter(pk__in=ids).delete()
             created = {container_id for _, container_id, made in rows if made}
             visits = dict(
                 Container.objects.select_for_update()
@@ -105,8 +122,8 @@ class Command(BaseCommand):
 
 
 def _kept_reasons(visits: dict[int, str]) -> dict[int, list[str]]:
-    """Lượt (id -> giai đoạn) phải giữ lại, kèm lý do: không còn EXPECTED, đã có
-    OperationEvent, đang có SlotClaim, còn giao dịch khác."""
+    """Lượt (id -> giai đoạn) phải giữ lại, kèm lý do: không còn EXPECTED (và không
+    VOID), đã có OperationEvent, đang có SlotClaim, còn giao dịch khác."""
     slot_claim = apps.get_model("yard", "SlotClaim")
     checks = (
         ("đã có OperationEvent", OperationEvent.objects),
@@ -114,7 +131,9 @@ def _kept_reasons(visits: dict[int, str]) -> dict[int, list[str]]:
         ("còn giao dịch khác", GateTransaction.objects),
     )
     reasons: dict[int, list[str]] = {
-        pk: ["không còn EXPECTED"] for pk, stage in visits.items() if stage != EXPECTED
+        pk: ["không còn EXPECTED"]
+        for pk, stage in visits.items()
+        if stage not in REMOVABLE_STAGES
     }
     for reason, manager in checks:
         for pk in set(

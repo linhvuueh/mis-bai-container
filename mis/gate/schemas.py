@@ -22,9 +22,11 @@ from pydantic_core import PydanticCustomError
 
 from mis.common.pagination import DEFAULT_LIMIT
 from mis.common.pagination import MAX_LIMIT
+from mis.containers.rules.eligibility import HoldCode
 from mis.containers.rules.facts import CargoKind
 from mis.gate.rules.transaction import DOCUMENT_MAX_LENGTH
 from mis.gate.rules.transaction import TransactionKind
+from mis.gate.rules.transaction import TransactionOrdering
 from mis.gate.rules.transaction import TransactionStatus
 
 # Cận trên của `offset`: `offset + limit` phải vừa bigint của PostgreSQL (vượt thì 422,
@@ -171,6 +173,13 @@ class TransactionListQuery(Schema):
             "truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`."
         ),
     )
+    ordering: TransactionOrdering = Field(
+        TransactionOrdering.CREATED_AT_DESC,
+        description=(
+            "`-created_at` (mặc định): mới nhất trước; `created_at`: cũ nhất trước "
+            "(hàng chờ duyệt của GATE). Giá trị lạ: 422 ở `ordering`."
+        ),
+    )
 
     @field_validator("status", mode="wrap")
     @classmethod
@@ -193,10 +202,29 @@ class VesselVisitRefOut(Schema):
     label: str = Field(description="`TÊN TÀU / SỐ CHUYẾN`.")
 
 
+class TransactionHoldReasonOut(Schema):
+    """Một lý do container bị giữ: mã và câu tiếng Việt."""
+
+    code: HoldCode
+    message: str
+
+
+class ContainerConditionOut(Schema):
+    """Điều kiện hiện tại của container của giao dịch (đọc lúc gọi API)."""
+
+    held: bool = Field(description='Container đang "Bị giữ".')
+    held_reasons: list[TransactionHoldReasonOut] = Field(
+        description="Lý do bị giữ; rỗng khi không bị giữ.",
+    )
+
+
 class TransactionOut(Schema):
     """Một giao dịch cổng. Trường không dùng cho loại giao dịch là null."""
 
     id: int = Field(description="Id giao dịch; dùng trên đường dẫn chi tiết.")
+    code: str | None = Field(
+        description="Mã giao dịch `GD-` cấp khi GATE duyệt; chưa duyệt thì null.",
+    )
     kind: TransactionKind
     status: TransactionStatus = Field(
         description="PENDING (chờ duyệt), APPROVED (đã duyệt), REJECTED (từ chối).",
@@ -222,12 +250,35 @@ class TransactionOut(Schema):
     line: str | None
     expected_date: date
     truck_visit_code: str | None = Field(
-        description="Mã lượt xe `LX-` cấp khi duyệt (story 3.2); chưa có thì null.",
+        description="Mã lượt xe `LX-` cấp khi GATE duyệt; chưa duyệt thì null.",
     )
     reject_reason: str | None = Field(description="Lý do từ chối; chưa có thì null.")
+    container_condition: ContainerConditionOut = Field(
+        description='Điều kiện hiện tại của container ("Bị giữ" kèm lý do).',
+    )
+    decided_at: datetime | None = Field(
+        description="Thời điểm GATE duyệt hoặc từ chối (UTC); còn chờ thì null.",
+    )
     created_at: datetime = Field(description="Thời điểm đăng ký (UTC).")
 
 
 class TransactionPageOut(Schema):
     items: list[TransactionOut]
     count: int = Field(description="Tổng số giao dịch khớp lọc (mọi trang).")
+
+
+class TransactionRejectIn(Schema):
+    """Body của từ chối giao dịch. Không gửi body (hoặc body null) cũng là thiếu lý do:
+    422 REASON_REQUIRED."""
+
+    # Không đặt ràng buộc ở schema: thiếu hay rỗng là 422 REASON_REQUIRED, quá dài là
+    # 422 VALIDATION_ERROR ở `reason`, cả hai do services kiểm, sau bước giành
+    # Idempotency-Key.
+    reason: str | None = Field(
+        None,
+        description=(
+            "Lý do từ chối, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); "
+            "thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán và "
+            "hiện cho Khách hàng."
+        ),
+    )

@@ -1,5 +1,6 @@
 """`identity.services.company_id_of` (story 3.1 phần A): id doanh nghiệp của một tài
-khoản, để module khác lọc phạm vi "(r)" của Khách hàng."""
+khoản, để module khác lọc phạm vi "(r)" của Khách hàng; `actor_of_username` (story 3.2):
+tác nhân của một tài khoản demo cho dữ liệu mẫu."""
 
 from __future__ import annotations
 
@@ -40,3 +41,13 @@ def test_each_customer_reads_its_own_company():
     second = UserFactory.create(role=Role.CUSTOMER)
 
     assert services.company_id_of(first.pk) != services.company_id_of(second.pk)
+
+
+def test_actor_of_username_is_the_user_actor_of_that_account():
+    customer = UserFactory.create(role=Role.CUSTOMER, username="milu")
+
+    actor = services.actor_of_username("milu")
+
+    assert actor is not None
+    assert (actor.kind, actor.id, actor.label) == ("USER", customer.pk, "milu")
+    assert services.actor_of_username("khong-co") is None

@@ -412,3 +412,48 @@ def test_creation_audit_has_only_ids_and_values():
     assert after["expected_date"] == "2026-11-26"
     assert after["status"] == "PENDING"
     assert not any(key.endswith("_name") for key in after)
+
+
+# ---------------------------------------------------------------------------
+# Duyệt, từ chối (story 3.2).
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("visit_created", "stage", "other_open", "expected"),
+    [
+        pytest.param(True, Stage.EXPECTED, False, True, id="tao-luot-expected"),
+        pytest.param(False, Stage.EXPECTED, False, False, id="dung-lai-luot"),
+        pytest.param(True, Stage.EXPECTED, True, False, id="con-giao-dich-mo"),
+        pytest.param(True, Stage.IN_YARD, False, False, id="da-vao-bai"),
+        pytest.param(True, Stage.VOID, False, False, id="da-void"),
+        pytest.param(True, Stage.DEPARTED, False, False, id="da-roi-cang"),
+        pytest.param(False, Stage.IN_YARD, True, False, id="lay-hang"),
+    ],
+)
+def test_voids_visit_only_a_created_expected_visit_without_other_transactions(
+    visit_created: bool,  # noqa: FBT001
+    stage: Stage,
+    other_open: bool,  # noqa: FBT001
+    expected: bool,  # noqa: FBT001
+):
+    assert (
+        rules.voids_visit(
+            visit_created=visit_created,
+            visit_stage=stage,
+            other_open_transactions=other_open,
+        )
+        is expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (rules.TransactionStatus.PENDING, True),
+        (rules.TransactionStatus.APPROVED, False),
+        (rules.TransactionStatus.REJECTED, False),
+    ],
+)
+def test_only_pending_can_be_decided(status, expected):
+    assert rules.can_decide(status) is expected

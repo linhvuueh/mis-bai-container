@@ -149,6 +149,7 @@ const PAST = visitJson(990203, 'EVER GIVEN', '1102W', -HOUR)
 function transactionJson(id: number, extra: Record<string, unknown> = {}) {
   return {
     id,
+    code: null,
     kind: 'EMPTY_DROP',
     status: 'PENDING',
     company: { id: 1, name: 'Doanh nghiệp giả lập' },
@@ -167,6 +168,8 @@ function transactionJson(id: number, extra: Record<string, unknown> = {}) {
     expected_date: '2026-11-27',
     truck_visit_code: null,
     reject_reason: null,
+    container_condition: { held: false, held_reasons: [] },
+    decided_at: null,
     created_at: '2026-11-26T02:00:00Z',
     ...extra,
   }

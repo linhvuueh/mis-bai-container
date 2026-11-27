@@ -170,6 +170,8 @@ def test_current_rows():
         "get_gate_transaction": frozenset(
             {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
         ),
+        "approve_gate_transaction": frozenset({Role.GATE}),
+        "reject_gate_transaction": frozenset({Role.GATE}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -625,6 +627,19 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "/api/gate-transactions/999999999",
         None,
         HTTPStatus.NOT_FOUND,
+    ),
+    # Duyệt, từ chối (story 3.2 phần A). Không gửi Idempotency-Key: 422, không đổi gì.
+    "approve_gate_transaction": (
+        "post",
+        "/api/gate-transactions/999999999/approve",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "reject_gate_transaction": (
+        "post",
+        "/api/gate-transactions/999999999/reject",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
 }
 

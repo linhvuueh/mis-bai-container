@@ -923,6 +923,26 @@ export type CompanyRefOut = {
 };
 
 /**
+ * ContainerConditionOut
+ *
+ * Điều kiện hiện tại của container của giao dịch (đọc lúc gọi API).
+ */
+export type ContainerConditionOut = {
+    /**
+     * Held
+     *
+     * Container đang "Bị giữ".
+     */
+    held: boolean;
+    /**
+     * Held Reasons
+     *
+     * Lý do bị giữ; rỗng khi không bị giữ.
+     */
+    held_reasons: Array<TransactionHoldReasonOut>;
+};
+
+/**
  * ContainerEventOut
  *
  * Một sự kiện vị trí của lượt. Không có tác nhân hay dữ liệu cá nhân.
@@ -2152,6 +2172,19 @@ export type TransactionCreateIn = {
 };
 
 /**
+ * TransactionHoldReasonOut
+ *
+ * Một lý do container bị giữ: mã và câu tiếng Việt.
+ */
+export type TransactionHoldReasonOut = {
+    code: HoldCode;
+    /**
+     * Message
+     */
+    message: string;
+};
+
+/**
  * TransactionKind
  *
  * Loại giao dịch cổng.
@@ -2173,12 +2206,27 @@ export type TransactionListQuery = {
      */
     offset?: number;
     /**
+     * TransactionOrdering
+     *
+     * Thứ tự của danh sách giao dịch: mới nhất trước (mặc định) hoặc cũ nhất trước
+     * (hàng chờ duyệt G1 của GATE, story 3.2).
+     */
+    ordering?: '-created_at' | 'created_at';
+    /**
      * Status
      *
      * Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.
      */
     status?: Array<'PENDING' | 'APPROVED' | 'REJECTED'>;
 };
+
+/**
+ * TransactionOrdering
+ *
+ * Thứ tự của danh sách giao dịch: mới nhất trước (mặc định) hoặc cũ nhất trước
+ * (hàng chờ duyệt G1 của GATE, story 3.2).
+ */
+export type TransactionOrdering = '-created_at' | 'created_at';
 
 /**
  * TransactionOut
@@ -2195,9 +2243,19 @@ export type TransactionOut = {
      */
     cargo_kind: CargoKind;
     /**
+     * Code
+     *
+     * Mã giao dịch `GD-` cấp khi GATE duyệt; chưa duyệt thì null.
+     */
+    code: string | null;
+    /**
      * Doanh nghiệp đăng ký.
      */
     company: CompanyRefOut;
+    /**
+     * Điều kiện hiện tại của container ("Bị giữ" kèm lý do).
+     */
+    container_condition: ContainerConditionOut;
     /**
      * Container Number
      *
@@ -2216,6 +2274,12 @@ export type TransactionOut = {
      * Thời điểm đăng ký (UTC).
      */
     created_at: string;
+    /**
+     * Decided At
+     *
+     * Thời điểm GATE duyệt hoặc từ chối (UTC); còn chờ thì null.
+     */
+    decided_at: string | null;
     /**
      * Declaration No
      */
@@ -2266,7 +2330,7 @@ export type TransactionOut = {
     /**
      * Truck Visit Code
      *
-     * Mã lượt xe `LX-` cấp khi duyệt (story 3.2); chưa có thì null.
+     * Mã lượt xe `LX-` cấp khi GATE duyệt; chưa duyệt thì null.
      */
     truck_visit_code: string | null;
     /**
@@ -2293,6 +2357,21 @@ export type TransactionPageOut = {
      * Items
      */
     items: Array<TransactionOut>;
+};
+
+/**
+ * TransactionRejectIn
+ *
+ * Body của từ chối giao dịch. Không gửi body (hoặc body null) cũng là thiếu lý do:
+ * 422 REASON_REQUIRED.
+ */
+export type TransactionRejectIn = {
+    /**
+     * Reason
+     *
+     * Lý do từ chối, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán và hiện cho Khách hàng.
+     */
+    reason?: string | null;
 };
 
 /**
@@ -3300,6 +3379,13 @@ export type ListGateTransactionsData = {
          * Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.
          */
         status?: Array<'PENDING' | 'APPROVED' | 'REJECTED'>;
+        /**
+         * TransactionOrdering
+         *
+         * Thứ tự của danh sách giao dịch: mới nhất trước (mặc định) hoặc cũ nhất trước
+         * (hàng chờ duyệt G1 của GATE, story 3.2).
+         */
+        ordering?: '-created_at' | 'created_at';
     };
     url: '/api/gate-transactions';
 };
@@ -3357,6 +3443,64 @@ export type GetGateTransactionResponses = {
 };
 
 export type GetGateTransactionResponse = GetGateTransactionResponses[keyof GetGateTransactionResponses];
+
+export type ApproveGateTransactionData = {
+    body?: never;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Transaction Id
+         */
+        transaction_id: number;
+    };
+    query?: never;
+    url: '/api/gate-transactions/{transaction_id}/approve';
+};
+
+export type ApproveGateTransactionResponses = {
+    /**
+     * OK
+     */
+    200: TransactionOut;
+};
+
+export type ApproveGateTransactionResponse = ApproveGateTransactionResponses[keyof ApproveGateTransactionResponses];
+
+export type RejectGateTransactionData = {
+    body?: TransactionRejectIn | null;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Transaction Id
+         */
+        transaction_id: number;
+    };
+    query?: never;
+    url: '/api/gate-transactions/{transaction_id}/reject';
+};
+
+export type RejectGateTransactionResponses = {
+    /**
+     * OK
+     */
+    200: TransactionOut;
+};
+
+export type RejectGateTransactionResponse = RejectGateTransactionResponses[keyof RejectGateTransactionResponses];
 
 export type GetHealthData = {
     body?: never;

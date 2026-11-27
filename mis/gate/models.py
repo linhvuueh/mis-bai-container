@@ -14,17 +14,22 @@ from django.db.models import ForeignKey
 from django.db.models import Func
 from django.db.models import Index
 from django.db.models import Model
+from django.db.models import OneToOneField
 from django.db.models import PositiveIntegerField
 from django.db.models import Q
 from django.db.models import UniqueConstraint
 
 # Giá trị chép từ `gate/rules/transaction.py` (`TransactionKind`, `TransactionStatus`,
-# `OPEN_STATUSES`, `DOCUMENT_MAX_LENGTH`, `REJECT_REASON_MAX_LENGTH`) và
-# `containers/rules` (`CargoKind`, độ dài, khoảng nhiệt độ): models là lớp dưới cùng
-# nên không import rules (AD-2). `gate/tests/test_models.py` giữ hai bên khớp nhau.
+# `OPEN_STATUSES`, `TruckVisitStatus`, `DOCUMENT_MAX_LENGTH`,
+# `REJECT_REASON_MAX_LENGTH`) và `containers/rules` (`CargoKind`, độ dài, khoảng nhiệt
+# độ): models là lớp dưới cùng nên không import rules (AD-2).
+# `gate/tests/test_models.py` giữ hai bên khớp nhau.
 KINDS = ("EXPORT_DROP", "IMPORT_PICKUP", "EMPTY_DROP", "EMPTY_PICKUP")
 KIND_EXPORT_DROP = "EXPORT_DROP"
 STATUSES = ("PENDING", "APPROVED", "REJECTED")
+TRUCK_VISIT_STATUSES = ("APPROVED", "GATE_IN_PENDING", "GATED_IN", "GATED_OUT")
+# Mã `GD-`/`LX-` của `common.codes.next_code`: tiền tố, gạch nối, ít nhất 6 chữ số.
+CODE_MAX_LENGTH = 20
 OPEN_STATUSES = ("PENDING", "APPROVED")
 CARGO_KINDS = ("GP", "RF", "DG")
 DOCUMENT_MAX_LENGTH = 35
@@ -38,6 +43,7 @@ MAX_TEMPERATURE_C = Decimal("30.0")
 # Tên ràng buộc được services đọc khi hai lần đăng ký đồng thời cùng container, cùng
 # loại (409 TRANSACTION_OPEN, không 500).
 OPEN_TRANSACTION_UNIQUE = "gate_gatetransaction_open_unique"
+DECISION_MATCHES_STATUS = "gate_gatetransaction_decision_matches_status"
 
 
 def _now() -> Func:
@@ -156,6 +162,25 @@ class GateTransaction(Model):
         blank=True,
         default="",
     )
+    # Mã giao dịch `GD-xxxxxx` (`common.codes`), cấp khi GATE duyệt (story 3.2); null
+    # tới lúc đó (giao dịch từ chối không có mã).
+    code = CharField(
+        "Mã giao dịch",
+        max_length=CODE_MAX_LENGTH,
+        unique=True,
+        null=True,
+        blank=True,
+    )
+    # GATE duyệt hoặc từ chối: lúc nào, ai (story 3.2). Null khi còn PENDING.
+    decided_at = DateTimeField("Thời điểm quyết", null=True, blank=True)
+    decided_by = ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="Người quyết",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     created_at = DateTimeField("Thời điểm đăng ký", db_default=_now())
     updated_at = DateTimeField("Thời điểm cập nhật", db_default=_now())
 
@@ -192,6 +217,34 @@ class GateTransaction(Model):
                 | (~Q(kind=KIND_EXPORT_DROP) & Q(vessel_visit__isnull=True)),
                 name="gate_gatetransaction_vessel_visit_only_export_drop",
             ),
+            # Trường quyết khớp trạng thái (story 3.2): chờ thì chưa có mã, chưa ai
+            # quyết; duyệt thì có mã `GD-`, lúc và người duyệt; từ chối thì không mã,
+            # có lúc, người và lý do. Trạng thái lạ để ràng buộc enum báo.
+            CheckConstraint(
+                condition=~Q(status__in=STATUSES)
+                | Q(
+                    status="PENDING",
+                    code__isnull=True,
+                    decided_at__isnull=True,
+                    decided_by__isnull=True,
+                )
+                | Q(
+                    status="APPROVED",
+                    code__isnull=False,
+                    decided_at__isnull=False,
+                    decided_by__isnull=False,
+                )
+                | (
+                    Q(
+                        status="REJECTED",
+                        code__isnull=True,
+                        decided_at__isnull=False,
+                        decided_by__isnull=False,
+                    )
+                    & ~Q(reject_reason="")
+                ),
+                name=DECISION_MATCHES_STATUS,
+            ),
             CheckConstraint(
                 condition=Q(vgm_kg__isnull=True) | Q(vgm_kg__gt=0),
                 name="gate_gatetransaction_vgm_positive",
@@ -208,3 +261,42 @@ class GateTransaction(Model):
 
     def __str__(self) -> str:
         return f"{self.kind} #{self.pk} ({self.status})"
+
+
+class TruckVisit(Model):
+    """Một lượt xe (story 3.2): tạo cùng lúc GATE duyệt giao dịch, mã `LX-xxxxxx`
+    (`common.codes`) để tài xế đọc ở cổng (FR-04).
+
+    Chỉ `gate.services` ghi. Mỗi giao dịch đã duyệt có đúng một lượt xe. Trạng thái
+    `APPROVED → GATE_IN_PENDING → GATED_IN → GATED_OUT` (enum đủ theo spine); story 3.2
+    chỉ tạo `APPROVED`, các bước sau và trường làn, biển số, tài xế ở Epic 5.
+    """
+
+    code = CharField("Mã lượt xe", max_length=CODE_MAX_LENGTH, unique=True)
+    transaction = OneToOneField(
+        GateTransaction,
+        verbose_name="Giao dịch cổng",
+        on_delete=PROTECT,
+        related_name="truck_visit",
+    )
+    status = CharField(
+        "Trạng thái",
+        max_length=16,
+        choices=[(value, value) for value in TRUCK_VISIT_STATUSES],
+        default="APPROVED",
+    )
+    created_at = DateTimeField("Thời điểm tạo", db_default=_now())
+    updated_at = DateTimeField("Thời điểm cập nhật", db_default=_now())
+
+    class Meta:
+        verbose_name = "Lượt xe"
+        verbose_name_plural = "Lượt xe"
+        constraints = [
+            CheckConstraint(
+                condition=Q(status__in=TRUCK_VISIT_STATUSES),
+                name="gate_truckvisit_status_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.code} ({self.status})"

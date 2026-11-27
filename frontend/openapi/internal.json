@@ -1355,6 +1355,30 @@
         "title": "CompanyRefOut",
         "type": "object"
       },
+      "ContainerConditionOut": {
+        "description": "Điều kiện hiện tại của container của giao dịch (đọc lúc gọi API).",
+        "properties": {
+          "held": {
+            "description": "Container đang \"Bị giữ\".",
+            "title": "Held",
+            "type": "boolean"
+          },
+          "held_reasons": {
+            "description": "Lý do bị giữ; rỗng khi không bị giữ.",
+            "items": {
+              "$ref": "#/components/schemas/TransactionHoldReasonOut"
+            },
+            "title": "Held Reasons",
+            "type": "array"
+          }
+        },
+        "required": [
+          "held",
+          "held_reasons"
+        ],
+        "title": "ContainerConditionOut",
+        "type": "object"
+      },
       "ContainerEventOut": {
         "description": "Một sự kiện vị trí của lượt. Không có tác nhân hay dữ liệu cá nhân.",
         "properties": {
@@ -3149,6 +3173,24 @@
         "title": "TransactionCreateIn",
         "type": "object"
       },
+      "TransactionHoldReasonOut": {
+        "description": "Một lý do container bị giữ: mã và câu tiếng Việt.",
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/HoldCode"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "TransactionHoldReasonOut",
+        "type": "object"
+      },
       "TransactionKind": {
         "description": "Loại giao dịch cổng.",
         "enum": [
@@ -3177,6 +3219,21 @@
             "title": "Offset",
             "type": "integer"
           },
+          "ordering": {
+            "allOf": [
+              {
+                "description": "Thứ tự của danh sách giao dịch: mới nhất trước (mặc định) hoặc cũ nhất trước\n(hàng chờ duyệt G1 của GATE, story 3.2).",
+                "enum": [
+                  "-created_at",
+                  "created_at"
+                ],
+                "title": "TransactionOrdering",
+                "type": "string"
+              }
+            ],
+            "default": "-created_at",
+            "description": "`-created_at` (mặc định): mới nhất trước; `created_at`: cũ nhất trước (hàng chờ duyệt của GATE). Giá trị lạ: 422 ở `ordering`."
+          },
           "status": {
             "description": "Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.",
             "items": {
@@ -3197,6 +3254,15 @@
         "title": "TransactionListQuery",
         "type": "object"
       },
+      "TransactionOrdering": {
+        "description": "Thứ tự của danh sách giao dịch: mới nhất trước (mặc định) hoặc cũ nhất trước\n(hàng chờ duyệt G1 của GATE, story 3.2).",
+        "enum": [
+          "-created_at",
+          "created_at"
+        ],
+        "title": "TransactionOrdering",
+        "type": "string"
+      },
       "TransactionOut": {
         "description": "Một giao dịch cổng. Trường không dùng cho loại giao dịch là null.",
         "properties": {
@@ -3215,9 +3281,25 @@
             "$ref": "#/components/schemas/CargoKind",
             "description": "Loại hàng: khai khi hạ hàng, lấy từ lượt container khi lấy hàng."
           },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã giao dịch `GD-` cấp khi GATE duyệt; chưa duyệt thì null.",
+            "title": "Code"
+          },
           "company": {
             "$ref": "#/components/schemas/CompanyRefOut",
             "description": "Doanh nghiệp đăng ký."
+          },
+          "container_condition": {
+            "$ref": "#/components/schemas/ContainerConditionOut",
+            "description": "Điều kiện hiện tại của container (\"Bị giữ\" kèm lý do)."
           },
           "container_number": {
             "description": "Số container dạng lưu: liền, chữ hoa.",
@@ -3234,6 +3316,19 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Thời điểm GATE duyệt hoặc từ chối (UTC); còn chờ thì null.",
+            "title": "Decided At"
           },
           "declaration_no": {
             "anyOf": [
@@ -3340,7 +3435,7 @@
                 "type": "null"
               }
             ],
-            "description": "Mã lượt xe `LX-` cấp khi duyệt (story 3.2); chưa có thì null.",
+            "description": "Mã lượt xe `LX-` cấp khi GATE duyệt; chưa duyệt thì null.",
             "title": "Truck Visit Code"
           },
           "vessel_visit": {
@@ -3368,6 +3463,7 @@
         },
         "required": [
           "id",
+          "code",
           "kind",
           "status",
           "company",
@@ -3386,6 +3482,8 @@
           "expected_date",
           "truck_visit_code",
           "reject_reason",
+          "container_condition",
+          "decided_at",
           "created_at"
         ],
         "title": "TransactionOut",
@@ -3411,6 +3509,25 @@
           "count"
         ],
         "title": "TransactionPageOut",
+        "type": "object"
+      },
+      "TransactionRejectIn": {
+        "description": "Body của từ chối giao dịch. Không gửi body (hoặc body null) cũng là thiếu lý do:\n422 REASON_REQUIRED.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do từ chối, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán và hiện cho Khách hàng.",
+            "title": "Reason"
+          }
+        },
+        "title": "TransactionRejectIn",
         "type": "object"
       },
       "TransactionStatus": {
@@ -5180,7 +5297,7 @@
     },
     "/api/gate-transactions": {
       "get": {
-        "description": "Giao dịch cổng, mới nhất trước; lọc theo trạng thái; phân trang\n`limit`/`offset`. Khách hàng chỉ thấy giao dịch của doanh nghiệp mình; GATE, Điều\nđộ/Quản trị, Quản lý thấy mọi doanh nghiệp. Chỉ đọc.\n\nLọc sai: 422 VALIDATION_ERROR ở chính trường.",
+        "description": "Giao dịch cổng, mới nhất trước (hoặc cũ nhất trước với\n`ordering=created_at`); lọc theo trạng thái; phân trang `limit`/`offset`. Mỗi dòng\ncó điều kiện hiện tại của container. Khách hàng chỉ thấy giao dịch của doanh nghiệp\nmình; GATE, Điều độ/Quản trị, Quản lý thấy mọi doanh nghiệp. Chỉ đọc.\n\nLọc sai: 422 VALIDATION_ERROR ở chính trường.",
         "operationId": "list_gate_transactions",
         "parameters": [
           {
@@ -5227,6 +5344,27 @@
               "maxItems": 3,
               "title": "Status",
               "type": "array"
+            }
+          },
+          {
+            "description": "`-created_at` (mặc định): mới nhất trước; `created_at`: cũ nhất trước (hàng chờ duyệt của GATE). Giá trị lạ: 422 ở `ordering`.",
+            "in": "query",
+            "name": "ordering",
+            "required": false,
+            "schema": {
+              "allOf": [
+                {
+                  "description": "Thứ tự của danh sách giao dịch: mới nhất trước (mặc định) hoặc cũ nhất trước\n(hàng chờ duyệt G1 của GATE, story 3.2).",
+                  "enum": [
+                    "-created_at",
+                    "created_at"
+                  ],
+                  "title": "TransactionOrdering",
+                  "type": "string"
+                }
+              ],
+              "default": "-created_at",
+              "description": "`-created_at` (mặc định): mới nhất trước; `created_at`: cũ nhất trước (hàng chờ duyệt của GATE). Giá trị lạ: 422 ở `ordering`."
             }
           }
         ],
@@ -5337,6 +5475,127 @@
           }
         ],
         "summary": "Get Gate Transaction",
+        "tags": [
+          "gate-transactions"
+        ]
+      }
+    },
+    "/api/gate-transactions/{transaction_id}/approve": {
+      "post": {
+        "description": "GATE duyệt giao dịch đang chờ: cấp mã giao dịch `GD-` và mã lượt xe `LX-`.\nContainer đang \"Bị giữ\" vẫn duyệt được (GATE tự đánh giá).\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông cấp mã mới. Không có giao dịch: 404. Giao dịch đã duyệt hoặc từ chối (kể cả\nkhi GATE khác vừa thao tác): 409 INVALID_TRANSITION.",
+        "operationId": "approve_gate_transaction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transaction_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Transaction Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Approve Gate Transaction",
+        "tags": [
+          "gate-transactions"
+        ]
+      }
+    },
+    "/api/gate-transactions/{transaction_id}/reject": {
+      "post": {
+        "description": "GATE từ chối giao dịch đang chờ, kèm lý do. Lượt container chờ vào bãi do giao\ndịch tạo ra thì bị hủy (VOID).\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Lý do quá dài:\n422 VALIDATION_ERROR ở `reason`. Không có giao dịch: 404. Giao dịch đã duyệt hoặc\ntừ chối: 409 INVALID_TRANSITION.",
+        "operationId": "reject_gate_transaction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "transaction_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Transaction Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TransactionRejectIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransactionOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Reject Gate Transaction",
         "tags": [
           "gate-transactions"
         ]

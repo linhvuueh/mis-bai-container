@@ -122,6 +122,10 @@ PERMISSIONS: dict[str, Rule] = {
     "get_gate_transaction": frozenset(
         {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
     ),
+    # FR-04 (PRD §6): duyệt hoặc từ chối (kèm lý do) giao dịch cổng (story 3.2): chỉ
+    # GATE. Điều độ/Quản trị và Quản lý chỉ đọc giao dịch.
+    "approve_gate_transaction": frozenset({Role.GATE}),
+    "reject_gate_transaction": frozenset({Role.GATE}),
 }
 
 
