@@ -166,6 +166,7 @@ def ensure_root_admin_core(actor: Actor, username: str, password: str) -> bool:
         return False
     user = User(
         username=username,
+        name=account_rules.ROOT_NAME,
         role=Role.DISPATCHER_ADMIN,
         must_change_password=True,
     )

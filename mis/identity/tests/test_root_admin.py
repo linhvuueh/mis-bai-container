@@ -43,6 +43,7 @@ def test_fresh_db_creates_one_root_admin(root_env):
 
     user = User.objects.get()
     assert user.username == USERNAME
+    assert user.name == "Mina"
     assert user.role == Role.DISPATCHER_ADMIN
     assert user.must_change_password is True
     assert user.password != PASSWORD

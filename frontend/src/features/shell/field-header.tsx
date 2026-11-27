@@ -8,6 +8,7 @@ import { SessionWarningBanner } from '@/features/shell/session-warning'
 import { ThemeToggle } from '@/features/shell/theme-toggle'
 import { useSignOut } from '@/features/shell/use-sign-out'
 import { toApiError } from '@/lib/errors'
+import { accountLine } from '@/lib/account-line'
 import type { Me } from '@/lib/me'
 import { useSessionWarning } from '@/lib/session'
 
@@ -65,7 +66,7 @@ export function FieldHeader({ me }: { me: Me }) {
 
               <div className="flex flex-col gap-6 px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
                 <p className="body-field break-words">
-                  {me.display_name}
+                  {accountLine(me)}
                   <span className="text-slate"> · {me.role_label}</span>
                 </p>
 

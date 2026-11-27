@@ -446,6 +446,9 @@ EMERGENCY_RESET_REASON = "Đặt lại khẩn cấp bằng lệnh emergency_rese
 # Tài khoản gốc và tài khoản dữ liệu mẫu (lệnh `ensure_root_admin`, `seed_demo`).
 ROOT_USERNAME_VAR = "MIS_ROOT_USERNAME"
 ROOT_PASSWORD_VAR = "MIS_ROOT_PASSWORD"  # noqa: S105 (tên biến, không phải mật khẩu)
+# Tên của tài khoản gốc: mọi tài khoản nhân viên đều có tên (tạo ở D11 bắt buộc `name`);
+# tài khoản gốc không qua form nên lấy tên mặc định này, sửa được ở D11.
+ROOT_NAME = "Mina"
 SEED_ACCOUNT_INVALID = "Không tạo được tài khoản mẫu '{username}'."
 SEED_USERNAME_TAKEN = (
     "Không tạo được tài khoản mẫu '{username}': tên đăng nhập này đã có, thường là "

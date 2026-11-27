@@ -10,6 +10,7 @@ import { SessionWarningDialog } from '@/features/shell/session-warning'
 import { ThemeToggle } from '@/features/shell/theme-toggle'
 import { useSignOut } from '@/features/shell/use-sign-out'
 import { toApiError } from '@/lib/errors'
+import { accountLine } from '@/lib/account-line'
 import type { Me } from '@/lib/me'
 import { cn } from '@/lib/utils'
 
@@ -129,7 +130,7 @@ function AccountMenu({ me }: { me: Me }) {
         >
           {/* Label của menu để trình đọc màn hình đọc được ở chế độ menu. */}
           <DropdownMenu.Label className="px-3 pt-2 pb-3">
-            <span className="block text-sm leading-normal font-medium break-words">{me.display_name}</span>
+            <span className="block text-sm leading-normal font-medium break-words">{accountLine(me)}</span>
             <span className="label block text-muted-foreground">{me.role_label}</span>
           </DropdownMenu.Label>
           <DropdownMenu.Separator className="-mx-1 mb-1 h-px bg-line" />
