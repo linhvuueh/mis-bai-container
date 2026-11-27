@@ -193,6 +193,7 @@ function transactionJson(id: number, extra: Record<string, unknown> = {}) {
     reject_reason: null,
     container_condition: { held: false, held_reasons: [] },
     decided_at: null,
+    decided_by: null,
     created_at: '2026-11-26T02:00:00Z',
     ...extra,
   }

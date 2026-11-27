@@ -68,6 +68,13 @@ export function formatShortDateTime(value: string | Date): string {
   return `${hour}:${minute} ${day}/${month}`
 }
 
+/** Giờ phút kèm ngày đủ năm theo giờ Việt Nam, ví dụ "14:00 15/11/2026" (lịch sử dài nhiều tuần,
+ *  nhiều năm, như "Xử lý lúc" của màn "Đã xử lý"). */
+export function formatMinuteDateTime(value: string | Date): string {
+  const { hour, minute, day, month, year } = appParts(value)
+  return `${hour}:${minute} ${day}/${month}/${year}`
+}
+
 /** Giá trị ô `datetime-local` theo giờ Việt Nam (bỏ giây), dù trình duyệt ở múi giờ nào, ví dụ
  *  "2026-11-15T07:00:00Z" → "2026-11-15T14:00". */
 export function toAppDateTimeInput(value: string | Date): string {

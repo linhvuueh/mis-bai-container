@@ -1,6 +1,7 @@
 """I/O Matrix story 3.1 phần A: `POST /api/gate-transactions`
 (`create_gate_transaction`), `GET /api/gate-transactions` (`list_gate_transactions`)
-và `GET /api/gate-transactions/{id}` (`get_gate_transaction`).
+và `GET /api/gate-transactions/{id}` (`get_gate_transaction`); story 3.2 phần D: người
+xử lý (`decided_by`, ẩn với Khách hàng), lọc `mine`, thứ tự `-decided_at`.
 
 Mỗi dòng I/O Matrix có test ở đây (luật hình thức có thêm test thuần ở
 `test_transaction_rules.py`). Gọi qua `django.test.Client` (chuỗi middleware thật). Ca
@@ -17,7 +18,9 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from django.db import connection
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from mis.audit.models import AuditEntry
@@ -53,6 +56,7 @@ TRANSACTION_OPEN_MESSAGE = ERROR_MESSAGES[ErrorCode.TRANSACTION_OPEN]
 ITEM_FIELDS = {
     "code",
     "decided_at",
+    "decided_by",
     "container_condition",
     "id",
     "kind",
@@ -810,6 +814,8 @@ def test_empty_list():
         ({"limit": 0}, "limit"),
         ({"limit": 201}, "limit"),
         ({"offset": -1}, "offset"),
+        ({"ordering": "abc"}, "ordering"),
+        ({"mine": "maybe"}, "mine"),
     ],
 )
 def test_wrong_filter_is_422_on_that_field(query: dict[str, Any], field: str):
@@ -916,3 +922,223 @@ def test_actor_without_a_company_cannot_create(actor):
     assert caught.value.code == ErrorCode.PERMISSION_DENIED
     assert_nothing_written()
     assert Container.objects.count() == 0
+
+
+# ---------------------------------------------------------------------------
+# Đã xử lý (story 3.2 phần D): người xử lý, "của tôi", mới xử lý trước.
+# ---------------------------------------------------------------------------
+
+
+def gate_user(name: str = "Lê Văn Cổng") -> tuple[Client, User]:
+    user = UserFactory.create(role=Role.GATE, name=name)
+    return logged_in(user), user
+
+
+def decide(client: Client, transaction_id: int, *, reason: str | None = None) -> None:
+    """GATE duyệt (`reason` None) hoặc từ chối giao dịch qua API thật."""
+    headers = {"Idempotency-Key": str(uuid4())}
+    if reason is None:
+        response = client.post(f"{URL}/{transaction_id}/approve", headers=headers)
+    else:
+        response = client.post(
+            f"{URL}/{transaction_id}/reject",
+            data={"reason": reason},
+            content_type="application/json",
+            headers=headers,
+        )
+    assert response.status_code == HTTPStatus.OK, response.json()
+
+
+def pickups(count: int) -> tuple[Client, list[int]]:
+    """Một Khách hàng lấy hàng nhập `count` container đang IN_YARD; trả (client, id)."""
+    client, _ = customer()
+    ids = []
+    for serial in range(1, count + 1):
+        number = container_number(serial)
+        create_container(number, stage="IN_YARD", direction="IMPORT")
+        response = post(client, pickup_body(container_number=number))
+        assert response.status_code == HTTPStatus.OK, response.json()
+        ids.append(response.json()["id"])
+    return client, ids
+
+
+def test_staff_see_who_decided():
+    _, (approved_id, rejected_id, pending_id) = pickups(3)
+    client_a, user_a = gate_user("Lê Văn Cổng")
+    client_b, user_b = gate_user("")
+    decide(client_a, approved_id)
+    decide(client_b, rejected_id, reason="Sai chứng từ")
+
+    items = {
+        item["id"]: item for item in client_for(Role.MANAGER).get(URL).json()["items"]
+    }
+
+    assert items[approved_id]["decided_by"] == {"id": user_a.pk, "label": "Lê Văn Cổng"}
+    # Chưa có tên thì tên đăng nhập (`display_name`).
+    assert items[rejected_id]["decided_by"] == {
+        "id": user_b.pk,
+        "label": user_b.username,
+    }
+    assert items[pending_id]["decided_by"] is None
+    detail = client_a.get(f"{URL}/{approved_id}").json()
+    assert detail["decided_by"] == {"id": user_a.pk, "label": "Lê Văn Cổng"}
+
+
+def test_customer_never_sees_who_decided():
+    customer_client, (approved_id, rejected_id) = pickups(2)
+    client, _ = gate_user()
+    decide(client, approved_id)
+    decide(client, rejected_id, reason="Sai chứng từ")
+
+    listed = customer_client.get(URL).json()["items"]
+    detail = customer_client.get(f"{URL}/{approved_id}").json()
+
+    assert {item["status"] for item in listed} == {"APPROVED", "REJECTED"}
+    assert all(item["decided_by"] is None for item in listed)
+    assert detail["status"] == "APPROVED"
+    assert detail["decided_by"] is None
+
+
+def test_mine_lists_only_what_the_caller_decided():
+    _, (a_first, b_only, a_second, pending_id) = pickups(4)
+    client_a, user_a = gate_user("GATE A")
+    client_b, _ = gate_user("GATE B")
+    decide(client_a, a_first)
+    decide(client_b, b_only, reason="Sai chứng từ")
+    decide(client_a, a_second, reason="Thiếu lệnh giao hàng")
+
+    mine = client_a.get(URL, {"mine": "true"}).json()
+    every = client_a.get(URL, {"mine": "false"}).json()
+
+    assert sorted(item["id"] for item in mine["items"]) == sorted([a_first, a_second])
+    assert mine["count"] == 2  # noqa: PLR2004
+    assert all(item["decided_by"]["id"] == user_a.pk for item in mine["items"])
+    assert every["count"] == 4  # noqa: PLR2004
+    assert pending_id in [item["id"] for item in every["items"]]
+    assert client_for(Role.GATE).get(URL, {"mine": "true"}).json() == {
+        "items": [],
+        "count": 0,
+    }
+
+
+def test_mine_for_an_actor_without_an_id_is_empty():
+    _, (transaction_id,) = pickups(1)
+    client, _ = gate_user()
+    decide(client, transaction_id)
+
+    page = services.list_transactions(SYSTEM, mine=True, limit=10)
+
+    assert page.items == []
+    assert page.count == 0
+
+
+def test_newest_decision_first_and_undecided_last():
+    _, (old, pending_low, new, pending_high) = pickups(4)
+    client, _ = gate_user()
+    decide(client, old)
+    decide(client, new, reason="Sai chứng từ")
+    now = timezone.now()
+    # Id lớn hơn được quyết trước: thứ tự theo `decided_at`, không theo id hay
+    # `created_at`.
+    GateTransaction.objects.filter(pk=new).update(decided_at=now)
+    GateTransaction.objects.filter(pk=old).update(decided_at=now - timedelta(hours=1))
+
+    body = client.get(URL, {"ordering": "-decided_at"}).json()
+    decided = client.get(
+        f"{URL}?status=APPROVED&status=REJECTED&ordering=-decided_at",
+    ).json()
+
+    assert [item["id"] for item in body["items"]] == [
+        new,
+        old,
+        pending_high,
+        pending_low,
+    ]
+    assert [item["id"] for item in decided["items"]] == [new, old]
+
+
+def test_same_decision_time_falls_back_to_id_descending():
+    _, ids = pickups(3)
+    client, _ = gate_user()
+    for transaction_id in ids:
+        decide(client, transaction_id)
+    GateTransaction.objects.update(decided_at=timezone.now())
+
+    body = client.get(URL, {"ordering": "-decided_at"}).json()
+
+    assert [item["id"] for item in body["items"]] == sorted(ids, reverse=True)
+
+
+def _list_queries(client: Client, query: dict[str, Any]) -> int:
+    with CaptureQueriesContext(connection) as queries:
+        response = client.get(URL, query)
+    assert response.status_code == HTTPStatus.OK
+    return len(queries)
+
+
+def test_deciders_are_read_in_one_batch():
+    """Người xử lý đọc qua join của câu trang: số câu SQL không tăng theo số dòng hay số
+    người xử lý khác nhau."""
+    query = {"status": ["APPROVED", "REJECTED"], "ordering": "-decided_at"}
+    _, ids = pickups(5)
+    reader, _ = gate_user()
+    decide(gate_user("GATE 1")[0], ids[0])
+    reader.get(URL, query)  # Nạp phiên lần đầu.
+    one_row = _list_queries(reader, query)
+    for index, transaction_id in enumerate(ids[1:], start=2):
+        decide(gate_user(f"GATE {index}")[0], transaction_id)
+
+    five_rows = _list_queries(reader, query)
+
+    assert five_rows == one_row
+    items = reader.get(URL, query).json()["items"]
+    assert {item["decided_by"]["label"] for item in items} == {
+        f"GATE {index}" for index in range(1, 6)
+    }
+
+
+def test_approve_and_reject_responses_carry_the_calling_gate():
+    _, (approved_id, rejected_id) = pickups(2)
+    client, user = gate_user("Lê Văn Cổng")
+    headers = {"Idempotency-Key": str(uuid4())}
+
+    approved = client.post(f"{URL}/{approved_id}/approve", headers=headers)
+    rejected = client.post(
+        f"{URL}/{rejected_id}/reject",
+        data={"reason": "Sai chứng từ"},
+        content_type="application/json",
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+
+    expected = {"id": user.pk, "label": "Lê Văn Cổng"}
+    assert approved.status_code == rejected.status_code == HTTPStatus.OK
+    assert approved.json()["decided_by"] == expected
+    assert rejected.json()["decided_by"] == expected
+
+
+def test_customer_mine_is_an_empty_page():
+    customer_client, (transaction_id,) = pickups(1)
+    decide(gate_user()[0], transaction_id)
+
+    body = customer_client.get(URL, {"mine": "true"}).json()
+
+    assert body == {"items": [], "count": 0}
+    assert customer_client.get(URL).json()["count"] == 1
+
+
+def test_offset_paging_by_decision_time_neither_repeats_nor_skips():
+    _, ids = pickups(5)
+    client, _ = gate_user()
+    for transaction_id in ids:
+        decide(client, transaction_id)
+    # Cùng `decided_at`: thứ tự giữa các trang chỉ còn `id` quyết định.
+    GateTransaction.objects.update(decided_at=timezone.now())
+    query = {"ordering": "-decided_at", "limit": 2}
+
+    pages = [
+        client.get(URL, {**query, "offset": offset}).json() for offset in (0, 2, 4)
+    ]
+
+    seen = [item["id"] for page in pages for item in page["items"]]
+    assert seen == sorted(ids, reverse=True)
+    assert all(page["count"] == 5 for page in pages)  # noqa: PLR2004

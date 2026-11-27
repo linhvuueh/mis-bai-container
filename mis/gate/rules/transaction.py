@@ -77,11 +77,13 @@ class TruckVisitStatus(StrEnum):
 
 
 class TransactionOrdering(StrEnum):
-    """Thứ tự của danh sách giao dịch: mới nhất trước (mặc định) hoặc cũ nhất trước
-    (hàng chờ duyệt G1 của GATE, story 3.2)."""
+    """Thứ tự của danh sách giao dịch: mới nhất trước (mặc định), cũ nhất trước (hàng
+    chờ duyệt G1 của GATE, story 3.2) hoặc mới xử lý trước (màn "Đã xử lý" của GATE,
+    story 3.2 phần D; giao dịch chưa quyết đứng cuối)."""
 
     CREATED_AT_DESC = "-created_at"
     CREATED_AT = "created_at"
+    DECIDED_AT_DESC = "-decided_at"
 
 
 # Giao dịch còn hiệu lực: container không có thêm giao dịch cùng loại (409

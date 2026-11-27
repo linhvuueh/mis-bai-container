@@ -10,7 +10,9 @@ Giao dịch cổng (story 3.1 phần A):
   giao dịch của doanh nghiệp mình (lọc ở đây, không ở api hay frontend); nhân viên thấy
   mọi doanh nghiệp. Giao dịch của doanh nghiệp khác là 404, như id không tồn tại. Mỗi
   dòng mang điều kiện hiện tại của container (`containers.services.panel_facts`, đọc
-  theo lô) và mã lượt xe.
+  theo lô) và mã lượt xe. Người duyệt/từ chối (`decided_by`, story 3.2 phần D) chỉ
+  trả cho nhân viên: với Khách hàng luôn None (không lộ tên nhân viên cảng). GATE lọc
+  "của tôi" (`mine`) và xếp mới xử lý trước (`ordering=-decided_at`) cho màn "Đã xử lý".
 - `get_truck_visit` (story 3.3): một lượt xe theo mã `LX-`, cùng phạm vi "(r)" (lọc qua
   `_scoped`), kèm giao dịch của lượt.
 
@@ -36,6 +38,7 @@ from typing import Any
 from django.conf import settings
 from django.db import IntegrityError
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from mis.audit import services as audit_services
@@ -71,6 +74,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from decimal import Decimal
 
+    from django.db.models import OrderBy
     from django.db.models import QuerySet
 
     from mis.common.actors import Actor
@@ -82,11 +86,16 @@ ACTION_GATE_TRANSACTION_REJECT = "GATE_TRANSACTION_REJECT"
 AUDIT_OBJECT_GATE_TRANSACTION = "GateTransaction"
 # SQLSTATE unique_violation của PostgreSQL.
 UNIQUE_VIOLATION = "23505"
-# Thứ tự của danh sách: mới nhất trước (mặc định) hoặc cũ nhất trước; `id` để thứ tự
-# không đổi giữa các trang (nhiều giao dịch có thể cùng `created_at`).
-LIST_ORDER: dict[TransactionOrdering, tuple[str, str]] = {
+# Thứ tự của danh sách: mới nhất trước (mặc định), cũ nhất trước, hoặc mới xử lý trước
+# (giao dịch chưa quyết đứng cuối); `id` để thứ tự không đổi giữa các trang (nhiều giao
+# dịch có thể cùng thời điểm).
+LIST_ORDER: dict[TransactionOrdering, tuple[str | OrderBy, ...]] = {
     TransactionOrdering.CREATED_AT_DESC: ("-created_at", "-id"),
     TransactionOrdering.CREATED_AT: ("created_at", "id"),
+    TransactionOrdering.DECIDED_AT_DESC: (
+        F("decided_at").desc(nulls_last=True),
+        "-id",
+    ),
 }
 OPEN_STATUS_VALUES = tuple(sorted(status.value for status in rules.OPEN_STATUSES))
 
@@ -106,6 +115,14 @@ class VesselVisitRef:
 
 
 @dataclass(frozen=True, slots=True)
+class UserRef:
+    """Một tài khoản cho API: id và tên hiển thị (`identity.services.display_name`)."""
+
+    id: int
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
 class ContainerCondition:
     """Điều kiện hiện tại của lượt container của giao dịch: "Bị giữ" kèm lý do, đúng như
     `containers.services.panel_facts` (không tự tính ở gate)."""
@@ -117,7 +134,8 @@ class ContainerCondition:
 @dataclass(frozen=True, slots=True)
 class TransactionView:
     """Một giao dịch cho API. Chuỗi trống của CSDL là None. `code` (mã `GD-`) và
-    `truck_visit_code` (mã `LX-`) có khi đã duyệt, còn lại None."""
+    `truck_visit_code` (mã `LX-`) có khi đã duyệt, còn lại None. `decided_by` (người
+    duyệt/từ chối) None khi chưa quyết, và luôn None với Khách hàng."""
 
     id: int
     code: str | None
@@ -141,6 +159,7 @@ class TransactionView:
     reject_reason: str | None
     container_condition: ContainerCondition
     decided_at: datetime | None
+    decided_by: UserRef | None
     created_at: datetime
 
 
@@ -187,14 +206,38 @@ def _conditions(rows: list[GateTransaction]) -> dict[int, ContainerCondition]:
     }
 
 
-def _views(rows: list[GateTransaction]) -> list[TransactionView]:
+def _decider(row: GateTransaction) -> UserRef | None:
+    """Người duyệt/từ chối (`decided_by` đã nạp qua select_related), hoặc None."""
+    user = row.decided_by
+    if user is None:
+        return None
+    return UserRef(id=user.pk, label=identity_services.display_name(user))
+
+
+def _views(
+    rows: list[GateTransaction],
+    *,
+    show_decider: bool,
+) -> list[TransactionView]:
+    """`show_decider` False (Khách hàng) thì `decided_by` luôn None."""
     conditions = _conditions(rows)
-    return [_view(row, conditions[row.container_id]) for row in rows]
+    return [
+        _view(
+            row,
+            conditions[row.container_id],
+            _decider(row) if show_decider else None,
+        )
+        for row in rows
+    ]
 
 
-def _view(row: GateTransaction, condition: ContainerCondition) -> TransactionView:
-    """`row` đã nạp `company`, `container`, `vessel_visit`, `truck_visit`
-    (select_related)."""
+def _view(
+    row: GateTransaction,
+    condition: ContainerCondition,
+    decided_by: UserRef | None,
+) -> TransactionView:
+    """`row` đã nạp `company`, `container`, `vessel_visit`, `truck_visit`, và
+    `decided_by` khi tác nhân là nhân viên (select_related)."""
     visit = row.vessel_visit
     return TransactionView(
         id=row.pk,
@@ -226,14 +269,24 @@ def _view(row: GateTransaction, condition: ContainerCondition) -> TransactionVie
         reject_reason=_none_if_blank(row.reject_reason),
         container_condition=condition,
         decided_at=row.decided_at,
+        decided_by=decided_by,
         created_at=row.created_at,
     )
 
 
-def _scoped(actor: Actor) -> QuerySet[GateTransaction]:
+@dataclass(frozen=True, slots=True)
+class _Scope:
+    """Giao dịch tác nhân được thấy, và tác nhân có phải Khách hàng không."""
+
+    queryset: QuerySet[GateTransaction]
+    customer: bool
+
+
+def _scoped(actor: Actor) -> _Scope:
     """Giao dịch tác nhân được thấy (phạm vi "(r)"): Khách hàng chỉ của doanh nghiệp
     mình, nhân viên thấy mọi doanh nghiệp. Ma trận quyền đã chặn vai trò không được
-    đọc; CSDL giữ "Khách hàng khi và chỉ khi có doanh nghiệp"."""
+    đọc; CSDL giữ "Khách hàng khi và chỉ khi có doanh nghiệp", nên tác nhân có doanh
+    nghiệp là Khách hàng (không được thấy người xử lý, nên không join `decided_by`)."""
     queryset = GateTransaction.objects.select_related(
         "company",
         "container",
@@ -243,21 +296,26 @@ def _scoped(actor: Actor) -> QuerySet[GateTransaction]:
     company_id = identity_services.company_id_of(actor.id)
     if company_id is not None:
         queryset = queryset.filter(company_id=company_id)
-    return queryset
+    else:
+        queryset = queryset.select_related("decided_by")
+    return _Scope(queryset=queryset, customer=company_id is not None)
 
 
-def list_transactions(
+def list_transactions(  # noqa: PLR0913 (bộ lọc của danh sách, gọi bằng tên)
     actor: Actor,
     *,
     statuses: Iterable[TransactionStatus] = (),
     ordering: TransactionOrdering = TransactionOrdering.CREATED_AT_DESC,
+    mine: bool = False,
     limit: int,
     offset: int = 0,
 ) -> TransactionPage:
     """Một trang giao dịch trong phạm vi của tác nhân, mới nhất trước (`created_at`
-    rồi `id` giảm) hoặc cũ nhất trước (`ordering=created_at`, hàng chờ G1); `statuses`
-    rỗng thì không lọc trạng thái. Bốn câu SQL dù bao nhiêu dòng (đếm, trang, hai câu
-    điều kiện container) cộng một câu đọc doanh nghiệp của tác nhân. Chỉ đọc.
+    rồi `id` giảm), cũ nhất trước (`ordering=created_at`, hàng chờ G1) hoặc mới xử lý
+    trước (`ordering=-decided_at`, chưa quyết đứng cuối, rồi `id` giảm); `statuses`
+    rỗng thì không lọc trạng thái; `mine` thì chỉ giao dịch do chính tác nhân duyệt
+    hoặc từ chối. Bốn câu SQL dù bao nhiêu dòng (đếm, trang kèm người xử lý qua join,
+    hai câu điều kiện container) cộng một câu đọc doanh nghiệp của tác nhân. Chỉ đọc.
 
     `limit` (>= 1) và `offset` (>= 0) đã được schema kiểm; giá trị ngoài khoảng là lỗi
     lập trình.
@@ -265,13 +323,24 @@ def list_transactions(
     if limit < 1 or offset < 0:
         msg = f"limit phải >= 1 và offset >= 0, nhận {limit}, {offset}."
         raise ValueError(msg)
-    queryset = _scoped(actor)
+    scope = _scoped(actor)
+    queryset = scope.queryset
     wanted = sorted({TransactionStatus(status).value for status in statuses})
     if wanted:
         queryset = queryset.filter(status__in=wanted)
+    if mine:
+        # Tác nhân SYSTEM (id None) không quyết giao dịch nào.
+        queryset = (
+            queryset.filter(decided_by_id=actor.id)
+            if actor.id is not None
+            else queryset.none()
+        )
     order = LIST_ORDER[TransactionOrdering(ordering)]
     rows = list(queryset.order_by(*order)[offset : offset + limit])
-    return TransactionPage(items=_views(rows), count=queryset.count())
+    return TransactionPage(
+        items=_views(rows, show_decider=not scope.customer),
+        count=queryset.count(),
+    )
 
 
 def count_transactions() -> int:
@@ -283,10 +352,11 @@ def count_transactions() -> int:
 def get_transaction(actor: Actor, transaction_id: int) -> TransactionView:
     """Một giao dịch trong phạm vi của tác nhân; không có, hoặc của doanh nghiệp khác
     (Khách hàng), là 404 `NOT_FOUND` như nhau. Chỉ đọc."""
-    row = _scoped(actor).filter(pk=transaction_id).first()
+    scope = _scoped(actor)
+    row = scope.queryset.filter(pk=transaction_id).first()
     if row is None:
         raise DomainError(ErrorCode.NOT_FOUND)
-    return _views([row])[0]
+    return _views([row], show_decider=not scope.customer)[0]
 
 
 def get_truck_visit(actor: Actor, code: str) -> TruckVisitView:
@@ -295,7 +365,8 @@ def get_truck_visit(actor: Actor, code: str) -> TruckVisitView:
     hoa thường. Không có lượt, hoặc lượt của doanh nghiệp khác (Khách hàng), là 404
     `NOT_FOUND` như nhau. Chỉ đọc."""
     wanted = rules.normalize_truck_visit_code(code)
-    row = _scoped(actor).filter(truck_visit__code=wanted).first()
+    scope = _scoped(actor)
+    row = scope.queryset.filter(truck_visit__code=wanted).first()
     if row is None:
         raise DomainError(ErrorCode.NOT_FOUND)
     visit = row.truck_visit
@@ -303,7 +374,7 @@ def get_truck_visit(actor: Actor, code: str) -> TruckVisitView:
         code=visit.code,
         status=TruckVisitStatus(visit.status),
         created_at=visit.created_at,
-        transaction=_views([row])[0],
+        transaction=_views([row], show_decider=not scope.customer)[0],
     )
 
 

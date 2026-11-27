@@ -15,6 +15,7 @@ import { Route as BaoCaoRouteImport } from './routes/bao-cao'
 import { Route as CabinRouteImport } from './routes/cabin'
 import { Route as ChoDuyetRouteImport } from './routes/cho-duyet'
 import { Route as ContainerRouteImport } from './routes/container'
+import { Route as DaXuLyRouteImport } from './routes/da-xu-ly'
 import { Route as DangNhapRouteImport } from './routes/dang-nhap'
 import { Route as GiaoDichRouteImport } from './routes/giao-dich'
 import { Route as LuotXeRouteImport } from './routes/luot-xe'
@@ -69,6 +70,11 @@ const ChoDuyetRoute = ChoDuyetRouteImport.update({
 const ContainerRoute = ContainerRouteImport.update({
   id: '/container',
   path: '/container',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DaXuLyRoute = DaXuLyRouteImport.update({
+  id: '/da-xu-ly',
+  path: '/da-xu-ly',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DangNhapRoute = DangNhapRouteImport.update({
@@ -205,6 +211,7 @@ export interface FileRoutesByFullPath {
   '/cabin': typeof CabinRoute
   '/cho-duyet': typeof ChoDuyetRoute
   '/container': typeof ContainerRoute
+  '/da-xu-ly': typeof DaXuLyRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
   '/luot-xe': typeof LuotXeRoute
@@ -238,6 +245,7 @@ export interface FileRoutesByTo {
   '/cabin': typeof CabinRoute
   '/cho-duyet': typeof ChoDuyetRoute
   '/container': typeof ContainerRoute
+  '/da-xu-ly': typeof DaXuLyRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
   '/luot-xe': typeof LuotXeRoute
@@ -272,6 +280,7 @@ export interface FileRoutesById {
   '/cabin': typeof CabinRoute
   '/cho-duyet': typeof ChoDuyetRoute
   '/container': typeof ContainerRoute
+  '/da-xu-ly': typeof DaXuLyRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
   '/luot-xe': typeof LuotXeRoute
@@ -307,6 +316,7 @@ export interface FileRouteTypes {
     | '/cabin'
     | '/cho-duyet'
     | '/container'
+    | '/da-xu-ly'
     | '/dang-nhap'
     | '/giao-dich'
     | '/luot-xe'
@@ -340,6 +350,7 @@ export interface FileRouteTypes {
     | '/cabin'
     | '/cho-duyet'
     | '/container'
+    | '/da-xu-ly'
     | '/dang-nhap'
     | '/giao-dich'
     | '/luot-xe'
@@ -373,6 +384,7 @@ export interface FileRouteTypes {
     | '/cabin'
     | '/cho-duyet'
     | '/container'
+    | '/da-xu-ly'
     | '/dang-nhap'
     | '/giao-dich'
     | '/luot-xe'
@@ -407,6 +419,7 @@ export interface RootRouteChildren {
   CabinRoute: typeof CabinRoute
   ChoDuyetRoute: typeof ChoDuyetRoute
   ContainerRoute: typeof ContainerRoute
+  DaXuLyRoute: typeof DaXuLyRoute
   DangNhapRoute: typeof DangNhapRoute
   GiaoDichRoute: typeof GiaoDichRoute
   LuotXeRoute: typeof LuotXeRoute
@@ -476,6 +489,13 @@ declare module '@tanstack/react-router' {
       path: '/container'
       fullPath: '/container'
       preLoaderRoute: typeof ContainerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/da-xu-ly': {
+      id: '/da-xu-ly'
+      path: '/da-xu-ly'
+      fullPath: '/da-xu-ly'
+      preLoaderRoute: typeof DaXuLyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dang-nhap': {
@@ -663,6 +683,7 @@ const rootRouteChildren: RootRouteChildren = {
   CabinRoute: CabinRoute,
   ChoDuyetRoute: ChoDuyetRoute,
   ContainerRoute: ContainerRoute,
+  DaXuLyRoute: DaXuLyRoute,
   DangNhapRoute: DangNhapRoute,
   GiaoDichRoute: GiaoDichRoute,
   LuotXeRoute: LuotXeRoute,

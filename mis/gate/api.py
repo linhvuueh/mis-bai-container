@@ -82,9 +82,11 @@ def create_gate_transaction(
 )
 def list_gate_transactions(request, query: Query[TransactionListQuery]):
     """Giao dịch cổng, mới nhất trước (hoặc cũ nhất trước với
-    `ordering=created_at`); lọc theo trạng thái; phân trang `limit`/`offset`. Mỗi dòng
-    có điều kiện hiện tại của container. Khách hàng chỉ thấy giao dịch của doanh nghiệp
-    mình; GATE, Điều độ/Quản trị, Quản lý thấy mọi doanh nghiệp. Chỉ đọc.
+    `ordering=created_at`, mới xử lý trước với `ordering=-decided_at`); lọc theo trạng
+    thái và "của tôi" (`mine=true`: do chính người gọi duyệt/từ chối); phân trang
+    `limit`/`offset`. Mỗi dòng có điều kiện hiện tại của container và người xử lý.
+    Khách hàng chỉ thấy giao dịch của doanh nghiệp mình, không thấy người xử lý; GATE,
+    Điều độ/Quản trị, Quản lý thấy mọi doanh nghiệp. Chỉ đọc.
 
     Lọc sai: 422 VALIDATION_ERROR ở chính trường.
     """
@@ -92,6 +94,7 @@ def list_gate_transactions(request, query: Query[TransactionListQuery]):
         user_actor(request.user),
         statuses=query.status,
         ordering=query.ordering,
+        mine=query.mine,
         limit=query.limit,
         offset=query.offset,
     )

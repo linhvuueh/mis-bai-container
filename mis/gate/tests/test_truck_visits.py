@@ -140,6 +140,21 @@ def test_staff_read_every_companys_truck_visit(role: Role):
 
     assert a_body["transaction"]["id"] == a_id
     assert b_body["transaction"]["id"] == b_id
+    # Nhân viên thấy người duyệt (story 3.2 phần D).
+    assert a_body["transaction"]["decided_by"]["id"] is not None
+    assert a_body["transaction"]["decided_by"]["label"]
+
+
+def test_customer_does_not_see_who_approved_the_truck_visit():
+    """Story 3.2 phần D: người xử lý không lộ cho Khách hàng, kể cả ở lượt xe."""
+    (client_a, a_id, a_code), _ = two_companies()
+
+    body = client_a.get(f"{VISIT_URL}/{a_code}").json()
+    staff_body = client_for(Role.GATE).get(f"{VISIT_URL}/{a_code}").json()
+
+    assert body["transaction"]["id"] == a_id
+    assert body["transaction"]["decided_by"] is None
+    assert staff_body["transaction"]["decided_by"] is not None
 
 
 def test_pending_transaction_has_no_truck_visit():

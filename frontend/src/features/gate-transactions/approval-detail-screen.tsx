@@ -211,9 +211,11 @@ function Dossier({ me, field, transaction, refetch }: DossierProps) {
       handOverDecision(notice, me.username)
       await navigate({ to: '/cho-duyet' })
     }
-    // Hồ sơ trong cache là bản máy chủ vừa trả (mở lại không thấy nút cũ); số của menu làm mới.
+    // Hồ sơ trong cache là bản máy chủ vừa trả (mở lại không thấy nút cũ); số của menu và danh sách
+    // "Đã xử lý" (cả hai bộ lọc) làm mới.
     queryClient.setQueryData(gateTransactionKeys.detail(transaction.id), result)
     void queryClient.invalidateQueries({ queryKey: gateTransactionKeys.pendingCount })
+    void queryClient.invalidateQueries({ queryKey: gateTransactionKeys.decidedAll })
   }
 
   function handleError(error: ApiError) {

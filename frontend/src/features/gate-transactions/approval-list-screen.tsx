@@ -91,7 +91,13 @@ export function ApprovalListScreen({ me }: { me: Me }) {
       </div>
 
       {pending.error ? (
-        <LoadError error={pending.error} retrying={pending.refreshing} onRetry={pending.refresh} field={field} />
+        <LoadError
+          message={t('gateTransactions.approval.error')}
+          error={pending.error}
+          retrying={pending.refreshing}
+          onRetry={pending.refresh}
+          field={field}
+        />
       ) : !field ? (
         page !== undefined && page.items.length === 0 ? (
           <div role="status" className="rounded-xl bg-panel p-4 sm:p-6">
@@ -250,8 +256,8 @@ function PendingTable({ items, loading }: { items: readonly TransactionOut[]; lo
   )
 }
 
-/** Lần tải đầu: ba khung thẻ nền mist. */
-function CardSkeleton() {
+/** Lần tải đầu: ba khung thẻ nền mist (cũng dùng ở màn "Đã xử lý"). */
+export function CardSkeleton() {
   return (
     <div aria-hidden="true" className="flex flex-col gap-3">
       {Array.from({ length: 3 }, (_, index) => (
@@ -265,14 +271,17 @@ function CardSkeleton() {
   )
 }
 
-/** Lỗi tải lần đầu: câu chung, câu của máy chủ (hoặc lỗi mạng), nút "Thử lại". `field`: cỡ hiện
- *  trường (nút rộng hết khung, cao 48px); không thì cỡ máy tính như K1. */
-function LoadError({
+/** Lỗi tải lần đầu: câu chung (`message`), câu của máy chủ (hoặc lỗi mạng), nút "Thử lại".
+ *  `field`: cỡ hiện trường (nút rộng hết khung, cao 48px); không thì cỡ máy tính như K1. Cũng dùng ở
+ *  màn "Đã xử lý". */
+export function LoadError({
+  message,
   error,
   retrying,
   onRetry,
   field,
 }: {
+  message: string
   error: unknown
   retrying: boolean
   onRetry: () => void
@@ -288,7 +297,7 @@ function LoadError({
       <div className="flex flex-col gap-1">
         <p className={cn('flex items-start gap-2 text-destructive', field ? 'body-field font-semibold' : 'body font-medium')}>
           <OctagonX aria-hidden="true" className={cn('size-5 shrink-0', field ? 'mt-1' : 'mt-0.5')} />
-          <span>{t('gateTransactions.approval.error')}</span>
+          <span>{message}</span>
         </p>
         <p className={cn(field ? 'label-field' : 'body-sm', 'text-pretty text-slate')}>{toApiError(error).message}</p>
       </div>

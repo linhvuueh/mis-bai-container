@@ -89,6 +89,7 @@
       "giao-dich": "Giao dịch",
       "luot-xe": "Lượt xe",
       "cho-duyet": "Chờ duyệt",
+      "da-xu-ly": "Đã xử lý",
       "ho-so-giao-dich": "Hồ sơ giao dịch",
       "cabin": "Cabin RTG",
       "bai": "Tổng quan bãi",
@@ -320,6 +321,28 @@
         "cancel": "Hủy",
         "rejectPlaceholder": "Ví dụ: Lệnh giao hàng đã hết hạn"
       }
+    },
+    "decided": {
+      "listLabel": "Giao dịch đã xử lý, mới xử lý trước",
+      "loading": "Đang tải giao dịch đã xử lý…",
+      "switching": "Đang tải theo bộ lọc mới…",
+      "error": "Không tải được danh sách đã xử lý.",
+      "empty": "Chưa có giao dịch nào đã xử lý.",
+      "emptyMine": "Bạn chưa xử lý giao dịch nào.",
+      "partial": "Đang hiện {{shown}}/{{count}} giao dịch đã xử lý",
+      "filter": {
+        "label": "Lọc theo người xử lý",
+        "all": "Tất cả",
+        "mine": "Của tôi"
+      },
+      "columns": {
+        "decidedAt": "Xử lý lúc",
+        "result": "Kết quả",
+        "outcome": "Mã GD, mã LX hoặc lý do",
+        "decidedBy": "Người xử lý"
+      },
+      "decidedBy": "Người xử lý: {{name}}",
+      "reason": "Lý do: {{reason}}"
     },
     "form": {
       "lead": "Sau khi gửi, GATE duyệt giao dịch và cấp mã lượt cho xe.",

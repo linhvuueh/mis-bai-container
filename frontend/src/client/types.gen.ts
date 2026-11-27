@@ -2202,16 +2202,23 @@ export type TransactionListQuery = {
      */
     limit?: number;
     /**
+     * Mine
+     *
+     * true: chỉ giao dịch do chính người gọi duyệt hoặc từ chối (`decided_by` là người gọi). Mặc định false: không lọc.
+     */
+    mine?: boolean;
+    /**
      * Offset
      */
     offset?: number;
     /**
      * TransactionOrdering
      *
-     * Thứ tự của danh sách giao dịch: mới nhất trước (mặc định) hoặc cũ nhất trước
-     * (hàng chờ duyệt G1 của GATE, story 3.2).
+     * Thứ tự của danh sách giao dịch: mới nhất trước (mặc định), cũ nhất trước (hàng
+     * chờ duyệt G1 của GATE, story 3.2) hoặc mới xử lý trước (màn "Đã xử lý" của GATE,
+     * story 3.2 phần D; giao dịch chưa quyết đứng cuối).
      */
-    ordering?: '-created_at' | 'created_at';
+    ordering?: '-created_at' | 'created_at' | '-decided_at';
     /**
      * Status
      *
@@ -2223,10 +2230,11 @@ export type TransactionListQuery = {
 /**
  * TransactionOrdering
  *
- * Thứ tự của danh sách giao dịch: mới nhất trước (mặc định) hoặc cũ nhất trước
- * (hàng chờ duyệt G1 của GATE, story 3.2).
+ * Thứ tự của danh sách giao dịch: mới nhất trước (mặc định), cũ nhất trước (hàng
+ * chờ duyệt G1 của GATE, story 3.2) hoặc mới xử lý trước (màn "Đã xử lý" của GATE,
+ * story 3.2 phần D; giao dịch chưa quyết đứng cuối).
  */
-export type TransactionOrdering = '-created_at' | 'created_at';
+export type TransactionOrdering = '-created_at' | 'created_at' | '-decided_at';
 
 /**
  * TransactionOut
@@ -2280,6 +2288,10 @@ export type TransactionOut = {
      * Thời điểm GATE duyệt hoặc từ chối (UTC); còn chờ thì null.
      */
     decided_at: string | null;
+    /**
+     * Nhân viên GATE đã duyệt hoặc từ chối; còn chờ thì null. Khách hàng luôn nhận null (không lộ tên nhân viên cảng).
+     */
+    decided_by: UserRefOut | null;
     /**
      * Declaration No
      */
@@ -2416,6 +2428,22 @@ export type TruckVisitOut = {
  * GATED_OUT`. Story 3.2 chỉ tạo `APPROVED`; các bước sau ở Epic 5.
  */
 export type TruckVisitStatus = 'APPROVED' | 'GATE_IN_PENDING' | 'GATED_IN' | 'GATED_OUT';
+
+/**
+ * UserRefOut
+ */
+export type UserRefOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Label
+     *
+     * Tên hiển thị của tài khoản.
+     */
+    label: string;
+};
 
 /**
  * VesselVisitCreateIn
@@ -3418,10 +3446,17 @@ export type ListGateTransactionsData = {
         /**
          * TransactionOrdering
          *
-         * Thứ tự của danh sách giao dịch: mới nhất trước (mặc định) hoặc cũ nhất trước
-         * (hàng chờ duyệt G1 của GATE, story 3.2).
+         * Thứ tự của danh sách giao dịch: mới nhất trước (mặc định), cũ nhất trước (hàng
+         * chờ duyệt G1 của GATE, story 3.2) hoặc mới xử lý trước (màn "Đã xử lý" của GATE,
+         * story 3.2 phần D; giao dịch chưa quyết đứng cuối).
          */
-        ordering?: '-created_at' | 'created_at';
+        ordering?: '-created_at' | 'created_at' | '-decided_at';
+        /**
+         * Mine
+         *
+         * true: chỉ giao dịch do chính người gọi duyệt hoặc từ chối (`decided_by` là người gọi). Mặc định false: không lọc.
+         */
+        mine?: boolean;
     };
     url: '/api/gate-transactions';
 };

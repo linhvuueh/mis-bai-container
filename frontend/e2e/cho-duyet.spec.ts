@@ -41,6 +41,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     columns: LabelMap
     approval: {
       listLabel: string
+      error: string
       empty: string
       held: string
       approved: string
@@ -194,6 +195,7 @@ function transactionJson(id: number, extra: Record<string, unknown> = {}) {
     reject_reason: null,
     container_condition: { held: false, held_reasons: [] },
     decided_at: null,
+    decided_by: null,
     created_at: '2026-11-26T02:00:00Z',
     ...extra,
   }
@@ -368,8 +370,9 @@ test('menu GATE: "Chờ duyệt (n)" mang aria-current, n tự giảm trong ≤ 
   await expect(heading(page)).toHaveText(screens['cho-duyet'])
 
   await menuButton(page).click()
-  const item = menuNav(page).getByRole('link')
-  await expect(item).toHaveCount(1)
+  // Hai mục: "Chờ duyệt (n)" rồi "Đã xử lý" (story 3.2 phần D, e2e/da-xu-ly.spec.ts).
+  await expect(menuNav(page).getByRole('link')).toHaveText([/^Chờ duyệt/, screens['da-xu-ly']])
+  const item = menuNav(page).getByRole('link').first()
   await expect(item).toHaveText(fill(common.shell.fieldMenu.withCount, { label: screens['cho-duyet'], count: 3 }))
   await expect(item).toHaveAttribute('aria-current', 'page')
   expect((await item.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48)
@@ -400,7 +403,7 @@ test('menu GATE: "Chờ duyệt (n)" mang aria-current, n tự giảm trong ≤ 
   )
   await slow.page.goto('/cho-duyet')
   await menuButton(slow.page).click()
-  await expect(menuNav(slow.page).getByRole('link')).toHaveText(screens['cho-duyet'])
+  await expect(menuNav(slow.page).getByRole('link').first()).toHaveText(screens['cho-duyet'])
   await slow.context.close()
 
   // Lái RTG: menu toàn màn không có mục điều hướng.
@@ -670,6 +673,30 @@ test('điều kiện container theo máy chủ: bị giữ thì chip "Bị giữ
   await context.close()
 })
 
+test('lỗi tải lần đầu: câu lỗi của G1 kèm câu của máy chủ và "Thử lại"; thử lại thành công thì hiện thẻ', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'GATE')
+  let fail = true
+  await page.route(isList, (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const url = new URL(route.request().url())
+    if (isCount(url)) return route.fulfill({ json: { items: [], count: 1 } })
+    if (fail) return route.fulfill({ status: 500, json: SERVER_ERROR })
+    return route.fulfill({ json: { items: [transactionJson(31)], count: 1 } })
+  })
+  await page.goto('/cho-duyet')
+  const alert = page.getByRole('alert').filter({ hasText: approval.error })
+  await expect(alert).toBeVisible()
+  await expect(alert).toContainText(SERVER_ERROR.message)
+
+  fail = false
+  await alert.getByRole('button', { name: gt.retry, exact: true }).click()
+  await expect(cards(page)).toHaveCount(1)
+  await expect(alert).toHaveCount(0)
+  await context.close()
+})
+
 test('hồ sơ không có: /cho-duyet/999999999 thì câu không tìm thấy kèm link về danh sách; id sai dạng thì X1; Khách hàng mở /cho-duyet thì X1 không có quyền', async ({
   browser,
 }) => {
@@ -825,8 +852,9 @@ test('máy tính 1280×800: top bar có nav-pill "Chờ duyệt (n)", không có
   await expect(heading(page)).toHaveCSS('font-size', '28px')
 
   // Top bar: nav-pill "Chờ duyệt (n)" đang chọn; không có ô tìm container, không có "Menu".
-  const pill = mainNav(page).getByRole('link')
-  await expect(pill).toHaveCount(1)
+  // Hai nav-pill: "Chờ duyệt (n)" rồi "Đã xử lý" (story 3.2 phần D).
+  await expect(mainNav(page).getByRole('link')).toHaveCount(2)
+  const pill = mainNav(page).getByRole('link').first()
   await expect(tableRows(page)).toHaveCount(2)
   await expect(pill).toHaveText(screens['cho-duyet'])
   releaseCount()

@@ -178,7 +178,16 @@ class TransactionListQuery(Schema):
         TransactionOrdering.CREATED_AT_DESC,
         description=(
             "`-created_at` (mặc định): mới nhất trước; `created_at`: cũ nhất trước "
-            "(hàng chờ duyệt của GATE). Giá trị lạ: 422 ở `ordering`."
+            "(hàng chờ duyệt của GATE); `-decided_at`: mới duyệt/từ chối trước, giao "
+            "dịch chưa quyết đứng cuối (màn Đã xử lý của GATE). Giá trị lạ: 422 ở "
+            "`ordering`."
+        ),
+    )
+    mine: bool = Field(
+        default=False,
+        description=(
+            "true: chỉ giao dịch do chính người gọi duyệt hoặc từ chối (`decided_by` "
+            "là người gọi). Mặc định false: không lọc."
         ),
     )
 
@@ -201,6 +210,11 @@ class CompanyRefOut(Schema):
 class VesselVisitRefOut(Schema):
     id: int
     label: str = Field(description="`TÊN TÀU / SỐ CHUYẾN`.")
+
+
+class UserRefOut(Schema):
+    id: int
+    label: str = Field(description="Tên hiển thị của tài khoản.")
 
 
 class TransactionHoldReasonOut(Schema):
@@ -259,6 +273,12 @@ class TransactionOut(Schema):
     )
     decided_at: datetime | None = Field(
         description="Thời điểm GATE duyệt hoặc từ chối (UTC); còn chờ thì null.",
+    )
+    decided_by: UserRefOut | None = Field(
+        description=(
+            "Nhân viên GATE đã duyệt hoặc từ chối; còn chờ thì null. Khách hàng luôn "
+            "nhận null (không lộ tên nhân viên cảng)."
+        ),
     )
     created_at: datetime = Field(description="Thời điểm đăng ký (UTC).")
 

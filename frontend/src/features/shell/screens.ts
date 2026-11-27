@@ -50,6 +50,11 @@ export const SCREENS = {
   // (src/features/shell/field-header.tsx) và ở nav-pill của top bar khi GATE dùng máy tính (story 3.2
   // phần C, src/features/shell/top-bar.tsx). `width` chỉ dùng ở khung máy tính.
   '/cho-duyet': { titleKey: 'shell.screens.cho-duyet', roles: ['GATE'], width: 'page', nested: true },
+  // Đã xử lý (story 3.2 phần D), ngay sau "Chờ duyệt": GATE xem lại giao dịch đã duyệt hoặc từ chối,
+  // mới xử lý trước, lọc "Của tôi / Tất cả" (`?loc=cua-toi`). Chỉ đọc `list_gate_transactions` (API còn
+  // cho Khách hàng, Điều độ/Quản trị, Quản lý, nhưng màn này chỉ của GATE; S3 Nhật ký không mở cho
+  // GATE). Không phải màn đầu: GATE vẫn vào /cho-duyet.
+  '/da-xu-ly': { titleKey: 'shell.screens.da-xu-ly', roles: ['GATE'], width: 'page' },
   '/cabin': { titleKey: 'shell.screens.cabin', roles: ['RTG_OPERATOR'] },
   // D1 · Tổng quan bãi (story 2.7): tập vai trò của dòng `get_yard_overview` trong ma trận quyền,
   // trừ GATE và Lái RTG (màn của họ ở Epic 4, 5). Quản lý chỉ xem (màn chỉ đọc). D2 (story 2.8):
