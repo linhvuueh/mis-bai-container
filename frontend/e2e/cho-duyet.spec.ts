@@ -6,7 +6,9 @@ import { expect, test, type Browser, type BrowserContext, type Page, type Reques
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 
 // I/O Matrix story 3.2 phần B: G1 · Chờ duyệt (/cho-duyet) và hồ sơ (/cho-duyet/<id>) của GATE trên
-// điện thoại (390×844), mục "Chờ duyệt (n)" của menu toàn màn, component hiện trường dùng chung.
+// điện thoại (390×844), mục "Chờ duyệt (n)" của menu toàn màn, component hiện trường dùng chung. Story
+// 3.2 phần C (cuối file): GATE trên máy tính (1280×800) dùng top bar có nav-pill, G1 là bảng, hồ sơ có
+// hàng nút trong trang; đổi cỡ cửa sổ giữ lý do đang gõ; Lái RTG vẫn khung hiện trường.
 //
 // - Luồng API thật: `e2e-khach-hang` đăng ký hạ rỗng qua API (số mã chủ `EZG`, sê-ri ngẫu nhiên, đúng
 //   chữ số kiểm tra); `e2e-vao-thang` (GATE) duyệt, từ chối, và hai trang của GATE cùng mở một hồ sơ
@@ -27,6 +29,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   reasonField: { label: string; missing: string }
   shell: {
     screens: LabelMap
+    mainNav: string
     fieldMenu: { open: string; title: string; nav: string; withCount: string }
   }
   x1: { forbidden: { heading: string }; notFound: { heading: string } }
@@ -35,6 +38,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     cargoKinds: LabelMap
     retry: string
     form: { documentNo: LabelMap; expectedDate: string }
+    columns: LabelMap
     approval: {
       listLabel: string
       empty: string
@@ -42,6 +46,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       approved: string
       rejected: string
       expectedDate: string
+      partial: string
+      columns: LabelMap
       detail: LabelMap
     }
   }
@@ -762,5 +768,299 @@ test('bố cục ở 320, 360×800, 390×844 và xoay ngang 844×390: không cu�
       expect(inputBox.y + inputBox.height, `ô lý do nằm dưới thanh đáy, ${label}`).toBeLessThanOrEqual(barBox.y)
     }
   }
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Máy tính (story 3.2 phần C): GATE từ 1024px dùng top bar có nav-pill, G1 là bảng, hồ sơ có hàng
+// nút cỡ app trong trang (không thanh đáy cố định). Lái RTG vẫn khung hiện trường.
+// ---------------------------------------------------------------------------------------
+
+const WIDE = { width: 1280, height: 800 }
+const mainNav = (page: Page) => page.getByRole('navigation', { name: common.shell.mainNav })
+const pendingTable = (page: Page) => page.getByRole('region', { name: approval.listLabel })
+const tableRows = (page: Page) => pendingTable(page).locator('tbody tr:not([data-slot=skeleton-row])')
+const rowOf = (page: Page, display: string) =>
+  tableRows(page).filter({ has: page.locator('[data-slot=container-number]', { hasText: display }) })
+const dossierActions = (page: Page) => page.locator('[data-slot=field-action-row]')
+
+/** Khung máy tính: không có nút "Menu" và thanh đáy hiện trường; mọi nút đang hiện trong <main> cao
+ *  tối đa cỡ app (44px), không có nút hiện trường 48–56px. */
+async function expectDesktopFrame(page: Page, label: string) {
+  await expect(menuButton(page), label).toHaveCount(0)
+  await expect(bar(page), label).toHaveCount(0)
+  const heights = await page.evaluate<number[]>(`[...document.querySelectorAll('main button')]
+    .map((button) => button.getBoundingClientRect())
+    .filter((box) => box.width > 0 && box.height > 0)
+    .map((box) => box.height)`)
+  for (const height of heights) expect(height, `nút trong <main>, ${label}`).toBeLessThanOrEqual(44)
+}
+
+test('máy tính 1280×800: top bar có nav-pill "Chờ duyệt (n)", không có "Menu"; G1 là bảng loại, container (link), doanh nghiệp, ngày, điều kiện, đăng ký lúc; n tự giảm', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'GATE', WIDE)
+  let count = 3
+  const items = [
+    transactionJson(21, { created_at: '2026-11-26T01:00:00Z', container_condition: HELD, kind: 'IMPORT_PICKUP' }),
+    transactionJson(22, {
+      created_at: '2026-11-26T02:30:00Z',
+      company: { id: 2, name: 'Doanh nghiệp giả lập B' },
+      container_number: 'MSCU1234565',
+      container_number_display: 'MSCU 123456 5',
+    }),
+  ]
+  await mockList(page, () => ({ items, count: 5 }), () => count)
+  // Giữ yêu cầu đếm lại (route đăng ký sau được xét trước): chưa có số thì nav-pill chỉ "Chờ duyệt".
+  let releaseCount = () => {}
+  const countHeld = new Promise<void>((resolve) => {
+    releaseCount = resolve
+  })
+  await page.route(isCount, async (route) => {
+    await countHeld
+    return route.fallback()
+  })
+  await page.goto('/cho-duyet')
+  await expect(heading(page)).toHaveText(screens['cho-duyet'])
+  await expect(heading(page)).toHaveCSS('font-size', '28px')
+
+  // Top bar: nav-pill "Chờ duyệt (n)" đang chọn; không có ô tìm container, không có "Menu".
+  const pill = mainNav(page).getByRole('link')
+  await expect(pill).toHaveCount(1)
+  await expect(tableRows(page)).toHaveCount(2)
+  await expect(pill).toHaveText(screens['cho-duyet'])
+  releaseCount()
+  await expect(pill).toHaveText(fill(common.shell.fieldMenu.withCount, { label: screens['cho-duyet'], count: 3 }))
+  await expect(pill).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('banner').getByRole('searchbox')).toHaveCount(0)
+  await expect(page.getByRole('list', { name: approval.listLabel })).toHaveCount(0)
+
+  // Bảng: thứ tự máy chủ trả (cũ trước), cột "Đăng ký lúc" mang aria-sort.
+  await expect(pendingTable(page).locator('th')).toHaveText([
+    gt.columns.kind,
+    gt.columns.container,
+    detailText.company,
+    gt.columns.expectedDate,
+    approval.columns.condition,
+    approval.columns.createdAt,
+  ])
+  await expect(pendingTable(page).locator('th').last()).toHaveAttribute('aria-sort', 'ascending')
+  await expect(tableRows(page)).toHaveCount(2)
+  const first = tableRows(page).first().locator('td')
+  await expect(first).toHaveText([
+    gt.kinds.IMPORT_PICKUP,
+    'TCXU 075954 3',
+    'Doanh nghiệp giả lập A',
+    '27/11/2026',
+    approval.held,
+    // 01:00 UTC là 08:00 giờ Việt Nam.
+    '08:00 26/11',
+  ])
+  await expect(first.nth(4).locator('[data-slot=chip][data-variant=blocked]')).toHaveCount(1)
+  await expect(tableRows(page).nth(1).locator('[data-slot=chip][data-variant=success]')).toHaveText(detailText.eligible)
+  // "Đang hiện n/m" khi máy chủ còn giao dịch ngoài giới hạn.
+  await expect(page.getByText(fill(approval.partial, { shown: 2, count: 5 }), { exact: true })).toBeVisible()
+  await expectDesktopFrame(page, 'danh sách')
+  const link = rowOf(page, 'TCXU 075954 3').getByRole('link')
+  await expect(link).toHaveAttribute('href', '/cho-duyet/21')
+  expect(await horizontalOverflow(page)).toBe(0)
+  // Khung `page` ở 1440px: <main> rộng đúng 1240px nội dung cộng lề 24px hai bên.
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await expect.poll(async () => (await page.getByRole('main').boundingBox())?.width).toBe(1240 + 2 * 24)
+  await page.setViewportSize(WIDE)
+
+  // GATE khác duyệt: số của nav-pill giảm trong ≤ 5 giây.
+  count = 2
+  await expect(pill).toHaveText(fill(common.shell.fieldMenu.withCount, { label: screens['cho-duyet'], count: 2 }), {
+    timeout: 5_000,
+  })
+
+  // Hồ sơ: mục vẫn đang chọn.
+  await mockDetail(page, 21, () => transactionJson(21, { container_condition: HELD }))
+  await link.click()
+  await expect(page).toHaveURL(/\/cho-duyet\/21$/)
+  await expect(heading(page)).toHaveText(screens['ho-so-giao-dich'])
+  await expect(pill).toHaveAttribute('aria-current', 'page')
+  await context.close()
+
+  // Trống: câu trống, không có bảng.
+  const empty = await openAs(browser, 'GATE', WIDE)
+  await mockList(empty.page, () => ({ items: [], count: 0 }))
+  await empty.page.goto('/cho-duyet')
+  await expect(empty.page.getByText(approval.empty, { exact: true })).toBeVisible()
+  await expect(pendingTable(empty.page)).toHaveCount(0)
+  await empty.context.close()
+})
+
+test('máy tính, API thật: bấm số container mở hồ sơ, "Duyệt" ở hàng nút trong trang (44px, không thanh đáy) thì về bảng với dải "Đã duyệt GD-… Mã lượt LX-…", dòng biến mất', async ({
+  browser,
+}) => {
+  const created = await createTransaction(browser)
+  const { context, page } = await openAs(browser, 'GATE', WIDE)
+  await page.goto('/cho-duyet')
+  const row = rowOf(page, created.container_number_display)
+  await expect(row).toHaveCount(1)
+  await row.getByRole('link').click()
+  await expect(page).toHaveURL(new RegExp(`/cho-duyet/${created.id}$`))
+  await expect(page.locator('#g1-container')).toHaveText(created.container_number_display)
+  const line = page.locator('[data-slot=documents] [data-field=line] dd')
+  await expect(line).toHaveText('MSC')
+  await expect(line).toHaveCSS('font-size', '14px')
+
+  // Hàng nút trong luồng trang: "Duyệt" (chính) rồi "Từ chối" (phụ), cao 44px, ngay dưới nội dung.
+  await expect(dossierActions(page).getByRole('button')).toHaveText([detailText.approve, detailText.reject])
+  await expectDesktopFrame(page, 'hồ sơ')
+  expect((await approveButton(page).boundingBox())!.height).toBe(44)
+  const lastRow = (await page.locator('[data-slot=documents] > div').last().boundingBox())!
+  const actionsBox = (await dossierActions(page).boundingBox())!
+  expect(actionsBox.y).toBeGreaterThanOrEqual(lastRow.y + lastRow.height)
+
+  await approveButton(page).click()
+  await expect(page).toHaveURL(LIST_URL)
+  const approved = await readTransaction(context, created.id)
+  expect(approved.status).toBe('APPROVED')
+  await expect(decisionBanner(page)).toHaveText(
+    fill(approval.approved, { code: approved.code!, truckVisit: approved.truck_visit_code! }),
+  )
+  await expect(rowOf(page, created.container_number_display)).toHaveCount(0)
+
+  // Mở lại hồ sơ đã duyệt: dải "đã được xử lý", không có hàng nút, có link về danh sách.
+  await page.goto(`/cho-duyet/${created.id}`)
+  await expect(processedBanner(page)).toHaveText(fill(detailText.processedApproved, { code: approved.code! }))
+  await expect(dossierActions(page)).toHaveCount(0)
+  await expect(approveButton(page)).toHaveCount(0)
+  await expect(backToList(page)).toBeVisible()
+  await context.close()
+})
+
+test('máy tính: "Từ chối" mở ô lý do trong trang (focus), "Gửi từ chối" aria-disabled kèm "Cần lý do để lưu"; 422 dưới ô; "Hủy" trả focus; lỗi mạng khi duyệt thì khối lỗi + "Thử lại" cùng key', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'GATE', WIDE)
+  await mockDetail(page, 990320, () => transactionJson(990320))
+  await mockList(page, () => ({ items: [], count: 0 }))
+  const decisions = watchDecisions(page)
+  const keys: string[] = []
+  await page.route(
+    (url) => url.pathname === '/api/gate-transactions/990320/reject',
+    (route) => route.fulfill({ status: 422, json: REASON_REQUIRED }),
+  )
+  await page.route(
+    (url) => url.pathname === '/api/gate-transactions/990320/approve',
+    (route: Route) => {
+      keys.push(route.request().headers()['idempotency-key'] ?? '')
+      if (keys.length === 1) return route.abort()
+      return route.fulfill({
+        json: transactionJson(990320, { status: 'APPROVED', code: 'GD-000321', truck_visit_code: 'LX-000654' }),
+      })
+    },
+  )
+  await page.goto('/cho-duyet/990320')
+
+  await rejectButton(page).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(reasonInput(page)).toBeFocused()
+  // Ô lý do cỡ mặc định (44px); hàng nút đổi sang "Gửi từ chối" (chính) và "Hủy" (phụ).
+  expect((await reasonInput(page).boundingBox())!.height).toBe(44)
+  await expect(dossierActions(page).getByRole('button')).toHaveText([detailText.submitReject, detailText.cancel])
+  await expect(submitReject(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(submitReject(page)).toHaveAccessibleDescription(common.reasonField.missing)
+  await expect(dossierActions(page).getByText(common.reasonField.missing, { exact: true })).toBeVisible()
+  await expectDesktopFrame(page, 'ô lý do')
+  await submitReject(page).click({ force: true })
+  await reasonInput(page).press('Enter')
+  await page.waitForTimeout(500)
+  expect(decisions).toHaveLength(0)
+
+  await reasonInput(page).fill('Sai số chứng từ')
+  await expect(submitReject(page)).not.toHaveAttribute('aria-disabled', 'true')
+  await submitReject(page).click()
+  await expect(page.locator('#g1-ly-do-loi')).toHaveText(REASON_REQUIRED.fields.reason[0])
+  await expect(reasonInput(page)).toHaveAttribute('aria-invalid', 'true')
+
+  await cancelButton(page).click()
+  await expect(reasonInput(page)).toHaveCount(0)
+  await expect(rejectButton(page)).toBeFocused()
+
+  await approveButton(page).click()
+  const alert = page.locator('#g1-loi')
+  await expect(alert).toBeFocused()
+  await alert.getByRole('button', { name: gt.retry, exact: true }).click()
+  await expect(page).toHaveURL(LIST_URL)
+  await expect(decisionBanner(page)).toHaveText(fill(approval.approved, { code: 'GD-000321', truckVisit: 'LX-000654' }))
+  expect(keys).toHaveLength(2)
+  expect(new Set(keys).size).toBe(1)
+  await context.close()
+})
+
+test('máy tính: 409 khi duyệt thì hồ sơ đọc lại, hiện "đã được xử lý", ẩn hàng nút, focus link về danh sách', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'GATE', WIDE)
+  let decided = false
+  await mockDetail(page, 990321, () =>
+    decided
+      ? transactionJson(990321, { status: 'APPROVED', code: 'GD-000777', truck_visit_code: 'LX-000778' })
+      : transactionJson(990321),
+  )
+  await mockList(page, () => ({ items: [], count: 0 }))
+  await page.route(
+    (url) => url.pathname === '/api/gate-transactions/990321/approve',
+    (route) => {
+      decided = true
+      return route.fulfill({
+        status: 409,
+        json: { code: 'INVALID_TRANSITION', message: 'Trạng thái hiện tại không cho phép thao tác này.', fields: {} },
+      })
+    },
+  )
+  await page.goto('/cho-duyet/990321')
+  await approveButton(page).click()
+  await expect(processedBanner(page)).toHaveText(fill(detailText.processedApproved, { code: 'GD-000777' }))
+  await expect(dossierActions(page)).toHaveCount(0)
+  await expect(backToList(page)).toBeFocused()
+  await expect(page.locator('#g1-loi')).toHaveCount(0)
+  await context.close()
+})
+
+test('đổi cỡ: đang gõ lý do ở hồ sơ 1280px, thu cửa sổ xuống 800px thì sang khung hiện trường, lý do còn nguyên; mở lại 1280px vẫn còn', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'GATE', WIDE)
+  await mockDetail(page, 990322, () => transactionJson(990322))
+  await mockList(page, () => ({ items: [], count: 0 }))
+  await page.goto('/cho-duyet/990322')
+  await rejectButton(page).click()
+  const reason = 'Lệnh trả rỗng không khớp hãng tàu'
+  await reasonInput(page).fill(reason)
+  await expect(mainNav(page)).toBeVisible()
+
+  await expect(reasonInput(page)).toBeFocused()
+
+  await page.setViewportSize({ width: 800, height: 800 })
+  await expect(menuButton(page)).toBeVisible()
+  await expect(mainNav(page)).toHaveCount(0)
+  await expect(bar(page)).toHaveCSS('position', 'fixed')
+  await expect(reasonInput(page)).toHaveValue(reason)
+  // Nội dung hồ sơ không bị gỡ: ô lý do vẫn giữ focus.
+  await expect(reasonInput(page)).toBeFocused()
+  await expect(submitReject(page)).not.toHaveAttribute('aria-disabled', 'true')
+  expect((await submitReject(page).boundingBox())!.height).toBeGreaterThanOrEqual(56)
+
+  await page.setViewportSize(WIDE)
+  await expect(menuButton(page)).toHaveCount(0)
+  await expect(mainNav(page)).toBeVisible()
+  await expect(reasonInput(page)).toHaveValue(reason)
+  await expect(reasonInput(page)).toBeFocused()
+  await expect(dossierActions(page).getByRole('button')).toHaveText([detailText.submitReject, detailText.cancel])
+  await context.close()
+})
+
+test('Lái RTG ở 1280px vẫn khung hiện trường: nút "Menu", không có nav-pill', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'RTG_OPERATOR', WIDE)
+  await page.goto('/cabin')
+  await expect(heading(page)).toHaveText(screens.cabin)
+  await expect(menuButton(page)).toBeVisible()
+  await expect(mainNav(page)).toHaveCount(0)
   await context.close()
 })

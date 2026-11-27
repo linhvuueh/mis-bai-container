@@ -2,8 +2,8 @@ import type { ReactNode, RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { FieldHeader } from '@/features/shell/field-header'
-import { frameFor } from '@/features/shell/screens'
 import { TopBar } from '@/features/shell/top-bar'
+import { useFrame } from '@/features/shell/use-frame'
 import { useScreenHeading } from '@/features/shell/use-screen-heading'
 import type { Me } from '@/lib/me'
 import { useSessionTracker } from '@/lib/session'
@@ -12,7 +12,8 @@ import { cn } from '@/lib/utils'
 // Khung mọi màn sau đăng nhập. Bề mặt: Vận hành (top bar, máy tính) hoặc Hiện trường
 // (header, điện thoại) theo vai trò · Theme: theo nút Sáng/Tối. Gồm link "Bỏ qua tới nội
 // dung", header của vai trò, <main id="noi-dung"> mở đầu bằng h1 nhận focus khi đổi màn.
-// Bộ theo dõi phiên (src/lib/session.ts) chạy khi khung đang mở; khung hiện trường gửi
+// Khung theo vai trò và độ rộng cửa sổ (use-frame.ts: GATE ≥ 1024px dùng top bar). Bộ theo dõi phiên
+// (src/lib/session.ts) chạy khi khung đang mở; khung hiện trường gửi
 // heartbeat theo tương tác.
 
 interface AppShellProps {
@@ -33,7 +34,7 @@ interface AppShellProps {
 
 export function AppShell({ me, heading, width = 'full', subnav, breadcrumb, headingClassName, children }: AppShellProps) {
   const headingRef = useScreenHeading(heading)
-  const field = frameFor(me.role) === 'field'
+  const field = useFrame(me.role) === 'field'
   useSessionTracker({ heartbeat: field })
 
   const content = (

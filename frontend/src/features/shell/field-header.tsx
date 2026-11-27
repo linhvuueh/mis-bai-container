@@ -16,7 +16,8 @@ import type { Me } from '@/lib/me'
 import { useSessionWarning } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
-// Header hiện trường cho GATE và Lái RTG, ở mọi độ rộng (UX-DR8): tên vai trò và nút "Menu".
+// Header hiện trường cho Lái RTG ở mọi độ rộng và GATE dưới 1024px (UX-DR8, use-frame.ts; GATE trên
+// máy tính dùng top bar, story 3.2 phần C): tên vai trò và nút "Menu".
 // Nút mở menu toàn màn (dialog `aria-modal`, một tầng) có Sáng/Tối và "Đăng xuất". Với GATE, đầu
 // menu là các mục điều hướng (story 3.2 phần B: "Chờ duyệt (n)", n là số giao dịch chờ duyệt, tự
 // cập nhật; chưa có số thì chỉ "Chờ duyệt"); mục của màn đang mở mang `aria-current="page"`; bấm

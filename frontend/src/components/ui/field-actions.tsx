@@ -20,6 +20,12 @@ import { cn } from '@/lib/utils'
 // `--field-bar-height` cho `scroll-padding-bottom` (src/index.css), để ô nhận focus không nằm dưới
 // thanh; thanh đổi chiều cao (vd. thêm dòng "Cần lý do để lưu") khi focus đang ở trong nội dung thì ô
 // đó được cuộn lại lên trên thanh. Xoay ngang (cao ≤ 500px): nội dung bên trái, nút ở cột phải, không còn thanh đáy.
+//
+// `inline` (màn hiện trường mở trên máy tính, vd. G1 của GATE từ 1024px, story 3.2 phần C): cùng cây
+// phần tử, nhưng nút nằm trong luồng trang thành một hàng ngay dưới nội dung (nút chính, nút ngoại lệ,
+// rồi dòng ghi chú), không thanh đáy cố định, không đo chiều cao, không bản xoay ngang. Đổi qua lại
+// giữa hai chế độ chỉ đổi lớp và hàng nút, nội dung (`children`) không bị gỡ: state và focus trong đó
+// còn nguyên.
 
 type FieldButtonProps = Omit<ButtonProps, 'variant' | 'size'>
 
@@ -40,12 +46,15 @@ interface FieldActionsProps {
   exception?: ReactNode
   /** Nút chính, ở dưới cùng. Không có cả hai nút thì không có thanh đáy. */
   primary?: ReactNode
-  /** Dòng ngay trên nút chính (vd. `ReasonMissingNote` "Cần lý do để lưu"). */
+  /** Dòng ngay trên nút chính (vd. `ReasonMissingNote` "Cần lý do để lưu"); ở `inline` thì đứng
+   *  cuối hàng nút. */
   note?: ReactNode
+  /** Hàng nút trong luồng trang thay cho thanh đáy cố định (máy tính). */
+  inline?: boolean
   className?: string
 }
 
-function FieldActions({ children, exception, primary, note, className }: FieldActionsProps) {
+function FieldActions({ children, exception, primary, note, inline = false, className }: FieldActionsProps) {
   const hasBar = Boolean(exception || primary)
   const barRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -53,7 +62,7 @@ function FieldActions({ children, exception, primary, note, className }: FieldAc
 
   useLayoutEffect(() => {
     const bar = barRef.current
-    if (!hasBar || !bar) return
+    if (!hasBar || inline || !bar) return
     const root = document.documentElement
     const measure = () => {
       const height = bar.offsetHeight
@@ -67,7 +76,7 @@ function FieldActions({ children, exception, primary, note, className }: FieldAc
       observer.disconnect()
       root.style.removeProperty('--field-bar-height')
     }
-  }, [hasBar])
+  }, [hasBar, inline])
 
   // Thanh vừa đổi chiều cao (khoảng trống cuối nội dung đã theo kịp): ô đang có focus trong nội dung
   // (vd. ô lý do vừa mở, tự nhận focus) không được nằm dưới thanh.
@@ -84,32 +93,47 @@ function FieldActions({ children, exception, primary, note, className }: FieldAc
     <div
       className={cn(
         'flex min-w-0 flex-col gap-4',
-        'field-landscape:grid field-landscape:grid-cols-[minmax(0,1fr)_minmax(12rem,38%)] field-landscape:items-start field-landscape:gap-6',
+        !inline &&
+          'field-landscape:grid field-landscape:grid-cols-[minmax(0,1fr)_minmax(12rem,38%)] field-landscape:items-start field-landscape:gap-6',
         className,
       )}
     >
       <div ref={contentRef} className="flex min-w-0 flex-col gap-4">
         {children}
-        {/* Chỗ của thanh đáy: cuộn hết trang thì nội dung cuối nằm trên thanh. */}
-        <div aria-hidden="true" className="shrink-0 field-landscape:hidden" style={{ height: barHeight }} />
+        {/* Chỗ của thanh đáy: cuộn hết trang thì nội dung cuối nằm trên thanh (`inline`: không cần). */}
+        <div aria-hidden="true" className="shrink-0 field-landscape:hidden" style={{ height: inline ? 0 : barHeight }} />
       </div>
       <div
         ref={barRef}
-        data-slot="field-action-bar"
+        data-slot={inline ? 'field-action-row' : 'field-action-bar'}
         className={cn(
-          'fixed inset-x-0 bottom-0 z-10 flex flex-col gap-6 border-t border-line bg-panel px-4 pt-4',
-          'pb-[calc(1rem+env(safe-area-inset-bottom))]',
-          // Xoay ngang: cột phải, dính dưới header khi cuộn; không viền, không đệm riêng.
-          'field-landscape:sticky field-landscape:top-20 field-landscape:bottom-auto field-landscape:z-auto',
-          'field-landscape:border-t-0 field-landscape:bg-transparent field-landscape:p-0',
+          inline
+            ? 'flex flex-wrap items-center gap-x-3 gap-y-2'
+            : [
+                'fixed inset-x-0 bottom-0 z-10 flex flex-col gap-6 border-t border-line bg-panel px-4 pt-4',
+                'pb-[calc(1rem+env(safe-area-inset-bottom))]',
+                // Xoay ngang: cột phải, dính dưới header khi cuộn; không viền, không đệm riêng.
+                'field-landscape:sticky field-landscape:top-20 field-landscape:bottom-auto field-landscape:z-auto',
+                'field-landscape:border-t-0 field-landscape:bg-transparent field-landscape:p-0',
+              ],
         )}
       >
-        {exception}
-        {(note || primary) && (
-          <div className="flex flex-col gap-2">
-            {note}
+        {inline ? (
+          <>
             {primary}
-          </div>
+            {exception}
+            {note}
+          </>
+        ) : (
+          <>
+            {exception}
+            {(note || primary) && (
+              <div className="flex flex-col gap-2">
+                {note}
+                {primary}
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

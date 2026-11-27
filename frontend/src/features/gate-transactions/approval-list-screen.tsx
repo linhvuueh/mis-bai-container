@@ -7,15 +7,18 @@ import { listGateTransactions, type TransactionOut, type TransactionPageOut } fr
 import { Banner } from '@/components/ui/banner'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
+import { DataTable, type DataTableColumn } from '@/components/ui/data-table'
 import { Freshness } from '@/components/ui/freshness'
 import { clearDecision, peekDecision, type DecisionNotice } from '@/features/gate-transactions/decision-notice'
 import { KIND_KEYS } from '@/features/gate-transactions/labels'
 import { gateTransactionKeys, PENDING_LIST_LIMIT } from '@/features/gate-transactions/queries'
 import { displayDate } from '@/features/gate-transactions/rules'
 import { AppShell } from '@/features/shell/app-shell'
-import { SCREENS } from '@/features/shell/screens'
+import { SCREENS, screenWidth } from '@/features/shell/screens'
+import { useFrame } from '@/features/shell/use-frame'
 import { unwrap } from '@/lib/api'
 import { toApiError } from '@/lib/errors'
+import { formatShortDateTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { usePolledQuery } from '@/lib/polled-query'
 import { cn } from '@/lib/utils'
@@ -34,6 +37,13 @@ import { cn } from '@/lib/utils'
 //
 // Vừa duyệt hoặc từ chối ở hồ sơ thì đầu danh sách có `banner-success` ("Đã duyệt GD-… Mã lượt
 // LX-…", "Đã từ chối giao dịch của …"), không tự ẩn, không toast (decision-notice.ts).
+//
+// Máy tính (≥ 1024px, story 3.2 phần C; khung top bar, use-frame.ts): cùng dữ liệu và poll, trình bày
+// theo chế độ Vận hành trong khung `page` (tối đa 1240px) như K1. Danh sách là bảng (data-table, cũ
+// nhất trước, cột "Đăng ký lúc" mang `aria-sort`): loại, số container (`mono-id`, link mở hồ sơ),
+// doanh nghiệp, ngày dự kiến, điều kiện (`chip-blocked` "Bị giữ" hoặc `chip-success` "Đủ điều kiện"),
+// đăng ký lúc. Dải xác nhận, câu trống, dòng độ mới, "Đang hiện n/m" và lỗi tải như bản điện thoại, ở
+// cỡ chữ máy tính. Đổi cỡ cửa sổ qua 1024px thì chỉ đổi cách trình bày (dải vừa quyết vẫn còn).
 
 export function ApprovalListScreen({ me }: { me: Me }) {
   const { t } = useTranslation()
@@ -54,21 +64,24 @@ export function ApprovalListScreen({ me }: { me: Me }) {
 
   const page = pending.data
   const shown = page?.items.length ?? 0
+  const field = useFrame(me.role) === 'field'
 
   return (
-    <AppShell me={me} heading={t(SCREENS['/cho-duyet'].titleKey)}>
+    <AppShell me={me} heading={t(SCREENS['/cho-duyet'].titleKey)} width={screenWidth('/cho-duyet')}>
       {notice && <DecisionBanner notice={notice} />}
 
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <p role="status" className="label-field text-muted-foreground">
+        <p role="status" className={cn(field ? 'label-field' : 'label', 'text-muted-foreground')}>
           {pending.loading ? t('gateTransactions.approval.loading') : ''}
         </p>
         {page && page.count > shown && (
-          <p className="label-field text-slate">{t('gateTransactions.approval.partial', { shown, count: page.count })}</p>
+          <p className={cn(field ? 'label-field' : 'body-sm', 'text-slate')}>
+            {t('gateTransactions.approval.partial', { shown, count: page.count })}
+          </p>
         )}
         {page && (
           <Freshness
-            size="field"
+            size={field ? 'field' : 'default'}
             updatedAt={pending.updatedAt}
             stale={pending.stale}
             refreshing={pending.refreshing}
@@ -78,7 +91,15 @@ export function ApprovalListScreen({ me }: { me: Me }) {
       </div>
 
       {pending.error ? (
-        <LoadError error={pending.error} retrying={pending.refreshing} onRetry={pending.refresh} />
+        <LoadError error={pending.error} retrying={pending.refreshing} onRetry={pending.refresh} field={field} />
+      ) : !field ? (
+        page !== undefined && page.items.length === 0 ? (
+          <div role="status" className="rounded-xl bg-panel p-4 sm:p-6">
+            <p className="body text-pretty text-slate">{t('gateTransactions.approval.empty')}</p>
+          </div>
+        ) : (
+          <PendingTable items={page?.items ?? []} loading={page === undefined} />
+        )
       ) : page === undefined ? (
         <CardSkeleton />
       ) : page.items.length === 0 ? (
@@ -153,6 +174,82 @@ function PendingCard({ transaction }: { transaction: TransactionOut }) {
   )
 }
 
+/** Bảng giao dịch chờ duyệt (máy tính): số container là link mở hồ sơ. */
+function PendingTable({ items, loading }: { items: readonly TransactionOut[]; loading: boolean }) {
+  const { t } = useTranslation()
+
+  const columns: DataTableColumn<TransactionOut>[] = [
+    {
+      id: 'kind',
+      header: t('gateTransactions.columns.kind'),
+      cell: (row) => t(KIND_KEYS[row.kind]),
+    },
+    {
+      id: 'container',
+      header: t('gateTransactions.columns.container'),
+      className: 'whitespace-nowrap',
+      cell: (row) => (
+        <Link
+          to="/cho-duyet/$id"
+          params={{ id: String(row.id) }}
+          data-slot="container-number"
+          className="mono-id rounded-sm text-ink underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2"
+        >
+          {row.container_number_display}
+        </Link>
+      ),
+    },
+    {
+      id: 'company',
+      header: t('gateTransactions.approval.detail.company'),
+      cell: (row) => <span className="break-words">{row.company.name}</span>,
+    },
+    {
+      id: 'expected-date',
+      header: t('gateTransactions.columns.expectedDate'),
+      className: 'whitespace-nowrap',
+      cell: (row) => (
+        <time dateTime={row.expected_date} className="tabular-nums">
+          {displayDate(row.expected_date)}
+        </time>
+      ),
+    },
+    {
+      id: 'condition',
+      header: t('gateTransactions.approval.columns.condition'),
+      className: '[overflow-wrap:normal]',
+      cell: (row) =>
+        row.container_condition.held ? (
+          <Chip variant="blocked">{t('gateTransactions.approval.held')}</Chip>
+        ) : (
+          <Chip variant="success">{t('gateTransactions.approval.detail.eligible')}</Chip>
+        ),
+    },
+    {
+      id: 'created-at',
+      header: t('gateTransactions.approval.columns.createdAt'),
+      sort: 'ascending',
+      className: 'whitespace-nowrap',
+      cell: (row) => (
+        <time dateTime={row.created_at} className="tabular-nums">
+          {formatShortDateTime(row.created_at)}
+        </time>
+      ),
+    },
+  ]
+
+  return (
+    <DataTable
+      label={t('gateTransactions.approval.listLabel')}
+      columns={columns}
+      rows={items}
+      rowKey={(row) => row.id}
+      loading={loading}
+      minWidthClassName="min-w-200"
+    />
+  )
+}
+
 /** Lần tải đầu: ba khung thẻ nền mist. */
 function CardSkeleton() {
   return (
@@ -168,20 +265,34 @@ function CardSkeleton() {
   )
 }
 
-/** Lỗi tải lần đầu: câu chung, câu của máy chủ (hoặc lỗi mạng), nút "Thử lại". */
-function LoadError({ error, retrying, onRetry }: { error: unknown; retrying: boolean; onRetry: () => void }) {
+/** Lỗi tải lần đầu: câu chung, câu của máy chủ (hoặc lỗi mạng), nút "Thử lại". `field`: cỡ hiện
+ *  trường (nút rộng hết khung, cao 48px); không thì cỡ máy tính như K1. */
+function LoadError({
+  error,
+  retrying,
+  onRetry,
+  field,
+}: {
+  error: unknown
+  retrying: boolean
+  onRetry: () => void
+  field: boolean
+}) {
   const { t } = useTranslation()
 
   return (
-    <div role="alert" className="flex flex-col items-stretch gap-3">
+    <div
+      role="alert"
+      className={cn('flex flex-col gap-3', field ? 'items-stretch' : 'items-start rounded-xl bg-panel p-4 sm:p-6')}
+    >
       <div className="flex flex-col gap-1">
-        <p className="body-field flex items-start gap-2 font-semibold text-destructive">
-          <OctagonX aria-hidden="true" className="mt-1 size-5 shrink-0" />
+        <p className={cn('flex items-start gap-2 text-destructive', field ? 'body-field font-semibold' : 'body font-medium')}>
+          <OctagonX aria-hidden="true" className={cn('size-5 shrink-0', field ? 'mt-1' : 'mt-0.5')} />
           <span>{t('gateTransactions.approval.error')}</span>
         </p>
-        <p className="label-field text-pretty text-slate">{toApiError(error).message}</p>
+        <p className={cn(field ? 'label-field' : 'body-sm', 'text-pretty text-slate')}>{toApiError(error).message}</p>
       </div>
-      <Button variant="secondary" className="h-12" pending={retrying} onClick={onRetry}>
+      <Button variant="secondary" className={field ? 'h-12' : undefined} pending={retrying} onClick={onRetry}>
         {retrying ? t('gateTransactions.retrying') : t('gateTransactions.retry')}
       </Button>
     </div>

@@ -340,8 +340,9 @@ export function wholeMinutes(seconds: number): number {
 
 /** Bật bộ theo dõi phiên khi khung đã đăng nhập đang mở (gọi ở AppShell). Ngưỡng lấy từ
  *  GET /api/meta; đọc meta lỗi thì thử lại mãi (lùi dần tới 30 giây mỗi lần), vì không có
- *  ngưỡng thì không có cảnh báo lẫn heartbeat. `heartbeat`: khung hiện trường (GATE, Lái
- *  RTG). */
+ *  ngưỡng thì không có cảnh báo lẫn heartbeat. `heartbeat`: chỉ khi khung đang là khung hiện
+ *  trường (Lái RTG ở mọi độ rộng, GATE dưới 1024px; src/features/shell/use-frame.ts). GATE trên máy
+ *  tính dùng top bar nên không gửi heartbeat theo tương tác, như các vai trò máy tính. */
 export function useSessionTracker({ heartbeat }: { heartbeat: boolean }) {
   const meta = useQuery({ ...metaQuery, retry: true }).data
   const warningSeconds = meta?.session_expiry_warning_seconds

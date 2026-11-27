@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test'
 
+import { frameFor, WIDE_MIN_WIDTH, type Frame } from '../src/features/shell/frame.ts'
+
 // I/O Matrix story 1.4 phần B: khung giao diện, menu và màn đầu theo vai trò, theme Sáng/Tối,
 // X1, nền tiếp cận, không cuộn ngang (dòng CSRF kiểm bằng pytest). Đăng xuất từ menu toàn
 // màn nằm ở e2e/login.spec.ts; X1 khi chưa đăng nhập ở e2e/home.spec.ts. Cuối file là các
@@ -56,16 +58,21 @@ type RoleKey = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANA
 // máy chủ soạn (mis/common/roles.py) nên ghi thẳng ở đây.
 const ROLES: Record<
   RoleKey,
-  { username: string; screen: Screen; frame: 'top-bar' | 'field'; label: string }
+  { username: string; screen: Screen; label: string }
 > = {
-  CUSTOMER: { username: 'e2e-khach-hang', screen: 'giao-dich', frame: 'top-bar', label: 'Khách hàng' },
-  GATE: { username: 'e2e-vao-thang', screen: 'cho-duyet', frame: 'field', label: 'Cổng' },
-  RTG_OPERATOR: { username: 'e2e-rtg', screen: 'cabin', frame: 'field', label: 'Lái RTG' },
-  DISPATCHER_ADMIN: { username: 'e2e-dieu-do', screen: 'bai', frame: 'top-bar', label: 'Điều độ/Quản trị' },
+  CUSTOMER: { username: 'e2e-khach-hang', screen: 'giao-dich', label: 'Khách hàng' },
+  GATE: { username: 'e2e-vao-thang', screen: 'cho-duyet', label: 'Cổng' },
+  RTG_OPERATOR: { username: 'e2e-rtg', screen: 'cabin', label: 'Lái RTG' },
+  DISPATCHER_ADMIN: { username: 'e2e-dieu-do', screen: 'bai', label: 'Điều độ/Quản trị' },
   // Quản lý vào D1 cho tới khi có S1 (story 2.7); "Báo cáo" là mục menu thứ hai.
-  MANAGER: { username: 'e2e-quan-ly', screen: 'bai', frame: 'top-bar', label: 'Quản lý' },
+  MANAGER: { username: 'e2e-quan-ly', screen: 'bai', label: 'Quản lý' },
 }
 const ROLE_KEYS = Object.keys(ROLES) as RoleKey[]
+/** Khung của vai trò ở độ rộng cửa sổ: dùng đúng luật của app (src/features/shell/frame.ts; GATE từ
+ *  1024px dùng top bar, story 3.2 phần C). */
+function frameAt(role: RoleKey, width: number): Frame {
+  return frameFor(role, width >= WIDE_MIN_WIDTH)
+}
 /** Vai trò xem được từng màn đầu (src/features/shell/screens.ts): D1 cho Điều độ/Quản trị và Quản
  *  lý (story 2.7), S1 (Báo cáo) chỉ Quản lý. */
 const SCREEN_ROLES: Record<Screen, readonly RoleKey[]> = {
@@ -94,12 +101,13 @@ function navLabels(role: RoleKey): string[] {
   if (ADMIN_ROLES.includes(role)) labels.push(common.shell.groups['quan-tri'])
   return labels
 }
-const DESKTOP_ROLES = ROLE_KEYS.filter((role) => ROLES[role].frame === 'top-bar')
-const FIELD_ROLES = ROLE_KEYS.filter((role) => ROLES[role].frame === 'field')
-
 const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DESKTOP = { width: 1440, height: 900 }
 const PHONE = { width: 390, height: 844 }
+/** Vai trò dùng top bar ở máy tính (gồm GATE từ 1024px) và vai trò dùng header hiện trường ở điện
+ *  thoại. */
+const DESKTOP_ROLES = ROLE_KEYS.filter((role) => frameAt(role, DESKTOP.width) === 'top-bar')
+const FIELD_ROLES = ROLE_KEYS.filter((role) => frameAt(role, PHONE.width) === 'field')
 const THEME_COLOR = { light: '#e5e5e5', dark: '#121212' }
 const DARK_CLASS = /(^|\s)dark(\s|$)/
 
@@ -127,7 +135,7 @@ function title(page: string): string {
 async function openAs(
   browser: Browser,
   role: RoleKey,
-  viewport = ROLES[role].frame === 'field' ? PHONE : DESKTOP,
+  viewport = frameAt(role, PHONE.width) === 'field' ? PHONE : DESKTOP,
 ): Promise<{ context: BrowserContext; page: Page }> {
   const cookies = sessions.get(role)
   expect(cookies, `chưa có phiên của ${role} (test đăng nhập đầu tiên fail?)`).toBeDefined()
@@ -177,7 +185,7 @@ test.beforeAll(() => {
 for (const role of ROLE_KEYS) {
   test(`đăng nhập ${role} vào đúng màn đầu: h1, trạng thái trống, focus, tiêu đề`, async ({ browser }) => {
     const { username, screen } = ROLES[role]
-    const context = await browser.newContext({ viewport: ROLES[role].frame === 'field' ? PHONE : DESKTOP })
+    const context = await browser.newContext({ viewport: frameAt(role, PHONE.width) === 'field' ? PHONE : DESKTOP })
     const page = await context.newPage()
 
     await page.goto('/dang-nhap')
@@ -228,7 +236,7 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
 }) => {
   for (const role of DESKTOP_ROLES) {
     const { username, screen, label } = ROLES[role]
-    const { context, page } = await openAs(browser, role)
+    const { context, page } = await openAs(browser, role, DESKTOP)
     await page.goto(homePath(role))
     await expect(heading(page)).toHaveText(common.shell.screens[screen])
 
@@ -246,7 +254,12 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
     // nền mint, chữ 600, aria-current="page"; các mục khác không.
     const nav = page.getByRole('navigation', { name: common.shell.mainNav })
     const items = nav.getByRole('link')
-    await expect(items, role).toHaveText(navLabels(role))
+    // GATE: mục "Chờ duyệt" kèm số giao dịch chờ duyệt khi đã có số (CSDL dev, không biết trước).
+    await expect(items, role).toHaveText(
+      navLabels(role).map((text, index) =>
+        role === 'GATE' && index === 0 ? new RegExp(`^${text}( \\(\\d+\\))?$`) : text,
+      ),
+    )
     await expect(items.first()).toHaveAttribute('aria-current', 'page')
     await expect(items.first()).toHaveCSS('background-color', 'rgb(209, 255, 202)')
     await expect(items.first()).toHaveCSS('font-weight', '600')
@@ -289,12 +302,13 @@ test('header hiện trường: tên vai trò, nút "Menu"; dialog có Sáng/Tố
 }) => {
   for (const role of FIELD_ROLES) {
     const { screen, label } = ROLES[role]
-    for (const viewport of [PHONE, DESKTOP]) {
+    // Lái RTG: header hiện trường ở mọi độ rộng; GATE chỉ dưới 1024px.
+    for (const viewport of [PHONE, DESKTOP].filter((size) => frameAt(role, size.width) === 'field')) {
       const { context, page } = await openAs(browser, role, viewport)
       await page.goto(homePath(role))
       await expect(heading(page)).toHaveText(common.shell.screens[screen])
 
-      // Header hiện trường ở mọi độ rộng: không có top bar (nav-pill).
+      // Header hiện trường: không có top bar (nav-pill).
       const banner = page.getByRole('banner')
       await expect(banner.getByText(label, { exact: true })).toBeVisible()
       await expect(page.getByRole('navigation')).toHaveCount(0)
@@ -513,7 +527,7 @@ test('không cuộn ngang ở 320, 390, 1024, 1280, 1440 px (màn đầu, X1, me
       await expect(heading(page)).toHaveText(common.shell.screens[ROLES[role].screen])
       expect(await horizontalOverflow(page), `cuộn ngang ở ${role}, ${width}px`).toBe(0)
 
-      if (ROLES[role].frame === 'top-bar') {
+      if (frameAt(role, width) === 'top-bar') {
         await page.getByRole('banner').getByRole('button', { name: new RegExp(ROLES[role].username) }).click()
         await expect(page.getByRole('menu')).toBeVisible()
         expect(await horizontalOverflow(page), `cuộn ngang khi mở menu tài khoản, ${role}, ${width}px`).toBe(0)
@@ -789,6 +803,24 @@ test('heartbeat ở hiện trường: tương tác gửi extend tối đa 1 lầ
   await desktop.page.clock.runFor(interval * 2)
   expect(desktopExtends).toBe(0)
   await desktop.context.close()
+
+  // GATE trên máy tính (≥ 1024px, top bar; story 3.2 phần C): cũng không gửi heartbeat.
+  const gateDesktop = await openAs(browser, 'GATE', { width: 1280, height: 800 })
+  await gateDesktop.page.clock.install()
+  let gateExtends = 0
+  await gateDesktop.page.route(EXTEND_API, (route) => {
+    gateExtends += 1
+    return route.continue()
+  })
+  await openTracked(gateDesktop.page, '/cho-duyet')
+  await expect(heading(gateDesktop.page)).toHaveText(common.shell.screens['cho-duyet'])
+  await expect(gateDesktop.page.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })).toHaveCount(0)
+  // Chạm vào góc của <main>, không trúng link số container của bảng G1.
+  await gateDesktop.page.getByRole('main').click({ position: { x: 4, y: 4 } })
+  await gateDesktop.page.keyboard.press('Shift')
+  await gateDesktop.page.clock.runFor(interval * 2)
+  expect(gateExtends).toBe(0)
+  await gateDesktop.context.close()
 })
 
 test('next: ngoài, C2 hoặc màn vai trò không xem được thì bỏ, về màn đầu; next nội bộ hợp lệ thì về đúng màn', async ({

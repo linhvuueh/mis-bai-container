@@ -37,8 +37,11 @@ const common = JSON.parse(
 // Tài khoản e2e không mang cờ phải đổi mật khẩu, tạo lại trước mỗi lần chạy bằng
 // manage.py reset_e2e_accounts với mật khẩu MIS_E2E_PASSWORD (.envs/.local/.django).
 // Không dùng tài khoản gốc: nó mang cờ, đăng nhập là sang bước đặt mật khẩu mới.
-// Vai trò GATE: màn đầu /cho-duyet (G1 · Chờ duyệt), header hiện trường có nút "Menu" (menu toàn màn).
+// Vai trò GATE: màn đầu /cho-duyet (G1 · Chờ duyệt). Dưới 1024px header hiện trường có nút "Menu"
+// (menu toàn màn); từ 1024px là top bar (story 3.2 phần C), nên test đăng xuất từ menu toàn màn chạy ở
+// cỡ điện thoại (PHONE).
 const DIRECT_USERNAME = 'e2e-vao-thang'
+const PHONE = { width: 390, height: 844 }
 const DIRECT_HOME = /\/cho-duyet$/
 const E2E_PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DIRECT_ROLE_LABEL = 'Cổng'
@@ -112,6 +115,7 @@ test('đăng nhập tài khoản không có cờ, đăng xuất từ menu toàn 
 }) => {
   expect(E2E_PASSWORD, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
 
+  await page.setViewportSize(PHONE)
   await page.goto('/dang-nhap')
   await submitLogin(page, DIRECT_USERNAME, E2E_PASSWORD)
 
@@ -250,10 +254,12 @@ test('trang khôi phục từ bfcache sau khi đăng xuất ở tab khác thì v
   context,
   page,
 }) => {
+  await page.setViewportSize(PHONE)
   await loginDirect(page)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens['cho-duyet'])
 
   const other = await context.newPage()
+  await other.setViewportSize(PHONE)
   await other.goto('/cho-duyet')
   await logoutFromFieldMenu(other)
   await expect(other).toHaveURL(/\/dang-nhap$/)

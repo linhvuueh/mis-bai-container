@@ -8,8 +8,8 @@ import { internalNextPath } from '@/lib/session'
 // màn vào SCREENS (kèm vai trò được xem, khớp ma trận quyền của API màn đó gọi) và ẩn/hiện
 // hành động theo `permissions`.
 
-/** Khung của vai trò: top bar máy tính (UX-DR7) hoặc header hiện trường (GATE, Lái RTG). */
-export type Frame = 'top-bar' | 'field'
+// Khung của màn (top bar hay header hiện trường) theo vai trò và độ rộng: src/features/shell/frame.ts
+// (luật) và use-frame.ts (hook).
 
 /** Nhóm nhiều màn dưới một mục menu, có subnav riêng (UX-DR7, UX-DR8). */
 export const NAV_GROUPS = {
@@ -39,11 +39,12 @@ export const SCREENS = {
   // quyền (API `list_gate_transactions` còn cho GATE, Điều độ/Quản trị, Quản lý, nhưng màn của họ ở
   // story 3.2 và sau). K2 /giao-dich/dang-ky là trang con (`nested`): mục "Giao dịch" vẫn đang chọn.
   '/giao-dich': { titleKey: 'shell.screens.giao-dich', roles: ['CUSTOMER'], width: 'page', nested: true },
-  // G1 · Chờ duyệt (story 3.2 phần B), màn đầu của GATE trên điện thoại cho tới Epic 5: cùng vai trò
+  // G1 · Chờ duyệt (story 3.2 phần B), màn đầu của GATE ở mọi độ rộng cho tới Epic 5: cùng vai trò
   // với các dòng `approve_gate_transaction`, `reject_gate_transaction` của ma trận quyền. Hồ sơ
-  // /cho-duyet/<id> là trang con (`nested`). Mục menu "Chờ duyệt (n)" của menu toàn màn hiện trường
-  // (src/features/shell/field-header.tsx).
-  '/cho-duyet': { titleKey: 'shell.screens.cho-duyet', roles: ['GATE'], nested: true },
+  // /cho-duyet/<id> là trang con (`nested`). Mục "Chờ duyệt (n)" ở menu toàn màn hiện trường
+  // (src/features/shell/field-header.tsx) và ở nav-pill của top bar khi GATE dùng máy tính (story 3.2
+  // phần C, src/features/shell/top-bar.tsx). `width` chỉ dùng ở khung máy tính.
+  '/cho-duyet': { titleKey: 'shell.screens.cho-duyet', roles: ['GATE'], width: 'page', nested: true },
   '/cabin': { titleKey: 'shell.screens.cabin', roles: ['RTG_OPERATOR'] },
   // D1 · Tổng quan bãi (story 2.7): tập vai trò của dòng `get_yard_overview` trong ma trận quyền,
   // trừ GATE và Lái RTG (màn của họ ở Epic 4, 5). Quản lý chỉ xem (màn chỉ đọc). D2 (story 2.8):
@@ -121,15 +122,15 @@ export const SCREENS = {
 
 export type ScreenPath = keyof typeof SCREENS
 
-/** Màn đầu và khung của từng vai trò (K1, màn đầu GATE, R1, D1, S1). */
+/** Màn đầu của từng vai trò (K1, màn đầu GATE, R1, D1, S1), ở mọi độ rộng. */
 export const ROLE_SHELLS = {
-  CUSTOMER: { home: '/giao-dich', frame: 'top-bar' },
-  GATE: { home: '/cho-duyet', frame: 'field' },
-  RTG_OPERATOR: { home: '/cabin', frame: 'field' },
-  DISPATCHER_ADMIN: { home: '/bai', frame: 'top-bar' },
+  CUSTOMER: { home: '/giao-dich' },
+  GATE: { home: '/cho-duyet' },
+  RTG_OPERATOR: { home: '/cabin' },
+  DISPATCHER_ADMIN: { home: '/bai' },
   // Quản lý vào D1 cho tới khi có S1 (Epic 8); /bao-cao vẫn là một mục menu.
-  MANAGER: { home: '/bai', frame: 'top-bar' },
-} as const satisfies Record<Role, { home: ScreenPath; frame: Frame }>
+  MANAGER: { home: '/bai' },
+} as const satisfies Record<Role, { home: ScreenPath }>
 
 export type HomePath = (typeof ROLE_SHELLS)[Role]['home']
 
@@ -205,10 +206,6 @@ export function pathAfterLogin(me: Me, next?: unknown): LoginDestination {
   }
   const screen = nextScreenFor(next, me.role)
   return screen ? { ...screen, replace: true } : { to: homePathFor(me.role), replace: true }
-}
-
-export function frameFor(role: Role): Frame {
-  return ROLE_SHELLS[role].frame
 }
 
 /** Độ rộng vùng nội dung của màn (mặc định `full`). */

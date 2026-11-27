@@ -2,7 +2,8 @@ import { useTranslation } from 'react-i18next'
 
 import { AppShell } from '@/features/shell/app-shell'
 import { EmptyState } from '@/features/shell/empty-state'
-import { frameFor, SCREENS, screenWidth, type ScreenPath } from '@/features/shell/screens'
+import { SCREENS, screenWidth, type ScreenPath } from '@/features/shell/screens'
+import { useFrame } from '@/features/shell/use-frame'
 import { X1 } from '@/features/shell/x1'
 import type { Me } from '@/lib/me'
 
@@ -17,12 +18,13 @@ interface HomeScreenProps {
  *  thái trống cho tới khi epic dựng màn thật. Vai trò khác mở thì thấy X1 "không có quyền". */
 export function HomeScreen({ path, me, allowed }: HomeScreenProps) {
   const { t } = useTranslation()
+  const field = useFrame(me.role) === 'field'
 
   if (!allowed) return <X1 kind="forbidden" me={me} />
 
   return (
     <AppShell me={me} heading={t(SCREENS[path].titleKey)} width={screenWidth(path)}>
-      <EmptyState field={frameFor(me.role) === 'field'} />
+      <EmptyState field={field} />
     </AppShell>
   )
 }

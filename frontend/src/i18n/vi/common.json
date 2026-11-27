@@ -295,6 +295,10 @@
       "held": "Bị giữ",
       "approved": "Đã duyệt {{code}}. Mã lượt {{truckVisit}}.",
       "rejected": "Đã từ chối giao dịch của {{container}}.",
+      "columns": {
+        "condition": "Điều kiện",
+        "createdAt": "Đăng ký lúc"
+      },
       "detail": {
         "loading": "Đang tải hồ sơ…",
         "loadError": "Không tải được hồ sơ giao dịch.",

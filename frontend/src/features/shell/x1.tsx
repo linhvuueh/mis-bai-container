@@ -3,7 +3,9 @@ import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { AppShell, BareFrame } from '@/features/shell/app-shell'
-import { frameFor, homePathFor, SCREENS, screenWidth, type HomePath } from '@/features/shell/screens'
+import { frameFor } from '@/features/shell/frame'
+import { homePathFor, SCREENS, screenWidth, type HomePath } from '@/features/shell/screens'
+import { useWide } from '@/features/shell/use-frame'
 import { getMe, INITIAL_PASSWORD_PATH, type Me } from '@/lib/me'
 import { cn } from '@/lib/utils'
 
@@ -18,6 +20,8 @@ export function X1({ kind, me }: { kind: X1Kind; me: Me | null }) {
   const { t } = useTranslation()
   const heading = t(`x1.${kind}.heading`)
   const hint = t(`x1.${kind}.hint`)
+  // Gọi hook trước mọi nhánh (khung chỉ dùng khi đã đăng nhập).
+  const wide = useWide()
 
   if (me && !me.must_change_password) {
     const home = homePathFor(me.role)
@@ -28,7 +32,7 @@ export function X1({ kind, me }: { kind: X1Kind; me: Me | null }) {
           hint={hint}
           to={home}
           label={t('x1.backTo', { page: t(SCREENS[home].titleKey) })}
-          field={frameFor(me.role) === 'field'}
+          field={frameFor(me.role, wide) === 'field'}
         />
       </AppShell>
     )

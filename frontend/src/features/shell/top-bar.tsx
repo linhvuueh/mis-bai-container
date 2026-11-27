@@ -4,6 +4,7 @@ import { DropdownMenu } from 'radix-ui'
 import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { usePendingCount } from '@/features/gate-transactions/pending-count'
 import { ContainerSearch } from '@/features/shell/container-search'
 import { canView, isUnder, navItemsFor } from '@/features/shell/screens'
 import { SessionWarningDialog } from '@/features/shell/session-warning'
@@ -17,7 +18,10 @@ import { cn } from '@/lib/utils'
 // Top bar máy tính (UX-DR7, mock ke-hoach-tau.html): tên sản phẩm kèm nhãn "Môi trường
 // demo", nav-pill, ô tìm container (story 2.9, chỉ với vai trò mở được D7; phím `/`,
 // src/features/shell/container-search.tsx), Sáng/Tối, nút tài khoản mở menu có "Đăng xuất". Dính
-// trên cùng, nền canvas đặc, viền dưới 1px line. Chưa có nút "Thêm" và "Menu" (hoãn tới sau khi
+// trên cùng, nền canvas đặc, viền dưới 1px line. GATE trên máy tính (≥ 1024px, story 3.2 phần C) cũng
+// dùng top bar này: nav-pill "Chờ duyệt (n)", n là số giao dịch chờ duyệt (src/features/gate-transactions/
+// pending-count.ts, chỉ poll khi top bar đang hiện; chưa có số hoặc số đã cũ thì chỉ "Chờ duyệt"); GATE
+// không có ô tìm container. Chưa có nút "Thêm" và "Menu" (hoãn tới sau khi
 // nộp, xem deferred-work.md: tối đa ba mục vẫn vừa top bar).
 // Hẹp thì các nhóm xuống dòng theo đúng thứ tự đọc, không cuộn ngang. Dialog cảnh báo sắp
 // hết phiên (story 1.5) thuộc top bar.
@@ -27,6 +31,8 @@ export function TopBar({ me }: { me: Me }) {
   const headerRef = useTopBarHeight()
   // Đường dẫn router đang đi tới (cùng mốc router dùng để đặt aria-current cho link thường).
   const pathname = useRouterState({ select: (state) => state.location.pathname })
+  // Số của mục "Chờ duyệt": chỉ với vai trò có màn G1 (GATE), chỉ khi top bar đang hiện.
+  const pendingCount = usePendingCount(canView('/cho-duyet', me.role))
 
   return (
     <header ref={headerRef} className="sticky top-0 z-20 border-b border-line bg-canvas">
@@ -52,7 +58,9 @@ export function TopBar({ me }: { me: Me }) {
                     'aria-[current=page]:bg-mint aria-[current=page]:font-semibold aria-[current=page]:text-on-mint',
                   )}
                 >
-                  {t(item.labelKey)}
+                  {item.to === '/cho-duyet' && pendingCount !== undefined
+                    ? t('shell.fieldMenu.withCount', { label: t(item.labelKey), count: pendingCount })
+                    : t(item.labelKey)}
                 </Link>
               </li>
             ))}
