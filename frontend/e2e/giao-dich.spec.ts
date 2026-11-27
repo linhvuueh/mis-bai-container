@@ -30,6 +30,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   x1: { forbidden: { heading: string } }
   containers: { number: LabelMap }
   freshness: { refresh: string }
+  truckVisits: { copy: { label: string } }
   gateTransactions: {
     kinds: LabelMap
     statuses: LabelMap
@@ -356,8 +357,8 @@ test('K1 trống lần đầu: câu trống kèm nút "Đăng ký giao dịch" m
   await expect(createLink(page)).toHaveCount(1)
   const navItem = mainNav(page).getByRole('link', { name: screens['giao-dich'], exact: true })
   await expect(navItem).toHaveAttribute('aria-current', 'page')
-  // Không có mục "Lượt xe" (story 3.3).
-  await expect(mainNav(page).getByRole('link')).toHaveText([screens['giao-dich']])
+  // "Giao dịch · Lượt xe" (K3, story 3.3).
+  await expect(mainNav(page).getByRole('link')).toHaveText([screens['giao-dich'], screens['luot-xe']])
 
   await createLink(page).click()
   await expect(page).toHaveURL(FORM_URL)
@@ -413,7 +414,11 @@ test('K1: bảng loại, container, chuyến, ngày, trạng thái, mã lượt;
   await expect(cell(first, 4).locator('[data-slot=chip][data-variant=success]')).toHaveText(gt.statuses.APPROVED, {
     timeout: 5_000,
   })
-  await expect(cell(first, 5)).toHaveText('LX-000123')
+  // Mã lượt cỡ mono-key kèm "Sao chép mã lượt" (story 3.3; sao chép thật ở e2e/luot-xe.spec.ts).
+  await expect(cell(first, 5).locator('[data-slot=truck-visit-code]')).toHaveText('LX-000123')
+  await expect(cell(first, 5).locator('[data-slot=truck-visit-code]')).toHaveCSS('font-size', '28px')
+  await expect(cell(first, 5).getByRole('button', { name: common.truckVisits.copy.label, exact: true })).toBeVisible()
+  await expect(cell(second, 5)).toHaveText('—')
   await context.close()
 })
 

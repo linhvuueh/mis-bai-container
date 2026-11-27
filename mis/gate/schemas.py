@@ -28,6 +28,7 @@ from mis.gate.rules.transaction import DOCUMENT_MAX_LENGTH
 from mis.gate.rules.transaction import TransactionKind
 from mis.gate.rules.transaction import TransactionOrdering
 from mis.gate.rules.transaction import TransactionStatus
+from mis.gate.rules.transaction import TruckVisitStatus
 
 # Cận trên của `offset`: `offset + limit` phải vừa bigint của PostgreSQL (vượt thì 422,
 # không 500), như các danh sách khác.
@@ -260,6 +261,20 @@ class TransactionOut(Schema):
         description="Thời điểm GATE duyệt hoặc từ chối (UTC); còn chờ thì null.",
     )
     created_at: datetime = Field(description="Thời điểm đăng ký (UTC).")
+
+
+class TruckVisitOut(Schema):
+    """Một lượt xe (story 3.3): tạo khi GATE duyệt giao dịch; tài xế đọc mã ở cổng."""
+
+    code: str = Field(description="Mã lượt xe `LX-`, vd. `LX-000457`.")
+    status: TruckVisitStatus = Field(
+        description=(
+            "APPROVED (đã duyệt, chờ xe tới); GATE_IN_PENDING, GATED_IN, GATED_OUT "
+            "do Epic 5 thêm."
+        ),
+    )
+    created_at: datetime = Field(description="Thời điểm cấp mã lượt (UTC).")
+    transaction: TransactionOut = Field(description="Giao dịch của lượt xe.")
 
 
 class TransactionPageOut(Schema):

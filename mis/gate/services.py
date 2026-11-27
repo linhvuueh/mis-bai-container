@@ -11,6 +11,8 @@ Giao dịch cổng (story 3.1 phần A):
   mọi doanh nghiệp. Giao dịch của doanh nghiệp khác là 404, như id không tồn tại. Mỗi
   dòng mang điều kiện hiện tại của container (`containers.services.panel_facts`, đọc
   theo lô) và mã lượt xe.
+- `get_truck_visit` (story 3.3): một lượt xe theo mã `LX-`, cùng phạm vi "(r)" (lọc qua
+  `_scoped`), kèm giao dịch của lượt.
 
 Duyệt, từ chối (story 3.2 phần A), GATE:
 - `approve_transaction` (lõi `approve_transaction_core`): khóa dòng giao dịch, PENDING →
@@ -140,6 +142,17 @@ class TransactionView:
     container_condition: ContainerCondition
     decided_at: datetime | None
     created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TruckVisitView:
+    """Một lượt xe cho API (story 3.3): mã `LX-`, trạng thái, thời điểm tạo và giao
+    dịch của lượt (cùng dạng với danh sách giao dịch, gồm điều kiện container)."""
+
+    code: str
+    status: TruckVisitStatus
+    created_at: datetime
+    transaction: TransactionView
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,6 +287,24 @@ def get_transaction(actor: Actor, transaction_id: int) -> TransactionView:
     if row is None:
         raise DomainError(ErrorCode.NOT_FOUND)
     return _views([row])[0]
+
+
+def get_truck_visit(actor: Actor, code: str) -> TruckVisitView:
+    """Một lượt xe theo mã `LX-` (story 3.3), trong phạm vi "(r)" của tác nhân (lọc
+    qua `_scoped`, như `get_transaction`). Mã bỏ khoảng trắng đầu/cuối, không phân biệt
+    hoa thường. Không có lượt, hoặc lượt của doanh nghiệp khác (Khách hàng), là 404
+    `NOT_FOUND` như nhau. Chỉ đọc."""
+    wanted = rules.normalize_truck_visit_code(code)
+    row = _scoped(actor).filter(truck_visit__code=wanted).first()
+    if row is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    visit = row.truck_visit
+    return TruckVisitView(
+        code=visit.code,
+        status=TruckVisitStatus(visit.status),
+        created_at=visit.created_at,
+        transaction=_views([row])[0],
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -1,8 +1,9 @@
-import type { CargoKind, TransactionKind } from '@/client'
+import type { CargoKind, TransactionKind, TransactionStatus } from '@/client'
+import type { ChipVariant } from '@/components/ui/chip'
 import type { FormField } from '@/features/gate-transactions/rules'
 
 // Nhãn dùng chung của giao dịch cổng: K1 (cột "Loại"), K2 (nhãn ô của form) và G1 (thẻ chờ duyệt,
-// hồ sơ chứng từ), để một trường mang cùng một tên ở mọi màn.
+// hồ sơ chứng từ), K3 (trạng thái lượt xe), để một trường mang cùng một tên ở mọi màn.
 
 /** Khóa i18n tên loại giao dịch (cột "Loại" của K1, nhóm radio của K2, thẻ của G1). */
 export const KIND_KEYS = {
@@ -42,3 +43,11 @@ export const LABEL_KEYS = {
   line: 'gateTransactions.form.line',
   expected_date: 'gateTransactions.form.expectedDate',
 } as const satisfies Record<Exclude<FormField, 'document_no'>, string>
+
+/** Chip trạng thái giao dịch (K1, K3): `chip-pending` Chờ duyệt, `chip-success` Đã duyệt,
+ *  `chip-blocked` Từ chối. */
+export const STATUS_CHIPS = {
+  PENDING: { variant: 'pending', labelKey: 'gateTransactions.statuses.PENDING' },
+  APPROVED: { variant: 'success', labelKey: 'gateTransactions.statuses.APPROVED' },
+  REJECTED: { variant: 'blocked', labelKey: 'gateTransactions.statuses.REJECTED' },
+} as const satisfies Record<TransactionStatus, { variant: ChipVariant; labelKey: string }>

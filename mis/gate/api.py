@@ -24,6 +24,7 @@ from mis.gate.schemas import TransactionListQuery
 from mis.gate.schemas import TransactionOut
 from mis.gate.schemas import TransactionPageOut
 from mis.gate.schemas import TransactionRejectIn
+from mis.gate.schemas import TruckVisitOut
 
 if TYPE_CHECKING:
     from mis.gate.services import TransactionView
@@ -169,3 +170,16 @@ def reject_gate_transaction(
         None if payload is None else payload.reason,
     )
     return Status(reply.status, reply.body)
+
+
+@router.get(
+    "/truck-visits/{code}",
+    response=TruckVisitOut,
+    operation_id="get_truck_visit",
+    tags=["truck-visits"],
+)
+def get_truck_visit(request, code: str):
+    """Một lượt xe theo mã `LX-` (bỏ khoảng trắng đầu/cuối, không phân biệt hoa
+    thường: `lx-000001` như `LX-000001`), kèm giao dịch của lượt. Không có, hoặc là
+    lượt của doanh nghiệp khác (với Khách hàng): 404 NOT_FOUND như nhau. Chỉ đọc."""
+    return services.get_truck_visit(user_actor(request.user), code)

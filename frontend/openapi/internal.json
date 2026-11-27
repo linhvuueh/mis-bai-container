@@ -3540,6 +3540,49 @@
         "title": "TransactionStatus",
         "type": "string"
       },
+      "TruckVisitOut": {
+        "description": "Một lượt xe (story 3.3): tạo khi GATE duyệt giao dịch; tài xế đọc mã ở cổng.",
+        "properties": {
+          "code": {
+            "description": "Mã lượt xe `LX-`, vd. `LX-000457`.",
+            "title": "Code",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Thời điểm cấp mã lượt (UTC).",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/TruckVisitStatus",
+            "description": "APPROVED (đã duyệt, chờ xe tới); GATE_IN_PENDING, GATED_IN, GATED_OUT do Epic 5 thêm."
+          },
+          "transaction": {
+            "$ref": "#/components/schemas/TransactionOut",
+            "description": "Giao dịch của lượt xe."
+          }
+        },
+        "required": [
+          "code",
+          "status",
+          "created_at",
+          "transaction"
+        ],
+        "title": "TruckVisitOut",
+        "type": "object"
+      },
+      "TruckVisitStatus": {
+        "description": "Trạng thái lượt xe (spine): `APPROVED → GATE_IN_PENDING → GATED_IN →\nGATED_OUT`. Story 3.2 chỉ tạo `APPROVED`; các bước sau ở Epic 5.",
+        "enum": [
+          "APPROVED",
+          "GATE_IN_PENDING",
+          "GATED_IN",
+          "GATED_OUT"
+        ],
+        "title": "TruckVisitStatus",
+        "type": "string"
+      },
       "VesselVisitCreateIn": {
         "description": "Thêm một chuyến: mọi trường bắt buộc. Không cần lý do.",
         "properties": {
@@ -6033,6 +6076,44 @@
         "summary": "Extend Session",
         "tags": [
           "session"
+        ]
+      }
+    },
+    "/api/truck-visits/{code}": {
+      "get": {
+        "description": "Một lượt xe theo mã `LX-` (bỏ khoảng trắng đầu/cuối, không phân biệt hoa\nthường: `lx-000001` như `LX-000001`), kèm giao dịch của lượt. Không có, hoặc là\nlượt của doanh nghiệp khác (với Khách hàng): 404 NOT_FOUND như nhau. Chỉ đọc.",
+        "operationId": "get_truck_visit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TruckVisitOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Truck Visit",
+        "tags": [
+          "truck-visits"
         ]
       }
     },

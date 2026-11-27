@@ -14,6 +14,7 @@ rỗng (`EMPTY_DROP`), lấy rỗng (`EMPTY_PICKUP`). Mỗi loại có tập tr�
 - Nhật ký: `creation_audit`, `approval_audit`, `rejection_audit`.
 - Duyệt, từ chối (story 3.2): `can_decide`, `voids_visit`; trạng thái lượt xe
   `TruckVisitStatus`.
+- Đọc lượt xe theo mã (story 3.3): `normalize_truck_visit_code`.
 
 Python thuần: không import django, không đọc giờ hệ thống (giờ và ngày truyền vào).
 """
@@ -560,6 +561,13 @@ def creation_audit(
 # ---------------------------------------------------------------------------
 # Duyệt, từ chối (FR-04; story 3.2).
 # ---------------------------------------------------------------------------
+
+
+def normalize_truck_visit_code(raw: str) -> str:
+    """Mã lượt xe gõ hoặc sửa trên đường dẫn về dạng lưu (story 3.3): bỏ khoảng trắng
+    đầu/cuối, chữ hoa (`" lx-000001 "` → `LX-000001`). Không kiểm dạng: mã không có
+    thì services trả 404 như mọi mã lạ."""
+    return raw.strip().upper()
 
 
 def can_decide(status: TransactionStatus) -> bool:

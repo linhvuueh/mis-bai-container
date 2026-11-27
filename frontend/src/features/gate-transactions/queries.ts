@@ -1,4 +1,4 @@
-// Khóa react-query và cách đọc giao dịch cổng (K1, K2, G1). Dữ liệu từ API của story 3.1 phần A và
+// Khóa react-query và cách đọc giao dịch cổng (K1, K2, G1, K3). Dữ liệu từ API của story 3.1 phần A và
 // 3.2 phần A qua client sinh: GET /api/gate-transactions trả từng trang (`limit` tối đa 200) mới
 // nhất trước (G1 đổi sang cũ nhất trước bằng `ordering=created_at`), kèm `count`; Khách hàng chỉ
 // nhận giao dịch của doanh nghiệp mình (máy chủ lọc, frontend không lọc). Ô chuyến của K2 đọc GET
@@ -26,4 +26,11 @@ export const gateTransactionKeys = {
   pendingCount: ['gate-transactions', 'pending-count'] as const,
   /** Hồ sơ một giao dịch (G1 /cho-duyet/<id>). */
   detail: (id: number) => ['gate-transactions', 'detail', id] as const,
+}
+
+/** Lượt xe theo mã (K3 /luot-xe/<mã>, poll; GET /api/truck-visits/{code}, story 3.3). Danh sách K3
+ *  /luot-xe đọc cùng khóa `gateTransactionKeys.list` với K1 (cùng một request). */
+export const truckVisitKeys = {
+  all: ['truck-visits'] as const,
+  detail: (code: string) => ['truck-visits', 'detail', code] as const,
 }

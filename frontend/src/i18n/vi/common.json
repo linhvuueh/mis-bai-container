@@ -87,6 +87,7 @@
     "mainNav": "Điều hướng chính",
     "screens": {
       "giao-dich": "Giao dịch",
+      "luot-xe": "Lượt xe",
       "cho-duyet": "Chờ duyệt",
       "ho-so-giao-dich": "Hồ sơ giao dịch",
       "cabin": "Cabin RTG",
@@ -99,7 +100,8 @@
       "cau-hinh-bai": "Cấu hình bãi",
       "thiet-bi": "Thiết bị",
       "tai-khoan": "Tài khoản",
-      "dang-ky-giao-dich": "Đăng ký giao dịch"
+      "dang-ky-giao-dich": "Đăng ký giao dịch",
+      "luot-xe-chi-tiet": "Theo dõi lượt xe"
     },
     "groups": {
       "quan-tri": "Quản trị"
@@ -386,6 +388,39 @@
         "dateTooFar": "Ngày dự kiến tối đa {{days}} ngày kể từ hôm nay (đến hết {{last}}).",
         "dateAfterCutoff": "Ngày dự kiến không được sau ngày cut-off của chuyến ({{cutoff}})."
       }
+    }
+  },
+  "truckVisits": {
+    "tableLabel": "Bảng lượt xe, mới nhất trước",
+    "listLabel": "Danh sách lượt xe, mới nhất trước",
+    "loading": "Đang tải danh sách lượt xe…",
+    "error": "Không tải được danh sách lượt xe.",
+    "empty": "Chưa có lượt xe nào.",
+    "emptyAction": "Đăng ký giao dịch",
+    "partial": "Đang hiện {{shown}}/{{count}} giao dịch",
+    "columns": {
+      "code": "Mã lượt",
+      "actions": "Thao tác"
+    },
+    "held": "Bị giữ",
+    "approvedNote": "Chưa có block–bay. Hiện sau khi xe gate-in.",
+    "rejectReason": "Lý do: {{reason}}",
+    "heldReasons": "Lý do bị giữ",
+    "reregister": "Đăng ký lại",
+    "copy": {
+      "label": "Sao chép mã lượt",
+      "copied": "Đã sao chép",
+      "copiedStatus": "Đã sao chép mã lượt {{code}}.",
+      "failed": "Chưa sao chép được, mã đã được chọn sẵn."
+    },
+    "detail": {
+      "code": "Mã lượt",
+      "loading": "Đang tải lượt xe…",
+      "loadError": "Không tải được lượt xe.",
+      "notFound": "Không tìm thấy lượt xe này.",
+      "backToList": "Về danh sách lượt xe",
+      "transaction": "Giao dịch",
+      "company": "Doanh nghiệp"
     }
   },
   "vesselVisits": {

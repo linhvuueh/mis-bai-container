@@ -126,6 +126,12 @@ PERMISSIONS: dict[str, Rule] = {
     # GATE. Điều độ/Quản trị và Quản lý chỉ đọc giao dịch.
     "approve_gate_transaction": frozenset({Role.GATE}),
     "reject_gate_transaction": frozenset({Role.GATE}),
+    # FR-08 (PRD §6): xem lượt xe theo mã `LX-` (màn K3, story 3.3): như xem giao dịch.
+    # Khách hàng (r, chỉ lượt của doanh nghiệp mình; `gate.services` lọc), GATE, Điều
+    # độ/Quản trị, Quản lý. Lái RTG không có quyền.
+    "get_truck_visit": frozenset(
+        {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
+    ),
 }
 
 

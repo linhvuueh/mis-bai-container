@@ -522,8 +522,9 @@ function Condition({ transaction, field }: { transaction: TransactionOut; field:
           </Chip>
           {reasons.length > 0 && (
             <ul className="flex list-disc flex-col gap-1 pl-6">
-              {reasons.map((reason) => (
-                <li key={reason.code} className={cn(field ? 'body-field' : 'body-sm', 'text-pretty text-ink')}>
+              {/* Nhiều cảnh báo mở cùng mã OPEN_ALERT (mỗi loại Alert một lý do): khóa theo mã và vị trí. */}
+              {reasons.map((reason, index) => (
+                <li key={`${reason.code}-${index}`} className={cn(field ? 'body-field' : 'body-sm', 'text-pretty text-ink')}>
                   {reason.message}
                 </li>
               ))}

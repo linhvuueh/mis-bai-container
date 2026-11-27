@@ -17,12 +17,14 @@ import { Route as ChoDuyetRouteImport } from './routes/cho-duyet'
 import { Route as ContainerRouteImport } from './routes/container'
 import { Route as DangNhapRouteImport } from './routes/dang-nhap'
 import { Route as GiaoDichRouteImport } from './routes/giao-dich'
+import { Route as LuotXeRouteImport } from './routes/luot-xe'
 import { Route as NhatKyRouteImport } from './routes/nhat-ky'
 import { Route as BaiCodeRouteImport } from './routes/bai_.$code'
 import { Route as ChoDuyetIdRouteImport } from './routes/cho-duyet_.$id'
 import { Route as ContainerNumberRouteImport } from './routes/container_.$number'
 import { Route as DangNhapMatKhauMoiRouteImport } from './routes/dang-nhap_.mat-khau-moi'
 import { Route as GiaoDichDangKyRouteImport } from './routes/giao-dich_.dang-ky'
+import { Route as LuotXeCodeRouteImport } from './routes/luot-xe_.$code'
 import { Route as QuanTriIndexRouteImport } from './routes/quan-tri.index'
 import { Route as QuanTriCauHinhBaiRouteImport } from './routes/quan-tri.cau-hinh-bai'
 import { Route as QuanTriImportRouteImport } from './routes/quan-tri.import'
@@ -79,6 +81,11 @@ const GiaoDichRoute = GiaoDichRouteImport.update({
   path: '/giao-dich',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LuotXeRoute = LuotXeRouteImport.update({
+  id: '/luot-xe',
+  path: '/luot-xe',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const NhatKyRoute = NhatKyRouteImport.update({
   id: '/nhat-ky',
   path: '/nhat-ky',
@@ -107,6 +114,11 @@ const DangNhapMatKhauMoiRoute = DangNhapMatKhauMoiRouteImport.update({
 const GiaoDichDangKyRoute = GiaoDichDangKyRouteImport.update({
   id: '/giao-dich_/dang-ky',
   path: '/giao-dich/dang-ky',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LuotXeCodeRoute = LuotXeCodeRouteImport.update({
+  id: '/luot-xe_/$code',
+  path: '/luot-xe/$code',
   getParentRoute: () => rootRouteImport,
 } as any)
 const QuanTriIndexRoute = QuanTriIndexRouteImport.update({
@@ -195,12 +207,14 @@ export interface FileRoutesByFullPath {
   '/container': typeof ContainerRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
+  '/luot-xe': typeof LuotXeRoute
   '/nhat-ky': typeof NhatKyRoute
   '/bai/$code': typeof BaiCodeRoute
   '/cho-duyet/$id': typeof ChoDuyetIdRoute
   '/container/$number': typeof ContainerNumberRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
   '/giao-dich/dang-ky': typeof GiaoDichDangKyRoute
+  '/luot-xe/$code': typeof LuotXeCodeRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/import': typeof QuanTriImportRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -226,12 +240,14 @@ export interface FileRoutesByTo {
   '/container': typeof ContainerRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
+  '/luot-xe': typeof LuotXeRoute
   '/nhat-ky': typeof NhatKyRoute
   '/bai/$code': typeof BaiCodeRoute
   '/cho-duyet/$id': typeof ChoDuyetIdRoute
   '/container/$number': typeof ContainerNumberRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
   '/giao-dich/dang-ky': typeof GiaoDichDangKyRoute
+  '/luot-xe/$code': typeof LuotXeCodeRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/import': typeof QuanTriImportRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -258,12 +274,14 @@ export interface FileRoutesById {
   '/container': typeof ContainerRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
+  '/luot-xe': typeof LuotXeRoute
   '/nhat-ky': typeof NhatKyRoute
   '/bai_/$code': typeof BaiCodeRoute
   '/cho-duyet_/$id': typeof ChoDuyetIdRoute
   '/container_/$number': typeof ContainerNumberRoute
   '/dang-nhap_/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
   '/giao-dich_/dang-ky': typeof GiaoDichDangKyRoute
+  '/luot-xe_/$code': typeof LuotXeCodeRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/import': typeof QuanTriImportRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -291,12 +309,14 @@ export interface FileRouteTypes {
     | '/container'
     | '/dang-nhap'
     | '/giao-dich'
+    | '/luot-xe'
     | '/nhat-ky'
     | '/bai/$code'
     | '/cho-duyet/$id'
     | '/container/$number'
     | '/dang-nhap/mat-khau-moi'
     | '/giao-dich/dang-ky'
+    | '/luot-xe/$code'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/import'
     | '/quan-tri/tai-khoan'
@@ -322,12 +342,14 @@ export interface FileRouteTypes {
     | '/container'
     | '/dang-nhap'
     | '/giao-dich'
+    | '/luot-xe'
     | '/nhat-ky'
     | '/bai/$code'
     | '/cho-duyet/$id'
     | '/container/$number'
     | '/dang-nhap/mat-khau-moi'
     | '/giao-dich/dang-ky'
+    | '/luot-xe/$code'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/import'
     | '/quan-tri/tai-khoan'
@@ -353,12 +375,14 @@ export interface FileRouteTypes {
     | '/container'
     | '/dang-nhap'
     | '/giao-dich'
+    | '/luot-xe'
     | '/nhat-ky'
     | '/bai_/$code'
     | '/cho-duyet_/$id'
     | '/container_/$number'
     | '/dang-nhap_/mat-khau-moi'
     | '/giao-dich_/dang-ky'
+    | '/luot-xe_/$code'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/import'
     | '/quan-tri/tai-khoan'
@@ -385,12 +409,14 @@ export interface RootRouteChildren {
   ContainerRoute: typeof ContainerRoute
   DangNhapRoute: typeof DangNhapRoute
   GiaoDichRoute: typeof GiaoDichRoute
+  LuotXeRoute: typeof LuotXeRoute
   NhatKyRoute: typeof NhatKyRoute
   BaiCodeRoute: typeof BaiCodeRoute
   ChoDuyetIdRoute: typeof ChoDuyetIdRoute
   ContainerNumberRoute: typeof ContainerNumberRoute
   DangNhapMatKhauMoiRoute: typeof DangNhapMatKhauMoiRoute
   GiaoDichDangKyRoute: typeof GiaoDichDangKyRoute
+  LuotXeCodeRoute: typeof LuotXeCodeRoute
   QuanTriCauHinhBaiRoute: typeof QuanTriCauHinhBaiRoute
   QuanTriImportRoute: typeof QuanTriImportRoute
   QuanTriTaiKhoanRoute: typeof QuanTriTaiKhoanRoute
@@ -466,6 +492,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GiaoDichRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/luot-xe': {
+      id: '/luot-xe'
+      path: '/luot-xe'
+      fullPath: '/luot-xe'
+      preLoaderRoute: typeof LuotXeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/nhat-ky': {
       id: '/nhat-ky'
       path: '/nhat-ky'
@@ -506,6 +539,13 @@ declare module '@tanstack/react-router' {
       path: '/giao-dich/dang-ky'
       fullPath: '/giao-dich/dang-ky'
       preLoaderRoute: typeof GiaoDichDangKyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/luot-xe_/$code': {
+      id: '/luot-xe_/$code'
+      path: '/luot-xe/$code'
+      fullPath: '/luot-xe/$code'
+      preLoaderRoute: typeof LuotXeCodeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/quan-tri/': {
@@ -625,12 +665,14 @@ const rootRouteChildren: RootRouteChildren = {
   ContainerRoute: ContainerRoute,
   DangNhapRoute: DangNhapRoute,
   GiaoDichRoute: GiaoDichRoute,
+  LuotXeRoute: LuotXeRoute,
   NhatKyRoute: NhatKyRoute,
   BaiCodeRoute: BaiCodeRoute,
   ChoDuyetIdRoute: ChoDuyetIdRoute,
   ContainerNumberRoute: ContainerNumberRoute,
   DangNhapMatKhauMoiRoute: DangNhapMatKhauMoiRoute,
   GiaoDichDangKyRoute: GiaoDichDangKyRoute,
+  LuotXeCodeRoute: LuotXeCodeRoute,
   QuanTriCauHinhBaiRoute: QuanTriCauHinhBaiRoute,
   QuanTriImportRoute: QuanTriImportRoute,
   QuanTriTaiKhoanRoute: QuanTriTaiKhoanRoute,

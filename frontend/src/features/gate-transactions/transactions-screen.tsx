@@ -2,12 +2,13 @@ import { Link } from '@tanstack/react-router'
 import { OctagonX, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { listGateTransactions, type TransactionOut, type TransactionPageOut, type TransactionStatus } from '@/client'
+import { listGateTransactions, type TransactionOut, type TransactionPageOut } from '@/client'
 import { Button } from '@/components/ui/button'
-import { Chip, type ChipVariant } from '@/components/ui/chip'
+import { Chip } from '@/components/ui/chip'
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table'
 import { Freshness } from '@/components/ui/freshness'
-import { KIND_KEYS } from '@/features/gate-transactions/labels'
+import { CopyCodeButton } from '@/features/gate-transactions/copy-code-button'
+import { KIND_KEYS, STATUS_CHIPS } from '@/features/gate-transactions/labels'
 import { gateTransactionKeys, TRANSACTION_LIST_LIMIT } from '@/features/gate-transactions/queries'
 import { CREATE_GATE_TRANSACTION } from '@/features/gate-transactions/rules'
 import { AppShell } from '@/features/shell/app-shell'
@@ -24,7 +25,8 @@ import { usePolledQuery } from '@/lib/polled-query'
 // nào? Khối lớn nhất là bảng giao dịch (data-table, mới nhất trước như máy chủ trả): loại, số
 // container (tách nhóm bằng khoảng cách CSS, sao chép ra chuỗi liền), chuyến (nhãn hoặc "—"), ngày
 // dự kiến (dd/mm/yyyy), trạng thái (`chip-pending` "Chờ duyệt", `chip-success` "Đã duyệt",
-// `chip-blocked` "Từ chối"; chip luôn có icon và chữ), mã lượt (`mono-id`, hoặc "—").
+// `chip-blocked` "Từ chối"; chip luôn có icon và chữ), mã lượt (dòng đã duyệt: `LX-…` cỡ `mono-key`
+// kèm nút "Sao chép mã lượt", copy-code-button.tsx, story 3.3; chưa có thì "—").
 //
 // Dữ liệu từ GET /api/gate-transactions?limit=200, tự cập nhật qua `usePolledQuery` (3 giây; GATE
 // duyệt thì dòng đổi trong ≤ 5 giây) kèm dòng độ mới "Cập nhật n giây trước" + "Làm mới". Máy chủ
@@ -33,8 +35,8 @@ import { usePolledQuery } from '@/lib/polled-query'
 // độ mới báo dữ liệu có thể đã cũ. Chưa có giao dịch: "Chưa có giao dịch nào. Đăng ký giao dịch đầu
 // tiên." kèm nút. Tổng lớn hơn số dòng thì ghi "Đang hiện n/tổng giao dịch".
 //
-// Nút chính "Đăng ký giao dịch" (quyền `create_gate_transaction`) mở K2 /giao-dich/dang-ky. Không có
-// xem chi tiết, "Đăng ký lại" hay lượt xe (story 3.3).
+// Nút chính "Đăng ký giao dịch" (quyền `create_gate_transaction`) mở K2 /giao-dich/dang-ky. Theo dõi
+// lượt xe và "Đăng ký lại" ở K3 · Lượt xe (/luot-xe, story 3.3).
 
 export function TransactionsScreen({ me }: { me: Me }) {
   const { t } = useTranslation()
@@ -100,12 +102,6 @@ function CreateButton() {
   )
 }
 
-const STATUS_CHIPS = {
-  PENDING: { variant: 'pending', labelKey: 'gateTransactions.statuses.PENDING' },
-  APPROVED: { variant: 'success', labelKey: 'gateTransactions.statuses.APPROVED' },
-  REJECTED: { variant: 'blocked', labelKey: 'gateTransactions.statuses.REJECTED' },
-} as const satisfies Record<TransactionStatus, { variant: ChipVariant; labelKey: string }>
-
 /** Ô không có giá trị (chưa có chuyến, chưa có mã lượt). */
 const NO_VALUE = '—'
 
@@ -154,7 +150,7 @@ function TransactionsTable({ items, loading }: { items: readonly TransactionOut[
       id: 'truck-visit',
       header: t('gateTransactions.columns.truckVisit'),
       className: 'whitespace-nowrap',
-      cell: (row) => (row.truck_visit_code ? <span className="mono-id">{row.truck_visit_code}</span> : NO_VALUE),
+      cell: (row) => (row.truck_visit_code ? <TruckVisitCode id={row.id} code={row.truck_visit_code} /> : NO_VALUE),
     },
   ]
 
@@ -167,6 +163,21 @@ function TransactionsTable({ items, loading }: { items: readonly TransactionOut[
       loading={loading}
       minWidthClassName="min-w-200"
     />
+  )
+}
+
+/** Mã lượt của dòng đã duyệt: `LX-…` cỡ `mono-key` (giá trị Khách hàng gửi tài xế) kèm "Sao chép mã
+ *  lượt"; không chép được thì mã này được bôi chọn sẵn. */
+function TruckVisitCode({ id, code }: { id: number; code: string }) {
+  const elementId = `k1-ma-luot-${id}`
+
+  return (
+    <div className="flex flex-col items-start gap-2 py-1">
+      <span id={elementId} data-slot="truck-visit-code" className="mono-key text-ink">
+        {code}
+      </span>
+      <CopyCodeButton code={code} targetId={elementId} size="row" />
+    </div>
   )
 }
 

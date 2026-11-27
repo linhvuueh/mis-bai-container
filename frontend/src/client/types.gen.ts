@@ -2382,6 +2382,42 @@ export type TransactionRejectIn = {
 export type TransactionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 /**
+ * TruckVisitOut
+ *
+ * Một lượt xe (story 3.3): tạo khi GATE duyệt giao dịch; tài xế đọc mã ở cổng.
+ */
+export type TruckVisitOut = {
+    /**
+     * Code
+     *
+     * Mã lượt xe `LX-`, vd. `LX-000457`.
+     */
+    code: string;
+    /**
+     * Created At
+     *
+     * Thời điểm cấp mã lượt (UTC).
+     */
+    created_at: string;
+    /**
+     * APPROVED (đã duyệt, chờ xe tới); GATE_IN_PENDING, GATED_IN, GATED_OUT do Epic 5 thêm.
+     */
+    status: TruckVisitStatus;
+    /**
+     * Giao dịch của lượt xe.
+     */
+    transaction: TransactionOut;
+};
+
+/**
+ * TruckVisitStatus
+ *
+ * Trạng thái lượt xe (spine): `APPROVED → GATE_IN_PENDING → GATED_IN →
+ * GATED_OUT`. Story 3.2 chỉ tạo `APPROVED`; các bước sau ở Epic 5.
+ */
+export type TruckVisitStatus = 'APPROVED' | 'GATE_IN_PENDING' | 'GATED_IN' | 'GATED_OUT';
+
+/**
  * VesselVisitCreateIn
  *
  * Thêm một chuyến: mọi trường bắt buộc. Không cần lý do.
@@ -3742,6 +3778,27 @@ export type ExtendSessionResponses = {
 };
 
 export type ExtendSessionResponse = ExtendSessionResponses[keyof ExtendSessionResponses];
+
+export type GetTruckVisitData = {
+    body?: never;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/truck-visits/{code}';
+};
+
+export type GetTruckVisitResponses = {
+    /**
+     * OK
+     */
+    200: TruckVisitOut;
+};
+
+export type GetTruckVisitResponse = GetTruckVisitResponses[keyof GetTruckVisitResponses];
 
 export type ListVesselVisitsData = {
     body?: never;

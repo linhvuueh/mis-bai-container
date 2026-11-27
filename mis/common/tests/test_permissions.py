@@ -172,6 +172,9 @@ def test_current_rows():
         ),
         "approve_gate_transaction": frozenset({Role.GATE}),
         "reject_gate_transaction": frozenset({Role.GATE}),
+        "get_truck_visit": frozenset(
+            {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
+        ),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -640,6 +643,13 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "/api/gate-transactions/999999999/reject",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Lượt xe theo mã (story 3.3). Không có lượt: 404 (chỉ đọc).
+    "get_truck_visit": (
+        "get",
+        "/api/truck-visits/LX-999999",
+        None,
+        HTTPStatus.NOT_FOUND,
     ),
 }
 

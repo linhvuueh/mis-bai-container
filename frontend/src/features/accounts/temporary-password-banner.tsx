@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Banner, BannerButton } from '@/components/ui/banner'
+import { copyText, selectContents } from '@/lib/copy-text'
 
 // Dải mật khẩu tạm của D11 (FR-23, EXPERIENCE.md "Mật khẩu tạm vừa tạo"): banner-info trên
 // cùng bảng, tiêu đề nêu tài khoản, mật khẩu kiểu mono-id, nút "Sao chép" và "Đóng", câu nhắc
@@ -39,24 +40,10 @@ export function TemporaryPasswordBanner({ username, temporaryPassword, kind, onC
     return () => clearTimeout(timer)
   }, [copyState])
 
-  /** Bôi chọn mật khẩu để người dùng tự sao chép (Ctrl+C, menu của trình duyệt). */
-  function selectPassword() {
-    const element = passwordRef.current
-    const selection = window.getSelection()
-    if (!element || !selection) return
-    selection.selectAllChildren(element)
-  }
-
+  /** Sao chép qua src/lib/copy-text.ts: không có Clipboard API (trang không an toàn, trình duyệt cũ)
+   *  hoặc lỗi thì bôi chọn mật khẩu để người dùng tự sao chép (Ctrl+C, menu của trình duyệt). */
   async function copy(password: string) {
-    try {
-      // Không có Clipboard API (trang không an toàn, trình duyệt cũ) cũng tính là lỗi.
-      if (!navigator.clipboard) throw new Error('Clipboard API không có')
-      await navigator.clipboard.writeText(password)
-      setCopyState('copied')
-    } catch {
-      selectPassword()
-      setCopyState('failed')
-    }
+    setCopyState(await copyText(password, { fallback: () => selectContents(passwordRef.current) }))
   }
 
   const copied = copyState === 'copied'
