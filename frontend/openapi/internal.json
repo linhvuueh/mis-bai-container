@@ -693,6 +693,22 @@
       "BayCellOut": {
         "description": "Một ô có claim trong mặt cắt.",
         "properties": {
+          "active_order": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CellOrderOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lệnh đang hoạt động (chưa hoàn thành, chưa hủy) của lượt ở ô; không có thì null."
+          },
+          "buried": {
+            "description": "Container bị đè: ô OCCUPIED có container ở tier cao hơn cùng row (chưa dời được). RESERVED luôn false.",
+            "title": "Buried",
+            "type": "boolean"
+          },
           "container": {
             "anyOf": [
               {
@@ -703,6 +719,18 @@
               }
             ],
             "description": "Lượt đang nằm ở ô (OCCUPIED) hoặc được giữ chỗ (RESERVED)."
+          },
+          "holder_order_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã lệnh giữ ô (vd. L-0931); chỉ có ở RESERVED.",
+            "title": "Holder Order Code"
           },
           "holder_order_id": {
             "anyOf": [
@@ -740,7 +768,10 @@
           "kind",
           "holder_order_id",
           "container",
-          "position"
+          "position",
+          "buried",
+          "active_order",
+          "holder_order_code"
         ],
         "title": "BayCellOut",
         "type": "object"
@@ -1232,6 +1263,26 @@
           "open_alerts"
         ],
         "title": "CellContainerOut",
+        "type": "object"
+      },
+      "CellOrderOut": {
+        "description": "Một lệnh tác nghiệp gắn với ô (id và mã).",
+        "properties": {
+          "code": {
+            "description": "Mã lệnh, vd. L-0931.",
+            "title": "Code",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "code"
+        ],
+        "title": "CellOrderOut",
         "type": "object"
       },
       "ClaimKind": {
@@ -2998,6 +3049,33 @@
         "title": "OpenAlertOut",
         "type": "object"
       },
+      "OrderKind": {
+        "description": "Loại lệnh (Từ điển của spine).",
+        "enum": [
+          "DISCHARGE",
+          "LOAD",
+          "YARD_IN",
+          "YARD_OUT",
+          "RESHUFFLE",
+          "TRANSFER"
+        ],
+        "title": "OrderKind",
+        "type": "string"
+      },
+      "OrderStatus": {
+        "description": "Trạng thái lệnh (bảng \"Trạng thái\" của spine).",
+        "enum": [
+          "PLANNING",
+          "PENDING_APPROVAL",
+          "RELEASED",
+          "IN_PROGRESS",
+          "SUSPENDED",
+          "DONE",
+          "CANCELLED"
+        ],
+        "title": "OrderStatus",
+        "type": "string"
+      },
       "OverviewFiltersOut": {
         "description": "Bộ lọc máy chủ thật sự áp dụng, đã chuẩn hóa (không trùng, có thứ tự).",
         "properties": {
@@ -3349,6 +3427,27 @@
         "title": "ShiftUserOut",
         "type": "object"
       },
+      "SlotIssueOut": {
+        "description": "Một lý do ô không đạt.",
+        "properties": {
+          "code": {
+            "description": "`HC-1`…`HC-8` (ràng buộc cứng, câu của nhân HC); `SOURCE` (ô container đang nằm); `ORDER_BLOCKED` (ô ngay dưới đang giữ chỗ cho một lệnh đang tạm dừng).",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "description": "Câu tiếng Việt cho người đọc.",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "SlotIssueOut",
+        "type": "object"
+      },
       "SlotSchema": {
         "description": "Một ô của bãi (AD-6): mã `F5-31-2-3` (qua `common.rules.slot.Slot`) và bốn\nphần của nó, đánh số từ 1. Dựng từ `Slot` bằng `SlotSchema.from_slot`; Ninja cũng\nđọc thẳng được một `Slot` (cùng tên thuộc tính, `code` là thuộc tính của `Slot`).",
         "properties": {
@@ -3388,6 +3487,17 @@
         "title": "SlotSchema",
         "type": "object"
       },
+      "SlotState": {
+        "description": "Ô trong bộ chọn ô: trống, có container, đang giữ chỗ, hay là ô nguồn (container\nđang dời nằm ở đây).",
+        "enum": [
+          "EMPTY",
+          "OCCUPIED",
+          "RESERVED",
+          "SOURCE"
+        ],
+        "title": "SlotState",
+        "type": "string"
+      },
       "SpecialZone": {
         "description": "Khu đặc biệt của block.",
         "enum": [
@@ -3408,6 +3518,16 @@
           "VOID"
         ],
         "title": "Stage",
+        "type": "string"
+      },
+      "TargetSource": {
+        "description": "Nguồn của ô đích: gán tay, theo gợi ý của bộ tối ưu, hay luật dự phòng.",
+        "enum": [
+          "MANUAL",
+          "SUGGESTION",
+          "FALLBACK"
+        ],
+        "title": "TargetSource",
         "type": "string"
       },
       "TransactionCreateIn": {
@@ -3957,6 +4077,214 @@
         "title": "TransactionStatus",
         "type": "string"
       },
+      "TransferContainerOut": {
+        "description": "Container sắp dời và ô hiện tại của nó.",
+        "properties": {
+          "id": {
+            "description": "Id lượt container.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "number": {
+            "description": "Số container dạng lưu: liền, chữ hoa.",
+            "title": "Number",
+            "type": "string"
+          },
+          "number_display": {
+            "description": "Dạng hiển thị, vd. `TCXU 075954 3`.",
+            "title": "Number Display",
+            "type": "string"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/SlotSchema",
+            "description": "Ô hiện tại (ô nguồn)."
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "number_display",
+          "slot"
+        ],
+        "title": "TransferContainerOut",
+        "type": "object"
+      },
+      "TransferCreateIn": {
+        "description": "Tạo một lệnh dời container tới ô đích đã chọn. Không cần lý do.",
+        "properties": {
+          "container_id": {
+            "description": "Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.",
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "title": "Container Id",
+            "type": "integer"
+          },
+          "target": {
+            "description": "Mã ô đích (vd. F6-12-3-1). Sai dạng hoặc block không có: 422 ở `target`. Máy chủ kiểm lại lúc ghi: ô vừa bị giữ: 409 SLOT_TAKEN; vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`; container bị đè: 409 CONTAINER_BURIED; ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED.",
+            "maxLength": 32,
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "container_id",
+          "target"
+        ],
+        "title": "TransferCreateIn",
+        "type": "object"
+      },
+      "TransferSlotCheckQuery": {
+        "description": "Tham số query của `GET /api/work-orders/transfer-slots/check`.",
+        "properties": {
+          "container_id": {
+            "description": "Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.",
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "title": "Container Id",
+            "type": "integer"
+          },
+          "slot": {
+            "description": "Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1; nhận chữ thường và khoảng trắng hai đầu). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.",
+            "maxLength": 32,
+            "title": "Slot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "container_id",
+          "slot"
+        ],
+        "title": "TransferSlotCheckQuery",
+        "type": "object"
+      },
+      "TransferSlotOut": {
+        "description": "Đánh giá một ô làm ô đích dời container. Chỉ để gợi ý: máy chủ kiểm lại lúc\ntạo lệnh (`POST /api/work-orders/transfers`).",
+        "properties": {
+          "eligible": {
+            "description": "Ô đạt (không có lý do nào trong `violations`).",
+            "title": "Eligible",
+            "type": "boolean"
+          },
+          "rests_on": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id lệnh giữ chỗ ở ô ngay dưới (lệnh mới sẽ phụ thuộc lệnh đó); không có thì null.",
+            "title": "Rests On"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/SlotSchema"
+          },
+          "state": {
+            "$ref": "#/components/schemas/SlotState",
+            "description": "EMPTY: ô trống; OCCUPIED: có container; RESERVED: đang giữ chỗ cho một lệnh; SOURCE: container đang nằm ở ô này."
+          },
+          "violations": {
+            "description": "Lý do không đạt, mã HC theo số tăng; rỗng khi ô đạt.",
+            "items": {
+              "$ref": "#/components/schemas/SlotIssueOut"
+            },
+            "title": "Violations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slot",
+          "state",
+          "eligible",
+          "violations",
+          "rests_on"
+        ],
+        "title": "TransferSlotOut",
+        "type": "object"
+      },
+      "TransferSlotsOut": {
+        "description": "Mọi ô của một bay (mọi row, mọi tier tới số tier của block), sắp theo row rồi\ntier.",
+        "properties": {
+          "bay": {
+            "title": "Bay",
+            "type": "integer"
+          },
+          "block_code": {
+            "title": "Block Code",
+            "type": "string"
+          },
+          "container": {
+            "$ref": "#/components/schemas/TransferContainerOut"
+          },
+          "rows": {
+            "description": "Số row của bố cục.",
+            "title": "Rows",
+            "type": "integer"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/TransferSlotOut"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "tier_limit": {
+            "description": "Giới hạn tier; ô vượt giới hạn không đạt (HC-3).",
+            "title": "Tier Limit",
+            "type": "integer"
+          },
+          "tiers": {
+            "description": "Số tier của bố cục.",
+            "title": "Tiers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "container",
+          "block_code",
+          "bay",
+          "rows",
+          "tiers",
+          "tier_limit",
+          "slots"
+        ],
+        "title": "TransferSlotsOut",
+        "type": "object"
+      },
+      "TransferSlotsQuery": {
+        "description": "Tham số query của `GET /api/work-orders/transfer-slots`.",
+        "properties": {
+          "bay": {
+            "description": "Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.",
+            "maximum": 99,
+            "minimum": 1,
+            "title": "Bay",
+            "type": "integer"
+          },
+          "block": {
+            "description": "Mã block muốn xem (không phân biệt hoa thường, vd. F6); mọi block đều chọn được. Không có trong bãi: 422 ở `block`.",
+            "maxLength": 10,
+            "minLength": 1,
+            "title": "Block",
+            "type": "string"
+          },
+          "container_id": {
+            "description": "Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.",
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "title": "Container Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "container_id",
+          "block",
+          "bay"
+        ],
+        "title": "TransferSlotsQuery",
+        "type": "object"
+      },
       "TruckVisitOut": {
         "description": "Một lượt xe (story 3.3): tạo khi GATE duyệt giao dịch; tài xế đọc mã ở cổng.",
         "properties": {
@@ -4372,6 +4700,106 @@
         ],
         "title": "VisitOrdering",
         "type": "string"
+      },
+      "WorkOrderContainerOut": {
+        "properties": {
+          "id": {
+            "description": "Id lượt container.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "number": {
+            "description": "Số container dạng lưu: liền, chữ hoa.",
+            "title": "Number",
+            "type": "string"
+          },
+          "number_display": {
+            "description": "Dạng hiển thị, vd. `TCXU 075954 3`.",
+            "title": "Number Display",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "number_display"
+        ],
+        "title": "WorkOrderContainerOut",
+        "type": "object"
+      },
+      "WorkOrderOut": {
+        "description": "Một lệnh tác nghiệp.",
+        "properties": {
+          "code": {
+            "description": "Mã lệnh, vd. L-0931.",
+            "title": "Code",
+            "type": "string"
+          },
+          "container": {
+            "$ref": "#/components/schemas/WorkOrderContainerOut"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OrderKind"
+          },
+          "rtg_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã RTG được giao (theo block làm việc); chưa có RTG thì null.",
+            "title": "Rtg Code"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OrderStatus"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích; chưa có thì null."
+          },
+          "target_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TargetSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK."
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "kind",
+          "status",
+          "container",
+          "target",
+          "target_source",
+          "rtg_code",
+          "version"
+        ],
+        "title": "WorkOrderOut",
+        "type": "object"
       },
       "WorkerHealthOut": {
         "properties": {
@@ -7077,6 +7505,179 @@
         "summary": "Update Vessel Visit",
         "tags": [
           "vessel-visits"
+        ]
+      }
+    },
+    "/api/work-orders/transfer-slots": {
+      "get": {
+        "description": "Bộ chọn ô của lệnh dời container: đánh giá mọi ô của một bay (mọi block, mọi bay\nchọn được) làm ô đích cho container `container_id`, kèm container và ô hiện tại.\nMỗi ô có trạng thái, cờ đạt, lý do không đạt (mã HC và câu), lệnh giữ chỗ ngay dưới.\nChỉ đọc, không khóa: máy chủ kiểm lại lúc tạo lệnh.\n\nKhông có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION. Block không\ncó: 422 ở `block`. Bay ngoài block: 422 ở `bay`.",
+        "operationId": "list_transfer_slots",
+        "parameters": [
+          {
+            "description": "Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.",
+            "in": "query",
+            "name": "container_id",
+            "required": true,
+            "schema": {
+              "description": "Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Container Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Mã block muốn xem (không phân biệt hoa thường, vd. F6); mọi block đều chọn được. Không có trong bãi: 422 ở `block`.",
+            "in": "query",
+            "name": "block",
+            "required": true,
+            "schema": {
+              "description": "Mã block muốn xem (không phân biệt hoa thường, vd. F6); mọi block đều chọn được. Không có trong bãi: 422 ở `block`.",
+              "maxLength": 10,
+              "minLength": 1,
+              "title": "Block",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.",
+            "in": "query",
+            "name": "bay",
+            "required": true,
+            "schema": {
+              "description": "Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.",
+              "maximum": 99,
+              "minimum": 1,
+              "title": "Bay",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferSlotsOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Transfer Slots",
+        "tags": [
+          "work-orders"
+        ]
+      }
+    },
+    "/api/work-orders/transfer-slots/check": {
+      "get": {
+        "description": "Đánh giá một mã ô gõ tay (vd. `F6-12-3-1`) như một ô của bộ chọn ô. Chỉ đọc.\n\nKhông có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION. Mã ô sai\ndạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.",
+        "operationId": "check_transfer_slot",
+        "parameters": [
+          {
+            "description": "Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.",
+            "in": "query",
+            "name": "container_id",
+            "required": true,
+            "schema": {
+              "description": "Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.",
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Container Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1; nhận chữ thường và khoảng trắng hai đầu). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.",
+            "in": "query",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "description": "Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1; nhận chữ thường và khoảng trắng hai đầu). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.",
+              "maxLength": 32,
+              "title": "Slot",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferSlotOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Check Transfer Slot",
+        "tags": [
+          "work-orders"
+        ]
+      }
+    },
+    "/api/work-orders/transfers": {
+      "post": {
+        "description": "Tạo lệnh dời container (TRANSFER, nguồn ô đích MANUAL) và phát hành ngay; trả 201\nkèm lệnh (RELEASED, RTG theo block nguồn hoặc null). Không cần lý do; ghi nhật ký.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông tạo lần hai. Máy chủ kiểm lại lúc ghi; bị từ chối thì không tạo lệnh nào:\nô vừa bị lệnh khác giữ: 409 SLOT_TAKEN; vi phạm HC khác: 409 HC_VIOLATION kèm\n`hc_violations`; container bị đè: 409 CONTAINER_BURIED; ô phụ thuộc lệnh đang tạm\ndừng: 409 ORDER_BLOCKED nêu mã lệnh đó; container đã có lệnh đang hoạt động: 409\nCONTAINER_HAS_ORDER nêu mã lệnh; không nằm trong bãi: 409 INVALID_TRANSITION; không\ncó lượt: 404; mã ô sai: 422 ở `target`. Hai yêu cầu cùng ô đích: đúng một 201.",
+        "operationId": "create_transfer",
+        "parameters": [
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderOut"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Create Transfer",
+        "tags": [
+          "work-orders"
         ]
       }
     },

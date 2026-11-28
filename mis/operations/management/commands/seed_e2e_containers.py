@@ -52,6 +52,7 @@ from mis.containers import services as containers_services
 from mis.containers.rules import visit as visit_rules
 from mis.containers.rules.visit import CustomsStatus
 from mis.containers.rules.visit import Stage
+from mis.operations.management.e2e import SEED_PREFIX
 from mis.yard import services as yard_services
 
 if TYPE_CHECKING:
@@ -60,8 +61,8 @@ if TYPE_CHECKING:
     from mis.catalog.services import BlockView
 
 # Số A: lượt cũ đã rời và lượt đang ở bãi. Số B: hàng xuất bị giữ (chưa thông quan).
-NUMBER_A = "EZEU0000016"
-NUMBER_B = "EZEU0000021"
+NUMBER_A = f"{SEED_PREFIX}0000016"
+NUMBER_B = f"{SEED_PREFIX}0000021"
 VGM_KG = 20_400
 POD = "SGSIN"
 LINE = "E2E LINE"

@@ -31,6 +31,7 @@ from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_vessel_visit
 from mis.common import services as common_services
 from mis.common.actors import SYSTEM
+from mis.common.actors import user_actor
 from mis.common.entrypoint import entrypoint
 from mis.common.errors import ERROR_MESSAGES
 from mis.common.errors import ErrorCode
@@ -44,6 +45,11 @@ from mis.containers.tests.factories import create_alert
 from mis.containers.tests.factories import create_container
 from mis.identity.tests.factories import UserFactory
 from mis.operations import seed
+from mis.operations import services as operations_services
+from mis.operations.tests.orders import RELEASED
+from mis.operations.tests.orders import create as create_order
+from mis.operations.tests.orders import move_to
+from mis.operations.tests.orders import placed
 from mis.reporting.tests.test_overview_api import fill
 from mis.yard import services as yard_services
 from mis.yard.models import SlotClaim
@@ -62,9 +68,9 @@ BAY_CAPACITY = 6 * 4
 # Số câu SQL tối đa của một lần poll (`X-MIS-Poll: 1`, không lưu phiên), không phụ
 # thuộc số container. Dải bay: phiên, người dùng; BEGIN, `SET TRANSACTION`; id block,
 # bố cục block; đếm theo bay; COMMIT. Mặt cắt: thêm claim của bay, Container (kèm
-# chuyến), Alert mở, sự kiện vị trí.
+# chuyến), Alert mở, sự kiện vị trí, lệnh của bay (story 4.3).
 MAX_BLOCK_QUERIES = 8
-MAX_BAY_QUERIES = 12
+MAX_BAY_QUERIES = 13
 SNAPSHOT_SQL = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
 CONTAINER_KEYS = {
     "id",
@@ -470,6 +476,61 @@ def test_container_with_a_reservation_in_the_same_bay():
 
 
 # ------------------------------------------------------------------------------------
+# Bị đè, lệnh đang hoạt động, lệnh giữ ô (story 4.3 phần A).
+# ------------------------------------------------------------------------------------
+
+
+def test_io_buried_active_order_and_holder_order_code():
+    """Bay có container bị đè, container có lệnh dời đang chạy và ô giữ chỗ của lệnh
+    đó (lệnh thật qua `operations.services`)."""
+    create_default_blocks()
+    actor = user_actor(UserFactory.create(role=Role.DISPATCHER_ADMIN))
+    bottom = placed(1, "F5-31-1-1")
+    placed(2, "F5-31-1-2")
+    moving = placed(3, "F5-31-2-1")
+    order = services_create(actor, moving, "F5-31-3-1")
+    finished = placed(4, "F5-31-4-1")
+    done = services_create(actor, finished, "F5-31-5-1")
+    operations_services.cancel_order(actor, done.id, done.version, "Thử")
+
+    cells = cells_by_code(get("F5/bays/31"))
+
+    assert cells["F5-31-1-1"]["buried"] is True
+    assert cells["F5-31-1-1"]["container"]["id"] == bottom.pk
+    assert cells["F5-31-1-2"]["buried"] is False
+    assert cells["F5-31-2-1"]["buried"] is False
+    assert cells["F5-31-2-1"]["active_order"] == {"id": order.id, "code": order.code}
+    assert cells["F5-31-2-1"]["holder_order_code"] is None
+    reserved = cells["F5-31-3-1"]
+    assert reserved["kind"] == "RESERVED"
+    assert reserved["buried"] is False
+    assert reserved["holder_order_id"] == order.id
+    assert reserved["holder_order_code"] == order.code
+    # Ô giữ chỗ là của chính lượt đó: cùng lệnh đang hoạt động.
+    assert reserved["active_order"] == {"id": order.id, "code": order.code}
+    # Lệnh đã hủy không còn là lệnh đang hoạt động.
+    assert cells["F5-31-4-1"]["active_order"] is None
+    assert cells["F5-31-1-1"]["active_order"] is None
+
+
+def test_reserved_claim_never_buries_the_container_below():
+    create_default_blocks()
+    box("F5-31-1-1")
+    box("F5-31-1-2", "RESERVED", seq=1, holder_order_id=77)
+
+    cells = cells_by_code(get("F5/bays/31"))
+
+    assert cells["F5-31-1-1"]["buried"] is False
+    # Lệnh 77 không có: không có mã.
+    assert cells["F5-31-1-2"]["holder_order_code"] is None
+
+
+def services_create(actor, container, target):
+    order = create_order(actor, container, target).order
+    return move_to(actor, order, RELEASED)
+
+
+# ------------------------------------------------------------------------------------
 # Quyền, số câu SQL, snapshot.
 # ------------------------------------------------------------------------------------
 
@@ -570,6 +631,7 @@ def test_bay_reads_in_one_read_only_repeatable_read_snapshot(monkeypatch):
     spy(yard_services, "bay_claims")
     spy(containers_services, "panel_facts")
     spy(audit_services, "last_position_events")
+    spy(operations_services, "orders_for_bay")
 
     get("F5/bays/31")
     get("F5")
@@ -581,6 +643,7 @@ def test_bay_reads_in_one_read_only_repeatable_read_snapshot(monkeypatch):
         "bay_claims",
         "panel_facts",
         "last_position_events",
+        "orders_for_bay",
         "find_block_id",
         "get_block",
         "bay_counts",

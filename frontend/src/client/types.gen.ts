@@ -459,9 +459,25 @@ export type AuditEntryQuery = {
  */
 export type BayCellOut = {
     /**
+     * Lệnh đang hoạt động (chưa hoàn thành, chưa hủy) của lượt ở ô; không có thì null.
+     */
+    active_order: CellOrderOut | null;
+    /**
+     * Buried
+     *
+     * Container bị đè: ô OCCUPIED có container ở tier cao hơn cùng row (chưa dời được). RESERVED luôn false.
+     */
+    buried: boolean;
+    /**
      * Lượt đang nằm ở ô (OCCUPIED) hoặc được giữ chỗ (RESERVED).
      */
     container: CellContainerOut | null;
+    /**
+     * Holder Order Code
+     *
+     * Mã lệnh giữ ô (vd. L-0931); chỉ có ở RESERVED.
+     */
+    holder_order_code: string | null;
     /**
      * Holder Order Id
      *
@@ -834,6 +850,24 @@ export type CellContainerOut = {
      * Vgm Kg
      */
     vgm_kg: number | null;
+};
+
+/**
+ * CellOrderOut
+ *
+ * Một lệnh tác nghiệp gắn với ô (id và mã).
+ */
+export type CellOrderOut = {
+    /**
+     * Code
+     *
+     * Mã lệnh, vd. L-0931.
+     */
+    code: string;
+    /**
+     * Id
+     */
+    id: number;
 };
 
 /**
@@ -2089,6 +2123,20 @@ export type OpenAlertOut = {
 };
 
 /**
+ * OrderKind
+ *
+ * Loại lệnh (Từ điển của spine).
+ */
+export type OrderKind = 'DISCHARGE' | 'LOAD' | 'YARD_IN' | 'YARD_OUT' | 'RESHUFFLE' | 'TRANSFER';
+
+/**
+ * OrderStatus
+ *
+ * Trạng thái lệnh (bảng "Trạng thái" của spine).
+ */
+export type OrderStatus = 'PLANNING' | 'PENDING_APPROVAL' | 'RELEASED' | 'IN_PROGRESS' | 'SUSPENDED' | 'DONE' | 'CANCELLED';
+
+/**
  * OverviewFiltersOut
  *
  * Bộ lọc máy chủ thật sự áp dụng, đã chuẩn hóa (không trùng, có thứ tự).
@@ -2349,6 +2397,26 @@ export type ShiftUserOut = {
 };
 
 /**
+ * SlotIssueOut
+ *
+ * Một lý do ô không đạt.
+ */
+export type SlotIssueOut = {
+    /**
+     * Code
+     *
+     * `HC-1`…`HC-8` (ràng buộc cứng, câu của nhân HC); `SOURCE` (ô container đang nằm); `ORDER_BLOCKED` (ô ngay dưới đang giữ chỗ cho một lệnh đang tạm dừng).
+     */
+    code: string;
+    /**
+     * Message
+     *
+     * Câu tiếng Việt cho người đọc.
+     */
+    message: string;
+};
+
+/**
  * SlotSchema
  *
  * Một ô của bãi (AD-6): mã `F5-31-2-3` (qua `common.rules.slot.Slot`) và bốn
@@ -2389,6 +2457,14 @@ export type SlotSchema = {
 };
 
 /**
+ * SlotState
+ *
+ * Ô trong bộ chọn ô: trống, có container, đang giữ chỗ, hay là ô nguồn (container
+ * đang dời nằm ở đây).
+ */
+export type SlotState = 'EMPTY' | 'OCCUPIED' | 'RESERVED' | 'SOURCE';
+
+/**
  * SpecialZone
  *
  * Khu đặc biệt của block.
@@ -2401,6 +2477,13 @@ export type SpecialZone = 'NONE' | 'REEFER' | 'DG';
  * Giai đoạn của một lượt (AD-8).
  */
 export type Stage = 'EXPECTED' | 'IN_YARD' | 'ON_TRUCK' | 'DEPARTED' | 'VOID';
+
+/**
+ * TargetSource
+ *
+ * Nguồn của ô đích: gán tay, theo gợi ý của bộ tối ưu, hay luật dự phòng.
+ */
+export type TargetSource = 'MANUAL' | 'SUGGESTION' | 'FALLBACK';
 
 /**
  * TransactionCreateIn
@@ -2706,6 +2789,174 @@ export type TransactionRejectIn = {
  * Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2).
  */
 export type TransactionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+/**
+ * TransferContainerOut
+ *
+ * Container sắp dời và ô hiện tại của nó.
+ */
+export type TransferContainerOut = {
+    /**
+     * Id
+     *
+     * Id lượt container.
+     */
+    id: number;
+    /**
+     * Number
+     *
+     * Số container dạng lưu: liền, chữ hoa.
+     */
+    number: string;
+    /**
+     * Number Display
+     *
+     * Dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    number_display: string;
+    /**
+     * Ô hiện tại (ô nguồn).
+     */
+    slot: SlotSchema;
+};
+
+/**
+ * TransferCreateIn
+ *
+ * Tạo một lệnh dời container tới ô đích đã chọn. Không cần lý do.
+ */
+export type TransferCreateIn = {
+    /**
+     * Container Id
+     *
+     * Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.
+     */
+    container_id: number;
+    /**
+     * Target
+     *
+     * Mã ô đích (vd. F6-12-3-1). Sai dạng hoặc block không có: 422 ở `target`. Máy chủ kiểm lại lúc ghi: ô vừa bị giữ: 409 SLOT_TAKEN; vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`; container bị đè: 409 CONTAINER_BURIED; ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED.
+     */
+    target: string;
+};
+
+/**
+ * TransferSlotCheckQuery
+ *
+ * Tham số query của `GET /api/work-orders/transfer-slots/check`.
+ */
+export type TransferSlotCheckQuery = {
+    /**
+     * Container Id
+     *
+     * Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.
+     */
+    container_id: number;
+    /**
+     * Slot
+     *
+     * Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1; nhận chữ thường và khoảng trắng hai đầu). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.
+     */
+    slot: string;
+};
+
+/**
+ * TransferSlotOut
+ *
+ * Đánh giá một ô làm ô đích dời container. Chỉ để gợi ý: máy chủ kiểm lại lúc
+ * tạo lệnh (`POST /api/work-orders/transfers`).
+ */
+export type TransferSlotOut = {
+    /**
+     * Eligible
+     *
+     * Ô đạt (không có lý do nào trong `violations`).
+     */
+    eligible: boolean;
+    /**
+     * Rests On
+     *
+     * Id lệnh giữ chỗ ở ô ngay dưới (lệnh mới sẽ phụ thuộc lệnh đó); không có thì null.
+     */
+    rests_on: number | null;
+    slot: SlotSchema;
+    /**
+     * EMPTY: ô trống; OCCUPIED: có container; RESERVED: đang giữ chỗ cho một lệnh; SOURCE: container đang nằm ở ô này.
+     */
+    state: SlotState;
+    /**
+     * Violations
+     *
+     * Lý do không đạt, mã HC theo số tăng; rỗng khi ô đạt.
+     */
+    violations: Array<SlotIssueOut>;
+};
+
+/**
+ * TransferSlotsOut
+ *
+ * Mọi ô của một bay (mọi row, mọi tier tới số tier của block), sắp theo row rồi
+ * tier.
+ */
+export type TransferSlotsOut = {
+    /**
+     * Bay
+     */
+    bay: number;
+    /**
+     * Block Code
+     */
+    block_code: string;
+    container: TransferContainerOut;
+    /**
+     * Rows
+     *
+     * Số row của bố cục.
+     */
+    rows: number;
+    /**
+     * Slots
+     */
+    slots: Array<TransferSlotOut>;
+    /**
+     * Tier Limit
+     *
+     * Giới hạn tier; ô vượt giới hạn không đạt (HC-3).
+     */
+    tier_limit: number;
+    /**
+     * Tiers
+     *
+     * Số tier của bố cục.
+     */
+    tiers: number;
+};
+
+/**
+ * TransferSlotsQuery
+ *
+ * Tham số query của `GET /api/work-orders/transfer-slots`.
+ */
+export type TransferSlotsQuery = {
+    /**
+     * Bay
+     *
+     * Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.
+     */
+    bay: number;
+    /**
+     * Block
+     *
+     * Mã block muốn xem (không phân biệt hoa thường, vd. F6); mọi block đều chọn được. Không có trong bãi: 422 ở `block`.
+     */
+    block: string;
+    /**
+     * Container Id
+     *
+     * Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.
+     */
+    container_id: number;
+};
 
 /**
  * TruckVisitOut
@@ -3026,6 +3277,69 @@ export type VesselVisitUpdateIn = {
  * lượt, `-` là giảm dần.
  */
 export type VisitOrdering = 'number' | '-number' | 'created_at' | '-created_at';
+
+/**
+ * WorkOrderContainerOut
+ */
+export type WorkOrderContainerOut = {
+    /**
+     * Id
+     *
+     * Id lượt container.
+     */
+    id: number;
+    /**
+     * Number
+     *
+     * Số container dạng lưu: liền, chữ hoa.
+     */
+    number: string;
+    /**
+     * Number Display
+     *
+     * Dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    number_display: string;
+};
+
+/**
+ * WorkOrderOut
+ *
+ * Một lệnh tác nghiệp.
+ */
+export type WorkOrderOut = {
+    /**
+     * Code
+     *
+     * Mã lệnh, vd. L-0931.
+     */
+    code: string;
+    container: WorkOrderContainerOut;
+    /**
+     * Id
+     */
+    id: number;
+    kind: OrderKind;
+    /**
+     * Rtg Code
+     *
+     * Mã RTG được giao (theo block làm việc); chưa có RTG thì null.
+     */
+    rtg_code: string | null;
+    status: OrderStatus;
+    /**
+     * Ô đích; chưa có thì null.
+     */
+    target: SlotSchema | null;
+    /**
+     * Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK.
+     */
+    target_source: TargetSource | null;
+    /**
+     * Version
+     */
+    version: number;
+};
 
 /**
  * WorkerHealthOut
@@ -4381,6 +4695,94 @@ export type UpdateVesselVisitResponses = {
 };
 
 export type UpdateVesselVisitResponse = UpdateVesselVisitResponses[keyof UpdateVesselVisitResponses];
+
+export type ListTransferSlotsData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Container Id
+         *
+         * Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.
+         */
+        container_id: number;
+        /**
+         * Block
+         *
+         * Mã block muốn xem (không phân biệt hoa thường, vd. F6); mọi block đều chọn được. Không có trong bãi: 422 ở `block`.
+         */
+        block: string;
+        /**
+         * Bay
+         *
+         * Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.
+         */
+        bay: number;
+    };
+    url: '/api/work-orders/transfer-slots';
+};
+
+export type ListTransferSlotsResponses = {
+    /**
+     * OK
+     */
+    200: TransferSlotsOut;
+};
+
+export type ListTransferSlotsResponse = ListTransferSlotsResponses[keyof ListTransferSlotsResponses];
+
+export type CheckTransferSlotData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Container Id
+         *
+         * Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION.
+         */
+        container_id: number;
+        /**
+         * Slot
+         *
+         * Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1; nhận chữ thường và khoảng trắng hai đầu). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.
+         */
+        slot: string;
+    };
+    url: '/api/work-orders/transfer-slots/check';
+};
+
+export type CheckTransferSlotResponses = {
+    /**
+     * OK
+     */
+    200: TransferSlotOut;
+};
+
+export type CheckTransferSlotResponse = CheckTransferSlotResponses[keyof CheckTransferSlotResponses];
+
+export type CreateTransferData = {
+    body: TransferCreateIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/work-orders/transfers';
+};
+
+export type CreateTransferResponses = {
+    /**
+     * Created
+     */
+    201: WorkOrderOut;
+};
+
+export type CreateTransferResponse = CreateTransferResponses[keyof CreateTransferResponses];
 
 export type GetYardBlockData = {
     body?: never;

@@ -29,7 +29,9 @@ giữ, dời, nhả claim `RESERVED` của một lệnh (`seq` từ sequence `ya
 `lock_container_claim_blocks` khóa block của mọi claim của một lượt rồi dòng Container.
 Phần B: `reservation_violations` (kiểm HC chỉ đọc lúc phát hành), `buried_by` (container
 bị đè), `busy_blocks` (block có lệnh chưa xong, cho `BLOCKS_BUSY` của import tồn bãi);
-`revalidate` kiểm thêm claim `RESERVED` (`reserved_violations`).
+`revalidate` kiểm thêm claim `RESERVED` (`reserved_violations`). Story 4.3:
+`evaluate_slots`/`evaluate_slot` (bộ chọn ô của lệnh dời container, chỉ đọc, không khóa)
+giả lập đúng cái lúc ghi sẽ kiểm.
 
 Đọc (không cần transaction), cho `reporting`:
 - `occupancy_by_block` (story 2.7) đếm claim `OCCUPIED` theo block và theo bay cho
@@ -46,6 +48,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import field
+from dataclasses import replace
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from django.conf import settings
@@ -70,6 +74,7 @@ from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.locks import LockNamespace
 from mis.common.locks import advisory_xact_lock
+from mis.common.rules.slot import MIN_NUMBER
 from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
 from mis.containers.rules import visit as visit_rules
@@ -474,14 +479,16 @@ def _writes(slot: Slot) -> Iterator[None]:
 
 
 def _not_in_yard(container: Container, verb: str) -> DomainError:
-    stage = Stage(container.stage)
+    return _not_in_yard_error(container.number, Stage(container.stage), verb)
+
+
+def _not_in_yard_error(number: str, stage: Stage, verb: str) -> DomainError:
+    """409 `INVALID_TRANSITION`: lượt không có claim `OCCUPIED`, không `verb` được."""
     if stage == Stage.IN_YARD:
-        message = (
-            f"Container {container.number} chưa có ô trong bãi, không {verb} được."
-        )
+        message = f"Container {number} chưa có ô trong bãi, không {verb} được."
     else:
         message = (
-            f"Container {container.number} đang ở giai đoạn {STAGE_LABELS[stage]}, "
+            f"Container {number} đang ở giai đoạn {STAGE_LABELS[stage]}, "
             f"không nằm trong bãi nên không {verb} được."
         )
     return DomainError(ErrorCode.INVALID_TRANSITION, message)
@@ -1240,6 +1247,265 @@ def busy_blocks(block_ids: Iterable[int]) -> set[int]:
 
 
 # ---------------------------------------------------------------------------
+# Bộ chọn ô của lệnh dời container (FR-10, FR-11; story 4.3 phần A, qua `operations`).
+# Chỉ đọc, không khóa: kết luận cuối là lúc ghi (`operations.create_transfer`).
+# ---------------------------------------------------------------------------
+
+# Trường của 422 khi block, bay hay ô sai.
+BLOCK_FIELD = "block"
+BAY_FIELD = "bay"
+# Mã và câu của ô nguồn trong `violations` (không phải mã HC).
+SOURCE_CODE = "SOURCE"
+SOURCE_MESSAGE = "Container đang ở ô này."
+BLOCK_MISSING = "Block {code} không có trong bãi."
+BAY_OUTSIDE = "Bay {bay} nằm ngoài block {code} (block có {bays} bay)."
+TIER_OUTSIDE = "Ô {slot} nằm ngoài block {code} (block có {tiers} tier)."
+# `leaving_order_id` giả lập trên claim nguồn: lúc ghi, lệnh mới đánh dấu container sắp
+# rời (`mark_leaving`) trước khi kiểm ô đích; nhân HC chỉ xét có hay không có giá trị.
+_SIMULATED_ORDER_ID = 0
+
+
+class SlotState(StrEnum):
+    """Ô trong bộ chọn ô: trống, có container, đang giữ chỗ, hay là ô nguồn (container
+    đang dời nằm ở đây)."""
+
+    EMPTY = "EMPTY"
+    OCCUPIED = "OCCUPIED"
+    RESERVED = "RESERVED"
+    SOURCE = "SOURCE"
+
+
+@dataclass(frozen=True, slots=True)
+class SlotIssue:
+    """Một lý do ô không đạt: mã HC (`HC-1`…) và câu của nhân HC, hoặc `SOURCE` (ô
+    nguồn); `operations` thêm mã của mình (lệnh phía dưới đang tạm dừng)."""
+
+    code: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class SlotEvaluation:
+    """Đánh giá một ô đích cho lệnh dời container: trạng thái ô, các lý do không đạt
+    (rỗng là đạt), và lệnh giữ claim `RESERVED` ngay dưới (`rests_on`: lệnh mới sẽ phụ
+    thuộc lệnh đó)."""
+
+    slot: Slot
+    state: SlotState
+    violations: tuple[SlotIssue, ...]
+    rests_on: int | None
+
+    @property
+    def eligible(self) -> bool:
+        return not self.violations
+
+
+@dataclass(frozen=True, slots=True)
+class BayEvaluation:
+    """Đánh giá mọi ô của một bay (mọi row, mọi tier tới số tier của block; sắp theo
+    row rồi tier) cho container `container` đang ở ô `source`."""
+
+    container: containers_services.VisitLabel
+    source: Slot
+    block_code: str
+    bay: int
+    rows: int
+    tiers: int
+    tier_limit: int
+    slots: tuple[SlotEvaluation, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Simulation:
+    """Bãi dự kiến như lúc ghi: claim nguồn của container có `leaving_order_id`; claim
+    `RESERVED` mới mang `seq` lớn hơn mọi `seq` đang có."""
+
+    container: containers_services.VisitLabel
+    source: Slot
+    projection: hc.Projection
+    seq: int
+
+
+def _visit_label(container_id: int) -> containers_services.VisitLabel:
+    label = containers_services.visit_labels([container_id]).get(container_id)
+    if label is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return label
+
+
+def _simulate(
+    label: containers_services.VisitLabel,
+    target_block_id: int,
+) -> _Simulation:
+    """Bãi dự kiến của block đích và block nguồn, đọc không khóa. Lượt không nằm trong
+    bãi: 409 `INVALID_TRANSITION`. Claim nguồn vừa đổi giữa hai câu đọc: 409
+    `CONFLICT_RETRY`."""
+    claim = _occupied_claim(label.id)
+    if claim is None:
+        raise _not_in_yard_error(label.number, label.stage, "dời")
+    yard = _yard_of(catalog_services.block_snapshots({target_block_id, claim.block_id}))
+    if claim.block_id not in yard.blocks:
+        raise DomainError(ErrorCode.CONFLICT_RETRY)
+    source = _slot_of(claim, yard)
+    current = yard.projection.claims.get(source)
+    if current is None or current.container.container_id != label.id:
+        raise DomainError(ErrorCode.CONFLICT_RETRY)
+    claims = [
+        replace(other, leaving_order_id=_SIMULATED_ORDER_ID)
+        if other.slot == source
+        else other
+        for other in yard.projection.claims.values()
+    ]
+    return _Simulation(
+        container=label,
+        source=source,
+        projection=hc.project(yard.projection.blocks, claims),
+        seq=max((other.seq or 0 for other in claims), default=0) + 1,
+    )
+
+
+def _evaluate(simulation: _Simulation, slot: Slot) -> SlotEvaluation:
+    """Đánh giá một ô nằm trong block (bên gọi đã kiểm `hc.slot_error`): ô nguồn không
+    đạt; ô khác kiểm `Place(RESERVED)` của container trên bãi dự kiến như lúc ghi."""
+    if slot == simulation.source:
+        return SlotEvaluation(
+            slot=slot,
+            state=SlotState.SOURCE,
+            violations=(SlotIssue(code=SOURCE_CODE, message=SOURCE_MESSAGE),),
+            rests_on=None,
+        )
+    projection = simulation.projection
+    occupant = projection.claims.get(slot)
+    result = hc.check(
+        projection,
+        hc.Place(
+            target=slot,
+            container=projection.claims[simulation.source].container,
+            kind=hc.ClaimKind.RESERVED,
+            seq=simulation.seq,
+        ),
+        max_vgm_kg=settings.MIS_MAX_VGM_KG,
+    )
+    below = hc.rests_on(projection, slot)
+    return SlotEvaluation(
+        slot=slot,
+        state=SlotState.EMPTY if occupant is None else SlotState(occupant.kind.value),
+        violations=tuple(
+            SlotIssue(code=violation.code.value, message=violation.message)
+            for violation in result.violations
+        ),
+        rests_on=below[0] if below else None,
+    )
+
+
+def evaluate_slots(container_id: int, block_code: str, bay: int) -> BayEvaluation:
+    """Đánh giá mọi ô của bay `bay` ở block `block_code` làm ô đích dời container
+    `container_id` (bộ chọn ô, FR-10). Chỉ đọc, không khóa, không ghi.
+
+    Giả lập đúng cái lúc ghi sẽ kiểm (`reservation_violations` sau `mark_leaving`):
+    claim nguồn có `leaving_order_id` (không đỡ ô phía trên, HC-2), claim `RESERVED` mới
+    mang `seq` lớn hơn mọi `seq` đang có. Ô nguồn: `SOURCE`, không đạt ("Container đang
+    ở ô này."). Mỗi ô có `rests_on` (lệnh giữ claim `RESERVED` ngay dưới, nếu có).
+
+    Lượt không có: 404. Mã block không có (không phân biệt hoa thường): 422 ở `block`.
+    Bay ngoài block: 422 ở `bay`. Lượt không nằm trong bãi: 409 `INVALID_TRANSITION`.
+    """
+    label = _visit_label(container_id)
+    code = block_code.strip().upper() if block_code.isascii() else block_code
+    block_id = catalog_services.find_block_id(code)
+    if block_id is None:
+        raise _field_error(BLOCK_FIELD, BLOCK_MISSING.format(code=code))
+    simulation = _simulate(label, block_id)
+    layout = simulation.projection.blocks[code]
+    if not MIN_NUMBER <= bay <= layout.bays:
+        raise _field_error(
+            BAY_FIELD,
+            BAY_OUTSIDE.format(bay=bay, code=code, bays=layout.bays),
+        )
+    return BayEvaluation(
+        container=label,
+        source=simulation.source,
+        block_code=code,
+        bay=bay,
+        rows=layout.rows,
+        tiers=layout.tiers,
+        tier_limit=layout.tier_limit,
+        slots=tuple(
+            _evaluate(simulation, Slot(code, bay, row, tier))
+            for row in range(MIN_NUMBER, layout.rows + 1)
+            for tier in range(MIN_NUMBER, layout.tiers + 1)
+        ),
+    )
+
+
+def check_slot_in_yard(slot: Slot, field: str) -> int:
+    """Ô nằm trong bãi (bộ chọn ô và lúc tạo lệnh dời container dùng chung): block có
+    trong bãi, bay, row, tier không vượt bố cục; sai thì 422 ở `field` kèm câu. Trả id
+    block. Chỉ đọc, không khóa."""
+    block_id = catalog_services.find_block_id(slot.block_code)
+    block = (
+        None
+        if block_id is None
+        else catalog_services.block_snapshots([block_id]).get(block_id)
+    )
+    if block_id is None or block is None:
+        raise _field_error(field, BLOCK_MISSING.format(code=slot.block_code))
+    projection = hc.project({block.code: block.layout}, [])
+    if (message := hc.slot_error(projection, slot)) is not None:
+        raise _field_error(field, message)
+    if slot.tier > block.layout.tiers:
+        raise _field_error(
+            field,
+            TIER_OUTSIDE.format(
+                slot=slot,
+                code=slot.block_code,
+                tiers=block.layout.tiers,
+            ),
+        )
+    return block_id
+
+
+def evaluate_slot(
+    container_id: int,
+    slot: Slot,
+    *,
+    field: str = SLOT_FIELD,
+) -> SlotEvaluation:
+    """Bản một ô của `evaluate_slots` (mã ô gõ tay ở bộ chọn ô), cùng logic. Lượt không
+    có: 404. Block không có, hoặc bay, row, tier ngoài block: 422 ở `field`
+    (`check_slot_in_yard`). Lượt không nằm trong bãi: 409 `INVALID_TRANSITION`."""
+    label = _visit_label(container_id)
+    block_id = check_slot_in_yard(slot, field)
+    return _evaluate(_simulate(label, block_id), slot)
+
+
+def buried_now(container_id: int) -> tuple[Slot, ...]:
+    """Bản chỉ đọc, không khóa của `buried_by` (bộ chọn ô): ô có container đè lên
+    container `container_id`; rỗng khi không bị đè hoặc không nằm trong bãi."""
+    claim = _occupied_claim(container_id)
+    if claim is None:
+        return ()
+    yard = _yard_of(catalog_services.block_snapshots([claim.block_id]))
+    if claim.block_id not in yard.blocks:
+        return ()
+    return hc.buried_under(yard.projection, _slot_of(claim, yard))
+
+
+def claim_kind_at(slot: Slot) -> hc.ClaimKind | None:
+    """Loại claim đang ở ô `slot` (None khi trống hoặc block không có). Chỉ đọc; bên
+    gọi đã khóa block thì kết quả đứng vững tới hết transaction."""
+    block_id = catalog_services.find_block_id(slot.block_code)
+    if block_id is None:
+        return None
+    kind = (
+        SlotClaim.objects.filter(block_id=block_id, **CLAIM_SLOT.lookup(slot))
+        .values_list("kind", flat=True)
+        .first()
+    )
+    return None if kind is None else hc.ClaimKind(kind)
+
+
+# ---------------------------------------------------------------------------
 # Đếm chiếm ô cho tổng quan bãi (FR-09, màn D1; story 2.7). Chỉ đọc.
 # ---------------------------------------------------------------------------
 
@@ -1309,7 +1575,8 @@ class BayClaim:
     """Một claim của một bay, ở ô (`row`, `tier`) của bay đó.
 
     `holder_order_id` chỉ có ở `RESERVED`. `container_id` là lượt đang nằm ở ô
-    (`OCCUPIED`) hoặc lượt được giữ chỗ (`RESERVED`).
+    (`OCCUPIED`) hoặc lượt được giữ chỗ (`RESERVED`). `leaving_order_id` (story 4.3)
+    chỉ có ở `OCCUPIED`: lệnh đang đánh dấu lấy container đi.
     """
 
     row: int
@@ -1317,6 +1584,7 @@ class BayClaim:
     kind: hc.ClaimKind
     container_id: int
     holder_order_id: int | None
+    leaving_order_id: int | None = None
 
 
 def bay_counts(block_id: int) -> dict[int, BayCount]:
@@ -1347,7 +1615,14 @@ def bay_claims(block_id: int, bay: int) -> list[BayClaim]:
     rows = (
         SlotClaim.objects.filter(block_id=block_id, bay=bay)
         .order_by("row", "tier")
-        .values_list("row", "tier", "kind", "container_id", "holder_order_id")
+        .values_list(
+            "row",
+            "tier",
+            "kind",
+            "container_id",
+            "holder_order_id",
+            "leaving_order_id",
+        )
     )
     return [
         BayClaim(
@@ -1356,8 +1631,9 @@ def bay_claims(block_id: int, bay: int) -> list[BayClaim]:
             kind=hc.ClaimKind(kind),
             container_id=container_id,
             holder_order_id=holder_order_id,
+            leaving_order_id=leaving_order_id,
         )
-        for row, tier, kind, container_id, holder_order_id in rows
+        for row, tier, kind, container_id, holder_order_id, leaving_order_id in rows
     ]
 
 

@@ -274,7 +274,10 @@ class BayCell:
 
     - `holder_order_id`: lệnh giữ ô, chỉ có ở RESERVED;
     - `container`: lượt đang nằm (OCCUPIED) hoặc lượt được giữ chỗ (RESERVED);
-    - `position`: sự kiện PLACE/MOVE gần nhất tới đúng ô này, chỉ có ở OCCUPIED.
+    - `position`: sự kiện PLACE/MOVE gần nhất tới đúng ô này, chỉ có ở OCCUPIED;
+    - `buried` (story 4.3): chỉ ở OCCUPIED, có claim OCCUPIED ở tier cao hơn cùng row;
+    - `active_order`: lệnh đang hoạt động (chưa DONE/CANCELLED) của lượt ở ô;
+    - `holder_order_code`: mã lệnh giữ ô, chỉ có ở RESERVED.
     """
 
     slot: Slot
@@ -282,6 +285,9 @@ class BayCell:
     holder_order_id: int | None
     container: containers_services.PanelFacts | None
     position: audit_services.PositionEvent | None
+    buried: bool = False
+    active_order: operations_services.OrderRef | None = None
+    holder_order_code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -371,7 +377,10 @@ def get_yard_bay(code: str, bay: int) -> YardBay:
     """Mặt cắt một bay cho GET /api/yard/blocks/{code}/bays/{bay}: mọi claim của bay,
     sắp theo row rồi tier, kèm dữ kiện và điều kiện xếp/giao của lượt container
     (`containers.services.panel_facts`) và nguồn vị trí của container đang nằm
-    (`audit.services.last_position_events`). Block cũng có lấp đầy như dải bay.
+    (`audit.services.last_position_events`). Block cũng có lấp đầy như dải bay. Story
+    4.3: ô OCCUPIED có cờ bị đè (tính từ claim của bay), mọi ô có lệnh đang hoạt động
+    của lượt ở ô, ô RESERVED có mã lệnh giữ ô (`operations.services.orders_for_bay`,
+    một câu cho cả bay).
 
     Chỉ đọc, trong một snapshot; số câu SQL cố định, không phụ thuộc số container.
     Mã block lạ hoặc bay ngoài `1..bays` là 404 `NOT_FOUND`.
@@ -394,21 +403,34 @@ def get_yard_bay(code: str, bay: int) -> YardBay:
             if claim.kind == ClaimKind.OCCUPIED
         ]
         positions = audit_services.last_position_events(occupied)
+        orders = operations_services.orders_for_bay(
+            (claim.container_id for claim in claims),
+            (claim.holder_order_id for claim in claims),
+        )
+    # Tier cao nhất có container (OCCUPIED) theo row: container thấp hơn là bị đè.
+    top: dict[int, int] = {}
+    for claim in claims:
+        if claim.kind == ClaimKind.OCCUPIED:
+            top[claim.row] = max(top.get(claim.row, claim.tier), claim.tier)
     cells = []
     for claim in claims:
         slot = slots[claim.row, claim.tier]
         is_occupied = claim.kind == ClaimKind.OCCUPIED
+        holder = None if is_occupied else claim.holder_order_id
         cells.append(
             BayCell(
                 slot=slot,
                 kind=claim.kind,
-                holder_order_id=None if is_occupied else claim.holder_order_id,
+                holder_order_id=holder,
                 container=facts.get(claim.container_id),
                 position=positions.get(
                     (claim.container_id, EventSlot(found.id, slot)),
                 )
                 if is_occupied
                 else None,
+                buried=is_occupied and top[claim.row] > claim.tier,
+                active_order=orders.active.get(claim.container_id),
+                holder_order_code=None if holder is None else orders.codes.get(holder),
             ),
         )
     return YardBay(

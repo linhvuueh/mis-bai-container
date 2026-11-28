@@ -68,6 +68,10 @@ class ErrorCode(StrEnum):
     #   (ShiftAssignment unique theo ca); 409.
     # - CONTAINER_HAS_ORDER (story 4.2 phần A): container đã có một lệnh khác đang đánh
     #   dấu lấy đi (`leaving_order_id` trên claim OCCUPIED, `yard.mark_leaving`); 409.
+    # - CONTAINER_BURIED, ORDER_BLOCKED (story 4.3 phần A): lệnh dời container không
+    #   phát hành được lúc ghi vì container còn bị đè (`blocked_reason` BURIED), hoặc
+    #   vì phụ thuộc một lệnh đang tạm dừng (`blocked_reason` CASCADE); 409, không tạo
+    #   lệnh.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
     TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
@@ -81,6 +85,8 @@ class ErrorCode(StrEnum):
     TRANSACTION_OPEN = "TRANSACTION_OPEN"
     SHIFT_TAKEN = "SHIFT_TAKEN"
     CONTAINER_HAS_ORDER = "CONTAINER_HAS_ORDER"
+    CONTAINER_BURIED = "CONTAINER_BURIED"
+    ORDER_BLOCKED = "ORDER_BLOCKED"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -138,6 +144,10 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ),
     ErrorCode.SHIFT_TAKEN: "RTG hoặc người này đã có phân công trong ca đó.",
     ErrorCode.CONTAINER_HAS_ORDER: "Container này đã có lệnh khác đang hoạt động.",
+    ErrorCode.CONTAINER_BURIED: "Container đang bị đè. Dời container phía trên trước.",
+    ErrorCode.ORDER_BLOCKED: (
+        "Lệnh phụ thuộc một lệnh đang tạm dừng, chưa phát hành được."
+    ),
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -179,6 +189,8 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.TRANSACTION_OPEN: HTTPStatus.CONFLICT,
     ErrorCode.SHIFT_TAKEN: HTTPStatus.CONFLICT,
     ErrorCode.CONTAINER_HAS_ORDER: HTTPStatus.CONFLICT,
+    ErrorCode.CONTAINER_BURIED: HTTPStatus.CONFLICT,
+    ErrorCode.ORDER_BLOCKED: HTTPStatus.CONFLICT,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 

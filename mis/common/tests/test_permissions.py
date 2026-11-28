@@ -187,6 +187,9 @@ def test_current_rows():
         ),
         "assign_shift": frozenset({Role.DISPATCHER_ADMIN}),
         "remove_shift_assignment": frozenset({Role.DISPATCHER_ADMIN}),
+        "list_transfer_slots": frozenset({Role.DISPATCHER_ADMIN}),
+        "check_transfer_slot": frozenset({Role.DISPATCHER_ADMIN}),
+        "create_transfer": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -692,6 +695,26 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "remove_shift_assignment": (
         "post",
         "/api/shift-assignments/999999999/remove",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Bộ chọn ô của lệnh dời container (story 4.3 phần A). Không có lượt: 404 (chỉ đọc).
+    "list_transfer_slots": (
+        "get",
+        "/api/work-orders/transfer-slots?container_id=999999999&block=F5&bay=31",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    "check_transfer_slot": (
+        "get",
+        "/api/work-orders/transfer-slots/check?container_id=999999999&slot=F5-31-1-1",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    # Không gửi Idempotency-Key, thiếu mọi trường: 422, không tạo lệnh nào.
+    "create_transfer": (
+        "post",
+        "/api/work-orders/transfers",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),

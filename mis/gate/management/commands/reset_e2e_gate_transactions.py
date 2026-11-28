@@ -17,12 +17,13 @@ lệnh này đầu tiên (trước `reset_e2e_accounts`) và ở bước dọn s
 2. Xóa lượt container mà các giao dịch đó tạo ra (`visit_created`) nếu lượt còn
    `EXPECTED` hoặc đã `VOID` (giao dịch bị GATE từ chối, story 3.2), chưa có
    OperationEvent (chưa từng vào bãi; nhật ký vị trí không xóa được), không có
-   SlotClaim và không còn giao dịch nào khác (của doanh nghiệp không phải e2e). Lượt bị
-   giữ lại được nêu số kèm lý do. Alert của lượt bị xóa theo (CASCADE).
+   SlotClaim, không có WorkOrder (PROTECT, story 4.3) và không còn giao dịch nào khác
+   (của doanh nghiệp không phải e2e). Lượt bị giữ lại được nêu số kèm lý do. Alert của
+   lượt bị xóa theo (CASCADE).
 
 Ghi thẳng bằng ORM như các lệnh dọn e2e khác, không ghi nhật ký kiểm toán; nhật ký cũ
 giữ nguyên. `gate` không được import `yard` (import-linter, AD-4), nên bảng SlotClaim
-đọc qua `apps.get_model` (chỉ lệnh dev này cần).
+đọc qua `apps.get_model` (chỉ lệnh dev này cần); bảng WorkOrder cũng đọc cùng cách.
 
 Lệnh từ chối khi DEBUG=False (production, settings test) và khi đó không xóa gì.
 """
@@ -123,12 +124,15 @@ class Command(BaseCommand):
 
 def _kept_reasons(visits: dict[int, str]) -> dict[int, list[str]]:
     """Lượt (id -> giai đoạn) phải giữ lại, kèm lý do: không còn EXPECTED (và không
-    VOID), đã có OperationEvent, đang có SlotClaim, còn giao dịch khác."""
+    VOID), đã có OperationEvent, đang có SlotClaim, còn giao dịch khác, đã có lệnh tác
+    nghiệp (WorkOrder trỏ tới lượt bằng PROTECT, story 4.3; kể cả lệnh đã kết thúc)."""
     slot_claim = apps.get_model("yard", "SlotClaim")
+    work_order = apps.get_model("operations", "WorkOrder")
     checks = (
         ("đã có OperationEvent", OperationEvent.objects),
         ("đang có SlotClaim", slot_claim.objects),
         ("còn giao dịch khác", GateTransaction.objects),
+        ("đã có lệnh tác nghiệp", work_order.objects),
     )
     reasons: dict[int, list[str]] = {
         pk: ["không còn EXPECTED"]

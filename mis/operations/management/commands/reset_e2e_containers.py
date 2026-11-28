@@ -44,14 +44,16 @@ from mis.containers import services as containers_services
 from mis.containers.models import Container
 from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
+from mis.operations.management.e2e import IMPORT_PREFIX
+from mis.operations.management.e2e import INVENTORY_PREFIX
 from mis.operations.models import WorkOrder
 from mis.yard import services as yard_services
 from mis.yard.models import SlotClaim
 
 # Tiền tố số container do test e2e của D8 tạo (loại `U`; số lưu liền, chữ hoa): `EZI`
 # cho import container, `EZY` cho import tồn bãi. Khác `EZE` của `seed_e2e_containers`.
-E2E_PREFIX = "EZIU"
-E2E_YARD_PREFIX = "EZYU"
+E2E_PREFIX = IMPORT_PREFIX
+E2E_YARD_PREFIX = INVENTORY_PREFIX
 EXPECTED = "EXPECTED"
 
 

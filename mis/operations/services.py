@@ -38,12 +38,20 @@ Lệnh tác nghiệp (story 4.2 phần B): tạm dừng và gỡ lý do chỉ qu
 transaction (khóa NOWAIT); `release_core` kiểm HC, điều kiện, bị đè rồi chọn RTG
 (`pick_rtg`, Equipment `FOR SHARE`); `on_facts_changed` tạm dừng lệnh có claim
 `RESERVED` vi phạm HC.
+
+Dời container (story 4.3 phần A): bộ chọn ô `list_transfer_slots` /
+`check_transfer_slot` (đánh giá chỉ đọc của `yard.evaluate_slots`, cộng lý do "ô phía
+dưới giữ chỗ cho lệnh đang tạm dừng"); `create_transfer` tạo rồi phát hành lệnh
+`TRANSFER` trong một transaction (bị chặn thì 409, không ghi gì); `orders_for_bay` đọc
+lệnh cho mặt cắt D2.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from dataclasses import replace
 from typing import TYPE_CHECKING
+from typing import Any
 
 from django.db import IntegrityError
 from django.db import transaction
@@ -69,6 +77,7 @@ from mis.common.locks import advisory_xact_lock
 from mis.common.pagination import MAX_LIMIT
 from mis.common.roles import Role
 from mis.common.rules import shifts as shift_rules
+from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
 from mis.identity import services as identity_services
 from mis.operations.models import ORDER_TARGET
@@ -80,6 +89,8 @@ from mis.operations.models import WorkOrder
 from mis.operations.rules import shift_assignment as assignment_rules
 from mis.operations.rules import work_order as order_rules
 from mis.yard import services as yard_services
+from mis.yard.rules.hc import ClaimKind
+from mis.yard.rules.hc import HcCode
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -89,7 +100,6 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from mis.common.actors import Actor
-    from mis.common.rules.slot import Slot
     from mis.containers.rules.visit import AlertKind
 
 # Key duy nhất của khóa `(RTG_ASSIGNMENT, key)`: mọi lần gán block chạy lần lượt.
@@ -1490,19 +1500,37 @@ def _cascade_from(
     không có. Đọc không khóa."""
     rows = WorkOrder.objects.filter(pk__in=set(upstream)).order_by("pk")
     for other in rows.values("pk", "code", "suspend_reasons", "blocked_reason"):
-        candidates = [
-            (reason.root, reason.params.get("root_code"))
-            if reason.code is order_rules.ReasonCode.CASCADE
-            else (other["pk"], other["code"])
-            for reason in order_rules.reasons_from_json(other["suspend_reasons"])
-        ]
-        blocked = order_rules.blocked_from_json(other["blocked_reason"])
-        if blocked is not None and blocked.code is order_rules.ReasonCode.CASCADE:
-            candidates.append((blocked.root, blocked.params.get("root_code")))
-        for root, code in candidates:
-            if root is None or root in exclude:
-                continue
-            return order_rules.cascade(root, str(code or "") or _order_code(root))
+        if (reason := _cascade_root(other, exclude)) is not None:
+            return reason
+    return None
+
+
+def _cascade_root(
+    row: Mapping[str, Any],
+    exclude: set[int],
+) -> order_rules.Reason | None:
+    """Gốc mà một lệnh phía trên (`row`: pk, code, suspend_reasons, blocked_reason) lan
+    cho lệnh phía dưới: chính nó khi đang tạm dừng vì lý do riêng, không thì gốc của mục
+    `CASCADE` của nó (trong `suspend_reasons`, rồi `blocked_reason`); bỏ các gốc trong
+    `exclude`. None khi lệnh không tạm dừng, không bị chặn do lan. Bộ chọn ô (story 4.3)
+    và kiểm phát hành dùng chung, nên cùng nêu một mã lệnh gốc."""
+    reasons = order_rules.reasons_from_json(row["suspend_reasons"])
+    cascade_code = order_rules.ReasonCode.CASCADE
+    candidates: list[tuple[Any, Any]] = []
+    if any(reason.code is not cascade_code for reason in reasons):
+        candidates.append((row["pk"], row["code"]))
+    candidates.extend(
+        (reason.root, reason.params.get("root_code"))
+        for reason in reasons
+        if reason.code is cascade_code
+    )
+    blocked = order_rules.blocked_from_json(row["blocked_reason"])
+    if blocked is not None and blocked.code is cascade_code:
+        candidates.append((blocked.root, blocked.params.get("root_code")))
+    for root, code in candidates:
+        if root is None or root in exclude:
+            continue
+        return order_rules.cascade(root, str(code or "") or _order_code(root))
     return None
 
 
@@ -2106,3 +2134,312 @@ def cancel_order(
 ) -> OrderOutcome:
     """Vỏ `@entrypoint` của `cancel_order_core`."""
     return cancel_order_core(actor, order_id, version, reason)
+
+
+# ---------------------------------------------------------------------------
+# Dời container (`TRANSFER`) bằng bộ chọn ô (FR-10, FR-11, NFR-05; story 4.3 phần A):
+# đánh giá ô (chỉ đọc, `yard.evaluate_slots`), tạo và phát hành lệnh trong một
+# transaction. Đọc lệnh cho mặt cắt D2 (`reporting`).
+# ---------------------------------------------------------------------------
+
+SLOT_FIELD = "slot"
+# Mã và câu của ô tựa lên claim giữ chỗ của một lệnh đang tạm dừng (hoặc bị chặn do
+# lan) trong `violations` của bộ chọn ô; lúc ghi, ô đó cho 409 `ORDER_BLOCKED`.
+PAUSED_BELOW_CODE = "ORDER_BLOCKED"
+# `{code}`: lệnh gốc đang tạm dừng (`_cascade_root`, cùng mã với 409 lúc ghi); lệnh giữ
+# ô phía dưới là chính nó, hoặc một lệnh bị chặn do lan từ nó.
+PAUSED_BELOW_MESSAGE = "Ô này phụ thuộc lệnh {code} đang tạm dừng."
+TRANSFER_CASCADE_MESSAGE = (
+    "Ô {slot} phụ thuộc lệnh {code} đang tạm dừng, lệnh chưa phát hành được. Chọn ô "
+    "khác."
+)
+TRANSFER_NOT_RELEASED = "Lệnh dời container chưa phát hành được."
+_HC_REASONS = frozenset(
+    code for code in order_rules.ReasonCode if code.value.startswith("HC_")
+)
+
+
+@dataclass(frozen=True, slots=True)
+class OrderContainer:
+    """Container của một lệnh: id lượt, số dạng lưu và dạng hiển thị."""
+
+    id: int
+    number: str
+    number_display: str
+
+
+@dataclass(frozen=True, slots=True)
+class WorkOrderSummary:
+    """Một lệnh cho API (`WorkOrderOut`): mã, loại, trạng thái, container, ô đích,
+    nguồn ô đích, mã RTG (None khi chưa có RTG), `version`."""
+
+    id: int
+    code: str
+    kind: order_rules.OrderKind
+    status: order_rules.OrderStatus
+    container: OrderContainer
+    target: Slot | None
+    target_source: order_rules.TargetSource | None
+    rtg_code: str | None
+    version: int
+
+
+def _summary(order: WorkOrderView) -> WorkOrderSummary:
+    label = containers_services.visit_labels([order.container_id])[order.container_id]
+    rtg = (
+        None
+        if order.rtg_id is None
+        else catalog_services.equipment_by_ids([order.rtg_id]).get(order.rtg_id)
+    )
+    return WorkOrderSummary(
+        id=order.id,
+        code=order.code,
+        kind=order.kind,
+        status=order.status,
+        container=OrderContainer(
+            id=label.id,
+            number=label.number,
+            number_display=label.number_display,
+        ),
+        target=order.target,
+        target_source=order.target_source,
+        rtg_code=None if rtg is None else rtg.code,
+        version=order.version,
+    )
+
+
+def _parse_slot(raw: str, field: str) -> Slot:
+    """Mã ô gõ tay qua `Slot.parse`; sai dạng thì 422 ở `field` kèm câu của `Slot`."""
+    try:
+        return Slot.parse(raw)
+    except ValueError as error:
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={field: [str(error)]},
+        ) from None
+
+
+def _paused_codes(order_ids: Iterable[int | None]) -> dict[int, str]:
+    """Lệnh trong `order_ids` đang tạm dừng hoặc bị chặn do lan → mã lệnh gốc
+    (`_cascade_root`, như `_upstream_blocker` lúc ghi): lệnh tựa lên chúng không phát
+    hành được. Một câu SQL; không có id nào thì không truy vấn."""
+    ids = sorted({order_id for order_id in order_ids if order_id is not None})
+    if not ids:
+        return {}
+    paused: dict[int, str] = {}
+    rows = WorkOrder.objects.filter(pk__in=ids).values(
+        "pk",
+        "code",
+        "suspend_reasons",
+        "blocked_reason",
+    )
+    for row in rows:
+        if (reason := _cascade_root(row, set())) is not None:
+            paused[row["pk"]] = str(reason.params.get("root_code") or "")
+    return paused
+
+
+def _refuse_unmovable(container_id: int) -> None:
+    """Bộ chọn ô từ chối như lúc ghi khi mọi ô đều sẽ bị từ chối: container đã có lệnh
+    đang hoạt động (409 `CONTAINER_HAS_ORDER` nêu mã lệnh, như `create_order_core`),
+    hoặc đang bị đè (409 `CONTAINER_BURIED`). Chỉ đọc, không khóa."""
+    active = (
+        WorkOrder.objects.filter(
+            container_id=container_id,
+            status__in=[status.value for status in order_rules.ACTIVE],
+        )
+        .order_by("pk")
+        .values_list("code", flat=True)
+        .first()
+    )
+    if active is not None:
+        label = containers_services.visit_labels([container_id]).get(container_id)
+        raise DomainError(
+            ErrorCode.CONTAINER_HAS_ORDER,
+            CONTAINER_HAS_ORDER_MESSAGE.format(
+                number="" if label is None else label.number,
+                code=active,
+            ),
+        )
+    if yard_services.buried_now(container_id):
+        raise DomainError(ErrorCode.CONTAINER_BURIED)
+
+
+def _with_paused_below(
+    evaluation: yard_services.SlotEvaluation,
+    paused: Mapping[int, str],
+) -> yard_services.SlotEvaluation:
+    """Ô tựa lên claim giữ chỗ của một lệnh đang tạm dừng: thêm lý do không đạt
+    (`yard` không biết trạng thái lệnh)."""
+    if evaluation.rests_on is None or evaluation.rests_on not in paused:
+        return evaluation
+    issue = yard_services.SlotIssue(
+        code=PAUSED_BELOW_CODE,
+        message=PAUSED_BELOW_MESSAGE.format(code=paused[evaluation.rests_on]),
+    )
+    return replace(evaluation, violations=(*evaluation.violations, issue))
+
+
+def list_transfer_slots(
+    container_id: int,
+    block_code: str,
+    bay: int,
+) -> yard_services.BayEvaluation:
+    """Bộ chọn ô của lệnh dời container (GET /api/work-orders/transfer-slots): đánh giá
+    mọi ô của một bay (`yard.evaluate_slots`, chỉ đọc, không khóa), cộng lý do "ô phía
+    dưới đang giữ chỗ cho lệnh đang tạm dừng". Lượt không có: 404; không nằm trong bãi:
+    409 `INVALID_TRANSITION`; đã có lệnh đang hoạt động: 409 `CONTAINER_HAS_ORDER`;
+    bị đè: 409 `CONTAINER_BURIED`; block hay bay sai: 422 ở `block`/`bay`."""
+    _refuse_unmovable(container_id)
+    evaluation = yard_services.evaluate_slots(container_id, block_code, bay)
+    paused = _paused_codes(slot.rests_on for slot in evaluation.slots)
+    return replace(
+        evaluation,
+        slots=tuple(_with_paused_below(slot, paused) for slot in evaluation.slots),
+    )
+
+
+def check_transfer_slot(container_id: int, slot: str) -> yard_services.SlotEvaluation:
+    """Một mã ô gõ tay của bộ chọn ô (GET /api/work-orders/transfer-slots/check): parse
+    qua `Slot` (sai dạng: 422 ở `slot`), rồi đánh giá như `list_transfer_slots`. Block
+    không có, hoặc bay, row, tier ngoài block: 422 ở `slot`."""
+    target = _parse_slot(slot, SLOT_FIELD)
+    _refuse_unmovable(container_id)
+    evaluation = yard_services.evaluate_slot(container_id, target, field=SLOT_FIELD)
+    return _with_paused_below(evaluation, _paused_codes([evaluation.rests_on]))
+
+
+def _transfer_refusal(order: WorkOrderView, slot: Slot) -> DomainError:
+    """Lỗi 409 của lệnh dời container bị chặn lúc phát hành (`blocked_reason`): ô vừa bị
+    lệnh khác giữ chỗ và chỉ vướng HC-1 (`SLOT_TAKEN`), vi phạm HC khác (`HC_VIOLATION`,
+    đủ `hc_violations` kiểm lại trong cùng transaction), bị đè (`CONTAINER_BURIED`),
+    phụ thuộc lệnh đang tạm dừng (`ORDER_BLOCKED`, nêu mã lệnh gốc)."""
+    reason = order.blocked_reason
+    if reason is None:
+        return DomainError(ErrorCode.INVALID_TRANSITION, TRANSFER_NOT_RELEASED)
+    if reason.code in _HC_REASONS:
+        violations = yard_services.reservation_violations(
+            order.id,
+            order.container_id,
+            slot,
+        )
+        # Chỉ vướng HC-1 vì ô vừa được lệnh khác giữ chỗ: câu chuẩn "vừa được gán".
+        only_hc1 = [violation.code for violation in violations] == [HcCode.HC_1]
+        if only_hc1 and yard_services.claim_kind_at(slot) is ClaimKind.RESERVED:
+            return DomainError(
+                ErrorCode.SLOT_TAKEN,
+                yard_services.SLOT_TAKEN_MESSAGE.format(slot=slot),
+            )
+        return DomainError(
+            ErrorCode.HC_VIOLATION,
+            " ".join(violation.message for violation in violations)
+            or str(reason.params.get("message") or ""),
+            hc_violations=[
+                {"code": violation.code.value, "message": violation.message}
+                for violation in violations
+            ],
+        )
+    if reason.code is order_rules.ReasonCode.BURIED:
+        return DomainError(ErrorCode.CONTAINER_BURIED)
+    if reason.code is order_rules.ReasonCode.CASCADE:
+        root_code = str(reason.params.get("root_code") or "") or (
+            "" if reason.root is None else _order_code(reason.root)
+        )
+        return DomainError(
+            ErrorCode.ORDER_BLOCKED,
+            TRANSFER_CASCADE_MESSAGE.format(slot=slot, code=root_code),
+        )
+    return DomainError(ErrorCode.INVALID_TRANSITION, TRANSFER_NOT_RELEASED)
+
+
+def create_transfer_core(
+    actor: Actor,
+    container_id: int,
+    target: str,
+) -> WorkOrderSummary:
+    """Tạo và phát hành một lệnh dời container (hàm lõi; POST
+    /api/work-orders/transfers). Không cần lý do.
+
+    1. `target` qua `Slot.parse` và `yard.check_slot_in_yard` như bộ chọn ô (sai dạng,
+       block không có, bay, row, tier ngoài block: 422 ở `target`);
+    2. `create_order_core(TRANSFER, origin=DISPATCHER, target, source=MANUAL)`: không có
+       lượt: 404; đã có lệnh đang hoạt động: 409 `CONTAINER_HAS_ORDER` nêu mã lệnh;
+       không nằm trong bãi: 409 `INVALID_TRANSITION`; block không có: 422 ở `target`;
+       nhật ký `WORK_ORDER_CREATE`;
+    3. `release_core`: kiểm lệnh phía trên, HC của ô đích (bay, row ngoài block: 422 ở
+       `target`), bị đè; chọn RTG theo block nguồn; giữ claim `RESERVED`; nhật ký
+       `WORK_ORDER_RELEASE`;
+    4. phát hành bị chặn (`released = False`): ném lỗi 409 theo `blocked_reason`
+       (`_transfer_refusal`), cả transaction rollback: không còn lệnh, claim hay dòng
+       nhật ký nào.
+    Hai yêu cầu cùng ô đích đi lần lượt nhờ khóa block đích: đúng một lệnh được tạo,
+    yêu cầu sau nhận 409 `SLOT_TAKEN` (NFR-05)."""
+    require_transaction()
+    slot = _parse_slot(target, TARGET_FIELD)
+    yard_services.check_slot_in_yard(slot, TARGET_FIELD)
+    created = create_order_core(
+        actor,
+        order_rules.OrderKind.TRANSFER,
+        container_id,
+        order_rules.OrderOrigin.DISPATCHER,
+        slot,
+        order_rules.TargetSource.MANUAL,
+    )
+    outcome = release_core(actor, created.order.id, created.order.version)
+    if not outcome.released:
+        raise _transfer_refusal(outcome.order, slot)
+    return _summary(outcome.order)
+
+
+@entrypoint
+def create_transfer(actor: Actor, container_id: int, target: str) -> WorkOrderSummary:
+    """Vỏ `@entrypoint` của `create_transfer_core` (tác nhân bắt buộc)."""
+    return create_transfer_core(actor, container_id, target)
+
+
+@dataclass(frozen=True, slots=True)
+class OrderRef:
+    """Mã và id của một lệnh, cho ô của mặt cắt D2."""
+
+    id: int
+    code: str
+
+
+@dataclass(frozen=True, slots=True)
+class BayOrders:
+    """Lệnh của một bay cho mặt cắt D2: lệnh đang hoạt động (chưa `DONE`/`CANCELLED`)
+    theo id lượt container (`active`), mã lệnh theo id (`codes`, gồm các lệnh giữ ô)."""
+
+    active: dict[int, OrderRef]
+    codes: dict[int, str]
+
+
+def orders_for_bay(
+    container_ids: Iterable[int],
+    order_ids: Iterable[int | None],
+) -> BayOrders:
+    """Lệnh đang hoạt động của các lượt `container_ids` và mã các lệnh `order_ids` (lệnh
+    giữ claim `RESERVED`), gom cho cả bay: một câu SQL dù bao nhiêu ô, không có id nào
+    thì không truy vấn. Mỗi lượt tối đa một lệnh đang hoạt động (`create_order_core` từ
+    chối lệnh thứ hai); nếu có hơn thì lấy lệnh id nhỏ nhất. Chỉ đọc, không khóa
+    (`reporting` gọi trong snapshot của nó)."""
+    containers = sorted(set(container_ids))
+    orders = sorted({order_id for order_id in order_ids if order_id is not None})
+    if not containers and not orders:
+        return BayOrders(active={}, codes={})
+    active_values = [status.value for status in order_rules.ACTIVE]
+    rows = (
+        WorkOrder.objects.filter(
+            Q(container_id__in=containers, status__in=active_values) | Q(pk__in=orders),
+        )
+        .order_by("pk")
+        .values_list("pk", "code", "container_id", "status")
+    )
+    active: dict[int, OrderRef] = {}
+    codes: dict[int, str] = {}
+    wanted = set(containers)
+    for pk, code, container_id, status in rows:
+        codes[pk] = code
+        if container_id in wanted and status in active_values:
+            active.setdefault(container_id, OrderRef(id=pk, code=code))
+    return BayOrders(active=active, codes=codes)

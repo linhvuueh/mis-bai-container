@@ -153,6 +153,11 @@ PERMISSIONS: dict[str, Rule] = {
     ),
     "assign_shift": frozenset({Role.DISPATCHER_ADMIN}),
     "remove_shift_assignment": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-10, FR-11 (PRD §6; story 4.3 phần A): bộ chọn ô (đánh giá một bay, một mã ô gõ
+    # tay) và tạo lệnh dời container chỉ Điều độ/Quản trị.
+    "list_transfer_slots": frozenset({Role.DISPATCHER_ADMIN}),
+    "check_transfer_slot": frozenset({Role.DISPATCHER_ADMIN}),
+    "create_transfer": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

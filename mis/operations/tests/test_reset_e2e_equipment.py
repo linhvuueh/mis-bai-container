@@ -11,6 +11,9 @@ from django.core.management.base import CommandError
 from mis.catalog.models import Block
 from mis.catalog.models import Equipment
 from mis.catalog.tests.factories import create_equipment
+from mis.containers.tests.factories import container_number
+from mis.containers.tests.factories import create_container
+from mis.operations.models import WorkOrder
 from mis.operations.tests.helpers import block_rtg_state
 
 pytestmark = pytest.mark.django_db
@@ -47,6 +50,41 @@ def test_deletes_e2e_equipment_and_unassigns_their_blocks(settings, blocks):
         code: before[code] for code in untouched
     }
     assert "Đã xóa 2 thiết bị e2e (E2E-RTG-A1, E2E-STS-B2), bỏ gán 2 block." in output
+
+
+def test_orders_given_to_e2e_equipment_lose_their_rtg(settings, blocks):
+    """`WorkOrder.rtg` là PROTECT (story 4.3): lệnh giao cho thiết bị e2e còn lại, không
+    RTG, bỏ gán tay; lệnh của thiết bị khác giữ nguyên."""
+    settings.DEBUG = True
+    e2e = create_equipment("E2E-RTG-A1", blocks=("F5",))
+    kept = create_equipment("RTG-07", blocks=("F6",))
+    on_e2e = _order(1, e2e)
+    on_kept = _order(2, kept)
+
+    output = _run()
+
+    assert _codes() == {"RTG-07"}
+    on_e2e.refresh_from_db()
+    on_kept.refresh_from_db()
+    assert (on_e2e.rtg_id, on_e2e.rtg_pinned) == (None, False)
+    assert (on_kept.rtg_id, on_kept.rtg_pinned) == (kept.pk, True)
+    assert (
+        "Đã xóa 1 thiết bị e2e (E2E-RTG-A1), bỏ gán 1 block, gỡ RTG khỏi 1 lệnh tác "
+        "nghiệp." in output
+    )
+
+
+def _order(serial: int, rtg: Equipment) -> WorkOrder:
+    """Một lệnh RELEASED (không ô đích, không claim, RTG gán tay) ghi thẳng bằng ORM."""
+    return WorkOrder.objects.create(
+        code=f"L-{serial:04d}",
+        kind="TRANSFER",
+        container=create_container(container_number(serial)),
+        status="RELEASED",
+        origin="DISPATCHER",
+        rtg=rtg,
+        rtg_pinned=True,
+    )
 
 
 def test_only_the_e2e_prefix_matches(settings, blocks):

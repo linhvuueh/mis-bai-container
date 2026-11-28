@@ -9,6 +9,7 @@ services; lỗi theo tên trường. Schema ra của thiết bị và chuyến n
 
 import datetime as dt
 from typing import Annotated
+from typing import Any
 
 from ninja import Field
 from ninja import P
@@ -27,6 +28,13 @@ from mis.catalog.rules.vessel_visit import VESSEL_NAME_MAX_LENGTH
 from mis.catalog.rules.vessel_visit import VOYAGE_NO_MAX_LENGTH
 from mis.common.pagination import MAX_LIMIT
 from mis.common.rules.shifts import Shift
+from mis.common.rules.slot import MAX_NUMBER
+from mis.common.rules.slot import MIN_NUMBER
+from mis.common.schemas import SlotSchema
+from mis.operations.rules.work_order import OrderKind
+from mis.operations.rules.work_order import OrderStatus
+from mis.operations.rules.work_order import TargetSource
+from mis.yard.services import SlotState
 
 # Một mã block trong body gán block: chuỗi tối đa `BLOCK_CODE_MAX_LENGTH` ký tự.
 BlockCode = Annotated[str, StringConstraints(max_length=BLOCK_CODE_MAX_LENGTH)]
@@ -297,3 +305,162 @@ class ShiftAssignmentListOut(Schema):
 
     items: list[ShiftAssignmentOut]
     count: int = Field(description="Số phân công.")
+
+
+# ---------------------------------------------------------------------------
+# Dời container bằng bộ chọn ô (story 4.3 phần A).
+# ---------------------------------------------------------------------------
+
+# Cận độ dài của mã ô gõ tay (`F5-31-2-3` dài nhất 12 ký tự; chừa khoảng trắng hai đầu).
+SLOT_CODE_MAX_LENGTH = 32
+CONTAINER_ID_DESCRIPTION = (
+    "Id lượt container (trong bãi). Không có lượt: 404. Lượt không nằm trong bãi: 409 "
+    "INVALID_TRANSITION."
+)
+
+
+class TransferSlotsQuery(Schema):
+    """Tham số query của `GET /api/work-orders/transfer-slots`."""
+
+    container_id: int = Field(ge=1, le=MAX_ID, description=CONTAINER_ID_DESCRIPTION)
+    block: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True,
+            min_length=1,
+            max_length=BLOCK_CODE_MAX_LENGTH,
+        ),
+    ] = Field(
+        description=(
+            "Mã block muốn xem (không phân biệt hoa thường, vd. F6); mọi block đều "
+            "chọn được. Không có trong bãi: 422 ở `block`."
+        ),
+    )
+    bay: int = Field(
+        ge=MIN_NUMBER,
+        le=MAX_NUMBER,
+        description="Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.",
+    )
+
+
+class TransferSlotCheckQuery(Schema):
+    """Tham số query của `GET /api/work-orders/transfer-slots/check`."""
+
+    container_id: int = Field(ge=1, le=MAX_ID, description=CONTAINER_ID_DESCRIPTION)
+    slot: str = Field(
+        max_length=SLOT_CODE_MAX_LENGTH,
+        description=(
+            "Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1; nhận chữ thường và "
+            "khoảng trắng hai đầu). Sai dạng, block không có, hoặc bay, row, tier "
+            "ngoài block: 422 ở `slot` kèm câu."
+        ),
+    )
+
+
+class SlotIssueOut(Schema):
+    """Một lý do ô không đạt."""
+
+    code: str = Field(
+        description=(
+            "`HC-1`…`HC-8` (ràng buộc cứng, câu của nhân HC); `SOURCE` (ô container "
+            "đang nằm); `ORDER_BLOCKED` (ô ngay dưới đang giữ chỗ cho một lệnh đang "
+            "tạm dừng)."
+        ),
+    )
+    message: str = Field(description="Câu tiếng Việt cho người đọc.")
+
+
+class TransferSlotOut(Schema):
+    """Đánh giá một ô làm ô đích dời container. Chỉ để gợi ý: máy chủ kiểm lại lúc
+    tạo lệnh (`POST /api/work-orders/transfers`)."""
+
+    slot: SlotSchema
+    state: SlotState = Field(
+        description=(
+            "EMPTY: ô trống; OCCUPIED: có container; RESERVED: đang giữ chỗ cho một "
+            "lệnh; SOURCE: container đang nằm ở ô này."
+        ),
+    )
+    eligible: bool = Field(description="Ô đạt (không có lý do nào trong `violations`).")
+    violations: list[SlotIssueOut] = Field(
+        description="Lý do không đạt, mã HC theo số tăng; rỗng khi ô đạt.",
+    )
+    rests_on: int | None = Field(
+        description=(
+            "Id lệnh giữ chỗ ở ô ngay dưới (lệnh mới sẽ phụ thuộc lệnh đó); không có "
+            "thì null."
+        ),
+    )
+
+
+class TransferContainerOut(Schema):
+    """Container sắp dời và ô hiện tại của nó."""
+
+    id: int = Field(description="Id lượt container.")
+    number: str = Field(description="Số container dạng lưu: liền, chữ hoa.")
+    number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
+    slot: SlotSchema = Field(description="Ô hiện tại (ô nguồn).")
+
+
+class TransferSlotsOut(Schema):
+    """Mọi ô của một bay (mọi row, mọi tier tới số tier của block), sắp theo row rồi
+    tier."""
+
+    container: TransferContainerOut
+    block_code: str
+    bay: int
+    rows: int = Field(description="Số row của bố cục.")
+    tiers: int = Field(description="Số tier của bố cục.")
+    tier_limit: int = Field(
+        description="Giới hạn tier; ô vượt giới hạn không đạt (HC-3).",
+    )
+    slots: list[TransferSlotOut]
+
+    @staticmethod
+    def resolve_container(obj: Any) -> dict[str, Any]:
+        """Từ `yard.services.BayEvaluation`: nhãn lượt và ô nguồn."""
+        return {
+            "id": obj.container.id,
+            "number": obj.container.number,
+            "number_display": obj.container.number_display,
+            "slot": obj.source,
+        }
+
+
+class TransferCreateIn(Schema):
+    """Tạo một lệnh dời container tới ô đích đã chọn. Không cần lý do."""
+
+    container_id: int = Field(ge=1, le=MAX_ID, description=CONTAINER_ID_DESCRIPTION)
+    target: str = Field(
+        max_length=SLOT_CODE_MAX_LENGTH,
+        description=(
+            "Mã ô đích (vd. F6-12-3-1). Sai dạng hoặc block không có: 422 ở `target`. "
+            "Máy chủ kiểm lại lúc ghi: ô vừa bị giữ: 409 SLOT_TAKEN; vi phạm HC: 409 "
+            "HC_VIOLATION kèm `hc_violations`; container bị đè: 409 CONTAINER_BURIED; "
+            "ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED."
+        ),
+    )
+
+
+class WorkOrderContainerOut(Schema):
+    id: int = Field(description="Id lượt container.")
+    number: str = Field(description="Số container dạng lưu: liền, chữ hoa.")
+    number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
+
+
+class WorkOrderOut(Schema):
+    """Một lệnh tác nghiệp."""
+
+    id: int
+    code: str = Field(description="Mã lệnh, vd. L-0931.")
+    kind: OrderKind
+    status: OrderStatus
+    container: WorkOrderContainerOut
+    target: SlotSchema | None = Field(description="Ô đích; chưa có thì null.")
+    target_source: TargetSource | None = Field(
+        description="Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK.",
+    )
+    rtg_code: str | None = Field(
+        description="Mã RTG được giao (theo block làm việc); chưa có RTG thì null.",
+    )
+    version: int

@@ -6,7 +6,9 @@
 #   bash scripts/check.sh frontend   tsc 6.0.x, ESLint (gồm AD-27), test đơn vị, build, route tree,
 #                                    tự kiểm luật three
 #   bash scripts/check.sh client     schema OpenAPI và src/client đã commit khớp backend
-#   bash scripts/check.sh e2e        tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị,
+#   bash scripts/check.sh e2e        dọn lệnh tác nghiệp của container e2e
+#                                    (reset_e2e_work_orders), tạo lại tài khoản e2e
+#                                    (reset_e2e_accounts), dọn thiết bị,
 #                                    container import, chuyến và tài khoản do e2e tạo
 #                                    (reset_e2e_equipment, reset_e2e_containers,
 #                                    reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt
@@ -172,7 +174,7 @@ check_client() {
 check_e2e() {
   ensure_node_modules
 
-  step "E2E 1/3: bật django, chờ /start chạy xong, dọn giao dịch cổng e2e (reset_e2e_gate_transactions), tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị, container import, chuyến và tài khoản do e2e tạo (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt container e2e (seed_e2e_containers), khởi động lại worker-tasks"
+  step "E2E 1/3: bật django, chờ /start chạy xong, dọn lệnh tác nghiệp e2e (reset_e2e_work_orders), dọn giao dịch cổng e2e (reset_e2e_gate_transactions), tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị, container import, chuyến và tài khoản do e2e tạo (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt container e2e (seed_e2e_containers), khởi động lại worker-tasks"
   # Bước đặt mật khẩu mới đổi trạng thái tài khoản e2e-doi-mat-khau, nên mỗi lần chạy
   # xóa rồi tạo lại các tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
   # đổi (để có MIS_E2E_PASSWORD). Script /start chạy migrate, createcachetable,
@@ -187,6 +189,11 @@ check_e2e() {
     fi
     sleep 2
   done
+  # Lệnh tác nghiệp (story 4.3) trỏ tới container và thiết bị bằng PROTECT, giữ claim
+  # RESERVED và đánh dấu lấy đi trên claim nguồn: dọn lệnh của container e2e trước mọi
+  # lệnh dọn khác (giao dịch cổng, thiết bị, container).
+  dc exec -T django python manage.py reset_e2e_work_orders ||
+    fail "Không dọn được lệnh tác nghiệp e2e (manage.py reset_e2e_work_orders, xem lỗi ở trên)."
   # Test của K1/K2 đăng ký giao dịch thật bằng e2e-khach-hang. GateTransaction giữ doanh
   # nghiệp, người đăng ký và lượt container bằng PROTECT: dọn trước khi tạo lại tài khoản
   # e2e và trước các lệnh dọn container.

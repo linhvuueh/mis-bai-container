@@ -732,6 +732,37 @@ def customs_statuses(container_ids: Iterable[int]) -> dict[int, CustomsStatus]:
     }
 
 
+@dataclass(frozen=True, slots=True)
+class VisitLabel:
+    """Số và giai đoạn của một lượt, cho câu trả lời và câu lỗi của bên gọi."""
+
+    id: int
+    number: str
+    # `TCXU 075954 3` (`rules.iso6346`).
+    number_display: str
+    stage: Stage
+
+
+def visit_labels(container_ids: Iterable[int]) -> dict[int, VisitLabel]:
+    """Số và giai đoạn theo id lượt (id không có thì không có khóa). Một câu SQL
+    `values_list`, không có id nào thì không truy vấn. Chỉ đọc, không khóa (story 4.3:
+    bộ chọn ô của lệnh dời container)."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return {}
+    return {
+        pk: VisitLabel(
+            id=pk,
+            number=number,
+            number_display=format_number_display(number),
+            stage=Stage(stage),
+        )
+        for pk, number, stage in Container.objects.filter(pk__in=ids)
+        .order_by()
+        .values_list("pk", "number", "stage")
+    }
+
+
 def hc_facts(container: Container) -> ContainerFacts:
     """Dữ kiện nhân HC của một lượt (`rules.facts.ContainerFacts`): loại hàng, hướng
     hàng, VGM, lớp IMDG (None khi trống)."""

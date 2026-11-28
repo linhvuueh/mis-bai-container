@@ -6,7 +6,9 @@ thêm thiết bị `E2E-…` mỗi lần chạy. `scripts/check.sh e2e` gọi l�
 giữ thiết bị rác.
 
 Trong một transaction: bỏ gán các block thiết bị đó đang phụ trách (`Block.rtg` là
-PROTECT; `rtg_version` của block tăng như mọi lần đổi RTG phụ trách), rồi xóa thiết bị.
+PROTECT; `rtg_version` của block tăng như mọi lần đổi RTG phụ trách), gỡ thiết bị khỏi
+lệnh tác nghiệp đang giao cho nó (`WorkOrder.rtg` là PROTECT, story 4.3: `rtg = NULL`,
+`rtg_pinned = False`, lệnh giữ nguyên), rồi xóa thiết bị.
 Lệnh dev ghi thẳng bằng ORM của `catalog` như dữ liệu seed, không qua
 `operations.services` và không ghi nhật ký kiểm toán; bản ghi nhật ký cũ của các thiết
 bị này giữ nguyên.
@@ -24,6 +26,7 @@ from django.db.models import F
 
 from mis.catalog.models import Block
 from mis.catalog.models import Equipment
+from mis.operations.models import WorkOrder
 
 # Tiền tố mã của thiết bị do test e2e tạo (mã lưu chữ hoa, nên so đúng chữ hoa).
 E2E_PREFIX = "E2E-"
@@ -57,14 +60,22 @@ class Command(BaseCommand):
                 rtg=None,
                 rtg_version=F("rtg_version") + 1,
             )
+            # `WorkOrder.rtg` là PROTECT (story 4.3): lệnh được giao cho thiết bị e2e
+            # mất RTG và bỏ gán tay (như khi không có RTG phụ trách block), không xóa
+            # lệnh.
+            released = WorkOrder.objects.filter(rtg_id__in=ids).update(
+                rtg=None,
+                rtg_pinned=False,
+            )
             Equipment.objects.filter(pk__in=ids).delete()
 
         if not codes:
             self.stdout.write(f"Không có thiết bị {E2E_PREFIX}… nào để xóa.")
             return
-        self.stdout.write(
-            self.style.SUCCESS(
-                f"Đã xóa {len(codes)} thiết bị e2e ({', '.join(codes)}), bỏ gán "
-                f"{unassigned} block.",
-            ),
+        message = (
+            f"Đã xóa {len(codes)} thiết bị e2e ({', '.join(codes)}), bỏ gán "
+            f"{unassigned} block"
         )
+        if released:
+            message += f", gỡ RTG khỏi {released} lệnh tác nghiệp"
+        self.stdout.write(self.style.SUCCESS(f"{message}."))

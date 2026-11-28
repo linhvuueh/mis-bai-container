@@ -37,14 +37,21 @@ from mis.operations.schemas import ShiftAssignmentListOut
 from mis.operations.schemas import ShiftAssignmentListQuery
 from mis.operations.schemas import ShiftAssignmentOut
 from mis.operations.schemas import ShiftAssignmentRemoveIn
+from mis.operations.schemas import TransferCreateIn
+from mis.operations.schemas import TransferSlotCheckQuery
+from mis.operations.schemas import TransferSlotOut
+from mis.operations.schemas import TransferSlotsOut
+from mis.operations.schemas import TransferSlotsQuery
 from mis.operations.schemas import VesselVisitCreateIn
 from mis.operations.schemas import VesselVisitIdPath
 from mis.operations.schemas import VesselVisitListQuery
 from mis.operations.schemas import VesselVisitUpdateIn
+from mis.operations.schemas import WorkOrderOut
 
 if TYPE_CHECKING:
     from mis.catalog.services import EquipmentView
     from mis.operations.services import ShiftAssignmentView
+    from mis.operations.services import WorkOrderSummary
 
 router = Router(tags=["equipment"])
 
@@ -356,3 +363,86 @@ def remove_shift_assignment(
         None if payload is None else payload.reason,
     )
     return Status(reply.status, None)
+
+
+# ---------------------------------------------------------------------------
+# Dời container bằng bộ chọn ô (FR-10, FR-11, NFR-05; story 4.3 phần A): đánh giá một
+# bay, một mã ô gõ tay (chỉ đọc), tạo lệnh TRANSFER (tạo và phát hành trong một
+# transaction). Chỉ Điều độ/Quản trị (ma trận quyền).
+# ---------------------------------------------------------------------------
+
+
+def _work_order_body(summary: WorkOrderSummary) -> dict[str, Any]:
+    """Body JSON của `WorkOrderOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return WorkOrderOut.model_validate(summary).model_dump(mode="json")
+
+
+@router.get(
+    "/work-orders/transfer-slots",
+    response=TransferSlotsOut,
+    operation_id="list_transfer_slots",
+    tags=["work-orders"],
+)
+def list_transfer_slots(request, query: Query[TransferSlotsQuery]):
+    """Bộ chọn ô của lệnh dời container: đánh giá mọi ô của một bay (mọi block, mọi bay
+    chọn được) làm ô đích cho container `container_id`, kèm container và ô hiện tại.
+    Mỗi ô có trạng thái, cờ đạt, lý do không đạt (mã HC và câu), lệnh giữ chỗ ngay dưới.
+    Chỉ đọc, không khóa: máy chủ kiểm lại lúc tạo lệnh.
+
+    Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION. Block không
+    có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.
+    """
+    return services.list_transfer_slots(query.container_id, query.block, query.bay)
+
+
+@router.get(
+    "/work-orders/transfer-slots/check",
+    response=TransferSlotOut,
+    operation_id="check_transfer_slot",
+    tags=["work-orders"],
+)
+def check_transfer_slot(request, query: Query[TransferSlotCheckQuery]):
+    """Đánh giá một mã ô gõ tay (vd. `F6-12-3-1`) như một ô của bộ chọn ô. Chỉ đọc.
+
+    Không có lượt: 404. Lượt không nằm trong bãi: 409 INVALID_TRANSITION. Mã ô sai
+    dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.
+    """
+    return services.check_transfer_slot(query.container_id, query.slot)
+
+
+@router.post(
+    "/work-orders/transfers",
+    response={HTTPStatus.CREATED: WorkOrderOut},
+    operation_id="create_transfer",
+    tags=["work-orders"],
+)
+def create_transfer(
+    request,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: TransferCreateIn,
+):
+    """Tạo lệnh dời container (TRANSFER, nguồn ô đích MANUAL) và phát hành ngay; trả 201
+    kèm lệnh (RELEASED, RTG theo block nguồn hoặc null). Không cần lý do; ghi nhật ký.
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
+    không tạo lần hai. Máy chủ kiểm lại lúc ghi; bị từ chối thì không tạo lệnh nào:
+    ô vừa bị lệnh khác giữ: 409 SLOT_TAKEN; vi phạm HC khác: 409 HC_VIOLATION kèm
+    `hc_violations`; container bị đè: 409 CONTAINER_BURIED; ô phụ thuộc lệnh đang tạm
+    dừng: 409 ORDER_BLOCKED nêu mã lệnh đó; container đã có lệnh đang hoạt động: 409
+    CONTAINER_HAS_ORDER nêu mã lệnh; không nằm trong bãi: 409 INVALID_TRANSITION; không
+    có lượt: 404; mã ô sai: 422 ở `target`. Hai yêu cầu cùng ô đích: đúng một 201.
+    """
+    reply = services.create_transfer.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=payload.container_id,
+            body=_work_order_body,
+            status=HTTPStatus.CREATED,
+        ),
+        user_actor(request.user),
+        payload.container_id,
+        payload.target,
+    )
+    return Status(reply.status, reply.body)

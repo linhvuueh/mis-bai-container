@@ -346,6 +346,13 @@ class PositionOut(Schema):
     occurred_at: datetime
 
 
+class CellOrderOut(Schema):
+    """Một lệnh tác nghiệp gắn với ô (id và mã)."""
+
+    id: int
+    code: str = Field(description="Mã lệnh, vd. L-0931.")
+
+
 class BayCellOut(Schema):
     """Một ô có claim trong mặt cắt."""
 
@@ -361,6 +368,21 @@ class BayCellOut(Schema):
     )
     position: PositionOut | None = Field(
         description="Nguồn vị trí; chỉ có ở OCCUPIED, không có sự kiện thì null.",
+    )
+    buried: bool = Field(
+        description=(
+            "Container bị đè: ô OCCUPIED có container ở tier cao hơn cùng row (chưa "
+            "dời được). RESERVED luôn false."
+        ),
+    )
+    active_order: CellOrderOut | None = Field(
+        description=(
+            "Lệnh đang hoạt động (chưa hoàn thành, chưa hủy) của lượt ở ô; không có "
+            "thì null."
+        ),
+    )
+    holder_order_code: str | None = Field(
+        description="Mã lệnh giữ ô (vd. L-0931); chỉ có ở RESERVED.",
     )
 
 

@@ -33,6 +33,7 @@ from mis.gate.rules.transaction import TransactionKind
 from mis.identity.models import Company
 from mis.identity.tests.factories import CompanyFactory
 from mis.identity.tests.factories import UserFactory
+from mis.operations.models import WorkOrder
 from mis.yard.tests.factories import create_claim
 
 if TYPE_CHECKING:
@@ -251,6 +252,31 @@ def test_keeps_visits_that_moved_on_or_are_still_in_use(
         f"{EZG_4} (còn giao dịch khác)." in output
     )
     assert "Đã xóa 4 giao dịch e2e." in output
+
+
+def test_keeps_a_visit_that_has_a_work_order(settings, e2e_customer):
+    """WorkOrder trỏ tới lượt bằng PROTECT (story 4.3): lượt có lệnh (kể cả đã hủy) giữ
+    lại kèm lý do, giao dịch vẫn bị xóa."""
+    settings.DEBUG = True
+    with_order = _empty(EZG_1)
+    WorkOrder.objects.create(
+        code="L-9001",
+        kind="TRANSFER",
+        container=with_order,
+        status="CANCELLED",
+        origin="DISPATCHER",
+    )
+    _transaction(e2e_customer, with_order)
+
+    output = _run()
+
+    assert not GateTransaction.objects.exists()
+    assert Container.objects.filter(pk=with_order.pk).exists()
+    assert (
+        f"Giữ lại 1 lượt container do giao dịch e2e tạo: {EZG_1} (đã có lệnh tác "
+        "nghiệp)." in output
+    )
+    assert "Đã xóa 1 giao dịch e2e." in output
 
 
 def test_nothing_to_delete(settings, other_customer):
