@@ -448,7 +448,8 @@ def commit_import(actor: Actor, import_id: int, *, role: object) -> ImportView:
     """Xếp task ghi cho lần import `import_id` (docstring module, bước 3). Không có lần
     import, hay vai trò `role` không dùng được loại của nó: 404. Khóa dòng task kiểm,
     nên hai lần bấm đồng thời đi lần lượt: lần sau thấy lần ghi đang chờ và nhận 409
-    `IMPORT_NOT_READY`."""
+    `IMPORT_NOT_READY`. Handler có `refuse_commit` (vd. 409 `BLOCKS_BUSY` của tồn bãi)
+    được hỏi sau các kiểm đó, với các dòng hợp lệ; từ chối thì không xếp gì."""
     task = (
         _import_tasks(import_id)
         .select_for_update()
@@ -456,7 +457,8 @@ def commit_import(actor: Actor, import_id: int, *, role: object) -> ImportView:
         .defer("payload")
         .first()
     )
-    if task is None or not _usable(registry.handler_for(task.import_kind), role):
+    handler = None if task is None else registry.handler_for(task.import_kind)
+    if task is None or not _usable(handler, role):
         raise DomainError(ErrorCode.NOT_FOUND)
     latest = _latest_commit(import_id)
     valid = ((task.result or {}).get("totals") or {}).get("valid", 0)
@@ -467,6 +469,14 @@ def commit_import(actor: Actor, import_id: int, *, role: object) -> ImportView:
     )
     if refusal is not None:
         raise DomainError(refusal)
+    if handler is not None and handler.refuse_commit is not None:
+        handler.refuse_commit(
+            tuple(
+                ImportRow(row=item["row"], values=item["values"])
+                for item in (task.result or {}).get("rows", [])
+                if item["status"] == RowStatus.VALID
+            ),
+        )
     tasks.enqueue(COMMIT_TASK, {"import_id": import_id}, actor)
     return get_import(import_id, role=role)
 

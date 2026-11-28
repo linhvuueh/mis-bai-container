@@ -27,6 +27,9 @@ Lệnh tác nghiệp (story 4.2 phần A, qua `operations`): `reserve`/`release_
 giữ, dời, nhả claim `RESERVED` của một lệnh (`seq` từ sequence `yard_slotclaim_seq`);
 `mark_leaving`/`clear_leaving` đặt, gỡ `leaving_order_id` trên claim `OCCUPIED`;
 `lock_container_claim_blocks` khóa block của mọi claim của một lượt rồi dòng Container.
+Phần B: `reservation_violations` (kiểm HC chỉ đọc lúc phát hành), `buried_by` (container
+bị đè), `busy_blocks` (block có lệnh chưa xong, cho `BLOCKS_BUSY` của import tồn bãi);
+`revalidate` kiểm thêm claim `RESERVED` (`reserved_violations`).
 
 Đọc (không cần transaction), cho `reporting`:
 - `occupancy_by_block` (story 2.7) đếm claim `OCCUPIED` theo block và theo bay cho
@@ -42,6 +45,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from dataclasses import field
 from typing import TYPE_CHECKING
 
 from django.conf import settings
@@ -49,6 +53,7 @@ from django.db import IntegrityError
 from django.db import connection
 from django.db import transaction
 from django.db.models import Count
+from django.db.models import Q
 
 from mis.audit import services as audit_services
 from mis.audit.rules.events import EventCause
@@ -80,6 +85,7 @@ from mis.yard.rules import hc
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Iterator
+    from collections.abc import Mapping
 
     from django.db.models import QuerySet
 
@@ -684,11 +690,14 @@ def remove(
 class Revalidation:
     """Kết quả `revalidate`: vi phạm HC của claim `OCCUPIED` với dữ kiện mới (rỗng khi
     hợp lệ hoặc không có claim), loại các Alert vừa mở và loại các Alert hệ thống vừa
-    tự gỡ (rỗng khi không có)."""
+    tự gỡ (rỗng khi không có), và claim `RESERVED` của container nay vi phạm HC
+    (`reserved_violations`: id lệnh giữ claim → vi phạm đầu tiên, theo số HC; story 4.2
+    phần B, bên gọi tạm dừng các lệnh đó)."""
 
     violations: tuple[hc.HcViolation, ...] = ()
     alerts_opened: tuple[AlertKind, ...] = ()
     alerts_resolved: tuple[AlertKind, ...] = ()
+    reserved_violations: Mapping[int, hc.HcViolation] = field(default_factory=dict)
 
 
 def lock_container_block(container_id: int) -> None:
@@ -716,9 +725,29 @@ def _occupied_block_ids(container_ids: list[int]) -> set[int]:
     )
 
 
+def _reserved_block_ids(container_ids: list[int]) -> set[int]:
+    """Block của các claim `RESERVED` của các lượt (đọc không khóa)."""
+    if not container_ids:
+        return set()
+    return set(
+        SlotClaim.objects.filter(
+            container_id__in=container_ids,
+            kind=hc.ClaimKind.RESERVED.value,
+        )
+        .order_by()
+        .values_list("block_id", flat=True)
+        .distinct(),
+    )
+
+
+def _claim_block_ids(container_ids: list[int]) -> set[int]:
+    return _occupied_block_ids(container_ids) | _reserved_block_ids(container_ids)
+
+
 def lock_containers_blocks(container_ids: Iterable[int]) -> None:
     """Bản nhiều container của `lock_container_block` (hàm lõi; import cờ hải quan,
-    story 3.5, qua `operations`): khóa block của claim `OCCUPIED` của mọi lượt
+    story 3.5, qua `operations`): khóa block của claim `OCCUPIED` và mọi claim
+    `RESERVED` (story 4.2 phần B: `revalidate` kiểm cả claim giữ chỗ) của mọi lượt
     (`lock_blocks`, id tăng), rồi dòng Container của mọi lượt (id tăng,
     `containers.services.lock_containers`), rồi đọc lại claim trong khóa.
 
@@ -731,11 +760,11 @@ def lock_containers_blocks(container_ids: Iterable[int]) -> None:
     ids = sorted(set(container_ids))
     held: set[int] = set()
     for _attempt in range(LOCK_ATTEMPTS):
-        wanted = _occupied_block_ids(ids)
+        wanted = _claim_block_ids(ids)
         lock_blocks(wanted - held)
         held |= wanted
         containers_services.lock_containers(ids)
-        if _occupied_block_ids(ids) <= held:
+        if _claim_block_ids(ids) <= held:
             return
     raise DomainError(ErrorCode.CONFLICT_RETRY)
 
@@ -771,12 +800,16 @@ def revalidate(container_id: int) -> Revalidation:
     3. Có vi phạm mà chưa có Alert OPEN cùng `data` thì mở Alert HC_VIOLATION
        (`containers.services.open_alert`, `data` = `{"codes": [mã HC]}`, `detail` ghép
        câu của từng HC). Nhờ bước 2, tối đa một Alert HC_VIOLATION mở.
+    4. Claim `RESERVED` của container (story 4.2 phần B): khóa lại block của chúng
+       (đã giữ thì không chờ; `lock_container_claim_blocks`/`lock_containers_blocks`
+       khóa trước), kiểm lại từng claim bằng `rules.hc.claim_violations`; claim vi
+       phạm cho `reserved_violations` (id lệnh giữ claim → vi phạm đầu tiên). Không
+       ghi gì cho phần này: bên gọi tạm dừng lệnh.
     Không từ chối dữ kiện, không dời container.
 
     Giới hạn: chỉ kiểm claim của chính container. Dữ kiện đổi có thể làm claim của
-    container lân cận vi phạm (vd. HC-2, HC-7); kiểm các claim đó, và claim `RESERVED`,
-    là việc của Epic 4. Không ghi AuditEntry: điểm vào tự ghi (`alerts_opened`,
-    `alerts_resolved`).
+    container lân cận vi phạm (vd. HC-2, HC-7); kiểm các claim đó là việc của story
+    sau. Không ghi AuditEntry: điểm vào tự ghi (`alerts_opened`, `alerts_resolved`).
     """
     require_transaction()
     violations = hc_violations_of(container_id)
@@ -816,7 +849,36 @@ def revalidate(container_id: int) -> Revalidation:
         violations=violations,
         alerts_opened=opened,
         alerts_resolved=tuple(resolved),
+        reserved_violations=reserved_violations_of(container_id),
     )
+
+
+def reserved_violations_of(container_id: int) -> dict[int, hc.HcViolation]:
+    """Claim `RESERVED` của container nay vi phạm HC (hàm lõi; phần 4 của
+    `revalidate`): id lệnh giữ claim → vi phạm đầu tiên (theo số HC). Khóa lại block
+    của các claim (đã giữ thì không chờ). Không ghi gì."""
+    require_transaction()
+    rows = list(
+        SlotClaim.objects.filter(
+            container_id=container_id,
+            kind=hc.ClaimKind.RESERVED.value,
+        ).order_by("pk"),
+    )
+    if not rows:
+        return {}
+    block_ids = frozenset(row.block_id for row in rows)
+    lock_blocks(block_ids)
+    yard = _yard(block_ids)
+    found: dict[int, hc.HcViolation] = {}
+    for row in rows:
+        violations = hc.claim_violations(
+            yard.projection,
+            _slot_of(row, yard),
+            max_vgm_kg=settings.MIS_MAX_VGM_KG,
+        )
+        if violations and row.holder_order_id is not None:
+            found.setdefault(row.holder_order_id, violations[0])
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -1063,6 +1125,118 @@ def clear_leaving(order_id: int, container_id: int) -> None:
         kind=hc.ClaimKind.OCCUPIED.value,
         leaving_order_id=order_id,
     ).update(leaving_order_id=None)
+
+
+# ---------------------------------------------------------------------------
+# Kiểm lúc phát hành lệnh và block bận (story 4.2 phần B, qua `operations`). Chỉ đọc.
+# ---------------------------------------------------------------------------
+
+
+def reservation_violations(
+    holder_order_id: int,
+    container_id: int,
+    slot: Slot,
+) -> tuple[hc.HcViolation, ...]:
+    """Vi phạm HC nếu lệnh `holder_order_id` giữ ô `slot` cho lượt `container_id` lúc
+    này (hàm lõi; `operations` gọi lúc phát hành, trước `reserve`). Chỉ kiểm, không
+    ghi, không cấp `seq`.
+
+    Bên gọi đã khóa block (gồm block của `slot`) và dòng Container; hàm khóa lại (đã
+    giữ thì không chờ). Như `reserve`, claim `RESERVED` của chính lệnh được loại khỏi
+    bãi dự kiến (kể cả khi đang giữ đúng ô `slot`: kiểm lại claim đó, khác `reserve`).
+    Claim kiểm mang `seq` của claim cũ ở đúng ô `slot`, không có thì lớn hơn mọi `seq`
+    của các block (claim giữ chỗ mới nhất). Ô đã có claim khác là HC-1. Block không có
+    hay ô ngoài block: 422 ở `target`. Trả vi phạm sắp theo số HC (rỗng khi đạt)."""
+    require_transaction()
+    target_block_id = _target_block_id(slot, TARGET_FIELD)
+    own = _own_reservations(holder_order_id)
+    block_ids = frozenset({target_block_id, *(claim.block_id for claim in own)})
+    lock_blocks(block_ids)
+    container = containers_services.lock_container(container_id)
+    yard = _yard(block_ids)
+    _check_slot(yard, slot, TARGET_FIELD)
+    own_slots = {_slot_of(claim, yard): claim for claim in own}
+    without = hc.project(
+        yard.projection.blocks,
+        [
+            claim
+            for claim_slot, claim in yard.projection.claims.items()
+            if claim_slot not in own_slots
+        ],
+    )
+    same = own_slots.get(slot)
+    seq = (
+        same.seq
+        if same is not None and same.seq is not None
+        else max(
+            (claim.seq or 0 for claim in yard.projection.claims.values()),
+            default=0,
+        )
+        + 1
+    )
+    result = hc.check(
+        without,
+        hc.Place(
+            target=slot,
+            container=containers_services.hc_facts(container),
+            kind=hc.ClaimKind.RESERVED,
+            holder_order_id=holder_order_id,
+            seq=seq,
+        ),
+        max_vgm_kg=settings.MIS_MAX_VGM_KG,
+    )
+    return result.violations
+
+
+def reservation_rests_on(holder_order_id: int, slot: Slot) -> tuple[int, ...]:
+    """Lệnh mà claim giữ chỗ ở `slot` của lệnh `holder_order_id` sẽ tựa lên (`rests_on`
+    của `reserve`, `rules.hc.rests_on`; trừ chính lệnh), hàm lõi: `operations` gọi lúc
+    phát hành, trước khi ghi. Khóa lại block của `slot` (bên gọi đã khóa thì không chờ);
+    block không có: 422 ở `target`. Không ghi gì."""
+    require_transaction()
+    block_id = _target_block_id(slot, TARGET_FIELD)
+    lock_blocks([block_id])
+    yard = _yard(frozenset({block_id}))
+    return tuple(
+        order_id
+        for order_id in hc.rests_on(yard.projection, slot)
+        if order_id != holder_order_id
+    )
+
+
+def buried_by(container_id: int) -> tuple[Slot, ...]:
+    """Ô có container (`OCCUPIED`) đè lên container `container_id` (cùng chồng, tier cao
+    hơn; `rules.hc.buried_under`), sắp theo tier (hàm lõi; `operations` gọi lúc phát
+    hành lệnh lấy container đi). Rỗng khi không bị đè hoặc container không nằm trong
+    bãi. Bên gọi đã khóa block của claim; hàm khóa lại (đã giữ thì không chờ). Không
+    ghi gì."""
+    require_transaction()
+    claim = _occupied_claim(container_id)
+    if claim is None:
+        return ()
+    lock_blocks([claim.block_id])
+    yard = _yard(frozenset({claim.block_id}))
+    return hc.buried_under(yard.projection, _slot_of(claim, yard))
+
+
+def busy_blocks(block_ids: Iterable[int]) -> set[int]:
+    """Block bận trong `block_ids` (story 4.2 phần B, `BLOCKS_BUSY` của import tồn bãi):
+    block có claim `RESERVED` (ô giữ chỗ của lệnh) hoặc claim `OCCUPIED` có
+    `leaving_order_id` (container sắp được lệnh lấy đi). Một câu SQL; không có id nào
+    thì không truy vấn. Không khóa: bên gọi cần kết luận đứng vững thì khóa block
+    trước (`lock_blocks`)."""
+    ids = sorted(set(block_ids))
+    if not ids:
+        return set()
+    return set(
+        SlotClaim.objects.filter(block_id__in=ids)
+        .filter(
+            Q(kind=hc.ClaimKind.RESERVED.value) | Q(leaving_order_id__isnull=False),
+        )
+        .order_by()
+        .values_list("block_id", flat=True)
+        .distinct(),
+    )
 
 
 # ---------------------------------------------------------------------------

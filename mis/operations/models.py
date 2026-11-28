@@ -153,8 +153,11 @@ class WorkOrder(Model):
     nhả claim `RESERVED` ở `yard`. Ô nguồn không lưu: là claim `OCCUPIED` của
     container. Trường gắn với job và kế hoạch tàu do Epic 5-6 thêm.
 
-    `blocked_reason` (lệnh chưa phát hành bị chặn) và `suspend_reasons` (tập lý do tạm
-    dừng) dùng ở phần B; `suspended_from` là trạng thái trước khi tạm dừng.
+    `blocked_reason` (lệnh chưa phát hành bị chặn: một mục `{code, params, root}` hoặc
+    `{}`) và `suspend_reasons` (danh sách mục đó, không trùng (code, root); lệnh
+    `SUSPENDED` khi và chỉ khi khác rỗng) theo bộ lý do ở `operations/rules/work_order.py`
+    (phần B); chỉ lõi tạm dừng của `operations.services` ghi `suspend_reasons`.
+    `suspended_from` là trạng thái trước khi tạm dừng.
     """
 
     code = CharField("Mã lệnh", max_length=20)

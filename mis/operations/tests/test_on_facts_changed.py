@@ -18,8 +18,10 @@ from django.db import connection
 from django.db import connections
 from django.db import transaction
 
+from mis.audit.models import AuditEntry
 from mis.audit.rules.events import EventCause
 from mis.catalog.tests.factories import create_default_blocks
+from mis.common.actors import SYSTEM
 from mis.common.actors import Actor
 from mis.common.actors import ActorKind
 from mis.common.entrypoint import entrypoint
@@ -35,11 +37,17 @@ from mis.containers.rules.visit import AlertKind
 from mis.containers.tests.factories import container_number
 from mis.containers.tests.factories import create_container
 from mis.operations import services
+from mis.operations.models import WorkOrder
+from mis.operations.rules.work_order import OrderKind
+from mis.operations.rules.work_order import OrderOrigin
+from mis.operations.rules.work_order import TargetSource
 from mis.yard import services as yard_services
 from mis.yard.models import SlotClaim
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from mis.operations.services import FactsReaction
 
 pytestmark = pytest.mark.django_db
 
@@ -309,3 +317,80 @@ def test_claims_that_keep_moving_give_conflict_retry(monkeypatch):
         run(lambda: services.lock_containers_facts([box.pk]))
 
     assert caught.value.code == ErrorCode.CONFLICT_RETRY
+
+
+# ---------------------------------------------------------------------------
+# Claim `RESERVED` vi phạm sau khi dữ kiện đổi (story 4.2 phần B).
+# ---------------------------------------------------------------------------
+
+
+def released_yard_in(serial: int, target: str) -> tuple[Container, int]:
+    """Lượt EXPECTED có lệnh YARD_IN đã phát hành giữ ô `target` (claim RESERVED)."""
+    box = create_container(container_number(serial), vgm_kg=20_000)
+    order = services.create_order(
+        SYSTEM,
+        OrderKind.YARD_IN,
+        box.pk,
+        OrderOrigin.DISPATCHER,
+        Slot.parse(target),
+        TargetSource.MANUAL,
+    ).order
+    assert services.release_order(SYSTEM, order.id, order.version).released
+    return box, order.id
+
+
+def test_io_reserved_claim_violating_hc5_suspends_its_order():
+    box, order_id = released_yard_in(21, "F1-9-1-1")
+    # Dữ kiện mới: reefer có hàng, F1 không phải khu reefer.
+    Container.objects.filter(pk=box.pk).update(kind="RF")
+
+    def react() -> FactsReaction:
+        services.lock_container_facts(box.pk)
+        return services.on_facts_changed(box.pk)
+
+    reaction = run(react)
+
+    order = WorkOrder.objects.get(pk=order_id)
+    assert order.status == "SUSPENDED"
+    assert order.suspended_from == "RELEASED"
+    (reason,) = order.suspend_reasons
+    assert reason["code"] == "HC_5"
+    assert reason["root"] == order_id
+    assert reason["params"]["message"].startswith("Vi phạm HC-5")
+    # Lượt không có claim OCCUPIED: không mở Alert HC.
+    assert reaction.alerts_opened == ()
+    assert AuditEntry.objects.filter(
+        object_id=order_id,
+        action="WORK_ORDER_SUSPEND",
+        actor_kind="SYSTEM",
+    ).exists()
+    # Claim vẫn giữ.
+    assert SlotClaim.objects.filter(kind="RESERVED", holder_order_id=order_id).exists()
+
+
+def test_valid_reserved_claim_leaves_its_order_alone():
+    box, order_id = released_yard_in(22, "F1-10-1-1")
+
+    run(lambda: services.on_facts_changed(box.pk))
+
+    assert WorkOrder.objects.get(pk=order_id).status == "RELEASED"
+
+
+def test_lock_container_facts_also_locks_the_block_of_a_reserved_claim():
+    box, order_id = released_yard_in(23, "F2-10-1-1")
+    reserved_block = SlotClaim.objects.get(holder_order_id=order_id).block_id
+
+    held = run(lambda: (services.lock_container_facts(box.pk), _held_block_locks())[1])
+
+    assert held == {reserved_block}
+
+
+def test_lock_containers_facts_also_locks_the_block_of_a_reserved_claim():
+    box, order_id = released_yard_in(24, "F2-11-1-1")
+    reserved_block = SlotClaim.objects.get(holder_order_id=order_id).block_id
+
+    held = run(
+        lambda: (services.lock_containers_facts([box.pk]), _held_block_locks())[1],
+    )
+
+    assert held == {reserved_block}

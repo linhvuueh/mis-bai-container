@@ -1,5 +1,6 @@
 """Máy trạng thái của lệnh (`operations/rules/work_order.py`, story 4.2 phần A):
-Python thuần, không CSDL. Phủ mọi cặp (trạng thái, trạng thái)."""
+Python thuần, không CSDL. Phủ mọi cặp (trạng thái, trạng thái). Phần B: bộ lý do,
+trạng thái sau khi tập lý do đổi, đường chuyển trực tiếp, chọn RTG."""
 
 from __future__ import annotations
 
@@ -7,14 +8,33 @@ import itertools
 
 import pytest
 
+from mis.catalog.rules.equipment import EquipmentStatus
 from mis.operations.rules.work_order import ACTIVE
 from mis.operations.rules.work_order import HOLDS_TARGET
 from mis.operations.rules.work_order import LEAVING_KINDS
 from mis.operations.rules.work_order import STATUS_LABELS
+from mis.operations.rules.work_order import CascadeEffect
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderStatus
+from mis.operations.rules.work_order import Reason
+from mis.operations.rules.work_order import ReasonCode
+from mis.operations.rules.work_order import SuspensionState
+from mis.operations.rules.work_order import add_reason
+from mis.operations.rules.work_order import blocked_from_json
+from mis.operations.rules.work_order import blocked_to_json
+from mis.operations.rules.work_order import cascade
+from mis.operations.rules.work_order import cascade_effect
+from mis.operations.rules.work_order import direct_transition_error
+from mis.operations.rules.work_order import hc_reason_code
+from mis.operations.rules.work_order import pick_rtg
+from mis.operations.rules.work_order import reasons_from_json
+from mis.operations.rules.work_order import reasons_to_json
+from mis.operations.rules.work_order import release_error
+from mis.operations.rules.work_order import remove_reason
+from mis.operations.rules.work_order import state_after
 from mis.operations.rules.work_order import suspended_from_after
 from mis.operations.rules.work_order import transition_error
+from mis.operations.rules.work_order import work_block
 
 PLANNING = OrderStatus.PLANNING
 PENDING = OrderStatus.PENDING_APPROVAL
@@ -97,14 +117,14 @@ def test_messages_name_both_statuses_in_vietnamese():
 
 
 def test_sets():
-    assert HOLDS_TARGET == {PENDING, RELEASED, IN_PROGRESS, SUSPENDED}
-    assert ACTIVE == set(OrderStatus) - {DONE, CANCELLED}
-    assert LEAVING_KINDS == {
+    assert {PENDING, RELEASED, IN_PROGRESS, SUSPENDED} == HOLDS_TARGET
+    assert set(OrderStatus) - {DONE, CANCELLED} == ACTIVE
+    assert {
         OrderKind.TRANSFER,
         OrderKind.LOAD,
         OrderKind.YARD_OUT,
         OrderKind.RESHUFFLE,
-    }
+    } == LEAVING_KINDS
     assert set(STATUS_LABELS) == set(OrderStatus)
 
 
@@ -114,3 +134,187 @@ def test_suspended_from_follows_the_transition():
     assert suspended_from_after(SUSPENDED, RELEASED, RELEASED) is None
     assert suspended_from_after(SUSPENDED, CANCELLED, IN_PROGRESS) is None
     assert suspended_from_after(RELEASED, IN_PROGRESS, None) is None
+
+
+# ---------------------------------------------------------------------------
+# Phần B: bộ lý do, trạng thái sau, chuyển trực tiếp, chọn RTG.
+# ---------------------------------------------------------------------------
+
+
+def test_reason_codes():
+    assert {code.value for code in ReasonCode} == {
+        "HELD",
+        "BURIED",
+        "CASCADE",
+        *(f"HC_{number}" for number in range(1, 9)),
+    }
+    assert hc_reason_code("HC-5") is ReasonCode.HC_5
+
+
+def test_reason_json_round_trip():
+    reason = Reason(code=ReasonCode.HC_2, params={"message": "x"}, root=7)
+
+    data = reason.to_json()
+
+    assert data == {"code": "HC_2", "params": {"message": "x"}, "root": 7}
+    assert Reason.from_json(data) == reason
+    assert reasons_from_json([data, data]) == (reason,)
+    assert reasons_to_json([reason]) == [data]
+    assert blocked_from_json({}) is None
+    assert blocked_from_json(data) == reason
+    assert blocked_to_json(None) == {}
+    assert cascade(3, "L-000003") == Reason(
+        code=ReasonCode.CASCADE,
+        params={"root_code": "L-000003"},
+        root=3,
+    )
+
+
+def test_add_and_remove_keep_one_entry_per_code_and_root():
+    held = Reason(code=ReasonCode.HELD, root=1)
+    hc5 = Reason(code=ReasonCode.HC_5, root=1)
+    other_root = Reason(code=ReasonCode.CASCADE, root=2)
+
+    reasons = add_reason(add_reason((), held), hc5)
+    assert reasons == (held, hc5)
+    # Cùng (code, root), khác tham số: không thêm.
+    same_key = Reason(code=ReasonCode.HELD, params={"a": 1}, root=1)
+    assert add_reason(reasons, same_key) == reasons
+    reasons = add_reason(reasons, other_root)
+    assert remove_reason(reasons, ReasonCode.CASCADE, 2) == (held, hc5)
+    assert remove_reason(reasons, ReasonCode.CASCADE, 9) == reasons
+    assert remove_reason(reasons, ReasonCode.HELD, 1) == (hc5, other_root)
+
+
+def test_state_after_suspends_and_returns_to_where_it_came_from():
+    held = (Reason(code=ReasonCode.HELD, root=1),)
+
+    assert state_after(RELEASED, None, held) == SuspensionState(SUSPENDED, RELEASED)
+    assert state_after(IN_PROGRESS, None, held) == SuspensionState(
+        SUSPENDED,
+        IN_PROGRESS,
+    )
+    assert state_after(SUSPENDED, IN_PROGRESS, held) == SuspensionState(
+        SUSPENDED,
+        IN_PROGRESS,
+    )
+    assert state_after(SUSPENDED, IN_PROGRESS, ()) == SuspensionState(IN_PROGRESS, None)
+    assert state_after(SUSPENDED, RELEASED, ()) == SuspensionState(RELEASED, None)
+    assert state_after(RELEASED, None, ()) == SuspensionState(RELEASED, None)
+    for status in (PLANNING, PENDING, DONE, CANCELLED):
+        with pytest.raises(ValueError, match="không nhận lý do"):
+            state_after(status, None, held)
+    with pytest.raises(ValueError, match="suspended_from"):
+        state_after(SUSPENDED, None, ())
+
+
+def test_cascade_effect_by_status():
+    assert {status: cascade_effect(status) for status in OrderStatus} == {
+        PLANNING: CascadeEffect.BLOCK,
+        PENDING: CascadeEffect.BLOCK,
+        RELEASED: CascadeEffect.SUSPEND,
+        IN_PROGRESS: CascadeEffect.SUSPEND,
+        SUSPENDED: CascadeEffect.SUSPEND,
+        DONE: CascadeEffect.NONE,
+        CANCELLED: CascadeEffect.NONE,
+    }
+
+
+@pytest.mark.parametrize(
+    ("current", "target"),
+    list(itertools.product(NOT_SUSPENDED, OrderStatus)),
+    ids=str,
+)
+def test_direct_transition_refuses_suspended_and_released(current, target):
+    error = direct_transition_error(current, target)
+
+    if (current, target) in ALLOWED and target not in {SUSPENDED, RELEASED}:
+        assert error is None
+    else:
+        assert error is not None
+        assert current.label in error
+        assert target.label in error
+    if (current, target) in {(RELEASED, SUSPENDED), (IN_PROGRESS, SUSPENDED)}:
+        assert "Tạm dừng chỉ qua" in error
+    if (current, target) in {(PLANNING, RELEASED), (PENDING, RELEASED)}:
+        assert "chỉ qua phát hành" in error
+
+
+def test_direct_transition_out_of_suspended_only_cancels():
+    assert (
+        direct_transition_error(SUSPENDED, CANCELLED, suspended_from=RELEASED) is None
+    )
+    error = direct_transition_error(SUSPENDED, RELEASED, suspended_from=RELEASED)
+    assert error is not None
+    assert "Tạm dừng chỉ qua" in error
+
+
+def test_release_only_from_unreleased():
+    assert release_error(PLANNING) is None
+    assert release_error(PENDING) is None
+    for status in (RELEASED, IN_PROGRESS, SUSPENDED, DONE, CANCELLED):
+        assert release_error(status) == (
+            f"Lệnh đang ở trạng thái {status.label}, không chuyển sang Đã phát hành "
+            "được."
+        )
+
+
+ACTIVE_RTG = EquipmentStatus.ACTIVE
+MAINTENANCE = EquipmentStatus.MAINTENANCE
+
+
+@pytest.mark.parametrize(
+    ("kind", "block"),
+    [
+        (OrderKind.LOAD, "SRC"),
+        (OrderKind.YARD_OUT, "SRC"),
+        (OrderKind.RESHUFFLE, "SRC"),
+        (OrderKind.TRANSFER, "SRC"),
+        (OrderKind.DISCHARGE, "DST"),
+        (OrderKind.YARD_IN, "DST"),
+    ],
+    ids=str,
+)
+def test_work_block_and_pick_rtg_by_kind(kind, block):
+    table = {"SRC": (7, ACTIVE_RTG), "DST": (8, ACTIVE_RTG)}
+
+    assert work_block(kind, source="SRC", target="DST") == block
+    picked = pick_rtg(
+        kind,
+        source="SRC",
+        target="DST",
+        block_rtgs=table,
+        current=None,
+        pinned=False,
+    )
+    assert picked == table[block][0]
+
+
+def _pick_transfer(table, *, source="F5"):
+    return pick_rtg(
+        OrderKind.TRANSFER,
+        source=source,
+        target="F6",
+        block_rtgs=table,
+        current=3,
+        pinned=False,
+    )
+
+
+def test_pick_rtg_without_an_active_rtg_is_none():
+    assert _pick_transfer({"F5": (7, MAINTENANCE)}) is None
+    assert _pick_transfer({"F5": (None, None)}) is None
+    assert _pick_transfer({}) is None
+    assert _pick_transfer({"F5": (7, ACTIVE_RTG)}, source=None) is None
+
+
+def test_pinned_rtg_is_kept():
+    picked = pick_rtg(
+        OrderKind.TRANSFER,
+        source="F5",
+        target="F6",
+        block_rtgs={"F5": (7, MAINTENANCE)},
+        current=3,
+        pinned=True,
+    )
+    assert picked == 3  # noqa: PLR2004

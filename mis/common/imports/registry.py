@@ -33,6 +33,10 @@ Handler cấp:
 - `extra_roles` (tùy chọn): vai trò ngoài Điều độ/Quản trị được dùng loại này (vd. GATE
   với cờ hải quan, story 3.5). Điều độ/Quản trị dùng mọi loại; ma trận quyền chặn
   vai trò không được gọi API import, pipeline chặn loại theo vai trò (`usable_by`).
+- `refuse_commit` (tùy chọn, story 4.2 phần B): gọi lúc bấm ghi (`commit_import`, trong
+  transaction của lời gọi đó, trước khi xếp task ghi) với các dòng hợp lệ của lần kiểm;
+  ném `DomainError` để từ chối ngay (vd. 409 `BLOCKS_BUSY` của tồn bãi), không xếp gì.
+  Không thay cho kiểm lại lúc ghi: tình trạng có thể đổi trước khi task chạy.
 
 Python thuần: không import django.
 """
@@ -153,6 +157,7 @@ class ImportHandler:
     template_name: str = ""
     wants_context: bool = False
     extra_roles: frozenset[Role] = frozenset()
+    refuse_commit: Callable[[Sequence[ImportRow]], None] | None = None
 
     def __post_init__(self) -> None:
         if not self.kind or not self.kind.replace("_", "").isalnum():

@@ -13,7 +13,9 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    dòng này, và cả hai không giữ khóa nào khác khi khóa nó;
 1c. khóa dòng WorkOrder (`select_for_update`), nhiều dòng thì theo id tăng dần
    (`operations.services`, story 4.2 phần A; AD-28): trước khóa block. Lệnh mới tạo
-   (chưa transaction nào khác thấy) không cần khóa;
+   (chưa transaction nào khác thấy) không cần khóa. Lệnh có id chỉ biết sau khi kiểm
+   (`orphaned`, lệnh nhận CASCADE, lệnh `revalidate` báo; story 4.2 phần B) khóa sau
+   các khóa khác bằng `FOR UPDATE NOWAIT`: bận thì `@entrypoint` chạy lại cả lời gọi;
 2. khóa block `(BLOCK, block_id)`, nhiều block thì theo id tăng dần
    (`yard.services.lock_blocks`);
 3. khóa dòng Container (`select_for_update`), nhiều dòng thì theo id tăng dần
@@ -22,7 +24,8 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    `yard.services.lock_containers_blocks`);
 4. khóa dòng của `catalog`: dòng Equipment, rồi dòng Block, rồi dòng VesselVisit, mỗi
    loại theo id tăng dần (`catalog.services.lock_equipment_rows`,
-   `lock_block_rtg_rows`, `lock_vessel_visit_row`; AD-28);
+   `lock_block_rtg_rows`, `lock_vessel_visit_row`; AD-28). Chọn RTG lúc phát hành lệnh
+   khóa Equipment `FOR SHARE` (`catalog.services.share_block_rtgs`, story 4.2 phần B);
 5. khóa `ADMIN_SET` sau cùng.
 Khóa dòng khác (vd. dòng User) đứng trước `ADMIN_SET`. Khóa dòng WorkOrder (Epic 4,
 bước 1c) và VesselPlan (Epic 6, ngay trước WorkOrder) đứng trước khóa block (AD-28),

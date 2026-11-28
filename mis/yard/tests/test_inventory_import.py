@@ -53,6 +53,7 @@ from mis.yard.models import SlotClaim
 from mis.yard.rules import hc
 from mis.yard.rules.replay import PositionEvent
 from mis.yard.rules.replay import occupancy
+from mis.yard.tests.factories import create_claim
 
 pytestmark = pytest.mark.django_db
 
@@ -561,6 +562,67 @@ def test_unexpected_error_in_batch_two_then_retry_places_everything_once(
     # Không container nào đặt hai lần.
     assert OperationEvent.objects.count() == 250  # noqa: PLR2004
     assert occupancy(logged_events()) == occupied()
+
+
+# ---------------------------------------------------------------------------
+# Block bận: 409 BLOCKS_BUSY (story 4.2 phần B).
+# ---------------------------------------------------------------------------
+
+
+def test_io_commit_is_refused_when_a_block_of_the_file_has_a_reservation(admin):
+    checked = validated(admin, [row(A, "F5-40-1-1"), row(B, "F2-41-1-1")])
+    held = create_container(container_number(9), vgm_kg=20_000)
+    create_claim(held, "F5-10-1-1", "RESERVED", seq=1, holder_order_id=77)
+
+    response = commit(admin, checked["id"])
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    body = response.json()
+    assert body["code"] == "BLOCKS_BUSY"
+    assert body["message"] == (
+        "Block F5 đang có lệnh chưa xong, chưa import tồn bãi được. Chờ lệnh xong "
+        "hoặc hủy lệnh rồi thử lại."
+    )
+    # Không xếp task ghi, không ghi gì.
+    assert run_worker() == 0
+    after = get_import(admin, checked["id"])
+    assert after["phase"] == "VALIDATED"
+    assert after["can_commit"] is True
+    assert not Container.objects.filter(number__in=[A, B]).exists()
+
+
+def test_leaving_container_makes_its_block_busy_and_codes_follow_the_map(
+    admin,
+    system_place,
+):
+    checked = validated(admin, [row(A, "F5-40-1-1"), row(B, "F2-41-1-1")])
+    leaving = system_place(C, "F2-10-1-1")
+    SlotClaim.objects.filter(container=leaving).update(leaving_order_id=55)
+    held = create_container(container_number(9), vgm_kg=20_000)
+    create_claim(held, "F5-10-1-1", "RESERVED", seq=1, holder_order_id=77)
+
+    response = commit(admin, checked["id"])
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json()["message"].startswith("Block F2, F5 đang có lệnh chưa xong")
+
+
+def test_block_busy_when_the_batch_locks_fails_the_commit_and_writes_nothing(admin):
+    checked = validated(admin, [row(A, "F5-40-1-1"), row(B, "F2-41-1-1")])
+    response = commit(admin, checked["id"])
+    assert response.status_code == HTTPStatus.ACCEPTED, response.json()
+    # Lệnh giữ ô ở F5 sau lúc bấm ghi, trước khi worker chạy lô.
+    held = create_container(container_number(9), vgm_kg=20_000)
+    create_claim(held, "F5-10-1-1", "RESERVED", seq=1, holder_order_id=77)
+
+    assert run_worker() == 1
+
+    body = get_import(admin, checked["id"])
+    assert body["phase"] == "FAILED"
+    assert body["error"]["code"] == "BLOCKS_BUSY"
+    assert "F5" in body["error"]["message"]
+    assert not Container.objects.filter(number__in=[A, B]).exists()
+    assert not ImportCommitBatch.objects.exists()
 
 
 def test_one_thousand_rows_are_written_within_thirty_seconds(admin):

@@ -1,4 +1,5 @@
-"""Lệnh tác nghiệp (story 4.2 phần A): `create_order`, `transition_order`,
+"""Lệnh tác nghiệp (story 4.2 phần A, cập nhật theo phần B): `create_order`,
+`transition_order`, `release_order`,
 `cancel_order` và `_set_target` của `operations.services`.
 
 Mọi dòng của bảng I/O trong spec, cộng bất biến claim (kiểm sau mọi test), đồng thời
@@ -13,7 +14,6 @@ from __future__ import annotations
 import re
 import threading
 from typing import TYPE_CHECKING
-from typing import Any
 
 import pytest
 from django.db import connection
@@ -21,75 +21,48 @@ from django.db import connections
 from django.test.utils import CaptureQueriesContext
 
 from mis.audit.models import AuditEntry
-from mis.audit.rules.events import EventCause
 from mis.catalog.tests.factories import create_default_blocks
 from mis.common.actors import SYSTEM
 from mis.common.actors import user_actor
-from mis.common.entrypoint import entrypoint
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.roles import Role
-from mis.common.rules.slot import Slot
 from mis.containers.tests.factories import container_number
 from mis.containers.tests.factories import create_container
 from mis.identity.tests.factories import UserFactory
 from mis.operations import services
-from mis.operations.models import ORDER_TARGET
 from mis.operations.models import OrderDependency
 from mis.operations.models import WorkOrder
-from mis.operations.rules.work_order import HOLDS_TARGET
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderOrigin
 from mis.operations.rules.work_order import OrderStatus
-from mis.operations.rules.work_order import TargetSource
+from mis.operations.tests.orders import MANUAL
+from mis.operations.tests.orders import TRANSFER
+from mis.operations.tests.orders import S
+from mis.operations.tests.orders import assert_claims_match_orders
+from mis.operations.tests.orders import create
+from mis.operations.tests.orders import leaving_of
+from mis.operations.tests.orders import move_to
+from mis.operations.tests.orders import placed
+from mis.operations.tests.orders import refused
+from mis.operations.tests.orders import reserved_at
+from mis.operations.tests.orders import row
+from mis.operations.tests.orders import run
 from mis.yard import services as yard_services
-from mis.yard.models import CLAIM_SLOT
 from mis.yard.models import SlotClaim
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from mis.common.actors import Actor
-    from mis.containers.models import Container
 
 pytestmark = pytest.mark.django_db
 
-S = Slot.parse
-TRANSFER = OrderKind.TRANSFER
-MANUAL = TargetSource.MANUAL
 RELEASED = OrderStatus.RELEASED
 IN_PROGRESS = OrderStatus.IN_PROGRESS
 SUSPENDED = OrderStatus.SUSPENDED
 DONE = OrderStatus.DONE
 CANCELLED = OrderStatus.CANCELLED
-
-
-@entrypoint
-def run[R](call: Callable[[], R]) -> R:
-    return call()
-
-
-def assert_claims_match_orders() -> None:
-    """Bất biến (AD-6, AD-9): lệnh ở `HOLDS_TARGET` có ô đích thì có đúng một claim
-    `RESERVED` cùng ô, cùng container, `holder_order_id` là lệnh; lệnh ngoài tập đó thì
-    không có claim; mọi claim `RESERVED` thuộc một lệnh."""
-    reserved = list(SlotClaim.objects.filter(kind="RESERVED").select_related("block"))
-    orders = list(WorkOrder.objects.select_related("target_block"))
-    for order in orders:
-        held = [claim for claim in reserved if claim.holder_order_id == order.pk]
-        if order.status in HOLDS_TARGET and order.target_block_id is not None:
-            assert len(held) == 1, order.code
-            (claim,) = held
-            assert CLAIM_SLOT.to_slot(claim, claim.block.code) == ORDER_TARGET.to_slot(
-                order,
-                order.target_block.code,
-            ), order.code
-            assert claim.container_id == order.container_id
-        else:
-            assert held == [], order.code
-    assert {claim.holder_order_id for claim in reserved} <= {
-        order.pk for order in orders
-    }
 
 
 @pytest.fixture(autouse=True)
@@ -102,69 +75,9 @@ def _yard(db, settings):
 
 @pytest.fixture
 def actor(db) -> Actor:
-    return user_actor(UserFactory.create(username="dieu.do", role=Role.DISPATCHER_ADMIN))
-
-
-def placed(serial: int, code: str) -> Container:
-    box = create_container(container_number(serial), vgm_kg=20_000)
-    run(
-        lambda: yard_services.place(
-            user_actor(UserFactory.create()),
-            container_id=box.pk,
-            slot=S(code),
-            cause=EventCause.SEED,
-        ),
+    return user_actor(
+        UserFactory.create(username="dieu.do", role=Role.DISPATCHER_ADMIN),
     )
-    return box
-
-
-def create(
-    actor: Actor,
-    container: Container,
-    target: str | None,
-    kind: OrderKind = TRANSFER,
-) -> services.OrderOutcome:
-    return services.create_order(
-        actor,
-        kind,
-        container.pk,
-        OrderOrigin.DISPATCHER,
-        None if target is None else S(target),
-        None if target is None else MANUAL,
-    )
-
-
-def move_to(
-    actor: Actor,
-    order: services.WorkOrderView,
-    *statuses: OrderStatus,
-) -> services.WorkOrderView:
-    for status in statuses:
-        order = services.transition_order(actor, order.id, status, order.version).order
-    return order
-
-
-def refused(call: Callable[[], object]) -> DomainError:
-    with pytest.raises(DomainError) as caught:
-        call()
-    return caught.value
-
-
-def reserved_at(code: str) -> SlotClaim | None:
-    slot = S(code)
-    return SlotClaim.objects.filter(
-        kind="RESERVED",
-        block__code=slot.block_code,
-        **CLAIM_SLOT.lookup(slot),
-    ).first()
-
-
-def leaving_of(container: Container) -> int | None:
-    return SlotClaim.objects.get(container=container, kind="OCCUPIED").leaving_order_id
-
-
-def row(order: services.WorkOrderView) -> dict[str, Any]:
-    return WorkOrder.objects.filter(pk=order.id).values().get()
 
 
 # ---------------------------------------------------------------------------
@@ -206,9 +119,9 @@ def test_io_create_transfer_then_release(actor):
     entries = AuditEntry.objects.filter(object_id=order.id, object_type="WorkOrder")
     assert list(entries.order_by("pk").values_list("action", "object_code")) == [
         ("WORK_ORDER_CREATE", order.code),
-        ("WORK_ORDER_STATUS", order.code),
+        ("WORK_ORDER_RELEASE", order.code),
     ]
-    status_entry = entries.get(action="WORK_ORDER_STATUS")
+    status_entry = entries.get(action="WORK_ORDER_RELEASE")
     assert status_entry.before["status"] == "PLANNING"
     assert status_entry.after["status"] == "RELEASED"
     assert status_entry.after["target"] == "F6-12-3-1"
@@ -228,7 +141,13 @@ def test_io_slot_just_taken_is_slot_taken_and_the_loser_writes_nothing(actor):
     before = row(second)
     audit_count = AuditEntry.objects.count()
 
-    error = refused(lambda: move_to(actor, second, RELEASED))
+    # Giữ ô thẳng qua `_set_target` (không qua kiểm phát hành): 409 SLOT_TAKEN.
+    def reserve() -> None:
+        order = services._lock_order(second.id)  # noqa: SLF001
+        order.status = "PENDING_APPROVAL"
+        services._set_target(order, S("F6-12-3-1"), MANUAL)  # noqa: SLF001
+
+    error = refused(lambda: run(reserve))
 
     assert error.code == ErrorCode.SLOT_TAKEN
     assert error.message == "Ô F6-12-3-1 vừa được gán cho lệnh khác. Chọn ô khác."
@@ -238,8 +157,16 @@ def test_io_slot_just_taken_is_slot_taken_and_the_loser_writes_nothing(actor):
 
 
 def test_io_stacked_reservation_rests_on_the_order_below(actor):
-    a = move_to(actor, create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order, RELEASED)
-    b = move_to(actor, create(actor, placed(2, "F5-32-2-1"), "F6-12-3-2").order, RELEASED)
+    a = move_to(
+        actor,
+        create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order,
+        RELEASED,
+    )
+    b = move_to(
+        actor,
+        create(actor, placed(2, "F5-32-2-1"), "F6-12-3-2").order,
+        RELEASED,
+    )
 
     def edges() -> list[tuple[int, int, str]]:
         return list(
@@ -261,13 +188,26 @@ def test_io_stacked_reservation_rests_on_the_order_below(actor):
 def test_cancelling_the_order_below_orphans_the_order_on_top_and_drops_its_edge(
     actor,
 ):
-    a = move_to(actor, create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order, RELEASED)
-    b = move_to(actor, create(actor, placed(2, "F5-32-2-1"), "F6-12-3-2").order, RELEASED)
+    a = move_to(
+        actor,
+        create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order,
+        RELEASED,
+    )
+    b = move_to(
+        actor,
+        create(actor, placed(2, "F5-32-2-1"), "F6-12-3-2").order,
+        RELEASED,
+    )
 
     outcome = services.cancel_order(actor, a.id, a.version, "Đổi kế hoạch")
 
     assert outcome.orphaned == (b.id,)
-    assert not OrderDependency.objects.filter(order_id=b.id, depends_on_id=a.id).exists()
+    assert not OrderDependency.objects.filter(
+        order_id=b.id,
+        depends_on_id=a.id,
+    ).exists()
+    # Phần B: lệnh mất chỗ tựa bị tạm dừng HC_2.
+    assert WorkOrder.objects.get(pk=b.id).status == "SUSPENDED"
 
 
 def test_create_returns_the_orders_orphaned_by_marking_the_container_leaving(actor):
@@ -283,6 +223,7 @@ def test_create_returns_the_orders_orphaned_by_marking_the_container_leaving(act
 
     assert created.orphaned == (yard_in.id,)
     assert leaving_of(box) == created.order.id
+    assert WorkOrder.objects.get(pk=yard_in.id).status == "SUSPENDED"
 
 
 def test_non_leaving_order_for_a_container_with_an_active_order_is_refused(actor):
@@ -309,8 +250,9 @@ def test_optional_reason_of_a_transition_is_recorded(actor):
     first = create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order
     second = create(actor, placed(2, "F5-32-2-1"), "F6-13-3-1").order
 
-    services.transition_order(actor, first.id, RELEASED, first.version, "  x  ")
-    services.transition_order(actor, second.id, RELEASED, second.version, "   ")
+    pending = OrderStatus.PENDING_APPROVAL
+    services.transition_order(actor, first.id, pending, first.version, "  x  ")
+    services.transition_order(actor, second.id, pending, second.version, "   ")
 
     reasons = dict(
         AuditEntry.objects.filter(action="WORK_ORDER_STATUS").values_list(
@@ -328,8 +270,16 @@ def test_system_actor_creates_an_order_without_created_by():
 
 
 def test_io_moving_a_target_with_an_order_resting_on_it_orphans_that_order(actor):
-    a = move_to(actor, create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order, RELEASED)
-    b = move_to(actor, create(actor, placed(2, "F5-32-2-1"), "F6-12-3-2").order, RELEASED)
+    a = move_to(
+        actor,
+        create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order,
+        RELEASED,
+    )
+    b = move_to(
+        actor,
+        create(actor, placed(2, "F5-32-2-1"), "F6-12-3-2").order,
+        RELEASED,
+    )
     new = S("F6-20-1-1")
 
     def retarget() -> tuple[int, ...]:
@@ -340,7 +290,11 @@ def test_io_moving_a_target_with_an_order_resting_on_it_orphans_that_order(actor
 
     assert orphaned == (b.id,)
     moved = row(a)
-    assert (moved["target_bay"], moved["target_row"], moved["target_tier"]) == (20, 1, 1)
+    assert (moved["target_bay"], moved["target_row"], moved["target_tier"]) == (
+        20,
+        1,
+        1,
+    )
     assert moved["target_version"] == a.target_version + 1
     assert reserved_at("F6-12-3-1") is None
     assert reserved_at("F6-20-1-1").holder_order_id == a.id
@@ -353,13 +307,24 @@ def test_io_reserving_on_a_leaving_container_is_hc2_and_writes_nothing(actor):
     create(actor, below, "F6-12-3-1")
     incoming = create_container(container_number(2), vgm_kg=20_000)
     order = create(actor, incoming, "F5-31-2-2", kind=OrderKind.YARD_IN).order
-    before = row(order)
 
-    error = refused(lambda: move_to(actor, order, RELEASED))
+    # Phát hành: bị chặn HC-2 (phần B), không có claim.
+    outcome = services.release_order(actor, order.id, order.version)
+
+    assert outcome.released is False
+    assert outcome.order.status is OrderStatus.PLANNING
+    assert outcome.order.blocked_reason.code == "HC_2"
+    assert reserved_at("F5-31-2-2") is None
+
+    # Giữ ô thẳng qua `yard.reserve`: 409 HC_VIOLATION (HC-2), không ghi gì.
+    error = refused(
+        lambda: run(
+            lambda: yard_services.reserve(order.id, incoming.pk, S("F5-31-2-2")),
+        ),
+    )
 
     assert error.code == ErrorCode.HC_VIOLATION
     assert [item["code"] for item in error.hc_violations] == ["HC-2"]
-    assert row(order) == before
     assert reserved_at("F5-31-2-2") is None
 
 
@@ -399,7 +364,11 @@ def test_io_cancel_a_released_order(actor):
 
 @pytest.mark.parametrize("reason", [None, "", "   "])
 def test_io_cancel_without_a_reason_is_reason_required(actor, reason):
-    order = move_to(actor, create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order, RELEASED)
+    order = move_to(
+        actor,
+        create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order,
+        RELEASED,
+    )
     before = row(order)
 
     error = refused(
@@ -485,7 +454,11 @@ def test_io_suspended_resumes_only_to_where_it_came_from(actor):
 
 
 def test_io_stale_version_is_refused(actor):
-    order = move_to(actor, create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order, RELEASED)
+    order = move_to(
+        actor,
+        create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order,
+        RELEASED,
+    )
     before = row(order)
 
     error = refused(
@@ -510,7 +483,8 @@ def test_missing_order_is_not_found(actor):
 
 
 def test_order_without_a_target_releases_without_a_claim(actor):
-    order = create(actor, placed(1, "F5-31-2-1"), None, kind=OrderKind.YARD_OUT).order
+    box = placed(1, "F5-31-2-1", customs_status="CLEARED")
+    order = create(actor, box, None, kind=OrderKind.YARD_OUT).order
 
     released = move_to(actor, order, RELEASED)
 
@@ -558,16 +532,18 @@ def test_two_orders_reserving_one_slot_at_once_exactly_one_wins(actor):
 
     results = _race(
         [
-            lambda: services.transition_order(actor, first.id, RELEASED, 1),
-            lambda: services.transition_order(actor, second.id, RELEASED, 1),
+            lambda: services.release_order(actor, first.id, 1),
+            lambda: services.release_order(actor, second.id, 1),
         ],
     )
 
-    won = [result for result in results if isinstance(result, services.OrderOutcome)]
-    lost = [result for result in results if isinstance(result, DomainError)]
+    assert not [result for result in results if isinstance(result, DomainError)]
+    won = [result for result in results if result.released]
+    lost = [result for result in results if not result.released]
     assert len(won) == 1
     assert len(lost) == 1
-    assert lost[0].code == ErrorCode.SLOT_TAKEN
+    # Kiểm lúc phát hành thấy ô vừa bị lệnh kia giữ: HC-1, lệnh ở lại PLANNING.
+    assert lost[0].order.blocked_reason.code == "HC_1"
     winner = won[0].order.id
     claim = reserved_at("F6-12-3-1")
     assert claim.holder_order_id == winner
@@ -579,7 +555,7 @@ def test_transition_locks_the_order_then_blocks_then_the_container(actor):
     order = create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order
 
     with CaptureQueriesContext(connection) as queries:
-        services.transition_order(actor, order.id, RELEASED, order.version)
+        services.release_order(actor, order.id, order.version)
 
     sql = [query["sql"] for query in queries.captured_queries]
 

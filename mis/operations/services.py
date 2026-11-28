@@ -31,6 +31,13 @@ Lệnh tác nghiệp (story 4.2 phần A): `operations` sở hữu WorkOrder và
 ô đích) qua `yard.reserve`/`release_reservation`. Hàm lõi `create_order_core`,
 `transition_core`, `cancel_order_core` (mỗi hàm một vỏ `@entrypoint`) cho story sau
 gọi; chưa có API. Thứ tự khóa: dòng WorkOrder, rồi block, rồi dòng Container.
+
+Lệnh tác nghiệp (story 4.2 phần B): tạm dừng và gỡ lý do chỉ qua `suspend_core` /
+`unsuspend_core` (bộ lý do và CASCADE ở `operations.rules.work_order`); lệnh
+`orphaned` của tạo, hủy, chuyển trạng thái, phát hành bị tạm dừng `HC_2` trong cùng
+transaction (khóa NOWAIT); `release_core` kiểm HC, điều kiện, bị đè rồi chọn RTG
+(`pick_rtg`, Equipment `FOR SHARE`); `on_facts_changed` tạm dừng lệnh có claim
+`RESERVED` vi phạm HC.
 """
 
 from __future__ import annotations
@@ -40,6 +47,7 @@ from typing import TYPE_CHECKING
 
 from django.db import IntegrityError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from mis.audit import services as audit_services
@@ -47,6 +55,7 @@ from mis.catalog import services as catalog_services
 from mis.catalog.rules import equipment as equipment_rules
 from mis.catalog.rules import vessel_visit as visit_rules
 from mis.common import services as common_services
+from mis.common.actors import SYSTEM
 from mis.common.actors import ActorKind
 from mis.common.codes import CodePrefix
 from mis.common.codes import next_code
@@ -597,14 +606,17 @@ class FactsReaction:
 
 def lock_container_facts(container_id: int) -> None:
     """Khóa trước của `gate.services.update_container_facts` (hàm lõi): khóa block của
-    claim `OCCUPIED` (nếu có) rồi dòng Container (`yard.services.lock_container_block`,
-    thứ tự ở `common/locks.py`). Lượt không tồn tại: 404 `NOT_FOUND`."""
-    yard_services.lock_container_block(container_id)
+    claim `OCCUPIED` và mọi claim `RESERVED` (story 4.2 phần B: `revalidate` kiểm cả
+    claim giữ chỗ) của lượt, rồi dòng Container
+    (`yard.services.lock_container_claim_blocks`, thứ tự ở `common/locks.py`). Lượt
+    không tồn tại: 404 `NOT_FOUND`."""
+    yard_services.lock_container_claim_blocks(container_id)
 
 
 def lock_containers_facts(container_ids: Iterable[int]) -> None:
     """Khóa trước của một lô import cờ hải quan (hàm lõi; `gate.imports`, story 3.5),
-    trước khi đọc snapshot: khóa block của claim `OCCUPIED` của mọi lượt (id tăng), rồi
+    trước khi đọc snapshot: khóa block của claim `OCCUPIED` và `RESERVED` của mọi lượt
+    (id tăng), rồi
     dòng Container của mọi lượt (id tăng), đọc lại claim trong khóa và thử lại khi lệch
     (`yard.services.lock_containers_blocks`, thứ tự ở `common/locks.py`). Mỗi dòng sau
     đó gọi `gate.services.update_container_facts_core`, khóa lại cùng block và dòng
@@ -627,12 +639,24 @@ def on_facts_changed(container_id: int) -> FactsReaction:
     1. `yard.services.revalidate`: claim `OCCUPIED` vi phạm HC với dữ kiện mới thì mở
        (hoặc thay) Alert HC_VIOLATION kèm mã HC; hết vi phạm thì tự gỡ Alert đó; dữ
        kiện không bị từ chối.
-    2. Đọc điều kiện của lượt sau bước 1 (`MIS_MAX_VGM_KG`).
-    Epic sau gắn thêm phản ứng ở đây mà không đổi chữ ký: Epic 4 claim `RESERVED` vi
-    phạm thì tạm dừng lệnh; Epic 6 lệnh xếp tàu `HELD` hết vướng thì phát hành.
+    2. Claim `RESERVED` của lượt nay vi phạm HC (`reserved_violations` của bước 1;
+       story 4.2 phần B): lệnh giữ claim đó bị tạm dừng với mã HC tương ứng
+       (`suspend_core`, tác nhân SYSTEM, khóa NOWAIT). Hết vi phạm thì không tự gỡ.
+    3. Đọc điều kiện của lượt sau bước 1 (`MIS_MAX_VGM_KG`).
+    Epic sau gắn thêm phản ứng ở đây mà không đổi chữ ký: Epic 6 lệnh xếp tàu `HELD`
+    hết vướng thì phát hành.
     """
     require_transaction()
     revalidation = yard_services.revalidate(container_id)
+    for order_id, violation in sorted(revalidation.reserved_violations.items()):
+        suspend_core(
+            [order_id],
+            order_rules.Reason(
+                code=order_rules.hc_reason_code(violation.code),
+                params={"message": violation.message},
+            ),
+            actor=SYSTEM,
+        )
     facts = containers_services.panel_facts([container_id])[container_id]
     return FactsReaction(
         alerts_opened=revalidation.alerts_opened,
@@ -1007,9 +1031,20 @@ AUDIT_OBJECT_WORK_ORDER = "WorkOrder"
 ACTION_WORK_ORDER_CREATE = "WORK_ORDER_CREATE"
 ACTION_WORK_ORDER_STATUS = "WORK_ORDER_STATUS"
 ACTION_WORK_ORDER_CANCEL = "WORK_ORDER_CANCEL"
+# Phần B: phát hành đạt, phát hành bị chặn (`blocked_reason`), thêm lý do (tạm dừng
+# hoặc bị chặn do lan), gỡ lý do.
+ACTION_WORK_ORDER_RELEASE = "WORK_ORDER_RELEASE"
+ACTION_WORK_ORDER_BLOCK = "WORK_ORDER_BLOCK"
+ACTION_WORK_ORDER_SUSPEND = "WORK_ORDER_SUSPEND"
+ACTION_WORK_ORDER_UNSUSPEND = "WORK_ORDER_UNSUSPEND"
+# Chỉ `blocked_reason` của lệnh chưa phát hành đổi (trạng thái giữ nguyên): gỡ mục.
+ACTION_WORK_ORDER_UNBLOCK = "WORK_ORDER_UNBLOCK"
 # Trường của 422 khi ô đích thuộc block không có.
 TARGET_FIELD = "target"
+TARGET_MISSING = "Lệnh chưa có ô đích."
 CONTAINER_HAS_ORDER_MESSAGE = "Container {number} đã có lệnh {code} đang hoạt động."
+# Lệnh tạm dừng vì claim giữ chỗ mất chỗ tựa (HC-2) do lệnh mã `{code}`.
+ORPHANED_MESSAGE = "Ô giữ chỗ mất chỗ tựa do lệnh {code}."
 
 
 @dataclass(frozen=True, slots=True)
@@ -1026,18 +1061,23 @@ class WorkOrderView:
     target_source: order_rules.TargetSource | None
     target_version: int
     rtg_id: int | None
+    rtg_pinned: bool
+    blocked_reason: order_rules.Reason | None
+    suspend_reasons: tuple[order_rules.Reason, ...]
     suspended_from: order_rules.OrderStatus | None
     version: int
 
 
 @dataclass(frozen=True, slots=True)
 class OrderOutcome:
-    """Kết quả của một thao tác trên lệnh: lệnh sau thao tác, và id các lệnh có claim
-    `RESERVED` vừa mất chỗ tựa (`orphaned`, HC-2). Phần A chỉ trả về; phần B tạm dừng
-    các lệnh đó trong cùng transaction."""
+    """Kết quả của một thao tác trên lệnh: lệnh sau thao tác, id các lệnh có claim
+    `RESERVED` vừa mất chỗ tựa (`orphaned`, HC-2; đã bị tạm dừng trong cùng
+    transaction), và với phát hành (`release_core`) thì lệnh đã phát hành chưa
+    (`released`; None ở thao tác khác)."""
 
     order: WorkOrderView
     orphaned: tuple[int, ...] = ()
+    released: bool | None = None
 
 
 def _target_slot(order: WorkOrder) -> Slot | None:
@@ -1066,6 +1106,9 @@ def _view(order: WorkOrder) -> WorkOrderView:
         ),
         target_version=order.target_version,
         rtg_id=order.rtg_id,
+        rtg_pinned=order.rtg_pinned,
+        blocked_reason=order_rules.blocked_from_json(order.blocked_reason),
+        suspend_reasons=order_rules.reasons_from_json(order.suspend_reasons),
         suspended_from=(
             None
             if order.suspended_from is None
@@ -1076,8 +1119,8 @@ def _view(order: WorkOrder) -> WorkOrderView:
 
 
 def _audit_state(order: WorkOrder) -> dict[str, object]:
-    """Trước/sau của nhật ký lệnh: trạng thái, ô đích, phiên bản (không dữ liệu cá
-    nhân)."""
+    """Trước/sau của nhật ký lệnh: trạng thái, ô đích, RTG, lý do, phiên bản (không dữ
+    liệu cá nhân)."""
     slot = _target_slot(order)
     return {
         "kind": order.kind,
@@ -1087,6 +1130,10 @@ def _audit_state(order: WorkOrder) -> dict[str, object]:
         "target": None if slot is None else str(slot),
         "target_source": order.target_source,
         "target_version": order.target_version,
+        "rtg_id": order.rtg_id,
+        "rtg_pinned": order.rtg_pinned,
+        "blocked_reason": dict(order.blocked_reason or {}),
+        "suspend_reasons": list(order.suspend_reasons or []),
         "suspended_from": order.suspended_from,
         "version": order.version,
     }
@@ -1139,8 +1186,8 @@ def _set_target(
       `target`.
     - Thay các cạnh `STACK` của lệnh bằng `rests_on` mới; ô đổi hoặc claim bị nhả thì
       xóa cạnh `STACK` của các lệnh đang tựa lên lệnh này.
-    Trả id các lệnh có claim `RESERVED` vừa mất chỗ tựa (`orphaned`); phần B tạm dừng
-    chúng, phần A chỉ trả về.
+    Trả id các lệnh có claim `RESERVED` vừa mất chỗ tựa (`orphaned`); bên gọi tạm dừng
+    chúng (`_suspend` với `HC_2`) trong cùng transaction.
     """
     require_transaction()
     block_id = None
@@ -1202,6 +1249,414 @@ def _optional_reason(reason: str | None) -> str:
     return common_services.clean_reason(reason)
 
 
+# ---------------------------------------------------------------------------
+# Tạm dừng, CASCADE và gỡ lý do (FR-12, AD-9, AD-28; story 4.2 phần B). Chỉ hai lõi
+# `suspend_core`/`unsuspend_core` (và `_end_suspension` khi lệnh kết thúc) ghi
+# `suspend_reasons` và đưa lệnh vào hay ra `SUSPENDED`.
+# ---------------------------------------------------------------------------
+
+
+def _lock_orders_nowait(order_ids: Iterable[int]) -> dict[int, WorkOrder]:
+    """Khóa dòng các lệnh có id chỉ biết sau khi kiểm (`orphaned`, lệnh phụ thuộc, lệnh
+    `revalidate` báo; AD-28): `SELECT … FOR UPDATE NOWAIT` theo id tăng, bọc savepoint.
+    Dòng đang bị transaction khác khóa thì 55P03 đi lên `@entrypoint`: chạy lại cả lời
+    gọi một lần, rồi 409 `CONFLICT_RETRY`. Id không có thì không có trong kết quả."""
+    ids = sorted(set(order_ids))
+    if not ids:
+        return {}
+    with transaction.atomic():
+        rows = list(
+            WorkOrder.objects.select_for_update(nowait=True)
+            .filter(pk__in=ids)
+            .order_by("pk"),
+        )
+    return {row.pk: row for row in rows}
+
+
+class _Suspension:
+    """Một lượt thêm hay gỡ lý do: tác nhân của nhật ký, các dòng WorkOrder đã khóa
+    (mỗi lệnh một object, để hai bước không ghi đè nhau), id các lệnh đã ghi."""
+
+    def __init__(self, actor: Actor, seed: Iterable[WorkOrder] = ()) -> None:
+        self.actor = actor
+        self.orders: dict[int, WorkOrder] = {order.pk: order for order in seed}
+        self.changed: list[int] = []
+
+    def lock(self, order_ids: Iterable[int]) -> dict[int, WorkOrder]:
+        ids = set(order_ids)
+        self.orders |= _lock_orders_nowait(ids - set(self.orders))
+        return {order_id: self.orders[order_id] for order_id in ids & set(self.orders)}
+
+    def write(self, order: WorkOrder, before: dict[str, object], action: str) -> None:
+        """Ghi lý do và trạng thái của lệnh, `version` + 1, nhật ký."""
+        order.version += 1
+        _save(
+            order,
+            "status",
+            "suspended_from",
+            "suspend_reasons",
+            "blocked_reason",
+            "version",
+        )
+        audit_services.record(
+            self.actor,
+            action=action,
+            object_type=AUDIT_OBJECT_WORK_ORDER,
+            object_id=order.pk,
+            object_code=order.code,
+            before=before,
+            after=_audit_state(order),
+        )
+        if order.pk not in self.changed:
+            self.changed.append(order.pk)
+
+
+def _set_reasons(order: WorkOrder, reasons: tuple[order_rules.Reason, ...]) -> None:
+    """Tập lý do tạm dừng mới của lệnh, kèm trạng thái và `suspended_from` theo
+    `order_rules.state_after` (chưa lưu)."""
+    state = order_rules.state_after(
+        order_rules.OrderStatus(order.status),
+        None
+        if order.suspended_from is None
+        else order_rules.OrderStatus(order.suspended_from),
+        reasons,
+    )
+    order.suspend_reasons = order_rules.reasons_to_json(reasons)
+    order.status = state.status.value
+    order.suspended_from = (
+        None if state.suspended_from is None else state.suspended_from.value
+    )
+
+
+def _add_reason(
+    run: _Suspension,
+    order: WorkOrder,
+    reason: order_rules.Reason,
+) -> bool:
+    """Thêm `reason` cho một lệnh đã khóa: lệnh đã phát hành nhận mục trong
+    `suspend_reasons` (vào `SUSPENDED` nếu chưa); lệnh chưa phát hành nhận
+    `blocked_reason` khi đang trống; lệnh đã kết thúc không nhận. Nhật ký
+    `WORK_ORDER_SUSPEND` (đổi `suspend_reasons`) hoặc `WORK_ORDER_BLOCK` (chỉ đổi
+    `blocked_reason`). True khi có ghi."""
+    effect = order_rules.cascade_effect(order_rules.OrderStatus(order.status))
+    before = _audit_state(order)
+    if effect is order_rules.CascadeEffect.SUSPEND:
+        current = order_rules.reasons_from_json(order.suspend_reasons)
+        after = order_rules.add_reason(current, reason)
+        if after == current:
+            return False
+        _set_reasons(order, after)
+        action = ACTION_WORK_ORDER_SUSPEND
+    elif effect is order_rules.CascadeEffect.BLOCK:
+        if order.blocked_reason:
+            return False
+        order.blocked_reason = order_rules.blocked_to_json(reason)
+        action = ACTION_WORK_ORDER_BLOCK
+    else:
+        return False
+    run.write(order, before, action)
+    return True
+
+
+def _neighbors(order_ids: Iterable[int]) -> set[int]:
+    """Lệnh nhận lý do lan từ các lệnh `order_ids`: lệnh phụ thuộc chúng
+    (`OrderDependency.dependents`) và lệnh chúng phục vụ (`serves`). Đọc không khóa."""
+    ids = list(order_ids)
+    dependents = OrderDependency.objects.filter(depends_on_id__in=ids).values_list(
+        "order_id",
+        flat=True,
+    )
+    served = WorkOrder.objects.filter(pk__in=ids, serves__isnull=False).values_list(
+        "serves_id",
+        flat=True,
+    )
+    return set(dependents) | set(served)
+
+
+def _cascade(run: _Suspension, root: WorkOrder) -> None:
+    """Lan `CASCADE{root}` bắc cầu qua lệnh phụ thuộc và lệnh được phục vụ (AD-9): lệnh
+    `RELEASED`/`IN_PROGRESS`/`SUSPENDED` nhận mục trong `suspend_reasons`, lệnh
+    `PLANNING`/`PENDING_APPROVAL` nhận `blocked_reason` nếu đang trống. Lệnh đã kết thúc
+    không nhận và không lan tiếp. Lệnh mới gặp khóa NOWAIT (`_lock_orders_nowait`)."""
+    reason = order_rules.cascade(root.pk, root.code)
+    seen = {root.pk}
+    frontier = [root.pk]
+    while frontier:
+        found = _neighbors(frontier) - seen
+        seen |= found
+        orders = run.lock(found)
+        frontier = []
+        for order_id in sorted(orders):
+            order = orders[order_id]
+            if order_rules.OrderStatus(order.status) in order_rules.TERMINAL:
+                continue
+            _add_reason(run, order, reason)
+            frontier.append(order_id)
+
+
+def _suspend(
+    run: _Suspension,
+    order_ids: Iterable[int],
+    reason: order_rules.Reason,
+) -> None:
+    """Thân của `suspend_core`: mỗi lệnh nhận `reason` (`root` None thì là chính lệnh),
+    lệnh vào (hoặc đang ở) `SUSPENDED` thì lan `CASCADE` sang lệnh phụ thuộc."""
+    orders = run.lock(order_ids)
+    for order_id in sorted(orders):
+        order = orders[order_id]
+        own = reason if reason.root is not None else reason.with_root(order_id)
+        _add_reason(run, order, own)
+        if order.status == order_rules.OrderStatus.SUSPENDED.value:
+            _cascade(run, order)
+
+
+def suspend_core(
+    orders: Iterable[int],
+    reason: order_rules.Reason,
+    *,
+    actor: Actor = SYSTEM,
+) -> tuple[int, ...]:
+    """Thêm lý do `reason` cho các lệnh `orders` (hàm lõi; tạm dừng tự động lúc tạo,
+    hủy, chuyển trạng thái, khi dữ kiện container đổi, và story sau gọi).
+
+    - Mỗi lệnh khóa NOWAIT (id chỉ biết sau khi kiểm, AD-28; 55P03 thì `@entrypoint`
+      chạy lại rồi 409 `CONFLICT_RETRY`). `reason.root` None thì `root` là chính lệnh.
+    - Lệnh `RELEASED`/`IN_PROGRESS`: thêm mục vào `suspend_reasons`, chuyển
+      `SUSPENDED`, `suspended_from` là trạng thái vừa rời; lệnh `SUSPENDED`: thêm mục.
+      Mục cùng (code, root) đã có thì không ghi. Lệnh chưa phát hành nhận
+      `blocked_reason` khi đang trống; lệnh đã kết thúc không nhận.
+    - Lệnh ở `SUSPENDED` lan `CASCADE{root=lệnh}` (`_cascade`).
+    Mỗi lệnh có ghi: `version` + 1, nhật ký `WORK_ORDER_SUSPEND` (tác nhân `actor`).
+    Claim `RESERVED` giữ nguyên. Trả id các lệnh có ghi."""
+    require_transaction()
+    run = _Suspension(actor)
+    _suspend(run, orders, reason)
+    return tuple(run.changed)
+
+
+@entrypoint
+def suspend_orders(
+    orders: Iterable[int],
+    reason: order_rules.Reason,
+    *,
+    actor: Actor,
+) -> tuple[int, ...]:
+    """Vỏ `@entrypoint` của `suspend_core` (tác nhân bắt buộc: thao tác tay không được
+    ghi thành SYSTEM)."""
+    return suspend_core(orders, reason, actor=actor)
+
+
+def _order_code(order_id: int) -> str:
+    return WorkOrder.objects.filter(pk=order_id).values_list(
+        "code",
+        flat=True,
+    ).first() or str(order_id)
+
+
+def _inherited_block(
+    order: WorkOrder,
+    lifted: set[int],
+) -> order_rules.Reason | None:
+    """`blocked_reason` `CASCADE` mà lệnh chưa phát hành `order` vẫn phải mang sau khi
+    mục cũ được gỡ (`blocked_reason` chỉ giữ một mục): lệnh nó phụ thuộc hoặc lệnh phục
+    vụ nó còn tạm dừng hay còn bị chặn do lan. Gốc là chính lệnh đó (lý do riêng) hoặc
+    gốc của mục `CASCADE` của nó; bỏ các gốc vừa được gỡ (`lifted`). Đọc không khóa."""
+    return _cascade_from(_upstream(order), exclude={*lifted, order.pk})
+
+
+def _upstream(order: WorkOrder, extra: Iterable[int] = ()) -> set[int]:
+    """Lệnh phía trên của `order`: lệnh nó phụ thuộc (`dependencies`), lệnh phục vụ nó
+    (`served_by`), và `extra` (vd. `rests_on` dự kiến của ô đích). Đọc không khóa."""
+    return (
+        set(
+            OrderDependency.objects.filter(order=order).values_list(
+                "depends_on_id",
+                flat=True,
+            ),
+        )
+        | set(WorkOrder.objects.filter(serves=order).values_list("pk", flat=True))
+        | set(extra)
+    ) - {order.pk}
+
+
+def _cascade_from(
+    upstream: Iterable[int],
+    *,
+    exclude: set[int],
+) -> order_rules.Reason | None:
+    """Mục `CASCADE` mà lệnh phía dưới của `upstream` phải mang: lệnh phía trên đang
+    tạm dừng (gốc là chính nó nếu có lý do riêng, không thì gốc của mục `CASCADE` của
+    nó) hoặc đang bị chặn do lan (gốc của mục đó); bỏ các gốc trong `exclude`. None khi
+    không có. Đọc không khóa."""
+    rows = WorkOrder.objects.filter(pk__in=set(upstream)).order_by("pk")
+    for other in rows.values("pk", "code", "suspend_reasons", "blocked_reason"):
+        candidates = [
+            (reason.root, reason.params.get("root_code"))
+            if reason.code is order_rules.ReasonCode.CASCADE
+            else (other["pk"], other["code"])
+            for reason in order_rules.reasons_from_json(other["suspend_reasons"])
+        ]
+        blocked = order_rules.blocked_from_json(other["blocked_reason"])
+        if blocked is not None and blocked.code is order_rules.ReasonCode.CASCADE:
+            candidates.append((blocked.root, blocked.params.get("root_code")))
+        for root, code in candidates:
+            if root is None or root in exclude:
+                continue
+            return order_rules.cascade(root, str(code or "") or _order_code(root))
+    return None
+
+
+def _remove_reason(
+    run: _Suspension,
+    order: WorkOrder,
+    code: order_rules.ReasonCode,
+    root: int | None,
+    *,
+    lifted: set[int] | None = None,
+) -> bool:
+    """Gỡ mục (code, root) khỏi `suspend_reasons` (hết lý do thì về `suspended_from`)
+    và khỏi `blocked_reason` của một lệnh đã khóa. `blocked_reason` vừa gỡ được thay
+    bằng mục lan còn hiệu lực từ lệnh phía trên (`_inherited_block`, bỏ các gốc
+    `lifted` vừa được gỡ), nếu có. Nhật ký `WORK_ORDER_UNSUSPEND` (đổi
+    `suspend_reasons`), hoặc khi chỉ `blocked_reason` đổi: `WORK_ORDER_UNBLOCK` (gỡ hẳn)
+    / `WORK_ORDER_BLOCK` (thay bằng mục lan). True khi có ghi."""
+    before = _audit_state(order)
+    action = None
+    current = order_rules.reasons_from_json(order.suspend_reasons)
+    after = order_rules.remove_reason(current, code, root)
+    if after != current:
+        _set_reasons(order, after)
+        action = ACTION_WORK_ORDER_UNSUSPEND
+    blocked = order_rules.blocked_from_json(order.blocked_reason)
+    if blocked is not None and blocked.key == (order_rules.ReasonCode(code), root):
+        inherited = _inherited_block(order, lifted or set())
+        order.blocked_reason = order_rules.blocked_to_json(inherited)
+        if action is None:
+            action = (
+                ACTION_WORK_ORDER_UNBLOCK
+                if inherited is None
+                else ACTION_WORK_ORDER_BLOCK
+            )
+    if action is not None:
+        run.write(order, before, action)
+    return action is not None
+
+
+def _cascade_holders(root: int) -> set[int]:
+    """Lệnh mang mục `CASCADE{root}` trong `suspend_reasons` hoặc `blocked_reason`."""
+    mark = {"code": order_rules.ReasonCode.CASCADE.value, "root": root}
+    return set(
+        WorkOrder.objects.filter(
+            Q(suspend_reasons__contains=[mark]) | Q(blocked_reason__contains=mark),
+        )
+        .exclude(pk=root)
+        .values_list("pk", flat=True),
+    )
+
+
+def _release_root(run: _Suspension, root: int) -> None:
+    """Lệnh `root` hết lý do: gỡ mọi mục `CASCADE{root}` ở lệnh khác (cả
+    `blocked_reason`, thay bằng mục lan còn hiệu lực nếu có); lệnh nào vì thế hết lý do
+    thì về `suspended_from` và các mục `CASCADE` của nó cũng được gỡ (bắc cầu)."""
+    pending = [root]
+    done: set[int] = set()
+    while pending:
+        current = pending.pop(0)
+        if current in done:
+            continue
+        done.add(current)
+        orders = run.lock(_cascade_holders(current))
+        for order_id in sorted(orders):
+            order = orders[order_id]
+            removed = _remove_reason(
+                run,
+                order,
+                order_rules.ReasonCode.CASCADE,
+                current,
+                lifted=done,
+            )
+            if removed and not order.suspend_reasons:
+                pending.append(order_id)
+
+
+def unsuspend_core(
+    order_id: int,
+    code: order_rules.ReasonCode,
+    root: int,
+    *,
+    actor: Actor = SYSTEM,
+) -> OrderOutcome:
+    """Gỡ lý do (code, root) của lệnh `order_id` (hàm lõi; story sau gọi khi hết vướng,
+    vd. chọn ô mới ở 4.7). Không tự gỡ khi dữ kiện hết vi phạm.
+
+    - Khóa dòng lệnh `FOR UPDATE` (bên gọi đã khóa nó theo thứ tự AD-28, hoặc đây là
+      khóa đầu tiên); không có lệnh thì 404. Lệnh khác gặp khóa NOWAIT.
+    - Gỡ mục khỏi `suspend_reasons` (và khỏi `blocked_reason` nếu trùng). Không có mục
+      đó thì không ghi gì.
+    - Lệnh hết lý do thì về đúng `suspended_from`, và mọi mục `CASCADE{root=lệnh}` ở
+      lệnh khác được gỡ (`_release_root`, bắc cầu).
+    Mỗi lệnh có ghi: `version` + 1, nhật ký `WORK_ORDER_UNSUSPEND`."""
+    require_transaction()
+    order = WorkOrder.objects.select_for_update().filter(pk=order_id).first()
+    if order is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    run = _Suspension(actor, [order])
+    if _remove_reason(run, order, code, root) and not order.suspend_reasons:
+        _release_root(run, order.pk)
+    return OrderOutcome(order=_view(order))
+
+
+@entrypoint
+def unsuspend_order(
+    order_id: int,
+    code: order_rules.ReasonCode,
+    root: int,
+    *,
+    actor: Actor,
+) -> OrderOutcome:
+    """Vỏ `@entrypoint` của `unsuspend_core` (tác nhân bắt buộc)."""
+    return unsuspend_core(order_id, code, root, actor=actor)
+
+
+def _end_suspension(order: WorkOrder) -> None:
+    """Lệnh vừa kết thúc (`DONE`, `CANCELLED`; bên gọi đã đổi trạng thái): xóa
+    `suspend_reasons` và `blocked_reason` của nó (lưu ngay; nhật ký của lần chuyển ghi
+    trạng thái sau)."""
+    if order.suspend_reasons or order.blocked_reason:
+        order.suspend_reasons = []
+        order.blocked_reason = {}
+        _save(order, "suspend_reasons", "blocked_reason")
+
+
+def _orphaned_reason(order: WorkOrder) -> order_rules.Reason:
+    """Lý do `HC_2` của lệnh mất chỗ tựa vì thao tác trên `order`."""
+    return order_rules.Reason(
+        code=order_rules.ReasonCode.HC_2,
+        params={
+            "message": ORPHANED_MESSAGE.format(code=order.code),
+            "order_id": order.pk,
+            "order_code": order.code,
+        },
+    )
+
+
+def _suspend_orphaned(
+    actor: Actor,
+    order: WorkOrder,
+    orphaned: Iterable[int],
+) -> _Suspension:
+    """Tạm dừng các lệnh `orphaned` với `HC_2` trong cùng transaction (`_suspend`)."""
+    run = _Suspension(actor, [order])
+    others = [order_id for order_id in orphaned if order_id != order.pk]
+    _suspend(run, others, _orphaned_reason(order))
+    return run
+
+
+# ---------------------------------------------------------------------------
+# Tạo, chuyển trạng thái, phát hành, hủy.
+# ---------------------------------------------------------------------------
+
+
 def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng tên)
     actor: Actor,
     kind: order_rules.OrderKind,
@@ -1222,7 +1677,9 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
        `yard.mark_leaving` (container không nằm trong bãi: 409 `INVALID_TRANSITION`; đã
        có lệnh khác lấy đi: 409 `CONTAINER_HAS_ORDER` nêu mã lệnh đó);
     4. `_set_target(target, source)`: ở `PLANNING` chưa có claim `RESERVED`;
-    5. nhật ký `WORK_ORDER_CREATE`.
+    5. nhật ký `WORK_ORDER_CREATE`;
+    6. lệnh mất chỗ tựa (`orphaned` của bước 3-4) bị tạm dừng với `HC_2`
+       (`_suspend`, khóa NOWAIT).
     `target` có thì phải có `source` (ValueError). Bị từ chối thì không ghi gì.
     """
     require_transaction()
@@ -1277,7 +1734,7 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
                     code=other or error.order_id,
                 ),
             ) from error
-    orphaned = _set_target(order, target, source)
+    orphaned = _merge(leaving, _set_target(order, target, source))
     audit_services.record(
         actor,
         action=ACTION_WORK_ORDER_CREATE,
@@ -1286,7 +1743,8 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
         object_code=order.code,
         after=_audit_state(order),
     )
-    return OrderOutcome(order=_view(order), orphaned=_merge(leaving, orphaned))
+    _suspend_orphaned(actor, order, orphaned)
+    return OrderOutcome(order=_view(order), orphaned=orphaned)
 
 
 @entrypoint
@@ -1313,7 +1771,9 @@ def _apply_transition(
     """Chuyển trạng thái đã khóa và kiểm `version`: luật chuyển (409
     `INVALID_TRANSITION` kèm câu nêu hai trạng thái), `suspended_from`, `version` + 1,
     áp lại `_set_target` với ô hiện có để claim khớp trạng thái mới; vào `DONE` hay
-    `CANCELLED` thì gỡ đánh dấu lấy đi của lệnh (`yard.clear_leaving`); nhật ký."""
+    `CANCELLED` thì gỡ đánh dấu lấy đi (`yard.clear_leaving`) và xóa lý do của lệnh;
+    nhật ký; rồi tạm dừng lệnh `orphaned` với `HC_2`, và lệnh vừa kết thúc thì gỡ mọi
+    mục `CASCADE` của nó ở lệnh khác."""
     current = order_rules.OrderStatus(order.status)
     suspended_from = (
         None
@@ -1332,13 +1792,16 @@ def _apply_transition(
     order.suspended_from = None if after_from is None else after_from.value
     order.version += 1
     _save(order, "status", "suspended_from", "version")
+    ended = to in order_rules.TERMINAL
+    if ended:
+        _end_suspension(order)
     source = (
         None
         if order.target_source is None
         else order_rules.TargetSource(order.target_source)
     )
     orphaned = _set_target(order, _target_slot(order), source)
-    if to in order_rules.TERMINAL:
+    if ended:
         yard_services.clear_leaving(order.pk, order.container_id)
     audit_services.record(
         actor,
@@ -1350,6 +1813,9 @@ def _apply_transition(
         after=_audit_state(order),
         reason=reason,
     )
+    run = _suspend_orphaned(actor, order, orphaned)
+    if ended:
+        _release_root(run, order.pk)
     return OrderOutcome(order=_view(order), orphaned=orphaned)
 
 
@@ -1364,10 +1830,12 @@ def transition_core(
 
     Thứ tự: khóa dòng WorkOrder `FOR UPDATE`, rồi block, rồi dòng Container (AD-28;
     không có lệnh: 404); `version` khác bản hiện tại thì 409 `STALE_VERSION`; luật
-    chuyển của `operations.rules` (sai thì 409 `INVALID_TRANSITION`); ghi trạng thái,
-    `version` + 1, claim khớp trạng thái mới (`_set_target`), nhật ký
-    `WORK_ORDER_STATUS` (kèm `reason` nếu có). `to = CANCELLED` đi qua
-    `cancel_order_core` (bắt buộc lý do). Bị từ chối thì không ghi gì.
+    chuyển trực tiếp của `operations.rules` (`direct_transition_error`; sai thì 409
+    `INVALID_TRANSITION`): vào hay ra `SUSPENDED` chỉ qua `suspend_core` /
+    `unsuspend_core`, vào `RELEASED` chỉ qua `release_core`; ghi trạng thái, `version`
+    + 1, claim khớp trạng thái mới (`_set_target`), nhật ký `WORK_ORDER_STATUS` (kèm
+    `reason` nếu có). `to = CANCELLED` đi qua `cancel_order_core` (bắt buộc lý do). Bị
+    từ chối thì không ghi gì.
     """
     require_transaction()
     to = order_rules.OrderStatus(to)
@@ -1377,6 +1845,16 @@ def transition_core(
     order = _lock_order(order_id)
     if order.version != version:
         raise DomainError(ErrorCode.STALE_VERSION)
+    if error := order_rules.direct_transition_error(
+        order_rules.OrderStatus(order.status),
+        to,
+        suspended_from=(
+            None
+            if order.suspended_from is None
+            else order_rules.OrderStatus(order.suspended_from)
+        ),
+    ):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     return _apply_transition(
         actor,
         order,
@@ -1398,6 +1876,197 @@ def transition_order(
     return transition_core(actor, order_id, to, version, reason)
 
 
+def _upstream_blocker(order: WorkOrder) -> order_rules.Reason | None:
+    """Bước 0 của kiểm phát hành: lệnh phía trên (cạnh phụ thuộc đang có, lệnh phục vụ,
+    và lệnh giữ claim `RESERVED` ngay dưới ô đích, tức `rests_on` mà `_set_target` sẽ
+    ghi; `yard.reservation_rests_on`, chỉ đọc) còn tạm dừng hay bị chặn do lan thì lệnh
+    ở lại với `CASCADE{gốc}` (`_cascade_from`), để gỡ gốc sau đó gỡ luôn mục này."""
+    slot = _target_slot(order)
+    rests_on = (
+        () if slot is None else yard_services.reservation_rests_on(order.pk, slot)
+    )
+    return _cascade_from(_upstream(order, rests_on), exclude={order.pk})
+
+
+def _hc_blocker(order: WorkOrder) -> order_rules.Reason | None:
+    """Bước 1 của kiểm phát hành: ô đích qua HC (`yard.reservation_violations`, chỉ
+    kiểm, loại claim của chính lệnh; ô đã có claim khác là HC-1)."""
+    slot = _target_slot(order)
+    if slot is None:
+        return None
+    violations = yard_services.reservation_violations(
+        order.pk,
+        order.container_id,
+        slot,
+    )
+    if not violations:
+        return None
+    first = violations[0]
+    return order_rules.Reason(
+        code=order_rules.hc_reason_code(first.code),
+        params={"message": first.message, "slot": str(slot)},
+        root=order.pk,
+    )
+
+
+def _held_blocker(order: WorkOrder) -> order_rules.Reason | None:
+    """Bước 2: `LOAD` cần đủ điều kiện xếp, `YARD_OUT` đủ điều kiện giao
+    (`containers.rules.evaluate`; dòng Container đã khóa `FOR UPDATE`, mạnh hơn
+    `FOR SHARE`). Loại khác không kiểm."""
+    kind = order_rules.OrderKind(order.kind)
+    if kind not in {order_rules.OrderKind.LOAD, order_rules.OrderKind.YARD_OUT}:
+        return None
+    eligibility = containers_services.container_eligibility(
+        containers_services.lock_container(order.container_id),
+    )
+    if kind is order_rules.OrderKind.LOAD:
+        ok, reasons = eligibility.load_ok, eligibility.load_reasons
+    else:
+        ok, reasons = eligibility.deliver_ok, eligibility.deliver_reasons
+    if ok:
+        return None
+    return order_rules.Reason(
+        code=order_rules.ReasonCode.HELD,
+        params={
+            "held_reasons": [
+                {"code": item.code.value, "message": item.message} for item in reasons
+            ],
+        },
+        root=order.pk,
+    )
+
+
+def _buried_blocker(order: WorkOrder) -> order_rules.Reason | None:
+    """Bước 3: loại lấy container đi mà container còn bị đè (claim `OCCUPIED` ở tier
+    trên, `yard.buried_by`)."""
+    if order_rules.OrderKind(order.kind) not in order_rules.LEAVING_KINDS:
+        return None
+    above = yard_services.buried_by(order.container_id)
+    if not above:
+        return None
+    return order_rules.Reason(
+        code=order_rules.ReasonCode.BURIED,
+        params={"above": [str(slot) for slot in above]},
+        root=order.pk,
+    )
+
+
+def _release_blocker(order: WorkOrder) -> order_rules.Reason | None:
+    """Mục đầu tiên không đạt của kiểm phát hành (None khi đạt): lệnh phía trên còn
+    tạm dừng (`CASCADE`), rồi HC của ô đích, điều kiện, bị đè, theo thứ tự."""
+    checks = (_upstream_blocker, _hc_blocker, _held_blocker, _buried_blocker)
+    for check in checks:
+        if (reason := check(order)) is not None:
+            return reason
+    return None
+
+
+def _pick_rtg(order: WorkOrder) -> int | None:
+    """RTG của lệnh lúc phát hành (`order_rules.pick_rtg`): block nguồn là block của
+    claim `OCCUPIED` của container, block đích là block của ô đích; RTG phụ trách và
+    trạng thái đọc qua `catalog.share_block_rtgs` (Equipment `FOR SHARE`, sau khóa
+    Container, AD-28 bước 4). Lệnh `rtg_pinned` giữ nguyên RTG."""
+    kind = order_rules.OrderKind(order.kind)
+    if order.rtg_pinned:
+        return order.rtg_id
+    source_slot = yard_services.occupied_slots([order.container_id]).get(
+        order.container_id,
+    )
+    source = (
+        None
+        if source_slot is None
+        else catalog_services.find_block_id(source_slot.block_code)
+    )
+    target = order.target_block_id
+    block = order_rules.work_block(kind, source=source, target=target)
+    return order_rules.pick_rtg(
+        kind,
+        source=source,
+        target=target,
+        block_rtgs=catalog_services.share_block_rtgs([] if block is None else [block]),
+        current=order.rtg_id,
+        pinned=order.rtg_pinned,
+    )
+
+
+def release_core(actor: Actor, order_id: int, version: int) -> OrderOutcome:
+    """Phát hành một lệnh `PLANNING`/`PENDING_APPROVAL` (hàm lõi; story sau gọi).
+
+    Thứ tự:
+    1. khóa như `transition_core` (WorkOrder, block, Container); không có lệnh: 404;
+       `version` cũ: 409 `STALE_VERSION`; lệnh không ở `PLANNING`/`PENDING_APPROVAL`:
+       409 `INVALID_TRANSITION`; loại cần ô đích trong bãi (mọi loại trừ `LOAD`,
+       `YARD_OUT`) mà chưa có ô đích: 422 `VALIDATION_ERROR` ở `target`;
+    2. kiểm theo thứ tự, mục đầu tiên không đạt thành `blocked_reason`
+       (`_release_blocker`): lệnh phía trên còn tạm dừng (`CASCADE{gốc}`), HC của ô
+       đích (ô đã có claim khác: `HC_1`), điều kiện (`HELD` kèm `held_reasons`), bị đè
+       (`BURIED`);
+    3. không đạt: lệnh ở lại trạng thái cũ, lưu `blocked_reason`, `version` + 1, nhật
+       ký `WORK_ORDER_BLOCK`; trả `released = False`, không ném lỗi;
+    4. đạt: xóa `blocked_reason`, chọn RTG (`_pick_rtg`), `RELEASED`, `version` + 1,
+       `_set_target` giữ claim `RESERVED`, nhật ký `WORK_ORDER_RELEASE`; lệnh mất chỗ
+       tựa bị tạm dừng với `HC_2`; trả `released = True`.
+    """
+    require_transaction()
+    order = _lock_order(order_id)
+    if order.version != version:
+        raise DomainError(ErrorCode.STALE_VERSION)
+    if error := order_rules.release_error(order_rules.OrderStatus(order.status)):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    if (
+        order_rules.OrderKind(order.kind) in order_rules.NEEDS_TARGET
+        and order.target_block_id is None
+    ):
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={TARGET_FIELD: [TARGET_MISSING]},
+        )
+    before = _audit_state(order)
+    blocked = _release_blocker(order)
+    if blocked is not None:
+        order.blocked_reason = order_rules.blocked_to_json(blocked)
+        order.version += 1
+        _save(order, "blocked_reason", "version")
+        audit_services.record(
+            actor,
+            action=ACTION_WORK_ORDER_BLOCK,
+            object_type=AUDIT_OBJECT_WORK_ORDER,
+            object_id=order.pk,
+            object_code=order.code,
+            before=before,
+            after=_audit_state(order),
+        )
+        return OrderOutcome(order=_view(order), released=False)
+    order.blocked_reason = {}
+    order.rtg_id = _pick_rtg(order)
+    order.status = order_rules.OrderStatus.RELEASED.value
+    order.version += 1
+    _save(order, "status", "blocked_reason", "rtg", "version")
+    source = (
+        None
+        if order.target_source is None
+        else order_rules.TargetSource(order.target_source)
+    )
+    orphaned = _set_target(order, _target_slot(order), source)
+    audit_services.record(
+        actor,
+        action=ACTION_WORK_ORDER_RELEASE,
+        object_type=AUDIT_OBJECT_WORK_ORDER,
+        object_id=order.pk,
+        object_code=order.code,
+        before=before,
+        after=_audit_state(order),
+    )
+    _suspend_orphaned(actor, order, orphaned)
+    return OrderOutcome(order=_view(order), orphaned=orphaned, released=True)
+
+
+@entrypoint
+def release_order(actor: Actor, order_id: int, version: int) -> OrderOutcome:
+    """Vỏ `@entrypoint` của `release_core`."""
+    return release_core(actor, order_id, version)
+
+
 def cancel_order_core(
     actor: Actor,
     order_id: int,
@@ -1408,9 +2077,11 @@ def cancel_order_core(
 
     Thứ tự: lý do qua `clean_reason` (thiếu: 422 `REASON_REQUIRED`), trước mọi khóa;
     khóa như `transition_core`; `version` cũ thì 409 `STALE_VERSION`; lệnh đã `DONE`
-    hay `CANCELLED` thì 409 `INVALID_TRANSITION`; `CANCELLED`, nhả claim `RESERVED`
-    (`_set_target`), gỡ đánh dấu lấy đi (`yard.clear_leaving`), nhật ký
-    `WORK_ORDER_CANCEL` kèm lý do. Bị từ chối thì không ghi gì.
+    hay `CANCELLED` thì 409 `INVALID_TRANSITION`; `CANCELLED`, xóa lý do của lệnh, nhả
+    claim `RESERVED` (`_set_target`), gỡ đánh dấu lấy đi (`yard.clear_leaving`), nhật
+    ký `WORK_ORDER_CANCEL` kèm lý do; lệnh phụ thuộc (Epic 4 chỉ có cạnh `STACK`: chính
+    là `orphaned`) bị tạm dừng với `HC_2`; mục `CASCADE` của lệnh ở lệnh khác được gỡ.
+    Bị từ chối thì không ghi gì.
     """
     require_transaction()
     clean = common_services.clean_reason(reason)

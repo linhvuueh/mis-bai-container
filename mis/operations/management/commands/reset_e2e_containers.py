@@ -7,7 +7,8 @@ Container trỏ tới chuyến bằng PROTECT.
 
 1. Import container (story 2.11 phần A, số bắt đầu `EZIU`): xóa lượt còn `EXPECTED`,
    chưa có OperationEvent nào (chưa từng vào bãi; nhật ký vị trí không xóa được nên lượt
-   đã có sự kiện giữ nguyên) và không có SlotClaim; lượt bị giữ lại được nêu số kèm lý
+   đã có sự kiện giữ nguyên), không có SlotClaim (kể cả claim `RESERVED` của lệnh) và
+   không có WorkOrder (PROTECT, story 4.2); lượt bị giữ lại được nêu số kèm lý
    do (gợi ý khi lệnh dọn chuyến sau đó gặp PROTECT). Alert của lượt bị xóa theo
    (CASCADE). Ghi thẳng bằng ORM như dữ liệu seed, không ghi nhật ký kiểm toán.
 2. Import tồn bãi (story 2.11 phần B, số bắt đầu `EZYU`): lượt đang `IN_YARD` được nhấc
@@ -43,6 +44,7 @@ from mis.containers import services as containers_services
 from mis.containers.models import Container
 from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
+from mis.operations.models import WorkOrder
 from mis.yard import services as yard_services
 from mis.yard.models import SlotClaim
 
@@ -169,7 +171,15 @@ class Command(BaseCommand):
                     flat=True,
                 ),
             )
-            kept = with_events | with_claims
+            # WorkOrder trỏ tới Container bằng PROTECT (story 4.2): lượt có lệnh, kể cả
+            # lệnh đã kết thúc, giữ lại.
+            with_orders = set(
+                WorkOrder.objects.filter(container_id__in=candidates).values_list(
+                    "container_id",
+                    flat=True,
+                ),
+            )
+            kept = with_events | with_claims | with_orders
             doomed = [pk for pk in candidates if pk not in kept]
             Container.objects.filter(pk__in=doomed).delete()
             numbers = sorted(candidates[pk] for pk in doomed)
@@ -177,7 +187,9 @@ class Command(BaseCommand):
         if kept:
             reasons = [
                 f"{candidates[pk]} "
-                f"({_kept_reason(pk in with_events, pk in with_claims)})"
+                "("
+                + _kept_reason(pk in with_events, pk in with_claims, pk in with_orders)
+                + ")"
                 for pk in sorted(kept, key=candidates.__getitem__)
             ]
             self.stdout.write(
@@ -196,11 +208,13 @@ class Command(BaseCommand):
         )
 
 
-def _kept_reason(has_events: bool, has_claims: bool) -> str:  # noqa: FBT001
+def _kept_reason(has_events: bool, has_claims: bool, has_orders: bool) -> str:  # noqa: FBT001
     """Lý do giữ lại một lượt, cho dòng báo của lệnh."""
     reasons = []
     if has_events:
         reasons.append("đã có OperationEvent")
     if has_claims:
         reasons.append("đang có SlotClaim")
+    if has_orders:
+        reasons.append("đã có lệnh tác nghiệp")
     return ", ".join(reasons)

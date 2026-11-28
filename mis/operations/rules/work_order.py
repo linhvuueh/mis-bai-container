@@ -10,12 +10,36 @@
 - `LEAVING_KINDS`: loại lệnh lấy container khỏi ô hiện tại (đánh dấu `leaving_order_id`
   trên claim nguồn lúc tạo lệnh).
 
+Phần B (story 4.2, AD-9):
+- Bộ lý do dùng chung cho `suspend_reasons` và `blocked_reason`: một mục là `Reason`
+  (`{code, params, root}` khi lưu JSON), mã `ReasonCode` (`HELD`, `BURIED`, `CASCADE`,
+  `HC_1`…`HC_8`). `suspend_reasons` là danh sách không trùng (code, root);
+  `blocked_reason` là một mục hoặc `{}`. `add_reason`, `remove_reason`,
+  `reasons_from_json`/`reasons_to_json`, `blocked_from_json`/`blocked_to_json`.
+- `state_after`: trạng thái và `suspended_from` sau khi tập lý do đổi (khác rỗng thì
+  `SUSPENDED`, hết lý do thì về đúng `suspended_from`). `cascade_effect`: một lệnh bị
+  lan `CASCADE` nhận mục trong `suspend_reasons`, `blocked_reason`, hay không gì.
+- `direct_transition_error`: luật của `transition_core`; vào hay ra `SUSPENDED` chỉ qua
+  lõi tạm dừng, vào `RELEASED` chỉ qua phát hành (`release_error`).
+- `work_block`, `pick_rtg`: block làm việc và RTG của lệnh.
+
 Python thuần: không import django.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from dataclasses import field
 from enum import StrEnum
+from types import MappingProxyType
+from typing import TYPE_CHECKING
+from typing import Any
+
+from mis.catalog.rules.equipment import EquipmentStatus
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from collections.abc import Mapping
 
 
 class OrderKind(StrEnum):
@@ -109,6 +133,13 @@ LEAVING_KINDS: frozenset[OrderKind] = frozenset(
     },
 )
 
+# Loại lệnh có ô đích trong bãi: phát hành khi chưa có ô đích bị từ chối. `LOAD`,
+# `YARD_OUT` đưa container ra khỏi bãi nên không có ô đích.
+NEEDS_TARGET: frozenset[OrderKind] = frozenset(OrderKind) - {
+    OrderKind.LOAD,
+    OrderKind.YARD_OUT,
+}
+
 # Đường thường (không gồm `SUSPENDED → suspended_from`, xét riêng).
 _NORMAL: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.PLANNING: frozenset(
@@ -136,7 +167,9 @@ UNDO_ONLY: frozenset[tuple[OrderStatus, OrderStatus]] = frozenset(
     },
 )
 
-INVALID_TRANSITION = "Lệnh đang ở trạng thái {current}, không chuyển sang {target} được."
+INVALID_TRANSITION = (
+    "Lệnh đang ở trạng thái {current}, không chuyển sang {target} được."
+)
 UNDO_ONLY_TRANSITION = (
     "Lệnh đang ở trạng thái {current}; chuyển về {target} chỉ làm được bằng hoàn tác."
 )
@@ -192,3 +225,272 @@ def suspended_from_after(
     if current is OrderStatus.SUSPENDED:
         return None
     return suspended_from
+
+
+# ---------------------------------------------------------------------------
+# Lý do tạm dừng và bị chặn (story 4.2 phần B, AD-9).
+# ---------------------------------------------------------------------------
+
+
+class ReasonCode(StrEnum):
+    """Mã lý do, dùng chung cho `suspend_reasons` và `blocked_reason`: container bị giữ
+    (`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…)."""
+
+    HELD = "HELD"
+    BURIED = "BURIED"
+    CASCADE = "CASCADE"
+    HC_1 = "HC_1"
+    HC_2 = "HC_2"
+    HC_3 = "HC_3"
+    HC_4 = "HC_4"
+    HC_5 = "HC_5"
+    HC_6 = "HC_6"
+    HC_7 = "HC_7"
+    HC_8 = "HC_8"
+
+
+def hc_reason_code(hc_code: str) -> ReasonCode:
+    """Mã lý do của một mã HC của nhân HC (`HC-5` → `HC_5`)."""
+    return ReasonCode(str(hc_code).replace("-", "_"))
+
+
+def _frozen(params: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    return MappingProxyType(dict(params or {}))
+
+
+@dataclass(frozen=True, slots=True)
+class Reason:
+    """Một mục lý do: mã, tham số (JSON, vd. câu của vi phạm HC), và `root` là id lệnh
+    gốc (lệnh có vấn đề; với `CASCADE` là lệnh đã lan lý do sang). Hai mục cùng
+    (code, root) là một (`key`). `root` None chỉ dùng khi truyền vào `suspend_core`:
+    lõi điền id của chính lệnh."""
+
+    code: ReasonCode
+    params: Mapping[str, Any] = field(default_factory=dict)
+    root: int | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "code", ReasonCode(self.code))
+        object.__setattr__(self, "params", _frozen(self.params))
+
+    @property
+    def key(self) -> tuple[ReasonCode, int | None]:
+        return (self.code, self.root)
+
+    def with_root(self, root: int) -> Reason:
+        return Reason(code=self.code, params=self.params, root=root)
+
+    def to_json(self) -> dict[str, Any]:
+        return {"code": self.code.value, "params": dict(self.params), "root": self.root}
+
+    @classmethod
+    def from_json(cls, data: Mapping[str, Any]) -> Reason:
+        return cls(
+            code=ReasonCode(data["code"]),
+            params=data.get("params") or {},
+            root=data.get("root"),
+        )
+
+
+def cascade(root: int, root_code: str) -> Reason:
+    """Mục `CASCADE` lan từ lệnh gốc `root` (mã `root_code`, để hiển thị)."""
+    return Reason(code=ReasonCode.CASCADE, params={"root_code": root_code}, root=root)
+
+
+def reasons_from_json(data: Iterable[Mapping[str, Any]] | None) -> tuple[Reason, ...]:
+    """`suspend_reasons` đã lưu → các mục (giữ thứ tự, bỏ mục trùng (code, root))."""
+    found: dict[tuple[ReasonCode, int | None], Reason] = {}
+    for item in data or ():
+        reason = Reason.from_json(item)
+        found.setdefault(reason.key, reason)
+    return tuple(found.values())
+
+
+def reasons_to_json(reasons: Iterable[Reason]) -> list[dict[str, Any]]:
+    return [reason.to_json() for reason in reasons]
+
+
+def blocked_from_json(data: Mapping[str, Any] | None) -> Reason | None:
+    """`blocked_reason` đã lưu → một mục, hoặc None khi `{}`."""
+    return Reason.from_json(data) if data else None
+
+
+def blocked_to_json(reason: Reason | None) -> dict[str, Any]:
+    return {} if reason is None else reason.to_json()
+
+
+def add_reason(reasons: Iterable[Reason], reason: Reason) -> tuple[Reason, ...]:
+    """Tập lý do sau khi thêm `reason`; đã có mục cùng (code, root) thì giữ nguyên."""
+    current = tuple(reasons)
+    if any(item.key == reason.key for item in current):
+        return current
+    return (*current, reason)
+
+
+def remove_reason(
+    reasons: Iterable[Reason],
+    code: ReasonCode,
+    root: int | None,
+) -> tuple[Reason, ...]:
+    """Tập lý do sau khi gỡ mục (code, root); không có thì giữ nguyên."""
+    key = (ReasonCode(code), root)
+    return tuple(item for item in reasons if item.key != key)
+
+
+@dataclass(frozen=True, slots=True)
+class SuspensionState:
+    """Trạng thái và `suspended_from` của một lệnh."""
+
+    status: OrderStatus
+    suspended_from: OrderStatus | None
+
+
+def state_after(
+    status: OrderStatus,
+    suspended_from: OrderStatus | None,
+    reasons: Iterable[Reason],
+) -> SuspensionState:
+    """Trạng thái sau khi tập lý do tạm dừng thành `reasons`.
+
+    - Tập khác rỗng: lệnh `RELEASED`/`IN_PROGRESS` thành `SUSPENDED` và lưu trạng thái
+      vừa rời vào `suspended_from`; lệnh đã `SUSPENDED` giữ nguyên.
+    - Hết lý do: lệnh `SUSPENDED` về đúng `suspended_from` (xóa `suspended_from`).
+    - Còn lại giữ nguyên. Lệnh ở trạng thái khác (chưa phát hành, đã kết thúc) có lý do
+      là lỗi lập trình (ValueError): lệnh chưa phát hành nhận `blocked_reason`.
+    """
+    status = OrderStatus(status)
+    source = None if suspended_from is None else OrderStatus(suspended_from)
+    if tuple(reasons):
+        if status in SUSPENDABLE:
+            return SuspensionState(OrderStatus.SUSPENDED, status)
+        if status is OrderStatus.SUSPENDED:
+            return SuspensionState(status, source)
+        msg = f"Lệnh {status} không nhận lý do tạm dừng (chỉ RELEASED, IN_PROGRESS)."
+        raise ValueError(msg)
+    if status is OrderStatus.SUSPENDED:
+        if source is None:
+            msg = "Lệnh SUSPENDED thiếu suspended_from."
+            raise ValueError(msg)
+        return SuspensionState(source, None)
+    return SuspensionState(status, source)
+
+
+# Lệnh nhận mục trong `suspend_reasons` (đã phát hành, chưa xong).
+TAKES_SUSPEND_REASONS: frozenset[OrderStatus] = SUSPENDABLE | {OrderStatus.SUSPENDED}
+# Lệnh chưa phát hành: nhận `blocked_reason`.
+UNRELEASED: frozenset[OrderStatus] = frozenset(
+    {OrderStatus.PLANNING, OrderStatus.PENDING_APPROVAL},
+)
+
+
+class CascadeEffect(StrEnum):
+    """Lệnh bị lan lý do nhận gì: mục trong `suspend_reasons`, `blocked_reason` (khi
+    đang trống), hay không gì (lệnh đã kết thúc)."""
+
+    SUSPEND = "SUSPEND"
+    BLOCK = "BLOCK"
+    NONE = "NONE"
+
+
+def cascade_effect(status: OrderStatus) -> CascadeEffect:
+    """Lệnh `RELEASED`/`IN_PROGRESS`/`SUSPENDED` nhận mục `CASCADE`; lệnh
+    `PLANNING`/`PENDING_APPROVAL` nhận `blocked_reason`; lệnh đã kết thúc không nhận."""
+    status = OrderStatus(status)
+    if status in TAKES_SUSPEND_REASONS:
+        return CascadeEffect.SUSPEND
+    if status in UNRELEASED:
+        return CascadeEffect.BLOCK
+    return CascadeEffect.NONE
+
+
+SUSPENSION_ONLY_TRANSITION = (
+    "Lệnh đang ở trạng thái {current}; vào hay ra Tạm dừng chỉ qua tạm dừng hoặc gỡ lý "
+    "do tạm dừng, không chuyển sang {target} được."
+)
+RELEASE_ONLY_TRANSITION = (
+    "Lệnh đang ở trạng thái {current}; chuyển sang {target} chỉ qua phát hành (kiểm ô "
+    "đích, điều kiện, bị đè)."
+)
+
+
+def direct_transition_error(
+    current: OrderStatus,
+    target: OrderStatus,
+    *,
+    suspended_from: OrderStatus | None = None,
+) -> str | None:
+    """Luật của đường chuyển trực tiếp (`transition_core`): như `transition_error`,
+    thêm hai từ chối cho chuyển hợp lệ theo bảng nhưng có lõi riêng:
+    - vào `SUSPENDED`, hay ra `SUSPENDED` (trừ hủy): chỉ qua `suspend_core` /
+      `unsuspend_core`;
+    - vào `RELEASED`: chỉ qua `release_core` (có kiểm).
+    """
+    current = OrderStatus(current)
+    target = OrderStatus(target)
+    if error := transition_error(current, target, suspended_from=suspended_from):
+        return error
+    labels = {"current": current.label, "target": target.label}
+    if target is OrderStatus.SUSPENDED or (
+        current is OrderStatus.SUSPENDED and target is not OrderStatus.CANCELLED
+    ):
+        return SUSPENSION_ONLY_TRANSITION.format(**labels)
+    if target is OrderStatus.RELEASED:
+        return RELEASE_ONLY_TRANSITION.format(**labels)
+    return None
+
+
+def release_error(current: OrderStatus) -> str | None:
+    """Phát hành chỉ từ `PLANNING`/`PENDING_APPROVAL`; còn lại câu 409
+    `INVALID_TRANSITION` nêu hai trạng thái."""
+    current = OrderStatus(current)
+    if current in UNRELEASED:
+        return None
+    return INVALID_TRANSITION.format(
+        current=current.label,
+        target=OrderStatus.RELEASED.label,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chọn RTG (story 4.2 phần B, AD-9).
+# ---------------------------------------------------------------------------
+
+# Loại lệnh làm việc ở block nguồn (container đang nằm); còn lại ở block đích.
+SOURCE_BLOCK_KINDS: frozenset[OrderKind] = frozenset(
+    {OrderKind.LOAD, OrderKind.YARD_OUT, OrderKind.RESHUFFLE, OrderKind.TRANSFER},
+)
+
+
+def work_block[B](kind: OrderKind, *, source: B | None, target: B | None) -> B | None:
+    """Block làm việc: block nguồn cho `LOAD`/`YARD_OUT`/`RESHUFFLE`/`TRANSFER`, block
+    đích cho `DISCHARGE`/`YARD_IN`; None khi lệnh không có block đó."""
+    return source if OrderKind(kind) in SOURCE_BLOCK_KINDS else target
+
+
+def pick_rtg[B](  # noqa: PLR0913 (đủ dữ kiện của một lần chọn, gọi bằng tên)
+    kind: OrderKind,
+    *,
+    source: B | None,
+    target: B | None,
+    block_rtgs: Mapping[B, tuple[int | None, EquipmentStatus | None]],
+    current: int | None,
+    pinned: bool,
+) -> int | None:
+    """RTG của lệnh (AD-9).
+
+    - Lệnh `pinned` (Điều độ gán tay) giữ nguyên `current`.
+    - Còn lại: RTG phụ trách block làm việc (`work_block`) nếu RTG đó `ACTIVE`; không
+      có block làm việc, block không có RTG, hay RTG đang bảo trì thì None.
+    `block_rtgs`: block → (id RTG phụ trách hoặc None, trạng thái RTG hoặc None).
+    """
+    if pinned:
+        return current
+    block = work_block(kind, source=source, target=target)
+    if block is None:
+        return None
+    rtg_id, status = block_rtgs.get(block, (None, None))
+    if rtg_id is None or status is None:
+        return None
+    if EquipmentStatus(status) is not EquipmentStatus.ACTIVE:
+        return None
+    return rtg_id

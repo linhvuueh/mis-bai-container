@@ -870,6 +870,25 @@ def test_rests_on_is_the_holder_of_the_reservation_directly_below():
     assert hc.rests_on(projection, S("F1-32-2-1")) == ()
 
 
+def test_buried_under_lists_occupied_claims_above_in_the_same_stack():
+    projection = yard(
+        occupied("F1-31-2-1", gp(1)),
+        occupied("F1-31-2-3", gp(3)),
+        occupied("F1-31-2-2", gp(2), leaving=9),
+        reserved("F1-31-2-4", gp(4), seq=4, holder=6),
+        occupied("F1-31-3-2", gp(5)),
+        occupied("F1-32-2-2", gp(7)),
+    )
+
+    # Cùng block, bay, row, tier cao hơn; RESERVED không tính; sắp theo tier.
+    assert hc.buried_under(projection, S("F1-31-2-1")) == (
+        S("F1-31-2-2"),
+        S("F1-31-2-3"),
+    )
+    assert hc.buried_under(projection, S("F1-31-2-3")) == ()
+    assert hc.buried_under(projection, S("F1-31-3-1")) == (S("F1-31-3-2"),)
+
+
 def test_tier_99_has_no_slot_above_or_neighbor_beyond_the_bound():
     assert check(yard(occupied("F1-1-1-99", gp(1))), Remove(S("F1-1-1-99"))).ok
 

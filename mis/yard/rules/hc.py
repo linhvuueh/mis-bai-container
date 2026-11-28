@@ -9,7 +9,8 @@ Một nhân dùng chung cho mọi thao tác gán ô: `place`/`move`/`remove` c�
   `Remove`) cùng các claim `orphaned`; `apply()` trả bãi dự kiến sau thay đổi đó (để
   đánh giá cộng dồn một lô ở các epic sau). Cả hai không sửa bãi dự kiến đầu vào.
 - `rests_on()` (story 4.2) trả lệnh giữ claim `RESERVED` ngay dưới một ô (claim giữ
-  chỗ ở ô đó tựa lên claim kia).
+  chỗ ở ô đó tựa lên claim kia); `buried_under()` (phần B) trả các ô `OCCUPIED` đang đè
+  lên một ô.
 - `slot_error()` là câu tiếng Việt cho ô nằm ngoài block (block không có, bay hay row
   vượt kích thước). Tier vượt không phải lỗi này mà là HC-3.
 - `layout_violations()` (story 2.5) xét claim đang có của một block theo bố cục mới
@@ -415,6 +416,27 @@ def rests_on(projection: Projection, slot: Slot) -> tuple[int, ...]:
     ):
         return ()
     return (below.holder_order_id,)
+
+
+def buried_under(projection: Projection, slot: Slot) -> tuple[Slot, ...]:
+    """Ô có claim `OCCUPIED` nằm trên `slot` trong cùng chồng (cùng block, bay, row,
+    tier cao hơn), sắp theo tier (story 4.2 phần B): container ở `slot` còn bị đè, chưa
+    lấy đi được. Claim `RESERVED` (chưa có container) không tính. Rỗng khi không bị
+    đè."""
+    return tuple(
+        sorted(
+            (
+                other
+                for other, claim in projection.claims.items()
+                if claim.kind == ClaimKind.OCCUPIED
+                and other.block_code == slot.block_code
+                and other.bay == slot.bay
+                and other.row == slot.row
+                and other.tier > slot.tier
+            ),
+            key=lambda other: other.tier,
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------

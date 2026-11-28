@@ -24,8 +24,10 @@ from mis.containers.models import Container
 from mis.containers.tests.factories import container_number
 from mis.containers.tests.factories import create_alert
 from mis.containers.tests.factories import create_container
+from mis.operations.models import WorkOrder
 from mis.yard import services as yard_services
 from mis.yard.models import SlotClaim
+from mis.yard.tests.factories import create_claim
 
 pytestmark = pytest.mark.django_db
 
@@ -99,6 +101,42 @@ def test_keeps_visits_with_operation_events(settings):
         "này trỏ tới sẽ không xóa được (PROTECT)." in output
     )
     assert "Không có container EZIU … nào để xóa." in output
+
+
+def test_keeps_expected_visits_with_a_reserved_claim(settings):
+    """Nhánh claim `RESERVED` của tập `kept` (việc hoãn của 2.11A, story 4.2 phần B):
+    lượt EXPECTED được lệnh giữ ô (chưa vào bãi, chưa có OperationEvent)."""
+    settings.DEBUG = True
+    create_default_blocks()
+    reserved = create_container(EZI_1)
+    create_claim(reserved, "F1-10-1-1", "RESERVED", seq=1, holder_order_id=77)
+    create_container(EZI_2)
+
+    output = _run()
+
+    assert _numbers() == {(EZI_1, "EXPECTED")}
+    assert SlotClaim.objects.filter(container=reserved, kind="RESERVED").exists()
+    assert f"Giữ lại 1 container e2e: {EZI_1} (đang có SlotClaim)." in output
+    assert f"Đã xóa 1 container e2e ({EZI_2})." in output
+
+
+def test_keeps_expected_visits_with_a_work_order(settings):
+    """WorkOrder trỏ tới Container bằng PROTECT: lượt có lệnh (kể cả lệnh đã hủy, không
+    còn claim) được giữ lại thay vì làm lệnh dọn lỗi."""
+    settings.DEBUG = True
+    with_order = create_container(EZI_1)
+    WorkOrder.objects.create(
+        code="L-900001",
+        kind="YARD_IN",
+        container=with_order,
+        status="CANCELLED",
+        origin="DISPATCHER",
+    )
+
+    output = _run()
+
+    assert _numbers() == {(EZI_1, "EXPECTED")}
+    assert f"Giữ lại 1 container e2e: {EZI_1} (đã có lệnh tác nghiệp)." in output
 
 
 def test_refuses_when_debug_is_off(settings):

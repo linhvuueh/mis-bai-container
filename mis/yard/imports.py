@@ -26,8 +26,11 @@ dòng là dữ kiện một container (như import container của 2.11A) cộng
   (`lock_blocks`), rồi mỗi dòng `import_arrival_visit` + `place(cause=IMPORT)` trong
   savepoint của pipeline (OperationEvent PLACE, tác nhân SYSTEM thay mặt người import).
   `DomainError` thì bỏ dòng đó; vi phạm HC lúc ghi giữ đủ mã và câu từng HC ở "Ô".
-
-Không làm 409 `BLOCKS_BUSY` khi block có lệnh đang chạy (Epic 4).
+- Block bận (story 4.2 phần B, AD-20): block trong file có claim `RESERVED` hoặc claim
+  `OCCUPIED` có `leaving_order_id` (`yard.services.busy_blocks`, tức có lệnh chưa xong)
+  thì từ chối 409 `BLOCKS_BUSY` nêu mã block, ở hai chỗ: lúc bấm ghi (`refuse_commit`,
+  không xếp task ghi) và đầu mỗi lô sau khi khóa block (`lock`; task ghi `FAILED` với
+  mã này, lô đó không ghi gì).
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ from django.conf import settings
 
 from mis.audit.rules.events import EventCause
 from mis.catalog import services as catalog_services
+from mis.catalog.rules.layout import block_position
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.imports import Column
@@ -129,16 +133,43 @@ def commit_order(row: ImportRow) -> tuple[Any, ...]:
     return (0, slot.block_code, slot.bay, slot.row, slot.tier, row.row)
 
 
-def lock(rows: Sequence[ImportRow]) -> None:
-    """Đầu mỗi lô: khóa mọi block mà file nhắc tới (`lock_blocks`, id tăng dần), trước
-    khi pipeline đọc snapshot."""
+BLOCKS_BUSY_MESSAGE = (
+    "Block {codes} đang có lệnh chưa xong, chưa import tồn bãi được. Chờ lệnh xong "
+    "hoặc hủy lệnh rồi thử lại."
+)
+
+
+def _file_blocks(rows: Sequence[ImportRow]) -> dict[int, str]:
+    """Block (id → mã) mà file nhắc tới; mã không có trong bãi thì bỏ qua."""
     codes = {
         slot.block_code
         for row in rows
         if (slot := parse_slot(row.values)[0]) is not None
     }
-    ids = {catalog_services.find_block_id(code) for code in codes}
-    services.lock_blocks(block_id for block_id in ids if block_id is not None)
+    found = {code: catalog_services.find_block_id(code) for code in codes}
+    return {block_id: code for code, block_id in found.items() if block_id is not None}
+
+
+def refuse_busy(rows: Sequence[ImportRow]) -> None:
+    """409 `BLOCKS_BUSY` nêu mã các block bận (theo vị trí F1…H12) mà file nhắc tới
+    (`yard.services.busy_blocks`); không có thì không làm gì."""
+    blocks = _file_blocks(rows)
+    busy = services.busy_blocks(blocks)
+    if busy:
+        codes = sorted((blocks[block_id] for block_id in busy), key=block_position)
+        raise DomainError(
+            ErrorCode.BLOCKS_BUSY,
+            BLOCKS_BUSY_MESSAGE.format(codes=", ".join(codes)),
+        )
+
+
+def lock(rows: Sequence[ImportRow]) -> None:
+    """Đầu mỗi lô: khóa mọi block mà file nhắc tới (`lock_blocks`, id tăng dần), trước
+    khi pipeline đọc snapshot; rồi block bận thì 409 `BLOCKS_BUSY` (`refuse_busy`,
+    task ghi `FAILED`)."""
+    blocks = _file_blocks(rows)
+    services.lock_blocks(blocks)
+    refuse_busy(rows)
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,4 +357,5 @@ YARD_INVENTORY = ImportHandler(
     validate=validate,
     commit_row=commit_row,
     batches=CommitBatches(order=commit_order, lock=lock),
+    refuse_commit=refuse_busy,
 )

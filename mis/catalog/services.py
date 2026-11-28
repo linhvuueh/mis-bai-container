@@ -20,7 +20,8 @@ Thiết bị và nhóm trường "RTG phụ trách" của Block (story 2.2):
 - Đọc: `list_equipment` (`GET /api/equipment`, mount ở router `operations` vì cùng
   đường dẫn với lệnh thêm), `get_equipment`, `equipment_by_ids` (story 4.1),
   `find_equipment_id`, `equipment_code_taken`, `list_block_rtgs` (không cần
-  transaction).
+  transaction). `share_block_rtgs` (story 4.2 phần B, hàm lõi): RTG phụ trách và trạng
+  thái của RTG cho các block, khóa dòng Equipment `FOR SHARE` (chọn RTG lúc phát hành).
 - Ghi: chỉ `operations.services` gọi (AD-4), trong transaction của `@entrypoint` bên
   `operations`, sau khi đã khóa và kiểm:
   - thêm: `create_equipment_core`;
@@ -54,6 +55,7 @@ from typing import Any
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError
+from django.db import connection
 from django.db import transaction
 
 from mis.audit import services as audit_services
@@ -559,6 +561,62 @@ def list_block_rtgs() -> list[BlockRtg]:
         BlockRtg(id=pk, code=code, rtg_id=rtg_id, rtg_version=rtg_version)
         for pk, code, rtg_id, rtg_version in rows
     ]
+
+
+# Số lần đọc lại RTG phụ trách khi block vừa đổi RTG giữa lúc đọc và lúc khóa.
+RTG_SHARE_ATTEMPTS = 3
+
+
+def _rtg_of_blocks(block_ids: list[int]) -> dict[int, int | None]:
+    return dict(Block.objects.filter(pk__in=block_ids).values_list("pk", "rtg_id"))
+
+
+def _share_equipment(
+    equipment_ids: set[int],
+) -> dict[int, equipment_rules.EquipmentStatus]:
+    """Khóa `FOR SHARE` các dòng Equipment theo id tăng (SQL thô: ORM không có
+    `FOR SHARE`), trả trạng thái theo id."""
+    if not equipment_ids:
+        return {}
+    table = connection.ops.quote_name(Equipment._meta.db_table)  # noqa: SLF001
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT id, status FROM {table} WHERE id = ANY(%s) "  # noqa: S608
+            "ORDER BY id FOR SHARE",
+            [sorted(equipment_ids)],
+        )
+        rows = cursor.fetchall()
+    return {pk: equipment_rules.EquipmentStatus(status) for pk, status in rows}
+
+
+def share_block_rtgs(
+    block_ids: Iterable[int],
+) -> dict[int, tuple[int | None, equipment_rules.EquipmentStatus | None]]:
+    """RTG phụ trách và trạng thái của RTG đó cho các block (hàm lõi; `operations`
+    chọn RTG lúc phát hành lệnh, `pick_rtg`): block → (id RTG hoặc None, trạng thái
+    hoặc None). Block không có thì không có trong kết quả.
+
+    Đọc RTG phụ trách của block, khóa các dòng Equipment đó `FOR SHARE` (id tăng; bước
+    khóa dòng `catalog` ở `common/locks.py`, sau khóa Container), rồi đọc lại trong
+    khóa: lần đổi trạng thái RTG hay gán block (khóa Equipment `FOR UPDATE`) chờ tới hết
+    transaction này. Block vừa chuyển sang RTG chưa khóa thì khóa thêm và đọc lại, tối
+    đa `RTG_SHARE_ATTEMPTS` lần, rồi 409 `CONFLICT_RETRY`. Không ghi gì."""
+    require_transaction()
+    ids = sorted(set(block_ids))
+    statuses: dict[int, equipment_rules.EquipmentStatus] = {}
+    held: set[int] = set()
+    for _attempt in range(RTG_SHARE_ATTEMPTS):
+        rtgs = _rtg_of_blocks(ids)
+        wanted = {rtg_id for rtg_id in rtgs.values() if rtg_id is not None}
+        statuses |= _share_equipment(wanted - held)
+        held |= wanted
+        rtgs = _rtg_of_blocks(ids)
+        if {rtg_id for rtg_id in rtgs.values() if rtg_id is not None} <= held:
+            return {
+                block_id: (rtg_id, None if rtg_id is None else statuses.get(rtg_id))
+                for block_id, rtg_id in rtgs.items()
+            }
+    raise DomainError(ErrorCode.CONFLICT_RETRY)
 
 
 def _record_equipment(  # noqa: PLR0913 (đủ các phần của một bản ghi, gọi bằng tên)

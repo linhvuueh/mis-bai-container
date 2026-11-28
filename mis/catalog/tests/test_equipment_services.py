@@ -106,3 +106,64 @@ def test_assignment_guard_refuses_a_new_rtg_missing_from_changes(yard):
             )
 
     assert state() == before
+
+
+# ---------------------------------------------------------------------------
+# RTG phụ trách kèm trạng thái, Equipment `FOR SHARE` (story 4.2 phần B).
+# ---------------------------------------------------------------------------
+
+
+def test_share_block_rtgs_reads_rtg_and_status_for_share():
+    create_default_blocks()
+    rtg07 = create_equipment("RTG-07", blocks=("F5",))
+    rtg08 = create_equipment("RTG-08", status="MAINTENANCE", blocks=("F6",))
+    ids = dict(Block.objects.values_list("code", "pk"))
+
+    with CaptureQueriesContext(connection) as queries, transaction.atomic():
+        found = services.share_block_rtgs([ids["F5"], ids["F6"], ids["F7"]])
+
+    assert found == {
+        ids["F5"]: (rtg07.pk, services.equipment_rules.EquipmentStatus.ACTIVE),
+        ids["F6"]: (rtg08.pk, services.equipment_rules.EquipmentStatus.MAINTENANCE),
+        ids["F7"]: (None, None),
+    }
+    shared = [
+        query["sql"]
+        for query in queries.captured_queries
+        if "FOR SHARE" in query["sql"]
+    ]
+    assert len(shared) == 1
+    assert '"catalog_equipment"' in shared[0]
+    assert "ORDER BY id" in shared[0]
+
+
+def test_share_block_rtgs_without_rtgs_takes_no_lock():
+    create_default_blocks()
+    ids = dict(Block.objects.values_list("code", "pk"))
+
+    with CaptureQueriesContext(connection) as queries, transaction.atomic():
+        found = services.share_block_rtgs([ids["F5"]])
+
+    assert found == {ids["F5"]: (None, None)}
+    assert not [q for q in queries.captured_queries if "FOR SHARE" in q["sql"]]
+
+
+def test_share_block_rtgs_retries_when_the_block_changes_rtg(monkeypatch):
+    create_default_blocks()
+    rtg07 = create_equipment("RTG-07")
+    rtg08 = create_equipment("RTG-08", blocks=("F5",))
+    block = Block.objects.get(code="F5").pk
+    # Đọc trước khóa thấy RTG-07; đọc lại trong khóa thấy RTG-08 (vừa gán lại).
+    reads = iter([{block: rtg07.pk}, *[{block: rtg08.pk}] * 3])
+    monkeypatch.setattr(services, "_rtg_of_blocks", lambda ids: next(reads))
+
+    with transaction.atomic():
+        found = services.share_block_rtgs([block])
+
+    assert found == {block: (rtg08.pk, services.equipment_rules.EquipmentStatus.ACTIVE)}
+
+    moving = iter(range(1, 1000))
+    monkeypatch.setattr(services, "_rtg_of_blocks", lambda ids: {block: next(moving)})
+    with pytest.raises(services.DomainError) as caught, transaction.atomic():
+        services.share_block_rtgs([block])
+    assert caught.value.code == services.ErrorCode.CONFLICT_RETRY
