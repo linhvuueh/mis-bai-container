@@ -168,14 +168,17 @@
       "EQUIPMENT_STATUS": "Đổi trạng thái thiết bị",
       "EQUIPMENT_BLOCKS": "Gán block",
       "VESSEL_VISIT_CREATE": "Thêm chuyến",
-      "VESSEL_VISIT_UPDATE": "Sửa chuyến"
+      "VESSEL_VISIT_UPDATE": "Sửa chuyến",
+      "SHIFT_ASSIGNMENT_CREATE": "Gán RTG theo ca",
+      "SHIFT_ASSIGNMENT_DELETE": "Bỏ gán RTG theo ca"
     },
     "objectTypes": {
       "User": "Tài khoản",
       "Block": "Block",
       "Equipment": "Thiết bị",
       "VesselVisit": "Tàu/chuyến",
-      "Container": "Container"
+      "Container": "Container",
+      "ShiftAssignment": "Phân công ca"
     },
     "fields": {
       "role": "Vai trò",
@@ -202,7 +205,12 @@
       "eta": "ETA",
       "etb": "ETB",
       "etd": "ETD",
-      "cutoff": "Cut-off"
+      "cutoff": "Cut-off",
+      "rtg_code": "RTG",
+      "user_id": "Id tài khoản",
+      "username": "Tên đăng nhập",
+      "date": "Ngày",
+      "shift": "Ca"
     },
     "personalFields": {
       "name": "Họ tên",
@@ -1337,6 +1345,47 @@
         "taxCodeInvalid": "Mã số thuế gồm 10 chữ số, hoặc 10 chữ số, dấu gạch ngang và 3 chữ số.",
         "contactPhoneInvalid": "Số điện thoại chỉ gồm chữ số, khoảng trắng, dấu + và dấu chấm, có 9 đến 15 chữ số."
       }
+    },
+    "shift": {
+      "open": "Gán RTG theo ca",
+      "openLabel": "Gán RTG theo ca cho {{username}}",
+      "heading": "Gán RTG theo ca cho {{username}}",
+      "intro": "Mỗi ca một RTG. RTG đang bảo trì vẫn gán được.",
+      "rtg": "RTG",
+      "rtgPlaceholder": "Chọn RTG",
+      "rtgLoading": "Đang tải danh sách RTG…",
+      "rtgEmpty": "Chưa có RTG nào. Thêm RTG ở Quản trị › Thiết bị.",
+      "rtgLoadError": "Không tải được danh sách RTG.",
+      "date": "Ngày",
+      "dateHint": "Ngày bắt đầu ca. Ca đêm qua nửa đêm thuộc ngày bắt đầu ca.",
+      "shift": "Ca",
+      "options": {
+        "DAY": "Ngày",
+        "NIGHT": "Đêm"
+      },
+      "submit": "Gán",
+      "submitting": "Đang gán…",
+      "errors": {
+        "rtgRequired": "Chọn RTG.",
+        "dateRequired": "Chọn ngày."
+      },
+      "assigned": "Đã gán {{rtg}} cho {{username}}: {{shift}} {{date}}.",
+      "removed": "Đã bỏ gán {{rtg}}: {{shift}} {{date}}.",
+      "listHeading": "Ca đã gán, từ ca hiện tại",
+      "listLabel": "Ca đã gán của {{username}}",
+      "listLoading": "Đang tải các ca đã gán…",
+      "listError": "Không tải được các ca đã gán.",
+      "listEmpty": "Chưa có ca nào được gán.",
+      "remove": "Bỏ gán",
+      "removeLabel": "Bỏ gán {{line}}",
+      "removeQuestion": "Bỏ gán {{line}}? Lái RTG không còn thấy RTG này ở ca đó.",
+      "removePlaceholder": "Ví dụ: Đổi người lái vì nghỉ ốm",
+      "removeSubmit": "Bỏ gán",
+      "removing": "Đang bỏ gán…",
+      "keep": "Giữ nguyên",
+      "retry": "Thử lại",
+      "retrying": "Đang thử lại…",
+      "close": "Đóng"
     }
   },
   "x1": {
@@ -1369,5 +1418,16 @@
   "loadError": {
     "retry": "Thử lại",
     "retrying": "Đang thử lại…"
+  },
+  "shifts": {
+    "DAY": "Ca ngày",
+    "NIGHT": "Ca đêm"
+  },
+  "cabin": {
+    "loading": "Đang tải ca làm việc…",
+    "error": "Không tải được ca làm việc.",
+    "unassigned": "Ca này chưa được gán RTG. Liên hệ Điều độ/Quản trị.",
+    "idle": "Chưa có lệnh cho {{rtg}}. Lệnh mới sẽ hiện ở đây.",
+    "maintenance": "{{rtg}} đang bảo trì. Lệnh chưa làm đã trả về hàng đợi."
   }
 }

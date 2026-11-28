@@ -16,7 +16,8 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 //   bằng page.route (CSDL dev và CI khác nhau: CI là CSDL mới).
 // - beforeAll nạp cấu hình bãi mặc định qua API (200, hoặc 409 khi bãi đã có block) để CI có block.
 //
-// Các test trong file chạy nối tiếp; không file e2e nào khác ghi thiết bị. Mỗi vai trò đăng nhập
+// Các test trong file chạy nối tiếp; file e2e khác chỉ ghi thiết bị của riêng nó (phan-cong-ca.spec.ts
+// thêm hai RTG `E2E-RTG-…` không phụ trách block và đổi trạng thái của chúng). Mỗi vai trò đăng nhập
 // một lần (beforeAll), các test dùng lại phiên đó. Chữ giao diện đọc từ file dịch; câu lỗi do máy
 // chủ soạn (mis/catalog/rules/equipment.py, mis/common/errors.py) ghi thẳng ở đây.
 test.describe.configure({ mode: 'serial' })
@@ -1019,11 +1020,16 @@ test('vai trò khác (Cổng, Lái RTG, Khách hàng): D10 và trang con thấy 
     }
     await page.waitForLoadState('networkidle')
     expect(seen, role).toEqual([])
-    // Lái RTG đọc được RTG của mình (story 4.1): e2e-rtg chưa được gán ca hiện tại nên danh sách rỗng.
+    // Lái RTG đọc được RTG của mình (story 4.1): e2e-rtg thường chưa được gán ca hiện tại nên danh
+    // sách rỗng; e2e/phan-cong-ca.spec.ts (chạy song song) có thể vừa gán một RTG `E2E-RTG-…`, khi đó
+    // danh sách chỉ có đúng RTG đó.
     const list = await page.request.get('/api/equipment')
     if (role === 'RTG_OPERATOR') {
       expect(list.status(), role).toBe(200)
-      expect(await list.json(), role).toEqual({ items: [], count: 0 })
+      const own = (await list.json()) as { items: { code: string; type: string }[]; count: number }
+      expect(own.count, role).toBeLessThanOrEqual(1)
+      expect(own.items.length, role).toBe(own.count)
+      for (const item of own.items) expect(item.code, role).toMatch(/^E2E-RTG-/)
     } else {
       expect(list.status(), role).toBe(403)
     }

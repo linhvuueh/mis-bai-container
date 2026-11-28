@@ -127,6 +127,11 @@ const DARK_CLASS = /(^|\s)dark(\s|$)/
 /** Phiên đã đăng nhập của từng vai trò (chỉ cookie), do test đăng nhập của vai trò đó ghi lại. */
 const sessions = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageState']>>['cookies']>()
 
+/** Dòng đầu header hiện trường của Lái RTG (story 4.1 phần B): "Lái RTG" khi chưa được gán ca này,
+ *  hoặc "RTG · block · ca" khi e2e/phan-cong-ca.spec.ts (chạy song song, cùng tài khoản e2e-rtg) vừa
+ *  gán một RTG `E2E-…` vào ca hiện tại. */
+const RTG_HEADER_ASSIGNED = /^E2E-[A-Z0-9-]+( · .+)? · Ca (ngày|đêm)$/
+
 /** Thay biến `{{tên}}` trong chuỗi dịch. */
 function fill(template: string, values: Record<string, string>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => values[key] ?? '')
@@ -242,6 +247,11 @@ for (const role of ROLE_KEYS) {
         .or(page.getByText(common.gateTransactions.approval.empty, { exact: true }))
       await expect(g1).toBeVisible()
       await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
+    } else if (screen === 'cabin') {
+      // R1 đã có màn thật (story 4.1 phần B): một trong ba trạng thái của cabin (thường là "chưa gán";
+      // e2e/phan-cong-ca.spec.ts chạy song song có thể vừa gán e2e-rtg), không còn câu khung trống.
+      await expect(page.getByRole('main').locator('[data-cabin-state]')).toBeVisible()
+      await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
     } else {
       await expect(page.getByRole('main').getByText(common.shell.emptyState, { exact: true })).toBeVisible()
     }
@@ -351,7 +361,14 @@ test('header hiện trường: tên vai trò, nút "Menu"; dialog có Sáng/Tố
       // Header hiện trường: không có nav-pill của top bar (mục điều hướng của GATE nằm cạnh tên vai
       // trò, kiểm ở e2e/cho-duyet.spec.ts).
       const banner = page.getByRole('banner')
-      await expect(banner.getByText(label, { exact: true })).toBeVisible()
+      if (role === 'RTG_OPERATOR') {
+        // Lái RTG (story 4.1 phần B): dòng đầu là "Lái RTG" khi chưa được gán ca này, hoặc RTG · block
+        // · ca khi e2e/phan-cong-ca.spec.ts (song song) vừa gán.
+        const headerTitle = banner.locator('[data-slot=field-header-title]')
+        await expect(headerTitle).toHaveText(new RegExp(`^${label}$|${RTG_HEADER_ASSIGNED.source}`))
+      } else {
+        await expect(banner.getByText(label, { exact: true })).toBeVisible()
+      }
       await expect(page.getByRole('navigation', { name: common.shell.mainNav })).toHaveCount(0)
 
       const menuButton = banner.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })

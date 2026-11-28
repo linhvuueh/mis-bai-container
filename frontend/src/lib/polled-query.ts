@@ -1,4 +1,12 @@
-import { hashKey, isCancelledError, keepPreviousData, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
+import {
+  hashKey,
+  isCancelledError,
+  keepPreviousData,
+  skipToken,
+  useQuery,
+  useQueryClient,
+  type QueryKey,
+} from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { pollOptions } from '@/lib/api'
@@ -207,6 +215,15 @@ export function usePolledQuery<T>({ queryKey, queryFn, enabled = true }: PolledQ
     refreshing,
     refresh,
   }
+}
+
+/** Chỉ đọc dữ liệu đang có của một vùng tự cập nhật (cùng `queryKey` với `usePolledQuery` ở nơi khác),
+ *  không tải và không poll: ví dụ header hiện trường của Lái RTG đọc `/api/me` mà màn cabin R1 đang
+ *  poll, để header và màn đổi cùng lúc mà không gọi API hai lần. Chưa có dữ liệu (màn poll chưa mở,
+ *  hoặc cache đã bị dọn) thì undefined. */
+export function usePolledQueryData<T>(queryKey: QueryKey): T | undefined {
+  const query = useQuery<Stamped<T>>({ queryKey, queryFn: skipToken })
+  return query.data?.value
 }
 
 async function stamp<T>(fetch: (request: PollRequest) => Promise<T>, request: PollRequest): Promise<Stamped<T>> {

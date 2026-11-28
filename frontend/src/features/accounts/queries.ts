@@ -9,4 +9,7 @@ export const accountKeys = {
   all: ['accounts'] as const,
   list: ['accounts', 'list'] as const,
   detail: (id: number) => ['accounts', 'detail', id] as const,
+  /** Phân công RTG theo ca của một Lái RTG (khung "Gán RTG theo ca", story 4.1 phần B): GET
+   *  /api/shift-assignments?user_id=…, từ ca hiện tại (không gửi `from_date`). */
+  shifts: (userId: number) => ['accounts', 'shifts', userId] as const,
 }

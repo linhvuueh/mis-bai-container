@@ -192,6 +192,9 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
       // Nhật ký thiết bị (story 2.2): loại (STS, RTG) và trạng thái (Hoạt động, Bảo trì).
       type: t('equipment.types', { returnObjects: true }) as LabelMap,
       status: t('equipment.status', { returnObjects: true }) as LabelMap,
+      // Nhật ký phân công ca (story 4.1): ca DAY/NIGHT là "Ca ngày"/"Ca đêm"; RTG, tên đăng nhập và
+      // ngày bắt đầu ca (YYYY-MM-DD) giữ nguyên.
+      shift: t('shifts', { returnObjects: true }) as LabelMap,
       // Nhật ký tàu/chuyến (story 2.3) không có mã enum: tên tàu, số chuyến, hãng tàu giữ
       // nguyên, bến là số; ETA, ETB, ETD, cut-off hiện theo giờ Việt Nam (format-change.ts).
     },

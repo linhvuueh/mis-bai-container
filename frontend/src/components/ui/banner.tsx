@@ -41,6 +41,9 @@ type BannerProps = Omit<ComponentProps<'div'>, 'title' | 'role'> & {
   title?: ReactNode
   /** Nút trong dải (`BannerButton`), đặt dưới chữ. */
   actions?: ReactNode
+  /** false: dải không mang `role` (không tự đọc), khi màn đã có một vùng `aria-live` riêng đọc đúng
+   *  một câu cho mỗi lần đổi trạng thái (cabin R1). Mặc định true. */
+  announce?: boolean
   children?: ReactNode
   ref?: Ref<HTMLDivElement>
 } & (
@@ -54,13 +57,23 @@ type BannerProps = Omit<ComponentProps<'div'>, 'title' | 'role'> & {
     | { variant: Exclude<BannerVariant, 'info'>; compact?: never; field?: never }
   )
 
-function Banner({ variant, title, actions, compact = false, field = false, className, children, ...props }: BannerProps) {
+function Banner({
+  variant,
+  title,
+  actions,
+  announce = true,
+  compact = false,
+  field = false,
+  className,
+  children,
+  ...props
+}: BannerProps) {
   const style = VARIANTS[variant]
   const Icon = style.icon
 
   return (
     <div
-      role={variant === 'blocked' ? 'alert' : 'status'}
+      role={announce ? (variant === 'blocked' ? 'alert' : 'status') : undefined}
       data-slot="banner"
       data-variant={variant}
       className={cn(

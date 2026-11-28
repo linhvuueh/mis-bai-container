@@ -51,6 +51,9 @@ export const ErrorCode = {
   IMPORT_NOT_READY: 'IMPORT_NOT_READY',
   IMPORT_NO_VALID_ROWS: 'IMPORT_NO_VALID_ROWS',
   IMPORT_ABORTED: 'IMPORT_ABORTED',
+  // Phân công ca (story 4.1 phần A, 409): RTG đã có người, hoặc người đã có RTG, trong cùng ca;
+  // câu của máy chủ nêu ai hoặc RTG nào đang giữ ca, hiện nguyên trong khung D11.
+  SHIFT_TAKEN: 'SHIFT_TAKEN',
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',

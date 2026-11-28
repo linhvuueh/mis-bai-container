@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { useCabinHeaderTitle } from '@/features/cabin/queries'
 import { usePendingCount } from '@/features/gate-transactions/pending-count'
 import { isUnder, navItemsFor, type NavItem } from '@/features/shell/screens'
 import { SessionWarningBanner } from '@/features/shell/session-warning'
@@ -19,13 +20,18 @@ import { cn } from '@/lib/utils'
 // Header hiện trường cho Lái RTG ở mọi độ rộng và GATE dưới 1024px (UX-DR8, use-frame.ts; GATE trên
 // máy tính dùng top bar, story 3.2 phần C): tên vai trò, các mục điều hướng và nút "Cài đặt".
 //
+// - Lái RTG (story 4.1 phần B, UX-DR51): dòng đầu là RTG, block và ca của phân công hiện tại ("RTG-07
+//   · F5–F6 · Ca ngày", RTG chưa phụ trách block thì "RTG-07 · Ca ngày"); chưa được gán ca này thì
+//   "Lái RTG". Đọc cùng dữ liệu `/api/me` mà cabin R1 đang poll (src/features/cabin/queries.ts), nên
+//   header và màn đổi cùng lúc (≤ 5 giây), không gọi API hai lần.
+//
 // - Mục điều hướng (người dùng chọn 28/11/2026: nằm ngay cạnh tên vai trò, không trong menu): với
 //   GATE là "Chờ duyệt (n)" (n là số giao dịch chờ duyệt, tự cập nhật; chưa có số thì chỉ "Chờ
 //   duyệt"), "Đã xử lý" và "Container" (G5, story 3.4 phần B). Không có "Import cờ hải quan" (G6, mục
 //   `wideOnly` chỉ có ở top bar máy tính, header này luôn lấy mục của độ rộng hẹp; mở URL thì vẫn xem
 //   được). Mục của màn đang mở mang `aria-current="page"`, kể cả trang con. Dưới 640px cả nhóm nằm ở dòng thứ hai, rộng hết dòng; dòng
 //   đầu là tên vai trò và nút "Cài đặt" (căn phải), nên header tối đa hai dòng ở 390px. Từ 640px nhóm
-//   nằm giữa tên vai trò và nút trên một dòng. Lái RTG chưa có mục nào (cabin R1 ở Epic 4). Mục "Làn
+//   nằm giữa tên vai trò và nút trên một dòng. Lái RTG chưa có mục nào (chỉ có cabin R1). Mục "Làn
 //   cổng" do Epic 5 thêm.
 // - Nút "Cài đặt" (biểu tượng bánh răng, tên đọc "Cài đặt") mở menu toàn màn (dialog `aria-modal`,
 //   một tầng): dòng tài khoản, Sáng/Tối, "Đăng xuất". Esc hoặc nút "Đóng" đóng dialog và trả focus
@@ -40,6 +46,7 @@ export function FieldHeader({ me }: { me: Me }) {
   const signOut = useSignOut()
   const { warning } = useSessionWarning()
   const [menuOpen, setMenuOpen] = useState(false)
+  const title = useCabinHeaderTitle(me)
   const gate = me.role === 'GATE'
   // Số "Chờ duyệt (n)" của mục điều hướng trên header (tự cập nhật).
   const pendingCount = usePendingCount(gate)
@@ -56,7 +63,11 @@ export function FieldHeader({ me }: { me: Me }) {
   return (
     <header className="sticky top-0 z-20 border-b border-line bg-panel px-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-        <p className="title min-w-0 break-words">{me.role_label}</p>
+        {/* Lái RTG: dòng đầu chiếm phần còn lại cạnh nút "Cài đặt" và tự xuống dòng (320px: tối đa hai
+            dòng chữ, nút không bị đẩy xuống). */}
+        <p data-slot="field-header-title" className={cn('title min-w-0 break-words', !gate && 'flex-1')}>
+          {title}
+        </p>
 
         {navItems.length > 0 && <FieldNav items={navItems} pendingCount={pendingCount} />}
 

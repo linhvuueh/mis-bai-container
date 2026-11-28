@@ -21,6 +21,7 @@ import {
   subscribeCreatedAccount,
 } from '@/features/accounts/created-account'
 import { ACCOUNT_LIST_LIMIT, accountKeys } from '@/features/accounts/queries'
+import { ShiftAssignmentPanel } from '@/features/accounts/shift-assignment-panel'
 import { TemporaryPasswordBanner } from '@/features/accounts/temporary-password-banner'
 import { AdminFrame } from '@/features/admin/admin-frame'
 import { SCREENS } from '@/features/shell/screens'
@@ -50,6 +51,11 @@ import { cn } from '@/lib/utils'
 // "Sửa") `aria-disabled`: khối không bị gỡ giữa lúc gửi. Thành công: hàng cập nhật tại chỗ theo
 // tài khoản máy chủ trả (`setQueryData`), toast, khối đóng, focus về nút tương ứng của hàng;
 // tự khóa chính mình thì máy chủ đã đăng xuất, về C2.
+//
+// Hàng Lái RTG có thêm nút "Gán RTG theo ca" (story 4.1 phần B, FR-23): mở khung gán, xem và bỏ gán
+// RTG theo ca ngay dưới hàng (shift-assignment-panel.tsx), cùng luật một khung, Esc, focus và khóa
+// khi đang gửi như các khối trên. Khung giữ mở sau khi gán hay bỏ gán (không toast: thông báo nằm
+// trong khung); "Đóng" hoặc Esc đóng khung, focus về nút.
 //
 // Dải mật khẩu tạm (không vào cache của react-query) đứng trên cùng: vừa tạo tài khoản (story
 // 1.7), hoặc vừa đặt lại mật khẩu. Cả hai đi qua bộ nhớ chung created-account.ts (hạn 30 giây,
@@ -187,15 +193,20 @@ export function AccountsScreen({ me }: { me: Me }) {
   )
 }
 
-/** Nút mở khối trên hàng: khóa và mở khóa chung một nút (đổi chữ theo trạng thái). */
-type OpenerSlot = 'lock' | 'reset'
+/** Khối đang mở dưới hàng: một thao tác xác nhận của tài khoản, hoặc khung "Gán RTG theo ca". */
+type OpenKind = AccountActionKind | 'shift'
 
-function slotOf(kind: AccountActionKind): OpenerSlot {
-  return kind === 'reset' ? 'reset' : 'lock'
+/** Nút mở khối trên hàng: khóa và mở khóa chung một nút (đổi chữ theo trạng thái). */
+type OpenerSlot = 'lock' | 'reset' | 'shift'
+
+function slotOf(kind: OpenKind): OpenerSlot {
+  return kind === 'reset' || kind === 'shift' ? kind : 'lock'
 }
 
+const OPENER_SUFFIX = { lock: 'khoa', reset: 'dat-lai', shift: 'gan-ca' } as const satisfies Record<OpenerSlot, string>
+
 function openerId(accountId: number, slot: OpenerSlot): string {
-  return `tai-khoan-${accountId}-${slot === 'lock' ? 'khoa' : 'dat-lai'}`
+  return `tai-khoan-${accountId}-${OPENER_SUFFIX[slot]}`
 }
 
 function panelId(accountId: number): string {
@@ -231,7 +242,7 @@ const TOAST_KEYS = {
 
 interface OpenAction {
   accountId: number
-  kind: AccountActionKind
+  kind: OpenKind
 }
 
 interface AccountsTableProps {
@@ -267,7 +278,7 @@ function AccountsTable({ me, accounts, loading, busy, ref }: AccountsTableProps)
     setOpenState(next)
   }
 
-  function toggle(account: AccountOut, kind: AccountActionKind) {
+  function toggle(account: AccountOut, kind: OpenKind) {
     const current = openRef.current
     // Bấm lại nút đang mở khối của chính nó: đóng (focus vẫn ở nút).
     if (current && current.accountId === account.id && slotOf(current.kind) === slotOf(kind)) {
@@ -277,7 +288,7 @@ function AccountsTable({ me, accounts, loading, busy, ref }: AccountsTableProps)
     setOpen({ accountId: account.id, kind })
   }
 
-  function cancel(accountId: number, kind: AccountActionKind) {
+  function cancel(accountId: number, kind: OpenKind) {
     setOpen(null)
     focusOpener(accountId, slotOf(kind))
   }
@@ -369,10 +380,10 @@ function AccountsTable({ me, accounts, loading, busy, ref }: AccountsTableProps)
     {
       id: 'actions',
       header: <span className="sr-only">{t('accounts.columns.actions')}</span>,
-      // Từ 1280px cột rộng cố định: "Sửa" và nút khóa một dòng, "Đặt lại mật khẩu" dòng dưới
-      // (đủ chỗ cho tên, doanh nghiệp, chip một dòng). Hẹp hơn thì nút xếp theo chỗ còn lại;
-      // mỗi nút không ngắt chữ.
-      className: 'max-lg:min-w-48 xl:w-60',
+      // Từ 1280px cột rộng cố định: "Sửa" và nút khóa một dòng, "Đặt lại mật khẩu" (và "Gán RTG
+      // theo ca" ở hàng Lái RTG) dòng dưới (đủ chỗ cho tên, doanh nghiệp, chip một dòng). Hẹp hơn
+      // thì nút xếp theo chỗ còn lại; mỗi nút không ngắt chữ.
+      className: 'max-lg:min-w-48 xl:w-72',
       cell: (account) => (
         <RowActions
           account={account}
@@ -396,7 +407,15 @@ function AccountsTable({ me, accounts, loading, busy, ref }: AccountsTableProps)
       busy={busy}
       minWidthClassName="min-w-200"
       expandedRow={(account) =>
-        open && open.accountId === account.id ? (
+        open && open.accountId === account.id && open.kind === 'shift' ? (
+          <ShiftAssignmentPanel
+            key={open.kind}
+            id={panelId(account.id)}
+            account={account}
+            onClose={() => cancel(account.id, 'shift')}
+            onPendingChange={setActionPending}
+          />
+        ) : open && open.accountId === account.id && open.kind !== 'shift' ? (
           <AccountActionPanel
             // Đổi thao tác trên cùng hàng: dựng lại khối (lý do trống, focus lại từ đầu).
             key={open.kind}
@@ -418,14 +437,14 @@ interface RowActionsProps {
   /** Hàng của chính người đang đăng nhập. */
   own: boolean
   /** Thao tác đang mở khối dưới hàng này. */
-  openKind: AccountActionKind | null
-  onOpen: (kind: AccountActionKind) => void
+  openKind: OpenKind | null
+  onOpen: (kind: OpenKind) => void
   /** Một thao tác đang chờ máy chủ: mọi nút `aria-disabled`. */
   disabled: boolean
 }
 
-/** Nút của hàng: "Sửa", "Khóa tài khoản"/"Mở khóa tài khoản", "Đặt lại mật khẩu"; nút đang
- *  chờ điều kiện thì `aria-disabled` kèm dòng lý do ngay dưới. */
+/** Nút của hàng: "Sửa", "Khóa tài khoản"/"Mở khóa tài khoản", "Đặt lại mật khẩu", và "Gán RTG
+ *  theo ca" ở hàng Lái RTG; nút đang chờ điều kiện thì `aria-disabled` kèm dòng lý do ngay dưới. */
 function RowActions({ account, own, openKind, onOpen, disabled }: RowActionsProps) {
   const { t } = useTranslation()
   const { username } = account
@@ -433,6 +452,8 @@ function RowActions({ account, own, openKind, onOpen, disabled }: RowActionsProp
   const lockBlocked = lockKind === 'lock' && account.is_last_active_admin
   const lockOpen = openKind !== null && slotOf(openKind) === 'lock'
   const resetOpen = openKind === 'reset'
+  const shiftOpen = openKind === 'shift'
+  const rtgOperator = account.role === 'RTG_OPERATOR'
   const lockNoteId = `${openerId(account.id, 'lock')}-ly-do`
   const resetNoteId = `${openerId(account.id, 'reset')}-ly-do`
 
@@ -474,6 +495,20 @@ function RowActions({ account, own, openKind, onOpen, disabled }: RowActionsProp
         >
           {t('accounts.resetPassword')}
         </Button>
+        {rtgOperator && (
+          <Button
+            id={openerId(account.id, 'shift')}
+            variant="secondary"
+            size="row"
+            aria-label={t('accounts.shift.openLabel', { username })}
+            aria-expanded={shiftOpen}
+            aria-controls={shiftOpen ? panelId(account.id) : undefined}
+            aria-disabled={disabled || undefined}
+            onClick={() => onOpen('shift')}
+          >
+            {t('accounts.shift.open')}
+          </Button>
+        )}
       </div>
       {lockBlocked && (
         <p id={lockNoteId} className="body-sm max-w-60 text-pretty text-slate">
