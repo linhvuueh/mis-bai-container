@@ -19,6 +19,7 @@ from mis.common.imports.cells import CellType
 from mis.common.imports.registry import Column
 from mis.common.imports.registry import CommitBatches
 from mis.common.imports.registry import FieldError
+from mis.common.imports.registry import ImportContext
 from mis.common.imports.registry import ImportHandler
 from mis.common.imports.registry import ImportRow
 from mis.common.imports.registry import RowAction
@@ -30,6 +31,7 @@ __all__ = [
     "Column",
     "CommitBatches",
     "FieldError",
+    "ImportContext",
     "ImportHandler",
     "ImportRow",
     "RowAction",

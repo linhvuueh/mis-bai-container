@@ -13,7 +13,10 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    dòng này, và cả hai không giữ khóa nào khác khi khóa nó;
 2. khóa block `(BLOCK, block_id)`, nhiều block thì theo id tăng dần
    (`yard.services.lock_blocks`);
-3. khóa dòng Container (`select_for_update`);
+3. khóa dòng Container (`select_for_update`), nhiều dòng thì theo id tăng dần
+   (`containers.services.lock_containers`; mỗi lô import cờ hải quan, story 3.5, khóa
+   block rồi dòng Container của mọi container trong file qua
+   `yard.services.lock_containers_blocks`);
 4. khóa dòng của `catalog`: dòng Equipment, rồi dòng Block, rồi dòng VesselVisit, mỗi
    loại theo id tăng dần (`catalog.services.lock_equipment_rows`,
    `lock_block_rtg_rows`, `lock_vessel_visit_row`; AD-28);

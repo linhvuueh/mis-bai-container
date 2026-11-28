@@ -12,6 +12,7 @@ Gọi API qua `django.test.Client` (chuỗi middleware thật); worker chạy b�
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import logging
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ from mis.common.errors import ErrorCode
 from mis.common.imports import CellType
 from mis.common.imports import Column
 from mis.common.imports import FieldError
+from mis.common.imports import ImportContext
 from mis.common.imports import ImportHandler
 from mis.common.imports import RowAction
 from mis.common.imports import RowCheck
@@ -352,6 +354,7 @@ def test_size_over_the_setting_is_refused_without_calling_read(dispatcher, setti
             Actor(kind=ActorKind.USER, id=dispatcher.pk),
             KIND,
             UnreadableUpload(name="hang.csv", size=1025),
+            role=Role.DISPATCHER_ADMIN,
         )
 
     assert caught.value.code is ErrorCode.IMPORT_TOO_LARGE
@@ -780,7 +783,11 @@ def test_errors_file_before_validation_is_done_is_not_ready(admin):
     assert response.json()["code"] == "IMPORT_NOT_READY"
 
 
-@pytest.mark.parametrize("role", [Role.GATE, Role.MANAGER], ids=str)
+@pytest.mark.parametrize(
+    "role",
+    [Role.MANAGER, Role.CUSTOMER, Role.RTG_OPERATOR],
+    ids=str,
+)
 def test_other_roles_are_denied_every_import_operation(role):
     client = Client()
     client.force_login(UserFactory.create(role=role))
@@ -795,3 +802,144 @@ def test_other_roles_are_denied_every_import_operation(role):
 
     assert [response.status_code for response in calls] == [HTTPStatus.FORBIDDEN] * 6
     assert not BackgroundTask.objects.exists()
+
+
+# ---------------------------------------------------------------------------
+# Loại theo vai trò, ngữ cảnh lần import, tên trong câu sai mẫu (story 3.5 phần A).
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def gate_client(db) -> Client:
+    client = Client()
+    client.force_login(UserFactory.create(username="cong", role=Role.GATE))
+    return client
+
+
+def test_gate_cannot_use_a_kind_without_gate_in_extra_roles(admin, gate_client):
+    """GATE gọi được API import (ma trận quyền) nhưng loại không có GATE trong
+    `extra_roles` thì: không có trong danh sách, file mẫu và tải lên 403, lần import
+    của Điều độ/Quản trị 404."""
+    import_id = validated(admin, [["gao", 1]])
+
+    kinds = [item["kind"] for item in gate_client.get(f"{URL}/kinds").json()["items"]]
+    calls = [
+        gate_client.get(f"{URL}/templates/{KIND}"),
+        upload(gate_client, KIND, "hang.csv", csv_bytes([HEADER, ["gao", "1"]])),
+        gate_client.get(f"{URL}/{import_id}"),
+        commit(gate_client, import_id),
+        gate_client.get(f"{URL}/{import_id}/errors"),
+    ]
+
+    assert KIND not in kinds
+    assert "VESSEL_VISITS" not in kinds
+    assert [response.status_code for response in calls] == [
+        HTTPStatus.FORBIDDEN,
+        HTTPStatus.FORBIDDEN,
+        HTTPStatus.NOT_FOUND,
+        HTTPStatus.NOT_FOUND,
+        HTTPStatus.NOT_FOUND,
+    ]
+    assert calls[0].json()["code"] == "PERMISSION_DENIED"
+    assert calls[1].json()["code"] == "PERMISSION_DENIED"
+    assert BackgroundTask.objects.count() == 1
+    # Điều độ/Quản trị vẫn dùng được.
+    assert get_import(admin, import_id)["phase"] == "VALIDATED"
+
+
+def test_kind_with_gate_in_extra_roles_is_usable_by_gate_and_dispatcher(
+    admin,
+    gate_client,
+):
+    registry.unregister(KIND)
+    register(dataclasses.replace(HANDLER, extra_roles=frozenset({Role.GATE})))
+
+    kinds = [item["kind"] for item in gate_client.get(f"{URL}/kinds").json()["items"]]
+    import_id = validated(gate_client, [["gao", 1]])
+    response = commit(gate_client, import_id)
+    run_worker()
+
+    assert KIND in kinds
+    assert gate_client.get(f"{URL}/templates/{KIND}").status_code == HTTPStatus.OK
+    assert response.status_code == HTTPStatus.ACCEPTED, response.json()
+    assert get_import(gate_client, import_id)["phase"] == "COMMITTED"
+    assert get_import(admin, import_id)["phase"] == "COMMITTED"
+    errors = gate_client.get(f"{URL}/{import_id}/errors")
+    assert errors.status_code == HTTPStatus.OK
+    assert imported_users() == [f"{PREFIX}gao"]
+
+
+def test_import_of_a_kind_no_longer_registered_is_only_for_the_dispatcher(
+    admin,
+    gate_client,
+):
+    """Lần import cũ của loại đã gỡ đăng ký: Điều độ/Quản trị vẫn xem được, GATE 404
+    (`_usable(None, role)`). Fixture `test_handler` không đăng ký lại sau khi gỡ, nên
+    gỡ tạm rồi đăng ký lại trong `finally`."""
+    import_id = validated(admin, [["gao", 1]])
+    registry.unregister(KIND)
+    try:
+        admin_view = admin.get(f"{URL}/{import_id}")
+        gate_view = gate_client.get(f"{URL}/{import_id}")
+        gate_errors = gate_client.get(f"{URL}/{import_id}/errors")
+    finally:
+        register(HANDLER)
+
+    assert admin_view.status_code == HTTPStatus.OK
+    assert admin_view.json()["kind"] == KIND
+    assert admin_view.json()["kind_label"] == KIND
+    assert gate_view.status_code == HTTPStatus.NOT_FOUND
+    assert gate_errors.status_code == HTTPStatus.NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("role", "usable"),
+    [
+        (Role.DISPATCHER_ADMIN, True),
+        ("DISPATCHER_ADMIN", True),
+        (Role.GATE, False),
+        (Role.MANAGER, False),
+        (None, False),
+        ("KHONG_CO", False),
+    ],
+)
+def test_usable_by_defaults_to_dispatcher_only(role, usable):
+    assert HANDLER.usable_by(role) is usable
+
+
+def test_handler_with_context_gets_the_import_id_and_file_name_in_both_phases(admin):
+    """`wants_context`: pipeline gọi `snapshot(context)` ở pha kiểm và pha ghi, với id
+    của lần import và tên file; handler cũ (`snapshot()`) không đổi."""
+    seen: list[ImportContext] = []
+
+    def snapshot(context: ImportContext) -> set[str]:
+        seen.append(context)
+        return _snapshot()
+
+    registry.unregister(KIND)
+    register(dataclasses.replace(HANDLER, snapshot=snapshot, wants_context=True))
+
+    import_id = validated(admin, [["gao", 1]], "co hai quan.xlsx")
+    commit(admin, import_id)
+    run_worker()
+
+    assert seen == [
+        ImportContext(import_id=import_id, file_name="co hai quan.xlsx"),
+        ImportContext(import_id=import_id, file_name="co hai quan.xlsx"),
+    ]
+    assert get_import(admin, import_id)["phase"] == "COMMITTED"
+
+
+def test_template_name_replaces_the_label_in_the_mismatch_sentence(admin):
+    registry.unregister(KIND)
+    register(dataclasses.replace(HANDLER, template_name="hàng thử nghiệm"))
+
+    response = upload(admin, KIND, "hang.csv", csv_bytes([["Khác"], ["x"]]))
+
+    assert response.status_code == HTTPStatus.UNPROCESSABLE_ENTITY
+    assert response.json()["code"] == "IMPORT_TEMPLATE_MISMATCH"
+    assert response.json()["message"] == (
+        "File không đúng mẫu hàng thử nghiệm. Tải file mẫu."
+    )
+    # Không đặt `template_name` thì vẫn là nhãn.
+    assert HANDLER.mismatch_name == "Hàng thử"

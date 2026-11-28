@@ -13,9 +13,14 @@ def ready(self) -> None:
 
 Handler cấp:
 - `kind` (mã chữ HOA, vd. VESSEL_VISITS) và `label` (tên cho người đọc, vd. Tàu/chuyến);
+  `template_name` (tùy chọn) là tên trong câu sai mẫu "File không đúng mẫu {tên}. Tải
+  file mẫu.", mặc định bằng `label`;
 - `columns`: các cột của file mẫu (trường API, tiêu đề tiếng Việt, kiểu, bắt buộc);
 - `snapshot()`: đọc dữ liệu hiện có mà `validate` cần (vd. các chuyến đã có). Gọi trong
-  transaction của pha kiểm, và lại một lần trong transaction của pha ghi;
+  transaction của pha kiểm, và lại một lần trong transaction của pha ghi (mỗi lô một
+  lần khi ghi theo lô). `wants_context` True thì pipeline gọi `snapshot(context)` với
+  `ImportContext` (id và tên file của lần import, vd. để gắn nhật ký với lần import);
+  mặc định False: `snapshot()` như cũ;
 - `validate(rows, snapshot)`: kiểm mọi dòng (đã đổi kiểu ô), trả đúng một `RowCheck` cho
   mỗi dòng, theo thứ tự: hợp lệ kèm `action` (`CREATE`/`UPDATE`/`UNCHANGED`), hoặc các
   lỗi theo trường. Không ghi gì;
@@ -24,7 +29,10 @@ Handler cấp:
   `action` đã làm. Ném `DomainError` thì dòng bị bỏ (savepoint rollback) và kết quả nêu
   câu của lỗi; lỗi khác dừng cả lần ghi;
 - `batches` (tùy chọn, `CommitBatches`): ghi theo lô thay vì một transaction (handler
-  chạm `yard`, AD-20).
+  chạm `yard`, AD-20);
+- `extra_roles` (tùy chọn): vai trò ngoài Điều độ/Quản trị được dùng loại này (vd. GATE
+  với cờ hải quan, story 3.5). Điều độ/Quản trị dùng mọi loại; ma trận quyền chặn
+  vai trò không được gọi API import, pipeline chặn loại theo vai trò (`usable_by`).
 
 Python thuần: không import django.
 """
@@ -37,6 +45,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from mis.common.imports.cells import CellType
+from mis.common.roles import Role
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -101,6 +110,16 @@ class RowCheck:
 
 
 @dataclass(frozen=True, slots=True)
+class ImportContext:
+    """Lần import đang chạy, cho `snapshot(context)` của handler có `wants_context`:
+    `import_id` là id của lần import (id task kiểm), `file_name` là tên file đã tải
+    lên (như trong payload, có thể rỗng)."""
+
+    import_id: int
+    file_name: str
+
+
+@dataclass(frozen=True, slots=True)
 class CommitBatches:
     """Tùy chọn ghi theo lô (AD-20, story 2.11 phần B) cho handler chạm `yard`.
 
@@ -126,10 +145,14 @@ class ImportHandler:
     kind: str
     label: str
     columns: tuple[Column, ...]
-    snapshot: Callable[[], Any]
+    # `snapshot()`, hoặc `snapshot(context)` khi `wants_context` (docstring module).
+    snapshot: Callable[..., Any]
     validate: Callable[[Sequence[ImportRow], Any], Sequence[RowCheck]]
     commit_row: Callable[[Actor, ImportRow, Any], RowAction]
     batches: CommitBatches | None = None
+    template_name: str = ""
+    wants_context: bool = False
+    extra_roles: frozenset[Role] = frozenset()
 
     def __post_init__(self) -> None:
         if not self.kind or not self.kind.replace("_", "").isalnum():
@@ -145,6 +168,29 @@ class ImportHandler:
 
     def column(self, field: str) -> Column | None:
         return next((col for col in self.columns if col.field == field), None)
+
+    @property
+    def mismatch_name(self) -> str:
+        """Tên trong câu sai mẫu: `template_name`, không có thì `label`."""
+        return self.template_name or self.label
+
+    def take_snapshot(self, context: ImportContext) -> Any:
+        """`snapshot(context)` khi `wants_context`, không thì `snapshot()`."""
+        if self.wants_context:
+            return self.snapshot(context)
+        return self.snapshot()
+
+    def usable_by(self, role: object) -> bool:
+        """Vai trò `role` (chuỗi chữ HOA hoặc `Role`) có được dùng loại này không:
+        Điều độ/Quản trị dùng mọi loại, vai trò khác chỉ khi có trong `extra_roles`.
+        Giá trị lạ (hay None) thì False."""
+        if not isinstance(role, str):
+            return False
+        try:
+            current = Role(role)
+        except ValueError:
+            return False
+        return current == Role.DISPATCHER_ADMIN or current in self.extra_roles
 
 
 # kind -> handler. Điền lúc nạp app (`AppConfig.ready()` của module chủ), sau đó chỉ

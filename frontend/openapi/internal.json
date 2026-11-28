@@ -6015,7 +6015,7 @@
     },
     "/api/imports": {
       "post": {
-        "description": "Tải file lên (multipart: `kind`, `file`): đọc file ngay, rồi xếp việc kiểm từng\ndòng; trả 202 kèm `id` của lần import (`phase` VALIDATING). Pha kiểm không ghi gì.\n\nNhận `.xlsx` (sheet đầu) hoặc `.csv` UTF-8/UTF-8-BOM; dòng 1 là tiêu đề (tiêu đề\ntiếng Việt của mẫu hoặc tên trường API, không phân biệt hoa thường). Loại chưa đăng\nký: 422 VALIDATION_ERROR ở `kind`. Đuôi khác, mã khác UTF-8, xlsx hỏng, thiếu cột\nbắt buộc: 422 IMPORT_TEMPLATE_MISMATCH. Quá MIS_IMPORT_MAX_BYTES hay\nMIS_IMPORT_MAX_ROWS dòng (GET /api/meta): 422 IMPORT_TOO_LARGE.",
+        "description": "Tải file lên (multipart: `kind`, `file`): đọc file ngay, rồi xếp việc kiểm từng\ndòng; trả 202 kèm `id` của lần import (`phase` VALIDATING). Pha kiểm không ghi gì.\n\nNhận `.xlsx` (sheet đầu) hoặc `.csv` UTF-8/UTF-8-BOM; dòng 1 là tiêu đề (tiêu đề\ntiếng Việt của mẫu hoặc tên trường API, không phân biệt hoa thường). Loại chưa đăng\nký: 422 VALIDATION_ERROR ở `kind`. Vai trò không dùng được loại này (GATE chỉ dùng\nCUSTOMS_STATUS): 403 PERMISSION_DENIED. Đuôi khác, mã khác UTF-8, xlsx hỏng, thiếu\ncột bắt buộc: 422 IMPORT_TEMPLATE_MISMATCH. Quá MIS_IMPORT_MAX_BYTES hay\nMIS_IMPORT_MAX_ROWS dòng (GET /api/meta): 422 IMPORT_TOO_LARGE.",
         "operationId": "start_import",
         "parameters": [],
         "requestBody": {
@@ -6069,7 +6069,7 @@
     },
     "/api/imports/kinds": {
       "get": {
-        "description": "Các loại import đã đăng ký (`kind`, `label`, `columns`), theo `kind`.",
+        "description": "Các loại import đã đăng ký mà vai trò của người gọi dùng được (`kind`, `label`,\n`columns`), theo `kind`. Điều độ/Quản trị thấy mọi loại; GATE chỉ thấy\nCUSTOMS_STATUS.",
         "operationId": "list_import_kinds",
         "parameters": [],
         "responses": {
@@ -6097,7 +6097,7 @@
     },
     "/api/imports/templates/{kind}": {
       "get": {
-        "description": "File mẫu xlsx của một loại import: sheet đầu chỉ có dòng tiêu đề, sheet \"Hướng\ndẫn\" ghi kiểu và định dạng từng cột. Loại chưa đăng ký: 404.",
+        "description": "File mẫu xlsx của một loại import: sheet đầu chỉ có dòng tiêu đề, sheet \"Hướng\ndẫn\" ghi kiểu và định dạng từng cột. Loại chưa đăng ký: 404. Vai trò không dùng\nđược loại này (GATE chỉ dùng CUSTOMS_STATUS): 403 PERMISSION_DENIED.",
         "operationId": "download_import_template",
         "parameters": [
           {
@@ -6136,7 +6136,7 @@
     },
     "/api/imports/{import_id}": {
       "get": {
-        "description": "Một lần import: loại, tên file, `phase`, tiến độ, tổng, kết quả từng dòng của cả\nhai pha và lỗi của task. Không phải lần import: 404.",
+        "description": "Một lần import: loại, tên file, `phase`, tiến độ, tổng, kết quả từng dòng của cả\nhai pha và lỗi của task. Không phải lần import, hay lần import của loại mà vai trò\nkhông dùng được: 404.",
         "operationId": "get_import",
         "parameters": [
           {
@@ -6176,7 +6176,7 @@
     },
     "/api/imports/{import_id}/commit": {
       "post": {
-        "description": "Ghi các dòng hợp lệ: xếp việc ghi, trả 202 (`phase` COMMITTING).\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu.\nKiểm chưa xong, hay đã có lần ghi đang chờ, đang chạy hoặc đã xong: 409\nIMPORT_NOT_READY. Không có dòng hợp lệ: 409 IMPORT_NO_VALID_ROWS. Lần ghi trước\nFAILED thì gọi lại để thử lại. Không phải lần import: 404.",
+        "description": "Ghi các dòng hợp lệ: xếp việc ghi, trả 202 (`phase` COMMITTING).\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu.\nKiểm chưa xong, hay đã có lần ghi đang chờ, đang chạy hoặc đã xong: 409\nIMPORT_NOT_READY. Không có dòng hợp lệ: 409 IMPORT_NO_VALID_ROWS. Lần ghi trước\nFAILED thì gọi lại để thử lại. Không phải lần import, hay lần import của loại mà\nvai trò không dùng được: 404.",
         "operationId": "commit_import",
         "parameters": [
           {
@@ -6228,7 +6228,7 @@
     },
     "/api/imports/{import_id}/errors": {
       "get": {
-        "description": "File xlsx các dòng lỗi của cả hai pha: các cột gốc (như trong file đã tải lên),\nthêm \"Dòng\" và \"Lỗi\". Chưa kiểm xong: 409 IMPORT_NOT_READY. Không phải lần import:\n404.",
+        "description": "File xlsx các dòng lỗi của cả hai pha: các cột gốc (như trong file đã tải lên),\nthêm \"Dòng\" và \"Lỗi\". Chưa kiểm xong: 409 IMPORT_NOT_READY. Không phải lần import,\nhay lần import của loại mà vai trò không dùng được: 404.",
         "operationId": "download_import_errors",
         "parameters": [
           {

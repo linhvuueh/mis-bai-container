@@ -33,7 +33,8 @@ Không chặn duyệt theo điều kiện container (FR-04: GATE tự đánh gi�
   `complete_pickup` (Epic 5) → nhật ký. Lý do bắt buộc (`common.services.clean_reason`).
   Ngoại lệ: import container (`containers.services.import_arrival_visit` /
   `ensure_visit`) vẫn điền VGM, seal... vào lượt đang mở mà không qua điểm vào này;
-  import cờ hải quan (story 3.5) thì đi qua đây.
+  import cờ hải quan (story 3.5, `gate/imports.py`) thì gọi hàm lõi cho mỗi dòng, lý
+  do tự sinh, `after.import_id` gắn nhật ký với lần import.
 
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
@@ -834,9 +835,11 @@ def complete_pickup(container_id: int) -> None:
     """
 
 
-def _set_customs(container: Container, status: CustomsStatus) -> _Written | None:
+def _set_customs(container: Container, change: SetCustoms) -> _Written | None:
     """Đổi cờ hải quan của lượt đã khóa; lượt không còn mở thì 409
-    `INVALID_TRANSITION`; cờ không đổi thì None (không ghi gì)."""
+    `INVALID_TRANSITION`; cờ không đổi thì None (không ghi gì). Đổi qua import
+    (`change.import_id`) thì `after` của nhật ký có `import_id`."""
+    status = CustomsStatus(change.status)
     problem = facts_rules.customs_problem(container.number, Stage(container.stage))
     if problem is not None:
         raise DomainError(ErrorCode.INVALID_TRANSITION, problem)
@@ -844,7 +847,11 @@ def _set_customs(container: Container, status: CustomsStatus) -> _Written | None
     if current == status:
         return None
     containers_services.set_customs_status(container.pk, status)
-    before, after = facts_rules.customs_audit(current, status)
+    before, after = facts_rules.customs_audit(
+        current,
+        status,
+        import_id=change.import_id,
+    )
     return _Written(
         action=ACTION_CONTAINER_CUSTOMS_UPDATE,
         before=before,
@@ -918,8 +925,8 @@ def update_container_facts_core(
     operations_services.lock_container_facts(container_id)
     container = containers_services.lock_container(container_id)
     match change:
-        case SetCustoms(status=status):
-            written = _set_customs(container, CustomsStatus(status))
+        case SetCustoms():
+            written = _set_customs(container, change)
         case ResolveAlert(alert_id=alert_id):
             written = _resolve_alert(actor, container_id, alert_id, reason)
         case _:

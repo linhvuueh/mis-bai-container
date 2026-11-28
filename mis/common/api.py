@@ -191,6 +191,12 @@ def _attachment(download: Download) -> HttpResponse:
     return response
 
 
+def _role(request) -> object:
+    """Vai trò của người gọi (`common` không import `identity`: đọc như
+    `common.auth`). Pipeline import lọc loại theo vai trò này."""
+    return getattr(request.user, "role", None)
+
+
 def _summary_body(view: ImportView) -> dict[str, Any]:
     """Body JSON của `ImportSummaryOut` (lưu được cho lần gửi lại cùng key)."""
     return ImportSummaryOut.model_validate(view).model_dump(mode="json")
@@ -203,8 +209,10 @@ def _summary_body(view: ImportView) -> dict[str, Any]:
     tags=["imports"],
 )
 def list_import_kinds(request):
-    """Các loại import đã đăng ký (`kind`, `label`, `columns`), theo `kind`."""
-    return {"items": pipeline.list_kinds()}
+    """Các loại import đã đăng ký mà vai trò của người gọi dùng được (`kind`, `label`,
+    `columns`), theo `kind`. Điều độ/Quản trị thấy mọi loại; GATE chỉ thấy
+    CUSTOMS_STATUS."""
+    return {"items": pipeline.list_kinds(_role(request))}
 
 
 @router.get(
@@ -215,8 +223,9 @@ def list_import_kinds(request):
 )
 def download_import_template(request, kind: str):
     """File mẫu xlsx của một loại import: sheet đầu chỉ có dòng tiêu đề, sheet "Hướng
-    dẫn" ghi kiểu và định dạng từng cột. Loại chưa đăng ký: 404."""
-    return _attachment(pipeline.template_workbook(kind))
+    dẫn" ghi kiểu và định dạng từng cột. Loại chưa đăng ký: 404. Vai trò không dùng
+    được loại này (GATE chỉ dùng CUSTOMS_STATUS): 403 PERMISSION_DENIED."""
+    return _attachment(pipeline.template_workbook(kind, role=_role(request)))
 
 
 @router.post(
@@ -231,11 +240,17 @@ def start_import(request, kind: Form[str], file: File[UploadedFile]):
 
     Nhận `.xlsx` (sheet đầu) hoặc `.csv` UTF-8/UTF-8-BOM; dòng 1 là tiêu đề (tiêu đề
     tiếng Việt của mẫu hoặc tên trường API, không phân biệt hoa thường). Loại chưa đăng
-    ký: 422 VALIDATION_ERROR ở `kind`. Đuôi khác, mã khác UTF-8, xlsx hỏng, thiếu cột
-    bắt buộc: 422 IMPORT_TEMPLATE_MISMATCH. Quá MIS_IMPORT_MAX_BYTES hay
+    ký: 422 VALIDATION_ERROR ở `kind`. Vai trò không dùng được loại này (GATE chỉ dùng
+    CUSTOMS_STATUS): 403 PERMISSION_DENIED. Đuôi khác, mã khác UTF-8, xlsx hỏng, thiếu
+    cột bắt buộc: 422 IMPORT_TEMPLATE_MISMATCH. Quá MIS_IMPORT_MAX_BYTES hay
     MIS_IMPORT_MAX_ROWS dòng (GET /api/meta): 422 IMPORT_TOO_LARGE.
     """
-    view = pipeline.start_import(user_actor(request.user), kind, file)
+    view = pipeline.start_import(
+        user_actor(request.user),
+        kind,
+        file,
+        role=_role(request),
+    )
     return Status(HTTPStatus.ACCEPTED, view)
 
 
@@ -247,8 +262,9 @@ def start_import(request, kind: Form[str], file: File[UploadedFile]):
 )
 def get_import(request, import_id: ImportIdPath):
     """Một lần import: loại, tên file, `phase`, tiến độ, tổng, kết quả từng dòng của cả
-    hai pha và lỗi của task. Không phải lần import: 404."""
-    return pipeline.get_import(import_id)
+    hai pha và lỗi của task. Không phải lần import, hay lần import của loại mà vai trò
+    không dùng được: 404."""
+    return pipeline.get_import(import_id, role=_role(request))
 
 
 @router.post(
@@ -267,7 +283,8 @@ def commit_import(
     Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu.
     Kiểm chưa xong, hay đã có lần ghi đang chờ, đang chạy hoặc đã xong: 409
     IMPORT_NOT_READY. Không có dòng hợp lệ: 409 IMPORT_NO_VALID_ROWS. Lần ghi trước
-    FAILED thì gọi lại để thử lại. Không phải lần import: 404.
+    FAILED thì gọi lại để thử lại. Không phải lần import, hay lần import của loại mà
+    vai trò không dùng được: 404.
     """
     reply = pipeline.commit_import.idempotent(
         idempotency(
@@ -280,6 +297,7 @@ def commit_import(
         ),
         user_actor(request.user),
         import_id,
+        role=_role(request),
     )
     return Status(reply.status, reply.body)
 
@@ -292,6 +310,6 @@ def commit_import(
 )
 def download_import_errors(request, import_id: ImportIdPath):
     """File xlsx các dòng lỗi của cả hai pha: các cột gốc (như trong file đã tải lên),
-    thêm "Dòng" và "Lỗi". Chưa kiểm xong: 409 IMPORT_NOT_READY. Không phải lần import:
-    404."""
-    return _attachment(pipeline.error_workbook(import_id))
+    thêm "Dòng" và "Lỗi". Chưa kiểm xong: 409 IMPORT_NOT_READY. Không phải lần import,
+    hay lần import của loại mà vai trò không dùng được: 404."""
+    return _attachment(pipeline.error_workbook(import_id, role=_role(request)))

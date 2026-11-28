@@ -76,11 +76,12 @@ def template_mismatch(
     handler: ImportHandler,
     detail: list[str] | None = None,
 ) -> DomainError:
-    """422 `IMPORT_TEMPLATE_MISMATCH`: "File không đúng mẫu {nhãn}. Tải file mẫu.";
-    `detail` (vd. cột thiếu) đặt ở trường `file`."""
+    """422 `IMPORT_TEMPLATE_MISMATCH`: "File không đúng mẫu {tên}. Tải file mẫu." (tên
+    là `handler.mismatch_name`: `template_name`, mặc định nhãn); `detail` (vd. cột
+    thiếu) đặt ở trường `file`."""
     return DomainError(
         ErrorCode.IMPORT_TEMPLATE_MISMATCH,
-        message=f"File không đúng mẫu {handler.label}. Tải file mẫu.",
+        message=f"File không đúng mẫu {handler.mismatch_name}. Tải file mẫu.",
         fields={"file": detail} if detail else None,
     )
 

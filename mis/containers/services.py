@@ -12,7 +12,8 @@ nhất: `import_arrival_visit` tự ghi AuditEntry của lượt nó tạo hay s
   `open_alert_data`: `data` các Alert OPEN một loại của lượt.
 - `set_stage`: đổi giai đoạn theo bảng chuyển (khóa dòng trước khi kiểm).
 - `set_customs_status`: đặt cờ hải quan (story 2.6; Epic 3 dùng lại).
-- `lock_container`: khóa dòng một lượt (`yard.services` gọi sau khóa block).
+- `lock_container`: khóa dòng một lượt (`yard.services` gọi sau khóa block);
+  `lock_containers`: khóa dòng nhiều lượt theo id tăng (import cờ hải quan, story 3.5).
 - `lock_open_visit`: khóa dòng lượt đang mở theo số container, trả `OpenVisit`
   (`gate.services` kiểm lấy hàng, story 3.1).
 - `import_arrival_visit`: ghi một dòng import container (story 2.11 phần A):
@@ -27,6 +28,8 @@ nhất: `import_arrival_visit` tự ghi AuditEntry của lượt nó tạo hay s
 - `count_visits`: số lượt (lệnh `seed_demo` kiểm CSDL rỗng).
 - `open_visits`: các lượt đang mở theo số container (giai đoạn, hướng, thuộc tính), cho
   xem trước của import container (story 2.11 phần A).
+- `customs_statuses`: cờ hải quan của nhiều lượt theo id, cho xem trước của import cờ
+  hải quan (story 3.5).
 - `matching_container_ids`, `in_yard_filter_options`: bộ lọc tàu/POD/loại hàng của
   tổng quan bãi (story 2.7, `reporting`).
 - `panel_facts`: dữ kiện, điều kiện xếp/giao và Alert đang mở của nhiều lượt cho
@@ -698,6 +701,35 @@ def lock_container(container_id: int) -> Container:
     if container is None:
         raise DomainError(ErrorCode.NOT_FOUND)
     return container
+
+
+def lock_containers(container_ids: Iterable[int]) -> None:
+    """Khóa dòng `FOR UPDATE` các lượt `container_ids` theo id tăng dần (thứ tự khóa ở
+    `common/locks.py`), tới hết transaction. Id không có thì bỏ qua (bên gọi tự báo 404
+    khi cần). Một câu SQL. `yard.services` gọi sau khóa block."""
+    require_transaction()
+    ids = sorted(set(container_ids))
+    if ids:
+        list(
+            Container.objects.select_for_update()
+            .filter(pk__in=ids)
+            .order_by("pk")
+            .values_list("pk", flat=True),
+        )
+
+
+def customs_statuses(container_ids: Iterable[int]) -> dict[int, CustomsStatus]:
+    """Cờ hải quan theo id lượt (id không có thì không có khóa). Một câu SQL
+    `values_list`, không có id nào thì không truy vấn. Chỉ đọc."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return {}
+    return {
+        pk: CustomsStatus(status)
+        for pk, status in Container.objects.filter(pk__in=ids)
+        .order_by()
+        .values_list("pk", "customs_status")
+    }
 
 
 def hc_facts(container: Container) -> ContainerFacts:

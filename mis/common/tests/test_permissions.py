@@ -157,12 +157,12 @@ def test_current_rows():
             {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE},
         ),
         "get_container": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE}),
-        "list_import_kinds": frozenset({Role.DISPATCHER_ADMIN}),
-        "download_import_template": frozenset({Role.DISPATCHER_ADMIN}),
-        "start_import": frozenset({Role.DISPATCHER_ADMIN}),
-        "get_import": frozenset({Role.DISPATCHER_ADMIN}),
-        "commit_import": frozenset({Role.DISPATCHER_ADMIN}),
-        "download_import_errors": frozenset({Role.DISPATCHER_ADMIN}),
+        "list_import_kinds": frozenset({Role.DISPATCHER_ADMIN, Role.GATE}),
+        "download_import_template": frozenset({Role.DISPATCHER_ADMIN, Role.GATE}),
+        "start_import": frozenset({Role.DISPATCHER_ADMIN, Role.GATE}),
+        "get_import": frozenset({Role.DISPATCHER_ADMIN, Role.GATE}),
+        "commit_import": frozenset({Role.DISPATCHER_ADMIN, Role.GATE}),
+        "download_import_errors": frozenset({Role.DISPATCHER_ADMIN, Role.GATE}),
         "create_gate_transaction": frozenset({Role.CUSTOMER}),
         "list_gate_transactions": frozenset(
             {Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER},
@@ -592,11 +592,12 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         None,
         HTTPStatus.NOT_FOUND,
     ),
-    # Import (story 2.10 phần B). Handler VESSEL_VISITS đăng ký ở `operations`.
+    # Import (story 2.10 phần B). Handler CUSTOMS_STATUS đăng ký ở `gate` (story 3.5):
+    # loại Điều độ/Quản trị và GATE cùng dùng được, nên cả hai nhận 200.
     "list_import_kinds": ("get", "/api/imports/kinds", None, HTTPStatus.OK),
     "download_import_template": (
         "get",
-        "/api/imports/templates/VESSEL_VISITS",
+        "/api/imports/templates/CUSTOMS_STATUS",
         None,
         HTTPStatus.OK,
     ),

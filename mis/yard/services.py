@@ -19,7 +19,9 @@ của `containers`, `catalog`, `audit`: chỉ gọi services của chúng.
 
 Dữ kiện container đổi (story 3.4 phần A, qua `operations`): `lock_container_block` khóa
 block của claim `OCCUPIED` rồi dòng Container; `hc_violations_of` kiểm lại claim đó;
-`revalidate` giữ Alert HC_VIOLATION khớp kết quả (mở, thay, hoặc tự gỡ).
+`revalidate` giữ Alert HC_VIOLATION khớp kết quả (mở, thay, hoặc tự gỡ). Import cờ hải
+quan (story 3.5): `lock_containers_blocks` là bản nhiều container của
+`lock_container_block`.
 
 Đọc (không cần transaction), cho `reporting`:
 - `occupancy_by_block` (story 2.7) đếm claim `OCCUPIED` theo block và theo bay cho
@@ -691,6 +693,45 @@ def lock_container_block(container_id: int) -> None:
     không tồn tại: 404 `NOT_FOUND`."""
     require_transaction()
     _lock(container_id, None)
+
+
+def _occupied_block_ids(container_ids: list[int]) -> set[int]:
+    """Block của các claim `OCCUPIED` của các lượt (đọc không khóa)."""
+    if not container_ids:
+        return set()
+    return set(
+        SlotClaim.objects.filter(
+            container_id__in=container_ids,
+            kind=hc.ClaimKind.OCCUPIED.value,
+        )
+        .order_by()
+        .values_list("block_id", flat=True)
+        .distinct(),
+    )
+
+
+def lock_containers_blocks(container_ids: Iterable[int]) -> None:
+    """Bản nhiều container của `lock_container_block` (hàm lõi; import cờ hải quan,
+    story 3.5, qua `operations`): khóa block của claim `OCCUPIED` của mọi lượt
+    (`lock_blocks`, id tăng), rồi dòng Container của mọi lượt (id tăng,
+    `containers.services.lock_containers`), rồi đọc lại claim trong khóa.
+
+    Có claim nằm ở block chưa khóa (lượt vừa được đặt hay dời giữa lúc đọc và lúc khóa)
+    thì thử lại như `_lock`, khóa thêm block đó, tối đa `LOCK_ATTEMPTS` lần, rồi 409
+    `CONFLICT_RETRY`. Khóa đã lấy giữ tới hết transaction (lần thử sau khóa block mới
+    sau khóa dòng Container, có thể ngược thứ tự: PostgreSQL phát hiện deadlock và
+    `@entrypoint` chạy lại cả lời gọi). Id không có thì bỏ qua."""
+    require_transaction()
+    ids = sorted(set(container_ids))
+    held: set[int] = set()
+    for _attempt in range(LOCK_ATTEMPTS):
+        wanted = _occupied_block_ids(ids)
+        lock_blocks(wanted - held)
+        held |= wanted
+        containers_services.lock_containers(ids)
+        if _occupied_block_ids(ids) <= held:
+            return
+    raise DomainError(ErrorCode.CONFLICT_RETRY)
 
 
 def hc_violations_of(container_id: int) -> tuple[hc.HcViolation, ...]:

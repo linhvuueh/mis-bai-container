@@ -30,6 +30,16 @@ này.
 `get_import` (GET /api/imports/{id}) gộp task kiểm và task ghi mới nhất của nó thành một
 `phase`. Hai file tải về (`error_workbook`, `template_workbook`) sinh lúc tải.
 
+Loại theo vai trò (story 3.5 phần A): các hàm của API nhận `role` (vai trò của người
+gọi, lớp api đọc từ user) và lọc ở đây, không ở frontend (`ImportHandler.usable_by`:
+Điều độ/Quản trị dùng mọi loại, vai trò khác chỉ loại có trong `extra_roles`).
+`list_kinds` chỉ trả loại dùng được; file mẫu hay tải file lên của loại khác: 403
+`PERMISSION_DENIED`; xem, ghi, tải file lỗi của lần import loại khác: 404 như lần import
+không có.
+
+Handler có `wants_context` nhận `ImportContext` (id, tên file của lần import) ở
+`snapshot(context)`, ở cả hai pha.
+
 Lớp api của `common` gọi các hàm ở đây như gọi services.
 """
 
@@ -58,11 +68,13 @@ from mis.common.imports import reader
 from mis.common.imports import registry
 from mis.common.imports import workbook
 from mis.common.imports.registry import FieldError
+from mis.common.imports.registry import ImportContext
 from mis.common.imports.registry import ImportRow
 from mis.common.imports.registry import RowAction
 from mis.common.imports.registry import RowCheck
 from mis.common.models import BackgroundTask
 from mis.common.models import ImportCommitBatch
+from mis.common.roles import Role
 from mis.common.rules.tasks import TaskStatus
 
 if TYPE_CHECKING:
@@ -191,9 +203,26 @@ def _handler(kind: str) -> ImportHandler:
     return handler
 
 
-def list_kinds() -> list[ImportKind]:
-    """Các loại import đã đăng ký, theo `kind`, kèm các cột của file mẫu (theo thứ tự
-    mẫu). Chỉ đọc."""
+def _usable(handler: ImportHandler | None, role: object) -> bool:
+    """Vai trò `role` dùng được loại này (`ImportHandler.usable_by`). Loại không còn
+    đăng ký (lần import cũ): chỉ Điều độ/Quản trị."""
+    if handler is None:
+        return role == Role.DISPATCHER_ADMIN
+    return handler.usable_by(role)
+
+
+def _handler_for_role(kind: str, role: object) -> ImportHandler | None:
+    """Handler của loại `kind`; None khi chưa đăng ký. Đã đăng ký mà vai trò không dùng
+    được: 403 `PERMISSION_DENIED`."""
+    handler = registry.handler_for(kind)
+    if handler is not None and not handler.usable_by(role):
+        raise DomainError(ErrorCode.PERMISSION_DENIED)
+    return handler
+
+
+def list_kinds(role: object) -> list[ImportKind]:
+    """Các loại import đã đăng ký mà vai trò `role` dùng được, theo `kind`, kèm các cột
+    của file mẫu (theo thứ tự mẫu). Chỉ đọc."""
     return [
         ImportKind(
             kind=h.kind,
@@ -204,6 +233,7 @@ def list_kinds() -> list[ImportKind]:
             ),
         )
         for h in registry.registered()
+        if h.usable_by(role)
     ]
 
 
@@ -270,13 +300,20 @@ def _enqueue_validate(actor: Actor, payload: dict[str, Any]) -> int:
     return tasks.enqueue(VALIDATE_TASK, payload, actor)
 
 
-def start_import(actor: Actor, kind: str, upload: Upload) -> ImportView:
+def start_import(
+    actor: Actor,
+    kind: str,
+    upload: Upload,
+    *,
+    role: object,
+) -> ImportView:
     """Đọc file ngay trong request rồi xếp task kiểm; trả lần import (`VALIDATING`).
 
-    Loại chưa đăng ký: 422 `VALIDATION_ERROR` ở `kind`. File sai mẫu: 422
+    Loại chưa đăng ký: 422 `VALIDATION_ERROR` ở `kind`. Vai trò `role` không dùng được
+    loại này: 403 `PERMISSION_DENIED` (trước khi đọc file). File sai mẫu: 422
     `IMPORT_TEMPLATE_MISMATCH`. Quá giới hạn: 422 `IMPORT_TOO_LARGE`.
     """
-    handler = registry.handler_for(kind)
+    handler = _handler_for_role(kind, role)
     if handler is None:
         raise DomainError(ErrorCode.VALIDATION_ERROR, fields={"kind": [KIND_UNKNOWN]})
     max_bytes = settings.MIS_IMPORT_MAX_BYTES
@@ -304,11 +341,15 @@ def start_import(actor: Actor, kind: str, upload: Upload) -> ImportView:
         ],
     }
     import_id = _enqueue_validate(actor, payload)
-    return get_import(import_id)
+    return get_import(import_id, role=role)
 
 
 @entrypoint
-def _validate_rows(kind: str, rows: tuple[ImportRow, ...]) -> list[RowCheck]:
+def _validate_rows(
+    kind: str,
+    rows: tuple[ImportRow, ...],
+    context: ImportContext,
+) -> list[RowCheck]:
     """Snapshot và kiểm trong một transaction (đọc nhất quán), ép chỉ đọc: handler lỡ
     ghi thì PostgreSQL từ chối (25006) và task kiểm `FAILED`.
 
@@ -320,7 +361,7 @@ def _validate_rows(kind: str, rows: tuple[ImportRow, ...]) -> list[RowCheck]:
     with transaction.atomic():
         with connection.cursor() as cursor:
             cursor.execute("SET TRANSACTION READ ONLY")
-        checks = _checked(handler, rows, handler.snapshot())
+        checks = _checked(handler, rows, handler.take_snapshot(context))
         transaction.set_rollback(True)
     return checks
 
@@ -360,7 +401,11 @@ def run_validate(ctx: tasks.TaskContext) -> dict[str, Any]:
         ImportRow(row=item["row"], values=item["values"]) for item in payload_rows
     )
     ctx.report_progress(0, len(rows))
-    checks = _validate_rows(handler.kind, rows)
+    context = ImportContext(
+        import_id=ctx.task_id,
+        file_name=ctx.payload.get("file_name") or "",
+    )
+    checks = _validate_rows(handler.kind, rows, context)
     result = _validation_result(handler, payload_rows, rows, checks)
     ctx.report_progress(len(rows), len(rows))
     return result
@@ -399,12 +444,19 @@ def _commit_refusal(
 
 
 @entrypoint
-def commit_import(actor: Actor, import_id: int) -> ImportView:
+def commit_import(actor: Actor, import_id: int, *, role: object) -> ImportView:
     """Xếp task ghi cho lần import `import_id` (docstring module, bước 3). Không có lần
-    import: 404. Khóa dòng task kiểm, nên hai lần bấm đồng thời đi lần lượt: lần sau
-    thấy lần ghi đang chờ và nhận 409 `IMPORT_NOT_READY`."""
-    task = _import_tasks(import_id).select_for_update().defer("payload").first()
-    if task is None:
+    import, hay vai trò `role` không dùng được loại của nó: 404. Khóa dòng task kiểm,
+    nên hai lần bấm đồng thời đi lần lượt: lần sau thấy lần ghi đang chờ và nhận 409
+    `IMPORT_NOT_READY`."""
+    task = (
+        _import_tasks(import_id)
+        .select_for_update()
+        .annotate(import_kind=KT("payload__kind"))
+        .defer("payload")
+        .first()
+    )
+    if task is None or not _usable(registry.handler_for(task.import_kind), role):
         raise DomainError(ErrorCode.NOT_FOUND)
     latest = _latest_commit(import_id)
     valid = ((task.result or {}).get("totals") or {}).get("valid", 0)
@@ -416,7 +468,7 @@ def commit_import(actor: Actor, import_id: int) -> ImportView:
     if refusal is not None:
         raise DomainError(refusal)
     tasks.enqueue(COMMIT_TASK, {"import_id": import_id}, actor)
-    return get_import(import_id)
+    return get_import(import_id, role=role)
 
 
 def _skip_reasons(error: DomainError) -> list[FieldError]:
@@ -535,12 +587,13 @@ def _commit_rows(
     actor: Actor,
     kind: str,
     rows: tuple[ImportRow, ...],
+    context: ImportContext,
 ) -> dict[str, Any]:
     """Lần ghi một transaction (handler không ghi theo lô): kiểm lại trên snapshot mới
     rồi ghi từng dòng (docstring module, bước 4). Trả kết quả từng dòng và tổng."""
     handler = _handler(kind)
     try:
-        results = _write_rows(handler, actor, rows, handler.snapshot())
+        results = _write_rows(handler, actor, rows, handler.take_snapshot(context))
     except _RowAbortedError as error:
         raise _aborted(error.row) from error
     return _commit_result(results)
@@ -570,13 +623,14 @@ def _written_count(batches: Sequence[ImportCommitBatch]) -> int:
 
 
 @entrypoint
-def _commit_batch(
+def _commit_batch(  # noqa: PLR0913 (một lô của lần import, gọi bằng tên)
     actor: Actor,
     *,
     import_id: int,
     kind: str,
     rows: tuple[ImportRow, ...],
     file_rows: tuple[ImportRow, ...],
+    file_name: str,
 ) -> int:
     """Ghi một lô trong transaction riêng và đánh dấu `committed_at` (AD-20); trả số
     dòng vừa ghi (0 khi mọi dòng của lô đã nằm trong lô đã ghi).
@@ -585,7 +639,8 @@ def _commit_batch(
        khi worker cũ còn chạy) ghi lần lượt; lần sau đọc lại các lô đã ghi trong khóa và
        bỏ các dòng đã có.
     2. `batches.lock(file_rows)` của handler (vd. khóa mọi block của file), rồi mới
-       snapshot, kiểm lại và ghi từng dòng (`_write_rows`).
+       snapshot (`ImportContext` gồm `import_id`, `file_name`), kiểm lại và ghi từng
+       dòng (`_write_rows`).
     3. Bản ghi `ImportCommitBatch` (số lô kế tiếp, kết quả từng dòng) trong cùng
        transaction. Lỗi bất ngờ: `_RowAbortedError`, cả lô rollback, không có bản ghi.
     """
@@ -600,7 +655,8 @@ def _commit_batch(
     if not rows:
         return 0
     handler.batches.lock(file_rows)
-    results = _write_rows(handler, actor, rows, handler.snapshot())
+    context = ImportContext(import_id=import_id, file_name=file_name)
+    results = _write_rows(handler, actor, rows, handler.take_snapshot(context))
     ImportCommitBatch.objects.create(
         import_task_id=import_id,
         batch_no=(batches[-1].batch_no if batches else 0) + 1,
@@ -614,6 +670,7 @@ def _run_batches(
     handler: ImportHandler,
     import_id: int,
     rows: tuple[ImportRow, ...],
+    file_name: str,
 ) -> dict[str, Any]:
     """Lần ghi theo lô (`CommitBatches`, AD-20).
 
@@ -640,6 +697,7 @@ def _run_batches(
                 kind=handler.kind,
                 rows=tuple(pending[start : start + size]),
                 file_rows=ordered,
+                file_name=file_name,
             )
         except _RowAbortedError as error:
             written = _written_count(_committed_batches(import_id))
@@ -662,10 +720,12 @@ def run_commit(ctx: tasks.TaskContext) -> dict[str, Any]:
         if item["status"] == RowStatus.VALID
     )
     handler = _handler(validate.payload["kind"])
+    file_name = validate.payload.get("file_name") or ""
     if handler.batches is not None:
-        return _run_batches(ctx, handler, import_id, rows)
+        return _run_batches(ctx, handler, import_id, rows, file_name)
     ctx.report_progress(0, len(rows))
-    result = _commit_rows(ctx.actor, handler.kind, rows)
+    context = ImportContext(import_id=import_id, file_name=file_name)
+    result = _commit_rows(ctx.actor, handler.kind, rows, context)
     ctx.report_progress(len(rows), len(rows))
     return result
 
@@ -714,9 +774,9 @@ def _task_error(task: BackgroundTask | None) -> TaskErrorView | None:
     return TaskErrorView(code=task.error["code"], message=task.error["message"])
 
 
-def get_import(import_id: int) -> ImportView:
-    """Một lần import: task kiểm gộp task ghi mới nhất. Không phải lần import: 404.
-    Chỉ đọc."""
+def get_import(import_id: int, *, role: object) -> ImportView:
+    """Một lần import: task kiểm gộp task ghi mới nhất. Không phải lần import, hay vai
+    trò `role` không dùng được loại của nó: 404. Chỉ đọc."""
     task = (
         _import_tasks(import_id)
         .annotate(import_kind=KT("payload__kind"), file_name=KT("payload__file_name"))
@@ -724,6 +784,9 @@ def get_import(import_id: int) -> ImportView:
         .first()
     )
     if task is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    handler = registry.handler_for(task.import_kind)
+    if not _usable(handler, role):
         raise DomainError(ErrorCode.NOT_FOUND)
     latest = _latest_commit(import_id)
     commit_status = None if latest is None else latest.status
@@ -735,7 +798,6 @@ def get_import(import_id: int) -> ImportView:
     commit = None
     if latest is not None and latest.status == TaskStatus.SUCCEEDED and latest.result:
         commit = CommitTotals(**latest.result["totals"])
-    handler = registry.handler_for(task.import_kind)
     return ImportView(
         id=task.pk,
         kind=task.import_kind,
@@ -780,12 +842,12 @@ def _error_text(handler: ImportHandler, errors: Sequence[dict[str, Any]]) -> str
     return "; ".join(parts)
 
 
-def error_workbook(import_id: int) -> Download:
+def error_workbook(import_id: int, *, role: object) -> Download:
     """File xlsx các dòng lỗi của cả hai pha (lỗi kiểm, và dòng bị bỏ ở lần ghi xong gần
-    nhất), theo số dòng. Không phải lần import: 404. Chưa kiểm xong: 409
-    `IMPORT_NOT_READY`. Chỉ đọc."""
+    nhất), theo số dòng. Không phải lần import, hay vai trò `role` không dùng được loại
+    của nó: 404. Chưa kiểm xong: 409 `IMPORT_NOT_READY`. Chỉ đọc."""
     task = _import_tasks(import_id).first()
-    if task is None:
+    if task is None or not _usable(registry.handler_for(task.payload["kind"]), role):
         raise DomainError(ErrorCode.NOT_FOUND)
     if task.status != TaskStatus.SUCCEEDED or not task.result:
         raise DomainError(ErrorCode.IMPORT_NOT_READY)
@@ -807,9 +869,10 @@ def error_workbook(import_id: int) -> Download:
     )
 
 
-def template_workbook(kind: str) -> Download:
-    """File mẫu xlsx của một loại import; loại chưa đăng ký: 404. Chỉ đọc."""
-    handler = registry.handler_for(kind)
+def template_workbook(kind: str, *, role: object) -> Download:
+    """File mẫu xlsx của một loại import; loại chưa đăng ký: 404; vai trò `role` không
+    dùng được loại này: 403 `PERMISSION_DENIED`. Chỉ đọc."""
+    handler = _handler_for_role(kind, role)
     if handler is None:
         raise DomainError(ErrorCode.NOT_FOUND)
     slug = handler.kind.lower().replace("_", "-")

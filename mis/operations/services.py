@@ -16,7 +16,8 @@ Tàu/chuyến (story 2.3): `operations` là điểm vào thêm và sửa VesselV
 
 Dữ kiện container đổi (story 3.4 phần A): `lock_container_facts` (khóa trước) và
 `on_facts_changed` (phản ứng: `yard.services.revalidate`, rồi đọc điều kiện) cho điểm
-vào `gate.services.update_container_facts`.
+vào `gate.services.update_container_facts`. `lock_containers_facts` (story 3.5): khóa
+trước của nhiều container cho mỗi lô của import cờ hải quan.
 """
 
 from __future__ import annotations
@@ -40,6 +41,7 @@ from mis.containers import services as containers_services
 from mis.yard import services as yard_services
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from collections.abc import Mapping
 
     from mis.common.actors import Actor
@@ -533,6 +535,16 @@ def lock_container_facts(container_id: int) -> None:
     claim `OCCUPIED` (nếu có) rồi dòng Container (`yard.services.lock_container_block`,
     thứ tự ở `common/locks.py`). Lượt không tồn tại: 404 `NOT_FOUND`."""
     yard_services.lock_container_block(container_id)
+
+
+def lock_containers_facts(container_ids: Iterable[int]) -> None:
+    """Khóa trước của một lô import cờ hải quan (hàm lõi; `gate.imports`, story 3.5),
+    trước khi đọc snapshot: khóa block của claim `OCCUPIED` của mọi lượt (id tăng), rồi
+    dòng Container của mọi lượt (id tăng), đọc lại claim trong khóa và thử lại khi lệch
+    (`yard.services.lock_containers_blocks`, thứ tự ở `common/locks.py`). Mỗi dòng sau
+    đó gọi `gate.services.update_container_facts_core`, khóa lại cùng block và dòng
+    (đã giữ thì không chờ). Id không có thì bỏ qua."""
+    yard_services.lock_containers_blocks(container_ids)
 
 
 def hc_still_violated(container_id: int) -> bool:

@@ -391,6 +391,7 @@ def test_a_batch_whose_rows_are_already_committed_writes_nothing(
         "kind": KIND,
         "rows": rows,
         "file_rows": rows,
+        "file_name": "hang.xlsx",
     }
 
     assert pipeline._commit_batch(dispatcher_actor, **call) == 2  # noqa: SLF001, PLR2004

@@ -571,8 +571,9 @@ export const getHealth = <ThrowOnError extends boolean = false>(options?: Option
  *
  * Nhận `.xlsx` (sheet đầu) hoặc `.csv` UTF-8/UTF-8-BOM; dòng 1 là tiêu đề (tiêu đề
  * tiếng Việt của mẫu hoặc tên trường API, không phân biệt hoa thường). Loại chưa đăng
- * ký: 422 VALIDATION_ERROR ở `kind`. Đuôi khác, mã khác UTF-8, xlsx hỏng, thiếu cột
- * bắt buộc: 422 IMPORT_TEMPLATE_MISMATCH. Quá MIS_IMPORT_MAX_BYTES hay
+ * ký: 422 VALIDATION_ERROR ở `kind`. Vai trò không dùng được loại này (GATE chỉ dùng
+ * CUSTOMS_STATUS): 403 PERMISSION_DENIED. Đuôi khác, mã khác UTF-8, xlsx hỏng, thiếu
+ * cột bắt buộc: 422 IMPORT_TEMPLATE_MISMATCH. Quá MIS_IMPORT_MAX_BYTES hay
  * MIS_IMPORT_MAX_ROWS dòng (GET /api/meta): 422 IMPORT_TOO_LARGE.
  */
 export const startImport = <ThrowOnError extends boolean = false>(options: Options<StartImportData, ThrowOnError>): RequestResult<StartImportResponses, unknown, ThrowOnError> => (options.client ?? client).post<StartImportResponses, unknown, ThrowOnError>({
@@ -593,7 +594,9 @@ export const startImport = <ThrowOnError extends boolean = false>(options: Optio
 /**
  * List Import Kinds
  *
- * Các loại import đã đăng ký (`kind`, `label`, `columns`), theo `kind`.
+ * Các loại import đã đăng ký mà vai trò của người gọi dùng được (`kind`, `label`,
+ * `columns`), theo `kind`. Điều độ/Quản trị thấy mọi loại; GATE chỉ thấy
+ * CUSTOMS_STATUS.
  */
 export const listImportKinds = <ThrowOnError extends boolean = false>(options?: Options<ListImportKindsData, ThrowOnError>): RequestResult<ListImportKindsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListImportKindsResponses, unknown, ThrowOnError>({
     security: [{
@@ -609,7 +612,8 @@ export const listImportKinds = <ThrowOnError extends boolean = false>(options?: 
  * Download Import Template
  *
  * File mẫu xlsx của một loại import: sheet đầu chỉ có dòng tiêu đề, sheet "Hướng
- * dẫn" ghi kiểu và định dạng từng cột. Loại chưa đăng ký: 404.
+ * dẫn" ghi kiểu và định dạng từng cột. Loại chưa đăng ký: 404. Vai trò không dùng
+ * được loại này (GATE chỉ dùng CUSTOMS_STATUS): 403 PERMISSION_DENIED.
  */
 export const downloadImportTemplate = <ThrowOnError extends boolean = false>(options: Options<DownloadImportTemplateData, ThrowOnError>): RequestResult<DownloadImportTemplateResponses, unknown, ThrowOnError> => (options.client ?? client).get<DownloadImportTemplateResponses, unknown, ThrowOnError>({
     security: [{
@@ -625,7 +629,8 @@ export const downloadImportTemplate = <ThrowOnError extends boolean = false>(opt
  * Get Import
  *
  * Một lần import: loại, tên file, `phase`, tiến độ, tổng, kết quả từng dòng của cả
- * hai pha và lỗi của task. Không phải lần import: 404.
+ * hai pha và lỗi của task. Không phải lần import, hay lần import của loại mà vai trò
+ * không dùng được: 404.
  */
 export const getImport = <ThrowOnError extends boolean = false>(options: Options<GetImportData, ThrowOnError>): RequestResult<GetImportResponses, unknown, ThrowOnError> => (options.client ?? client).get<GetImportResponses, unknown, ThrowOnError>({
     security: [{
@@ -645,7 +650,8 @@ export const getImport = <ThrowOnError extends boolean = false>(options: Options
  * Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu.
  * Kiểm chưa xong, hay đã có lần ghi đang chờ, đang chạy hoặc đã xong: 409
  * IMPORT_NOT_READY. Không có dòng hợp lệ: 409 IMPORT_NO_VALID_ROWS. Lần ghi trước
- * FAILED thì gọi lại để thử lại. Không phải lần import: 404.
+ * FAILED thì gọi lại để thử lại. Không phải lần import, hay lần import của loại mà
+ * vai trò không dùng được: 404.
  */
 export const commitImport = <ThrowOnError extends boolean = false>(options: Options<CommitImportData, ThrowOnError>): RequestResult<CommitImportResponses, unknown, ThrowOnError> => (options.client ?? client).post<CommitImportResponses, unknown, ThrowOnError>({
     security: [{
@@ -661,8 +667,8 @@ export const commitImport = <ThrowOnError extends boolean = false>(options: Opti
  * Download Import Errors
  *
  * File xlsx các dòng lỗi của cả hai pha: các cột gốc (như trong file đã tải lên),
- * thêm "Dòng" và "Lỗi". Chưa kiểm xong: 409 IMPORT_NOT_READY. Không phải lần import:
- * 404.
+ * thêm "Dòng" và "Lỗi". Chưa kiểm xong: 409 IMPORT_NOT_READY. Không phải lần import,
+ * hay lần import của loại mà vai trò không dùng được: 404.
  */
 export const downloadImportErrors = <ThrowOnError extends boolean = false>(options: Options<DownloadImportErrorsData, ThrowOnError>): RequestResult<DownloadImportErrorsResponses, unknown, ThrowOnError> => (options.client ?? client).get<DownloadImportErrorsResponses, unknown, ThrowOnError>({
     security: [{
