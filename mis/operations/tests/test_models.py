@@ -1,9 +1,11 @@
-"""Bảng ShiftAssignment (story 4.1 phần A): ràng buộc CSDL giữ dữ liệu đúng cả khi ghi
+"""Bảng ShiftAssignment (story 4.1 phần A), WorkOrder và OrderDependency (story 4.2 phần
+A): ràng buộc CSDL giữ dữ liệu đúng cả khi ghi
 không qua service. Giá trị chép trong `operations/models.py` (models không import rules,
 AD-2) phải khớp luật."""
 
 from __future__ import annotations
 
+import itertools
 import re
 from datetime import date
 
@@ -14,9 +16,14 @@ from django.db import transaction
 from mis.catalog.tests.factories import create_equipment
 from mis.common.roles import Role
 from mis.common.rules.shifts import Shift
+from mis.containers.tests.factories import container_number
+from mis.containers.tests.factories import create_container
 from mis.identity.tests.factories import UserFactory
 from mis.operations import models
+from mis.operations.models import OrderDependency
 from mis.operations.models import ShiftAssignment
+from mis.operations.models import WorkOrder
+from mis.operations.rules import work_order as order_rules
 
 pytestmark = pytest.mark.django_db
 
@@ -106,3 +113,92 @@ def test_created_at_is_set_by_the_database():
 
     assert row.created_at is not None
     assert row.created_by_id is None
+
+
+# ---------------------------------------------------------------------------
+# WorkOrder, OrderDependency (story 4.2 phần A).
+# ---------------------------------------------------------------------------
+
+
+def test_copied_work_order_values_match_the_rules():
+    assert tuple(kind.value for kind in order_rules.OrderKind) == models.ORDER_KINDS
+    assert (
+        tuple(status.value for status in order_rules.OrderStatus)
+        == models.ORDER_STATUSES
+    )
+    assert (
+        tuple(origin.value for origin in order_rules.OrderOrigin)
+        == models.ORDER_ORIGINS
+    )
+    assert (
+        tuple(source.value for source in order_rules.TargetSource)
+        == models.TARGET_SOURCES
+    )
+    assert (
+        tuple(cause.value for cause in order_rules.DependencyCause)
+        == models.DEPENDENCY_CAUSES
+    )
+    assert set(models.SUSPENDED_FROM) == set(order_rules.SUSPENDABLE)
+
+
+_SERIALS = itertools.count(500)
+
+
+def _order(code: str, **values) -> WorkOrder:
+    fields = {
+        "code": code,
+        "kind": "TRANSFER",
+        "status": "PLANNING",
+        "origin": "DISPATCHER",
+        "container": create_container(container_number(next(_SERIALS))),
+        **values,
+    }
+    return WorkOrder.objects.create(**fields)
+
+
+def test_work_order_constraints():
+    first = _order("L-000001")
+    first.refresh_from_db()
+    assert first.created_at is not None
+    assert first.version == 1
+    assert first.target_version == 0
+    assert first.blocked_reason == {}
+    assert first.suspend_reasons == []
+
+    with (
+        pytest.raises(IntegrityError, match=violates(models.ORDER_CODE_UNIQUE)),
+        transaction.atomic(),
+    ):
+        _order("L-000001")
+    with (
+        pytest.raises(IntegrityError, match="operations_workorder_status_valid"),
+        transaction.atomic(),
+    ):
+        _order("L-000002", status="WAITING")
+    with (
+        pytest.raises(
+            IntegrityError,
+            match="operations_workorder_target_block_with_slot",
+        ),
+        transaction.atomic(),
+    ):
+        _order("L-000003", target_bay=1, target_row=1, target_tier=1)
+
+
+def test_order_dependency_is_unique_and_not_self():
+    first = _order("L-000001")
+    second = _order("L-000002")
+    OrderDependency.objects.create(order=second, depends_on=first, cause="STACK")
+    # Cùng cặp, nguyên nhân khác: được.
+    OrderDependency.objects.create(order=second, depends_on=first, cause="RESHUFFLE")
+
+    with (
+        pytest.raises(IntegrityError, match=violates(models.ORDER_DEPENDENCY_UNIQUE)),
+        transaction.atomic(),
+    ):
+        OrderDependency.objects.create(order=second, depends_on=first, cause="STACK")
+    with (
+        pytest.raises(IntegrityError, match="operations_orderdependency_not_self"),
+        transaction.atomic(),
+    ):
+        OrderDependency.objects.create(order=first, depends_on=first, cause="STACK")

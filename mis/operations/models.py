@@ -1,18 +1,26 @@
-"""Bảng của `operations`. Story nào cần bảng thì mới tạo (AD-3)."""
+"""Bảng của `operations`. Story nào cần bảng thì mới tạo (AD-3): ShiftAssignment (story
+4.1), WorkOrder và OrderDependency (story 4.2)."""
 
 from django.conf import settings
 from django.db.models import CASCADE
+from django.db.models import PROTECT
 from django.db.models import SET_NULL
+from django.db.models import BooleanField
 from django.db.models import CharField
 from django.db.models import CheckConstraint
 from django.db.models import DateField
 from django.db.models import DateTimeField
+from django.db.models import F
 from django.db.models import ForeignKey
 from django.db.models import Func
 from django.db.models import Index
+from django.db.models import IntegerField
+from django.db.models import JSONField
 from django.db.models import Model
 from django.db.models import Q
 from django.db.models import UniqueConstraint
+
+from mis.common.slots import SlotFields
 
 # Giá trị chép từ `common/rules/shifts.py` (`Shift`) và `catalog/models.py`
 # (`EQUIPMENT_RTG`): models là lớp dưới cùng nên không import rules (AD-2).
@@ -101,3 +109,205 @@ class ShiftAssignment(Model):
 
     def __str__(self) -> str:
         return f"{self.rtg_id} {self.date} {self.shift}"
+
+
+# ---------------------------------------------------------------------------
+# Lệnh tác nghiệp (FR-03, FR-12, AD-9; story 4.2 phần A).
+# ---------------------------------------------------------------------------
+
+# Giá trị chép từ `operations/rules/work_order.py`: models không import rules (AD-2).
+# `operations/tests/test_models.py` giữ hai bên khớp nhau.
+ORDER_KINDS = ("DISCHARGE", "LOAD", "YARD_IN", "YARD_OUT", "RESHUFFLE", "TRANSFER")
+ORDER_STATUSES = (
+    "PLANNING",
+    "PENDING_APPROVAL",
+    "RELEASED",
+    "IN_PROGRESS",
+    "SUSPENDED",
+    "DONE",
+    "CANCELLED",
+)
+ORDER_ORIGINS = ("GATE", "PLAN", "DISPATCHER", "RESHUFFLE")
+TARGET_SOURCES = ("MANUAL", "SUGGESTION", "FALLBACK")
+SUSPENDED_FROM = ("RELEASED", "IN_PROGRESS")
+DEPENDENCY_CAUSES = ("STACK", "RESHUFFLE")
+
+ORDER_CODE_UNIQUE = "operations_workorder_code_unique"
+ORDER_DEPENDENCY_UNIQUE = "operations_orderdependency_unique"
+
+# Ô đích: block (khóa ngoại `target_block`) và ba cột `target_bay`, `target_row`,
+# `target_tier`, cùng có hoặc cùng trống. Chỉ `operations.services._set_target` ghi.
+ORDER_TARGET = SlotFields("target_", null=True, label="đích")
+
+
+def _choices(values: tuple[str, ...]) -> list[tuple[str, str]]:
+    return [(value, value) for value in values]
+
+
+class WorkOrder(Model):
+    """Một lệnh tác nghiệp (AD-9; story 4.2 phần A).
+
+    Chỉ `operations.services` ghi. Trạng thái đổi qua `transition_core` theo máy trạng
+    thái ở `operations/rules/work_order.py`; ô đích (`target_block` + `target`,
+    `target_source`, `target_version`) chỉ do `_set_target` ghi, cùng lúc giữ, dời hay
+    nhả claim `RESERVED` ở `yard`. Ô nguồn không lưu: là claim `OCCUPIED` của
+    container. Trường gắn với job và kế hoạch tàu do Epic 5-6 thêm.
+
+    `blocked_reason` (lệnh chưa phát hành bị chặn) và `suspend_reasons` (tập lý do tạm
+    dừng) dùng ở phần B; `suspended_from` là trạng thái trước khi tạm dừng.
+    """
+
+    code = CharField("Mã lệnh", max_length=20)
+    kind = CharField("Loại lệnh", max_length=16, choices=_choices(ORDER_KINDS))
+    container = ForeignKey(
+        "containers.Container",
+        verbose_name="Container (lượt)",
+        on_delete=PROTECT,
+        related_name="+",
+    )
+    status = CharField("Trạng thái", max_length=20, choices=_choices(ORDER_STATUSES))
+    origin = CharField("Nguồn tạo lệnh", max_length=16, choices=_choices(ORDER_ORIGINS))
+    target_block = ForeignKey(
+        "catalog.Block",
+        verbose_name="Block đích",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    target = ORDER_TARGET
+    target_source = CharField(
+        "Nguồn ô đích",
+        max_length=16,
+        choices=_choices(TARGET_SOURCES),
+        null=True,
+        blank=True,
+    )
+    target_version = IntegerField("Phiên bản ô đích", default=0)
+    rtg = ForeignKey(
+        "catalog.Equipment",
+        verbose_name="RTG",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        limit_choices_to={"type": EQUIPMENT_RTG},
+    )
+    rtg_pinned = BooleanField("RTG gán tay", default=False)
+    serves = ForeignKey(
+        "self",
+        verbose_name="Phục vụ lệnh",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="served_by",
+    )
+    blocked_reason = JSONField("Lý do bị chặn", default=dict, blank=True)
+    suspend_reasons = JSONField("Lý do tạm dừng", default=list, blank=True)
+    suspended_from = CharField(
+        "Trạng thái trước tạm dừng",
+        max_length=20,
+        choices=_choices(SUSPENDED_FROM),
+        null=True,
+        blank=True,
+    )
+    version = IntegerField("Phiên bản", default=1)
+    # Người tạo; null khi tác nhân không phải tài khoản (SYSTEM, API key), hoặc tài
+    # khoản bị xóa (nhật ký kiểm toán vẫn giữ id).
+    created_by = ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="Người tạo",
+        on_delete=SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    created_at = DateTimeField("Thời điểm tạo", db_default=_now())
+    updated_at = DateTimeField("Thời điểm sửa", db_default=_now())
+
+    class Meta:
+        verbose_name = "Lệnh tác nghiệp"
+        verbose_name_plural = "Lệnh tác nghiệp"
+        indexes = [
+            Index(fields=["status"], name="operations_workorder_status_idx"),
+        ]
+        constraints = [
+            UniqueConstraint(fields=["code"], name=ORDER_CODE_UNIQUE),
+            *ORDER_TARGET.constraints("operations_workorder"),
+            CheckConstraint(
+                condition=(Q(target_block__isnull=True) & ORDER_TARGET.absent())
+                | (Q(target_block__isnull=False) & ORDER_TARGET.present()),
+                name="operations_workorder_target_block_with_slot",
+            ),
+            CheckConstraint(
+                condition=Q(kind__in=ORDER_KINDS),
+                name="operations_workorder_kind_valid",
+            ),
+            CheckConstraint(
+                condition=Q(status__in=ORDER_STATUSES),
+                name="operations_workorder_status_valid",
+            ),
+            CheckConstraint(
+                condition=Q(origin__in=ORDER_ORIGINS),
+                name="operations_workorder_origin_valid",
+            ),
+            CheckConstraint(
+                condition=Q(target_source__isnull=True)
+                | Q(target_source__in=TARGET_SOURCES),
+                name="operations_workorder_target_source_valid",
+            ),
+            CheckConstraint(
+                condition=Q(suspended_from__isnull=True)
+                | Q(suspended_from__in=SUSPENDED_FROM),
+                name="operations_workorder_suspended_from_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.code} {self.kind} {self.status}"
+
+
+class OrderDependency(Model):
+    """Cạnh phụ thuộc `order → depends_on` (AD-9): `order` chỉ bắt đầu khi
+    `depends_on` đã xong. `STACK`: ô đích của `order` tựa lên ô giữ chỗ của
+    `depends_on` (`rests_on` của `yard.reserve`, thay mỗi lần `_set_target`);
+    `RESHUFFLE`: chuỗi đảo chuyển (Epic 5). Chỉ `operations.services` ghi."""
+
+    order = ForeignKey(
+        WorkOrder,
+        verbose_name="Lệnh",
+        on_delete=PROTECT,
+        related_name="dependencies",
+    )
+    depends_on = ForeignKey(
+        WorkOrder,
+        verbose_name="Phụ thuộc lệnh",
+        on_delete=PROTECT,
+        related_name="dependents",
+    )
+    cause = CharField(
+        "Nguyên nhân",
+        max_length=16,
+        choices=_choices(DEPENDENCY_CAUSES),
+    )
+
+    class Meta:
+        verbose_name = "Phụ thuộc lệnh"
+        verbose_name_plural = "Phụ thuộc lệnh"
+        constraints = [
+            UniqueConstraint(
+                fields=["order", "depends_on", "cause"],
+                name=ORDER_DEPENDENCY_UNIQUE,
+            ),
+            CheckConstraint(
+                condition=Q(cause__in=DEPENDENCY_CAUSES),
+                name="operations_orderdependency_cause_valid",
+            ),
+            CheckConstraint(
+                condition=~Q(order=F("depends_on")),
+                name="operations_orderdependency_not_self",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.order_id} -> {self.depends_on_id} ({self.cause})"

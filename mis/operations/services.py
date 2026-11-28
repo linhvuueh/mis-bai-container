@@ -25,6 +25,12 @@ Phân công RTG theo ca (story 4.1 phần A): `operations` sở hữu ShiftAssig
 (`current_assignment`, cho `GET /api/me`). Phạm vi "(r)" của Lái RTG (chỉ RTG và phân
 công của mình, theo ca hiện tại) lọc ở đây: `list_equipment`, `get_equipment`,
 `list_shift_assignments`.
+
+Lệnh tác nghiệp (story 4.2 phần A): `operations` sở hữu WorkOrder và OrderDependency.
+`_set_target` là nơi duy nhất ghi ô đích và giữ claim `RESERVED` khớp cặp (trạng thái,
+ô đích) qua `yard.reserve`/`release_reservation`. Hàm lõi `create_order_core`,
+`transition_core`, `cancel_order_core` (mỗi hàm một vỏ `@entrypoint`) cho story sau
+gọi; chưa có API. Thứ tự khóa: dòng WorkOrder, rồi block, rồi dòng Container.
 """
 
 from __future__ import annotations
@@ -42,6 +48,8 @@ from mis.catalog.rules import equipment as equipment_rules
 from mis.catalog.rules import vessel_visit as visit_rules
 from mis.common import services as common_services
 from mis.common.actors import ActorKind
+from mis.common.codes import CodePrefix
+from mis.common.codes import next_code
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
 from mis.common.entrypoint import sqlstate
@@ -54,10 +62,14 @@ from mis.common.roles import Role
 from mis.common.rules import shifts as shift_rules
 from mis.containers import services as containers_services
 from mis.identity import services as identity_services
+from mis.operations.models import ORDER_TARGET
 from mis.operations.models import SHIFT_RTG_UNIQUE
 from mis.operations.models import SHIFT_USER_UNIQUE
+from mis.operations.models import OrderDependency
 from mis.operations.models import ShiftAssignment
+from mis.operations.models import WorkOrder
 from mis.operations.rules import shift_assignment as assignment_rules
+from mis.operations.rules import work_order as order_rules
 from mis.yard import services as yard_services
 
 if TYPE_CHECKING:
@@ -68,6 +80,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from mis.common.actors import Actor
+    from mis.common.rules.slot import Slot
     from mis.containers.rules.visit import AlertKind
 
 # Key duy nhất của khóa `(RTG_ASSIGNMENT, key)`: mọi lần gán block chạy lần lượt.
@@ -983,3 +996,442 @@ def remove_shift_assignment(
     """Vỏ `@entrypoint` của `remove_shift_assignment_core`
     (POST /api/shift-assignments/{id}/remove)."""
     remove_shift_assignment_core(actor, assignment_id, reason)
+
+
+# ---------------------------------------------------------------------------
+# Lệnh tác nghiệp: mô hình, máy trạng thái, giữ ô đích (FR-03, FR-12, AD-5, AD-6,
+# AD-9; story 4.2 phần A). Chưa có API: story sau gọi các hàm lõi ở đây.
+# ---------------------------------------------------------------------------
+
+AUDIT_OBJECT_WORK_ORDER = "WorkOrder"
+ACTION_WORK_ORDER_CREATE = "WORK_ORDER_CREATE"
+ACTION_WORK_ORDER_STATUS = "WORK_ORDER_STATUS"
+ACTION_WORK_ORDER_CANCEL = "WORK_ORDER_CANCEL"
+# Trường của 422 khi ô đích thuộc block không có.
+TARGET_FIELD = "target"
+CONTAINER_HAS_ORDER_MESSAGE = "Container {number} đã có lệnh {code} đang hoạt động."
+
+
+@dataclass(frozen=True, slots=True)
+class WorkOrderView:
+    """Một lệnh sau thao tác (DTO; API của story sau tuần tự hóa)."""
+
+    id: int
+    code: str
+    kind: order_rules.OrderKind
+    status: order_rules.OrderStatus
+    origin: order_rules.OrderOrigin
+    container_id: int
+    target: Slot | None
+    target_source: order_rules.TargetSource | None
+    target_version: int
+    rtg_id: int | None
+    suspended_from: order_rules.OrderStatus | None
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
+class OrderOutcome:
+    """Kết quả của một thao tác trên lệnh: lệnh sau thao tác, và id các lệnh có claim
+    `RESERVED` vừa mất chỗ tựa (`orphaned`, HC-2). Phần A chỉ trả về; phần B tạm dừng
+    các lệnh đó trong cùng transaction."""
+
+    order: WorkOrderView
+    orphaned: tuple[int, ...] = ()
+
+
+def _target_slot(order: WorkOrder) -> Slot | None:
+    """Ô đích đang lưu của lệnh (None khi chưa có)."""
+    if order.target_block_id is None:
+        return None
+    block = catalog_services.block_snapshots([order.target_block_id])[
+        order.target_block_id
+    ]
+    return ORDER_TARGET.to_slot(order, block.code)
+
+
+def _view(order: WorkOrder) -> WorkOrderView:
+    return WorkOrderView(
+        id=order.pk,
+        code=order.code,
+        kind=order_rules.OrderKind(order.kind),
+        status=order_rules.OrderStatus(order.status),
+        origin=order_rules.OrderOrigin(order.origin),
+        container_id=order.container_id,
+        target=_target_slot(order),
+        target_source=(
+            None
+            if order.target_source is None
+            else order_rules.TargetSource(order.target_source)
+        ),
+        target_version=order.target_version,
+        rtg_id=order.rtg_id,
+        suspended_from=(
+            None
+            if order.suspended_from is None
+            else order_rules.OrderStatus(order.suspended_from)
+        ),
+        version=order.version,
+    )
+
+
+def _audit_state(order: WorkOrder) -> dict[str, object]:
+    """Trước/sau của nhật ký lệnh: trạng thái, ô đích, phiên bản (không dữ liệu cá
+    nhân)."""
+    slot = _target_slot(order)
+    return {
+        "kind": order.kind,
+        "status": order.status,
+        "origin": order.origin,
+        "container_id": order.container_id,
+        "target": None if slot is None else str(slot),
+        "target_source": order.target_source,
+        "target_version": order.target_version,
+        "suspended_from": order.suspended_from,
+        "version": order.version,
+    }
+
+
+def _save(order: WorkOrder, *fields: str) -> None:
+    order.updated_at = timezone.now()
+    order.save(update_fields=[*fields, "updated_at"])
+
+
+def _merge(*groups: Iterable[int]) -> tuple[int, ...]:
+    return tuple(dict.fromkeys(order_id for group in groups for order_id in group))
+
+
+def _replace_stack_edges(order: WorkOrder, rests_on: Iterable[int]) -> None:
+    """Các cạnh `STACK` của lệnh thành đúng `rests_on` (lệnh giữ claim `RESERVED` ngay
+    dưới ô đích, từ `yard.reserve`); cạnh `RESHUFFLE` giữ nguyên."""
+    wanted = {order_id for order_id in rests_on if order_id != order.pk}
+    stack = OrderDependency.objects.filter(
+        order=order,
+        cause=order_rules.DependencyCause.STACK.value,
+    )
+    stack.exclude(depends_on_id__in=wanted).delete()
+    have = set(stack.values_list("depends_on_id", flat=True))
+    OrderDependency.objects.bulk_create(
+        OrderDependency(
+            order=order,
+            depends_on_id=depends_on,
+            cause=order_rules.DependencyCause.STACK.value,
+        )
+        for depends_on in sorted(wanted - have)
+    )
+
+
+def _set_target(
+    order: WorkOrder,
+    slot: Slot | None,
+    source: order_rules.TargetSource | None,
+) -> tuple[int, ...]:
+    """Nơi duy nhất ghi ô đích của lệnh (`target_block` + `target`, `target_source`,
+    `target_version`; AD-9). Hàm lõi: bên gọi đã khóa dòng WorkOrder, block (gồm block
+    của `slot`) và dòng Container.
+
+    - Ô đổi thì ghi ô mới, `target_version` + 1; `target_source` là `source` (None khi
+      không có ô).
+    - Đồng bộ claim theo cặp (trạng thái, ô đích) hiện tại của `order`: trạng thái
+      thuộc `HOLDS_TARGET` và có ô thì `yard.reserve` (giữ, dời hoặc giữ nguyên claim
+      `RESERVED`); ngược lại `yard.release_reservation`. Ô đã bị giữ thì 409
+      `SLOT_TAKEN`, vi phạm HC thì 409 `HC_VIOLATION`; block không có thì 422 ở
+      `target`.
+    - Thay các cạnh `STACK` của lệnh bằng `rests_on` mới; ô đổi hoặc claim bị nhả thì
+      xóa cạnh `STACK` của các lệnh đang tựa lên lệnh này.
+    Trả id các lệnh có claim `RESERVED` vừa mất chỗ tựa (`orphaned`); phần B tạm dừng
+    chúng, phần A chỉ trả về.
+    """
+    require_transaction()
+    block_id = None
+    if slot is not None:
+        block_id = catalog_services.find_block_id(slot.block_code)
+        if block_id is None:
+            raise DomainError(
+                ErrorCode.VALIDATION_ERROR,
+                fields={TARGET_FIELD: [f"Block {slot.block_code} không có trong bãi."]},
+            )
+    fields = ["target_block", *ORDER_TARGET.columns, "target_source"]
+    changed = slot != _target_slot(order)
+    if changed:
+        order.target_block_id = block_id
+        for column, value in ORDER_TARGET.values(slot).items():
+            setattr(order, column, value)
+        order.target_version += 1
+        fields.append("target_version")
+    order.target_source = (
+        None if slot is None or source is None else order_rules.TargetSource(source)
+    )
+    status = order_rules.OrderStatus(order.status)
+    rests_on: tuple[int, ...] = ()
+    holds = status in order_rules.HOLDS_TARGET and slot is not None
+    if holds:
+        reservation = yard_services.reserve(order.pk, order.container_id, slot)
+        rests_on, orphaned = reservation.rests_on, reservation.orphaned
+    else:
+        orphaned = yard_services.release_reservation(order.pk)
+    _save(order, *fields)
+    _replace_stack_edges(order, rests_on)
+    if changed or not holds:
+        # Ô giữ chỗ của lệnh dời đi hoặc bị nhả: lệnh tựa lên nó (`orphaned`) không còn
+        # phụ thuộc lệnh này.
+        OrderDependency.objects.filter(
+            depends_on=order,
+            cause=order_rules.DependencyCause.STACK.value,
+        ).delete()
+    return orphaned
+
+
+def _lock_order(order_id: int, slots: Iterable[Slot] = ()) -> WorkOrder:
+    """Khóa dòng WorkOrder (`FOR UPDATE`), rồi block của mọi claim của container cùng
+    block của ô đích đang lưu và các ô `slots`, rồi dòng Container (AD-28,
+    `common/locks.py`). Không có lệnh thì 404 `NOT_FOUND`."""
+    order = WorkOrder.objects.select_for_update().filter(pk=order_id).first()
+    if order is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    current = _target_slot(order)
+    wanted = [*([] if current is None else [current]), *slots]
+    yard_services.lock_container_claim_blocks(order.container_id, wanted)
+    return order
+
+
+def _optional_reason(reason: str | None) -> str:
+    """Lý do không bắt buộc: trống thì "", có thì kiểm như `clean_reason`."""
+    if reason is None or not reason.strip():
+        return ""
+    return common_services.clean_reason(reason)
+
+
+def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng tên)
+    actor: Actor,
+    kind: order_rules.OrderKind,
+    container_id: int,
+    origin: order_rules.OrderOrigin,
+    target: Slot | None = None,
+    source: order_rules.TargetSource | None = None,
+) -> OrderOutcome:
+    """Tạo một lệnh ở `PLANNING`, mã `L-` (hàm lõi; story sau gọi). Không cần lý do.
+
+    Thứ tự:
+    1. khóa block của mọi claim của container và block của ô đích, rồi dòng Container
+       (`yard.lock_container_claim_blocks`; lệnh mới chưa ai thấy nên không cần khóa);
+       không có container thì 404; container đã có lệnh đang hoạt động (`ACTIVE`) thì
+       409 `CONTAINER_HAS_ORDER` nêu mã lệnh đó;
+    2. thêm dòng WorkOrder (`common.codes`, tiền tố `L`);
+    3. loại lấy container khỏi ô (`TRANSFER`, `LOAD`, `YARD_OUT`, `RESHUFFLE`):
+       `yard.mark_leaving` (container không nằm trong bãi: 409 `INVALID_TRANSITION`; đã
+       có lệnh khác lấy đi: 409 `CONTAINER_HAS_ORDER` nêu mã lệnh đó);
+    4. `_set_target(target, source)`: ở `PLANNING` chưa có claim `RESERVED`;
+    5. nhật ký `WORK_ORDER_CREATE`.
+    `target` có thì phải có `source` (ValueError). Bị từ chối thì không ghi gì.
+    """
+    require_transaction()
+    kind = order_rules.OrderKind(kind)
+    origin = order_rules.OrderOrigin(origin)
+    if target is not None and source is None:
+        msg = "Lệnh có ô đích phải có nguồn ô đích (source)."
+        raise ValueError(msg)
+    yard_services.lock_container_claim_blocks(
+        container_id,
+        [] if target is None else [target],
+    )
+    active = (
+        WorkOrder.objects.filter(
+            container_id=container_id,
+            status__in=[status.value for status in order_rules.ACTIVE],
+        )
+        .order_by("pk")
+        .values_list("code", flat=True)
+        .first()
+    )
+    if active is not None:
+        raise DomainError(
+            ErrorCode.CONTAINER_HAS_ORDER,
+            CONTAINER_HAS_ORDER_MESSAGE.format(
+                number=containers_services.lock_container(container_id).number,
+                code=active,
+            ),
+        )
+    order = WorkOrder.objects.create(
+        code=next_code(CodePrefix.L),
+        kind=kind.value,
+        container_id=container_id,
+        status=order_rules.OrderStatus.PLANNING.value,
+        origin=origin.value,
+        created_by_id=actor.id if actor.kind is ActorKind.USER else None,
+    )
+    leaving: tuple[int, ...] = ()
+    if kind in order_rules.LEAVING_KINDS:
+        try:
+            leaving = yard_services.mark_leaving(order.pk, container_id)
+        except yard_services.ContainerHasOrderError as error:
+            other = (
+                WorkOrder.objects.filter(pk=error.order_id)
+                .values_list("code", flat=True)
+                .first()
+            )
+            raise DomainError(
+                ErrorCode.CONTAINER_HAS_ORDER,
+                CONTAINER_HAS_ORDER_MESSAGE.format(
+                    number=error.container_number,
+                    code=other or error.order_id,
+                ),
+            ) from error
+    orphaned = _set_target(order, target, source)
+    audit_services.record(
+        actor,
+        action=ACTION_WORK_ORDER_CREATE,
+        object_type=AUDIT_OBJECT_WORK_ORDER,
+        object_id=order.pk,
+        object_code=order.code,
+        after=_audit_state(order),
+    )
+    return OrderOutcome(order=_view(order), orphaned=_merge(leaving, orphaned))
+
+
+@entrypoint
+def create_order(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng tên)
+    actor: Actor,
+    kind: order_rules.OrderKind,
+    container_id: int,
+    origin: order_rules.OrderOrigin,
+    target: Slot | None = None,
+    source: order_rules.TargetSource | None = None,
+) -> OrderOutcome:
+    """Vỏ `@entrypoint` của `create_order_core`."""
+    return create_order_core(actor, kind, container_id, origin, target, source)
+
+
+def _apply_transition(
+    actor: Actor,
+    order: WorkOrder,
+    to: order_rules.OrderStatus,
+    *,
+    action: str,
+    reason: str,
+) -> OrderOutcome:
+    """Chuyển trạng thái đã khóa và kiểm `version`: luật chuyển (409
+    `INVALID_TRANSITION` kèm câu nêu hai trạng thái), `suspended_from`, `version` + 1,
+    áp lại `_set_target` với ô hiện có để claim khớp trạng thái mới; vào `DONE` hay
+    `CANCELLED` thì gỡ đánh dấu lấy đi của lệnh (`yard.clear_leaving`); nhật ký."""
+    current = order_rules.OrderStatus(order.status)
+    suspended_from = (
+        None
+        if order.suspended_from is None
+        else order_rules.OrderStatus(order.suspended_from)
+    )
+    if error := order_rules.transition_error(
+        current,
+        to,
+        suspended_from=suspended_from,
+    ):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    before = _audit_state(order)
+    after_from = order_rules.suspended_from_after(current, to, suspended_from)
+    order.status = to.value
+    order.suspended_from = None if after_from is None else after_from.value
+    order.version += 1
+    _save(order, "status", "suspended_from", "version")
+    source = (
+        None
+        if order.target_source is None
+        else order_rules.TargetSource(order.target_source)
+    )
+    orphaned = _set_target(order, _target_slot(order), source)
+    if to in order_rules.TERMINAL:
+        yard_services.clear_leaving(order.pk, order.container_id)
+    audit_services.record(
+        actor,
+        action=action,
+        object_type=AUDIT_OBJECT_WORK_ORDER,
+        object_id=order.pk,
+        object_code=order.code,
+        before=before,
+        after=_audit_state(order),
+        reason=reason,
+    )
+    return OrderOutcome(order=_view(order), orphaned=orphaned)
+
+
+def transition_core(
+    actor: Actor,
+    order_id: int,
+    to: order_rules.OrderStatus,
+    version: int,
+    reason: str | None = None,
+) -> OrderOutcome:
+    """Chuyển lệnh sang trạng thái `to` (hàm lõi; story sau gọi).
+
+    Thứ tự: khóa dòng WorkOrder `FOR UPDATE`, rồi block, rồi dòng Container (AD-28;
+    không có lệnh: 404); `version` khác bản hiện tại thì 409 `STALE_VERSION`; luật
+    chuyển của `operations.rules` (sai thì 409 `INVALID_TRANSITION`); ghi trạng thái,
+    `version` + 1, claim khớp trạng thái mới (`_set_target`), nhật ký
+    `WORK_ORDER_STATUS` (kèm `reason` nếu có). `to = CANCELLED` đi qua
+    `cancel_order_core` (bắt buộc lý do). Bị từ chối thì không ghi gì.
+    """
+    require_transaction()
+    to = order_rules.OrderStatus(to)
+    if to is order_rules.OrderStatus.CANCELLED:
+        return cancel_order_core(actor, order_id, version, reason)
+    clean = _optional_reason(reason)
+    order = _lock_order(order_id)
+    if order.version != version:
+        raise DomainError(ErrorCode.STALE_VERSION)
+    return _apply_transition(
+        actor,
+        order,
+        to,
+        action=ACTION_WORK_ORDER_STATUS,
+        reason=clean,
+    )
+
+
+@entrypoint
+def transition_order(
+    actor: Actor,
+    order_id: int,
+    to: order_rules.OrderStatus,
+    version: int,
+    reason: str | None = None,
+) -> OrderOutcome:
+    """Vỏ `@entrypoint` của `transition_core`."""
+    return transition_core(actor, order_id, to, version, reason)
+
+
+def cancel_order_core(
+    actor: Actor,
+    order_id: int,
+    version: int,
+    reason: str | None,
+) -> OrderOutcome:
+    """Hủy lệnh, bắt buộc lý do (hàm lõi; story 4.8 gọi).
+
+    Thứ tự: lý do qua `clean_reason` (thiếu: 422 `REASON_REQUIRED`), trước mọi khóa;
+    khóa như `transition_core`; `version` cũ thì 409 `STALE_VERSION`; lệnh đã `DONE`
+    hay `CANCELLED` thì 409 `INVALID_TRANSITION`; `CANCELLED`, nhả claim `RESERVED`
+    (`_set_target`), gỡ đánh dấu lấy đi (`yard.clear_leaving`), nhật ký
+    `WORK_ORDER_CANCEL` kèm lý do. Bị từ chối thì không ghi gì.
+    """
+    require_transaction()
+    clean = common_services.clean_reason(reason)
+    order = _lock_order(order_id)
+    if order.version != version:
+        raise DomainError(ErrorCode.STALE_VERSION)
+    return _apply_transition(
+        actor,
+        order,
+        order_rules.OrderStatus.CANCELLED,
+        action=ACTION_WORK_ORDER_CANCEL,
+        reason=clean,
+    )
+
+
+@entrypoint
+def cancel_order(
+    actor: Actor,
+    order_id: int,
+    version: int,
+    reason: str | None,
+) -> OrderOutcome:
+    """Vỏ `@entrypoint` của `cancel_order_core`."""
+    return cancel_order_core(actor, order_id, version, reason)

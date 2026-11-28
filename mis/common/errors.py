@@ -66,6 +66,8 @@ class ErrorCode(StrEnum):
     #   loại đang chờ duyệt hoặc đã duyệt trên cùng lượt; 409.
     # - SHIFT_TAKEN (story 4.1 phần A): RTG hoặc người đã có phân công trong cùng ca
     #   (ShiftAssignment unique theo ca); 409.
+    # - CONTAINER_HAS_ORDER (story 4.2 phần A): container đã có một lệnh khác đang đánh
+    #   dấu lấy đi (`leaving_order_id` trên claim OCCUPIED, `yard.mark_leaving`); 409.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
     TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
@@ -78,6 +80,7 @@ class ErrorCode(StrEnum):
     IMPORT_ABORTED = "IMPORT_ABORTED"
     TRANSACTION_OPEN = "TRANSACTION_OPEN"
     SHIFT_TAKEN = "SHIFT_TAKEN"
+    CONTAINER_HAS_ORDER = "CONTAINER_HAS_ORDER"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -134,6 +137,7 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
         "Container này đã có giao dịch đang chờ duyệt hoặc đã duyệt."
     ),
     ErrorCode.SHIFT_TAKEN: "RTG hoặc người này đã có phân công trong ca đó.",
+    ErrorCode.CONTAINER_HAS_ORDER: "Container này đã có lệnh khác đang hoạt động.",
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -174,6 +178,7 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.IMPORT_ABORTED: HTTPStatus.CONFLICT,
     ErrorCode.TRANSACTION_OPEN: HTTPStatus.CONFLICT,
     ErrorCode.SHIFT_TAKEN: HTTPStatus.CONFLICT,
+    ErrorCode.CONTAINER_HAS_ORDER: HTTPStatus.CONFLICT,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 

@@ -8,6 +8,8 @@ Một nhân dùng chung cho mọi thao tác gán ô: `place`/`move`/`remove` c�
 - `check()` trả vi phạm HC của **trạng thái sau** một thay đổi (`Place`, `Move`,
   `Remove`) cùng các claim `orphaned`; `apply()` trả bãi dự kiến sau thay đổi đó (để
   đánh giá cộng dồn một lô ở các epic sau). Cả hai không sửa bãi dự kiến đầu vào.
+- `rests_on()` (story 4.2) trả lệnh giữ claim `RESERVED` ngay dưới một ô (claim giữ
+  chỗ ở ô đó tựa lên claim kia).
 - `slot_error()` là câu tiếng Việt cho ô nằm ngoài block (block không có, bay hay row
   vượt kích thước). Tier vượt không phải lỗi này mà là HC-3.
 - `layout_violations()` (story 2.5) xét claim đang có của một block theo bố cục mới
@@ -397,6 +399,22 @@ def _block_claims_after(
             continue
         yield claim
     yield new_claim
+
+
+def rests_on(projection: Projection, slot: Slot) -> tuple[int, ...]:
+    """Lệnh giữ claim `RESERVED` ngay dưới `slot` (story 4.2 phần A): claim giữ chỗ ở
+    `slot` tựa lên claim đó, nên lệnh ở `slot` phụ thuộc lệnh kia (AD-5). Rỗng khi
+    `slot` ở tier 1 hoặc ô dưới trống hay là `OCCUPIED`."""
+    if slot.tier == MIN_NUMBER:
+        return ()
+    below = projection.claims.get(slot.with_tier(slot.tier - 1))
+    if (
+        below is None
+        or below.kind != ClaimKind.RESERVED
+        or below.holder_order_id is None
+    ):
+        return ()
+    return (below.holder_order_id,)
 
 
 # ---------------------------------------------------------------------------

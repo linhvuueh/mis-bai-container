@@ -11,8 +11,8 @@ giá trị enum lẫn một migration tạo sequence (`common/tests/test_codes.p
 - Gọi trong transaction do `@entrypoint` mở (hàm lõi), như các khóa của
   `common.locks`.
 
-Tiền tố dùng ở Epic 3: `GD` (giao dịch cổng đã duyệt), `LX` (lượt xe). Epic sau thêm
-`L`, `KH`, `J`.
+Tiền tố dùng ở Epic 3: `GD` (giao dịch cổng đã duyệt), `LX` (lượt xe). Epic 4 thêm `L`
+(lệnh tác nghiệp, sequence ở `0005_work_order_code_sequence`). Epic sau thêm `KH`, `J`.
 """
 
 from __future__ import annotations
@@ -36,6 +36,8 @@ class CodePrefix(StrEnum):
     GD = "GD"
     # Lượt xe (`gate.TruckVisit.code`, story 3.2).
     LX = "LX"
+    # Lệnh tác nghiệp (`operations.WorkOrder.code`, story 4.2 phần A).
+    L = "L"
 
 
 def sequence_name(prefix: CodePrefix) -> str:

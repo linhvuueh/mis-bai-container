@@ -11,6 +11,9 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    theo lô (`common.imports.pipeline._commit_batch`, story 2.11 phần B): lệnh đầu tiên
    của transaction mỗi lô, trước khóa block. Chỉ `_commit_batch` và `commit_import` khóa
    dòng này, và cả hai không giữ khóa nào khác khi khóa nó;
+1c. khóa dòng WorkOrder (`select_for_update`), nhiều dòng thì theo id tăng dần
+   (`operations.services`, story 4.2 phần A; AD-28): trước khóa block. Lệnh mới tạo
+   (chưa transaction nào khác thấy) không cần khóa;
 2. khóa block `(BLOCK, block_id)`, nhiều block thì theo id tăng dần
    (`yard.services.lock_blocks`);
 3. khóa dòng Container (`select_for_update`), nhiều dòng thì theo id tăng dần
@@ -21,8 +24,9 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    loại theo id tăng dần (`catalog.services.lock_equipment_rows`,
    `lock_block_rtg_rows`, `lock_vessel_visit_row`; AD-28);
 5. khóa `ADMIN_SET` sau cùng.
-Khóa dòng khác (vd. dòng User) đứng trước `ADMIN_SET`. Khóa dòng VesselPlan, WorkOrder
-(Epic 6) đứng trước khóa block (AD-28), nên cũng trước bước 4.
+Khóa dòng khác (vd. dòng User) đứng trước `ADMIN_SET`. Khóa dòng WorkOrder (Epic 4,
+bước 1c) và VesselPlan (Epic 6, ngay trước WorkOrder) đứng trước khóa block (AD-28),
+nên cũng trước bước 4.
 
 Hook phản ứng chạy khi đang giữ khóa dòng `catalog` (bước 4), nên không được lấy khóa
 nào đứng trước nó: `(RTG_ASSIGNMENT, 0)`, `(BLOCK, id)`, khóa dòng lệnh / Container,

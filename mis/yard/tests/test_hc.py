@@ -856,6 +856,20 @@ def test_remove_orphans_only_the_reservation_directly_above():
     assert result.orphaned == (tier_2,)
 
 
+def test_rests_on_is_the_holder_of_the_reservation_directly_below():
+    projection = yard(
+        occupied("F1-31-2-1", gp(1)),
+        reserved("F1-31-2-2", gp(2), seq=4, holder=6),
+        reserved("F1-32-2-1", gp(3), seq=5, holder=7),
+    )
+
+    assert hc.rests_on(projection, S("F1-31-2-3")) == (6,)
+    # Ô dưới là OCCUPIED, ô dưới trống, hay tier 1: không tựa lên lệnh nào.
+    assert hc.rests_on(projection, S("F1-31-2-2")) == ()
+    assert hc.rests_on(projection, S("F1-33-2-2")) == ()
+    assert hc.rests_on(projection, S("F1-32-2-1")) == ()
+
+
 def test_tier_99_has_no_slot_above_or_neighbor_beyond_the_bound():
     assert check(yard(occupied("F1-1-1-99", gp(1))), Remove(S("F1-1-1-99"))).ok
 

@@ -23,6 +23,11 @@ block của claim `OCCUPIED` rồi dòng Container; `hc_violations_of` kiểm l�
 quan (story 3.5): `lock_containers_blocks` là bản nhiều container của
 `lock_container_block`.
 
+Lệnh tác nghiệp (story 4.2 phần A, qua `operations`): `reserve`/`release_reservation`
+giữ, dời, nhả claim `RESERVED` của một lệnh (`seq` từ sequence `yard_slotclaim_seq`);
+`mark_leaving`/`clear_leaving` đặt, gỡ `leaving_order_id` trên claim `OCCUPIED`;
+`lock_container_claim_blocks` khóa block của mọi claim của một lượt rồi dòng Container.
+
 Đọc (không cần transaction), cho `reporting`:
 - `occupancy_by_block` (story 2.7) đếm claim `OCCUPIED` theo block và theo bay cho
   tổng quan bãi;
@@ -41,6 +46,7 @@ from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.db import IntegrityError
+from django.db import connection
 from django.db import transaction
 from django.db.models import Count
 
@@ -811,6 +817,252 @@ def revalidate(container_id: int) -> Revalidation:
         alerts_opened=opened,
         alerts_resolved=tuple(resolved),
     )
+
+
+# ---------------------------------------------------------------------------
+# Giữ ô đích và đánh dấu container sắp rời cho lệnh tác nghiệp (AD-5, AD-6; story 4.2
+# phần A). `operations` gọi; `yard` chỉ biết id lệnh (số trơn), không import
+# `operations`. Không ghi OperationEvent, không ghi AuditEntry (điểm vào tự ghi).
+# ---------------------------------------------------------------------------
+
+# Sequence PostgreSQL cấp `SlotClaim.seq` (migration `yard` 0002).
+SEQ_SEQUENCE = "yard_slotclaim_seq"
+
+
+@dataclass(frozen=True, slots=True)
+class Reservation:
+    """Kết quả `reserve`: lệnh giữ claim `RESERVED` ngay dưới ô vừa giữ (`rests_on`,
+    bên gọi ghi cạnh phụ thuộc), và lệnh giữ claim `RESERVED` đang tựa lên ô cũ vừa nhả
+    (`orphaned`, bên gọi tạm dừng các lệnh đó). Cả hai là id lệnh."""
+
+    rests_on: tuple[int, ...] = ()
+    orphaned: tuple[int, ...] = ()
+
+
+class ContainerHasOrderError(DomainError):
+    """409 `CONTAINER_HAS_ORDER` của `mark_leaving`: container đã có lệnh khác đang
+    đánh dấu lấy đi; `order_id` là id lệnh đó (bên gọi đổi sang mã lệnh)."""
+
+    def __init__(self, order_id: int, container_number: str) -> None:
+        super().__init__(
+            ErrorCode.CONTAINER_HAS_ORDER,
+            f"Container {container_number} đã có lệnh khác đang lấy đi.",
+        )
+        self.order_id = order_id
+        self.container_number = container_number
+
+
+def _container_claim_block_ids(container_id: int) -> set[int]:
+    """Block của mọi claim của lượt (`OCCUPIED` và `RESERVED`), đọc không khóa."""
+    return set(
+        SlotClaim.objects.filter(container_id=container_id)
+        .order_by()
+        .values_list("block_id", flat=True)
+        .distinct(),
+    )
+
+
+def lock_container_claim_blocks(
+    container_id: int,
+    slots: Iterable[Slot] = (),
+) -> None:
+    """Khóa trước của một thao tác trên lệnh của container (hàm lõi; `operations`, sau
+    khóa dòng WorkOrder): khóa block của claim `OCCUPIED` và mọi claim `RESERVED` của
+    lượt, cùng block của các ô `slots` (ô đích sắp giữ), theo id tăng (`lock_blocks`),
+    rồi dòng Container, rồi đọc lại claim trong khóa.
+
+    Có claim nằm ở block chưa khóa (vừa đổi giữa lúc đọc và lúc khóa) thì khóa thêm và
+    thử lại như `_lock`, tối đa `LOCK_ATTEMPTS` lần, rồi 409 `CONFLICT_RETRY`. Ô thuộc
+    block không có thì bỏ qua (bên giữ ô tự báo 422). Lượt không tồn tại: 404."""
+    require_transaction()
+    extra = {
+        block_id
+        for slot in slots
+        if (block_id := catalog_services.find_block_id(slot.block_code)) is not None
+    }
+    held: set[int] = set()
+    for _attempt in range(LOCK_ATTEMPTS):
+        wanted = _container_claim_block_ids(container_id) | extra
+        lock_blocks(wanted - held)
+        held |= wanted
+        containers_services.lock_container(container_id)
+        if _container_claim_block_ids(container_id) <= held:
+            return
+    raise DomainError(ErrorCode.CONFLICT_RETRY)
+
+
+def _next_seq() -> int:
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT nextval(%s::regclass)", [SEQ_SEQUENCE])
+        (number,) = cursor.fetchone()
+    return number
+
+
+def _own_reservations(holder_order_id: int) -> list[SlotClaim]:
+    return list(
+        SlotClaim.objects.filter(
+            kind=hc.ClaimKind.RESERVED.value,
+            holder_order_id=holder_order_id,
+        ).order_by("pk"),
+    )
+
+
+def _orphaned_by_vacating(
+    yard: _Yard,
+    slots: Iterable[Slot],
+    holder_order_id: int,
+) -> tuple[int, ...]:
+    """Lệnh giữ claim `RESERVED` ngay trên các ô sắp bỏ trống (như `Remove` của nhân
+    HC, HC-2 ở ô bị bỏ trống), trừ chính `holder_order_id`."""
+    orphaned: list[int] = []
+    for slot in slots:
+        result = hc.check(
+            yard.projection,
+            hc.Remove(source=slot),
+            max_vgm_kg=settings.MIS_MAX_VGM_KG,
+        )
+        for claim in result.orphaned:
+            holder = claim.holder_order_id
+            if holder is not None and holder != holder_order_id:
+                orphaned.append(holder)
+    return tuple(dict.fromkeys(orphaned))
+
+
+def reserve(holder_order_id: int, container_id: int, slot: Slot) -> Reservation:
+    """Giữ ô `slot` cho lệnh `holder_order_id` của lượt `container_id` (hàm lõi).
+
+    Bên gọi đã khóa block (`lock_container_claim_blocks` với ô `slot`) và dòng
+    Container; hàm khóa lại block đích và block của claim cũ (đã giữ thì không chờ).
+
+    - Lệnh đã giữ đúng ô `slot`: giữ nguyên claim và `seq`, không kiểm lại (kiểm lại
+      claim `RESERVED` là việc của phần B), trả `rests_on`.
+    - Còn lại: cấp `seq` mới (sequence `SEQ_SEQUENCE`), kiểm HC của `Place(RESERVED)`
+      trên bãi dự kiến đã loại claim `RESERVED` cũ của chính lệnh. Ô đã có claim khác
+      (HC-1, kể cả do một yêu cầu đồng thời) thì 409 `SLOT_TAKEN`; vi phạm HC khác thì
+      409 `HC_VIOLATION` kèm `hc_violations`; block không có hay ô ngoài block thì 422 ở
+      `target`. Rồi ghi claim mới (xóa claim cũ nếu có) trong một savepoint.
+    Trả `Reservation`: `rests_on` (lệnh giữ claim `RESERVED` ngay dưới ô), `orphaned`
+    (lệnh giữ claim `RESERVED` tựa lên ô cũ vừa nhả). Bị từ chối thì không ghi gì.
+    """
+    require_transaction()
+    target_block_id = _target_block_id(slot, TARGET_FIELD)
+    own = _own_reservations(holder_order_id)
+    block_ids = frozenset({target_block_id, *(claim.block_id for claim in own)})
+    lock_blocks(block_ids)
+    container = containers_services.lock_container(container_id)
+    yard = _yard(block_ids)
+    own_slots = [_slot_of(claim, yard) for claim in own]
+    if own_slots == [slot]:
+        return Reservation(rests_on=hc.rests_on(yard.projection, slot))
+    _check_slot(yard, slot, TARGET_FIELD)
+    without = hc.project(
+        yard.projection.blocks,
+        [
+            claim
+            for claim_slot, claim in yard.projection.claims.items()
+            if claim_slot not in own_slots
+        ],
+    )
+    seq = _next_seq()
+    result = hc.check(
+        without,
+        hc.Place(
+            target=slot,
+            container=containers_services.hc_facts(container),
+            kind=hc.ClaimKind.RESERVED,
+            holder_order_id=holder_order_id,
+            seq=seq,
+        ),
+        max_vgm_kg=settings.MIS_MAX_VGM_KG,
+    )
+    if any(violation.code == hc.HcCode.HC_1 for violation in result.violations):
+        raise DomainError(ErrorCode.SLOT_TAKEN, SLOT_TAKEN_MESSAGE.format(slot=slot))
+    if result.violations:
+        raise DomainError(
+            ErrorCode.HC_VIOLATION,
+            f"Không giữ được ô {slot} cho container {container.number}.",
+            hc_violations=_violation_list(result.violations),
+        )
+    orphaned = _orphaned_by_vacating(yard, own_slots, holder_order_id)
+    with _writes(slot):
+        SlotClaim.objects.filter(pk__in=[claim.pk for claim in own]).delete()
+        SlotClaim.objects.create(
+            block_id=target_block_id,
+            kind=hc.ClaimKind.RESERVED.value,
+            container_id=container.pk,
+            holder_order_id=holder_order_id,
+            seq=seq,
+            **CLAIM_SLOT.values(slot),
+        )
+    return Reservation(rests_on=hc.rests_on(without, slot), orphaned=orphaned)
+
+
+def release_reservation(holder_order_id: int) -> tuple[int, ...]:
+    """Xóa claim `RESERVED` của lệnh `holder_order_id` (hàm lõi; không có thì không làm
+    gì). Bên gọi đã khóa block của claim (`lock_container_claim_blocks`); hàm khóa lại
+    (đã giữ thì không chờ). Trả lệnh giữ claim `RESERVED` đang tựa lên ô vừa nhả
+    (`orphaned`, bên gọi tạm dừng các lệnh đó)."""
+    require_transaction()
+    own = _own_reservations(holder_order_id)
+    if not own:
+        return ()
+    block_ids = frozenset(claim.block_id for claim in own)
+    lock_blocks(block_ids)
+    yard = _yard(block_ids)
+    orphaned = _orphaned_by_vacating(
+        yard,
+        [_slot_of(claim, yard) for claim in own],
+        holder_order_id,
+    )
+    SlotClaim.objects.filter(pk__in=[claim.pk for claim in own]).delete()
+    return orphaned
+
+
+def _occupied_claim(container_id: int) -> SlotClaim | None:
+    return SlotClaim.objects.filter(
+        container_id=container_id,
+        kind=hc.ClaimKind.OCCUPIED.value,
+    ).first()
+
+
+def mark_leaving(order_id: int, container_id: int) -> tuple[int, ...]:
+    """Đánh dấu container sắp rời ô cho lệnh `order_id` (hàm lõi): đặt
+    `leaving_order_id` trên claim `OCCUPIED` của lượt. Claim đang rời vẫn chiếm ô
+    (HC-1) nhưng không đỡ claim mới phía trên (HC-2).
+
+    Bên gọi đã khóa block của claim và dòng Container (`lock_container_claim_blocks`);
+    hàm khóa lại (đã giữ thì không chờ). Lượt không có claim `OCCUPIED` thì 409
+    `INVALID_TRANSITION`; claim đã được lệnh khác đánh dấu thì 409
+    `CONTAINER_HAS_ORDER` (`ContainerHasOrderError`, kèm id lệnh kia). Cùng lệnh đánh dấu
+    lại thì không đổi gì. Trả lệnh giữ claim `RESERVED` ngay trên ô đó (`orphaned`, như
+    bỏ trống ô ở HC-2): bên gọi tạm dừng các lệnh đó. Không ghi OperationEvent."""
+    require_transaction()
+    claim = _occupied_claim(container_id)
+    if claim is not None:
+        lock_blocks([claim.block_id])
+    container = containers_services.lock_container(container_id)
+    claim = _occupied_claim(container_id)
+    if claim is None:
+        raise _not_in_yard(container, "lấy đi")
+    if claim.leaving_order_id not in {None, order_id}:
+        raise ContainerHasOrderError(claim.leaving_order_id, container.number)
+    yard = _yard(frozenset({claim.block_id}))
+    if claim.leaving_order_id is None:
+        SlotClaim.objects.filter(pk=claim.pk).update(leaving_order_id=order_id)
+    return _orphaned_by_vacating(yard, [_slot_of(claim, yard)], order_id)
+
+
+def clear_leaving(order_id: int, container_id: int) -> None:
+    """Gỡ `leaving_order_id` trên claim `OCCUPIED` của lượt, chỉ khi đúng lệnh
+    `order_id` đánh dấu (hàm lõi; hủy hay kết thúc lệnh). Lệnh khác đánh dấu hoặc
+    không có claim thì không làm gì. Bên gọi đã khóa block và dòng Container. Không ghi
+    OperationEvent."""
+    require_transaction()
+    SlotClaim.objects.filter(
+        container_id=container_id,
+        kind=hc.ClaimKind.OCCUPIED.value,
+        leaving_order_id=order_id,
+    ).update(leaving_order_id=None)
 
 
 # ---------------------------------------------------------------------------
