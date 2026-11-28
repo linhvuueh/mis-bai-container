@@ -43,6 +43,7 @@ from mis.identity.rules import accounts as account_rules
 from mis.identity.rules import passwords
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from collections.abc import Iterator
     from collections.abc import Sequence
     from datetime import datetime
@@ -87,6 +88,17 @@ class AccountSummary:
     display_name: str
     role: Role
     must_change_password: bool
+
+
+@dataclass(frozen=True, slots=True)
+class UserBrief:
+    """Tên và vai trò của một tài khoản theo id, cho module khác đọc (AD-4; vd. phân
+    công ca của `operations`, story 4.1)."""
+
+    id: int
+    username: str
+    display_name: str
+    role: Role
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +161,34 @@ def account_summary(user: User) -> AccountSummary:
         role=Role(user.role),
         must_change_password=user.must_change_password,
     )
+
+
+def user_briefs(user_ids: Iterable[int]) -> dict[int, UserBrief]:
+    """Tên đăng nhập, tên hiển thị và vai trò của các tài khoản theo id; id không có
+    thì không có trong kết quả. Chỉ đọc (kể cả tài khoản đang khóa)."""
+    users = User.objects.filter(pk__in=set(user_ids)).only(
+        "pk",
+        "username",
+        "name",
+        "role",
+    )
+    return {
+        user.pk: UserBrief(
+            id=user.pk,
+            username=user.username,
+            display_name=display_name(user),
+            role=Role(user.role),
+        )
+        for user in users
+    }
+
+
+def user_brief(user_id: int | None) -> UserBrief | None:
+    """Như `user_briefs` cho một tài khoản; None khi không có (hay `user_id` None, tác
+    nhân SYSTEM). Chỉ đọc."""
+    if user_id is None:
+        return None
+    return user_briefs([user_id]).get(user_id)
 
 
 def ensure_root_admin_core(actor: Actor, username: str, password: str) -> bool:

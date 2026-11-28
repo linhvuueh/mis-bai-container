@@ -2,7 +2,8 @@
 "RTG-07 phụ trách F5, F6 rồi chuyển bảo trì".
 
 Gọi qua `django.test.Client` (chuỗi middleware thật). Điều độ/Quản trị và Quản lý đọc
-được; Lái RTG và vai trò khác 403 (dòng "Quyền" của I/O Matrix, phần đọc).
+mọi thiết bị; Khách hàng và GATE 403 (dòng "Quyền" của I/O Matrix, phần đọc). Lái RTG
+chỉ đọc RTG của mình từ story 4.1 (`test_shift_assignments.py`).
 """
 
 from __future__ import annotations
@@ -63,11 +64,12 @@ def test_no_equipment_is_an_empty_list():
 
 @pytest.mark.parametrize(
     "role",
-    [role for role in Role if role not in READERS],
+    [role for role in Role if role not in {*READERS, Role.RTG_OPERATOR}],
     ids=str,
 )
-def test_rtg_operator_and_other_roles_are_403(role):
-    """Lái RTG "chỉ đọc thiết bị của mình" để story 4.1; tới lúc đó nhận 403."""
+def test_other_roles_are_403(role):
+    """Lái RTG đọc được RTG của mình (story 4.1, `test_shift_assignments.py`); Khách
+    hàng và GATE nhận 403."""
     create_equipment("RTG-07")
 
     response = client_for(role).get(URL)

@@ -125,8 +125,9 @@ export const SCREENS = {
     group: 'quan-tri',
     nested: true,
   },
-  // D10 · Thiết bị (story 2.2), sau "Cấu hình bãi", trước "Tài khoản": cùng tập vai trò với dòng
-  // `list_equipment` của ma trận quyền. Quản lý chỉ xem; nút thao tác và trang con theo
+  // D10 · Thiết bị (story 2.2), sau "Cấu hình bãi", trước "Tài khoản": dòng `list_equipment` của
+  // ma trận quyền, trừ Lái RTG (từ story 4.1 API cho Lái RTG đọc RTG của mình, nhưng màn của Lái
+  // RTG là cabin R1, không phải D10). Quản lý chỉ xem; nút thao tác và trang con theo
   // `me.permissions` (`create_equipment`, `update_equipment`, `set_equipment_status`,
   // `assign_rtg_blocks`).
   '/quan-tri/thiet-bi': {

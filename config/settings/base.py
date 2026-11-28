@@ -345,6 +345,14 @@ MIS_MAX_VGM_KG = 30480
 # chừng này ngày (giờ máy chủ, Asia/Ho_Chi_Minh) [GIẢ ĐỊNH]. SPA đọc qua GET /api/meta
 # (`transaction_max_days_ahead`).
 MIS_TRANSACTION_MAX_DAYS_AHEAD = 30
+# Ca làm việc (story 4.1, mis/common/rules/shifts.py): ca ngày từ MIS_DAY_SHIFT_START
+# tới MIS_NIGHT_SHIFT_START, ca đêm từ MIS_NIGHT_SHIFT_START tới MIS_DAY_SHIFT_START hôm
+# sau, theo giờ địa phương MIS_TIME_ZONE (CSDL và API vẫn lưu, trả UTC: TIME_ZONE ở
+# trên). Ca đêm qua nửa đêm thuộc ngày bắt đầu ca [GIẢ ĐỊNH]. Giờ dạng "HH:MM";
+# `common.services.shift_clock` đọc ba setting rồi truyền vào rules.
+MIS_TIME_ZONE = "Asia/Ho_Chi_Minh"
+MIS_DAY_SHIFT_START = "06:00"
+MIS_NIGHT_SHIFT_START = "18:00"
 # Các phần dữ liệu mẫu của lệnh `manage.py seed_demo` (story 1.9), ghi theo đúng thứ tự
 # này trong một transaction. Mỗi mục là đường dẫn tới một `SeedPart`
 # (mis/common/services.py) nằm trong module sở hữu dữ liệu đó. Epic sau thêm phần của

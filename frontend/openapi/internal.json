@@ -2824,6 +2824,17 @@
             "title": "Role Label",
             "type": "string"
           },
+          "shift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MeShiftOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lái RTG: phân công RTG của ca hiện tại; null khi chưa được gán (và luôn null với vai trò khác)."
+          },
           "username": {
             "title": "Username",
             "type": "string"
@@ -2835,9 +2846,67 @@
           "role",
           "role_label",
           "must_change_password",
-          "permissions"
+          "permissions",
+          "shift"
         ],
         "title": "MeOut",
+        "type": "object"
+      },
+      "MeShiftOut": {
+        "description": "Phân công RTG của Lái RTG trong ca đang diễn ra lúc gọi (ca tính theo giờ địa\nphương của cảng, múi giờ MIS_TIME_ZONE, và giờ bắt đầu hai ca đã cấu hình).",
+        "properties": {
+          "blocks": {
+            "description": "Mã các block RTG phụ trách, theo vị trí F1…F12 rồi H1…H12.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "blocks_label": {
+            "description": "Nhãn block cho header cabin: block liền nhau cùng hàng gộp bằng \"–\" (vd. \"F5–F6\"), không liền nhau nối bằng \", \"; không có block thì chuỗi rỗng.",
+            "title": "Blocks Label",
+            "type": "string"
+          },
+          "date": {
+            "description": "Ngày bắt đầu ca theo giờ địa phương của cảng (múi giờ MIS_TIME_ZONE); ca đêm qua nửa đêm thuộc ngày bắt đầu ca.",
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id phân công.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "rtg_code": {
+            "title": "Rtg Code",
+            "type": "string"
+          },
+          "rtg_status": {
+            "$ref": "#/components/schemas/EquipmentStatus",
+            "description": "Trạng thái hiện tại của RTG: hoạt động hoặc bảo trì."
+          },
+          "shift": {
+            "$ref": "#/components/schemas/Shift"
+          },
+          "shift_label": {
+            "description": "\"Ca ngày\" hoặc \"Ca đêm\".",
+            "title": "Shift Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "rtg_code",
+          "rtg_status",
+          "blocks",
+          "blocks_label",
+          "date",
+          "shift",
+          "shift_label"
+        ],
+        "title": "MeShiftOut",
         "type": "object"
       },
       "MetaOut": {
@@ -3087,6 +3156,197 @@
           "server_now"
         ],
         "title": "SessionOut",
+        "type": "object"
+      },
+      "Shift": {
+        "description": "Ca làm việc trong một ngày, theo thứ tự trong ngày.",
+        "enum": [
+          "DAY",
+          "NIGHT"
+        ],
+        "title": "Shift",
+        "type": "string"
+      },
+      "ShiftAssignmentCreateIn": {
+        "description": "Giao một RTG cho một Lái RTG trong một ca. Không cần lý do.",
+        "properties": {
+          "date": {
+            "description": "Ngày bắt đầu ca (YYYY-MM-DD) theo giờ địa phương của cảng (múi giờ MIS_TIME_ZONE). Ca đêm qua nửa đêm thuộc ngày bắt đầu ca: sau nửa đêm, trước giờ bắt đầu ca ngày, là ca đêm của hôm trước. Ca đã kết thúc: 422 ở `date`.",
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "rtg_code": {
+            "description": "Mã RTG (không phân biệt hoa thường, vd. RTG-07). Không có hoặc không phải RTG: 422 ở `rtg_code`. RTG đang bảo trì vẫn gán được. RTG đã có người trong ca đó: 409 SHIFT_TAKEN.",
+            "title": "Rtg Code",
+            "type": "string"
+          },
+          "shift": {
+            "$ref": "#/components/schemas/Shift",
+            "description": "Ca: DAY (từ giờ bắt đầu ca ngày MIS_DAY_SHIFT_START tới giờ bắt đầu ca đêm) hoặc NIGHT (từ giờ bắt đầu ca đêm MIS_NIGHT_SHIFT_START tới giờ bắt đầu ca ngày hôm sau), theo giờ địa phương của cảng."
+          },
+          "user_id": {
+            "description": "Id tài khoản Lái RTG. Không có tài khoản hoặc không phải Lái RTG: 422 ở `user_id`. Người đã có RTG khác trong ca đó: 409 SHIFT_TAKEN.",
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "title": "User Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user_id",
+          "rtg_code",
+          "date",
+          "shift"
+        ],
+        "title": "ShiftAssignmentCreateIn",
+        "type": "object"
+      },
+      "ShiftAssignmentListOut": {
+        "description": "Phân công theo ngày, ca (ngày trước đêm), rồi mã RTG.",
+        "properties": {
+          "count": {
+            "description": "Số phân công.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShiftAssignmentOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "ShiftAssignmentListOut",
+        "type": "object"
+      },
+      "ShiftAssignmentListQuery": {
+        "description": "Tham số query của `GET /api/shift-assignments`.",
+        "properties": {
+          "from_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Từ ngày này (YYYY-MM-DD, ngày bắt đầu ca). Không truyền: ngày của ca hiện tại.",
+            "title": "From Date"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "maximum": 9223372036854775807,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chỉ phân công của tài khoản này. Lái RTG luôn chỉ nhận phân công của chính mình, bất kể giá trị này.",
+            "title": "User Id"
+          }
+        },
+        "title": "ShiftAssignmentListQuery",
+        "type": "object"
+      },
+      "ShiftAssignmentOut": {
+        "description": "Một phân công RTG theo ca.",
+        "properties": {
+          "date": {
+            "description": "Ngày bắt đầu ca (YYYY-MM-DD) theo giờ địa phương của cảng (múi giờ MIS_TIME_ZONE). Ca đêm qua nửa đêm thuộc ngày bắt đầu ca: sau nửa đêm, trước giờ bắt đầu ca ngày, là ca đêm của hôm trước.",
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "removable": {
+            "description": "Ca chưa kết thúc (POST …/remove còn nhận). Không phản ánh quyền của người gọi: chỉ Điều độ/Quản trị được bỏ gán (`permissions` của GET /api/me).",
+            "title": "Removable",
+            "type": "boolean"
+          },
+          "rtg_code": {
+            "title": "Rtg Code",
+            "type": "string"
+          },
+          "rtg_status": {
+            "$ref": "#/components/schemas/EquipmentStatus",
+            "description": "Trạng thái hiện tại của RTG: hoạt động hoặc bảo trì."
+          },
+          "shift": {
+            "$ref": "#/components/schemas/Shift"
+          },
+          "shift_label": {
+            "description": "\"Ca ngày\" hoặc \"Ca đêm\".",
+            "title": "Shift Label",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/ShiftUserOut",
+            "description": "Lái RTG được gán."
+          }
+        },
+        "required": [
+          "id",
+          "user",
+          "rtg_code",
+          "rtg_status",
+          "date",
+          "shift",
+          "shift_label",
+          "removable"
+        ],
+        "title": "ShiftAssignmentOut",
+        "type": "object"
+      },
+      "ShiftAssignmentRemoveIn": {
+        "description": "Body của bỏ gán. Không gửi body (hoặc body null) cũng là thiếu lý do: 422\nREASON_REQUIRED.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do bỏ gán, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.",
+            "title": "Reason"
+          }
+        },
+        "title": "ShiftAssignmentRemoveIn",
+        "type": "object"
+      },
+      "ShiftUserOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Tên hiển thị (chưa có tên thì tên đăng nhập).",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ShiftUserOut",
         "type": "object"
       },
       "SlotSchema": {
@@ -5438,7 +5698,7 @@
     },
     "/api/equipment": {
       "get": {
-        "description": "Mọi thiết bị: STS trước RTG, trong mỗi loại theo mã; mỗi mục kèm mã các block\nRTG phụ trách theo vị trí F1…H12 (STS rỗng; RTG bảo trì vẫn giữ block). Chưa có\nthiết bị thì danh sách rỗng.",
+        "description": "Mọi thiết bị: STS trước RTG, trong mỗi loại theo mã; mỗi mục kèm mã các block\nRTG phụ trách theo vị trí F1…H12 (STS rỗng; RTG bảo trì vẫn giữ block). Chưa có\nthiết bị thì danh sách rỗng.\n\nLái RTG chỉ nhận RTG của mình (RTG trong phân công của ca hiện tại), chưa được gán\nthì danh sách rỗng.",
         "operationId": "list_equipment",
         "parameters": [],
         "responses": {
@@ -5501,6 +5761,42 @@
       }
     },
     "/api/equipment/{code}": {
+      "get": {
+        "description": "Một thiết bị theo mã (không phân biệt hoa thường), kèm block RTG phụ trách.\nKhông có thiết bị: 404. Lái RTG chỉ đọc được RTG của mình (phân công của ca hiện\ntại); thiết bị khác cũng là 404.",
+        "operationId": "get_equipment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EquipmentOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Equipment",
+        "tags": [
+          "equipment"
+        ]
+      },
       "patch": {
         "description": "Sửa mã một thiết bị (kèm `version`); không cần lý do, không đổi được loại.\n\nKhông có thiết bị: 404. `version` cũ: 409 STALE_VERSION. Mã sai định dạng hoặc đã\ncó: 422 VALIDATION_ERROR ở `code`. Không có gì thay đổi: 200, `version` giữ nguyên.",
         "operationId": "update_equipment",
@@ -6407,6 +6703,185 @@
         "summary": "Extend Session",
         "tags": [
           "session"
+        ]
+      }
+    },
+    "/api/shift-assignments": {
+      "get": {
+        "description": "Phân công từ `from_date` (mặc định ngày của ca hiện tại), lọc theo `user_id`;\ntheo ngày, ca (ngày trước đêm), rồi mã RTG. Mỗi dòng có người, RTG và trạng thái\nhiện tại của RTG, ca, cờ `removable` (ca chưa kết thúc). Chỉ đọc.\n\nLái RTG chỉ nhận phân công của chính mình, bất kể `user_id`.",
+        "operationId": "list_shift_assignments",
+        "parameters": [
+          {
+            "description": "Chỉ phân công của tài khoản này. Lái RTG luôn chỉ nhận phân công của chính mình, bất kể giá trị này.",
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Chỉ phân công của tài khoản này. Lái RTG luôn chỉ nhận phân công của chính mình, bất kể giá trị này.",
+              "title": "User Id"
+            }
+          },
+          {
+            "description": "Từ ngày này (YYYY-MM-DD, ngày bắt đầu ca). Không truyền: ngày của ca hiện tại.",
+            "in": "query",
+            "name": "from_date",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Từ ngày này (YYYY-MM-DD, ngày bắt đầu ca). Không truyền: ngày của ca hiện tại.",
+              "title": "From Date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftAssignmentListOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Shift Assignments",
+        "tags": [
+          "shift-assignments"
+        ]
+      },
+      "post": {
+        "description": "Giao một RTG cho một Lái RTG trong một ca (ngày, DAY/NIGHT); trả 201 kèm phân\ncông. Không cần lý do. RTG đang bảo trì vẫn gán được.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông gán lần hai. Tài khoản không có hay không phải Lái RTG: 422 ở `user_id`. RTG\nkhông có hay không phải RTG: 422 ở `rtg_code`. Ca đã kết thúc: 422 ở `date`. RTG đã\ncó người, hoặc người đã có RTG, trong ca đó: 409 SHIFT_TAKEN kèm câu nêu ai hoặc RTG\nnào đang giữ ca.",
+        "operationId": "assign_shift",
+        "parameters": [
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShiftAssignmentCreateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShiftAssignmentOut"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Assign Shift",
+        "tags": [
+          "shift-assignments"
+        ]
+      }
+    },
+    "/api/shift-assignments/{assignment_id}/remove": {
+      "post": {
+        "description": "Bỏ một phân công, kèm lý do (ghi vào nhật ký kiểm toán); trả 204.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại 204. Thiếu lý do:\n422 REASON_REQUIRED. Lý do quá dài: 422 VALIDATION_ERROR ở `reason`. Không có phân\ncông: 404. Ca đã kết thúc: 409 INVALID_TRANSITION.",
+        "operationId": "remove_shift_assignment",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "assignment_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Assignment Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ShiftAssignmentRemoveIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Remove Shift Assignment",
+        "tags": [
+          "shift-assignments"
         ]
       }
     },

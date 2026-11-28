@@ -134,7 +134,12 @@ def test_current_rows():
         "list_blocks": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
         "load_default_blocks": frozenset({Role.DISPATCHER_ADMIN}),
         "update_block_layout": frozenset({Role.DISPATCHER_ADMIN}),
-        "list_equipment": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "list_equipment": frozenset(
+            {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.RTG_OPERATOR},
+        ),
+        "get_equipment": frozenset(
+            {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.RTG_OPERATOR},
+        ),
         "create_equipment": frozenset({Role.DISPATCHER_ADMIN}),
         "update_equipment": frozenset({Role.DISPATCHER_ADMIN}),
         "set_equipment_status": frozenset({Role.DISPATCHER_ADMIN}),
@@ -177,6 +182,11 @@ def test_current_rows():
         ),
         "set_customs_status": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
         "resolve_container_alert": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
+        "list_shift_assignments": frozenset(
+            {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.RTG_OPERATOR},
+        ),
+        "assign_shift": frozenset({Role.DISPATCHER_ADMIN}),
+        "remove_shift_assignment": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -534,6 +544,8 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     ),
     # Chưa có thiết bị: danh sách rỗng.
     "list_equipment": ("get", "/api/equipment", None, HTTPStatus.OK),
+    # Chưa có thiết bị: 404 (chỉ đọc).
+    "get_equipment": ("get", "/api/equipment/RTG-07", None, HTTPStatus.NOT_FOUND),
     # Thiếu mã và loại: 422, không thêm gì.
     "create_equipment": ("post", "/api/equipment", {}, HTTPStatus.UNPROCESSABLE_ENTITY),
     # Thiếu `version`: 422, không sửa gì.
@@ -665,6 +677,21 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "resolve_container_alert": (
         "post",
         "/api/containers/999999999/alerts/999999999/resolve",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Phân công ca (story 4.1 phần A). Chưa có phân công: danh sách rỗng (chỉ đọc).
+    "list_shift_assignments": ("get", "/api/shift-assignments", None, HTTPStatus.OK),
+    # Không gửi Idempotency-Key, thiếu mọi trường: 422, không ghi gì.
+    "assign_shift": (
+        "post",
+        "/api/shift-assignments",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "remove_shift_assignment": (
+        "post",
+        "/api/shift-assignments/999999999/remove",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),

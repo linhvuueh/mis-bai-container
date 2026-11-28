@@ -18,8 +18,9 @@ Block (story 2.1):
 
 Thiết bị và nhóm trường "RTG phụ trách" của Block (story 2.2):
 - Đọc: `list_equipment` (`GET /api/equipment`, mount ở router `operations` vì cùng
-  đường dẫn với lệnh thêm), `get_equipment`, `find_equipment_id`,
-  `equipment_code_taken`, `list_block_rtgs` (không cần transaction).
+  đường dẫn với lệnh thêm), `get_equipment`, `equipment_by_ids` (story 4.1),
+  `find_equipment_id`, `equipment_code_taken`, `list_block_rtgs` (không cần
+  transaction).
 - Ghi: chỉ `operations.services` gọi (AD-4), trong transaction của `@entrypoint` bên
   `operations`, sau khi đã khóa và kiểm:
   - thêm: `create_equipment_core`;
@@ -511,6 +512,17 @@ def get_equipment(equipment_id: int) -> EquipmentView:
         raise DomainError(ErrorCode.NOT_FOUND)
     blocks = _blocks_by_rtg([equipment.pk]).get(equipment.pk, [])
     return _equipment_view(equipment, blocks)
+
+
+def equipment_by_ids(equipment_ids: Iterable[int]) -> dict[int, EquipmentView]:
+    """Các thiết bị theo id (kèm block phụ trách, như `get_equipment`); id không có thì
+    không có trong kết quả. Chỉ đọc; `operations` dùng cho danh sách phân công ca
+    (story 4.1)."""
+    rows = list(Equipment.objects.filter(pk__in=set(equipment_ids)))
+    if not rows:
+        return {}
+    blocks = _blocks_by_rtg(row.pk for row in rows)
+    return {row.pk: _equipment_view(row, blocks.get(row.pk, [])) for row in rows}
 
 
 def find_equipment_id(code: str) -> int | None:

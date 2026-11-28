@@ -60,7 +60,7 @@ def existing_yard_data() -> list[str]:
     found = []
     if blocks := catalog_services.list_blocks().count:
         found.append(f"{_count(blocks)} block")
-    if equipment := services.list_equipment().count:
+    if equipment := catalog_services.list_equipment().count:
         found.append(f"{_count(equipment)} thiết bị")
     if voyages := services.list_vessel_visits(limit=1).count:
         found.append(f"{_count(voyages)} chuyến tàu")

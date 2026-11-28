@@ -7,6 +7,7 @@ services; lỗi theo tên trường. Schema ra của thiết bị và chuyến n
 `catalog/schemas.py` (dùng chung với `GET /api/equipment`, `GET /api/vessel-visits`).
 """
 
+import datetime as dt
 from typing import Annotated
 
 from ninja import Field
@@ -25,6 +26,7 @@ from mis.catalog.rules.vessel_visit import LINE_MAX_LENGTH
 from mis.catalog.rules.vessel_visit import VESSEL_NAME_MAX_LENGTH
 from mis.catalog.rules.vessel_visit import VOYAGE_NO_MAX_LENGTH
 from mis.common.pagination import MAX_LIMIT
+from mis.common.rules.shifts import Shift
 
 # Một mã block trong body gán block: chuỗi tối đa `BLOCK_CODE_MAX_LENGTH` ký tự.
 BlockCode = Annotated[str, StringConstraints(max_length=BLOCK_CODE_MAX_LENGTH)]
@@ -181,3 +183,117 @@ class VesselVisitUpdateIn(Schema):
     etb: IsoMoment | None = Field(None, description=ETB_DESCRIPTION)
     etd: IsoMoment | None = Field(None, description=ETD_DESCRIPTION)
     cutoff: IsoMoment | None = Field(None, description=CUTOFF_DESCRIPTION)
+
+
+# ---------------------------------------------------------------------------
+# Phân công RTG theo ca (story 4.1 phần A).
+# ---------------------------------------------------------------------------
+
+# Id trên đường dẫn và trong body: số dương vừa bigint của PostgreSQL. Ngoài khoảng thì
+# 422, không 500; trong khoảng mà không có thì 404 (đường dẫn) hoặc 422 (body).
+MAX_ID = 2**63 - 1
+ShiftAssignmentIdPath = PathEx[int, P(ge=1, le=MAX_ID)]
+DATE_DESCRIPTION = (
+    "Ngày bắt đầu ca (YYYY-MM-DD) theo giờ địa phương của cảng (múi giờ "
+    "MIS_TIME_ZONE). Ca đêm qua nửa đêm thuộc ngày bắt đầu ca: sau nửa đêm, trước giờ "
+    "bắt đầu ca ngày, là ca đêm của hôm trước."
+)
+SHIFT_DESCRIPTION = (
+    "Ca: DAY (từ giờ bắt đầu ca ngày MIS_DAY_SHIFT_START tới giờ bắt đầu ca đêm) hoặc "
+    "NIGHT (từ giờ bắt đầu ca đêm MIS_NIGHT_SHIFT_START tới giờ bắt đầu ca ngày hôm "
+    "sau), theo giờ địa phương của cảng."
+)
+
+
+class ShiftAssignmentCreateIn(Schema):
+    """Giao một RTG cho một Lái RTG trong một ca. Không cần lý do."""
+
+    user_id: int = Field(
+        ge=1,
+        le=MAX_ID,
+        description=(
+            "Id tài khoản Lái RTG. Không có tài khoản hoặc không phải Lái RTG: 422 ở "
+            "`user_id`. Người đã có RTG khác trong ca đó: 409 SHIFT_TAKEN."
+        ),
+    )
+    rtg_code: str = Field(
+        description=(
+            "Mã RTG (không phân biệt hoa thường, vd. RTG-07). Không có hoặc không phải "
+            "RTG: 422 ở `rtg_code`. RTG đang bảo trì vẫn gán được. RTG đã có người "
+            "trong ca đó: 409 SHIFT_TAKEN."
+        ),
+    )
+    date: dt.date = Field(
+        description=DATE_DESCRIPTION + " Ca đã kết thúc: 422 ở `date`.",
+    )
+    shift: Shift = Field(
+        description=SHIFT_DESCRIPTION,
+    )
+
+
+class ShiftAssignmentListQuery(Schema):
+    """Tham số query của `GET /api/shift-assignments`."""
+
+    user_id: int | None = Field(
+        None,
+        ge=1,
+        le=MAX_ID,
+        description=(
+            "Chỉ phân công của tài khoản này. Lái RTG luôn chỉ nhận phân công của "
+            "chính mình, bất kể giá trị này."
+        ),
+    )
+    from_date: dt.date | None = Field(
+        None,
+        description=(
+            "Từ ngày này (YYYY-MM-DD, ngày bắt đầu ca). Không truyền: ngày của ca hiện "
+            "tại."
+        ),
+    )
+
+
+class ShiftAssignmentRemoveIn(Schema):
+    """Body của bỏ gán. Không gửi body (hoặc body null) cũng là thiếu lý do: 422
+    REASON_REQUIRED."""
+
+    # Không đặt ràng buộc ở schema: thiếu hay rỗng là 422 REASON_REQUIRED, quá dài là
+    # 422 VALIDATION_ERROR ở `reason`, cả hai do services kiểm.
+    reason: str | None = Field(
+        None,
+        description=(
+            "Lý do bỏ gán, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); "
+            "thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán."
+        ),
+    )
+
+
+class ShiftUserOut(Schema):
+    id: int
+    name: str = Field(description="Tên hiển thị (chưa có tên thì tên đăng nhập).")
+
+
+class ShiftAssignmentOut(Schema):
+    """Một phân công RTG theo ca."""
+
+    id: int
+    user: ShiftUserOut = Field(description="Lái RTG được gán.")
+    rtg_code: str
+    rtg_status: EquipmentStatus = Field(
+        description="Trạng thái hiện tại của RTG: hoạt động hoặc bảo trì.",
+    )
+    date: dt.date = Field(description=DATE_DESCRIPTION)
+    shift: Shift
+    shift_label: str = Field(description='"Ca ngày" hoặc "Ca đêm".')
+    removable: bool = Field(
+        description=(
+            "Ca chưa kết thúc (POST …/remove còn nhận). Không phản ánh quyền của người "
+            "gọi: chỉ Điều độ/Quản trị được bỏ gán (`permissions` của GET /api/me)."
+        ),
+    )
+
+
+class ShiftAssignmentListOut(Schema):
+    """Phân công theo ngày, ca (ngày trước đêm), rồi mã RTG."""
+
+    items: list[ShiftAssignmentOut]
+    count: int = Field(description="Số phân công.")

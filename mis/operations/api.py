@@ -3,6 +3,7 @@
 Không chứa luật nghiệp vụ, không mở transaction, không truy vấn ORM.
 """
 
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -23,19 +24,27 @@ from mis.common.actors import user_actor
 from mis.common.api import IdempotencyKeyHeader
 from mis.common.api import idempotency
 from mis.operations import services
+from mis.operations.rules.shift_assignment import NewShiftAssignment
 
 # Ninja đọc annotation của endpoint lúc chạy: schema body phải import thật.
-from mis.operations.schemas import EquipmentCreateIn  # noqa: TC001
-from mis.operations.schemas import EquipmentStatusIn  # noqa: TC001
-from mis.operations.schemas import EquipmentUpdateIn  # noqa: TC001
-from mis.operations.schemas import RtgBlocksIn  # noqa: TC001
-from mis.operations.schemas import VesselVisitCreateIn  # noqa: TC001
-from mis.operations.schemas import VesselVisitIdPath  # noqa: TC001
-from mis.operations.schemas import VesselVisitListQuery  # noqa: TC001
-from mis.operations.schemas import VesselVisitUpdateIn  # noqa: TC001
+from mis.operations.schemas import EquipmentCreateIn
+from mis.operations.schemas import EquipmentStatusIn
+from mis.operations.schemas import EquipmentUpdateIn
+from mis.operations.schemas import RtgBlocksIn
+from mis.operations.schemas import ShiftAssignmentCreateIn
+from mis.operations.schemas import ShiftAssignmentIdPath
+from mis.operations.schemas import ShiftAssignmentListOut
+from mis.operations.schemas import ShiftAssignmentListQuery
+from mis.operations.schemas import ShiftAssignmentOut
+from mis.operations.schemas import ShiftAssignmentRemoveIn
+from mis.operations.schemas import VesselVisitCreateIn
+from mis.operations.schemas import VesselVisitIdPath
+from mis.operations.schemas import VesselVisitListQuery
+from mis.operations.schemas import VesselVisitUpdateIn
 
 if TYPE_CHECKING:
     from mis.catalog.services import EquipmentView
+    from mis.operations.services import ShiftAssignmentView
 
 router = Router(tags=["equipment"])
 
@@ -63,8 +72,11 @@ def _equipment_body(equipment: EquipmentView) -> dict[str, Any]:
 def list_equipment(request):
     """Mọi thiết bị: STS trước RTG, trong mỗi loại theo mã; mỗi mục kèm mã các block
     RTG phụ trách theo vị trí F1…H12 (STS rỗng; RTG bảo trì vẫn giữ block). Chưa có
-    thiết bị thì danh sách rỗng."""
-    return services.list_equipment()
+    thiết bị thì danh sách rỗng.
+
+    Lái RTG chỉ nhận RTG của mình (RTG trong phân công của ca hiện tại), chưa được gán
+    thì danh sách rỗng."""
+    return services.list_equipment(user_actor(request.user))
 
 
 @router.post("/equipment", response=EquipmentOut, operation_id="create_equipment")
@@ -78,6 +90,18 @@ def create_equipment(request, payload: EquipmentCreateIn):
         user_actor(request.user),
         NewEquipment(code=payload.code, type=payload.type),
     )
+
+
+@router.get(
+    "/equipment/{code}",
+    response=EquipmentOut,
+    operation_id="get_equipment",
+)
+def get_equipment(request, code: str):
+    """Một thiết bị theo mã (không phân biệt hoa thường), kèm block RTG phụ trách.
+    Không có thiết bị: 404. Lái RTG chỉ đọc được RTG của mình (phân công của ca hiện
+    tại); thiết bị khác cũng là 404."""
+    return services.get_equipment(user_actor(request.user), code)
 
 
 @router.patch(
@@ -223,3 +247,112 @@ def update_vessel_visit(
         vessel_visit_id,
         VesselVisitChanges(**payload.model_dump()),
     )
+
+
+# ---------------------------------------------------------------------------
+# Phân công RTG theo ca (FR-23, UX-DR51; story 4.1 phần A): gán, bỏ gán (chỉ Điều
+# độ/Quản trị); xem (Điều độ/Quản trị, Quản lý, Lái RTG chỉ của mình). Ma trận quyền.
+# ---------------------------------------------------------------------------
+
+# Gán không có đối tượng cụ thể trên đường dẫn: `route` của Idempotency-Key là
+# `assign_shift/0`.
+NEW_ASSIGNMENT_TARGET = 0
+
+
+def _assignment_body(view: ShiftAssignmentView) -> dict[str, Any]:
+    """Body JSON của `ShiftAssignmentOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return ShiftAssignmentOut.model_validate(view).model_dump(mode="json")
+
+
+@router.get(
+    "/shift-assignments",
+    response=ShiftAssignmentListOut,
+    operation_id="list_shift_assignments",
+    tags=["shift-assignments"],
+)
+def list_shift_assignments(request, query: Query[ShiftAssignmentListQuery]):
+    """Phân công từ `from_date` (mặc định ngày của ca hiện tại), lọc theo `user_id`;
+    theo ngày, ca (ngày trước đêm), rồi mã RTG. Mỗi dòng có người, RTG và trạng thái
+    hiện tại của RTG, ca, cờ `removable` (ca chưa kết thúc). Chỉ đọc.
+
+    Lái RTG chỉ nhận phân công của chính mình, bất kể `user_id`.
+    """
+    return services.list_shift_assignments(
+        user_actor(request.user),
+        user_id=query.user_id,
+        from_date=query.from_date,
+    )
+
+
+@router.post(
+    "/shift-assignments",
+    response={HTTPStatus.CREATED: ShiftAssignmentOut},
+    operation_id="assign_shift",
+    tags=["shift-assignments"],
+)
+def assign_shift(
+    request,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: ShiftAssignmentCreateIn,
+):
+    """Giao một RTG cho một Lái RTG trong một ca (ngày, DAY/NIGHT); trả 201 kèm phân
+    công. Không cần lý do. RTG đang bảo trì vẫn gán được.
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
+    không gán lần hai. Tài khoản không có hay không phải Lái RTG: 422 ở `user_id`. RTG
+    không có hay không phải RTG: 422 ở `rtg_code`. Ca đã kết thúc: 422 ở `date`. RTG đã
+    có người, hoặc người đã có RTG, trong ca đó: 409 SHIFT_TAKEN kèm câu nêu ai hoặc RTG
+    nào đang giữ ca.
+    """
+    reply = services.assign_shift.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=NEW_ASSIGNMENT_TARGET,
+            body=_assignment_body,
+            status=HTTPStatus.CREATED,
+        ),
+        user_actor(request.user),
+        NewShiftAssignment(
+            user_id=payload.user_id,
+            rtg_code=payload.rtg_code,
+            date=payload.date,
+            shift=payload.shift,
+        ),
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/shift-assignments/{assignment_id}/remove",
+    response={HTTPStatus.NO_CONTENT: None},
+    operation_id="remove_shift_assignment",
+    tags=["shift-assignments"],
+)
+def remove_shift_assignment(
+    request,
+    assignment_id: ShiftAssignmentIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: ShiftAssignmentRemoveIn | None = None,
+):
+    """Bỏ một phân công, kèm lý do (ghi vào nhật ký kiểm toán); trả 204.
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại 204. Thiếu lý do:
+    422 REASON_REQUIRED. Lý do quá dài: 422 VALIDATION_ERROR ở `reason`. Không có phân
+    công: 404. Ca đã kết thúc: 409 INVALID_TRANSITION.
+    """
+    reply = services.remove_shift_assignment.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=assignment_id,
+            body=lambda _: None,
+            status=HTTPStatus.NO_CONTENT,
+        ),
+        user_actor(request.user),
+        assignment_id,
+        None if payload is None else payload.reason,
+    )
+    return Status(reply.status, None)

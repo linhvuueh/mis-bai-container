@@ -69,11 +69,16 @@ PERMISSIONS: dict[str, Rule] = {
     "list_blocks": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
     "load_default_blocks": frozenset({Role.DISPATCHER_ADMIN}),
     "update_block_layout": frozenset({Role.DISPATCHER_ADMIN}),
-    # FR-03 (PRD §6): xem thiết bị (Điều độ/Quản trị, Quản lý); thêm, sửa mã, đổi
-    # trạng thái, gán block cho RTG chỉ Điều độ/Quản trị. Lái RTG "chỉ đọc thiết bị
-    # của mình" (X (r)) để story 4.1 (ShiftAssignment cho biết RTG nào của ai); tới
-    # lúc đó Lái RTG nhận 403.
-    "list_equipment": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    # FR-03 (PRD §6): xem thiết bị (Điều độ/Quản trị, Quản lý, Lái RTG (r)); thêm, sửa
+    # mã, đổi trạng thái, gán block cho RTG chỉ Điều độ/Quản trị. Lái RTG chỉ đọc RTG
+    # của mình, tức RTG trong phân công của ca hiện tại (story 4.1;
+    # `operations.services` lọc, RTG khác là 404).
+    "list_equipment": frozenset(
+        {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.RTG_OPERATOR},
+    ),
+    "get_equipment": frozenset(
+        {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.RTG_OPERATOR},
+    ),
     "create_equipment": frozenset({Role.DISPATCHER_ADMIN}),
     "update_equipment": frozenset({Role.DISPATCHER_ADMIN}),
     "set_equipment_status": frozenset({Role.DISPATCHER_ADMIN}),
@@ -140,6 +145,14 @@ PERMISSIONS: dict[str, Rule] = {
     # không có quyền.
     "set_customs_status": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
     "resolve_container_alert": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
+    # FR-23 (PRD §6; story 4.1 phần A): gán RTG theo ca và bỏ gán (kèm lý do) chỉ Điều
+    # độ/Quản trị. Xem phân công: Điều độ/Quản trị, Quản lý, Lái RTG (r, chỉ phân công
+    # của mình; `operations.services` lọc).
+    "list_shift_assignments": frozenset(
+        {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.RTG_OPERATOR},
+    ),
+    "assign_shift": frozenset({Role.DISPATCHER_ADMIN}),
+    "remove_shift_assignment": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

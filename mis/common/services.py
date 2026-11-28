@@ -4,6 +4,9 @@ Transaction, khóa, nạp dữ liệu, gọi rules, ghi ORM.
 
 `clean_reason` (story 3.4 phần A, chuyển từ `gate.services`): lý do bắt buộc của thao
 tác ghi (từ chối giao dịch, đổi cờ hải quan, gỡ cảnh báo), báo lỗi bằng `DomainError`.
+
+`shift_clock` (story 4.1 phần A): cấu hình ca làm việc đọc từ setting, cho các hàm của
+`common.rules.shifts`.
 """
 
 from __future__ import annotations
@@ -12,11 +15,15 @@ from dataclasses import dataclass
 from dataclasses import field
 from datetime import UTC
 from datetime import datetime
+from datetime import time
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfoNotFoundError
 
 from django.conf import settings
 from django.contrib.auth import SESSION_KEY
 from django.contrib.sessions.models import Session
+from django.core.exceptions import ImproperlyConfigured
 from django.db import connection
 from django.db.models import Max
 from django.utils import timezone
@@ -28,6 +35,7 @@ from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.models import WorkerHeartbeat
 from mis.common.rules import reason as reason_rules
+from mis.common.rules import shifts as shift_rules
 from mis.common.rules.sessions import is_session_expired
 from mis.common.rules.sessions import session_expires_at
 from mis.common.rules.tasks import is_stale
@@ -233,6 +241,26 @@ def end_user_sessions(user_id: int) -> int:
     ]
     deleted, _ = Session.objects.filter(session_key__in=keys).delete()
     return deleted
+
+
+# ------------------------------------------------------------------------------------
+# Ca làm việc (story 4.1 phần A): cấu hình ca đọc từ setting cho `common.rules.shifts`.
+# ------------------------------------------------------------------------------------
+
+
+def shift_clock() -> shift_rules.ShiftClock:
+    """Cấu hình ca từ ba setting `MIS_TIME_ZONE`, `MIS_DAY_SHIFT_START`,
+    `MIS_NIGHT_SHIFT_START` (giờ "HH:MM"). Setting sai (múi giờ lạ, giờ sai dạng, ca
+    ngày không trước ca đêm) là `ImproperlyConfigured`."""
+    try:
+        return shift_rules.ShiftClock(
+            tz=ZoneInfo(settings.MIS_TIME_ZONE),
+            day_start=time.fromisoformat(settings.MIS_DAY_SHIFT_START),
+            night_start=time.fromisoformat(settings.MIS_NIGHT_SHIFT_START),
+        )
+    except (TypeError, ValueError, ZoneInfoNotFoundError) as error:
+        msg = f"Cấu hình ca làm việc sai (MIS_TIME_ZONE, MIS_*_SHIFT_START): {error}"
+        raise ImproperlyConfigured(msg) from error
 
 
 # ------------------------------------------------------------------------------------

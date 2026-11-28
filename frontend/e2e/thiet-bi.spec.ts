@@ -1006,7 +1006,7 @@ test('Quản lý: D10 chỉ xem (không nút thêm, không cột thao tác); sub
   await context.close()
 })
 
-test('vai trò khác (Cổng, Lái RTG, Khách hàng): D10 và trang con thấy X1, không gọi API thiết bị; API thật 403', async ({
+test('vai trò khác (Cổng, Lái RTG, Khách hàng): D10 và trang con thấy X1, không gọi API thiết bị; API thật 403 (Lái RTG: 200, chỉ RTG của mình)', async ({
   browser,
 }) => {
   for (const role of OTHER_ROLES) {
@@ -1019,7 +1019,14 @@ test('vai trò khác (Cổng, Lái RTG, Khách hàng): D10 và trang con thấy 
     }
     await page.waitForLoadState('networkidle')
     expect(seen, role).toEqual([])
-    expect((await page.request.get('/api/equipment')).status(), role).toBe(403)
+    // Lái RTG đọc được RTG của mình (story 4.1): e2e-rtg chưa được gán ca hiện tại nên danh sách rỗng.
+    const list = await page.request.get('/api/equipment')
+    if (role === 'RTG_OPERATOR') {
+      expect(list.status(), role).toBe(200)
+      expect(await list.json(), role).toEqual({ items: [], count: 0 })
+    } else {
+      expect(list.status(), role).toBe(403)
+    }
     await context.close()
   }
 })

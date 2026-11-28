@@ -1,17 +1,31 @@
-"""I/O Matrix story 1.3 và 1.4: GET /api/me (thuộc `reporting`, chỉ đọc)."""
+"""I/O Matrix story 1.3 và 1.4: GET /api/me (thuộc `reporting`, chỉ đọc); story 4.1
+phần A: `shift`, phân công RTG của ca hiện tại (giờ máy chủ cố định)."""
 
 from __future__ import annotations
 
+from datetime import date
 from http import HTTPStatus
+from typing import TYPE_CHECKING
 
 import pytest
+from django.test import Client
 
+from mis.catalog.tests.factories import create_default_blocks
+from mis.catalog.tests.factories import create_equipment
 from mis.common.permissions import ALL_ROLES
 from mis.common.permissions import PERMISSIONS
 from mis.common.permissions import PUBLIC
 from mis.common.permissions import permissions_for
 from mis.common.roles import Role
 from mis.identity.tests.factories import UserFactory
+from mis.operations.tests.helpers import freeze
+from mis.operations.tests.helpers import make_assignment
+from mis.operations.tests.helpers import vn
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from mis.identity.models import User
 
 pytestmark = pytest.mark.django_db
 
@@ -47,6 +61,7 @@ def test_me_with_the_flag(client):
         "role_label": "Điều độ/Quản trị",
         "must_change_password": True,
         "permissions": expected_permissions(Role.DISPATCHER_ADMIN),
+        "shift": None,
     }
 
 
@@ -69,6 +84,7 @@ def test_me_without_the_flag(client):
         "role_label": "Cổng",
         "must_change_password": False,
         "permissions": expected_permissions(Role.GATE),
+        "shift": None,
     }
 
 
@@ -122,3 +138,98 @@ def test_me_operation_id_is_get_me():
     schema = api.get_openapi_schema()
 
     assert schema["paths"]["/api/me"]["get"]["operationId"] == "get_me"
+
+
+# ---------------------------------------------------------------------------
+# Story 4.1 phần A: `shift`, phân công RTG của ca hiện tại.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def blocks() -> None:
+    """24 block mặc định (ghi thẳng bằng ORM)."""
+    create_default_blocks()
+
+
+@pytest.fixture
+def operator() -> User:
+    return UserFactory.create(username="rtg001", role=Role.RTG_OPERATOR)
+
+
+def me_at(monkeypatch, now: datetime, user: User) -> dict:
+    """GET /api/me lúc `now` (giờ máy chủ cố định trước khi đăng nhập)."""
+    freeze(monkeypatch, now)
+    client = Client()
+    client.force_login(user)
+    response = client.get(URL)
+    assert response.status_code == HTTPStatus.OK
+    return response.json()
+
+
+@pytest.mark.usefixtures("blocks")
+def test_night_shift_after_midnight_is_the_current_assignment(monkeypatch, operator):
+    """02:00 ngày 29 thuộc ca đêm ngày 28."""
+    rtg = create_equipment("RTG-07", blocks=("F6", "F5"))
+    row = make_assignment(rtg, operator, date(2026, 11, 28), "NIGHT")
+
+    body = me_at(monkeypatch, vn(29, 2), operator)
+
+    assert body["shift"] == {
+        "id": row.pk,
+        "rtg_code": "RTG-07",
+        "rtg_status": "ACTIVE",
+        "blocks": ["F5", "F6"],
+        "blocks_label": "F5–F6",  # noqa: RUF001
+        "date": "2026-11-28",
+        "shift": "NIGHT",
+        "shift_label": "Ca đêm",
+    }
+
+
+@pytest.mark.usefixtures("blocks")
+def test_assignment_of_another_shift_is_not_current(monkeypatch, operator):
+    rtg = create_equipment("RTG-07")
+    make_assignment(rtg, operator, date(2026, 11, 29), "NIGHT")
+    make_assignment(rtg, operator, date(2026, 11, 28), "DAY")
+
+    # 18:00 ngày 28: ca ngày 28 vừa hết, ca đêm 29 chưa tới.
+    assert me_at(monkeypatch, vn(28, 18), operator)["shift"] is None
+
+
+def test_operator_without_assignment_has_null_shift(monkeypatch, operator):
+    assert me_at(monkeypatch, vn(29, 7), operator)["shift"] is None
+
+
+@pytest.mark.usefixtures("blocks")
+def test_rtg_in_maintenance_shows_in_the_shift(monkeypatch, operator):
+    rtg = create_equipment("RTG-07", status="MAINTENANCE", blocks=("F5", "F7"))
+    make_assignment(rtg, operator, date(2026, 11, 29), "DAY")
+
+    shift = me_at(monkeypatch, vn(29, 7), operator)["shift"]
+
+    assert shift["rtg_status"] == "MAINTENANCE"
+    assert (shift["blocks"], shift["blocks_label"]) == (["F5", "F7"], "F5, F7")
+
+
+def test_rtg_without_blocks_has_an_empty_label(monkeypatch, operator):
+    rtg = create_equipment("RTG-07")
+    make_assignment(rtg, operator, date(2026, 11, 29), "DAY")
+
+    shift = me_at(monkeypatch, vn(29, 17, 59), operator)["shift"]
+
+    assert (shift["blocks"], shift["blocks_label"]) == ([], "")
+    assert (shift["date"], shift["shift"], shift["shift_label"]) == (
+        "2026-11-29",
+        "DAY",
+        "Ca ngày",
+    )
+
+
+def test_other_roles_always_have_null_shift(monkeypatch):
+    """Tài khoản từng là Lái RTG rồi đổi vai trò: phân công cũ không hiện."""
+    user = UserFactory.create(role=Role.RTG_OPERATOR)
+    make_assignment(create_equipment("RTG-07"), user, date(2026, 11, 29), "DAY")
+    user.role = Role.GATE
+    user.save(update_fields=["role"])
+
+    assert me_at(monkeypatch, vn(29, 7), user)["shift"] is None

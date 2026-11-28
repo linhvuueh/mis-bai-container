@@ -4,7 +4,8 @@ Transaction, khóa, nạp dữ liệu, gọi rules, ghi ORM.
 
 `reporting` chỉ đọc và gộp dữ liệu của nhiều module, qua hàm truy vấn công khai của
 module chủ (AD-4), không đọc ORM của module khác:
-- `get_me`: người dùng đang đăng nhập (`identity`, ma trận quyền của `common`);
+- `get_me`: người dùng đang đăng nhập (`identity`, ma trận quyền của `common`, phân
+  công ca của `operations`);
 - `get_yard_overview` (story 2.7): tổng quan bãi cho màn D1 (`catalog`, `yard`,
   `containers`);
 - `get_yard_block`, `get_yard_bay` (story 2.8): dải bay và mặt cắt một bay cho màn D2
@@ -29,11 +30,13 @@ from mis.catalog import services as catalog_services
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.permissions import permissions_for
+from mis.common.roles import Role
 from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
 from mis.containers.rules import iso6346
 from mis.containers.rules.visit import VisitOrdering
 from mis.identity import services as identity_services
+from mis.operations import services as operations_services
 from mis.reporting.rules import overview as overview_rules
 from mis.yard import services as yard_services
 from mis.yard.rules.hc import ClaimKind
@@ -46,7 +49,6 @@ if TYPE_CHECKING:
 
     from mis.catalog.rules.layout import BlockDirection
     from mis.catalog.rules.layout import SpecialZone
-    from mis.common.roles import Role
     from mis.containers.rules.eligibility import HoldReason
     from mis.containers.rules.facts import CargoKind
     from mis.containers.rules.visit import CustomsStatus
@@ -60,8 +62,8 @@ class Me:
     """Người dùng đang đăng nhập, cho GET /api/me (AD-15, AD-18).
 
     `reporting` gộp dữ liệu của nhiều module; hiện có phần của `identity` và
-    `permissions` sinh từ ma trận quyền của `common`. Story 1.7 thêm doanh nghiệp;
-    Epic 4, 5 thêm phân công ca và làn đang chọn.
+    `permissions` sinh từ ma trận quyền của `common`; phân công ca của Lái RTG
+    (`operations`, story 4.1). Epic 5 thêm làn đang chọn.
     """
 
     username: str
@@ -71,11 +73,21 @@ class Me:
     must_change_password: bool
     # operation_id (sắp xếp) vai trò được gọi, không gồm API công khai.
     permissions: list[str]
+    # Phân công RTG của ca hiện tại (Lái RTG, story 4.1); None khi không có.
+    shift: operations_services.CurrentShift | None
 
 
 def get_me(user: User) -> Me:
-    """Chỉ đọc, qua hàm truy vấn công khai của `identity` (AD-4)."""
+    """Chỉ đọc, qua hàm truy vấn công khai của `identity` và `operations` (AD-4).
+
+    `shift`: phân công đang hiệu lực (ca hiện tại) của Lái RTG; vai trò khác không có
+    phân công nên luôn None (không truy vấn)."""
     account = identity_services.account_summary(user)
+    shift = (
+        operations_services.current_assignment(user.pk)
+        if account.role is Role.RTG_OPERATOR
+        else None
+    )
     return Me(
         username=account.username,
         display_name=account.display_name,
@@ -83,6 +95,7 @@ def get_me(user: User) -> Me:
         role_label=account.role.label,
         must_change_password=account.must_change_password,
         permissions=permissions_for(account.role),
+        shift=shift,
     )
 
 

@@ -1954,9 +1954,61 @@ export type MeOut = {
      */
     role_label: string;
     /**
+     * Lái RTG: phân công RTG của ca hiện tại; null khi chưa được gán (và luôn null với vai trò khác).
+     */
+    shift: MeShiftOut | null;
+    /**
      * Username
      */
     username: string;
+};
+
+/**
+ * MeShiftOut
+ *
+ * Phân công RTG của Lái RTG trong ca đang diễn ra lúc gọi (ca tính theo giờ địa
+ * phương của cảng, múi giờ MIS_TIME_ZONE, và giờ bắt đầu hai ca đã cấu hình).
+ */
+export type MeShiftOut = {
+    /**
+     * Blocks
+     *
+     * Mã các block RTG phụ trách, theo vị trí F1…F12 rồi H1…H12.
+     */
+    blocks: Array<string>;
+    /**
+     * Blocks Label
+     *
+     * Nhãn block cho header cabin: block liền nhau cùng hàng gộp bằng "–" (vd. "F5–F6"), không liền nhau nối bằng ", "; không có block thì chuỗi rỗng.
+     */
+    blocks_label: string;
+    /**
+     * Date
+     *
+     * Ngày bắt đầu ca theo giờ địa phương của cảng (múi giờ MIS_TIME_ZONE); ca đêm qua nửa đêm thuộc ngày bắt đầu ca.
+     */
+    date: string;
+    /**
+     * Id
+     *
+     * Id phân công.
+     */
+    id: number;
+    /**
+     * Rtg Code
+     */
+    rtg_code: string;
+    /**
+     * Trạng thái hiện tại của RTG: hoạt động hoặc bảo trì.
+     */
+    rtg_status: EquipmentStatus;
+    shift: Shift;
+    /**
+     * Shift Label
+     *
+     * "Ca ngày" hoặc "Ca đêm".
+     */
+    shift_label: string;
 };
 
 /**
@@ -2145,6 +2197,155 @@ export type SessionOut = {
      * Server Now
      */
     server_now: string;
+};
+
+/**
+ * Shift
+ *
+ * Ca làm việc trong một ngày, theo thứ tự trong ngày.
+ */
+export type Shift = 'DAY' | 'NIGHT';
+
+/**
+ * ShiftAssignmentCreateIn
+ *
+ * Giao một RTG cho một Lái RTG trong một ca. Không cần lý do.
+ */
+export type ShiftAssignmentCreateIn = {
+    /**
+     * Date
+     *
+     * Ngày bắt đầu ca (YYYY-MM-DD) theo giờ địa phương của cảng (múi giờ MIS_TIME_ZONE). Ca đêm qua nửa đêm thuộc ngày bắt đầu ca: sau nửa đêm, trước giờ bắt đầu ca ngày, là ca đêm của hôm trước. Ca đã kết thúc: 422 ở `date`.
+     */
+    date: string;
+    /**
+     * Rtg Code
+     *
+     * Mã RTG (không phân biệt hoa thường, vd. RTG-07). Không có hoặc không phải RTG: 422 ở `rtg_code`. RTG đang bảo trì vẫn gán được. RTG đã có người trong ca đó: 409 SHIFT_TAKEN.
+     */
+    rtg_code: string;
+    /**
+     * Ca: DAY (từ giờ bắt đầu ca ngày MIS_DAY_SHIFT_START tới giờ bắt đầu ca đêm) hoặc NIGHT (từ giờ bắt đầu ca đêm MIS_NIGHT_SHIFT_START tới giờ bắt đầu ca ngày hôm sau), theo giờ địa phương của cảng.
+     */
+    shift: Shift;
+    /**
+     * User Id
+     *
+     * Id tài khoản Lái RTG. Không có tài khoản hoặc không phải Lái RTG: 422 ở `user_id`. Người đã có RTG khác trong ca đó: 409 SHIFT_TAKEN.
+     */
+    user_id: number;
+};
+
+/**
+ * ShiftAssignmentListOut
+ *
+ * Phân công theo ngày, ca (ngày trước đêm), rồi mã RTG.
+ */
+export type ShiftAssignmentListOut = {
+    /**
+     * Count
+     *
+     * Số phân công.
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<ShiftAssignmentOut>;
+};
+
+/**
+ * ShiftAssignmentListQuery
+ *
+ * Tham số query của `GET /api/shift-assignments`.
+ */
+export type ShiftAssignmentListQuery = {
+    /**
+     * From Date
+     *
+     * Từ ngày này (YYYY-MM-DD, ngày bắt đầu ca). Không truyền: ngày của ca hiện tại.
+     */
+    from_date?: string | null;
+    /**
+     * User Id
+     *
+     * Chỉ phân công của tài khoản này. Lái RTG luôn chỉ nhận phân công của chính mình, bất kể giá trị này.
+     */
+    user_id?: number | null;
+};
+
+/**
+ * ShiftAssignmentOut
+ *
+ * Một phân công RTG theo ca.
+ */
+export type ShiftAssignmentOut = {
+    /**
+     * Date
+     *
+     * Ngày bắt đầu ca (YYYY-MM-DD) theo giờ địa phương của cảng (múi giờ MIS_TIME_ZONE). Ca đêm qua nửa đêm thuộc ngày bắt đầu ca: sau nửa đêm, trước giờ bắt đầu ca ngày, là ca đêm của hôm trước.
+     */
+    date: string;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Removable
+     *
+     * Ca chưa kết thúc (POST …/remove còn nhận). Không phản ánh quyền của người gọi: chỉ Điều độ/Quản trị được bỏ gán (`permissions` của GET /api/me).
+     */
+    removable: boolean;
+    /**
+     * Rtg Code
+     */
+    rtg_code: string;
+    /**
+     * Trạng thái hiện tại của RTG: hoạt động hoặc bảo trì.
+     */
+    rtg_status: EquipmentStatus;
+    shift: Shift;
+    /**
+     * Shift Label
+     *
+     * "Ca ngày" hoặc "Ca đêm".
+     */
+    shift_label: string;
+    /**
+     * Lái RTG được gán.
+     */
+    user: ShiftUserOut;
+};
+
+/**
+ * ShiftAssignmentRemoveIn
+ *
+ * Body của bỏ gán. Không gửi body (hoặc body null) cũng là thiếu lý do: 422
+ * REASON_REQUIRED.
+ */
+export type ShiftAssignmentRemoveIn = {
+    /**
+     * Reason
+     *
+     * Lý do bỏ gán, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
+};
+
+/**
+ * ShiftUserOut
+ */
+export type ShiftUserOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Name
+     *
+     * Tên hiển thị (chưa có tên thì tên đăng nhập).
+     */
+    name: string;
 };
 
 /**
@@ -3529,6 +3730,27 @@ export type CreateEquipmentResponses = {
 
 export type CreateEquipmentResponse = CreateEquipmentResponses[keyof CreateEquipmentResponses];
 
+export type GetEquipmentData = {
+    body?: never;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/equipment/{code}';
+};
+
+export type GetEquipmentResponses = {
+    /**
+     * OK
+     */
+    200: EquipmentOut;
+};
+
+export type GetEquipmentResponse = GetEquipmentResponses[keyof GetEquipmentResponses];
+
 export type UpdateEquipmentData = {
     body: EquipmentUpdateIn;
     path: {
@@ -3988,6 +4210,88 @@ export type ExtendSessionResponses = {
 };
 
 export type ExtendSessionResponse = ExtendSessionResponses[keyof ExtendSessionResponses];
+
+export type ListShiftAssignmentsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * User Id
+         *
+         * Chỉ phân công của tài khoản này. Lái RTG luôn chỉ nhận phân công của chính mình, bất kể giá trị này.
+         */
+        user_id?: number | null;
+        /**
+         * From Date
+         *
+         * Từ ngày này (YYYY-MM-DD, ngày bắt đầu ca). Không truyền: ngày của ca hiện tại.
+         */
+        from_date?: string | null;
+    };
+    url: '/api/shift-assignments';
+};
+
+export type ListShiftAssignmentsResponses = {
+    /**
+     * OK
+     */
+    200: ShiftAssignmentListOut;
+};
+
+export type ListShiftAssignmentsResponse = ListShiftAssignmentsResponses[keyof ListShiftAssignmentsResponses];
+
+export type AssignShiftData = {
+    body: ShiftAssignmentCreateIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/shift-assignments';
+};
+
+export type AssignShiftResponses = {
+    /**
+     * Created
+     */
+    201: ShiftAssignmentOut;
+};
+
+export type AssignShiftResponse = AssignShiftResponses[keyof AssignShiftResponses];
+
+export type RemoveShiftAssignmentData = {
+    body?: ShiftAssignmentRemoveIn | null;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Assignment Id
+         */
+        assignment_id: number;
+    };
+    query?: never;
+    url: '/api/shift-assignments/{assignment_id}/remove';
+};
+
+export type RemoveShiftAssignmentResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type RemoveShiftAssignmentResponse = RemoveShiftAssignmentResponses[keyof RemoveShiftAssignmentResponses];
 
 export type GetTruckVisitData = {
     body?: never;

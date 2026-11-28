@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, CommitImportData, CommitImportResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateVesselVisitData, CreateVesselVisitResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, RejectGateTransactionData, RejectGateTransactionResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
+import type { ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, AssignShiftData, AssignShiftResponses, CommitImportData, CommitImportResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateVesselVisitData, CreateVesselVisitResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetEquipmentData, GetEquipmentResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListShiftAssignmentsData, ListShiftAssignmentsResponses, ListVesselVisitsData, ListVesselVisitsResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, RejectGateTransactionData, RejectGateTransactionResponses, RemoveShiftAssignmentData, RemoveShiftAssignmentResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -333,6 +333,9 @@ export const getContainer = <ThrowOnError extends boolean = false>(options: Opti
  * Mọi thiết bị: STS trước RTG, trong mỗi loại theo mã; mỗi mục kèm mã các block
  * RTG phụ trách theo vị trí F1…H12 (STS rỗng; RTG bảo trì vẫn giữ block). Chưa có
  * thiết bị thì danh sách rỗng.
+ *
+ * Lái RTG chỉ nhận RTG của mình (RTG trong phân công của ca hiện tại), chưa được gán
+ * thì danh sách rỗng.
  */
 export const listEquipment = <ThrowOnError extends boolean = false>(options?: Options<ListEquipmentData, ThrowOnError>): RequestResult<ListEquipmentResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListEquipmentResponses, unknown, ThrowOnError>({
     security: [{
@@ -364,6 +367,23 @@ export const createEquipment = <ThrowOnError extends boolean = false>(options: O
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Get Equipment
+ *
+ * Một thiết bị theo mã (không phân biệt hoa thường), kèm block RTG phụ trách.
+ * Không có thiết bị: 404. Lái RTG chỉ đọc được RTG của mình (phân công của ca hiện
+ * tại); thiết bị khác cũng là 404.
+ */
+export const getEquipment = <ThrowOnError extends boolean = false>(options: Options<GetEquipmentData, ThrowOnError>): RequestResult<GetEquipmentResponses, unknown, ThrowOnError> => (options.client ?? client).get<GetEquipmentResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/equipment/{code}',
+    ...options
 });
 
 /**
@@ -760,6 +780,74 @@ export const extendSession = <ThrowOnError extends boolean = false>(options?: Op
         }],
     url: '/api/session/extend',
     ...options
+});
+
+/**
+ * List Shift Assignments
+ *
+ * Phân công từ `from_date` (mặc định ngày của ca hiện tại), lọc theo `user_id`;
+ * theo ngày, ca (ngày trước đêm), rồi mã RTG. Mỗi dòng có người, RTG và trạng thái
+ * hiện tại của RTG, ca, cờ `removable` (ca chưa kết thúc). Chỉ đọc.
+ *
+ * Lái RTG chỉ nhận phân công của chính mình, bất kể `user_id`.
+ */
+export const listShiftAssignments = <ThrowOnError extends boolean = false>(options?: Options<ListShiftAssignmentsData, ThrowOnError>): RequestResult<ListShiftAssignmentsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListShiftAssignmentsResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/shift-assignments',
+    ...options
+});
+
+/**
+ * Assign Shift
+ *
+ * Giao một RTG cho một Lái RTG trong một ca (ngày, DAY/NIGHT); trả 201 kèm phân
+ * công. Không cần lý do. RTG đang bảo trì vẫn gán được.
+ *
+ * Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
+ * không gán lần hai. Tài khoản không có hay không phải Lái RTG: 422 ở `user_id`. RTG
+ * không có hay không phải RTG: 422 ở `rtg_code`. Ca đã kết thúc: 422 ở `date`. RTG đã
+ * có người, hoặc người đã có RTG, trong ca đó: 409 SHIFT_TAKEN kèm câu nêu ai hoặc RTG
+ * nào đang giữ ca.
+ */
+export const assignShift = <ThrowOnError extends boolean = false>(options: Options<AssignShiftData, ThrowOnError>): RequestResult<AssignShiftResponses, unknown, ThrowOnError> => (options.client ?? client).post<AssignShiftResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/shift-assignments',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Remove Shift Assignment
+ *
+ * Bỏ một phân công, kèm lý do (ghi vào nhật ký kiểm toán); trả 204.
+ *
+ * Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại 204. Thiếu lý do:
+ * 422 REASON_REQUIRED. Lý do quá dài: 422 VALIDATION_ERROR ở `reason`. Không có phân
+ * công: 404. Ca đã kết thúc: 409 INVALID_TRANSITION.
+ */
+export const removeShiftAssignment = <ThrowOnError extends boolean = false>(options: Options<RemoveShiftAssignmentData, ThrowOnError>): RequestResult<RemoveShiftAssignmentResponses, unknown, ThrowOnError> => (options.client ?? client).post<RemoveShiftAssignmentResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/shift-assignments/{assignment_id}/remove',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**

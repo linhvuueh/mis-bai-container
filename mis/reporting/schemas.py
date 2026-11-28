@@ -1,5 +1,6 @@
 """Schema vào/ra của API `reporting` (JSON snake_case, enum chữ HOA)."""
 
+import datetime as dt
 from datetime import datetime
 from typing import Annotated
 from typing import Any
@@ -15,11 +16,13 @@ from pydantic_core import PydanticCustomError
 from mis.audit.rules.events import EventCause
 from mis.audit.rules.events import EventKind
 from mis.audit.rules.events import YardExit
+from mis.catalog.rules.equipment import EquipmentStatus
 from mis.catalog.rules.layout import BlockDirection
 from mis.catalog.rules.layout import SpecialZone
 from mis.common.pagination import DEFAULT_LIMIT
 from mis.common.pagination import MAX_LIMIT
 from mis.common.roles import Role
+from mis.common.rules.shifts import Shift
 from mis.common.schemas import SlotSchema
 from mis.containers.rules.eligibility import HoldCode
 from mis.containers.rules.facts import CargoKind
@@ -29,6 +32,34 @@ from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
 from mis.containers.rules.visit import VisitOrdering
 from mis.yard.rules.hc import ClaimKind
+
+
+class MeShiftOut(Schema):
+    """Phân công RTG của Lái RTG trong ca đang diễn ra lúc gọi (ca tính theo giờ địa
+    phương của cảng, múi giờ MIS_TIME_ZONE, và giờ bắt đầu hai ca đã cấu hình)."""
+
+    id: int = Field(description="Id phân công.")
+    rtg_code: str
+    rtg_status: EquipmentStatus = Field(
+        description="Trạng thái hiện tại của RTG: hoạt động hoặc bảo trì.",
+    )
+    blocks: list[str] = Field(
+        description="Mã các block RTG phụ trách, theo vị trí F1…F12 rồi H1…H12.",
+    )
+    blocks_label: str = Field(
+        description=(
+            'Nhãn block cho header cabin: block liền nhau cùng hàng gộp bằng "–" (vd. '  # noqa: RUF001
+            '"F5–F6"), không liền nhau nối bằng ", "; không có block thì chuỗi rỗng.'  # noqa: RUF001
+        ),
+    )
+    date: dt.date = Field(
+        description=(
+            "Ngày bắt đầu ca theo giờ địa phương của cảng (múi giờ MIS_TIME_ZONE); ca "
+            "đêm qua nửa đêm thuộc ngày bắt đầu ca."
+        ),
+    )
+    shift: Shift
+    shift_label: str = Field(description='"Ca ngày" hoặc "Ca đêm".')
 
 
 class MeOut(Schema):
@@ -42,6 +73,12 @@ class MeOut(Schema):
     # không gồm API công khai. Frontend ẩn hành động và chặn route chỉ theo danh
     # sách này.
     permissions: list[str]
+    shift: MeShiftOut | None = Field(
+        description=(
+            "Lái RTG: phân công RTG của ca hiện tại; null khi chưa được gán (và luôn "
+            "null với vai trò khác)."
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------

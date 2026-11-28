@@ -64,6 +64,8 @@ class ErrorCode(StrEnum):
     #   409 của nó chỉ để mọi mã có mã HTTP.
     # - TRANSACTION_OPEN (story 3.1 phần A): container đã có giao dịch cổng cùng
     #   loại đang chờ duyệt hoặc đã duyệt trên cùng lượt; 409.
+    # - SHIFT_TAKEN (story 4.1 phần A): RTG hoặc người đã có phân công trong cùng ca
+    #   (ShiftAssignment unique theo ca); 409.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
     TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
@@ -75,6 +77,7 @@ class ErrorCode(StrEnum):
     IMPORT_NO_VALID_ROWS = "IMPORT_NO_VALID_ROWS"
     IMPORT_ABORTED = "IMPORT_ABORTED"
     TRANSACTION_OPEN = "TRANSACTION_OPEN"
+    SHIFT_TAKEN = "SHIFT_TAKEN"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -130,6 +133,7 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.TRANSACTION_OPEN: (
         "Container này đã có giao dịch đang chờ duyệt hoặc đã duyệt."
     ),
+    ErrorCode.SHIFT_TAKEN: "RTG hoặc người này đã có phân công trong ca đó.",
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -169,6 +173,7 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.IMPORT_NO_VALID_ROWS: HTTPStatus.CONFLICT,
     ErrorCode.IMPORT_ABORTED: HTTPStatus.CONFLICT,
     ErrorCode.TRANSACTION_OPEN: HTTPStatus.CONFLICT,
+    ErrorCode.SHIFT_TAKEN: HTTPStatus.CONFLICT,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 

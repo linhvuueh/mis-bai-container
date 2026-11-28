@@ -18,6 +18,13 @@ Dữ kiện container đổi (story 3.4 phần A): `lock_container_facts` (khóa
 `on_facts_changed` (phản ứng: `yard.services.revalidate`, rồi đọc điều kiện) cho điểm
 vào `gate.services.update_container_facts`. `lock_containers_facts` (story 3.5): khóa
 trước của nhiều container cho mỗi lô của import cờ hải quan.
+
+Phân công RTG theo ca (story 4.1 phần A): `operations` sở hữu ShiftAssignment. Gán
+(`assign_shift`), bỏ gán kèm lý do (`remove_shift_assignment`), danh sách
+(`list_shift_assignments`) và phân công đang hiệu lực của một người
+(`current_assignment`, cho `GET /api/me`). Phạm vi "(r)" của Lái RTG (chỉ RTG và phân
+công của mình, theo ca hiện tại) lọc ở đây: `list_equipment`, `get_equipment`,
+`list_shift_assignments`.
 """
 
 from __future__ import annotations
@@ -25,24 +32,40 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from django.db import IntegrityError
+from django.db import transaction
 from django.utils import timezone
 
+from mis.audit import services as audit_services
 from mis.catalog import services as catalog_services
 from mis.catalog.rules import equipment as equipment_rules
 from mis.catalog.rules import vessel_visit as visit_rules
+from mis.common import services as common_services
+from mis.common.actors import ActorKind
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
+from mis.common.entrypoint import sqlstate
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.locks import LockNamespace
 from mis.common.locks import advisory_xact_lock
 from mis.common.pagination import MAX_LIMIT
+from mis.common.roles import Role
+from mis.common.rules import shifts as shift_rules
 from mis.containers import services as containers_services
+from mis.identity import services as identity_services
+from mis.operations.models import SHIFT_RTG_UNIQUE
+from mis.operations.models import SHIFT_USER_UNIQUE
+from mis.operations.models import ShiftAssignment
+from mis.operations.rules import shift_assignment as assignment_rules
 from mis.yard import services as yard_services
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Mapping
+    from collections.abc import Sequence
+    from datetime import date
+    from datetime import datetime
 
     from mis.common.actors import Actor
     from mis.containers.rules.visit import AlertKind
@@ -51,9 +74,38 @@ if TYPE_CHECKING:
 RTG_ASSIGNMENT_KEY = 0
 
 
-def list_equipment() -> catalog_services.EquipmentList:
-    """Danh sách thiết bị của `catalog` (`GET /api/equipment`). Chỉ đọc."""
-    return catalog_services.list_equipment()
+def _is_rtg_operator(actor: Actor) -> bool:
+    """Tác nhân là tài khoản Lái RTG (vai trò đọc lại từ `identity`, như phạm vi "(r)"
+    của Khách hàng ở `gate.services`)."""
+    brief = identity_services.user_brief(actor.id)
+    return brief is not None and brief.role is Role.RTG_OPERATOR
+
+
+def list_equipment(actor: Actor) -> catalog_services.EquipmentList:
+    """Danh sách thiết bị của `catalog` (`GET /api/equipment`). Chỉ đọc.
+
+    Phạm vi "(r)" của Lái RTG (story 4.1): chỉ RTG của mình, tức RTG trong phân công
+    của ca hiện tại; chưa được gán thì danh sách rỗng. Vai trò khác được ma trận quyền
+    cho đọc thì thấy mọi thiết bị."""
+    if not _is_rtg_operator(actor):
+        return catalog_services.list_equipment()
+    rtg_id = _current_rtg_id(actor.id)
+    items = [] if rtg_id is None else [catalog_services.get_equipment(rtg_id)]
+    return catalog_services.EquipmentList(items=items, count=len(items))
+
+
+def get_equipment(actor: Actor, code: str) -> catalog_services.EquipmentView:
+    """Một thiết bị theo mã (không phân biệt hoa thường; `GET /api/equipment/{code}`).
+    Chỉ đọc.
+
+    Không có thiết bị: 404 `NOT_FOUND`. Lái RTG chỉ đọc được RTG của mình (phân công
+    của ca hiện tại); thiết bị khác cũng là 404, như không có (story 4.1)."""
+    equipment_id = catalog_services.find_equipment_id(code)
+    if equipment_id is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if _is_rtg_operator(actor) and equipment_id != _current_rtg_id(actor.id):
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return catalog_services.get_equipment(equipment_id)
 
 
 def find_equipment_id(code: str) -> int | None:
@@ -574,3 +626,360 @@ def on_facts_changed(container_id: int) -> FactsReaction:
         alerts_resolved=revalidation.alerts_resolved,
         facts=facts,
     )
+
+
+# ---------------------------------------------------------------------------
+# Phân công RTG theo ca (FR-23, UX-DR51; story 4.1 phần A). `operations` sở hữu
+# ShiftAssignment; người và RTG đọc qua `identity.services`, `catalog.services`.
+# ---------------------------------------------------------------------------
+
+# Nhật ký kiểm toán của phân công (AD-10): `object_type` là ShiftAssignment,
+# `object_code` là RTG và ca (`assignment_rules.assignment_code`).
+AUDIT_OBJECT_SHIFT_ASSIGNMENT = "ShiftAssignment"
+ACTION_SHIFT_ASSIGNMENT_CREATE = "SHIFT_ASSIGNMENT_CREATE"
+ACTION_SHIFT_ASSIGNMENT_DELETE = "SHIFT_ASSIGNMENT_DELETE"
+
+# SQLSTATE unique_violation: lần gán gặp phân công đã có (kể cả do lần gán đồng thời
+# vừa commit) trong cùng ca, trùng RTG hoặc trùng người.
+UNIQUE_VIOLATION = "23505"
+
+
+@dataclass(frozen=True, slots=True)
+class ShiftUser:
+    """Người trong một phân công: id và tên hiển thị."""
+
+    id: int
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class ShiftAssignmentView:
+    """Một phân công cho API (`GET /api/shift-assignments`, phản hồi của lệnh gán)."""
+
+    id: int
+    user: ShiftUser
+    rtg_code: str
+    rtg_status: equipment_rules.EquipmentStatus
+    date: date
+    shift: shift_rules.Shift
+    shift_label: str
+    # Ca chưa kết thúc: còn bỏ gán được.
+    removable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ShiftAssignmentList:
+    items: list[ShiftAssignmentView]
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class CurrentShift:
+    """Phân công của ca hiện tại của một Lái RTG (`shift` của `GET /api/me`)."""
+
+    id: int
+    rtg_code: str
+    rtg_status: equipment_rules.EquipmentStatus
+    # Mã các block RTG phụ trách, theo vị trí F1…H12.
+    blocks: list[str]
+    blocks_label: str
+    date: date
+    shift: shift_rules.Shift
+    shift_label: str
+
+
+def _current_key(now: datetime | None = None) -> shift_rules.ShiftKey:
+    """Ca hiện tại theo giờ máy chủ (hoặc `now`)."""
+    moment = now if now is not None else timezone.now()
+    return shift_rules.current_shift(moment, common_services.shift_clock())
+
+
+def _current_assignment_row(user_id: int | None) -> ShiftAssignment | None:
+    """Phân công của `user_id` trong ca hiện tại; None khi không có. Chỉ đọc."""
+    if user_id is None:
+        return None
+    key = _current_key()
+    return ShiftAssignment.objects.filter(
+        user_id=user_id,
+        date=key.date,
+        shift=key.shift.value,
+    ).first()
+
+
+def _current_rtg_id(user_id: int | None) -> int | None:
+    """RTG của `user_id` trong ca hiện tại ("RTG của mình"); None khi chưa được gán."""
+    row = _current_assignment_row(user_id)
+    return None if row is None else row.rtg_id
+
+
+def current_assignment(user_id: int | None) -> CurrentShift | None:
+    """Phân công đang hiệu lực (ca hiện tại theo giờ máy chủ) của `user_id`, kèm trạng
+    thái và block của RTG; None khi không có. Chỉ đọc; `reporting` gọi cho
+    `GET /api/me`. Ca đêm qua nửa đêm thuộc ngày bắt đầu ca."""
+    row = _current_assignment_row(user_id)
+    if row is None:
+        return None
+    rtg = catalog_services.get_equipment(row.rtg_id)
+    shift = shift_rules.Shift(row.shift)
+    return CurrentShift(
+        id=row.pk,
+        rtg_code=rtg.code,
+        rtg_status=rtg.status,
+        blocks=list(rtg.blocks),
+        blocks_label=assignment_rules.blocks_label(rtg.blocks),
+        date=row.date,
+        shift=shift,
+        shift_label=shift.label,
+    )
+
+
+def _assignment_views(
+    rows: Sequence[ShiftAssignment],
+    now: datetime,
+) -> list[ShiftAssignmentView]:
+    clock = common_services.shift_clock()
+    users = identity_services.user_briefs(row.user_id for row in rows)
+    rtgs = catalog_services.equipment_by_ids(row.rtg_id for row in rows)
+    views = []
+    for row in rows:
+        shift = shift_rules.Shift(row.shift)
+        user = users[row.user_id]
+        rtg = rtgs[row.rtg_id]
+        views.append(
+            ShiftAssignmentView(
+                id=row.pk,
+                user=ShiftUser(id=user.id, name=user.display_name),
+                rtg_code=rtg.code,
+                rtg_status=rtg.status,
+                date=row.date,
+                shift=shift,
+                shift_label=shift.label,
+                removable=not shift_rules.has_ended(row.date, shift, now, clock),
+            ),
+        )
+    return views
+
+
+def list_shift_assignments(
+    actor: Actor,
+    *,
+    user_id: int | None = None,
+    from_date: date | None = None,
+) -> ShiftAssignmentList:
+    """Các phân công từ `from_date` (mặc định: ngày của ca hiện tại, nên ca đêm hôm
+    trước vẫn hiện tới hết ca), lọc theo người nếu có `user_id`; sắp theo ngày, ca
+    (ngày trước đêm), rồi mã RTG. Chỉ đọc.
+
+    Phạm vi "(r)" của Lái RTG: chỉ phân công của chính mình, bất kể `user_id` gửi lên.
+    """
+    now = timezone.now()
+    if _is_rtg_operator(actor):
+        user_id = actor.id
+    if from_date is None:
+        from_date = _current_key(now).date
+    rows = ShiftAssignment.objects.filter(date__gte=from_date)
+    if user_id is not None:
+        rows = rows.filter(user_id=user_id)
+    views = _assignment_views(list(rows), now)
+    views.sort(key=lambda view: (view.date, view.shift.position, view.rtg_code))
+    return ShiftAssignmentList(items=views, count=len(views))
+
+
+def _violated_unique(error: IntegrityError) -> str | None:
+    """Tên ràng buộc duy nhất bị vi phạm; None khi là lỗi khác."""
+    if sqlstate(error) != UNIQUE_VIOLATION:
+        return None
+    diag = getattr(error.__cause__, "diag", None)
+    return getattr(diag, "constraint_name", None)
+
+
+def _taken_error(
+    constraint: str,
+    new: assignment_rules.NewShiftAssignment,
+    *,
+    rtg_id: int,
+    rtg_code: str,
+    user: identity_services.UserBrief,
+) -> DomainError:
+    """409 `SHIFT_TAKEN` nêu người hay RTG đang giữ ca. Đọc lại phân công đang giữ (đã
+    commit: lần ghi chỉ gặp ràng buộc khi dòng kia đã commit); dòng đó vừa bị bỏ gán
+    thì dùng câu mặc định."""
+    same_shift = ShiftAssignment.objects.filter(date=new.date, shift=new.shift.value)
+    message = None
+    if constraint == SHIFT_RTG_UNIQUE:
+        holder_id = (
+            same_shift.filter(rtg_id=rtg_id).values_list("user_id", flat=True).first()
+        )
+        holder = identity_services.user_brief(holder_id)
+        if holder is not None:
+            message = assignment_rules.rtg_taken_message(
+                rtg_code,
+                holder.display_name,
+                new.date,
+                new.shift,
+            )
+    else:
+        held_id = (
+            same_shift.filter(user_id=user.id).values_list("rtg_id", flat=True).first()
+        )
+        held = (
+            None
+            if held_id is None
+            else catalog_services.equipment_by_ids([held_id]).get(held_id)
+        )
+        if held is not None:
+            message = assignment_rules.user_taken_message(user.display_name, held.code)
+    return DomainError(ErrorCode.SHIFT_TAKEN, message=message)
+
+
+def assign_shift_core(
+    actor: Actor,
+    new: assignment_rules.NewShiftAssignment,
+) -> ShiftAssignmentView:
+    """Giao RTG `rtg_code` cho Lái RTG `user_id` trong ca (`date`, `shift`).
+
+    Thứ tự:
+    1. 422 `VALIDATION_ERROR` theo trường, gom một lần: `user_id` không có hoặc không
+       phải Lái RTG; `rtg_code` không có hoặc không phải RTG; `date` khi ca đã kết thúc
+       ("Không gán cho ca đã qua."). RTG đang bảo trì vẫn gán được;
+    2. thêm dòng trong một savepoint. Ca đã có phân công trùng RTG hoặc trùng người
+       (kể cả do lần gán đồng thời vừa commit) thì CSDL từ chối theo ràng buộc duy nhất
+       mang tên, và trả 409 `SHIFT_TAKEN` nêu người hay RTG đang giữ ca. Không kiểm
+       trùng trước khi ghi: hai lần gán đồng thời trùng nhau thì đúng một lần thành
+       công;
+    3. nhật ký `SHIFT_ASSIGNMENT_CREATE`.
+    Bị từ chối thì không ghi gì.
+    """
+    require_transaction()
+    now = timezone.now()
+    user = identity_services.user_brief(new.user_id)
+    rtg_id = catalog_services.find_equipment_id(new.rtg_code)
+    rtg = (
+        None
+        if rtg_id is None
+        else catalog_services.equipment_by_ids([rtg_id]).get(rtg_id)
+    )
+    errors = assignment_rules.check_assignment(
+        user_role=None if user is None else user.role,
+        rtg=None if rtg is None else (rtg.code, rtg.type),
+        shift_ended=shift_rules.has_ended(
+            new.date,
+            new.shift,
+            now,
+            common_services.shift_clock(),
+        ),
+    )
+    if errors or user is None or rtg is None or rtg_id is None:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    try:
+        with transaction.atomic():
+            row = ShiftAssignment.objects.create(
+                rtg_id=rtg_id,
+                user_id=user.id,
+                date=new.date,
+                shift=new.shift.value,
+                created_by_id=actor.id if actor.kind is ActorKind.USER else None,
+            )
+    except IntegrityError as error:
+        constraint = _violated_unique(error)
+        if constraint not in {SHIFT_RTG_UNIQUE, SHIFT_USER_UNIQUE}:
+            raise
+        raise _taken_error(
+            constraint,
+            new,
+            rtg_id=rtg_id,
+            rtg_code=rtg.code,
+            user=user,
+        ) from error
+    audit_services.record(
+        actor,
+        action=ACTION_SHIFT_ASSIGNMENT_CREATE,
+        object_type=AUDIT_OBJECT_SHIFT_ASSIGNMENT,
+        object_id=row.pk,
+        object_code=assignment_rules.assignment_code(rtg.code, new.date, new.shift),
+        after=assignment_rules.assignment_audit(
+            rtg_code=rtg.code,
+            user_id=user.id,
+            username=user.username,
+            day=new.date,
+            shift=new.shift,
+        ),
+    )
+    return ShiftAssignmentView(
+        id=row.pk,
+        user=ShiftUser(id=user.id, name=user.display_name),
+        rtg_code=rtg.code,
+        rtg_status=rtg.status,
+        date=new.date,
+        shift=new.shift,
+        shift_label=new.shift.label,
+        removable=True,
+    )
+
+
+@entrypoint
+def assign_shift(
+    actor: Actor,
+    new: assignment_rules.NewShiftAssignment,
+) -> ShiftAssignmentView:
+    """Vỏ `@entrypoint` của `assign_shift_core` (POST /api/shift-assignments)."""
+    return assign_shift_core(actor, new)
+
+
+def remove_shift_assignment_core(
+    actor: Actor,
+    assignment_id: int,
+    reason: str | None,
+) -> None:
+    """Bỏ một phân công, kèm lý do.
+
+    Thứ tự: thiếu lý do thì 422 `REASON_REQUIRED` (quá dài: 422 `VALIDATION_ERROR` ở
+    `reason`); khóa dòng (`FOR UPDATE`), không có thì 404 `NOT_FOUND`; ca đã kết thúc
+    thì 409 `INVALID_TRANSITION` kèm câu; ghi nhật ký `SHIFT_ASSIGNMENT_DELETE`
+    (`before` là RTG, người, ca; kèm lý do), rồi xóa dòng. Bị từ chối thì không ghi gì.
+    """
+    require_transaction()
+    reason = common_services.clean_reason(reason)
+    row = ShiftAssignment.objects.select_for_update().filter(pk=assignment_id).first()
+    if row is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    shift = shift_rules.Shift(row.shift)
+    if shift_rules.has_ended(
+        row.date,
+        shift,
+        timezone.now(),
+        common_services.shift_clock(),
+    ):
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            message=assignment_rules.REMOVE_SHIFT_ENDED,
+        )
+    user = identity_services.user_briefs([row.user_id])[row.user_id]
+    rtg = catalog_services.get_equipment(row.rtg_id)
+    audit_services.record(
+        actor,
+        action=ACTION_SHIFT_ASSIGNMENT_DELETE,
+        object_type=AUDIT_OBJECT_SHIFT_ASSIGNMENT,
+        object_id=row.pk,
+        object_code=assignment_rules.assignment_code(rtg.code, row.date, shift),
+        before=assignment_rules.assignment_audit(
+            rtg_code=rtg.code,
+            user_id=user.id,
+            username=user.username,
+            day=row.date,
+            shift=shift,
+        ),
+        reason=reason,
+    )
+    row.delete()
+
+
+@entrypoint
+def remove_shift_assignment(
+    actor: Actor,
+    assignment_id: int,
+    reason: str | None,
+) -> None:
+    """Vỏ `@entrypoint` của `remove_shift_assignment_core`
+    (POST /api/shift-assignments/{id}/remove)."""
+    remove_shift_assignment_core(actor, assignment_id, reason)
