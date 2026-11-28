@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next'
 
-import type { BayCellOut, BayFillOut, CellContainerOut, PositionOut, YardBayOut } from '@/client'
+import type { BayCellOut, BayFillOut, CellContainerOut, CellOrderOut, PositionOut, YardBayOut } from '@/client'
 import type { CellPosition } from '@/features/yard-block/search'
 import { formatInteger, formatPercent } from '@/lib/format'
 
@@ -31,8 +31,22 @@ interface CellBase {
 /** Một ô của lưới mặt cắt, theo trạng thái sẽ vẽ. */
 export type SectionCell =
   | (CellBase & { state: 'empty' })
-  | (CellBase & { state: 'occupied'; container: CellContainerOut | null; source: PositionOut | null })
-  | (CellBase & { state: 'reserved'; holderOrderId: number | null; container: CellContainerOut | null })
+  | (CellBase & {
+      state: 'occupied'
+      container: CellContainerOut | null
+      source: PositionOut | null
+      /** Có container ở tier cao hơn cùng row: chưa dời được (máy chủ tính). */
+      buried: boolean
+      /** Lệnh đang hoạt động của container trong ô; không có thì null. */
+      activeOrder: CellOrderOut | null
+    })
+  | (CellBase & {
+      state: 'reserved'
+      holderOrderId: number | null
+      /** Mã lệnh giữ ô (vd. L-000012); không có thì null. */
+      holderOrderCode: string | null
+      container: CellContainerOut | null
+    })
 
 /** Một claim bị bỏ khi dựng lưới: trùng ô đã có claim, nằm ngoài lưới (hoặc khác block/bay), hay
  *  container lơ lửng (ô ngay dưới không có container). */
@@ -90,13 +104,28 @@ export function buildSection(bay: YardBayOut): Section {
       const code = claim?.slot.code ?? slotCode(bay.block.code, bay.bay, at)
       let cell: SectionCell = { state: 'empty', at, code }
       if (claim?.kind === 'RESERVED') {
-        cell = { state: 'reserved', at, code, holderOrderId: claim.holder_order_id, container: claim.container }
+        cell = {
+          state: 'reserved',
+          at,
+          code,
+          holderOrderId: claim.holder_order_id,
+          holderOrderCode: claim.holder_order_code,
+          container: claim.container,
+        }
       } else if (claim?.kind === 'OCCUPIED') {
         const below = tier === 1 ? null : grid[tier - 2][row - 1]
         if (below && below.state !== 'occupied') {
           problems.push({ kind: 'floating', code })
         } else {
-          cell = { state: 'occupied', at, code, container: claim.container, source: claim.position }
+          cell = {
+            state: 'occupied',
+            at,
+            code,
+            container: claim.container,
+            source: claim.position,
+            buried: claim.buried,
+            activeOrder: claim.active_order,
+          }
         }
       }
       grid[tier - 1][row - 1] = cell

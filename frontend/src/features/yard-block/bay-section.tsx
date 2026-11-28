@@ -2,6 +2,8 @@ import { Check } from 'lucide-react'
 import { useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { CELL_STATE_CLASSES } from '@/features/yard-block/cell-styles'
+import { clampPosition, gridKeyAction } from '@/features/yard-block/grid-nav'
 import { cellAt, cellLabel, serialOf, type Section, type SectionCell } from '@/features/yard-block/rules'
 import { cellParam, type CellPosition } from '@/features/yard-block/search'
 import { cn } from '@/lib/utils'
@@ -13,7 +15,8 @@ import { cn } from '@/lib/utils'
 // ARIA `grid`: hàng đầu là nhãn R1…R6 (`columnheader`, đứng trước các ô trong DOM), mỗi hàng sau
 // mở đầu bằng nhãn tier (`rowheader`), T4 trên cùng tới T1 dưới cùng. Một điểm dừng Tab (roving
 // tabindex): mũi tên di chuyển, Home/End về row đầu/cuối của tier, Ctrl+Home/End về ô đầu/cuối,
-// Enter/Space chọn ô (`aria-selected`). Tên đọc của ô ở rules.ts `cellLabel`.
+// Enter/Space chọn ô (`aria-selected`); luật di chuyển ở grid-nav.ts (dùng chung với bộ chọn ô). Tên
+// đọc của ô ở rules.ts `cellLabel`.
 //
 // Trạng thái container chỉ hiện ở huy hiệu góc ô (bát giác "Bị giữ", tam giác "Cảnh báo"); đang
 // chọn là viền trong 3px + tab dấu tích (focus là outline ngoài, nên thấy được cả hai). Lưới dựng
@@ -34,52 +37,19 @@ export function BaySection({ section, code, bay, selected, onSelect, busy = fals
   const cells = useRef(new Map<string, HTMLDivElement>())
   const [cursor, setCursor] = useState<CellPosition>(() => selected ?? { row: 1, tier: 1 })
   // Bố cục đổi giữa hai lần poll: giữ con trỏ trong lưới.
-  const focus = {
-    row: Math.min(Math.max(cursor.row, 1), section.rows),
-    tier: Math.min(Math.max(cursor.tier, 1), section.tiers),
-  }
+  const focus = clampPosition(cursor, section)
   const columns = { gridTemplateColumns: `36px repeat(${section.rows}, minmax(64px, 96px))` }
   const rowNumbers = Array.from({ length: section.rows }, (_, index) => index + 1)
   const tierNumbers = Array.from({ length: section.tiers }, (_, index) => section.tiers - index)
 
-  function moveTo(position: CellPosition) {
-    const next = {
-      row: Math.min(Math.max(position.row, 1), section.rows),
-      tier: Math.min(Math.max(position.tier, 1), section.tiers),
-    }
-    setCursor(next)
-    cells.current.get(cellParam(next))?.focus()
-  }
-
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const ctrl = event.ctrlKey || event.metaKey
-    // Phím có bổ trợ ngoài Ctrl+Home/End (vd. Alt+mũi tên là Back/Forward) để trình duyệt xử lý.
-    if (event.altKey || event.shiftKey || (ctrl && event.key !== 'Home' && event.key !== 'End')) return
-    switch (event.key) {
-      case 'ArrowUp':
-        moveTo({ ...focus, tier: focus.tier + 1 })
-        break
-      case 'ArrowDown':
-        moveTo({ ...focus, tier: focus.tier - 1 })
-        break
-      case 'ArrowLeft':
-        moveTo({ ...focus, row: focus.row - 1 })
-        break
-      case 'ArrowRight':
-        moveTo({ ...focus, row: focus.row + 1 })
-        break
-      case 'Home':
-        moveTo(ctrl ? { row: 1, tier: section.tiers } : { ...focus, row: 1 })
-        break
-      case 'End':
-        moveTo(ctrl ? { row: section.rows, tier: 1 } : { ...focus, row: section.rows })
-        break
-      case 'Enter':
-      case ' ':
-        onSelect(focus)
-        break
-      default:
-        return
+    const action = gridKeyAction(event, focus, section)
+    if (action === null) return
+    if (action.kind === 'select') {
+      onSelect(focus)
+    } else {
+      setCursor(action.to)
+      cells.current.get(cellParam(action.to))?.focus()
     }
     event.preventDefault()
   }
@@ -169,13 +139,6 @@ interface CellViewProps {
   ref: (element: HTMLDivElement | null) => void
 }
 
-const CELL_STATE_CLASSES: Record<SectionCell['state'], string> = {
-  // Theme tối thêm viền 1px muted (nền ô chỉ hơn panel 1,50:1).
-  occupied: 'border border-transparent bg-slot-occupied text-on-dark-fill dark:border-muted-foreground dark:text-ink',
-  empty: 'label border border-muted-foreground bg-mist text-muted-foreground',
-  reserved: 'label slot-hatch border-[1.5px] border-dashed border-slot-reserved-border text-ink',
-}
-
 function CellView({ cell, colIndex, selected, tabStop, label, onFocus, onClick, ref }: CellViewProps) {
   const { t } = useTranslation()
   const container = cell.state === 'occupied' ? cell.container : null
@@ -221,7 +184,7 @@ function CellView({ cell, colIndex, selected, tabStop, label, onFocus, onClick, 
 
 /** Đang chọn: viền trong 3px và tab vuông 18px ở góc trên trái có dấu tích 14px. Viền mực; trên ô
  *  có container ở theme sáng là mint (12,03:1); theme tối luôn mực tối. */
-function SelectedMark({ onOccupied }: { onOccupied: boolean }) {
+export function SelectedMark({ onOccupied }: { onOccupied: boolean }) {
   return (
     <>
       <span

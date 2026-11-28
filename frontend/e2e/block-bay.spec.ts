@@ -13,6 +13,14 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 // - Một test đi tới API thật, không giả: dải bay và mặt cắt của bay có container e2e cố định
 //   (`manage.py seed_e2e_containers`) khớp số liệu máy chủ trả, kể cả ô có container.
 //
+// Story 4.3 phần B thêm nút "Dời container" ở panel ô và bộ chọn ô (transfer-picker.tsx): các trạng
+// thái kiểm bằng GET /api/blocks, GET /api/work-orders/transfer-slots(/check) và POST
+// /api/work-orders/transfers giả. Hai test cuối file đi tới API thật và có ghi: tạo lệnh dời cho hai
+// container e2e cố định. Lệnh dọn `reset_e2e_work_orders` chỉ chạy ở đầu `scripts/check.sh e2e`
+// (bước E2E 1/3), không chạy giữa các test hay giữa hai lần chạy Playwright tay: chạy lại file này
+// mà không qua check.sh thì hai container đã có lệnh từ lần trước, và hai test đó tự bỏ qua (`test.skip`
+// kèm lý do).
+//
 // Các test trong file chạy nối tiếp. Mỗi vai trò đăng nhập một lần (`sessionOf`). Chữ giao diện
 // đọc từ file dịch.
 test.describe.configure({ mode: 'serial' })
@@ -20,6 +28,7 @@ test.describe.configure({ mode: 'serial' })
 type LabelMap = Record<string, string>
 
 const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
+  errors: { network: string }
   form: { required: string }
   login: { username: string; password: string; submit: string }
   freshness: { refresh: string }
@@ -47,6 +56,23 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       viewContainer: string
       condition: { load: { ok: string; no: string }; deliver: { ok: string; no: string } }
       causes: LabelMap
+    }
+    transfer: {
+      open: string
+      buried: string
+      hasOrder: string
+      heading: string
+      typed: string
+      check: string
+      target: string
+      noTarget: string
+      needTarget: string
+      submit: string
+      cancel: string
+      retry: string
+      created: string
+      reasonHeading: string
+      noReason: string
     }
     alertKinds: LabelMap
   }
@@ -173,6 +199,12 @@ interface CellJson {
   kind: 'OCCUPIED' | 'RESERVED'
   container: ContainerJson | null
   holder_order_id: number | null
+  /** Mã lệnh giữ ô; chỉ có ở RESERVED (story 4.3 phần A). */
+  holder_order_code: string | null
+  /** Có container ở tier cao hơn cùng row; chỉ OCCUPIED. */
+  buried: boolean
+  /** Lệnh đang hoạt động của lượt ở ô. */
+  active_order: { id: number; code: string } | null
   position: { cause: string; occurred_at: string; suggestion_source: string | null } | null
 }
 
@@ -184,8 +216,16 @@ function occupied(row: number, tier: number, box: ContainerJson, bay = 31, block
     kind: 'OCCUPIED',
     container: box,
     holder_order_id: null,
+    holder_order_code: null,
+    buried: false,
+    active_order: null,
     position: { cause: 'SEED', occurred_at: SEEDED_AT, suggestion_source: null },
   }
+}
+
+/** Mã lệnh như máy chủ (`common.codes`): L- và 6 chữ số. */
+function orderCode(order: number): string {
+  return `L-${String(order).padStart(6, '0')}`
 }
 
 function reserved(row: number, tier: number, order: number, bay = 31, block = 'F5'): CellJson {
@@ -194,6 +234,9 @@ function reserved(row: number, tier: number, order: number, bay = 31, block = 'F
     kind: 'RESERVED',
     container: null,
     holder_order_id: order,
+    holder_order_code: orderCode(order),
+    buried: false,
+    active_order: null,
     position: null,
   }
 }
@@ -672,7 +715,9 @@ test('panel ô container: số, loại, chuyến, POD, VGM, hải quan, điều 
   await expect(condition.locator('[data-slot="chip"]')).toHaveAttribute('data-variant', 'blocked')
   await expect(details.locator('[data-slot="panel-held-reasons"] li')).toHaveText(['Container chưa thông quan.'])
   await expect(details.getByRole('link', { name: yb.panel.viewContainer })).toHaveAttribute('href', '/container/TCXU0759543')
-  await expect(details.getByRole('button')).toHaveCount(0)
+  // Điều độ/Quản trị có nút "Dời container" (story 4.3 phần B): container không bị đè, chưa có lệnh.
+  await expect(details.getByRole('button')).toHaveText([yb.transfer.open])
+  await expect(details.getByRole('button', { name: yb.transfer.open })).not.toHaveAttribute('aria-disabled')
 
   // Ô có cảnh báo: chip-warning kèm detail.
   await cell(page, 3, 1).click()
@@ -690,7 +735,7 @@ test('panel ô container: số, loại, chuyến, POD, VGM, hải quan, điều 
   await context.close()
 })
 
-test('ô trống và ô giữ chỗ: panel "Ô trống" / "Ô giữ chỗ cho lệnh #7"; ô giữ chỗ gạch chéo, viền đứt; `?o` sai dạng hay ngoài lưới bị bỏ qua', async ({
+test('ô trống và ô giữ chỗ: panel "Ô trống" / "Ô giữ chỗ cho lệnh L-000007"; ô giữ chỗ gạch chéo, viền đứt; `?o` sai dạng hay ngoài lưới bị bỏ qua', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
@@ -702,7 +747,7 @@ test('ô trống và ô giữ chỗ: panel "Ô trống" / "Ô giữ chỗ cho l�
   await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(yb.panel.empty)
 
   await cell(page, 6, 4).click()
-  await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(fill(yb.panel.reserved, { id: 7 }))
+  await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(fill(yb.panel.reserved, { code: 'L-000007' }))
   const reservedCell = cell(page, 6, 4)
   await expect(reservedCell).toHaveText('Giữ chỗ')
   await expect(reservedCell).toHaveCSS('border-top-style', 'dashed')
@@ -741,7 +786,7 @@ test('panel theo loại hàng và dữ liệu thiếu: nhập bị giữ, rỗng
     { ...occupied(6, 1, container('VNLU1545610')), container: null },
     // Số không đủ 11 ký tự: hiện nguyên dạng máy chủ trả.
     occupied(1, 2, { ...container('TCXU6943326'), number: 'TCXU12345', number_display: 'TCXU 12345', serial: '12345' }),
-    { ...reserved(2, 2, 0), holder_order_id: null },
+    { ...reserved(2, 2, 0), holder_order_id: null, holder_order_code: null },
     { ...reserved(3, 2, 9), container: container('TCXU0540684') },
   ]
   await mockYard(page, (code, bay) => (bay === undefined ? { json: blockJson(code) } : { json: bayJson(cells) }))
@@ -788,7 +833,7 @@ test('panel theo loại hàng và dữ liệu thiếu: nhập bị giữ, rỗng
   await expect(details.locator('[data-slot="panel-number"]')).toHaveCount(0)
 
   await select(3, 2)
-  await expect(details.locator('[data-slot="panel-state"]')).toHaveText(fill(yb.panel.reserved, { id: 9 }))
+  await expect(details.locator('[data-slot="panel-state"]')).toHaveText(fill(yb.panel.reserved, { code: 'L-000009' }))
   await expect(details.locator('[data-slot="panel-number"]')).toContainText('TCXU 054068 4')
   await expect(cell(page, 3, 2)).toHaveAccessibleName('F5-31-3-2, Giữ chỗ, TCXU 054068 4, đang chọn')
   await context.close()
@@ -963,7 +1008,7 @@ test('bay lạ: /bai/F5/0, /bai/F5/abc là X1 "không tìm thấy" không gọi 
   await context.close()
 })
 
-test('quyền: GATE mở /bai/F5/31 và /bai/F5 thì X1 "không có quyền", không gọi API; Quản lý xem được, không có nút ghi', async ({
+test('quyền: GATE mở /bai/F5/31 và /bai/F5 thì X1 "không có quyền", không gọi API; Quản lý xem được, không có nút ghi (kể cả "Dời container")', async ({
   browser,
 }) => {
   const gate = await openAs(browser, 'GATE')
@@ -1036,6 +1081,646 @@ test('màn hẹp: dải bay và lưới cuộn trong khung riêng ở 390px; tra
   await context.close()
 })
 
+// ---------------------------------------------------------------------------------------
+// I/O Matrix story 4.3 phần B: nút "Dời container" và bộ chọn ô (API giả)
+// ---------------------------------------------------------------------------------------
+
+const TRANSFER_BAY = 40
+/** Số tier của bố cục giả trong bộ chọn: lớn hơn giới hạn tier (4), nên lưới cao 5 tầng, tầng trên
+ *  cùng không đạt HC-3. */
+const TRANSFER_TIERS = 5
+const BLOCK_LIST_PATH = '/api/blocks'
+const SLOTS_PATH = '/api/work-orders/transfer-slots'
+const CHECK_PATH = '/api/work-orders/transfer-slots/check'
+const TRANSFERS_PATH = '/api/work-orders/transfers'
+const SLOT_FORMAT = 'Mã ô phải có dạng block-bay-row-tier, ví dụ F5-31-2-3.'
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/** Bay 40 của F5: container được dời ở R1T1; R2T1 bị R2T2 đè; R3T1 đã có lệnh L-000012; R5T1 giữ chỗ
+ *  cho lệnh L-000007. Tạo một lần để id ổn định qua các lần poll. */
+const MOVER = container('TCXU4923887')
+const BURIED_BOX = container('MINU8010875')
+const ON_TOP = container('HPXU1476979')
+const ORDERED = container('TCXU1454277')
+const ABOVE_MOVER = container('MINU5612101')
+const transferCode = (row: number, tier: number, block = 'F5', bay = TRANSFER_BAY) => `${block}-${bay}-${row}-${tier}`
+const SOURCE_SLOT = transferCode(1, 1)
+
+/** Mặt cắt D2 của bay 40. `reservedAt`: ô đích vừa được giữ chỗ cho lệnh L-000015 (container ở R1T1 có
+ *  lệnh đó); `moverBuried`: vừa có container đặt lên container ở R1T1. */
+function transferBay({ reservedAt = null, moverBuried = false }: { reservedAt?: string | null; moverBuried?: boolean } = {}) {
+  const cells: CellJson[] = [
+    {
+      ...occupied(1, 1, MOVER, TRANSFER_BAY),
+      buried: moverBuried,
+      active_order: reservedAt ? { id: 15, code: orderCode(15) } : null,
+    },
+    { ...occupied(2, 1, BURIED_BOX, TRANSFER_BAY), buried: true },
+    occupied(2, 2, ON_TOP, TRANSFER_BAY),
+    { ...occupied(3, 1, ORDERED, TRANSFER_BAY), active_order: { id: 12, code: orderCode(12) } },
+    reserved(5, 1, 7, TRANSFER_BAY),
+  ]
+  if (moverBuried) cells.push(occupied(1, 2, ABOVE_MOVER, TRANSFER_BAY))
+  if (reservedAt) {
+    const [row, tier] = reservedAt.split('-').map(Number)
+    cells.push(reserved(row, tier, 15, TRANSFER_BAY))
+  }
+  return bayJson(cells, TRANSFER_BAY)
+}
+
+/** D2 giả cho các test bộ chọn: bay 40 theo `state()`, bay khác trống. */
+function transferYard(state: () => Parameters<typeof transferBay>[0] = () => ({})) {
+  return (code: string, bay: number | undefined): Answer => {
+    if (bay === undefined) return { json: blockJson(code) }
+    return { json: code === 'F5' && bay === TRANSFER_BAY ? transferBay(state()) : bayJson([], bay, code) }
+  }
+}
+
+function blockOut(code: string, direction = 'EXPORT', bays = BAYS) {
+  return {
+    code,
+    direction,
+    special_zone: 'NONE',
+    rows: ROWS,
+    bays,
+    tiers: TRANSFER_TIERS,
+    tier_limit: TIER_LIMIT,
+    reefer_plugs: 0,
+    layout_version: 1,
+    is_code_locked: true,
+  }
+}
+
+const BLOCK_LIST = { count: 3, items: [blockOut('F5'), blockOut('F6'), blockOut('H2', 'IMPORT', 20)] }
+
+interface SlotIssueJson {
+  code: string
+  message: string
+}
+
+interface TransferSlotJson {
+  slot: CellJson['slot']
+  state: 'EMPTY' | 'OCCUPIED' | 'RESERVED' | 'SOURCE'
+  eligible: boolean
+  violations: SlotIssueJson[]
+  rests_on: number | null
+}
+
+type SlotOverride = Pick<TransferSlotJson, 'state' | 'violations'>
+
+/** Câu của nhân HC: "Vi phạm HC-2: …". */
+function hc(code: string, text: string): SlotIssueJson {
+  return { code, message: `Vi phạm ${code}: ${text}` }
+}
+
+/** Đánh giá một bay (cùng dạng TransferSlotsOut), sắp theo row rồi tier như máy chủ: tier 1 trống
+ *  đạt; tier trên không có container đỡ thì HC-2; vượt giới hạn tier thì thêm HC-3. */
+function transferSlotsJson(block: string, bay: number, overrides: Record<string, SlotOverride> = {}) {
+  const slots: TransferSlotJson[] = []
+  for (let row = 1; row <= ROWS; row += 1) {
+    for (let tier = 1; tier <= TRANSFER_TIERS; tier += 1) {
+      const code = transferCode(row, tier, block, bay)
+      const violations: SlotIssueJson[] = []
+      if (tier > 1) violations.push(hc('HC-2', `ô dưới ${transferCode(row, tier - 1, block, bay)} đang trống, ô ${code} sẽ lơ lửng.`))
+      if (tier > TIER_LIMIT) violations.push(hc('HC-3', `tier ${tier} vượt giới hạn tier ${TIER_LIMIT} của block ${block}.`))
+      const item: SlotOverride = overrides[`${row}-${tier}`] ?? { state: 'EMPTY', violations }
+      slots.push({
+        slot: { block_code: block, bay, row, tier, code },
+        state: item.state,
+        eligible: item.violations.length === 0,
+        violations: item.violations,
+        rests_on: null,
+      })
+    }
+  }
+  return {
+    container: { id: MOVER.id, number: MOVER.number, number_display: MOVER.number_display, slot: { block_code: 'F5', bay: TRANSFER_BAY, row: 1, tier: 1, code: SOURCE_SLOT } },
+    block_code: block,
+    bay,
+    rows: ROWS,
+    tiers: TRANSFER_TIERS,
+    tier_limit: TIER_LIMIT,
+    slots,
+  }
+}
+
+const taken = (code: string): SlotOverride => ({ state: 'RESERVED', violations: [hc('HC-1', `ô ${code} đang giữ chỗ cho lệnh khác.`)] })
+const filled = (code: string): SlotOverride => ({ state: 'OCCUPIED', violations: [hc('HC-1', `ô ${code} đã có container.`)] })
+const PAUSED_BELOW = 'Ô phía dưới đang giữ chỗ cho lệnh L-000007 đang tạm dừng.'
+
+/** Bay 40 nhìn từ container ở R1T1: ô nguồn, ô trên ô nguồn (HC-2, container sắp rời), ô có container
+ *  (HC-1), ô giữ chỗ (HC-1), ô trên ô giữ chỗ của lệnh đang tạm dừng (ORDER_BLOCKED). Ô đạt: R2T3, R3T2,
+ *  R4T1, R6T1. `held`: các ô vừa bị lệnh khác giữ. */
+function homeSlots(held: string[] = []) {
+  const overrides: Record<string, SlotOverride> = {
+    '1-1': { state: 'SOURCE', violations: [{ code: 'SOURCE', message: 'Container đang ở ô này.' }] },
+    '1-2': { state: 'EMPTY', violations: [hc('HC-2', `container ở ô dưới ${SOURCE_SLOT} sắp rời đi, không đỡ được ô ${transferCode(1, 2)}.`)] },
+    '2-1': filled(transferCode(2, 1)),
+    '2-2': filled(transferCode(2, 2)),
+    '2-3': { state: 'EMPTY', violations: [] },
+    '3-1': filled(transferCode(3, 1)),
+    '3-2': { state: 'EMPTY', violations: [] },
+    '5-1': taken(transferCode(5, 1)),
+    '5-2': { state: 'EMPTY', violations: [{ code: 'ORDER_BLOCKED', message: PAUSED_BELOW }] },
+  }
+  for (const key of held) {
+    const [row, tier] = key.split('-').map(Number)
+    overrides[key] = taken(transferCode(row, tier))
+  }
+  return transferSlotsJson('F5', TRANSFER_BAY, overrides)
+}
+
+function slotsFor(block: string, bay: number) {
+  return block === 'F5' && bay === TRANSFER_BAY ? homeSlots() : transferSlotsJson(block, bay)
+}
+
+/** Lệnh vừa tạo (cùng dạng WorkOrderOut). */
+function workOrderJson(target: string, id = 15) {
+  const [block_code, bay, row, tier] = target.split('-')
+  return {
+    id,
+    code: orderCode(id),
+    kind: 'TRANSFER',
+    status: 'RELEASED',
+    container: { id: MOVER.id, number: MOVER.number, number_display: MOVER.number_display },
+    target: { block_code, bay: Number(bay), row: Number(row), tier: Number(tier), code: target },
+    target_source: 'MANUAL',
+    rtg_code: 'RTG-07',
+    version: 1,
+  }
+}
+
+function conflict(code: string, message: string, extra: Record<string, unknown> = {}): Answer {
+  return { status: 409, json: { code, message, fields: {}, ...extra } }
+}
+
+interface TransferMock {
+  slots?: (block: string, bay: number) => Answer | Promise<Answer>
+  create?: (request: Request, attempt: number) => Answer | 'abort'
+}
+
+/** GET /api/blocks, GET …/transfer-slots(/check), POST …/transfers giả. Mặc định: bay 40 theo
+ *  `homeSlots`, bay khác trống; "Kiểm" trả ô của các bay đó (mã sai dạng: 422 ở `slot`); tạo lệnh trả
+ *  201. Trả danh sách request để kiểm query, header, body. */
+async function mockTransfer(page: Page, { slots, create }: TransferMock = {}) {
+  const requests = { slots: [] as URL[], checks: [] as URL[], creates: [] as Request[] }
+  await page.route(
+    (url) => url.pathname === BLOCK_LIST_PATH,
+    (route) => route.fulfill({ json: BLOCK_LIST }),
+  )
+  await page.route(
+    (url) => url.pathname === SLOTS_PATH,
+    async (route) => {
+      const url = new URL(route.request().url())
+      requests.slots.push(url)
+      const block = url.searchParams.get('block') ?? ''
+      const bay = Number(url.searchParams.get('bay'))
+      const answer = slots ? await slots(block, bay) : { json: slotsFor(block, bay) }
+      return route.fulfill({ status: answer.status ?? 200, json: answer.json })
+    },
+  )
+  await page.route(
+    (url) => url.pathname === CHECK_PATH,
+    (route) => {
+      const url = new URL(route.request().url())
+      requests.checks.push(url)
+      const slot = (url.searchParams.get('slot') ?? '').trim().toUpperCase()
+      const match = /^([A-Z]\d{1,2})-(\d+)-(\d+)-(\d+)$/.exec(slot)
+      const item = match ? slotsFor(match[1], Number(match[2])).slots.find((entry) => entry.slot.code === slot) : undefined
+      if (!item) return route.fulfill({ status: 422, json: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.', fields: { slot: [SLOT_FORMAT] } } })
+      return route.fulfill({ json: item })
+    },
+  )
+  await page.route(
+    (url) => url.pathname === TRANSFERS_PATH,
+    (route) => {
+      requests.creates.push(route.request())
+      const body = route.request().postDataJSON() as { target: string }
+      const answer = create ? create(route.request(), requests.creates.length) : { status: 201, json: workOrderJson(body.target) }
+      if (answer === 'abort') return route.abort('failed')
+      return route.fulfill({ status: answer.status ?? 200, json: answer.json })
+    },
+  )
+  return requests
+}
+
+const sectionGrid = (page: Page) => page.locator('[data-slot="bay-section-frame"]').getByRole('grid')
+const sectionCell = (page: Page, row: number, tier: number) => sectionGrid(page).locator(`[data-cell="${row}-${tier}"]`)
+const transferButton = (page: Page) => panel(page).getByRole('button', { name: yb.transfer.open, exact: true })
+const picker = (page: Page) => page.locator('[data-slot="transfer-picker"]')
+const pickerGrid = (page: Page) => picker(page).getByRole('grid')
+const pickCell = (page: Page, row: number, tier: number) => pickerGrid(page).locator(`[data-cell="${row}-${tier}"]`)
+const pickerSelect = (page: Page, index: 0 | 1) => picker(page).getByRole('combobox').nth(index)
+const typedInput = (page: Page) => picker(page).getByRole('textbox', { name: yb.transfer.typed })
+const submitButton = (page: Page) => picker(page).getByRole('button', { name: yb.transfer.submit, exact: true })
+const targetLine = (page: Page) => picker(page).locator('[data-slot="transfer-target"]')
+const slotReason = (page: Page) => picker(page).locator('[data-slot="slot-reason"]')
+const pickerError = (page: Page) => picker(page).locator('[data-slot="transfer-error"]')
+const toasts = (page: Page) => page.locator('[data-slot="toast"]')
+
+/** Mở D2 ở ô R1T1 của bay 40 và mở bộ chọn ô (lưới đã tải). */
+async function openPicker(page: Page) {
+  await page.goto(`/bai/F5/${TRANSFER_BAY}?o=1-1`)
+  await transferButton(page).click()
+  await expect(pickCell(page, 1, 1)).toBeVisible()
+}
+
+test('nút "Dời container": Điều độ thấy ở ô có container; bị đè hay đã có lệnh thì aria-disabled kèm câu (aria-describedby) và bấm không mở bộ chọn; ô trống, ô giữ chỗ (ghi mã lệnh) không có nút', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockYard(page, transferYard())
+  await mockTransfer(page)
+  await page.goto(`/bai/F5/${TRANSFER_BAY}?o=1-1`)
+
+  await expect(transferButton(page)).toBeVisible()
+  await expect(transferButton(page)).not.toHaveAttribute('aria-disabled')
+
+  await sectionCell(page, 2, 1).click()
+  await expect(panel(page).locator('[data-slot="panel-slot"]')).toHaveText(transferCode(2, 1))
+  await expect(transferButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(transferButton(page)).toHaveAccessibleDescription(yb.transfer.buried)
+  await transferButton(page).click({ force: true })
+  await expect(picker(page)).toHaveCount(0)
+
+  await sectionCell(page, 3, 1).click()
+  await expect(transferButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(transferButton(page)).toHaveAccessibleDescription(fill(yb.transfer.hasOrder, { code: 'L-000012' }))
+  await transferButton(page).click({ force: true })
+  await expect(picker(page)).toHaveCount(0)
+
+  await sectionCell(page, 4, 1).click()
+  await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(yb.panel.empty)
+  await expect(panel(page).getByRole('button')).toHaveCount(0)
+  await sectionCell(page, 5, 1).click()
+  await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(fill(yb.panel.reserved, { code: 'L-000007' }))
+  await expect(panel(page).getByRole('button')).toHaveCount(0)
+  await context.close()
+})
+
+test('bộ chọn ô: mở ở block/bay đang xem (focus vào block), thay chi tiết container; lưới cao 5 tầng (tiers, không phải tier_limit); ô đạt "Trống" viền slate, ô không đạt aria-disabled có icon và mã ngắn; bàn phím một điểm dừng Tab, focus ô không đạt hiện lý do và Enter không chọn, Enter/Space ở ô đạt chọn; Esc đóng, focus về nút', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockYard(page, transferYard())
+  const requests = await mockTransfer(page)
+  await openPicker(page)
+
+  await expect(picker(page).getByRole('heading', { name: yb.transfer.heading })).toBeVisible()
+  await expect(pickerSelect(page, 0)).toBeFocused()
+  await expect(pickerSelect(page, 0)).toHaveValue('F5')
+  await expect(pickerSelect(page, 1)).toHaveValue(String(TRANSFER_BAY))
+  expect(requests.slots[0].searchParams.get('container_id')).toBe(String(MOVER.id))
+  // Số container vẫn hiện; chi tiết container và nút mở được thay bằng bộ chọn.
+  await expect(panel(page).locator('[data-slot="panel-number"]')).toContainText(MOVER.number_display)
+  await expect(panel(page).locator('[data-slot="panel-facts"]')).toHaveCount(0)
+  await expect(transferButton(page)).toHaveCount(0)
+
+  // Lưới: hàng nhãn + 5 tier, 6 row; tier 5 ở trên cùng.
+  await expect(pickerGrid(page).getByRole('row')).toHaveCount(TRANSFER_TIERS + 1)
+  await expect(pickerGrid(page).getByRole('gridcell')).toHaveCount(ROWS * TRANSFER_TIERS)
+  await expect(pickerGrid(page).getByRole('rowheader').first()).toHaveText('T5')
+  await expect(pickCell(page, 1, 5)).toHaveAccessibleName(`${transferCode(1, 5)}, không đạt HC-2`)
+
+  // Ô đạt và ô không đạt.
+  await expect(pickCell(page, 2, 3)).toHaveText('Trống')
+  await expect(pickCell(page, 2, 3)).not.toHaveAttribute('aria-disabled')
+  await expect(pickCell(page, 2, 3)).toHaveCSS('border-top-width', '1.5px')
+  await expect(pickCell(page, 2, 3)).toHaveAccessibleName(`${transferCode(2, 3)}, Trống`)
+  for (const [row, tier, short] of [
+    [1, 1, 'Nguồn'],
+    [1, 2, 'HC-2'],
+    [2, 1, 'HC-1'],
+    [5, 1, 'HC-1'],
+    [5, 2, 'Chặn'],
+  ] as const) {
+    await expect(pickCell(page, row, tier), `${row}-${tier}`).toHaveAttribute('aria-disabled', 'true')
+    await expect(pickCell(page, row, tier), `${row}-${tier}`).toHaveText(short)
+    await expect(pickCell(page, row, tier).locator('svg'), `${row}-${tier}`).toHaveCount(1)
+  }
+  // Tên đọc ngắn; lý do đầy đủ chỉ ở dòng lý do của panel (aria-describedby), không đọc hai lần.
+  await expect(pickCell(page, 1, 2)).toHaveAccessibleName(`${transferCode(1, 2)}, không đạt HC-2`)
+  await expect(pickCell(page, 1, 1)).toHaveAccessibleName(`${SOURCE_SLOT}, không đạt Nguồn`)
+  await expect(pickCell(page, 5, 2)).toHaveAccessibleName(`${transferCode(5, 2)}, không đạt Chặn`)
+  // Ô có container, ô giữ chỗ giữ dáng của mặt cắt.
+  await expect(pickCell(page, 2, 1)).toHaveAttribute('data-state', 'OCCUPIED')
+  await expect(pickCell(page, 2, 1)).toHaveAccessibleName(`${transferCode(2, 1)}, Có container, không đạt HC-1`)
+  await expect(pickCell(page, 5, 1)).toHaveCSS('border-top-style', 'dashed')
+  await expect(submitButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(submitButton(page)).toHaveAccessibleDescription(yb.transfer.needTarget)
+  await expect(targetLine(page)).toHaveText(yb.transfer.noTarget)
+
+  // Bàn phím: Tab từ select bay vào lưới (một điểm dừng, ô R1T1 là ô nguồn).
+  await pickerSelect(page, 1).focus()
+  await page.keyboard.press('Tab')
+  await expect(pickCell(page, 1, 1)).toBeFocused()
+  expect(await pickerGrid(page).getByRole('gridcell').evaluateAll((items) => items.filter((item) => item.tabIndex === 0).length)).toBe(1)
+  await expect(slotReason(page)).toContainText('Container đang ở ô này.')
+  await expect(pickCell(page, 1, 1)).toHaveAccessibleDescription(/Container đang ở ô này\./)
+  await page.keyboard.press('Enter')
+  await expect(pickCell(page, 1, 1)).toHaveAttribute('aria-selected', 'false')
+  await expect(targetLine(page)).toHaveText(yb.transfer.noTarget)
+
+  await page.keyboard.press('ArrowRight')
+  await expect(pickCell(page, 2, 1)).toBeFocused()
+  await expect(slotReason(page)).toContainText(`Vi phạm HC-1: ô ${transferCode(2, 1)} đã có container.`)
+  await page.keyboard.press(' ')
+  await expect(pickCell(page, 2, 1)).toHaveAttribute('aria-selected', 'false')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('ArrowUp')
+  await expect(pickCell(page, 2, 3)).toBeFocused()
+  await expect(slotReason(page)).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(pickCell(page, 2, 3)).toHaveAttribute('aria-selected', 'true')
+  await expect(pickCell(page, 2, 3)).toHaveAccessibleName(`${transferCode(2, 3)}, Trống, đang chọn`)
+  await expect(targetLine(page)).toHaveText(fill(yb.transfer.target, { slot: transferCode(2, 3) }))
+  await expect(submitButton(page)).not.toHaveAttribute('aria-disabled')
+
+  // Home/End về row đầu/cuối của tier; Ctrl+Home về R1T5, Ctrl+End về R6T1; không ra ngoài lưới.
+  await page.keyboard.press('Home')
+  await expect(pickCell(page, 1, 3)).toBeFocused()
+  await page.keyboard.press('End')
+  await expect(pickCell(page, 6, 3)).toBeFocused()
+  await page.keyboard.press('Control+Home')
+  await expect(pickCell(page, 1, 5)).toBeFocused()
+  await expect(slotReason(page)).toContainText('Vi phạm HC-3: tier 5 vượt giới hạn tier 4 của block F5.')
+  await page.keyboard.press('ArrowUp')
+  await expect(pickCell(page, 1, 5)).toBeFocused()
+  await page.keyboard.press('Control+End')
+  await expect(pickCell(page, 6, 1)).toBeFocused()
+
+  // Bấm ô không đạt: hiện lý do, ô đang chọn giữ nguyên.
+  await pickCell(page, 5, 2).click({ force: true })
+  await expect(slotReason(page)).toContainText(PAUSED_BELOW)
+  await expect(pickCell(page, 2, 3)).toHaveAttribute('aria-selected', 'true')
+
+  // Esc đóng bộ chọn, focus về nút, chi tiết container hiện lại; không gửi lệnh nào.
+  await page.keyboard.press('Escape')
+  await expect(picker(page)).toHaveCount(0)
+  await expect(transferButton(page)).toBeFocused()
+  await expect(panel(page).locator('[data-slot="panel-facts"]')).toBeVisible()
+  expect(requests.creates).toHaveLength(0)
+  await context.close()
+})
+
+test('bộ chọn ô: đổi bay, đổi block thì lưới chỉ vẽ dữ liệu của bay đang chọn (dữ liệu bay cũ không hiện trong lúc tải); ô đích đã chọn giữ qua lần đổi; "Hủy" đóng, focus về nút', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockYard(page, transferYard())
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const requests = await mockTransfer(page, {
+    slots: async (block, bay) => {
+      if (bay === 41) await gate
+      return { json: slotsFor(block, bay) }
+    },
+  })
+  await openPicker(page)
+  await pickCell(page, 2, 3).click()
+  await expect(targetLine(page)).toHaveText(fill(yb.transfer.target, { slot: transferCode(2, 3) }))
+
+  await pickerSelect(page, 1).selectOption('41')
+  await expect(picker(page).locator('[data-slot="transfer-grid-skeleton"]')).toBeVisible()
+  await expect(pickerGrid(page)).toHaveCount(0)
+  release()
+  await expect(pickerGrid(page)).toHaveAccessibleName(/bay 41 của block F5/)
+  await expect(pickCell(page, 2, 1)).toHaveText('Trống')
+  await expect(pickCell(page, 2, 1)).toHaveAccessibleName(`${transferCode(2, 1, 'F5', 41)}, Trống`)
+  await expect(targetLine(page)).toHaveText(fill(yb.transfer.target, { slot: transferCode(2, 3) }))
+
+  // Block H2 chỉ có 20 bay: bay 41 không có nên về bay 1.
+  await pickerSelect(page, 0).selectOption('H2')
+  await expect(pickerSelect(page, 1)).toHaveValue('1')
+  await expect(pickerGrid(page)).toHaveAccessibleName(/bay 1 của block H2/)
+  await pickCell(page, 3, 1).click()
+  await expect(targetLine(page)).toHaveText(fill(yb.transfer.target, { slot: 'H2-1-3-1' }))
+  expect([...new Set(requests.slots.map((url) => `${url.searchParams.get('block')}-${url.searchParams.get('bay')}`))]).toEqual([
+    `F5-${TRANSFER_BAY}`,
+    'F5-41',
+    'H2-1',
+  ])
+
+  await picker(page).getByRole('button', { name: yb.transfer.cancel, exact: true }).click()
+  await expect(picker(page)).toHaveCount(0)
+  await expect(transferButton(page)).toBeFocused()
+  await context.close()
+})
+
+test('gõ mã ô: "F6-12" thì câu 422 dưới ô nhập; ô không đạt thì lý do dưới ô nhập; "h2-5-1-1" đạt (Enter) thì lưới chuyển sang H2 bay 5 và ô đó được chọn', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockYard(page, transferYard())
+  const requests = await mockTransfer(page)
+  await openPicker(page)
+
+  await expect(typedInput(page)).toHaveClass(/font-mono/)
+  await typedInput(page).fill('F6-12')
+  await picker(page).getByRole('button', { name: yb.transfer.check, exact: true }).click()
+  await expect(typedInput(page)).toHaveAttribute('aria-invalid', 'true')
+  await expect(typedInput(page)).toHaveAccessibleDescription(SLOT_FORMAT)
+  expect(requests.checks.at(-1)?.searchParams.get('container_id')).toBe(String(MOVER.id))
+
+  await typedInput(page).fill(transferCode(1, 2))
+  await typedInput(page).press('Enter')
+  await expect(typedInput(page)).toHaveAccessibleDescription(
+    `Vi phạm HC-2: container ở ô dưới ${SOURCE_SLOT} sắp rời đi, không đỡ được ô ${transferCode(1, 2)}.`,
+  )
+  await expect(targetLine(page)).toHaveText(yb.transfer.noTarget)
+
+  await typedInput(page).fill('h2-5-1-1')
+  await typedInput(page).press('Enter')
+  await expect(pickerSelect(page, 0)).toHaveValue('H2')
+  await expect(pickerSelect(page, 1)).toHaveValue('5')
+  await expect(pickerGrid(page)).toHaveAccessibleName(/bay 5 của block H2/)
+  await expect(pickCell(page, 1, 1)).toHaveAttribute('aria-selected', 'true')
+  await expect(targetLine(page)).toHaveText(fill(yb.transfer.target, { slot: 'H2-5-1-1' }))
+  await expect(typedInput(page)).not.toHaveAttribute('aria-invalid')
+  await context.close()
+})
+
+test('tạo lệnh: toast role=status có mã lệnh, bộ chọn đóng, focus về nút "Dời container" (aria-disabled kèm mã lệnh), ô đích hiện "Giữ chỗ"; request có Idempotency-Key và body {container_id, target}', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  let created = false
+  await mockYard(page, transferYard(() => ({ reservedAt: created ? '4-1' : null })))
+  const requests = await mockTransfer(page, {
+    create: (request) => {
+      created = true
+      return { status: 201, json: workOrderJson((request.postDataJSON() as { target: string }).target) }
+    },
+  })
+  await openPicker(page)
+  await expect(sectionCell(page, 4, 1)).toHaveAccessibleName(`${transferCode(4, 1)}, Trống`)
+  await pickCell(page, 4, 1).click()
+  await submitButton(page).click()
+
+  await expect(toasts(page)).toHaveText(fill(yb.transfer.created, { code: 'L-000015', number: MOVER.number_display, slot: transferCode(4, 1) }))
+  await expect(page.locator('[data-slot="toast-region"]')).toHaveAttribute('role', 'status')
+  await expect(picker(page)).toHaveCount(0)
+  await expect(transferButton(page)).toBeFocused()
+  await expect(transferButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(transferButton(page)).toHaveAccessibleDescription(fill(yb.transfer.hasOrder, { code: 'L-000015' }))
+  await expect(sectionCell(page, 4, 1)).toHaveAccessibleName(`${transferCode(4, 1)}, Giữ chỗ`)
+
+  expect(requests.creates).toHaveLength(1)
+  expect(requests.creates[0].headers()['idempotency-key']).toMatch(UUID)
+  expect(requests.creates[0].postDataJSON()).toEqual({ container_id: MOVER.id, target: transferCode(4, 1) })
+  await context.close()
+})
+
+test('409 khi tạo lệnh: SLOT_TAKEN thì câu chuẩn, bỏ ô đang chọn, lưới tải lại; HC_VIOLATION thì mỗi vi phạm một dòng; CONTAINER_BURIED thì bộ chọn đóng, câu dưới nút, D2 tải lại (nút aria-disabled "bị đè")', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  let buried = false
+  let held: string[] = []
+  await mockYard(page, transferYard(() => ({ moverBuried: buried })))
+  const yardRequests = recordYardRequests(page)
+  const hcLines = [
+    hc('HC-4', 'block F5 là khu hàng nhập, không nhận hàng xuất.'),
+    hc('HC-8', 'VGM 34.000 kg vượt mức tối đa 32.000 kg.'),
+  ]
+  const requests = await mockTransfer(page, {
+    slots: () => ({ json: homeSlots(held) }),
+    create: (_, attempt) => {
+      if (attempt === 1) {
+        held = ['4-1']
+        return conflict('SLOT_TAKEN', `Ô ${transferCode(4, 1)} vừa được gán cho lệnh khác. Chọn ô khác.`)
+      }
+      if (attempt === 2) return conflict('HC_VIOLATION', 'Vi phạm ràng buộc cứng.', { hc_violations: hcLines })
+      buried = true
+      return conflict('CONTAINER_BURIED', yb.transfer.buried)
+    },
+  })
+  await openPicker(page)
+
+  await pickCell(page, 4, 1).click()
+  await submitButton(page).click()
+  await expect(pickerError(page)).toHaveText(`Ô ${transferCode(4, 1)} vừa được gán cho lệnh khác. Chọn ô khác.`)
+  await expect(pickerError(page)).toHaveAttribute('role', 'alert')
+  await expect(targetLine(page)).toHaveText(yb.transfer.noTarget)
+  await expect(submitButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(pickCell(page, 4, 1)).toHaveAttribute('data-state', 'RESERVED')
+  await expect(pickCell(page, 4, 1)).toHaveAttribute('aria-disabled', 'true')
+  expect(requests.slots).toHaveLength(2)
+
+  await pickCell(page, 6, 1).click()
+  await expect(pickerError(page)).toHaveCount(0)
+  await submitButton(page).click()
+  await expect(pickerError(page).locator('p')).toHaveText(hcLines.map((line) => line.message))
+  await expect(targetLine(page)).toHaveText(yb.transfer.noTarget)
+
+  await pickCell(page, 3, 2).click()
+  const before = yardRequests.filter((request) => !isPoll(request) && request.url().endsWith(`/${TRANSFER_BAY}`)).length
+  await submitButton(page).click()
+  await expect(picker(page)).toHaveCount(0)
+  await expect(panel(page).locator('[data-slot="transfer-notice"]')).toHaveText(yb.transfer.buried)
+  await expect(transferButton(page)).toBeFocused()
+  await expect(transferButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(transferButton(page)).toHaveAccessibleDescription(yb.transfer.buried)
+  // D2 tải lại ngay (không chờ vòng poll): request không mang X-MIS-Poll.
+  await expect
+    .poll(() => yardRequests.filter((request) => !isPoll(request) && request.url().endsWith(`/${TRANSFER_BAY}`)).length)
+    .toBeGreaterThan(before)
+  expect(requests.creates).toHaveLength(3)
+  await context.close()
+})
+
+test('mở bộ chọn mà máy chủ trả 409 CONTAINER_HAS_ORDER: câu đó trong bộ chọn, không vẽ lưới; "Hủy" đóng, câu hiện dưới nút và D2 tải lại; lỗi mạng khi tạo lệnh: "Thử lại" và bấm lại "Tạo lệnh dời" gửi cùng Idempotency-Key, cùng body; chọn ô khác thì key mới, ô đích mới', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  let created = false
+  let opened = 0
+  await mockYard(page, transferYard(() => ({ reservedAt: created ? '6-1' : null })))
+  const yardRequests = recordYardRequests(page)
+  const hasOrder = `Container ${MOVER.number_display} đã có lệnh L-000013 đang hoạt động.`
+  const requests = await mockTransfer(page, {
+    slots: (block, bay) => {
+      opened += 1
+      return opened === 1 ? conflict('CONTAINER_HAS_ORDER', hasOrder) : { json: slotsFor(block, bay) }
+    },
+    create: (request, attempt) => {
+      if (attempt <= 3) return 'abort'
+      created = true
+      return { status: 201, json: workOrderJson((request.postDataJSON() as { target: string }).target) }
+    },
+  })
+  const freshBayLoads = () =>
+    yardRequests.filter((request) => !isPoll(request) && request.url().endsWith(`/${TRANSFER_BAY}`)).length
+
+  // Lần mở đầu: container vừa có lệnh ở nơi khác.
+  await page.goto(`/bai/F5/${TRANSFER_BAY}?o=1-1`)
+  await transferButton(page).click()
+  await expect(picker(page).locator('[data-slot="transfer-gone"]')).toHaveText(hasOrder)
+  await expect(picker(page).locator('[data-slot="transfer-gone"]')).toHaveAttribute('role', 'alert')
+  await expect(pickerGrid(page)).toHaveCount(0)
+  await expect(submitButton(page)).toHaveCount(0)
+  const before = freshBayLoads()
+  await picker(page).getByRole('button', { name: yb.transfer.cancel, exact: true }).click()
+  await expect(picker(page)).toHaveCount(0)
+  await expect(transferButton(page)).toBeFocused()
+  await expect(panel(page).locator('[data-slot="transfer-notice"]')).toHaveText(hasOrder)
+  // D2 tải lại ngay (không chờ vòng poll): request không mang X-MIS-Poll.
+  await expect.poll(freshBayLoads).toBeGreaterThan(before)
+
+  // Lần mở sau: lỗi mạng, "Thử lại" (lỗi mạng lần nữa), bấm lại "Tạo lệnh dời" (lỗi mạng lần nữa).
+  await transferButton(page).click()
+  await expect(panel(page).locator('[data-slot="transfer-notice"]')).toHaveCount(0)
+  await expect(pickCell(page, 4, 1)).toBeVisible()
+  await pickCell(page, 4, 1).click()
+  await submitButton(page).click()
+  await expect(pickerError(page)).toContainText(common.errors.network)
+  await pickerError(page).getByRole('button', { name: yb.transfer.retry, exact: true }).click()
+  await expect.poll(() => requests.creates.length).toBe(2)
+  await expect(pickerError(page)).toContainText(common.errors.network)
+  await submitButton(page).click()
+  await expect.poll(() => requests.creates.length).toBe(3)
+  await expect(pickerError(page)).toContainText(common.errors.network)
+  const firstKey = requests.creates[0].headers()['idempotency-key']
+  expect(firstKey).toMatch(UUID)
+  for (const attempt of requests.creates.slice(1)) {
+    expect(attempt.headers()['idempotency-key']).toBe(firstKey)
+    expect(attempt.postDataJSON()).toEqual({ container_id: MOVER.id, target: transferCode(4, 1) })
+  }
+
+  // Chọn ô khác: lỗi cũ bỏ đi, lần gửi sau là yêu cầu mới (key mới, ô đích mới).
+  await pickCell(page, 6, 1).click()
+  await expect(pickerError(page)).toHaveCount(0)
+  await submitButton(page).click()
+  await expect(toasts(page)).toHaveText(fill(yb.transfer.created, { code: 'L-000015', number: MOVER.number_display, slot: transferCode(6, 1) }))
+  expect(requests.creates).toHaveLength(4)
+  expect(requests.creates[3].headers()['idempotency-key']).toMatch(UUID)
+  expect(requests.creates[3].headers()['idempotency-key']).not.toBe(firstKey)
+  expect(requests.creates[3].postDataJSON()).toEqual({ container_id: MOVER.id, target: transferCode(6, 1) })
+  await context.close()
+})
+
+test('bộ chọn ô ở 1024px và 1440px: trang không cuộn ngang, lưới đủ 5 tầng nằm gọn trong panel (không cuộn trong khung)', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockYard(page, transferYard())
+  await mockTransfer(page)
+  for (const width of [1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    await openPicker(page)
+    await expect(pickerGrid(page).getByRole('row')).toHaveCount(TRANSFER_TIERS + 1)
+    expect(await horizontalOverflow(page), `cuộn ngang ở ${width}px`).toBe(0)
+    const details = await box(panel(page))
+    const cells = await box(pickerGrid(page))
+    expect(cells.x, `lưới trong panel ở ${width}px`).toBeGreaterThanOrEqual(details.x)
+    expect(cells.x + cells.width, `lưới trong panel ở ${width}px`).toBeLessThanOrEqual(details.x + details.width + 0.5)
+    const frame = picker(page).locator('[data-slot="transfer-grid-frame"]')
+    expect(await frame.evaluate((element) => element.scrollWidth <= element.clientWidth), `khung lưới không cuộn ở ${width}px`).toBe(true)
+    await expect(pickCell(page, 1, 1)).toHaveCSS('height', '58px')
+  }
+  await context.close()
+})
+
 test('API thật (không giả): block của container e2e có đủ bay, tên đọc khớp GET /api/yard/blocks/{code}; mặt cắt bay đó khớp GET …/bays/{bay} và có container e2e ở đúng ô', async ({
   browser,
 }) => {
@@ -1095,5 +1780,147 @@ test('API thật (không giả): block của container e2e có đủ bay, tên �
   await expect(panel(page).locator('[data-slot="panel-number"]')).toContainText('EZEU 000001 6')
   await expect(panel(page).getByRole('link', { name: yb.panel.viewContainer })).toHaveAttribute('href', `/container/${E2E_NUMBER}`)
   await expect(page.locator('[data-slot="banner"][data-variant="warning"]')).toHaveCount(0)
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// API thật, có ghi (story 4.3 phần B): tạo lệnh dời cho hai container e2e cố định
+// ---------------------------------------------------------------------------------------
+//
+// EZEU 000001 6 (A) và EZEU 000002 1 (B, bị giữ vì chưa thông quan) nằm ở tier 1 của cùng một bay
+// (`manage.py seed_e2e_containers`). Hai test dưới đây ghi lệnh thật vào CSDL và chạy nối tiếp theo thứ
+// tự: test đồng thời tạo lệnh cho B (A nhận SLOT_TAKEN, không có lệnh), rồi luồng chính tạo lệnh cho A.
+// Mỗi container vì vậy có đúng một lệnh sau hai test (thứ tự ngược lại thì A đã có lệnh, test đồng thời
+// không còn hai container trống lệnh để tranh một ô). Lệnh được dọn bởi `reset_e2e_work_orders`, chỉ chạy
+// ở đầu `scripts/check.sh e2e`: chạy lại riêng file này thì hai container đã có lệnh của lần trước, và
+// test nào gặp container đã có lệnh thì tự bỏ qua kèm lý do.
+
+const NUMBER_A = E2E_NUMBER
+const NUMBER_B = 'EZEU0000021'
+
+/** Ô hiện tại của một container e2e (GET /api/containers/{số}). */
+async function e2eSlot(context: BrowserContext, number: string): Promise<CellJson['slot']> {
+  const lookup = await context.request.get(`/api/containers/${number}`)
+  expect(lookup.status(), `chạy manage.py seed_e2e_containers trước e2e: ${await lookup.text()}`).toBe(200)
+  const visits = ((await lookup.json()) as { visits: { slot: CellJson['slot'] | null }[] }).visits
+  const slot = visits.find((visit) => visit.slot !== null)?.slot ?? null
+  expect(slot, `container ${number} đang ở bãi`).not.toBeNull()
+  return slot!
+}
+
+/** Mã lệnh đang hoạt động của container ở `slot` (GET /api/yard/blocks/{mã}/bays/{bay}, `active_order`);
+ *  không có thì null. */
+async function activeOrderAt(context: BrowserContext, slot: CellJson['slot']): Promise<string | null> {
+  const response = await context.request.get(`/api/yard/blocks/${slot.block_code}/bays/${slot.bay}`)
+  expect(response.status(), await response.text()).toBe(200)
+  const cells = ((await response.json()) as { cells: CellJson[] }).cells
+  return cells.find((item) => item.slot.code === slot.code)?.active_order?.code ?? null
+}
+
+/** Lý do bỏ qua test API thật khi container e2e đã có lệnh (lệnh của lần chạy trước chỉ được dọn ở đầu
+ *  `scripts/check.sh e2e`); null là chạy được. */
+async function busyReason(context: BrowserContext, slots: [string, CellJson['slot']][]): Promise<string | null> {
+  for (const [number, slot] of slots) {
+    const order = await activeOrderAt(context, slot)
+    if (order) {
+      return `${number} đã có lệnh ${order} đang hoạt động: lệnh e2e chỉ được dọn ở đầu scripts/check.sh e2e (reset_e2e_work_orders); chạy lại qua check.sh.`
+    }
+  }
+  return null
+}
+
+/** Mở D2 ở ô của container và mở bộ chọn ô; nút phải bấm được (container chưa có lệnh). */
+async function openRealPicker(page: Page, slot: CellJson['slot']) {
+  await page.goto(`/bai/${slot.block_code}/${slot.bay}?o=${slot.row}-${slot.tier}`)
+  await expect(panel(page).locator('[data-slot="panel-slot"]')).toHaveText(slot.code)
+  await expect(
+    transferButton(page),
+    'container e2e chưa có lệnh: lệnh của lần chạy trước chỉ được dọn ở đầu scripts/check.sh e2e (reset_e2e_work_orders)',
+  ).not.toHaveAttribute('aria-disabled', 'true')
+  await transferButton(page).click()
+  await expect(pickerGrid(page).getByRole('gridcell').first()).toBeVisible()
+}
+
+/** Các ô tier 1 đạt (dạng `row-1`) trong lưới đang mở. */
+async function eligibleFloor(page: Page): Promise<string[]> {
+  const cells = await pickerGrid(page)
+    .locator('[data-slot="slot-picker-cell"][data-eligible="true"]')
+    .evaluateAll((items) => items.map((item) => item.getAttribute('data-cell') ?? ''))
+  return cells.filter((cell) => cell.endsWith('-1'))
+}
+
+test('API thật: hai Điều độ (hai context) cùng mở bộ chọn trên một trạng thái bãi, cho A và cho B, cùng chọn một ô trống; người gửi trước (B) nhận lệnh, người gửi sau (A) nhận SLOT_TAKEN, bỏ ô đang chọn và lưới tải lại (ô thành "Giữ chỗ")', async ({
+  browser,
+}) => {
+  test.setTimeout(60_000)
+  const first = await openAs(browser, 'DISPATCHER_ADMIN')
+  const second = await openAs(browser, 'DISPATCHER_ADMIN')
+  const a = await e2eSlot(first.context, NUMBER_A)
+  const b = await e2eSlot(first.context, NUMBER_B)
+  const skip = await busyReason(first.context, [
+    [NUMBER_A, a],
+    [NUMBER_B, b],
+  ])
+  if (skip) {
+    await first.context.close()
+    await second.context.close()
+  }
+  test.skip(skip !== null, skip ?? '')
+  expect(`${b.block_code}-${b.bay}`, 'A và B cùng một bay').toBe(`${a.block_code}-${a.bay}`)
+
+  // Cả hai bộ chọn cùng mở trên cùng một trạng thái bãi.
+  await Promise.all([openRealPicker(first.page, a), openRealPicker(second.page, b)])
+  const forB = await eligibleFloor(second.page)
+  const shared = (await eligibleFloor(first.page)).filter((cell) => forB.includes(cell))
+  expect(shared.length, 'có ô tier 1 trống đạt cho cả A và B').toBeGreaterThan(0)
+  const [row, tier] = shared[shared.length - 1].split('-').map(Number)
+  const target = `${a.block_code}-${a.bay}-${row}-${tier}`
+  for (const { page } of [first, second]) {
+    await pickCell(page, row, tier).click()
+    await expect(targetLine(page)).toHaveText(fill(yb.transfer.target, { slot: target }))
+  }
+
+  await submitButton(second.page).click()
+  await expect(toasts(second.page)).toHaveText(new RegExp(`dời EZEU 000002 1 sang ${target}\\.$`))
+  await expect(sectionCell(second.page, row, tier)).toHaveAccessibleName(`${target}, Giữ chỗ`)
+
+  await submitButton(first.page).click()
+  await expect(pickerError(first.page)).toHaveText(`Ô ${target} vừa được gán cho lệnh khác. Chọn ô khác.`)
+  await expect(targetLine(first.page)).toHaveText(yb.transfer.noTarget)
+  await expect(pickCell(first.page, row, tier)).toHaveAttribute('data-state', 'RESERVED')
+  await expect(pickCell(first.page, row, tier)).toHaveAttribute('aria-disabled', 'true')
+  await first.context.close()
+  await second.context.close()
+})
+
+test('API thật, luồng chính: Điều độ dời A sang một ô trống của bay e2e; toast có mã lệnh, ô đích "Giữ chỗ", nút "Dời container" aria-disabled kèm mã lệnh', async ({
+  browser,
+}) => {
+  test.setTimeout(60_000)
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const a = await e2eSlot(context, NUMBER_A)
+  const skip = await busyReason(context, [[NUMBER_A, a]])
+  if (skip) await context.close()
+  test.skip(skip !== null, skip ?? '')
+  await openRealPicker(page, a)
+  const floor = await eligibleFloor(page)
+  expect(floor.length, 'có ô tier 1 trống đạt cho A').toBeGreaterThan(0)
+  const [row, tier] = floor[0].split('-').map(Number)
+  const target = `${a.block_code}-${a.bay}-${row}-${tier}`
+  await pickCell(page, row, tier).click()
+  await submitButton(page).click()
+
+  await expect(toasts(page)).toHaveCount(1)
+  const text = (await toasts(page).textContent()) ?? ''
+  const code = /L-\d+/.exec(text)?.[0] ?? ''
+  expect(code, `toast có mã lệnh: ${text}`).not.toBe('')
+  expect(text).toBe(fill(yb.transfer.created, { code, number: 'EZEU 000001 6', slot: target }))
+  await expect(picker(page)).toHaveCount(0)
+  await expect(transferButton(page)).toBeFocused()
+  await expect(transferButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(transferButton(page)).toHaveAccessibleDescription(fill(yb.transfer.hasOrder, { code }))
+  await expect(sectionCell(page, row, tier)).toHaveAccessibleName(`${target}, Giữ chỗ`)
+  await sectionCell(page, row, tier).click()
+  await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(fill(yb.panel.reserved, { code }))
   await context.close()
 })

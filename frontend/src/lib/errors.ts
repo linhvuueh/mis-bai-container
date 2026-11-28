@@ -1,3 +1,4 @@
+import { readHcViolations, type HcViolation } from '@/lib/hc-violations'
 import i18n from '@/lib/i18n'
 
 // Chuyển lỗi về một dạng chung {code, message, fields} cho mọi màn (AD-27), dù lỗi đến
@@ -76,13 +77,23 @@ export class ApiError extends Error {
   readonly fields: FieldErrors
   /** Mã HTTP; null khi không tới được máy chủ. */
   readonly status: number | null
+  /** Vi phạm ràng buộc cứng `{code, message}` của 409 `HC_VIOLATION` (khóa `hc_violations` của
+   *  body), đúng thứ tự máy chủ trả; rỗng với lỗi khác. */
+  readonly hcViolations: HcViolation[]
 
-  constructor(init: { code: string; message: string; fields?: FieldErrors; status?: number | null }) {
+  constructor(init: {
+    code: string
+    message: string
+    fields?: FieldErrors
+    status?: number | null
+    hcViolations?: HcViolation[]
+  }) {
     super(init.message)
     this.name = 'ApiError'
     this.code = init.code
     this.fields = init.fields ?? {}
     this.status = init.status ?? null
+    this.hcViolations = init.hcViolations ?? []
   }
 }
 
@@ -136,7 +147,7 @@ export function fromAllauthResponse(status: number, body: unknown): ApiError {
   return new ApiError({ code: first.code.toUpperCase(), message: first.message, fields, status })
 }
 
-/** Lỗi của API Ninja: `{code, message, fields}` (mis/common/errors.py). */
+/** Lỗi của API Ninja: `{code, message, fields}`, kèm `hc_violations` khi có (mis/common/errors.py). */
 export function fromNinjaResponse(status: number, body: unknown): ApiError {
   if (
     typeof body === 'object' &&
@@ -152,6 +163,7 @@ export function fromNinjaResponse(status: number, body: unknown): ApiError {
       message: body.message,
       fields: fields ? (body.fields as FieldErrors) : {},
       status,
+      hcViolations: readHcViolations(body),
     })
   }
   return errorForStatus(status)

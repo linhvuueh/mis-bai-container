@@ -112,6 +112,9 @@ export function BayScreen({ me, code, bay, search }: { me: Me; code: string; bay
 
         {!query.error && (
           <CellPanel
+            me={me}
+            code={code}
+            bay={bay}
             cell={section && selected ? cellAt(section, selected) : null}
             loading={section === null && requested !== null}
           />

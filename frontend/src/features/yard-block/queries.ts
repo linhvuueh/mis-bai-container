@@ -13,6 +13,11 @@ export const yardBlockKeys = {
   allBays: ['yard-bay'] as const,
   block: (code: string) => ['yard-block', code] as const,
   bay: (code: string, bay: number) => ['yard-bay', code, bay] as const,
+  // Bộ chọn ô "Dời container" (GET /api/work-orders/transfer-slots): đánh giá một bay cho một
+  // container. Không poll: tải khi mở hay đổi block/bay, tải lại sau xung đột (409).
+  transferSlots: (containerId: number, block: string, bay: number) => ['transfer-slots', containerId, block, bay] as const,
+  /** Tiền tố mọi bay đã đánh giá cho một container (tải lại sau 409). */
+  transferSlotsOf: (containerId: number) => ['transfer-slots', containerId] as const,
 }
 
 export function useYardBlock(code: string): PolledQuery<YardBlockOut> {
