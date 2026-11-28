@@ -24,7 +24,8 @@ export function X1({ kind, me }: { kind: X1Kind; me: Me | null }) {
   const wide = useWide()
 
   if (me && !me.must_change_password) {
-    const home = homePathFor(me.role)
+    // Màn đầu theo độ rộng cửa sổ (GATE ≥ 1024px: G6, hẹp hơn: G1).
+    const home = homePathFor(me.role, wide)
     // Cùng độ rộng với màn đầu của vai trò, để nội dung không nhảy dưới cùng một top bar.
     return (
       <AppShell me={me} heading={heading} width={screenWidth(home)}>

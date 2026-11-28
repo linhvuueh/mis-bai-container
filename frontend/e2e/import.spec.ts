@@ -102,6 +102,8 @@ const CONTAINER_KIND = 'CONTAINERS'
 const CONTAINER_KIND_LABEL = 'Container'
 const YARD_KIND = 'YARD_INVENTORY'
 const YARD_KIND_LABEL = 'Tồn bãi ban đầu'
+/** Loại cờ hải quan (mis/gate/imports.py, story 3.5): Điều độ/Quản trị cũng dùng được ở D8. */
+const CUSTOMS_KIND_LABEL = 'Cờ hải quan'
 /** Tiêu đề cột của mẫu container (mis/containers/imports.py). */
 const CONTAINER_HEADER = [
   'Số container',
@@ -476,8 +478,9 @@ test('luồng thật container: D8 không chọn sẵn loại khi có nhiều lo
   const first = eziNumber(serial)
   const second = eziNumber(serial + 1)
 
-  // Nhiều loại đã đăng ký: ô "Loại dữ liệu" không chọn sẵn.
-  await expect(kindSelect(page).locator('option:not([disabled])')).toHaveText([CONTAINER_KIND_LABEL, KIND_LABEL, YARD_KIND_LABEL])
+  // Nhiều loại đã đăng ký (theo mã loại: CONTAINERS, CUSTOMS_STATUS, VESSEL_VISITS, YARD_INVENTORY): ô
+  // "Loại dữ liệu" không chọn sẵn.
+  await expect(kindSelect(page).locator('option:not([disabled])')).toHaveText([CONTAINER_KIND_LABEL, CUSTOMS_KIND_LABEL, KIND_LABEL, YARD_KIND_LABEL])
   await expect(kindSelect(page)).toHaveValue('')
   await expect(kindSelect(page).locator('option:checked')).toHaveText(im.kindPlaceholder)
   await kindSelect(page).selectOption(CONTAINER_KIND)

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Page } from '@playwright/test'
 
+import { WIDE_MIN_WIDTH } from '../src/features/shell/frame.ts'
 import {
   LOGIN_FAILURE_WAIT_TIMEOUT_MS,
   recordRunEnd,
@@ -37,12 +38,13 @@ const common = JSON.parse(
 // Tài khoản e2e không mang cờ phải đổi mật khẩu, tạo lại trước mỗi lần chạy bằng
 // manage.py reset_e2e_accounts với mật khẩu MIS_E2E_PASSWORD (.envs/.local/.django).
 // Không dùng tài khoản gốc: nó mang cờ, đăng nhập là sang bước đặt mật khẩu mới.
-// Vai trò GATE: màn đầu /cho-duyet (G1 · Chờ duyệt). Dưới 1024px header hiện trường có nút "Menu"
-// (menu toàn màn); từ 1024px là top bar (story 3.2 phần C), nên test đăng xuất từ menu toàn màn chạy ở
-// cỡ điện thoại (PHONE).
+// Vai trò GATE: màn đầu dưới 1024px là /cho-duyet (G1 · Chờ duyệt), từ 1024px là /import-co-hai-quan
+// (G6, story 3.5 phần B). Dưới 1024px header hiện trường có nút "Menu" (menu toàn màn); từ 1024px là top
+// bar (story 3.2 phần C), nên test đăng xuất từ menu toàn màn chạy ở cỡ điện thoại (PHONE).
 const DIRECT_USERNAME = 'e2e-vao-thang'
 const PHONE = { width: 390, height: 844 }
 const DIRECT_HOME = /\/cho-duyet$/
+const DIRECT_WIDE_HOME = /\/import-co-hai-quan$/
 const E2E_PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DIRECT_ROLE_LABEL = 'Cổng'
 // Tài khoản gốc do compose/local/django/start tạo từ cùng file env.
@@ -81,11 +83,16 @@ async function submitLogin(page: Page, username: string, password: string) {
   return response
 }
 
-/** Đăng nhập tài khoản e2e-vao-thang từ C2 và chờ tới màn đầu của GATE. */
+/** Màn đầu của GATE ở độ rộng hiện tại của trang. */
+function directHome(page: Page): RegExp {
+  return (page.viewportSize()?.width ?? 0) >= WIDE_MIN_WIDTH ? DIRECT_WIDE_HOME : DIRECT_HOME
+}
+
+/** Đăng nhập tài khoản e2e-vao-thang từ C2 và chờ tới màn đầu của GATE (theo độ rộng của trang). */
 async function loginDirect(page: Page) {
   await page.goto('/dang-nhap')
   await submitLogin(page, DIRECT_USERNAME, E2E_PASSWORD)
-  await expect(page).toHaveURL(DIRECT_HOME)
+  await expect(page).toHaveURL(directHome(page))
 }
 
 function fieldMenuButton(page: Page) {
@@ -281,9 +288,9 @@ test('đã đăng nhập ở tab khác thì gửi form C2 vào thẳng màn đ�
 
   await loginDirect(await context.newPage())
 
-  // allauth trả 409 (đã đăng nhập); src/lib/auth.ts dùng luôn phiên đó.
+  // allauth trả 409 (đã đăng nhập); src/lib/auth.ts dùng luôn phiên đó. Cỡ máy tính mặc định: G6.
   await submitLogin(page, DIRECT_USERNAME, E2E_PASSWORD)
-  await expect(page).toHaveURL(DIRECT_HOME)
+  await expect(page).toHaveURL(directHome(page))
 })
 
 test('máy chủ không trả lời: trang gốc về C2, X1 bản chưa đăng nhập, gửi form báo lỗi mạng', async ({

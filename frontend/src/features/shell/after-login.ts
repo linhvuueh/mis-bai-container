@@ -1,0 +1,51 @@
+import type { Role } from '@/client'
+import {
+  canView,
+  groupOfPath,
+  groupScreensFor,
+  homePathFor,
+  screenForPath,
+  type ScreenPath,
+} from '@/features/shell/screens'
+import { isWideNow } from '@/features/shell/use-frame'
+import { INITIAL_PASSWORD_PATH, type Me } from '@/lib/me'
+import { internalNextPath } from '@/lib/session'
+
+// Màn sau đăng nhập (story 1.4, 1.5): dùng ở C2, bước "Đặt mật khẩu mới" và trang gốc `/`. Tách khỏi
+// screens.ts để file đó thuần (test đơn vị import được); file này cần `internalNextPath` (đọc
+// `window.location`) và độ rộng cửa sổ lúc chuyển.
+
+/** Nơi đến sau đăng nhập, dùng được cho cả `navigate()` lẫn `redirect()`. Về `next`: router
+ *  đi theo `href` (giữ cả query), `to` là màn của nó (kiểu của router đòi có `to`). */
+export type LoginDestination =
+  | { to: typeof INITIAL_PASSWORD_PATH; search: { next?: string }; replace: true }
+  | { to: ScreenPath; href?: string; replace: true }
+
+/** `next` (story 1.5, quay lại đúng chỗ sau khi hết phiên) dùng được cho vai trò này: đường
+ *  dẫn nội bộ (`internalNextPath`) của một màn đã có (kể cả trang con của màn `nested`) mà
+ *  vai trò xem được. Đường dẫn của nhóm (`/quan-tri`) là màn đầu tiên của nhóm mà vai trò
+ *  xem được. Không thì null. */
+export function nextScreenFor(next: unknown, role: Role): { to: ScreenPath; href: string } | null {
+  const href = internalNextPath(next)
+  if (!href) return null
+  const pathname = href.split(/[?#]/, 1)[0]
+  const group = groupOfPath(pathname)
+  if (group) {
+    const first = groupScreensFor(group, role)[0]
+    return first ? { to: first, href: first } : null
+  }
+  const screen = screenForPath(pathname)
+  return screen && canView(screen, role) ? { to: screen, href } : null
+}
+
+/** Màn sau đăng nhập: còn cờ thì bước "Đặt mật khẩu mới" (mang theo `next` để lưu xong thì
+ *  về đó); không thì `next` nếu vai trò xem được (`nextScreenFor`), còn lại là màn đầu của
+ *  vai trò ở độ rộng cửa sổ (`wide`, mặc định đọc ngay lúc gọi: GATE ≥ 1024px vào G6, hẹp hơn vào
+ *  G1). Gọi đúng lúc chuyển màn, không lưu kết quả từ trước. */
+export function pathAfterLogin(me: Me, next?: unknown, wide: boolean = isWideNow()): LoginDestination {
+  if (me.must_change_password) {
+    return { to: INITIAL_PASSWORD_PATH, search: { next: internalNextPath(next) ?? undefined }, replace: true }
+  }
+  const screen = nextScreenFor(next, me.role)
+  return screen ? { ...screen, replace: true } : { to: homePathFor(me.role, wide), replace: true }
+}

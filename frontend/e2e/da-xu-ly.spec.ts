@@ -54,7 +54,8 @@ const MINE_URL = /\/da-xu-ly\?loc=cua-toi$/
 type RoleKey = 'CUSTOMER' | 'GATE'
 const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich' },
-  GATE: { username: 'e2e-vao-thang', home: '/cho-duyet' },
+  // Đăng nhập ở cỡ máy tính: GATE từ 1024px vào G6 (story 3.5 phần B).
+  GATE: { username: 'e2e-vao-thang', home: '/import-co-hai-quan' },
 }
 
 const cookies = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageState']>>['cookies']>()
@@ -221,12 +222,12 @@ test('máy tính 1280×800: nav-pill "Đã xử lý" đang chọn sau "Chờ duy
   const seen = await mockDecided(page, () => ({ items: [APPROVED_MINE, REJECTED_OTHER], count: 5 }))
   await page.goto('/da-xu-ly')
   await expect(heading(page)).toHaveText(screens['da-xu-ly'])
-
-  // Nav-pill: "Chờ duyệt (n)", "Đã xử lý", "Container" (G5, story 3.4 phần B); mục đang chọn là "Đã xử lý".
+  // Nav-pill: "Import cờ hải quan" (G6, story 3.5 phần B), "Chờ duyệt (n)", "Đã xử lý", "Container" (G5, story
+  // 3.4 phần B); mục đang chọn là "Đã xử lý".
   const pills = mainNav(page).getByRole('link')
-  await expect(pills).toHaveText([/^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
-  await expect(pills.nth(1)).toHaveAttribute('aria-current', 'page')
-  await expect(pills.first()).not.toHaveAttribute('aria-current', 'page')
+  await expect(pills).toHaveText([screens['import-co-hai-quan'], /^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
+  await expect(pills.nth(2)).toHaveAttribute('aria-current', 'page')
+  for (const index of [0, 1, 3]) await expect(pills.nth(index)).not.toHaveAttribute('aria-current', 'page')
   await expect(menuButton(page)).toHaveCount(0)
 
   // Yêu cầu đúng: hai trạng thái đã quyết, mới xử lý trước, 200 dòng, không lọc "của tôi".

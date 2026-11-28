@@ -6,6 +6,9 @@
 // - `loc`: chỉ nhận `loi` (chỉ dòng lỗi); không có là mọi dòng.
 // - `trang`: trang của bảng xem trước (100 dòng một trang, phân trang ở máy khách), từ 2.
 // Giá trị sai bị bỏ, như các màn khác.
+//
+// G6 · Import cờ hải quan (/import-co-hai-quan, GATE) dùng cùng luật, bỏ `loai` (loại cố định):
+// `?lan=<id>&loc=loi&trang=<n>`.
 
 export interface ImportSearch {
   loai?: string
@@ -29,6 +32,16 @@ export function validateImportSearch(search: Record<string, unknown>): ImportSea
     loc: search.loc === 'loi' ? 'loi' : undefined,
     trang: page !== undefined && page > 1 ? page : undefined,
   }
+}
+
+/** Search params của màn import một loại cố định (G6): như D8, không có `loai`. */
+export type FixedKindImportSearch = Omit<ImportSearch, 'loai'>
+
+/** `validateSearch` của `/import-co-hai-quan`: cùng luật với D8, bỏ `loai` (có trên URL cũng không
+ *  dùng). Mọi khóa đều được ghi rõ, kể cả undefined. */
+export function validateFixedKindImportSearch(search: Record<string, unknown>): FixedKindImportSearch {
+  const { lan, loc, trang } = validateImportSearch(search)
+  return { lan, loc, trang }
 }
 
 function asPositiveInt(value: unknown): number | undefined {

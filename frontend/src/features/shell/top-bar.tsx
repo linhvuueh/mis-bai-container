@@ -9,6 +9,7 @@ import { ContainerSearch } from '@/features/shell/container-search'
 import { canView, isUnder, navItemsFor } from '@/features/shell/screens'
 import { SessionWarningDialog } from '@/features/shell/session-warning'
 import { ThemeToggle } from '@/features/shell/theme-toggle'
+import { useWide } from '@/features/shell/use-frame'
 import { useSignOut } from '@/features/shell/use-sign-out'
 import { toApiError } from '@/lib/errors'
 import { accountLine } from '@/lib/account-line'
@@ -19,10 +20,12 @@ import { cn } from '@/lib/utils'
 // demo", nav-pill, ô tìm container (story 2.9, chỉ với vai trò mở được D7; phím `/`,
 // src/features/shell/container-search.tsx), Sáng/Tối, nút tài khoản mở menu có "Đăng xuất". Dính
 // trên cùng, nền canvas đặc, viền dưới 1px line. GATE trên máy tính (≥ 1024px, story 3.2 phần C) cũng
-// dùng top bar này: nav-pill "Chờ duyệt (n)", n là số giao dịch chờ duyệt (src/features/gate-transactions/
-// pending-count.ts, chỉ poll khi top bar đang hiện; chưa có số hoặc số đã cũ thì chỉ "Chờ duyệt"); GATE
-// không có ô tìm container. Chưa có nút "Thêm" và "Menu" (hoãn tới sau khi
-// nộp, xem deferred-work.md: tối đa ba mục vẫn vừa top bar).
+// dùng top bar này: nav-pill "Import cờ hải quan · Chờ duyệt (n) · Đã xử lý · Container" (G6 đứng đầu,
+// story 3.5 phần B; mục `wideOnly` của screens.ts chỉ có ở đây), n là số giao dịch chờ duyệt, gắn với
+// mục /cho-duyet chứ không theo vị trí (src/features/gate-transactions/pending-count.ts, chỉ poll khi
+// top bar đang hiện; chưa có số hoặc số đã cũ thì chỉ "Chờ duyệt"); GATE không có ô tìm container.
+// Chưa có nút "Thêm" và "Menu" (hoãn tới sau khi nộp, xem deferred-work.md). Với bốn mục của GATE, ở
+// 1024px nhóm Sáng/Tối và nút tài khoản xuống dòng thứ hai (không cuộn ngang).
 // Hẹp thì các nhóm xuống dòng theo đúng thứ tự đọc, không cuộn ngang. Dialog cảnh báo sắp
 // hết phiên (story 1.5) thuộc top bar.
 
@@ -33,6 +36,9 @@ export function TopBar({ me }: { me: Me }) {
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   // Số của mục "Chờ duyệt": chỉ với vai trò có màn G1 (GATE), chỉ khi top bar đang hiện.
   const pendingCount = usePendingCount(canView('/cho-duyet', me.role))
+  // Mục `wideOnly` (G6 của GATE) chỉ có khi cửa sổ ≥ 1024px. Top bar của GATE chỉ hiện từ mốc đó; các
+  // vai trò khác chưa có mục `wideOnly` nào.
+  const wide = useWide()
 
   return (
     <header ref={headerRef} className="sticky top-0 z-20 border-b border-line bg-canvas">
@@ -44,7 +50,7 @@ export function TopBar({ me }: { me: Me }) {
 
         <nav aria-label={t('shell.mainNav')} className="min-w-0">
           <ul className="inline-flex max-w-full gap-0.5 rounded-full bg-panel p-1">
-            {navItemsFor(me.role).map((item) => (
+            {navItemsFor(me.role, wide).map((item) => (
               <li key={item.key} className="min-w-0">
                 {/* Router tự đặt aria-current="page" cho link khớp đường dẫn đang mở; mục của
                     nhóm (Quản trị) thì đặt tay theo tiền tố, đúng với mọi /quan-tri/*. */}

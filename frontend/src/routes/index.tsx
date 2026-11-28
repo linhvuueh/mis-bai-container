@@ -1,11 +1,12 @@
 import { createFileRoute, redirect } from '@tanstack/react-router'
 
-import { pathAfterLogin } from '@/features/shell/screens'
+import { pathAfterLogin } from '@/features/shell/after-login'
 import { getMe, type Me } from '@/lib/me'
 import { loginTarget } from '@/lib/session'
 
 // Chưa có landing (Epic 9): trang gốc chuyển tới C2; đã đăng nhập thì tới màn sau đăng
-// nhập (màn đầu của vai trò, hoặc bước "Đặt mật khẩu mới" nếu còn cờ).
+// nhập (màn đầu của vai trò theo độ rộng cửa sổ lúc chuyển, GATE ≥ 1024px vào G6; hoặc bước "Đặt
+// mật khẩu mới" nếu còn cờ).
 export const Route = createFileRoute('/')({
   beforeLoad: async ({ location }) => {
     let me: Me | null = null

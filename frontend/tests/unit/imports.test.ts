@@ -3,10 +3,11 @@ import { describe, test } from 'node:test'
 
 import type { ImportRowOut } from '../../src/client/types.gen.ts'
 import { fileProblem, previewPage, sizeParts } from '../../src/features/imports/rules.ts'
-import { validateImportSearch } from '../../src/features/imports/search.ts'
+import { validateFixedKindImportSearch, validateImportSearch } from '../../src/features/imports/search.ts'
 
 // Test đơn vị luật ở máy khách của D8 · Import (story 2.10 phần C): URL (search.ts), phân trang bảng
-// xem trước, kiểm file trước khi gửi, dung lượng file đã chọn (rules.ts).
+// xem trước, kiểm file trước khi gửi, dung lượng file đã chọn (rules.ts). URL của G6 · Import cờ hải
+// quan (story 3.5 phần B): như D8, không có `loai`.
 
 function row(n: number, status: ImportRowOut['status']): ImportRowOut {
   return { row: n, status, action: status === 'VALID' ? 'CREATE' : null, values: {}, errors: [] }
@@ -48,6 +49,23 @@ describe('validateImportSearch', () => {
     assert.equal(validateImportSearch({ trang: 'x' }).trang, undefined)
     assert.equal(validateImportSearch({ loc: 'LOI' }).loc, undefined)
     assert.equal(validateImportSearch({ loc: 'tat-ca' }).loc, undefined)
+  })
+})
+
+describe('validateFixedKindImportSearch (G6)', () => {
+  test('cùng luật với D8 cho lan, loc, trang; không có khóa loai, kể cả khi URL có', () => {
+    const search = validateFixedKindImportSearch({ loai: 'VESSEL_VISITS', lan: '12', loc: 'loi', trang: 3 })
+    assert.deepEqual(search, { lan: 12, loc: 'loi', trang: 3 })
+    assert.equal(Object.hasOwn(search, 'loai'), false)
+  })
+
+  test('giá trị sai bị bỏ, mọi khóa vẫn ghi rõ (undefined)', () => {
+    assert.deepEqual(validateFixedKindImportSearch({ lan: '01', loc: 'LOI', trang: 1 }), {
+      lan: undefined,
+      loc: undefined,
+      trang: undefined,
+    })
+    assert.deepEqual(validateFixedKindImportSearch({}), { lan: undefined, loc: undefined, trang: undefined })
   })
 })
 

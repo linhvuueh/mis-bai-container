@@ -8,7 +8,7 @@ import { setInitialPassword } from '@/client'
 import { Button } from '@/components/ui/button'
 import { InputField } from '@/components/ui/input-field'
 import { AuthFrame } from '@/features/auth/auth-frame'
-import { pathAfterLogin } from '@/features/shell/screens'
+import { pathAfterLogin } from '@/features/shell/after-login'
 import { unwrap } from '@/lib/api'
 import { logout } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/document-title'
@@ -71,8 +71,8 @@ function InitialPasswordPage() {
   const router = useRouter()
   const queryClient = useQueryClient()
   // Cờ đã tắt (vừa lưu, hoặc đã lưu ở tab khác): về `next` nếu vai trò xem được, không thì
-  // màn đầu.
-  const afterSave = pathAfterLogin({ ...me, must_change_password: false }, next)
+  // màn đầu (theo độ rộng cửa sổ lúc chuyển, nên tính ngay lúc đi).
+  const afterSave = () => pathAfterLogin({ ...me, must_change_password: false }, next)
 
   const headingRef = useRef<HTMLHeadingElement>(null)
   const summaryRef = useRef<HTMLDivElement>(null)
@@ -109,13 +109,13 @@ function InitialPasswordPage() {
 
   const save = useMutation({
     mutationFn: (body: Record<Field, string>) => unwrap(setInitialPassword({ body })),
-    onSuccess: () => navigate(afterSave),
+    onSuccess: () => navigate(afterSave()),
     onError: async (error) => {
       const apiError = toApiError(error)
       // Cờ đã tắt (ví dụ đã lưu ở tab khác): vào màn sau đăng nhập. Chỉ PERMISSION_DENIED;
       // CSRF_FAILED (cũng 403) hiện message "tải lại trang" trong dòng tổng như lỗi khác.
       if (apiError.code === ErrorCode.PERMISSION_DENIED) {
-        await navigate(afterSave)
+        await navigate(afterSave())
         return
       }
       // Phiên đã hết hoặc bị hủy (401: NOT_AUTHENTICATED, SESSION_EXPIRED): đăng nhập lại;

@@ -1,6 +1,7 @@
-import type { Role } from '@/client'
-import { INITIAL_PASSWORD_PATH, type Me } from '@/lib/me'
-import { internalNextPath } from '@/lib/session'
+// Đường dẫn tương đối, chỉ nhập kiểu: test đơn vị (tests/unit/screens.test.ts, tsconfig.node.json không
+// có alias `@/`) import file này. Giữ file thuần: màn sau đăng nhập (`pathAfterLogin`, cần
+// src/lib/session.ts) ở src/features/shell/after-login.ts.
+import type { Role } from '../../client/types.gen.ts'
 
 // Nguồn sự thật duy nhất cho các màn theo vai trò (UX-DR8, story 1.4): đường dẫn, h1, khung
 // và mục menu. Đây là cấu hình giao diện, không phải bản chép ma trận quyền: màn đầu chưa
@@ -9,7 +10,8 @@ import { internalNextPath } from '@/lib/session'
 // hành động theo `permissions`.
 
 // Khung của màn (top bar hay header hiện trường) theo vai trò và độ rộng: src/features/shell/frame.ts
-// (luật) và use-frame.ts (hook).
+// (luật) và use-frame.ts (hook). Mục menu (`navItemsFor`) và màn đầu (`homePathFor`) cũng theo độ
+// rộng: `wide` là cửa sổ ≥ 1024px (`WIDE_QUERY` của frame.ts).
 
 /** Nhóm nhiều màn dưới một mục menu, có subnav riêng (UX-DR7, UX-DR8). */
 export const NAV_GROUPS = {
@@ -31,6 +33,9 @@ interface Screen {
   /** Các đường dẫn con (trang tạo, trang sửa) thuộc màn này: cùng vai trò, cùng mục đang
    *  chọn, dùng được làm `next` sau đăng nhập. */
   nested?: true
+  /** Mục menu chỉ hiện khi cửa sổ rộng (≥ 1024px, top bar). Màn vẫn mở được ở mọi độ rộng (link,
+   *  URL gõ tay, `next` sau đăng nhập), trong khung của độ rộng đó. */
+  wideOnly?: true
 }
 
 /** Các màn đã có, theo thứ tự mục menu (mục của nhóm đứng ở vị trí màn đầu tiên của nhóm). */
@@ -44,16 +49,22 @@ export const SCREENS = {
   // `get_truck_visit`). Hai API còn cho GATE, Điều độ/Quản trị, Quản lý, nhưng màn của họ (D6) ở
   // epic sau.
   '/luot-xe': { titleKey: 'shell.screens.luot-xe', roles: ['CUSTOMER'], width: 'page', nested: true },
-  // G1 · Chờ duyệt (story 3.2 phần B), màn đầu của GATE ở mọi độ rộng cho tới Epic 5: cùng vai trò
+  // G6 · Import cờ hải quan (story 3.5 phần B), mục đầu của GATE trên máy tính và màn đầu của GATE từ
+  // 1024px (`ROLE_HOMES`): cùng luồng với D8, khóa vào loại `CUSTOMS_STATUS`. API import
+  // (`list_import_kinds`, `start_import`, `get_import`, `commit_import`, …) còn cho Điều độ/Quản trị
+  // (màn của họ là D8); máy chủ chỉ cho GATE loại cờ hải quan. Mục menu chỉ có trên top bar
+  // (`wideOnly`), không có ở header hiện trường; GATE mở URL này trên điện thoại vẫn xem được.
+  '/import-co-hai-quan': { titleKey: 'shell.screens.import-co-hai-quan', roles: ['GATE'], width: 'page', wideOnly: true },
+  // G1 · Chờ duyệt (story 3.2 phần B), màn đầu của GATE dưới 1024px cho tới Epic 5: cùng vai trò
   // với các dòng `approve_gate_transaction`, `reject_gate_transaction` của ma trận quyền. Hồ sơ
-  // /cho-duyet/<id> là trang con (`nested`). Mục "Chờ duyệt (n)" ở menu toàn màn hiện trường
+  // /cho-duyet/<id> là trang con (`nested`). Mục "Chờ duyệt (n)" ở header hiện trường
   // (src/features/shell/field-header.tsx) và ở nav-pill của top bar khi GATE dùng máy tính (story 3.2
   // phần C, src/features/shell/top-bar.tsx). `width` chỉ dùng ở khung máy tính.
   '/cho-duyet': { titleKey: 'shell.screens.cho-duyet', roles: ['GATE'], width: 'page', nested: true },
   // Đã xử lý (story 3.2 phần D), ngay sau "Chờ duyệt": GATE xem lại giao dịch đã duyệt hoặc từ chối,
   // mới xử lý trước, lọc "Của tôi / Tất cả" (`?loc=cua-toi`). Chỉ đọc `list_gate_transactions` (API còn
   // cho Khách hàng, Điều độ/Quản trị, Quản lý, nhưng màn này chỉ của GATE; S3 Nhật ký không mở cho
-  // GATE). Không phải màn đầu: GATE vẫn vào /cho-duyet.
+  // GATE). Không phải màn đầu.
   '/da-xu-ly': { titleKey: 'shell.screens.da-xu-ly', roles: ['GATE'], width: 'page' },
   // G5 · Container (story 3.4 phần B), ngay sau "Đã xử lý": GATE tra một số container (ô số dùng
   // chung), kết quả /tra-cuu-container/<số> là trang con (`nested`; đọc `get_container`). Cờ hải quan
@@ -94,8 +105,9 @@ export const SCREENS = {
     nested: true,
   },
   // D8 · Import (story 2.10 phần C), ngay sau "Tàu/chuyến" (thứ tự UX: D4, D8, D9, D10, D11): chỉ
-  // Điều độ/Quản trị, cùng tập vai trò với các dòng `start_import`, `get_import`, `commit_import`
-  // của ma trận quyền. Lần import, loại, bộ lọc và trang nằm trong search params.
+  // Điều độ/Quản trị, dùng mọi loại import. Các dòng `start_import`, `get_import`, `commit_import`
+  // của ma trận quyền còn cho GATE (story 3.5 phần A, máy chủ chỉ cho loại cờ hải quan), nhưng màn của
+  // GATE là G6 /import-co-hai-quan. Lần import, loại, bộ lọc và trang nằm trong search params.
   '/quan-tri/import': {
     titleKey: 'shell.screens.import',
     roles: ['DISPATCHER_ADMIN'],
@@ -137,43 +149,31 @@ export const SCREENS = {
 
 export type ScreenPath = keyof typeof SCREENS
 
-/** Màn đầu của từng vai trò (K1, màn đầu GATE, R1, D1, S1), ở mọi độ rộng. */
-export const ROLE_SHELLS = {
-  CUSTOMER: { home: '/giao-dich' },
-  GATE: { home: '/cho-duyet' },
-  RTG_OPERATOR: { home: '/cabin' },
-  DISPATCHER_ADMIN: { home: '/bai' },
+/** Màn đầu của từng vai trò (K1, màn đầu GATE, R1, D1, S1) khi cửa sổ hẹp (< 1024px) và khi rộng
+ *  (≥ 1024px). Chỉ GATE khác nhau: điện thoại ở làn vào G1 · Chờ duyệt, máy tính ở nhà điều hành vào
+ *  G6 · Import cờ hải quan (story 3.5 phần B). */
+export const ROLE_HOMES = {
+  CUSTOMER: { narrow: '/giao-dich', wide: '/giao-dich' },
+  GATE: { narrow: '/cho-duyet', wide: '/import-co-hai-quan' },
+  RTG_OPERATOR: { narrow: '/cabin', wide: '/cabin' },
+  DISPATCHER_ADMIN: { narrow: '/bai', wide: '/bai' },
   // Quản lý vào D1 cho tới khi có S1 (Epic 8); /bao-cao vẫn là một mục menu.
-  MANAGER: { home: '/bai' },
-} as const satisfies Record<Role, { home: ScreenPath }>
+  MANAGER: { narrow: '/bai', wide: '/bai' },
+} as const satisfies Record<Role, { narrow: ScreenPath; wide: ScreenPath }>
 
-export type HomePath = (typeof ROLE_SHELLS)[Role]['home']
+export type HomePath = (typeof ROLE_HOMES)[Role]['narrow' | 'wide']
 
-export function homePathFor(role: Role): HomePath {
-  return ROLE_SHELLS[role].home
+/** Màn đầu của vai trò ở độ rộng `wide` (cửa sổ ≥ 1024px). Ngoài React, độ rộng đọc lúc chuyển màn
+ *  (`isWideNow`, src/features/shell/use-frame.ts); trong React đọc qua `useWide`. */
+export function homePathFor(role: Role, wide: boolean): HomePath {
+  return ROLE_HOMES[role][wide ? 'wide' : 'narrow']
 }
 
-/** Nơi đến sau đăng nhập, dùng được cho cả `navigate()` lẫn `redirect()`. Về `next`: router
- *  đi theo `href` (giữ cả query), `to` là màn của nó (kiểu của router đòi có `to`). */
-export type LoginDestination =
-  | { to: typeof INITIAL_PASSWORD_PATH; search: { next?: string }; replace: true }
-  | { to: ScreenPath; href?: string; replace: true }
-
-/** `next` (story 1.5, quay lại đúng chỗ sau khi hết phiên) dùng được cho vai trò này: đường
- *  dẫn nội bộ (`internalNextPath`) của một màn đã có (kể cả trang con của màn `nested`) mà
- *  vai trò xem được. Đường dẫn của nhóm (`/quan-tri`) là màn đầu tiên của nhóm mà vai trò
- *  xem được. Không thì null. */
-export function nextScreenFor(next: unknown, role: Role): { to: ScreenPath; href: string } | null {
-  const href = internalNextPath(next)
-  if (!href) return null
-  const pathname = href.split(/[?#]/, 1)[0]
-  const group = groupOfPath(pathname)
-  if (group) {
-    const first = groupScreensFor(group, role)[0]
-    return first ? { to: first, href: first } : null
-  }
-  const screen = screenForPath(pathname)
-  return screen && canView(screen, role) ? { to: screen, href } : null
+/** Nhóm có đường dẫn đúng bằng `pathname` (trang chuyển hướng của nhóm, vd. `/quan-tri`); không
+ *  thì null. */
+export function groupOfPath(pathname: string): NavGroup | null {
+  const groups = Object.keys(NAV_GROUPS) as NavGroup[]
+  return groups.find((group) => NAV_GROUPS[group].path === pathname) ?? null
 }
 
 function isScreenPath(path: string): path is ScreenPath {
@@ -197,12 +197,6 @@ export function isUnder(pathname: string, prefix: string): boolean {
   return pathname === prefix || pathname.startsWith(`${prefix}/`)
 }
 
-/** Nhóm có đường dẫn đúng bằng `pathname` (trang chuyển hướng của nhóm). */
-function groupOfPath(pathname: string): NavGroup | null {
-  const groups = Object.keys(NAV_GROUPS) as NavGroup[]
-  return groups.find((group) => NAV_GROUPS[group].path === pathname) ?? null
-}
-
 /** Các màn của nhóm mà vai trò xem được, theo thứ tự (mục subnav; màn đầu tiên là nơi đường
  *  dẫn của nhóm chuyển tới). Rỗng thì vai trò không có mục menu của nhóm. */
 export function groupScreensFor(group: NavGroup, role: Role): ScreenPath[] {
@@ -210,17 +204,6 @@ export function groupScreensFor(group: NavGroup, role: Role): ScreenPath[] {
     const screen: Screen = SCREENS[path]
     return screen.group === group && canView(path, role)
   })
-}
-
-/** Màn sau đăng nhập: còn cờ thì bước "Đặt mật khẩu mới" (mang theo `next` để lưu xong thì
- *  về đó); không thì `next` nếu vai trò xem được (`nextScreenFor`), còn lại là màn đầu của
- *  vai trò. */
-export function pathAfterLogin(me: Me, next?: unknown): LoginDestination {
-  if (me.must_change_password) {
-    return { to: INITIAL_PASSWORD_PATH, search: { next: internalNextPath(next) ?? undefined }, replace: true }
-  }
-  const screen = nextScreenFor(next, me.role)
-  return screen ? { ...screen, replace: true } : { to: homePathFor(me.role), replace: true }
 }
 
 /** Độ rộng vùng nội dung của màn (mặc định `full`). */
@@ -243,14 +226,16 @@ export interface NavItem {
   prefix?: string
 }
 
-/** Mục menu của vai trò: chỉ các màn đã có mà vai trò được xem (không có mục xám). Các màn
- *  của một nhóm gộp thành một mục nhãn riêng, đặt ở vị trí màn đầu tiên của nhóm; nhóm không
- *  có màn nào vai trò xem được thì không có mục. */
-export function navItemsFor(role: Role): NavItem[] {
+/** Mục menu của vai trò ở độ rộng `wide` (cửa sổ ≥ 1024px): chỉ các màn đã có mà vai trò được xem
+ *  (không có mục xám); màn `wideOnly` chỉ có mục khi rộng. Các màn của một nhóm gộp thành một mục
+ *  nhãn riêng, đặt ở vị trí màn đầu tiên của nhóm; nhóm không có màn nào vai trò xem được thì không
+ *  có mục. */
+export function navItemsFor(role: Role, wide: boolean): NavItem[] {
   const items: NavItem[] = []
   for (const path of Object.keys(SCREENS) as ScreenPath[]) {
     if (!canView(path, role)) continue
     const screen: Screen = SCREENS[path]
+    if (screen.wideOnly && !wide) continue
     if (screen.group) {
       const group = NAV_GROUPS[screen.group]
       if (!items.some((item) => item.key === screen.group)) {

@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { InputField } from '@/components/ui/input-field'
 import { AuthFrame } from '@/features/auth/auth-frame'
-import { pathAfterLogin } from '@/features/shell/screens'
+import { pathAfterLogin } from '@/features/shell/after-login'
 import { login } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/document-title'
 import { ErrorCode, errorForStatus, toApiError, type ApiError } from '@/lib/errors'
@@ -17,8 +17,8 @@ import { internalNextPath, wholeMinutes } from '@/lib/session'
 
 // C2 · Đăng nhập, trong khung C2 dùng chung (src/features/auth/auth-frame.tsx). Đăng nhập
 // xong thì đi theo cờ của GET /api/me: còn cờ phải đổi mật khẩu thì sang bước "Đặt mật
-// khẩu mới", không thì về `next` (nếu vai trò xem được) hoặc màn đầu của vai trò
-// (src/features/shell/screens.ts). Sau khi hết phiên (story 1.5), bộ theo dõi phiên mở C2
+// khẩu mới", không thì về `next` (nếu vai trò xem được) hoặc màn đầu của vai trò theo độ rộng cửa sổ
+// (src/features/shell/after-login.ts). Sau khi hết phiên (story 1.5), bộ theo dõi phiên mở C2
 // với `?next=<màn đang mở>&het-phien=1`: C2 hiện thông điệp hết phiên (mock trạng thái d).
 
 type EntryPoint = 'noi-bo' | 'khach-hang'

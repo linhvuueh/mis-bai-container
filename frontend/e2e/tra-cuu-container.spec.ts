@@ -49,7 +49,8 @@ const DESKTOP = { width: 1280, height: 800 }
 
 type RoleKey = 'GATE' | 'CUSTOMER'
 const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
-  GATE: { username: 'e2e-vao-thang', home: '/cho-duyet' },
+  // Đăng nhập ở cỡ máy tính: GATE từ 1024px vào G6 (story 3.5 phần B).
+  GATE: { username: 'e2e-vao-thang', home: '/import-co-hai-quan' },
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich' },
 }
 const cookies = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageState']>>['cookies']>()
@@ -702,8 +703,9 @@ test('máy tính 1280×800: nav-pill "Container" sau "Đã xử lý" đang chọ
   await mockFacts(page, { alerts: [] })
   await page.goto('/tra-cuu-container')
   const pills = mainNav(page).getByRole('link')
-  await expect(pills).toHaveText([/^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
-  await expect(pills.nth(2)).toHaveAttribute('aria-current', 'page')
+  // "Import cờ hải quan" (G6, story 3.5 phần B) đứng đầu.
+  await expect(pills).toHaveText([screens['import-co-hai-quan'], /^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
+  await expect(pills.nth(3)).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('searchbox')).toHaveCount(0)
   // Nút "Tra cứu" thẳng hàng với ô nhập.
   const input = (await numberInput(page).boundingBox())!
@@ -712,7 +714,7 @@ test('máy tính 1280×800: nav-pill "Container" sau "Đã xử lý" đang chọ
 
   await lookUp(page, NUMBER)
   await expect(resultNumber(page)).toHaveCSS('font-size', '22px')
-  await expect(pills.nth(2)).toHaveAttribute('aria-current', 'page')
+  await expect(pills.nth(3)).toHaveAttribute('aria-current', 'page')
   await openCustoms(page).click()
   // Máy tính: không có nút hiện trường 56px hay thanh đáy cố định.
   await expect(page.locator('[data-slot="field-action-bar"]')).toHaveCount(0)

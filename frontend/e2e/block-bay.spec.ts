@@ -58,7 +58,8 @@ type RoleKey = 'GATE' | 'DISPATCHER_ADMIN' | 'MANAGER'
 const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
   MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
-  GATE: { username: 'e2e-vao-thang', home: '/cho-duyet' },
+  // Đăng nhập ở cỡ máy tính: GATE từ 1024px vào G6 (story 3.5 phần B).
+  GATE: { username: 'e2e-vao-thang', home: '/import-co-hai-quan' },
 }
 
 const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''

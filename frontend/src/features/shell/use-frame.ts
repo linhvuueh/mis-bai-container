@@ -14,6 +14,12 @@ export function useWide(): boolean {
   return useMediaQuery(WIDE_QUERY)
 }
 
+/** Cửa sổ rộng từ 1024px ngay lúc gọi, ngoài React (vd. `beforeLoad`, lúc chuyển tới màn đầu sau
+ *  đăng nhập: src/features/shell/after-login.ts). */
+export function isWideNow(): boolean {
+  return window.matchMedia(WIDE_QUERY).matches
+}
+
 /** Khung của vai trò ở độ rộng cửa sổ hiện tại. */
 export function useFrame(role: Role): Frame {
   return frameFor(role, useWide())

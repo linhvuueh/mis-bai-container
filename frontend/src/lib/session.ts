@@ -372,7 +372,7 @@ export function useSessionWarning(): SessionWarningState & { extend: () => Promi
 
 /** `next` hợp lệ: đường dẫn nội bộ bắt đầu bằng đúng một dấu `/`, không có `//`, không có
  *  scheme, không có ký tự điều khiển hay `\` (trình duyệt đổi `\` thành `/`), không phải C2.
- *  Sai thì null. Màn có tồn tại và vai trò có xem được không thì src/features/shell/screens.ts
+ *  Sai thì null. Màn có tồn tại và vai trò có xem được không thì src/features/shell/after-login.ts
  *  xét tiếp (`nextScreenFor`). */
 export function internalNextPath(value: unknown): string | null {
   if (typeof value !== 'string' || !value.startsWith('/') || value.includes('//')) return null

@@ -5,7 +5,7 @@ import { ApiError } from '@/lib/errors'
 // Người dùng đang đăng nhập theo GET /api/me (thuộc `reporting`): tên, vai trò, cờ phải
 // đặt mật khẩu mới, `permissions` (danh sách operation_id vai trò được gọi, sinh từ ma
 // trận ở máy chủ). Route gọi lại mỗi lần vào (không cache). Màn sau đăng nhập
-// (`pathAfterLogin`) nằm ở src/features/shell/screens.ts: src/lib không import features.
+// (`pathAfterLogin`) nằm ở src/features/shell/after-login.ts: src/lib không import features.
 
 export type Me = MeOut
 

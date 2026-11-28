@@ -467,10 +467,10 @@ test('AC, người bị khóa: tài khoản Cổng đang đăng nhập ở trìn
   const { context, page } = await openAdmin(browser)
   const created = await createStaff(page, 'GATE', 'Trần Văn Cổng')
 
-  // Người dùng Cổng đăng nhập ở trình duyệt khác và đang ở màn đầu.
+  // Người dùng Cổng đăng nhập ở trình duyệt khác và đang ở màn đầu (cỡ máy tính: G6, story 3.5 phần B).
   const user = await browser.newContext({ viewport: DESKTOP })
   const userPage = await user.newPage()
-  const password = await activate(userPage, created.username, created.password, /\/cho-duyet$/)
+  const password = await activate(userPage, created.username, created.password, /\/import-co-hai-quan$/)
 
   // Điều độ/Quản trị khóa trên D11.
   await page.reload()
@@ -494,7 +494,7 @@ test('AC, người bị khóa: tài khoản Cổng đang đăng nhập ở trìn
   await panelButton(page, actions.unlock.submit).click()
   await expect(statusCell(page, created.username)).toHaveText(accounts.status.ACTIVE)
   await login(userPage, created.username, password)
-  await expect(userPage).toHaveURL(/\/cho-duyet$/)
+  await expect(userPage).toHaveURL(/\/import-co-hai-quan$/)
   await user.close()
   await context.close()
 })

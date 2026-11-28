@@ -92,7 +92,8 @@ const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
   MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich' },
-  GATE: { username: 'e2e-vao-thang', home: '/cho-duyet' },
+  // Đăng nhập ở cỡ máy tính: GATE từ 1024px vào G6 (story 3.5 phần B).
+  GATE: { username: 'e2e-vao-thang', home: '/import-co-hai-quan' },
   RTG_OPERATOR: { username: 'e2e-rtg', home: '/cabin' },
 }
 const OTHER_ROLES: readonly RoleKey[] = ['GATE', 'RTG_OPERATOR', 'CUSTOMER']

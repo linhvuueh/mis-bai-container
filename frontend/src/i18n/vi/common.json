@@ -88,6 +88,7 @@
     "screens": {
       "giao-dich": "Giao dịch",
       "luot-xe": "Lượt xe",
+      "import-co-hai-quan": "Import cờ hải quan",
       "cho-duyet": "Chờ duyệt",
       "da-xu-ly": "Đã xử lý",
       "tra-cuu-container": "Container",
@@ -618,8 +619,13 @@
     "viewVesselVisits": "Xem tàu/chuyến",
     "viewContainers": "Xem container",
     "viewYard": "Xem tổng quan bãi",
+    "viewLookup": "Tra cứu container",
     "importAnother": "Import file khác",
-    "toast": "Đã nhập {{n}} dòng từ {{file}}."
+    "toast": "Đã nhập {{n}} dòng từ {{file}}.",
+    "customs": {
+      "label": "Cờ hải quan",
+      "templateName": "cờ hải quan"
+    }
   },
   "blocks": {
     "directions": {

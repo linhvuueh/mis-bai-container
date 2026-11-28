@@ -62,22 +62,72 @@ import { cn } from '@/lib/utils'
 //   máy khách), "Nhập N dòng hợp lệ" (POST commit qua bộ gửi hành động, Idempotency-Key), "Tải
 //   danh sách lỗi", "Chọn file khác".
 // - Xong (COMMITTED): `banner-success`, các dòng bị bỏ kèm lý do, link sang màn đích của loại (D4 cho
-//   tàu/chuyến, D7 cho container, D1 cho tồn bãi; `KIND_TARGETS`), toast; dữ liệu của các màn đích đọc lại.
+//   tàu/chuyến, D7 cho container và cờ hải quan, D1 cho tồn bãi; `KIND_TARGETS`; ở G6 là G5 "Tra cứu
+//   container"), toast; dữ liệu của các màn đích đọc lại.
 // - Lỗi (FAILED): lỗi ở pha kiểm thì chọn file khác; lỗi ở pha nhập thì "Thử lại" (bảng vẫn hiện).
+//
+// Thân màn (`ImportFlow`) dùng chung với G6 · Import cờ hải quan của GATE (story 3.5 phần B,
+// src/features/imports/customs-import-screen.tsx): màn bọc khung của nó (D8: AdminFrame; G6: AppShell)
+// và truyền đường dẫn (`basePath`, mọi link và search params của luồng đi theo nó) cùng loại cố định
+// (`fixedKind`: không có ô chọn loại, chỉ dòng "Loại dữ liệu: …" kèm "Tải file mẫu"; không có `loai`
+// trên URL). Loại nào dùng được vẫn do máy chủ quyết (GET /api/imports/kinds, 403/404 theo vai trò).
+
+/** Đường dẫn của màn import: D8 (Quản trị, mọi loại) hoặc G6 (GATE, cờ hải quan). */
+export type ImportPath = '/quan-tri/import' | '/import-co-hai-quan'
+
+/** Loại cố định của màn (G6): không có ô chọn loại. */
+export interface FixedKind {
+  /** Mã loại, vd. CUSTOMS_STATUS. */
+  kind: string
+  /** Tên loại cho dòng "Loại dữ liệu: …". */
+  label: string
+  /** Tên trong câu sai mẫu kiểm ở máy ("File không đúng mẫu {tên}. Tải file mẫu."), cùng câu với máy chủ. */
+  templateName: string
+}
+
+/** Màn đang dùng thân màn import. */
+interface ImportScope {
+  basePath: ImportPath
+  fixedKind?: FixedKind
+}
 
 export function ImportScreen({ me, search }: { me: Me; search: ImportSearch }) {
   const { t } = useTranslation()
-  const kinds = useQuery(importKindsQuery)
 
   return (
     <AdminFrame me={me} heading={t(SCREENS['/quan-tri/import'].titleKey)}>
-      {search.lan === undefined ? (
-        <ChooseStep search={search} kinds={kinds} />
-      ) : (
-        <ImportRun key={search.lan} id={search.lan} search={search} kinds={kinds.data?.items} />
-      )}
+      <ImportFlow basePath="/quan-tri/import" search={search} />
     </AdminFrame>
   )
+}
+
+interface ImportFlowProps extends ImportScope {
+  search: ImportSearch
+}
+
+/** Thân màn import (bước chọn, hoặc một lần import theo `lan`), không kèm khung. */
+export function ImportFlow({ basePath, fixedKind, search }: ImportFlowProps) {
+  const kinds = useQuery(importKindsQuery)
+  const scope: ImportScope = { basePath, fixedKind }
+
+  return search.lan === undefined ? (
+    <ChooseStep scope={scope} search={search} kinds={kinds} />
+  ) : (
+    <ImportRun key={search.lan} scope={scope} id={search.lan} search={search} kinds={kinds.data?.items} />
+  )
+}
+
+/** Đổi search params của màn import (`basePath`). G6 không có `loai` trên URL. */
+function useImportNavigate(basePath: ImportPath) {
+  const navigate = useNavigate()
+  return (search: ImportSearch, options: { replace?: boolean } = {}) => {
+    if (basePath === '/import-co-hai-quan') {
+      const { lan, loc, trang } = search
+      void navigate({ to: basePath, search: { lan, loc, trang }, ...options })
+    } else {
+      void navigate({ to: basePath, search, ...options })
+    }
+  }
 }
 
 /** Tải file (mẫu, danh sách lỗi): chặn bấm lặp, lỗi thì toast lỗi. */
@@ -120,13 +170,15 @@ const TEXT_LINK = cn(
 // ---------------------------------------------------------------------------------------------
 
 interface ChooseStepProps {
+  scope: ImportScope
   search: ImportSearch
   kinds: UseQueryResult<ImportKindListOut>
 }
 
-function ChooseStep({ search, kinds }: ChooseStepProps) {
+function ChooseStep({ scope, search, kinds }: ChooseStepProps) {
   const { t } = useTranslation()
-  const navigate = useNavigate({ from: '/quan-tri/import' })
+  const go = useImportNavigate(scope.basePath)
+  const fixedKind = scope.fixedKind
   const toLogin = useLoginRedirect()
   const meta = useQuery({ ...metaQuery, retry: true })
   const template = useDownload()
@@ -140,16 +192,21 @@ function ChooseStep({ search, kinds }: ChooseStepProps) {
   const [kindRequired, setKindRequired] = useState(false)
 
   const items = kinds.data?.items
-  const known = items?.find((item) => item.kind === search.loai)
+  // Màn có loại cố định (G6): bỏ `loai` của URL, không có ô chọn.
+  const urlKind = fixedKind ? undefined : search.loai
+  const known = items?.find((item) => item.kind === urlKind)
   // Loại trên URL không có trong danh sách: báo lỗi, ô chọn về trống để chọn lại.
-  const unknownKind = search.loai !== undefined && items !== undefined && known === undefined
-  const selected = known ?? (search.loai === undefined && items?.length === 1 ? items[0] : undefined)
+  const unknownKind = urlKind !== undefined && items !== undefined && known === undefined
+  const selected = known ?? (urlKind === undefined && items?.length === 1 ? items[0] : undefined)
+  // Mã loại đem gửi và tải mẫu: loại cố định (không đợi danh sách loại), hoặc loại đang chọn.
+  const kindCode = fixedKind?.kind ?? selected?.kind
+  const templateName = fixedKind ? fixedKind.templateName : selected?.label
   const maxBytes = meta.data?.import_max_bytes
   const maxRows = meta.data?.import_max_rows
 
   const upload = useMutation({
     mutationFn: (vars: { kind: string; file: File }) => unwrap(startImport({ body: vars })),
-    onSuccess: (result, vars) => void navigate({ to: '/quan-tri/import', search: { loai: vars.kind, lan: result.id } }),
+    onSuccess: (result, vars) => go({ loai: vars.kind, lan: result.id }),
     onError: (error) => {
       if (toApiError(error).status === 401) toLogin()
     },
@@ -162,12 +219,13 @@ function ChooseStep({ search, kinds }: ChooseStepProps) {
     if (uploadError) errorRef.current?.focus()
   }, [uploadError])
 
-  function checkFile(next: File | null, kind: ImportKindOut | undefined): string[] {
+  /** `name`: tên loại trong câu sai mẫu; chưa có loại thì câu chung. */
+  function checkFile(next: File | null, name: string | undefined): string[] {
     if (!next) return [t('imports.fileRequired')]
     const problem = fileProblem(next, maxBytes ?? Number.POSITIVE_INFINITY)
     if (problem === 'extension') {
       return [
-        kind ? t('imports.wrongTemplate', { label: kind.label }) : t('imports.wrongTemplateGeneric'),
+        name ? t('imports.wrongTemplate', { label: name }) : t('imports.wrongTemplateGeneric'),
         t('imports.wrongExtension'),
       ]
     }
@@ -180,33 +238,46 @@ function ChooseStep({ search, kinds }: ChooseStepProps) {
   function changeFile(next: File | null) {
     setFile(next)
     upload.reset()
-    setFileErrors(next ? checkFile(next, selected) : [])
+    setFileErrors(next ? checkFile(next, templateName) : [])
   }
 
   function changeKind(value: string) {
     setKindRequired(false)
     upload.reset()
     const kind = items?.find((item) => item.kind === value)
-    if (file) setFileErrors(checkFile(file, kind))
-    void navigate({ to: '/quan-tri/import', search: { loai: value || undefined }, replace: true })
+    if (file) setFileErrors(checkFile(file, kind?.label))
+    go({ loai: value || undefined }, { replace: true })
   }
 
   function submit(event: FormEvent) {
     event.preventDefault()
     if (upload.isPending) return
-    if (!selected) {
+    if (!kindCode) {
       setKindRequired(true)
       selectRef.current?.focus()
       return
     }
-    const errors = checkFile(file, selected)
+    const errors = checkFile(file, templateName)
     setFileErrors(errors)
     if (errors.length > 0 || !file) {
       fileRef.current?.focus()
       return
     }
-    upload.mutate({ kind: selected.kind, file })
+    upload.mutate({ kind: kindCode, file })
   }
+
+  const templateButton = (className?: string) =>
+    kindCode !== undefined && (
+      <button
+        type="button"
+        aria-busy={template.pending || undefined}
+        onClick={() => template.run(() => downloadTemplate(kindCode))}
+        className={cn(TEXT_LINK, className)}
+      >
+        <Download aria-hidden="true" className="size-4 shrink-0" />
+        {template.pending ? t('imports.templateLoading') : t('imports.template')}
+      </button>
+    )
 
   const kindError = unknownKind
     ? t('imports.kindUnknown')
@@ -218,41 +289,38 @@ function ChooseStep({ search, kinds }: ChooseStepProps) {
   return (
     <>
       <form noValidate onSubmit={submit} className="flex max-w-3xl flex-col gap-5 rounded-xl bg-panel p-4 sm:p-6">
-        <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-          <SelectField
-            ref={selectRef}
-            id={kindId}
-            label={t('imports.kind')}
-            value={selected?.kind ?? ''}
-            error={kindError}
-            aria-disabled={items === undefined || undefined}
-            hint={kinds.isPending ? t('imports.kindsLoading') : undefined}
-            onChange={(event) => changeKind(event.target.value)}
-            className="w-80 max-w-full"
-          >
-            {!selected && (
-              <option value="" disabled>
-                {t('imports.kindPlaceholder')}
-              </option>
-            )}
-            {items?.map((item) => (
-              <option key={item.kind} value={item.kind}>
-                {item.label}
-              </option>
-            ))}
-          </SelectField>
-          {selected && (
-            <button
-              type="button"
-              aria-busy={template.pending || undefined}
-              onClick={() => template.run(() => downloadTemplate(selected.kind))}
-              className={cn(TEXT_LINK, 'mb-1')}
+        {fixedKind ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2" data-slot="fixed-kind">
+            <p className="body font-medium">{t('imports.runKind', { label: fixedKind.label })}</p>
+            {templateButton()}
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+            <SelectField
+              ref={selectRef}
+              id={kindId}
+              label={t('imports.kind')}
+              value={selected?.kind ?? ''}
+              error={kindError}
+              aria-disabled={items === undefined || undefined}
+              hint={kinds.isPending ? t('imports.kindsLoading') : undefined}
+              onChange={(event) => changeKind(event.target.value)}
+              className="w-80 max-w-full"
             >
-              <Download aria-hidden="true" className="size-4 shrink-0" />
-              {template.pending ? t('imports.templateLoading') : t('imports.template')}
-            </button>
-          )}
-        </div>
+              {!selected && (
+                <option value="" disabled>
+                  {t('imports.kindPlaceholder')}
+                </option>
+              )}
+              {items?.map((item) => (
+                <option key={item.kind} value={item.kind}>
+                  {item.label}
+                </option>
+              ))}
+            </SelectField>
+            {templateButton('mb-1')}
+          </div>
+        )}
 
         {kinds.isError && (
           <div role="alert" className="flex flex-wrap items-center gap-3">
@@ -298,10 +366,10 @@ function ChooseStep({ search, kinds }: ChooseStepProps) {
           className="max-w-3xl outline-none"
           title={uploadError.message}
           actions={
-            uploadError.code === ErrorCode.IMPORT_TEMPLATE_MISMATCH && selected ? (
+            uploadError.code === ErrorCode.IMPORT_TEMPLATE_MISMATCH && kindCode !== undefined ? (
               <BannerButton
                 aria-busy={template.pending || undefined}
-                onClick={() => template.run(() => downloadTemplate(selected.kind))}
+                onClick={() => template.run(() => downloadTemplate(kindCode))}
               >
                 <Download aria-hidden="true" />
                 {template.pending ? t('imports.templateLoading') : t('imports.template')}
@@ -327,6 +395,7 @@ function ChooseStep({ search, kinds }: ChooseStepProps) {
 // ---------------------------------------------------------------------------------------------
 
 interface ImportRunProps {
+  scope: ImportScope
   id: number
   search: ImportSearch
   kinds: readonly ImportKindOut[] | undefined
@@ -337,7 +406,9 @@ type KindTarget =
   | { to: '/quan-tri/tau-chuyen'; labelKey: 'imports.viewVesselVisits'; refresh: readonly (readonly unknown[])[] }
   | { to: '/container'; labelKey: 'imports.viewContainers'; refresh: readonly (readonly unknown[])[] }
   | { to: '/bai'; labelKey: 'imports.viewYard'; refresh: readonly (readonly unknown[])[] }
+  | { to: '/tra-cuu-container'; labelKey: 'imports.viewLookup'; refresh: readonly (readonly unknown[])[] }
 
+/** Đích theo loại ở D8 (Điều độ/Quản trị). */
 const KIND_TARGETS: Partial<Record<string, KindTarget>> = {
   VESSEL_VISITS: { to: '/quan-tri/tau-chuyen', labelKey: 'imports.viewVesselVisits', refresh: [vesselVisitKeys.all] },
   CONTAINERS: { to: '/container', labelKey: 'imports.viewContainers', refresh: [containerKeys.all] },
@@ -347,11 +418,22 @@ const KIND_TARGETS: Partial<Record<string, KindTarget>> = {
     labelKey: 'imports.viewYard',
     refresh: [yardOverviewKeys.all, yardBlockKeys.allBlocks, yardBlockKeys.allBays, containerKeys.all],
   },
+  // Cờ hải quan (story 3.5): cờ và lý do "Bị giữ" ở D7 (danh sách, trang một số) đọc lại.
+  CUSTOMS_STATUS: { to: '/container', labelKey: 'imports.viewContainers', refresh: [containerKeys.all] },
 }
 
-function ImportRun({ id, search, kinds }: ImportRunProps) {
+/** Đích theo loại ở G6 (GATE): tra cứu một số ở G5, cờ mới hiện ngay (G5 đọc dưới `containerKeys.all`). */
+const FIXED_KIND_TARGETS: Partial<Record<string, KindTarget>> = {
+  CUSTOMS_STATUS: { to: '/tra-cuu-container', labelKey: 'imports.viewLookup', refresh: [containerKeys.all] },
+}
+
+function targetFor(basePath: ImportPath, kind: string): KindTarget | undefined {
+  return (basePath === '/import-co-hai-quan' ? FIXED_KIND_TARGETS : KIND_TARGETS)[kind]
+}
+
+function ImportRun({ scope, id, search, kinds }: ImportRunProps) {
   const { t } = useTranslation()
-  const navigate = useNavigate({ from: '/quan-tri/import' })
+  const go = useImportNavigate(scope.basePath)
   const queryClient = useQueryClient()
   const toast = useToast()
   const toLogin = useLoginRedirect()
@@ -392,10 +474,10 @@ function ImportRun({ id, search, kinds }: ImportRunProps) {
     const previous = seenPhase.current
     seenPhase.current = phase
     if (phase !== 'COMMITTED' || previous === undefined || previous === 'COMMITTED') return
-    const target = data ? KIND_TARGETS[data.kind] : undefined
+    const target = data ? targetFor(scope.basePath, data.kind) : undefined
     for (const queryKey of target?.refresh ?? []) void queryClient.invalidateQueries({ queryKey })
     if (data?.commit) toast(t('imports.toast', { n: formatInteger(committedCount(data.commit)), file: data.file_name }))
-  }, [phase, data, queryClient, t, toast])
+  }, [phase, data, queryClient, t, toast, scope.basePath])
 
   // Nút vừa bấm biến mất khi pha đổi (Kiểm file, Nhập, Thử lại): focus về tiêu đề của lần import
   // thay vì rơi về <body>.
@@ -404,7 +486,7 @@ function ImportRun({ id, search, kinds }: ImportRunProps) {
     if (!active || active === document.body) headingRef.current?.focus()
   }, [phase])
 
-  const chooseAnother = () => void navigate({ to: '/quan-tri/import', search: { loai: data?.kind ?? search.loai } })
+  const chooseAnother = () => go({ loai: data?.kind ?? search.loai })
   const loadError = run.error ? toApiError(run.error) : null
 
   if (loadError) {
@@ -476,9 +558,10 @@ function ImportRun({ id, search, kinds }: ImportRunProps) {
           {data.error?.message ?? t('imports.validateFailed')}
         </Banner>
       ) : data.phase === 'COMMITTED' ? (
-        <CommittedView data={data} columns={columns} onDownloadErrors={downloadErrors} />
+        <CommittedView basePath={scope.basePath} data={data} columns={columns} onDownloadErrors={downloadErrors} />
       ) : (
         <PreviewView
+          basePath={scope.basePath}
           data={data}
           search={search}
           columns={columns}
@@ -506,6 +589,7 @@ function committedCount(commit: NonNullable<ImportOut['commit']>): number {
 // ---------------------------------------------------------------------------------------------
 
 interface PreviewViewProps {
+  basePath: ImportPath
   data: ImportOut
   search: ImportSearch
   columns: ImportKindOut['columns']
@@ -518,6 +602,7 @@ interface PreviewViewProps {
 }
 
 function PreviewView({
+  basePath,
   data,
   search,
   columns,
@@ -529,7 +614,7 @@ function PreviewView({
   onChooseAnother,
 }: PreviewViewProps) {
   const { t } = useTranslation()
-  const navigate = useNavigate({ from: '/quan-tri/import' })
+  const go = useImportNavigate(basePath)
   const errorsDownload = useDownload()
   const noValidId = useId()
   const tableRef = useRef<HTMLDivElement>(null)
@@ -551,15 +636,12 @@ function PreviewView({
 
   function goToPage(page: number) {
     pageFocus.current = true
-    void navigate({ to: '/quan-tri/import', search: (previous) => ({ ...previous, trang: page > 1 ? page : undefined }) })
+    go({ ...search, trang: page > 1 ? page : undefined })
   }
 
   function changeFilter(next: boolean) {
     if (next === onlyErrors) return
-    void navigate({
-      to: '/quan-tri/import',
-      search: (previous) => ({ ...previous, loc: next ? 'loi' : undefined, trang: undefined }),
-    })
+    go({ ...search, loc: next ? 'loi' : undefined, trang: undefined })
   }
 
   const downloadErrorsButton = invalid > 0 && (
@@ -753,17 +835,18 @@ function FilterChip({ pressed, onClick, children }: { pressed: boolean; onClick:
 // ---------------------------------------------------------------------------------------------
 
 interface CommittedViewProps {
+  basePath: ImportPath
   data: ImportOut
   columns: ImportKindOut['columns']
   onDownloadErrors: (id: number) => Promise<void>
 }
 
-function CommittedView({ data, columns, onDownloadErrors }: CommittedViewProps) {
+function CommittedView({ basePath, data, columns, onDownloadErrors }: CommittedViewProps) {
   const { t } = useTranslation()
   const errorsDownload = useDownload()
   const commit = data.commit
   const skipped = errorRows(data.commit_rows)
-  const target = KIND_TARGETS[data.kind]
+  const target = targetFor(basePath, data.kind)
   const hasErrors = (data.validation?.errors ?? 0) > 0 || skipped.length > 0
 
   return (
@@ -785,7 +868,7 @@ function CommittedView({ data, columns, onDownloadErrors }: CommittedViewProps) 
       <div className="flex flex-wrap items-center gap-3">
         {target && (
           <Button asChild>
-            {target.to === '/quan-tri/tau-chuyen' ? (
+            {target.to === '/quan-tri/tau-chuyen' || target.to === '/tra-cuu-container' ? (
               <Link to={target.to}>{t(target.labelKey)}</Link>
             ) : target.to === '/container' ? (
               <Link to={target.to} search={{}}>
@@ -799,9 +882,15 @@ function CommittedView({ data, columns, onDownloadErrors }: CommittedViewProps) 
           </Button>
         )}
         <Button asChild variant="secondary">
-          <Link to="/quan-tri/import" search={{ loai: data.kind }}>
-            {t('imports.importAnother')}
-          </Link>
+          {basePath === '/import-co-hai-quan' ? (
+            <Link to={basePath} search={{}}>
+              {t('imports.importAnother')}
+            </Link>
+          ) : (
+            <Link to={basePath} search={{ loai: data.kind }}>
+              {t('imports.importAnother')}
+            </Link>
+          )}
         </Button>
         {hasErrors && (
           <Button
