@@ -229,7 +229,7 @@ class WorkOrder(Model):
         verbose_name = "Lệnh tác nghiệp"
         verbose_name_plural = "Lệnh tác nghiệp"
         indexes = [
-            Index(fields=["status"], name="operations_workorder_status_idx"),
+            Index(fields=["status"], name="operations_order_status_idx"),
         ]
         constraints = [
             UniqueConstraint(fields=["code"], name=ORDER_CODE_UNIQUE),

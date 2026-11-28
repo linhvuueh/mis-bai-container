@@ -65,7 +65,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name='workorder',
-            index=models.Index(fields=['status'], name='operations_workorder_status_idx'),
+            index=models.Index(fields=['status'], name='operations_order_status_idx'),
         ),
         migrations.AddConstraint(
             model_name='workorder',
