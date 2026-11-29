@@ -20,7 +20,10 @@ Phần B (story 4.2, AD-9):
   `SUSPENDED`, hết lý do thì về đúng `suspended_from`). `cascade_effect`: một lệnh bị
   lan `CASCADE` nhận mục trong `suspend_reasons`, `blocked_reason`, hay không gì.
 - `direct_transition_error`: luật của `transition_core`; vào hay ra `SUSPENDED` chỉ qua
-  lõi tạm dừng, vào `RELEASED` chỉ qua phát hành (`release_error`).
+  lõi tạm dừng, vào `RELEASED` chỉ qua phát hành (`release_error`); chuyển tới
+  `RELEASED → IN_PROGRESS` / `IN_PROGRESS → DONE` chỉ qua lõi bắt đầu / hoàn thành của
+  cabin (`start_error`, `complete_error`, `complete_kind_error`; story 4.5). Gỡ hết lý
+  do tạm dừng thì lệnh về `suspended_from` (có thể là `IN_PROGRESS`), không qua cabin.
 - `work_block`, `pick_rtg`: block làm việc và RTG của lệnh.
 
 Python thuần: không import django.
@@ -424,6 +427,16 @@ RELEASE_ONLY_TRANSITION = (
     "Lệnh đang ở trạng thái {current}; chuyển sang {target} chỉ qua phát hành (kiểm ô "
     "đích, điều kiện, bị đè)."
 )
+CABIN_ONLY_TRANSITION = (
+    "Lệnh đang ở trạng thái {current}; chuyển sang {target} chỉ qua nút Bắt đầu hoặc "
+    "Hoàn thành ở cabin."
+)
+# Đích của hai chuyển tới chỉ lõi bắt đầu (`RELEASED → IN_PROGRESS`) và lõi hoàn thành
+# (`IN_PROGRESS → DONE`) của cabin làm (story 4.5). Lệnh tạm dừng từ `IN_PROGRESS` vẫn
+# về lại `IN_PROGRESS` khi hết lý do (lõi tạm dừng, không qua đây).
+CABIN_ONLY: frozenset[OrderStatus] = frozenset(
+    {OrderStatus.IN_PROGRESS, OrderStatus.DONE},
+)
 
 
 def direct_transition_error(
@@ -433,10 +446,12 @@ def direct_transition_error(
     suspended_from: OrderStatus | None = None,
 ) -> str | None:
     """Luật của đường chuyển trực tiếp (`transition_core`): như `transition_error`,
-    thêm hai từ chối cho chuyển hợp lệ theo bảng nhưng có lõi riêng:
+    thêm các từ chối cho chuyển hợp lệ theo bảng nhưng có lõi riêng:
     - vào `SUSPENDED`, hay ra `SUSPENDED` (trừ hủy): chỉ qua `suspend_core` /
       `unsuspend_core`;
-    - vào `RELEASED`: chỉ qua `release_core` (có kiểm).
+    - vào `RELEASED`: chỉ qua `release_core` (có kiểm);
+    - vào `IN_PROGRESS` / `DONE`: chỉ qua lõi bắt đầu / hoàn thành của cabin (4.5).
+    (Ra `SUSPENDED` về `suspended_from = IN_PROGRESS` là việc của lõi tạm dừng.)
     """
     current = OrderStatus(current)
     target = OrderStatus(target)
@@ -449,7 +464,85 @@ def direct_transition_error(
         return SUSPENSION_ONLY_TRANSITION.format(**labels)
     if target is OrderStatus.RELEASED:
         return RELEASE_ONLY_TRANSITION.format(**labels)
+    if target in CABIN_ONLY:
+        return CABIN_ONLY_TRANSITION.format(**labels)
     return None
+
+
+# ---------------------------------------------------------------------------
+# Bắt đầu và hoàn thành ở cabin (story 4.5 phần A; FR-13, FR-14, AD-9).
+# ---------------------------------------------------------------------------
+
+# 409 `ORDER_WAITING`: lệnh còn phụ thuộc một lệnh chưa kết thúc.
+ORDER_WAITING_MESSAGE = "Chờ lệnh {code} hoàn thành trước."
+# 409 `INVALID_TRANSITION`: RTG đang làm một lệnh khác (mỗi RTG một lệnh Đang làm).
+RTG_BUSY_MESSAGE = "{rtg} đang làm lệnh {code}. Hoàn thành lệnh đó trước."
+# 409 `INVALID_TRANSITION`: Epic 4 chỉ hoàn thành được lệnh dời container.
+COMPLETE_KIND_UNSUPPORTED = (
+    "Lệnh {kind} chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời container."
+)
+# Loại lệnh hoàn thành được ở cabin trong Epic 4 (Epic 5-6 thêm loại khác).
+COMPLETABLE_KINDS: frozenset[OrderKind] = frozenset({OrderKind.TRANSFER})
+# Trạng thái của lệnh hiện ở cabin (R1).
+CABIN_STATUSES: frozenset[OrderStatus] = frozenset(
+    {OrderStatus.RELEASED, OrderStatus.IN_PROGRESS, OrderStatus.SUSPENDED},
+)
+# Số lệnh kế tiếp xem trước ở cabin, dưới lệnh hiện tại.
+CABIN_NEXT_COUNT = 3
+
+
+class CabinOutcome(StrEnum):
+    """Kết quả 200 của thao tác cabin: bắt đầu đạt (`STARTED`), bắt đầu không đạt kiểm
+    lại nên lệnh tạm dừng (`SUSPENDED`), hoàn thành (`DONE`)."""
+
+    STARTED = "STARTED"
+    SUSPENDED = "SUSPENDED"
+    DONE = "DONE"
+
+
+@dataclass(frozen=True, slots=True)
+class CabinGuard:
+    """Giá trị bảo vệ của thao tác cabin (AD-9): ô đích (`target_version`) và RTG mà
+    Lái RTG đang thấy. Lệch với lệnh lúc ghi thì 409 `TARGET_CHANGED`."""
+
+    target_version: int
+    rtg_id: int | None
+
+    def matches(self, *, target_version: int, rtg_id: int | None) -> bool:
+        return self.target_version == target_version and self.rtg_id == rtg_id
+
+
+def start_error(current: OrderStatus) -> str | None:
+    """Bắt đầu chỉ từ `RELEASED`; còn lại câu 409 `INVALID_TRANSITION` nêu hai trạng
+    thái."""
+    current = OrderStatus(current)
+    if current is OrderStatus.RELEASED:
+        return None
+    return INVALID_TRANSITION.format(
+        current=current.label,
+        target=OrderStatus.IN_PROGRESS.label,
+    )
+
+
+def complete_error(current: OrderStatus) -> str | None:
+    """Hoàn thành chỉ từ `IN_PROGRESS`; còn lại câu 409 `INVALID_TRANSITION` nêu hai
+    trạng thái."""
+    current = OrderStatus(current)
+    if current is OrderStatus.IN_PROGRESS:
+        return None
+    return INVALID_TRANSITION.format(
+        current=current.label,
+        target=OrderStatus.DONE.label,
+    )
+
+
+def complete_kind_error(kind: OrderKind) -> str | None:
+    """Loại lệnh chưa hoàn thành được ở cabin (mọi loại trừ `TRANSFER` ở Epic 4): câu
+    409 `INVALID_TRANSITION`; None khi được."""
+    kind = OrderKind(kind)
+    if kind in COMPLETABLE_KINDS:
+        return None
+    return COMPLETE_KIND_UNSUPPORTED.format(kind=kind.label)
 
 
 def release_error(current: OrderStatus) -> str | None:

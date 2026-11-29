@@ -24,6 +24,8 @@ from mis.operations.rules.work_order import blocked_from_json
 from mis.operations.rules.work_order import blocked_to_json
 from mis.operations.rules.work_order import cascade
 from mis.operations.rules.work_order import cascade_effect
+from mis.operations.rules.work_order import complete_error
+from mis.operations.rules.work_order import complete_kind_error
 from mis.operations.rules.work_order import direct_transition_error
 from mis.operations.rules.work_order import hc_reason_code
 from mis.operations.rules.work_order import pick_rtg
@@ -31,6 +33,7 @@ from mis.operations.rules.work_order import reasons_from_json
 from mis.operations.rules.work_order import reasons_to_json
 from mis.operations.rules.work_order import release_error
 from mis.operations.rules.work_order import remove_reason
+from mis.operations.rules.work_order import start_error
 from mis.operations.rules.work_order import state_after
 from mis.operations.rules.work_order import suspended_from_after
 from mis.operations.rules.work_order import transition_error
@@ -225,10 +228,18 @@ def test_cascade_effect_by_status():
     list(itertools.product(NOT_SUSPENDED, OrderStatus)),
     ids=str,
 )
-def test_direct_transition_refuses_suspended_and_released(current, target):
+def test_direct_transition_refuses_suspended_released_in_progress_and_done(
+    current,
+    target,
+):
     error = direct_transition_error(current, target)
 
-    if (current, target) in ALLOWED and target not in {SUSPENDED, RELEASED}:
+    if (current, target) in ALLOWED and target not in {
+        SUSPENDED,
+        RELEASED,
+        IN_PROGRESS,
+        DONE,
+    }:
         assert error is None
     else:
         assert error is not None
@@ -238,6 +249,41 @@ def test_direct_transition_refuses_suspended_and_released(current, target):
         assert "Tạm dừng chỉ qua" in error
     if (current, target) in {(PLANNING, RELEASED), (PENDING, RELEASED)}:
         assert "chỉ qua phát hành" in error
+    # Story 4.5: vào IN_PROGRESS / DONE chỉ qua lõi bắt đầu / hoàn thành của cabin.
+    if (current, target) in {(RELEASED, IN_PROGRESS), (IN_PROGRESS, DONE)}:
+        assert error == (
+            f"Lệnh đang ở trạng thái {current.label}; chuyển sang {target.label} chỉ "
+            "qua nút Bắt đầu hoặc Hoàn thành ở cabin."
+        )
+
+
+def test_start_only_from_released():
+    assert start_error(RELEASED) is None
+    for status in set(OrderStatus) - {RELEASED}:
+        assert start_error(status) == (
+            f"Lệnh đang ở trạng thái {status.label}, không chuyển sang Đang làm được."
+        )
+
+
+def test_complete_only_from_in_progress():
+    assert complete_error(IN_PROGRESS) is None
+    for status in set(OrderStatus) - {IN_PROGRESS}:
+        assert complete_error(status) == (
+            f"Lệnh đang ở trạng thái {status.label}, không chuyển sang Hoàn thành được."
+        )
+
+
+@pytest.mark.parametrize("kind", list(OrderKind), ids=str)
+def test_only_transfer_completes_at_the_cabin_in_epic_4(kind):
+    error = complete_kind_error(kind)
+
+    if kind is OrderKind.TRANSFER:
+        assert error is None
+    else:
+        assert error == (
+            f"Lệnh {kind.label} chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh "
+            "Dời container."
+        )
 
 
 def test_direct_transition_out_of_suspended_only_cancels():
@@ -317,4 +363,4 @@ def test_pinned_rtg_is_kept():
         current=3,
         pinned=True,
     )
-    assert picked == 3  # noqa: PLR2004
+    assert picked == 3

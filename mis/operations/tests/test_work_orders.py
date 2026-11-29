@@ -176,8 +176,9 @@ def test_io_stacked_reservation_rests_on_the_order_below(actor):
     assert edges() == [(b.id, a.id, "STACK")]
     assert reserved_at("F6-12-3-2").seq > reserved_at("F6-12-3-1").seq
 
-    # Chuyển trạng thái giữ nguyên ô: cạnh vẫn còn.
-    b = move_to(actor, b, IN_PROGRESS)
+    # Lệnh A chuyển trạng thái (bắt đầu ở cabin) giữ nguyên ô: cạnh của B vẫn còn. (B
+    # chưa bắt đầu được: còn chờ A, 409 ORDER_WAITING.)
+    a = move_to(actor, a, IN_PROGRESS)
     assert edges() == [(b.id, a.id, "STACK")]
 
     # Hủy B: claim nhả, không còn cạnh nào của B.
@@ -472,6 +473,38 @@ def test_io_stale_version_is_refused(actor):
 
     assert error.code == ErrorCode.STALE_VERSION
     assert row(order) == before
+
+
+@pytest.mark.parametrize(
+    ("statuses", "to"),
+    [((RELEASED,), IN_PROGRESS), ((RELEASED, IN_PROGRESS), DONE)],
+    ids=["IN_PROGRESS", "DONE"],
+)
+def test_io_direct_transition_into_in_progress_or_done_is_refused(
+    actor,
+    statuses,
+    to,
+):
+    """Story 4.5: vào IN_PROGRESS / DONE chỉ qua lõi bắt đầu / hoàn thành của cabin."""
+    order = move_to(
+        actor,
+        create(actor, placed(1, "F5-31-2-1"), "F6-12-3-1").order,
+        *statuses,
+    )
+    before = row(order)
+    audit_count = AuditEntry.objects.count()
+
+    error = refused(
+        lambda: services.transition_order(actor, order.id, to, order.version),
+    )
+
+    assert error.code == ErrorCode.INVALID_TRANSITION
+    assert error.message == (
+        f"Lệnh đang ở trạng thái {order.status.label}; chuyển sang {to.label} chỉ qua "
+        "nút Bắt đầu hoặc Hoàn thành ở cabin."
+    )
+    assert row(order) == before
+    assert AuditEntry.objects.count() == audit_count
 
 
 def test_missing_order_is_not_found(actor):

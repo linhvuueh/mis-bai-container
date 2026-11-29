@@ -147,11 +147,14 @@ def _choices(values: tuple[str, ...]) -> list[tuple[str, str]]:
 class WorkOrder(Model):
     """Một lệnh tác nghiệp (AD-9; story 4.2 phần A).
 
-    Chỉ `operations.services` ghi. Trạng thái đổi qua `transition_core` theo máy trạng
-    thái ở `operations/rules/work_order.py`; ô đích (`target_block` + `target`,
-    `target_source`, `target_version`) chỉ do `_set_target` ghi, cùng lúc giữ, dời hay
-    nhả claim `RESERVED` ở `yard`. Ô nguồn không lưu: là claim `OCCUPIED` của
-    container. Trường gắn với job và kế hoạch tàu do Epic 5-6 thêm.
+    Chỉ `operations.services` ghi. Trạng thái đổi theo máy trạng thái ở
+    `operations/rules/work_order.py`: chuyển tới vào `IN_PROGRESS`/`DONE` chỉ qua lõi
+    bắt đầu và hoàn thành của cabin (story 4.5; hết tạm dừng thì về `suspended_from`,
+    có thể là `IN_PROGRESS`), còn lại qua `transition_core`; ô đích
+    (`target_block` + `target`, `target_source`, `target_version`) chỉ do `_set_target`
+    ghi, cùng lúc giữ, dời hay nhả claim `RESERVED` ở `yard`. Ô nguồn không lưu: là
+    claim `OCCUPIED` của container. Trường gắn với job và kế hoạch tàu do Epic 5-6
+    thêm.
 
     `blocked_reason` (lệnh chưa phát hành bị chặn: một mục `{code, params, root}` hoặc
     `{}`) và `suspend_reasons` (danh sách mục đó, không trùng (code, root); lệnh
@@ -227,6 +230,17 @@ class WorkOrder(Model):
     )
     created_at = DateTimeField("Thời điểm tạo", db_default=_now())
     updated_at = DateTimeField("Thời điểm sửa", db_default=_now())
+    # Lái RTG đã bấm "Bắt đầu" và lúc bấm (story 4.5); null khi lệnh chưa bắt đầu, hoặc
+    # tài khoản bị xóa (nhật ký kiểm toán vẫn giữ id). Chỉ lõi bắt đầu ghi.
+    started_by = ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="Người bắt đầu",
+        on_delete=SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    started_at = DateTimeField("Thời điểm bắt đầu", null=True, blank=True)
 
     class Meta:
         verbose_name = "Lệnh tác nghiệp"

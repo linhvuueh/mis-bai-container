@@ -193,6 +193,9 @@ def test_current_rows():
         "list_work_order_queue": frozenset(
             {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
         ),
+        "list_cabin_orders": frozenset({Role.RTG_OPERATOR}),
+        "start_work_order": frozenset({Role.RTG_OPERATOR}),
+        "complete_work_order": frozenset({Role.RTG_OPERATOR}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -723,6 +726,21 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     ),
     # Hàng đợi tác nghiệp (story 4.4 phần A). Chưa có lệnh: danh sách rỗng (chỉ đọc).
     "list_work_order_queue": ("get", "/api/work-orders/queue", None, HTTPStatus.OK),
+    # Cabin RTG (story 4.5 phần A). Chưa được gán RTG: màn rỗng (chỉ đọc).
+    "list_cabin_orders": ("get", "/api/cabin/orders", None, HTTPStatus.OK),
+    # Không gửi Idempotency-Key, thiếu mọi trường: 422, không đổi lệnh nào.
+    "start_work_order": (
+        "post",
+        "/api/work-orders/999999999/start",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "complete_work_order": (
+        "post",
+        "/api/work-orders/999999999/complete",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
 }
 
 

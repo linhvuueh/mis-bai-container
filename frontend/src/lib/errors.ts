@@ -61,6 +61,9 @@ export const ErrorCode = {
   CONTAINER_HAS_ORDER: 'CONTAINER_HAS_ORDER',
   CONTAINER_BURIED: 'CONTAINER_BURIED',
   ORDER_BLOCKED: 'ORDER_BLOCKED',
+  // Cabin (story 4.5 phần A, 409): Lái RTG bấm "Bắt đầu" khi lệnh còn chờ một lệnh khác hoàn
+  // thành; câu của máy chủ nêu mã lệnh đó ("Chờ lệnh L-0931 hoàn thành trước."), lệnh không đổi.
+  ORDER_WAITING: 'ORDER_WAITING',
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',

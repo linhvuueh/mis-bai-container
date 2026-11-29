@@ -25,8 +25,12 @@ from mis.common.api import IdempotencyKeyHeader
 from mis.common.api import idempotency
 from mis.operations import services
 from mis.operations.rules.shift_assignment import NewShiftAssignment
+from mis.operations.rules.work_order import CabinGuard
 
 # Ninja đọc annotation của endpoint lúc chạy: schema body phải import thật.
+from mis.operations.schemas import CabinActionIn
+from mis.operations.schemas import CabinActionOut
+from mis.operations.schemas import CabinOrdersOut
 from mis.operations.schemas import EquipmentCreateIn
 from mis.operations.schemas import EquipmentStatusIn
 from mis.operations.schemas import EquipmentUpdateIn
@@ -46,12 +50,14 @@ from mis.operations.schemas import VesselVisitCreateIn
 from mis.operations.schemas import VesselVisitIdPath
 from mis.operations.schemas import VesselVisitListQuery
 from mis.operations.schemas import VesselVisitUpdateIn
+from mis.operations.schemas import WorkOrderIdPath
 from mis.operations.schemas import WorkOrderOut
 from mis.operations.schemas import WorkOrderQueueOut
 from mis.operations.schemas import WorkOrderQueueQuery
 
 if TYPE_CHECKING:
     from mis.catalog.services import EquipmentView
+    from mis.operations.services import CabinActionResult
     from mis.operations.services import ShiftAssignmentView
     from mis.operations.services import WorkOrderSummary
 
@@ -474,5 +480,106 @@ def create_transfer(
         user_actor(request.user),
         payload.container_id,
         payload.target,
+    )
+    return Status(reply.status, reply.body)
+
+
+# ---------------------------------------------------------------------------
+# Cabin RTG (FR-13, FR-14, AD-9, AD-26; story 4.5 phần A): danh sách lệnh của RTG mình,
+# Bắt đầu, Hoàn thành. Chỉ Lái RTG (ma trận quyền).
+# ---------------------------------------------------------------------------
+
+
+def _cabin_action_body(result: CabinActionResult) -> dict[str, Any]:
+    """Body JSON của `CabinActionOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return CabinActionOut.model_validate(result).model_dump(mode="json")
+
+
+@router.get(
+    "/cabin/orders",
+    response=CabinOrdersOut,
+    operation_id="list_cabin_orders",
+    tags=["cabin"],
+)
+def list_cabin_orders(request):
+    """Màn cabin của Lái RTG: lệnh (Đã phát hành, Đang làm, Tạm dừng) của RTG trong
+    phân công ca hiện tại, theo thứ tự hàng đợi. `current` là lệnh Đang làm nếu có,
+    không thì lệnh đầu tiên; `next` là tối đa 3 lệnh kế tiếp; `count` là số lệnh của
+    RTG. Chưa được gán RTG: `rtg_code` null, danh sách rỗng. Chỉ đọc."""
+    return services.list_cabin_orders(user_actor(request.user))
+
+
+@router.post(
+    "/work-orders/{order_id}/start",
+    response=CabinActionOut,
+    operation_id="start_work_order",
+    tags=["cabin"],
+)
+def start_work_order(
+    request,
+    order_id: WorkOrderIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: CabinActionIn,
+):
+    """Lái RTG bấm "Bắt đầu", kèm giá trị bảo vệ (`target_version`, `rtg_id`) của lệnh
+    đang hiện. Máy chủ kiểm lại như lúc phát hành (lệnh phục vụ nó còn tạm dừng, ô
+    đích theo HC, điều kiện, container bị đè): đạt thì 200 `outcome` STARTED (lệnh
+    Đang làm); không đạt thì lệnh Tạm dừng và 200 `outcome` SUSPENDED kèm `reason`
+    (không phải lỗi).
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu
+    (kể cả SUSPENDED). Không có lệnh: 404. Không có phân công ca hiện tại trên RTG của
+    lệnh: 403. Lệnh không ở Đã phát hành, hoặc RTG đang làm lệnh khác (câu nêu mã lệnh
+    đó): 409 INVALID_TRANSITION. Ô đích hoặc RTG đã đổi: 409 TARGET_CHANGED. Còn chờ
+    lệnh khác (chưa hoàn thành hay hủy): 409 ORDER_WAITING nêu mã lệnh đó.
+    """
+    reply = services.start_order.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=order_id,
+            body=_cabin_action_body,
+        ),
+        user_actor(request.user),
+        order_id,
+        CabinGuard(target_version=payload.target_version, rtg_id=payload.rtg_id),
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/work-orders/{order_id}/complete",
+    response=CabinActionOut,
+    operation_id="complete_work_order",
+    tags=["cabin"],
+)
+def complete_work_order(
+    request,
+    order_id: WorkOrderIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: CabinActionIn,
+):
+    """Lái RTG bấm "Hoàn thành", kèm giá trị bảo vệ. Trong một transaction: container
+    vào ô đích (giữ chỗ thành chiếm ô), một OperationEvent MOVE, lệnh Hoàn thành; trả
+    200 `outcome` DONE. Lỗi giữa chừng thì không ghi gì.
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận đúng phản hồi lần đầu
+    (không 409). Không có lệnh: 404. Lệnh không ở Đang làm, hoặc không phải lệnh dời
+    container (Epic 4): 409 INVALID_TRANSITION. Không có phân công ca hiện tại trên RTG
+    của lệnh và không phải người đã bấm Bắt đầu: 403. Ô đích hoặc RTG đã đổi: 409
+    TARGET_CHANGED. Vi phạm ràng buộc cứng lúc này: 409 HC_VIOLATION.
+    """
+    reply = services.complete_order.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=order_id,
+            body=_cabin_action_body,
+        ),
+        user_actor(request.user),
+        order_id,
+        CabinGuard(target_version=payload.target_version, rtg_id=payload.rtg_id),
     )
     return Status(reply.status, reply.body)

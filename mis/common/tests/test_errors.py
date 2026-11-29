@@ -137,6 +137,7 @@ ADDED_AFTER_SPINE = [
     "CONTAINER_HAS_ORDER",  # story 4.2 phần A
     "CONTAINER_BURIED",  # story 4.3 phần A
     "ORDER_BLOCKED",  # story 4.3 phần A
+    "ORDER_WAITING",  # story 4.5 phần A
 ]
 # Spine, dòng "Dạng lỗi": chỉ dùng các mã HTTP này.
 ALLOWED_STATUSES = {401, 403, 404, 409, 422, 429}
@@ -145,7 +146,7 @@ ALLOWED_STATUSES = {401, 403, 404, 409, 422, 429}
 def test_error_code_enum_is_exactly_the_spine_catalogue():
     assert [code.value for code in ErrorCode] == SPINE_CODES + ADDED_AFTER_SPINE
     assert len(SPINE_CODES) == 24  # noqa: PLR2004
-    assert len(ErrorCode) == 39  # noqa: PLR2004
+    assert len(ErrorCode) == 40  # noqa: PLR2004
 
 
 @pytest.mark.parametrize("code", list(ErrorCode), ids=str)
@@ -177,6 +178,7 @@ def test_status_of_codes_this_story_uses():
     assert ERROR_STATUS[ErrorCode.CONTAINER_HAS_ORDER] == HTTPStatus.CONFLICT
     assert ERROR_STATUS[ErrorCode.CONTAINER_BURIED] == HTTPStatus.CONFLICT
     assert ERROR_STATUS[ErrorCode.ORDER_BLOCKED] == HTTPStatus.CONFLICT
+    assert ERROR_STATUS[ErrorCode.ORDER_WAITING] == HTTPStatus.CONFLICT
 
 
 class EchoIn(Schema):

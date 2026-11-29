@@ -48,6 +48,13 @@ lệnh cho mặt cắt D2.
 Hàng đợi tác nghiệp (story 4.4 phần A): `list_work_order_queue` đọc mọi lệnh đang hoạt
 động trong phạm vi của tác nhân, nạp dữ kiện theo lô rồi sắp bằng
 `operations.rules.queue.order_queue` (tính lúc đọc, không lưu).
+
+Cabin RTG (story 4.5 phần A): `list_cabin_orders` đọc lệnh của RTG trong ca hiện tại
+theo thứ tự hàng đợi; `start_core` (kiểm lại, không đạt thì tạm dừng và trả 200) và
+`complete_core` (`yard.move` + OperationEvent + `DONE` trong một transaction) là hai
+đường chuyển tới duy nhất vào `IN_PROGRESS` và `DONE`; gỡ hết lý do tạm dừng
+(`unsuspend_core`, `_release_root`) chỉ trả lệnh về `suspended_from` (có thể là
+`IN_PROGRESS`).
 """
 
 from __future__ import annotations
@@ -64,6 +71,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from mis.audit import services as audit_services
+from mis.audit.rules.events import EventCause
+from mis.audit.rules.events import EventOrder
 from mis.catalog import services as catalog_services
 from mis.catalog.rules import equipment as equipment_rules
 from mis.catalog.rules import vessel_visit as visit_rules
@@ -1082,6 +1091,9 @@ class WorkOrderView:
     suspend_reasons: tuple[order_rules.Reason, ...]
     suspended_from: order_rules.OrderStatus | None
     version: int
+    # Lái RTG đã bấm "Bắt đầu" và lúc bấm (story 4.5); None khi chưa bắt đầu.
+    started_by_id: int | None = None
+    started_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1131,6 +1143,8 @@ def _view(order: WorkOrder) -> WorkOrderView:
             else order_rules.OrderStatus(order.suspended_from)
         ),
         version=order.version,
+        started_by_id=order.started_by_id,
+        started_at=order.started_at,
     )
 
 
@@ -1152,6 +1166,11 @@ def _audit_state(order: WorkOrder) -> dict[str, object]:
         "suspend_reasons": list(order.suspend_reasons or []),
         "suspended_from": order.suspended_from,
         "version": order.version,
+        # Story 4.5: id tài khoản bấm "Bắt đầu" (không dữ liệu cá nhân) và lúc bấm.
+        "started_by": order.started_by_id,
+        "started_at": (
+            None if order.started_at is None else order.started_at.isoformat()
+        ),
     }
 
 
@@ -1794,16 +1813,19 @@ def create_order(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng tên)
     return create_order_core(actor, kind, container_id, origin, target, source)
 
 
-def _apply_transition(
+def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     actor: Actor,
     order: WorkOrder,
     to: order_rules.OrderStatus,
     *,
     action: str,
     reason: str,
+    start: bool = False,
 ) -> OrderOutcome:
     """Chuyển trạng thái đã khóa và kiểm `version`: luật chuyển (409
     `INVALID_TRANSITION` kèm câu nêu hai trạng thái), `suspended_from`, `version` + 1,
+    với `start` (lõi bắt đầu, story 4.5) thì ghi `started_by` (tài khoản của `actor`)
+    và `started_at`,
     áp lại `_set_target` với ô hiện có để claim khớp trạng thái mới; vào `DONE` hay
     `CANCELLED` thì gỡ đánh dấu lấy đi (`yard.clear_leaving`) và xóa lý do của lệnh;
     nhật ký; rồi tạm dừng lệnh `orphaned` với `HC_2`, và lệnh vừa kết thúc thì gỡ mọi
@@ -1825,7 +1847,12 @@ def _apply_transition(
     order.status = to.value
     order.suspended_from = None if after_from is None else after_from.value
     order.version += 1
-    _save(order, "status", "suspended_from", "version")
+    fields = ["status", "suspended_from", "version"]
+    if start:
+        order.started_by_id = actor.id if actor.kind is ActorKind.USER else None
+        order.started_at = timezone.now()
+        fields += ["started_by", "started_at"]
+    _save(order, *fields)
     ended = to in order_rules.TERMINAL
     if ended:
         _end_suspension(order)
@@ -1866,7 +1893,8 @@ def transition_core(
     không có lệnh: 404); `version` khác bản hiện tại thì 409 `STALE_VERSION`; luật
     chuyển trực tiếp của `operations.rules` (`direct_transition_error`; sai thì 409
     `INVALID_TRANSITION`): vào hay ra `SUSPENDED` chỉ qua `suspend_core` /
-    `unsuspend_core`, vào `RELEASED` chỉ qua `release_core`; ghi trạng thái, `version`
+    `unsuspend_core`, vào `RELEASED` chỉ qua `release_core`, vào `IN_PROGRESS` / `DONE`
+    chỉ qua `start_core` / `complete_core` (story 4.5); ghi trạng thái, `version`
     + 1, claim khớp trạng thái mới (`_set_target`), nhật ký `WORK_ORDER_STATUS` (kèm
     `reason` nếu có). `to = CANCELLED` đi qua `cancel_order_core` (bắt buộc lý do). Bị
     từ chối thì không ghi gì.
@@ -2481,6 +2509,13 @@ class QueueRow:
     issue: str | None
     created_at: datetime
     version: int
+    # Cho cabin (story 4.5; `WorkOrderQueueItemOut` không trả): cut-off của chuyến tàu
+    # (chỉ lệnh `LOAD`, None khi không có), giá trị bảo vệ (`target_version`, `rtg_id`)
+    # và người đã bấm "Bắt đầu".
+    cut_off: datetime | None = None
+    target_version: int = 0
+    rtg_id: int | None = None
+    started_by_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2622,9 +2657,34 @@ def _queue_rows(
                 ),
                 created_at=order.created_at,
                 version=order.version,
+                cut_off=entry.item.cut_off,
+                target_version=order.target_version,
+                rtg_id=order.rtg_id,
+                started_by_id=order.started_by_id,
             ),
         )
     return rows
+
+
+def _sorted_active() -> tuple[dict[int, WorkOrder], list[queue_rules.QueueEntry]]:
+    """Mọi lệnh đang hoạt động (chưa `DONE`/`CANCELLED`) theo id, và cả hàng đợi đã sắp
+    (`operations.rules.queue.order_queue`, tính lúc đọc với giờ máy chủ, ngưỡng
+    `MIS_LOAD_PRIORITY_CUTOFF_HOURS` và múi giờ `MIS_TIME_ZONE`; không lưu). Bên gọi
+    lọc sau khi sắp: lệnh đảo chuyển giữ nhóm (vị trí, dòng lý do) của lệnh nó phục vụ
+    dù lệnh đó bị lọc ra. Ba câu SQL dù bao nhiêu lệnh."""
+    orders = {
+        order.pk: order
+        for order in WorkOrder.objects.filter(
+            status__in=[status.value for status in order_rules.ACTIVE],
+        ).order_by("pk")
+    }
+    entries = queue_rules.order_queue(
+        _queue_items(list(orders.values())),
+        now=timezone.now(),
+        cutoff_hours=settings.MIS_LOAD_PRIORITY_CUTOFF_HOURS,
+        tz=common_services.shift_clock().tz,
+    )
+    return orders, list(entries)
 
 
 def list_work_order_queue(
@@ -2651,23 +2711,355 @@ def list_work_order_queue(
         return WorkOrderQueue(items=[], count=0)
     # Sắp cả tập lệnh đang hoạt động trước, rồi mới lọc theo RTG: lệnh đảo chuyển giữ
     # nhóm (vị trí, dòng lý do) của lệnh nó phục vụ dù lệnh đó thuộc RTG khác.
-    orders = {
-        order.pk: order
-        for order in WorkOrder.objects.filter(
-            status__in=[status.value for status in order_rules.ACTIVE],
-        ).order_by("pk")
-    }
-    entries = [
-        entry
-        for entry in queue_rules.order_queue(
-            _queue_items(list(orders.values())),
-            now=timezone.now(),
-            cutoff_hours=settings.MIS_LOAD_PRIORITY_CUTOFF_HOURS,
-            tz=common_services.shift_clock().tz,
-        )
-        if scope.keeps(orders[entry.item.id])
-    ]
+    orders, ordered = _sorted_active()
+    entries = [entry for entry in ordered if scope.keeps(orders[entry.item.id])]
     return WorkOrderQueue(
         items=_queue_rows(entries[offset : offset + limit], orders),
         count=len(entries),
     )
+
+
+# ---------------------------------------------------------------------------
+# Cabin RTG: danh sách lệnh, Bắt đầu, Hoàn thành (story 4.5 phần A; FR-13, FR-14, AD-6,
+# AD-9, AD-26).
+# ---------------------------------------------------------------------------
+
+ACTION_WORK_ORDER_START = "WORK_ORDER_START"
+ACTION_WORK_ORDER_COMPLETE = "WORK_ORDER_COMPLETE"
+# 403 khi người gọi không có phân công ca hiện tại trên RTG của lệnh (và, với hoàn
+# thành, không phải người đã bấm "Bắt đầu").
+NOT_YOUR_ORDER = "Lệnh này không thuộc RTG của bạn trong ca hiện tại."
+
+
+@dataclass(frozen=True, slots=True)
+class CabinOrder:
+    """Một lệnh của cabin (`CabinOrderOut`): như một dòng hàng đợi, thêm giá trị bảo vệ
+    (`target_version`, `rtg_id`), cut-off (chỉ `LOAD`), STS (luôn None ở Epic 4) và cờ
+    "chính người gọi đã bấm Bắt đầu"."""
+
+    id: int
+    code: str
+    kind: order_rules.OrderKind
+    kind_label: str
+    status: order_rules.OrderStatus
+    status_label: str
+    container: OrderContainer
+    source: Slot | None
+    target: Slot | None
+    target_version: int
+    rtg_id: int | None
+    target_source: order_rules.TargetSource | None
+    priority_reason: str
+    issue: str | None
+    cut_off: datetime | None
+    sts: str | None
+    started_by_me: bool
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
+class CabinOrders:
+    """Màn cabin của một Lái RTG: mã RTG của ca hiện tại (None khi chưa được gán), lệnh
+    hiện tại, tối đa `CABIN_NEXT_COUNT` lệnh kế tiếp và tổng số lệnh của RTG."""
+
+    rtg_code: str | None
+    current: CabinOrder | None
+    next: list[CabinOrder]
+    count: int
+
+
+def _cabin_order(row: QueueRow, actor: Actor) -> CabinOrder:
+    return CabinOrder(
+        id=row.id,
+        code=row.code,
+        kind=row.kind,
+        kind_label=row.kind_label,
+        status=row.status,
+        status_label=row.status_label,
+        container=row.container,
+        source=row.source,
+        target=row.target,
+        target_version=row.target_version,
+        rtg_id=row.rtg_id,
+        target_source=row.target_source,
+        priority_reason=row.priority_reason,
+        issue=row.issue,
+        cut_off=row.cut_off,
+        # STS của lệnh xếp/dỡ tàu do kế hoạch tàu cấp (Epic 6).
+        sts=None,
+        started_by_me=(
+            actor.kind is ActorKind.USER
+            and row.started_by_id is not None
+            and row.started_by_id == actor.id
+        ),
+        version=row.version,
+    )
+
+
+def list_cabin_orders(actor: Actor) -> CabinOrders:
+    """Màn cabin (`GET /api/cabin/orders`, chỉ Lái RTG theo ma trận quyền). Chỉ đọc.
+
+    - RTG là RTG trong phân công ca hiện tại của người gọi; chưa được gán thì
+      `{rtg_code: None, current: None, next: [], count: 0}`.
+    - Lệnh `RELEASED`/`IN_PROGRESS`/`SUSPENDED` có `rtg_id` là RTG đó, theo đúng thứ tự
+      hàng đợi (`_sorted_active`: sắp cả hàng đợi rồi mới lọc).
+    - `current`: lệnh `IN_PROGRESS` nếu có, không thì lệnh đầu tiên; `next`: tối đa
+      `CABIN_NEXT_COUNT` lệnh tiếp theo (bỏ lệnh hiện tại); `count`: số lệnh của RTG.
+    Số câu SQL không tăng theo số lệnh."""
+    rtg_id = _current_rtg_id(actor.id)
+    if rtg_id is None:
+        return CabinOrders(rtg_code=None, current=None, next=[], count=0)
+    rtg = catalog_services.equipment_by_ids([rtg_id])[rtg_id]
+    orders, ordered = _sorted_active()
+    statuses = {status.value for status in order_rules.CABIN_STATUSES}
+    mine = [
+        entry
+        for entry in ordered
+        if orders[entry.item.id].rtg_id == rtg_id
+        and orders[entry.item.id].status in statuses
+    ]
+    if not mine:
+        return CabinOrders(rtg_code=rtg.code, current=None, next=[], count=0)
+    in_progress = order_rules.OrderStatus.IN_PROGRESS.value
+    index = next(
+        (
+            position
+            for position, entry in enumerate(mine)
+            if orders[entry.item.id].status == in_progress
+        ),
+        0,
+    )
+    rest = [entry for position, entry in enumerate(mine) if position != index]
+    shown = [mine[index], *rest[: order_rules.CABIN_NEXT_COUNT]]
+    cabin = [_cabin_order(row, actor) for row in _queue_rows(shown, orders)]
+    return CabinOrders(
+        rtg_code=rtg.code,
+        current=cabin[0],
+        next=cabin[1:],
+        count=len(mine),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CabinReason:
+    """Lý do lệnh tạm dừng lúc "Bắt đầu": mã (`ReasonCode`) và câu tiếng Việt."""
+
+    code: order_rules.ReasonCode
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class CabinActionResult:
+    """Kết quả 200 của Bắt đầu/Hoàn thành (`CabinActionOut`): `outcome`, lệnh sau thao
+    tác, và lý do tạm dừng (chỉ khi `outcome = SUSPENDED`)."""
+
+    outcome: order_rules.CabinOutcome
+    order: WorkOrderSummary
+    reason: CabinReason | None = None
+
+
+def _has_current_assignment(actor: Actor, order: WorkOrder) -> bool:
+    """Người gọi có phân công ca hiện tại trên RTG của lệnh."""
+    return (
+        actor.kind is ActorKind.USER
+        and order.rtg_id is not None
+        and _current_rtg_id(actor.id) == order.rtg_id
+    )
+
+
+def _refuse_changed_target(order: WorkOrder, guard: order_rules.CabinGuard) -> None:
+    """Giá trị bảo vệ lệch với lệnh đã khóa: 409 `TARGET_CHANGED`."""
+    if not guard.matches(target_version=order.target_version, rtg_id=order.rtg_id):
+        raise DomainError(ErrorCode.TARGET_CHANGED)
+
+
+def _waiting_on(order: WorkOrder) -> str | None:
+    """Mã lệnh đầu tiên (id tăng) mà `order` phụ thuộc (`depends_on`) và chưa kết thúc
+    (`DONE` hay `CANCELLED`: cạnh `RESHUFFLE` còn lại sau khi hủy không chặn mãi);
+    None khi mọi lệnh đó đã kết thúc. Đọc không khóa."""
+    return (
+        OrderDependency.objects.filter(order=order)
+        .exclude(
+            depends_on__status__in=[status.value for status in order_rules.TERMINAL],
+        )
+        .order_by("depends_on_id")
+        .values_list("depends_on__code", flat=True)
+        .first()
+    )
+
+
+def _busy_with(order: WorkOrder) -> str | None:
+    """Mã lệnh khác (id nhỏ nhất) đang `IN_PROGRESS` trên cùng RTG với `order`; None
+    khi không có. Đọc không khóa."""
+    return (
+        WorkOrder.objects.filter(
+            rtg_id=order.rtg_id,
+            status=order_rules.OrderStatus.IN_PROGRESS.value,
+        )
+        .exclude(pk=order.pk)
+        .order_by("pk")
+        .values_list("code", flat=True)
+        .first()
+    )
+
+
+def start_core(
+    actor: Actor,
+    order_id: int,
+    guard: order_rules.CabinGuard,
+) -> CabinActionResult:
+    """Lái RTG bấm "Bắt đầu" (hàm lõi; POST /api/work-orders/{id}/start).
+
+    Thứ tự:
+    1. khóa như các lõi khác (WorkOrder, block, Container; AD-28); không có lệnh: 404;
+    2. người gọi không có phân công ca hiện tại trên `rtg_id` của lệnh: 403;
+    3. lệnh không ở `RELEASED`: 409 `INVALID_TRANSITION`;
+    4. giá trị bảo vệ lệch: 409 `TARGET_CHANGED`;
+    5. RTG đang làm một lệnh khác (`IN_PROGRESS`): 409 `INVALID_TRANSITION` "RTG-07
+       đang làm lệnh {mã}. Hoàn thành lệnh đó trước.";
+    6. còn `depends_on` chưa kết thúc (`DONE`/`CANCELLED`): 409 `ORDER_WAITING` "Chờ
+       lệnh {mã} hoàn thành trước.";
+    7. kiểm lại như lúc phát hành (`_release_blocker`): lệnh phục vụ nó (`served_by`,
+       Epic 5) còn tạm dừng thì `CASCADE` (cạnh `depends_on` đã qua bước 6, lệnh đã
+       kết thúc không lan lý do); rồi HC của ô đích, điều kiện, bị đè. Không đạt:
+       `suspend_core` với lý do đầu tiên (lệnh `SUSPENDED`, lan `CASCADE` sang lệnh phụ
+       thuộc nó), trả `outcome = SUSPENDED` kèm lý do, không ném lỗi;
+    8. đạt: `IN_PROGRESS`, `started_by`/`started_at`, `version` + 1, nhật ký
+       `WORK_ORDER_START`; trả `outcome = STARTED`.
+    Bị từ chối (bước 1-6) thì không ghi gì.
+    """
+    require_transaction()
+    order = _lock_order(order_id)
+    if not _has_current_assignment(actor, order):
+        raise DomainError(ErrorCode.PERMISSION_DENIED, NOT_YOUR_ORDER)
+    if error := order_rules.start_error(order_rules.OrderStatus(order.status)):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    _refuse_changed_target(order, guard)
+    if (busy := _busy_with(order)) is not None:
+        rtg = catalog_services.equipment_by_ids([order.rtg_id])[order.rtg_id]
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            order_rules.RTG_BUSY_MESSAGE.format(rtg=rtg.code, code=busy),
+        )
+    if (code := _waiting_on(order)) is not None:
+        raise DomainError(
+            ErrorCode.ORDER_WAITING,
+            order_rules.ORDER_WAITING_MESSAGE.format(code=code),
+        )
+    blocked = _release_blocker(order)
+    if blocked is not None:
+        suspend_core([order.pk], blocked, actor=actor)
+        # `suspend_core` ghi trên object khác (khóa lại qua `_lock_orders_nowait`).
+        order = WorkOrder.objects.get(pk=order.pk)
+        return CabinActionResult(
+            outcome=order_rules.CabinOutcome.SUSPENDED,
+            order=_summary(_view(order)),
+            reason=CabinReason(
+                code=blocked.code,
+                message=queue_rules.reason_text(blocked),
+            ),
+        )
+    outcome = _apply_transition(
+        actor,
+        order,
+        order_rules.OrderStatus.IN_PROGRESS,
+        action=ACTION_WORK_ORDER_START,
+        reason="",
+        start=True,
+    )
+    return CabinActionResult(
+        outcome=order_rules.CabinOutcome.STARTED,
+        order=_summary(outcome.order),
+    )
+
+
+@entrypoint
+def start_order(
+    actor: Actor,
+    order_id: int,
+    guard: order_rules.CabinGuard,
+) -> CabinActionResult:
+    """Vỏ `@entrypoint` của `start_core`."""
+    return start_core(actor, order_id, guard)
+
+
+def complete_core(
+    actor: Actor,
+    order_id: int,
+    guard: order_rules.CabinGuard,
+) -> CabinActionResult:
+    """Lái RTG bấm "Hoàn thành" (hàm lõi; POST /api/work-orders/{id}/complete).
+
+    Thứ tự:
+    1. khóa như các lõi khác; không có lệnh: 404;
+    2. lệnh không ở `IN_PROGRESS`: 409 `INVALID_TRANSITION`;
+    3. người gọi không có phân công ca hiện tại trên `rtg_id`, cũng không phải người đã
+       bấm "Bắt đầu" (`started_by`): 403;
+    4. giá trị bảo vệ lệch: 409 `TARGET_CHANGED`;
+    5. loại lệnh khác `TRANSFER` (Epic 4): 409 `INVALID_TRANSITION` kèm câu;
+    6. `yard.move(holder_order_id=lệnh, cause=ORDER, order=EventOrder(...))`: claim
+       `RESERVED` ở ô đích thành `OCCUPIED`, đúng một OperationEvent `MOVE` (`order_id`,
+       `order_kind`, `equipment_id` là RTG, `suggestion_source` là `target_source`); vi
+       phạm HC lúc này: 409 `HC_VIOLATION`;
+    7. `DONE` qua `_apply_transition` (xóa lý do, gỡ đánh dấu lấy đi, gỡ `CASCADE`),
+       nhật ký `WORK_ORDER_COMPLETE`;
+    8. lệnh có claim `RESERVED` mất chỗ tựa ở ô nguồn (`orphaned` của `move`) bị tạm
+       dừng `HC_2`.
+    Tất cả trong transaction của `@entrypoint`: lỗi ở bước nào cũng không ghi gì.
+    """
+    require_transaction()
+    order = _lock_order(order_id)
+    if error := order_rules.complete_error(order_rules.OrderStatus(order.status)):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    started_by_me = actor.kind is ActorKind.USER and order.started_by_id == actor.id
+    if not (started_by_me or _has_current_assignment(actor, order)):
+        raise DomainError(ErrorCode.PERMISSION_DENIED, NOT_YOUR_ORDER)
+    _refuse_changed_target(order, guard)
+    kind = order_rules.OrderKind(order.kind)
+    if error := order_rules.complete_kind_error(kind):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    slot = _target_slot(order)
+    if slot is None or order.rtg_id is None:
+        raise DomainError(ErrorCode.INVALID_TRANSITION, TARGET_MISSING)
+    placement = yard_services.move(
+        actor,
+        container_id=order.container_id,
+        target=slot,
+        cause=EventCause.ORDER,
+        holder_order_id=order.pk,
+        order=EventOrder(
+            order_id=order.pk,
+            order_kind=kind.value,
+            equipment_id=order.rtg_id,
+            suggestion_source=order.target_source,
+        ),
+    )
+    outcome = _apply_transition(
+        actor,
+        order,
+        order_rules.OrderStatus.DONE,
+        action=ACTION_WORK_ORDER_COMPLETE,
+        reason="",
+    )
+    orphaned = tuple(
+        dict.fromkeys(
+            claim.holder_order_id
+            for claim in placement.orphaned
+            if claim.holder_order_id is not None
+        ),
+    )
+    _suspend_orphaned(actor, order, orphaned)
+    return CabinActionResult(
+        outcome=order_rules.CabinOutcome.DONE,
+        order=_summary(outcome.order),
+    )
+
+
+@entrypoint
+def complete_order(
+    actor: Actor,
+    order_id: int,
+    guard: order_rules.CabinGuard,
+) -> CabinActionResult:
+    """Vỏ `@entrypoint` của `complete_core`."""
+    return complete_core(actor, order_id, guard)

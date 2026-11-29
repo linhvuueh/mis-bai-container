@@ -72,6 +72,9 @@ class ErrorCode(StrEnum):
     #   phát hành được lúc ghi vì container còn bị đè (`blocked_reason` BURIED), hoặc
     #   vì phụ thuộc một lệnh đang tạm dừng (`blocked_reason` CASCADE); 409, không tạo
     #   lệnh.
+    # - ORDER_WAITING (story 4.5 phần A): Lái RTG bấm "Bắt đầu" khi lệnh còn phụ thuộc
+    #   một lệnh chưa hoàn thành (`depends_on` chưa DONE); 409, câu nêu mã lệnh đó,
+    #   không đổi gì.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
     TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
@@ -87,6 +90,7 @@ class ErrorCode(StrEnum):
     CONTAINER_HAS_ORDER = "CONTAINER_HAS_ORDER"
     CONTAINER_BURIED = "CONTAINER_BURIED"
     ORDER_BLOCKED = "ORDER_BLOCKED"
+    ORDER_WAITING = "ORDER_WAITING"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -148,6 +152,7 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.ORDER_BLOCKED: (
         "Lệnh phụ thuộc một lệnh đang tạm dừng, chưa phát hành được."
     ),
+    ErrorCode.ORDER_WAITING: "Lệnh còn chờ một lệnh khác hoàn thành trước.",
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -191,6 +196,7 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.CONTAINER_HAS_ORDER: HTTPStatus.CONFLICT,
     ErrorCode.CONTAINER_BURIED: HTTPStatus.CONFLICT,
     ErrorCode.ORDER_BLOCKED: HTTPStatus.CONFLICT,
+    ErrorCode.ORDER_WAITING: HTTPStatus.CONFLICT,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 

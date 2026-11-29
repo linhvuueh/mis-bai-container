@@ -9,19 +9,25 @@ from typing import Any
 import pytest
 
 from mis.audit.rules.events import EventCause
+from mis.catalog.tests.factories import create_equipment
 from mis.common.actors import SYSTEM
 from mis.common.actors import user_actor
 from mis.common.entrypoint import entrypoint
 from mis.common.errors import DomainError
+from mis.common.roles import Role
 from mis.common.rules.slot import Slot
 from mis.containers.tests.factories import container_number
 from mis.containers.tests.factories import create_container
+from mis.identity.models import User
 from mis.identity.tests.factories import UserFactory
 from mis.operations import services
 from mis.operations.models import ORDER_TARGET
+from mis.operations.models import ShiftAssignment
 from mis.operations.models import WorkOrder
 from mis.operations.rules.work_order import HOLDS_TARGET
 from mis.operations.rules.work_order import UNRELEASED
+from mis.operations.rules.work_order import CabinGuard
+from mis.operations.rules.work_order import CabinOutcome
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderOrigin
 from mis.operations.rules.work_order import OrderStatus
@@ -42,7 +48,9 @@ S = Slot.parse
 TRANSFER = OrderKind.TRANSFER
 MANUAL = TargetSource.MANUAL
 RELEASED = OrderStatus.RELEASED
+IN_PROGRESS = OrderStatus.IN_PROGRESS
 SUSPENDED = OrderStatus.SUSPENDED
+DONE = OrderStatus.DONE
 HELD_REASON = Reason(code=ReasonCode.HELD, params={"message": "Thử"})
 
 
@@ -103,6 +111,64 @@ def create(
     )
 
 
+def _operator_on(rtg_id: int) -> tuple[Actor, ShiftAssignment | None]:
+    """Lái RTG có phân công ca hiện tại trên RTG `rtg_id`; chưa có thì tạo người và
+    phân công (ORM, không nhật ký) và trả kèm phân công vừa tạo để bên gọi xóa."""
+    key = services._current_key()  # noqa: SLF001
+    existing = ShiftAssignment.objects.filter(
+        rtg_id=rtg_id,
+        date=key.date,
+        shift=key.shift.value,
+    ).first()
+    if existing is not None:
+        return user_actor(User.objects.get(pk=existing.user_id)), None
+    user = UserFactory.create(role=Role.RTG_OPERATOR)
+    assignment = ShiftAssignment.objects.create(
+        rtg_id=rtg_id,
+        user=user,
+        date=key.date,
+        shift=key.shift.value,
+    )
+    return user_actor(user), assignment
+
+
+def start(order: services.WorkOrderView) -> services.WorkOrderView:
+    """Bắt đầu lệnh `RELEASED` qua `start_order` thật (phải đạt `STARTED`), bằng một Lái
+    RTG có phân công ca hiện tại trên RTG của lệnh. Lệnh chưa có RTG thì gán tay một RTG
+    mới bằng ORM (dữ liệu test). Phân công tạm do hàm tạo bị xóa sau khi bắt đầu (người
+    đã bắt đầu vẫn hoàn thành được), để test khác gán ca không bị trùng."""
+    rtg_id = order.rtg_id
+    if rtg_id is None:
+        rtg = create_equipment(f"RTG-T{order.id}")
+        WorkOrder.objects.filter(pk=order.id).update(rtg_id=rtg.pk, rtg_pinned=True)
+        rtg_id = rtg.pk
+        order = view(order.id)
+    operator, temporary = _operator_on(rtg_id)
+    result = services.start_order(
+        operator,
+        order.id,
+        CabinGuard(target_version=order.target_version, rtg_id=rtg_id),
+    )
+    assert result.outcome is CabinOutcome.STARTED, result.reason
+    if temporary is not None:
+        temporary.delete()
+    return view(order.id)
+
+
+def complete(order: services.WorkOrderView) -> services.WorkOrderView:
+    """Hoàn thành lệnh `IN_PROGRESS` qua `complete_order` thật, bằng người đã bấm Bắt
+    đầu (`started_by`)."""
+    assert order.started_by_id is not None, order.code
+    operator = user_actor(User.objects.get(pk=order.started_by_id))
+    result = services.complete_order(
+        operator,
+        order.id,
+        CabinGuard(target_version=order.target_version, rtg_id=order.rtg_id),
+    )
+    assert result.outcome is CabinOutcome.DONE
+    return view(order.id)
+
+
 def move_to(
     actor: Actor,
     order: services.WorkOrderView,
@@ -110,13 +176,18 @@ def move_to(
 ) -> services.WorkOrderView:
     """Đưa lệnh qua các trạng thái: vào `RELEASED` từ lệnh chưa phát hành qua
     `release_order` (phải đạt), vào `SUSPENDED` qua `suspend_orders` (lý do `HELD`),
-    ra `SUSPENDED` về `suspended_from` qua `unsuspend_order`; còn lại
-    `transition_order`."""
+    ra `SUSPENDED` về `suspended_from` qua `unsuspend_order`, vào `IN_PROGRESS` từ
+    `RELEASED` qua `start` và vào `DONE` từ `IN_PROGRESS` qua `complete` (lõi cabin,
+    story 4.5); còn lại `transition_order`."""
     for status in statuses:
         if status is RELEASED and order.status in UNRELEASED:
             outcome = services.release_order(actor, order.id, order.version)
             assert outcome.released, outcome.order.blocked_reason
             order = outcome.order
+        elif status is IN_PROGRESS and order.status is RELEASED:
+            order = start(order)
+        elif status is DONE and order.status is IN_PROGRESS:
+            order = complete(order)
         elif status is SUSPENDED:
             suspend([order.id], HELD_REASON)
             order = view(order.id)

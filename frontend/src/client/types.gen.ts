@@ -748,6 +748,188 @@ export type BlockOverviewOut = {
 };
 
 /**
+ * CabinActionIn
+ *
+ * Giá trị bảo vệ của Bắt đầu/Hoàn thành: đúng như lệnh đang hiện trên cabin.
+ */
+export type CabinActionIn = {
+    /**
+     * Rtg Id
+     *
+     * `rtg_id` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.
+     */
+    rtg_id: number;
+    /**
+     * Target Version
+     *
+     * `target_version` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.
+     */
+    target_version: number;
+};
+
+/**
+ * CabinActionOut
+ *
+ * Kết quả của Bắt đầu/Hoàn thành.
+ */
+export type CabinActionOut = {
+    order: WorkOrderOut;
+    /**
+     * STARTED: lệnh Đang làm; SUSPENDED: kiểm lại lúc bắt đầu không đạt, lệnh Tạm dừng (xem `reason`); DONE: lệnh Hoàn thành, tồn bãi đã cập nhật.
+     */
+    outcome: CabinOutcome;
+    /**
+     * Lý do tạm dừng khi `outcome` là SUSPENDED; còn lại null.
+     */
+    reason: CabinReasonOut | null;
+};
+
+/**
+ * CabinOrderOut
+ *
+ * Một lệnh trên màn cabin, theo thứ tự hàng đợi.
+ */
+export type CabinOrderOut = {
+    /**
+     * Code
+     *
+     * Mã lệnh, vd. L-0931.
+     */
+    code: string;
+    container: WorkOrderContainerOut;
+    /**
+     * Cut Off
+     *
+     * Cut-off của chuyến tàu; chỉ lệnh xếp tàu (LOAD), còn lại null.
+     */
+    cut_off: string | null;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Issue
+     *
+     * Câu tóm tắt lý do lệnh tạm dừng; không có thì null.
+     */
+    issue: string | null;
+    kind: OrderKind;
+    /**
+     * Kind Label
+     *
+     * Nhãn loại lệnh, vd. "Dời container".
+     */
+    kind_label: string;
+    /**
+     * Priority Reason
+     *
+     * Dòng lý do của vị trí trong hàng đợi (máy chủ tính lúc đọc).
+     */
+    priority_reason: string;
+    /**
+     * Rtg Id
+     *
+     * Id RTG của lệnh: gửi lại khi Bắt đầu/Hoàn thành (giá trị bảo vệ).
+     */
+    rtg_id: number | null;
+    /**
+     * Ô nguồn: ô container đang nằm; không nằm trong bãi thì null.
+     */
+    source: SlotSchema | null;
+    /**
+     * Started By Me
+     *
+     * Chính người gọi đã bấm Bắt đầu lệnh này.
+     */
+    started_by_me: boolean;
+    status: OrderStatus;
+    /**
+     * Status Label
+     *
+     * Nhãn trạng thái, vd. "Đang làm".
+     */
+    status_label: string;
+    /**
+     * Sts
+     *
+     * Mã STS của lệnh xếp/dỡ tàu; kế hoạch tàu (Epic 6) mới cấp, nay luôn null.
+     */
+    sts: string | null;
+    /**
+     * Ô đích; chưa có thì null.
+     */
+    target: SlotSchema | null;
+    /**
+     * Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK; null khi chưa có ô đích.
+     */
+    target_source: TargetSource | null;
+    /**
+     * Target Version
+     *
+     * Phiên bản ô đích: gửi lại nguyên giá trị này khi Bắt đầu/Hoàn thành; lệch thì 409 TARGET_CHANGED.
+     */
+    target_version: number;
+    /**
+     * Version
+     */
+    version: number;
+};
+
+/**
+ * CabinOrdersOut
+ *
+ * Màn cabin của Lái RTG: lệnh của RTG trong phân công ca hiện tại.
+ */
+export type CabinOrdersOut = {
+    /**
+     * Count
+     *
+     * Số lệnh của RTG (Đã phát hành, Đang làm, Tạm dừng).
+     */
+    count: number;
+    /**
+     * Lệnh hiện tại: lệnh Đang làm nếu có, không thì lệnh đầu tiên của hàng đợi; không có lệnh thì null.
+     */
+    current: CabinOrderOut | null;
+    /**
+     * Next
+     *
+     * Tối đa 3 lệnh kế tiếp theo thứ tự hàng đợi (bỏ lệnh hiện tại).
+     */
+    next: Array<CabinOrderOut>;
+    /**
+     * Rtg Code
+     *
+     * Mã RTG của ca hiện tại; chưa được gán RTG thì null.
+     */
+    rtg_code: string | null;
+};
+
+/**
+ * CabinOutcome
+ *
+ * Kết quả 200 của thao tác cabin: bắt đầu đạt (`STARTED`), bắt đầu không đạt kiểm
+ * lại nên lệnh tạm dừng (`SUSPENDED`), hoàn thành (`DONE`).
+ */
+export type CabinOutcome = 'STARTED' | 'SUSPENDED' | 'DONE';
+
+/**
+ * CabinReasonOut
+ */
+export type CabinReasonOut = {
+    /**
+     * Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8.
+     */
+    code: ReasonCode;
+    /**
+     * Message
+     *
+     * Câu tiếng Việt của lý do.
+     */
+    message: string;
+};
+
+/**
  * CargoKind
  *
  * Loại hàng của container.
@@ -2204,6 +2386,14 @@ export type PositionOut = {
      */
     suggestion_source: string | null;
 };
+
+/**
+ * ReasonCode
+ *
+ * Mã lý do, dùng chung cho `suspend_reasons` và `blocked_reason`: container bị giữ
+ * (`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…).
+ */
+export type ReasonCode = 'HELD' | 'BURIED' | 'CASCADE' | 'HC_1' | 'HC_2' | 'HC_3' | 'HC_4' | 'HC_5' | 'HC_6' | 'HC_7' | 'HC_8';
 
 /**
  * Role
@@ -3987,6 +4177,22 @@ export type UpdateBlockLayoutResponses = {
 
 export type UpdateBlockLayoutResponse = UpdateBlockLayoutResponses[keyof UpdateBlockLayoutResponses];
 
+export type ListCabinOrdersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/cabin/orders';
+};
+
+export type ListCabinOrdersResponses = {
+    /**
+     * OK
+     */
+    200: CabinOrdersOut;
+};
+
+export type ListCabinOrdersResponse = ListCabinOrdersResponses[keyof ListCabinOrdersResponses];
+
 export type ListContainersData = {
     body?: never;
     path?: never;
@@ -4928,6 +5134,64 @@ export type CreateTransferResponses = {
 };
 
 export type CreateTransferResponse = CreateTransferResponses[keyof CreateTransferResponses];
+
+export type CompleteWorkOrderData = {
+    body: CabinActionIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query?: never;
+    url: '/api/work-orders/{order_id}/complete';
+};
+
+export type CompleteWorkOrderResponses = {
+    /**
+     * OK
+     */
+    200: CabinActionOut;
+};
+
+export type CompleteWorkOrderResponse = CompleteWorkOrderResponses[keyof CompleteWorkOrderResponses];
+
+export type StartWorkOrderData = {
+    body: CabinActionIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query?: never;
+    url: '/api/work-orders/{order_id}/start';
+};
+
+export type StartWorkOrderResponses = {
+    /**
+     * OK
+     */
+    200: CabinActionOut;
+};
+
+export type StartWorkOrderResponse = StartWorkOrderResponses[keyof StartWorkOrderResponses];
 
 export type GetYardBlockData = {
     body?: never;

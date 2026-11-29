@@ -1102,6 +1102,294 @@
         "title": "BlockOverviewOut",
         "type": "object"
       },
+      "CabinActionIn": {
+        "description": "Giá trị bảo vệ của Bắt đầu/Hoàn thành: đúng như lệnh đang hiện trên cabin.",
+        "properties": {
+          "rtg_id": {
+            "description": "`rtg_id` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.",
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "title": "Rtg Id",
+            "type": "integer"
+          },
+          "target_version": {
+            "description": "`target_version` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.",
+            "minimum": 0,
+            "title": "Target Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "target_version",
+          "rtg_id"
+        ],
+        "title": "CabinActionIn",
+        "type": "object"
+      },
+      "CabinActionOut": {
+        "description": "Kết quả của Bắt đầu/Hoàn thành.",
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/WorkOrderOut"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/CabinOutcome",
+            "description": "STARTED: lệnh Đang làm; SUSPENDED: kiểm lại lúc bắt đầu không đạt, lệnh Tạm dừng (xem `reason`); DONE: lệnh Hoàn thành, tồn bãi đã cập nhật."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CabinReasonOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do tạm dừng khi `outcome` là SUSPENDED; còn lại null."
+          }
+        },
+        "required": [
+          "outcome",
+          "order",
+          "reason"
+        ],
+        "title": "CabinActionOut",
+        "type": "object"
+      },
+      "CabinOrderOut": {
+        "description": "Một lệnh trên màn cabin, theo thứ tự hàng đợi.",
+        "properties": {
+          "code": {
+            "description": "Mã lệnh, vd. L-0931.",
+            "title": "Code",
+            "type": "string"
+          },
+          "container": {
+            "$ref": "#/components/schemas/WorkOrderContainerOut"
+          },
+          "cut_off": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cut-off của chuyến tàu; chỉ lệnh xếp tàu (LOAD), còn lại null.",
+            "title": "Cut Off"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Câu tóm tắt lý do lệnh tạm dừng; không có thì null.",
+            "title": "Issue"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OrderKind"
+          },
+          "kind_label": {
+            "description": "Nhãn loại lệnh, vd. \"Dời container\".",
+            "title": "Kind Label",
+            "type": "string"
+          },
+          "priority_reason": {
+            "description": "Dòng lý do của vị trí trong hàng đợi (máy chủ tính lúc đọc).",
+            "title": "Priority Reason",
+            "type": "string"
+          },
+          "rtg_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id RTG của lệnh: gửi lại khi Bắt đầu/Hoàn thành (giá trị bảo vệ).",
+            "title": "Rtg Id"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô nguồn: ô container đang nằm; không nằm trong bãi thì null."
+          },
+          "started_by_me": {
+            "description": "Chính người gọi đã bấm Bắt đầu lệnh này.",
+            "title": "Started By Me",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OrderStatus"
+          },
+          "status_label": {
+            "description": "Nhãn trạng thái, vd. \"Đang làm\".",
+            "title": "Status Label",
+            "type": "string"
+          },
+          "sts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã STS của lệnh xếp/dỡ tàu; kế hoạch tàu (Epic 6) mới cấp, nay luôn null.",
+            "title": "Sts"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích; chưa có thì null."
+          },
+          "target_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TargetSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK; null khi chưa có ô đích."
+          },
+          "target_version": {
+            "description": "Phiên bản ô đích: gửi lại nguyên giá trị này khi Bắt đầu/Hoàn thành; lệch thì 409 TARGET_CHANGED.",
+            "title": "Target Version",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "kind",
+          "kind_label",
+          "status",
+          "status_label",
+          "container",
+          "source",
+          "target",
+          "target_version",
+          "rtg_id",
+          "target_source",
+          "priority_reason",
+          "issue",
+          "cut_off",
+          "sts",
+          "started_by_me",
+          "version"
+        ],
+        "title": "CabinOrderOut",
+        "type": "object"
+      },
+      "CabinOrdersOut": {
+        "description": "Màn cabin của Lái RTG: lệnh của RTG trong phân công ca hiện tại.",
+        "properties": {
+          "count": {
+            "description": "Số lệnh của RTG (Đã phát hành, Đang làm, Tạm dừng).",
+            "title": "Count",
+            "type": "integer"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CabinOrderOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lệnh hiện tại: lệnh Đang làm nếu có, không thì lệnh đầu tiên của hàng đợi; không có lệnh thì null."
+          },
+          "next": {
+            "description": "Tối đa 3 lệnh kế tiếp theo thứ tự hàng đợi (bỏ lệnh hiện tại).",
+            "items": {
+              "$ref": "#/components/schemas/CabinOrderOut"
+            },
+            "title": "Next",
+            "type": "array"
+          },
+          "rtg_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã RTG của ca hiện tại; chưa được gán RTG thì null.",
+            "title": "Rtg Code"
+          }
+        },
+        "required": [
+          "rtg_code",
+          "current",
+          "next",
+          "count"
+        ],
+        "title": "CabinOrdersOut",
+        "type": "object"
+      },
+      "CabinOutcome": {
+        "description": "Kết quả 200 của thao tác cabin: bắt đầu đạt (`STARTED`), bắt đầu không đạt kiểm\nlại nên lệnh tạm dừng (`SUSPENDED`), hoàn thành (`DONE`).",
+        "enum": [
+          "STARTED",
+          "SUSPENDED",
+          "DONE"
+        ],
+        "title": "CabinOutcome",
+        "type": "string"
+      },
+      "CabinReasonOut": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ReasonCode",
+            "description": "Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8."
+          },
+          "message": {
+            "description": "Câu tiếng Việt của lý do.",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "CabinReasonOut",
+        "type": "object"
+      },
       "CargoKind": {
         "description": "Loại hàng của container.",
         "enum": [
@@ -3177,6 +3465,24 @@
         ],
         "title": "PositionOut",
         "type": "object"
+      },
+      "ReasonCode": {
+        "description": "Mã lý do, dùng chung cho `suspend_reasons` và `blocked_reason`: container bị giữ\n(`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…).",
+        "enum": [
+          "HELD",
+          "BURIED",
+          "CASCADE",
+          "HC_1",
+          "HC_2",
+          "HC_3",
+          "HC_4",
+          "HC_5",
+          "HC_6",
+          "HC_7",
+          "HC_8"
+        ],
+        "title": "ReasonCode",
+        "type": "string"
       },
       "Role": {
         "enum": [
@@ -5971,6 +6277,34 @@
         ]
       }
     },
+    "/api/cabin/orders": {
+      "get": {
+        "description": "Màn cabin của Lái RTG: lệnh (Đã phát hành, Đang làm, Tạm dừng) của RTG trong\nphân công ca hiện tại, theo thứ tự hàng đợi. `current` là lệnh Đang làm nếu có,\nkhông thì lệnh đầu tiên; `next` là tối đa 3 lệnh kế tiếp; `count` là số lệnh của\nRTG. Chưa được gán RTG: `rtg_code` null, danh sách rỗng. Chỉ đọc.",
+        "operationId": "list_cabin_orders",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CabinOrdersOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Cabin Orders",
+        "tags": [
+          "cabin"
+        ]
+      }
+    },
     "/api/containers": {
       "get": {
         "description": "Danh sách lượt container cho D7, lọc theo chuyến, giai đoạn, bị giữ và đoạn số\ncontainer (`q`), sắp theo số hoặc thời điểm tạo, phân trang `limit`/`offset`. Không\ntruyền `stage` thì chỉ lượt chưa đóng. Mỗi dòng có ô hiện tại, điều kiện xếp/giao,\ncờ bị giữ, số cảnh báo đang mở. Chỉ đọc.\n\nLọc hoặc thứ tự sai: 422 VALIDATION_ERROR ở chính trường.",
@@ -7930,6 +8264,130 @@
         "summary": "Create Transfer",
         "tags": [
           "work-orders"
+        ]
+      }
+    },
+    "/api/work-orders/{order_id}/complete": {
+      "post": {
+        "description": "Lái RTG bấm \"Hoàn thành\", kèm giá trị bảo vệ. Trong một transaction: container\nvào ô đích (giữ chỗ thành chiếm ô), một OperationEvent MOVE, lệnh Hoàn thành; trả\n200 `outcome` DONE. Lỗi giữa chừng thì không ghi gì.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận đúng phản hồi lần đầu\n(không 409). Không có lệnh: 404. Lệnh không ở Đang làm, hoặc không phải lệnh dời\ncontainer (Epic 4): 409 INVALID_TRANSITION. Không có phân công ca hiện tại trên RTG\ncủa lệnh và không phải người đã bấm Bắt đầu: 403. Ô đích hoặc RTG đã đổi: 409\nTARGET_CHANGED. Vi phạm ràng buộc cứng lúc này: 409 HC_VIOLATION.",
+        "operationId": "complete_work_order",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CabinActionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CabinActionOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Complete Work Order",
+        "tags": [
+          "cabin"
+        ]
+      }
+    },
+    "/api/work-orders/{order_id}/start": {
+      "post": {
+        "description": "Lái RTG bấm \"Bắt đầu\", kèm giá trị bảo vệ (`target_version`, `rtg_id`) của lệnh\nđang hiện. Máy chủ kiểm lại như lúc phát hành (lệnh phục vụ nó còn tạm dừng, ô\nđích theo HC, điều kiện, container bị đè): đạt thì 200 `outcome` STARTED (lệnh\nĐang làm); không đạt thì lệnh Tạm dừng và 200 `outcome` SUSPENDED kèm `reason`\n(không phải lỗi).\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu\n(kể cả SUSPENDED). Không có lệnh: 404. Không có phân công ca hiện tại trên RTG của\nlệnh: 403. Lệnh không ở Đã phát hành, hoặc RTG đang làm lệnh khác (câu nêu mã lệnh\nđó): 409 INVALID_TRANSITION. Ô đích hoặc RTG đã đổi: 409 TARGET_CHANGED. Còn chờ\nlệnh khác (chưa hoàn thành hay hủy): 409 ORDER_WAITING nêu mã lệnh đó.",
+        "operationId": "start_work_order",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CabinActionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CabinActionOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Start Work Order",
+        "tags": [
+          "cabin"
         ]
       }
     },

@@ -32,8 +32,10 @@ from mis.common.rules.shifts import Shift
 from mis.common.rules.slot import MAX_NUMBER
 from mis.common.rules.slot import MIN_NUMBER
 from mis.common.schemas import SlotSchema
+from mis.operations.rules.work_order import CabinOutcome
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderStatus
+from mis.operations.rules.work_order import ReasonCode
 from mis.operations.rules.work_order import TargetSource
 from mis.yard.services import SlotState
 
@@ -541,3 +543,112 @@ class WorkOrderQueueOut(Schema):
 
     count: int = Field(description="Số lệnh của cả hàng đợi (sau lọc), mọi trang.")
     items: list[WorkOrderQueueItemOut]
+
+
+# ---------------------------------------------------------------------------
+# Cabin RTG: danh sách lệnh, Bắt đầu, Hoàn thành (story 4.5 phần A).
+# ---------------------------------------------------------------------------
+
+WorkOrderIdPath = PathEx[int, P(ge=1, le=MAX_ID)]
+
+
+class CabinOrderOut(Schema):
+    """Một lệnh trên màn cabin, theo thứ tự hàng đợi."""
+
+    id: int
+    code: str = Field(description="Mã lệnh, vd. L-0931.")
+    kind: OrderKind
+    kind_label: str = Field(description='Nhãn loại lệnh, vd. "Dời container".')
+    status: OrderStatus
+    status_label: str = Field(description='Nhãn trạng thái, vd. "Đang làm".')
+    container: WorkOrderContainerOut
+    source: SlotSchema | None = Field(
+        description="Ô nguồn: ô container đang nằm; không nằm trong bãi thì null.",
+    )
+    target: SlotSchema | None = Field(description="Ô đích; chưa có thì null.")
+    target_version: int = Field(
+        description=(
+            "Phiên bản ô đích: gửi lại nguyên giá trị này khi Bắt đầu/Hoàn thành; lệch "
+            "thì 409 TARGET_CHANGED."
+        ),
+    )
+    rtg_id: int | None = Field(
+        description="Id RTG của lệnh: gửi lại khi Bắt đầu/Hoàn thành (giá trị bảo vệ).",
+    )
+    target_source: TargetSource | None = Field(
+        description="Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK; null khi "
+        "chưa có ô đích.",
+    )
+    priority_reason: str = Field(
+        description="Dòng lý do của vị trí trong hàng đợi (máy chủ tính lúc đọc).",
+    )
+    issue: str | None = Field(
+        description="Câu tóm tắt lý do lệnh tạm dừng; không có thì null.",
+    )
+    cut_off: dt.datetime | None = Field(
+        description="Cut-off của chuyến tàu; chỉ lệnh xếp tàu (LOAD), còn lại null.",
+    )
+    sts: str | None = Field(
+        description="Mã STS của lệnh xếp/dỡ tàu; kế hoạch tàu (Epic 6) mới cấp, nay "
+        "luôn null.",
+    )
+    started_by_me: bool = Field(
+        description="Chính người gọi đã bấm Bắt đầu lệnh này.",
+    )
+    version: int
+
+
+class CabinOrdersOut(Schema):
+    """Màn cabin của Lái RTG: lệnh của RTG trong phân công ca hiện tại."""
+
+    rtg_code: str | None = Field(
+        description="Mã RTG của ca hiện tại; chưa được gán RTG thì null.",
+    )
+    current: CabinOrderOut | None = Field(
+        description=(
+            "Lệnh hiện tại: lệnh Đang làm nếu có, không thì lệnh đầu tiên của hàng "
+            "đợi; không có lệnh thì null."
+        ),
+    )
+    next: list[CabinOrderOut] = Field(
+        description="Tối đa 3 lệnh kế tiếp theo thứ tự hàng đợi (bỏ lệnh hiện tại).",
+    )
+    count: int = Field(
+        description="Số lệnh của RTG (Đã phát hành, Đang làm, Tạm dừng).",
+    )
+
+
+class CabinActionIn(Schema):
+    """Giá trị bảo vệ của Bắt đầu/Hoàn thành: đúng như lệnh đang hiện trên cabin."""
+
+    target_version: StrictInt = Field(
+        ge=0,
+        description="`target_version` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.",
+    )
+    rtg_id: StrictInt = Field(
+        ge=1,
+        le=MAX_ID,
+        description="`rtg_id` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.",
+    )
+
+
+class CabinReasonOut(Schema):
+    code: ReasonCode = Field(
+        description="Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8.",
+    )
+    message: str = Field(description="Câu tiếng Việt của lý do.")
+
+
+class CabinActionOut(Schema):
+    """Kết quả của Bắt đầu/Hoàn thành."""
+
+    outcome: CabinOutcome = Field(
+        description=(
+            "STARTED: lệnh Đang làm; SUSPENDED: kiểm lại lúc bắt đầu không đạt, lệnh "
+            "Tạm dừng (xem `reason`); DONE: lệnh Hoàn thành, tồn bãi đã cập nhật."
+        ),
+    )
+    order: WorkOrderOut
+    reason: CabinReasonOut | None = Field(
+        description="Lý do tạm dừng khi `outcome` là SUSPENDED; còn lại null.",
+    )

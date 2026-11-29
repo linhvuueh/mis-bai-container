@@ -164,6 +164,12 @@ PERMISSIONS: dict[str, Rule] = {
     "list_work_order_queue": frozenset(
         {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
     ),
+    # FR-13, FR-14 (PRD §6; story 4.5 phần A): cabin RTG, chỉ Lái RTG (r: lệnh của RTG
+    # trong phân công ca hiện tại; hoàn thành thêm người đã bấm Bắt đầu;
+    # `operations.services` kiểm).
+    "list_cabin_orders": frozenset({Role.RTG_OPERATOR}),
+    "start_work_order": frozenset({Role.RTG_OPERATOR}),
+    "complete_work_order": frozenset({Role.RTG_OPERATOR}),
 }
 
 
