@@ -203,6 +203,30 @@
   --container-page-max: 1240px;
 
   --ease-control: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Dòng mới của bảng tự cập nhật (D5, EXPERIENCE.md "Bảng trên máy tính"): nền mist nổi nhẹ 2 giây
+     rồi nhạt dần về nền bảng. Giảm chuyển động: giữ nền mist 2 giây rồi tắt hẳn, không nhạt dần. */
+  --animate-row-arrive: row-arrive 2s var(--ease-control);
+  --animate-row-arrive-static: row-arrive-static 2s step-end;
+
+  @keyframes row-arrive {
+    0%,
+    60% {
+      background-color: var(--c-mist);
+    }
+    100% {
+      background-color: transparent;
+    }
+  }
+
+  @keyframes row-arrive-static {
+    0% {
+      background-color: var(--c-mist);
+    }
+    100% {
+      background-color: transparent;
+    }
+  }
 }
 
 @theme inline {

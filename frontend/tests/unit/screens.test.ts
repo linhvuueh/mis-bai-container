@@ -37,9 +37,13 @@ describe('navItemsFor', () => {
     }
   })
 
-  test('Điều độ/Quản trị: mục Quản trị (gồm D8) như cũ', () => {
-    assert.deepEqual(navPaths('DISPATCHER_ADMIN', true), ['/bai', '/container', '/nhat-ky', '/quan-tri/tau-chuyen'])
-    assert.equal(navItemsFor('DISPATCHER_ADMIN', true)[3].prefix, '/quan-tri')
+  test('Điều độ/Quản trị: "Hàng đợi" ngay sau "Tổng quan bãi", mục Quản trị (gồm D8) như cũ', () => {
+    assert.deepEqual(navPaths('DISPATCHER_ADMIN', true), ['/bai', '/hang-doi', '/container', '/nhat-ky', '/quan-tri/tau-chuyen'])
+    assert.equal(navItemsFor('DISPATCHER_ADMIN', true)[4].prefix, '/quan-tri')
+  })
+
+  test('Quản lý: "Hàng đợi" ngay sau "Tổng quan bãi"', () => {
+    assert.deepEqual(navPaths('MANAGER', true), ['/bai', '/hang-doi', '/container', '/bao-cao', '/nhat-ky', '/quan-tri/tau-chuyen'])
   })
 })
 
@@ -73,5 +77,22 @@ describe('G6 /import-co-hai-quan', () => {
   test('là một màn có tên, không có trang con', () => {
     assert.equal(screenForPath('/import-co-hai-quan'), '/import-co-hai-quan')
     assert.equal(screenForPath('/import-co-hai-quan/1'), null)
+  })
+})
+
+describe('D5 /hang-doi', () => {
+  test('chỉ Điều độ/Quản trị và Quản lý xem được; GATE, Khách hàng, Lái RTG thì không', () => {
+    for (const role of ROLES) {
+      assert.equal(canView('/hang-doi', role), role === 'DISPATCHER_ADMIN' || role === 'MANAGER', role)
+      assert.equal(navPaths(role, true).includes('/hang-doi'), canView('/hang-doi', role), role)
+    }
+  })
+
+  test('không phải màn đầu của vai trò nào, không có trang con', () => {
+    for (const role of ROLES) {
+      for (const wide of [true, false]) assert.notEqual(homePathFor(role, wide), '/hang-doi', `${role} ${wide}`)
+    }
+    assert.equal(screenForPath('/hang-doi'), '/hang-doi')
+    assert.equal(screenForPath('/hang-doi/1'), null)
   })
 })

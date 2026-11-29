@@ -32,7 +32,10 @@ const common = JSON.parse(
   shell: {
     demoEnvironment: string
     mainNav: string
-    screens: Record<Screen | WideScreen | 'nhat-ky' | 'container' | 'luot-xe' | 'da-xu-ly' | 'tra-cuu-container', string>
+    screens: Record<
+      Screen | WideScreen | 'nhat-ky' | 'container' | 'hang-doi' | 'luot-xe' | 'da-xu-ly' | 'tra-cuu-container',
+      string
+    >
     search: { label: string }
     groups: { 'quan-tri': string }
     emptyState: string
@@ -88,7 +91,9 @@ const SCREEN_ROLES: Record<Screen | WideScreen, readonly RoleKey[]> = {
   'bao-cao': ['MANAGER'],
 }
 const SCREEN_KEYS = Object.keys(SCREEN_ROLES) as (Screen | WideScreen)[]
-/** Vai trò có mục "Container" (D7, story 2.9) ngay sau màn đầu, và ô tìm container ở top bar. */
+/** Vai trò có mục "Hàng đợi" (D5, story 4.4 phần B) ngay sau màn đầu "Tổng quan bãi". */
+const QUEUE_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
+/** Vai trò có mục "Container" (D7, story 2.9) sau "Hàng đợi", và ô tìm container ở top bar. */
 const CONTAINER_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 /** Vai trò có thêm mục "Nhật ký" (S3, story 1.6) sau màn đầu. */
 const AUDIT_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
@@ -107,6 +112,7 @@ function navLabels(role: RoleKey, width: number): string[] {
     labels.push(common.shell.screens['da-xu-ly'], common.shell.screens['tra-cuu-container'])
     if (width >= WIDE_MIN_WIDTH) labels.unshift(common.shell.screens['import-co-hai-quan'])
   }
+  if (QUEUE_ROLES.includes(role)) labels.push(common.shell.screens['hang-doi'])
   if (CONTAINER_ROLES.includes(role)) labels.push(common.shell.screens.container)
   // Quản lý: "Báo cáo" (S1) đứng sau "Container" (thứ tự SCREENS).
   if (role === 'MANAGER') labels.push(common.shell.screens['bao-cao'])

@@ -30,6 +30,8 @@ import { serverNow } from '@/lib/server-clock'
 //   `STALE_AFTER_MS` kể từ lần lỗi đầu (dòng độ mới đổi sang "Dữ liệu có thể đã cũ"); tuổi của
 //   dữ liệu trong cache không tính. Tab ẩn thì bỏ đếm; hiện lại thì đếm lại từ lần lỗi kế tiếp.
 // - Poll trả 401/403: dừng poll, để luồng phiên (src/lib/session.ts) và route guard xử lý.
+// - `paused` (nút "Tạm dừng cập nhật" của bảng dày, D5): không poll, hủy lần tải đang chạy, giữ dữ
+//   liệu đang có; bỏ tạm dừng thì tải ngay một lần (không gắn header poll) rồi poll tiếp.
 //
 // Chờ GET /api/meta (độ lệch đồng hồ) trước lần tải đầu, để `updatedAt` và "n giây trước" cùng
 // một thang giờ máy chủ ngay từ đầu. Meta lỗi `META_MAX_FAILURES` lần thì báo lỗi tải (`error`),
@@ -64,6 +66,10 @@ interface PolledQueryOptions<T> {
   /** Gọi API qua client sinh, ví dụ `(request) => unwrap(getYardOverview({ query, ...request }))`. */
   queryFn: (request: PollRequest) => Promise<T>
   enabled?: boolean
+  /** Tạm dừng cập nhật (nút "Tạm dừng cập nhật" của bảng dày, D5): không poll, hủy lần tải đang chạy
+   *  lúc bấm dừng, giữ dữ liệu đang có, `stale` tắt. Lần tải đầu và lần đổi khóa vẫn chạy. Bỏ tạm dừng
+   *  thì tải ngay một lần (không gắn header poll: đó là thao tác của người dùng) rồi poll tiếp. */
+  paused?: boolean
 }
 
 export interface PolledQuery<T> {
@@ -85,7 +91,12 @@ export interface PolledQuery<T> {
   refresh: () => void
 }
 
-export function usePolledQuery<T>({ queryKey, queryFn, enabled = true }: PolledQueryOptions<T>): PolledQuery<T> {
+export function usePolledQuery<T>({
+  queryKey,
+  queryFn,
+  enabled = true,
+  paused = false,
+}: PolledQueryOptions<T>): PolledQuery<T> {
   const queryClient = useQueryClient()
   const fetcher = useRef(queryFn)
   useEffect(() => {
@@ -117,7 +128,7 @@ export function usePolledQuery<T>({ queryKey, queryFn, enabled = true }: PolledQ
   const [staleKey, setStaleKey] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!active || !hasData) return
+    if (!active || !hasData || paused) return
     let timer: number | undefined
     let staleTimer: number | undefined
     let stopped = false
@@ -192,10 +203,33 @@ export function usePolledQuery<T>({ queryKey, queryFn, enabled = true }: PolledQ
     }
     // `key` là băm của `queryKey`: đổi khóa thì vòng poll mới.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, hasData, key, queryClient])
+  }, [active, hasData, key, paused, queryClient])
 
   const [refreshing, setRefreshing] = useState(false)
   const { refetch } = query
+
+  // Bỏ tạm dừng: tải ngay một lần. Dữ liệu chưa có thì lần tải đầu của react-query đã lo. Tải được
+  // thì bỏ dấu "cũ" của chuỗi lỗi trước lúc tạm dừng (nếu có).
+  const wasPaused = useRef(paused)
+  useEffect(() => {
+    const resumed = wasPaused.current && !paused
+    const pausing = !wasPaused.current && paused
+    wasPaused.current = paused
+    // Vừa tạm dừng: hủy lần tải đang chạy (poll, "Làm mới"), để kết quả về sau lúc dừng không đổi dữ
+    // liệu đang hiện (react-query trả lại trạng thái trước lần tải đó). Khóa chưa có dữ liệu (lần tải
+    // đầu sau khi đổi lọc) thì để lần tải đó xong, không thì màn chờ mãi.
+    if (pausing) {
+      if (hasData) void queryClient.cancelQueries({ queryKey, exact: true })
+      return
+    }
+    if (!resumed || !active || !hasData) return
+    void refetch({ cancelRefetch: false }).then((result) => {
+      if (result.isSuccess) setStaleKey((current) => (current === key ? null : current))
+    })
+    // `key` là băm của `queryKey`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paused, active, hasData, key, queryClient, refetch])
+
   const { refetch: refetchMeta } = meta
   const refresh = useCallback(() => {
     setRefreshing(true)
@@ -208,7 +242,7 @@ export function usePolledQuery<T>({ queryKey, queryFn, enabled = true }: PolledQ
   return {
     data: query.data?.value,
     updatedAt: query.data?.updatedAt,
-    stale: staleKey === key && hasData,
+    stale: staleKey === key && hasData && !paused,
     loading: query.data === undefined && !query.isError && !metaFailed,
     error: firstLoadError ?? (metaFailed && query.data === undefined ? (meta.error ?? meta.failureReason) : null),
     switching: query.isPlaceholderData,

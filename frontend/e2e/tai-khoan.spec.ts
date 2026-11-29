@@ -368,6 +368,7 @@ test('mở Quản trị: /quan-tri/tai-khoan, h1 "Tài khoản" nhận focus, m�
   // "Quản trị" đứng sau "Nhật ký".
   await expect(mainNav(page).getByRole('link')).toHaveText([
     common.shell.screens.bai,
+    common.shell.screens['hang-doi'],
     common.shell.screens.container,
     common.shell.screens['nhat-ky'],
     common.shell.groups['quan-tri'],
@@ -1457,6 +1458,7 @@ test('Điều độ/Quản trị tự đổi vai trò của mình sang Quản l�
   // Menu của Quản lý: "Quản trị" mở mục đầu D4 · Tàu/chuyến (story 2.3), không có "Tài khoản".
   await expect(mainNav(page).getByRole('link')).toHaveText([
     common.shell.screens.bai,
+    common.shell.screens['hang-doi'],
     common.shell.screens.container,
     common.shell.screens['bao-cao'],
     common.shell.screens['nhat-ky'],

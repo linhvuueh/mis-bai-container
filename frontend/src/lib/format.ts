@@ -68,6 +68,12 @@ export function formatShortDateTime(value: string | Date): string {
   return `${hour}:${minute} ${day}/${month}`
 }
 
+/** Giờ phút theo giờ Việt Nam, ví dụ "14:05" (mốc trong ngày, như "Đã tạm dừng cập nhật lúc 14:05"). */
+export function formatTime(value: string | Date): string {
+  const { hour, minute } = appParts(value)
+  return `${hour}:${minute}`
+}
+
 /** Giờ phút kèm ngày đủ năm theo giờ Việt Nam, ví dụ "14:00 15/11/2026" (lịch sử dài nhiều tuần,
  *  nhiều năm, như "Xử lý lúc" của màn "Đã xử lý"). */
 export function formatMinuteDateTime(value: string | Date): string {

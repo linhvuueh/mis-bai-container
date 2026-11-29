@@ -16,7 +16,9 @@
     "updated": "Cập nhật {{seconds}} giây trước",
     "refresh": "Làm mới",
     "refreshing": "Đang làm mới…",
-    "stale": "Dữ liệu có thể đã cũ, đang thử kết nối lại"
+    "stale": "Dữ liệu có thể đã cũ, đang thử kết nối lại",
+    "paused": "Đã tạm dừng cập nhật",
+    "pausedAt": "Đã tạm dừng cập nhật lúc {{time}}"
   },
   "format": {
     "remaining": {
@@ -95,6 +97,7 @@
       "ho-so-giao-dich": "Hồ sơ giao dịch",
       "cabin": "Cabin RTG",
       "bai": "Tổng quan bãi",
+      "hang-doi": "Hàng đợi",
       "container": "Container",
       "bao-cao": "Báo cáo",
       "nhat-ky": "Nhật ký",
@@ -1478,5 +1481,55 @@
     "unassigned": "Ca này chưa được gán RTG. Liên hệ Điều độ/Quản trị.",
     "idle": "Chưa có lệnh cho {{rtg}}. Lệnh mới sẽ hiện ở đây.",
     "maintenance": "{{rtg}} đang bảo trì. Lệnh chưa làm đã trả về hàng đợi."
+  },
+  "queue": {
+    "loading": "Đang tải hàng đợi…",
+    "switching": "Đang tải hàng đợi theo lọc mới…",
+    "error": "Không tải được hàng đợi.",
+    "tableLabel": "Hàng đợi tác nghiệp",
+    "toolbar": "Lọc và cập nhật hàng đợi",
+    "empty": "Chưa có lệnh nào trong hàng đợi.",
+    "emptyRtg": "Không có lệnh cho {{rtg}}.",
+    "emptyNoRtg": "Không có lệnh nào chưa có RTG.",
+    "total": "{{count}} lệnh",
+    "partial": "Đang hiện {{shown}}/{{count}} lệnh",
+    "columns": {
+      "code": "Mã lệnh",
+      "kind": "Loại",
+      "container": "Container",
+      "route": "Từ → Đến",
+      "rtg": "RTG",
+      "status": "Trạng thái",
+      "source": "Nguồn",
+      "reason": "Lý do"
+    },
+    "dash": "—",
+    "noRtg": "Chưa có RTG",
+    "new": "Mới",
+    "source": {
+      "MANUAL": "Thủ công",
+      "SUGGESTION": "MIP",
+      "FALLBACK": "Dự phòng"
+    },
+    "filter": {
+      "label": "RTG",
+      "all": "Tất cả",
+      "none": "Chưa có RTG",
+      "loading": "Đang tải danh sách RTG…",
+      "error": "Không tải được danh sách RTG.",
+      "empty": "Chưa có RTG nào."
+    },
+    "pending": {
+      "new": "{{count}} lệnh mới",
+      "update": "Cập nhật bảng"
+    },
+    "announce": {
+      "added": "{{count}} lệnh mới",
+      "removed": "{{count}} lệnh rời hàng đợi",
+      "pendingNew": "{{count}} lệnh mới đang chờ",
+      "pendingUpdate": "Có thay đổi đang chờ"
+    },
+    "pause": "Tạm dừng cập nhật",
+    "resume": "Tiếp tục"
   }
 }

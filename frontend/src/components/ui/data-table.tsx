@@ -49,7 +49,12 @@ interface DataTableProps<Row> {
   /** Hàng mở rộng ngay dưới một hàng (một ô phủ hết các cột), ví dụ khối xác nhận của một
    *  thao tác trên hàng. Trả null thì hàng không có phần mở rộng. */
   expandedRow?: (row: Row) => ReactNode
+  /** Thuộc tính thêm cho `<tr>` của một hàng: lớp (vd. nền nổi của dòng mới ở D5) và `data-*`. */
+  rowProps?: (row: Row) => DataTableRowProps | undefined
 }
+
+/** Thuộc tính thêm cho `<tr>` của một hàng. */
+type DataTableRowProps = { className?: string } & { [key: `data-${string}`]: string | undefined }
 
 const CELL = 'h-10 px-2.5 py-1.5 text-left align-top'
 
@@ -65,6 +70,7 @@ function DataTable<Row>({
   className,
   ref,
   expandedRow,
+  rowProps,
 }: DataTableProps<Row>) {
   return (
     <div
@@ -132,9 +138,10 @@ function DataTable<Row>({
             : rows.map((row) => {
                 const expanded = expandedRow?.(row)
                 const hasExpanded = expanded !== null && expanded !== undefined && expanded !== false
+                const { className: rowClassName, ...rowData } = rowProps?.(row) ?? {}
                 return (
                   <Fragment key={rowKey(row)}>
-                    <tr className="group">
+                    <tr {...rowData} className={cn('group', rowClassName)}>
                       {columns.map((column) => (
                         <td
                           key={column.id}
@@ -177,4 +184,4 @@ const lastRowCorners =
   'group-last:border-b-0 group-last:first:rounded-bl-xl group-last:last:rounded-br-xl'
 
 export { DataTable }
-export type { DataTableProps }
+export type { DataTableProps, DataTableRowProps }

@@ -1001,13 +1001,15 @@ test('quyền: GATE mở /container và /container/<số> thấy X1 không có q
   expect(calls).toEqual([])
   await context.close()
 
-  // Điều độ/Quản trị và Quản lý: mục menu "Container" ngay sau "Tổng quan bãi".
+  // Điều độ/Quản trị và Quản lý: mục menu "Container" sau "Tổng quan bãi" và "Hàng đợi" (D5, story 4.4
+  // phần B).
   for (const role of ['DISPATCHER_ADMIN', 'MANAGER'] as const) {
     const session = await openAs(browser, role)
     await session.page.goto('/bai')
     const links = session.page.getByRole('navigation', { name: common.shell.mainNav }).getByRole('link')
     await expect(links.nth(0)).toHaveText(common.shell.screens.bai)
-    await expect(links.nth(1)).toHaveText(common.shell.screens.container)
+    await expect(links.nth(1)).toHaveText(common.shell.screens['hang-doi'])
+    await expect(links.nth(2)).toHaveText(common.shell.screens.container)
     await expect(searchBox(session.page)).toBeVisible()
     await session.context.close()
   }

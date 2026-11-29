@@ -81,6 +81,10 @@ export const SCREENS = {
     width: 'full',
     nested: true,
   },
+  // D5 · Hàng đợi (story 4.4 phần B), ngay sau "Tổng quan bãi": Điều độ/Quản trị và Quản lý (Quản lý
+  // chỉ xem). API `list_work_order_queue` còn cho GATE và Lái RTG, nhưng màn của Lái RTG là cabin R1 và
+  // GATE chưa có màn hàng đợi. Lọc RTG nằm trong URL (`?rtg=`). Không phải màn đầu.
+  '/hang-doi': { titleKey: 'shell.screens.hang-doi', roles: ['DISPATCHER_ADMIN', 'MANAGER'], width: 'full' },
   // D7 · Container (story 2.9): danh sách /container và trang một số /container/<số> (`nested`).
   // Chỉ Điều độ/Quản trị và Quản lý (API `list_containers`, `get_container` còn cho GATE, nhưng
   // màn của GATE là G5 /tra-cuu-container). Ô tìm ở top bar chỉ hiện với vai trò xem được màn này.

@@ -18,6 +18,7 @@ import { Route as ContainerRouteImport } from './routes/container'
 import { Route as DaXuLyRouteImport } from './routes/da-xu-ly'
 import { Route as DangNhapRouteImport } from './routes/dang-nhap'
 import { Route as GiaoDichRouteImport } from './routes/giao-dich'
+import { Route as HangDoiRouteImport } from './routes/hang-doi'
 import { Route as ImportCoHaiQuanRouteImport } from './routes/import-co-hai-quan'
 import { Route as LuotXeRouteImport } from './routes/luot-xe'
 import { Route as NhatKyRouteImport } from './routes/nhat-ky'
@@ -88,6 +89,11 @@ const DangNhapRoute = DangNhapRouteImport.update({
 const GiaoDichRoute = GiaoDichRouteImport.update({
   id: '/giao-dich',
   path: '/giao-dich',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HangDoiRoute = HangDoiRouteImport.update({
+  id: '/hang-doi',
+  path: '/hang-doi',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ImportCoHaiQuanRoute = ImportCoHaiQuanRouteImport.update({
@@ -232,6 +238,7 @@ export interface FileRoutesByFullPath {
   '/da-xu-ly': typeof DaXuLyRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
+  '/hang-doi': typeof HangDoiRoute
   '/import-co-hai-quan': typeof ImportCoHaiQuanRoute
   '/luot-xe': typeof LuotXeRoute
   '/nhat-ky': typeof NhatKyRoute
@@ -269,6 +276,7 @@ export interface FileRoutesByTo {
   '/da-xu-ly': typeof DaXuLyRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
+  '/hang-doi': typeof HangDoiRoute
   '/import-co-hai-quan': typeof ImportCoHaiQuanRoute
   '/luot-xe': typeof LuotXeRoute
   '/nhat-ky': typeof NhatKyRoute
@@ -307,6 +315,7 @@ export interface FileRoutesById {
   '/da-xu-ly': typeof DaXuLyRoute
   '/dang-nhap': typeof DangNhapRoute
   '/giao-dich': typeof GiaoDichRoute
+  '/hang-doi': typeof HangDoiRoute
   '/import-co-hai-quan': typeof ImportCoHaiQuanRoute
   '/luot-xe': typeof LuotXeRoute
   '/nhat-ky': typeof NhatKyRoute
@@ -346,6 +355,7 @@ export interface FileRouteTypes {
     | '/da-xu-ly'
     | '/dang-nhap'
     | '/giao-dich'
+    | '/hang-doi'
     | '/import-co-hai-quan'
     | '/luot-xe'
     | '/nhat-ky'
@@ -383,6 +393,7 @@ export interface FileRouteTypes {
     | '/da-xu-ly'
     | '/dang-nhap'
     | '/giao-dich'
+    | '/hang-doi'
     | '/import-co-hai-quan'
     | '/luot-xe'
     | '/nhat-ky'
@@ -420,6 +431,7 @@ export interface FileRouteTypes {
     | '/da-xu-ly'
     | '/dang-nhap'
     | '/giao-dich'
+    | '/hang-doi'
     | '/import-co-hai-quan'
     | '/luot-xe'
     | '/nhat-ky'
@@ -458,6 +470,7 @@ export interface RootRouteChildren {
   DaXuLyRoute: typeof DaXuLyRoute
   DangNhapRoute: typeof DangNhapRoute
   GiaoDichRoute: typeof GiaoDichRoute
+  HangDoiRoute: typeof HangDoiRoute
   ImportCoHaiQuanRoute: typeof ImportCoHaiQuanRoute
   LuotXeRoute: typeof LuotXeRoute
   NhatKyRoute: typeof NhatKyRoute
@@ -549,6 +562,13 @@ declare module '@tanstack/react-router' {
       path: '/giao-dich'
       fullPath: '/giao-dich'
       preLoaderRoute: typeof GiaoDichRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/hang-doi': {
+      id: '/hang-doi'
+      path: '/hang-doi'
+      fullPath: '/hang-doi'
+      preLoaderRoute: typeof HangDoiRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/import-co-hai-quan': {
@@ -746,6 +766,7 @@ const rootRouteChildren: RootRouteChildren = {
   DaXuLyRoute: DaXuLyRoute,
   DangNhapRoute: DangNhapRoute,
   GiaoDichRoute: GiaoDichRoute,
+  HangDoiRoute: HangDoiRoute,
   ImportCoHaiQuanRoute: ImportCoHaiQuanRoute,
   LuotXeRoute: LuotXeRoute,
   NhatKyRoute: NhatKyRoute,
