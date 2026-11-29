@@ -952,6 +952,18 @@ def get_vessel_visit(visit_id: int) -> VesselVisitView:
     return _visit_view(visit)
 
 
+def vessel_cutoffs(visit_ids: Iterable[int]) -> dict[int, datetime]:
+    """Cut-off (UTC) theo id chuyến (id không có thì không có khóa). Một câu SQL
+    `values_list`, không có id nào thì không truy vấn. Chỉ đọc; `operations` dùng cho
+    hàng đợi tác nghiệp (story 4.4)."""
+    ids = sorted(set(visit_ids))
+    if not ids:
+        return {}
+    return dict(
+        VesselVisit.objects.filter(pk__in=ids).order_by().values_list("pk", "cutoff"),
+    )
+
+
 def vessel_visit_taken(
     vessel_name: str,
     voyage_no: str,

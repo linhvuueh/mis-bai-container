@@ -26,6 +26,7 @@ from mis.catalog.rules.equipment import EquipmentType
 from mis.catalog.rules.vessel_visit import LINE_MAX_LENGTH
 from mis.catalog.rules.vessel_visit import VESSEL_NAME_MAX_LENGTH
 from mis.catalog.rules.vessel_visit import VOYAGE_NO_MAX_LENGTH
+from mis.common.pagination import DEFAULT_LIMIT
 from mis.common.pagination import MAX_LIMIT
 from mis.common.rules.shifts import Shift
 from mis.common.rules.slot import MAX_NUMBER
@@ -464,3 +465,79 @@ class WorkOrderOut(Schema):
         description="Mã RTG được giao (theo block làm việc); chưa có RTG thì null.",
     )
     version: int
+
+
+# ---------------------------------------------------------------------------
+# Hàng đợi tác nghiệp (story 4.4 phần A).
+# ---------------------------------------------------------------------------
+
+# Cận trên của `offset`: `offset + limit` phải vừa bigint (vượt thì 422, không 500), như
+# các danh sách khác.
+MAX_OFFSET = 2**63 - 1 - MAX_LIMIT
+# Cận độ dài của `?rtg=` (mã RTG như `RTG-07`, hoặc `none`).
+RTG_FILTER_MAX_LENGTH = 32
+
+
+class WorkOrderQueueQuery(Schema):
+    """Tham số query của `GET /api/work-orders/queue`."""
+
+    rtg: str | None = Field(
+        None,
+        max_length=RTG_FILTER_MAX_LENGTH,
+        description=(
+            "Lọc theo mã RTG (không phân biệt hoa thường, vd. RTG-07); `none`: chỉ "
+            "lệnh chưa có RTG; rỗng: không lọc. Mã không có: danh sách rỗng. Lái RTG "
+            "chỉ nhận lệnh của RTG mình trong ca hiện tại; giá trị khác RTG đó: danh "
+            "sách rỗng."
+        ),
+    )
+    limit: int = Field(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT)
+    offset: int = Field(0, ge=0, le=MAX_OFFSET)
+
+
+class WorkOrderQueueItemOut(Schema):
+    """Một lệnh của hàng đợi, kèm dòng lý do ưu tiên do máy chủ tính lúc đọc."""
+
+    id: int
+    code: str = Field(description="Mã lệnh, vd. L-0931.")
+    kind: OrderKind
+    kind_label: str = Field(description='Nhãn loại lệnh, vd. "Dời container".')
+    status: OrderStatus
+    status_label: str = Field(description='Nhãn trạng thái, vd. "Đã phát hành".')
+    container: WorkOrderContainerOut
+    source: SlotSchema | None = Field(
+        description="Ô nguồn: ô container đang nằm; không nằm trong bãi thì null.",
+    )
+    target: SlotSchema | None = Field(description="Ô đích; chưa có thì null.")
+    rtg_code: str | None = Field(
+        description="Mã RTG được giao; chưa có RTG thì null.",
+    )
+    target_source: TargetSource | None = Field(
+        description="Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK; null khi "
+        "chưa có ô đích.",
+    )
+    priority_reason: str = Field(
+        description=(
+            'Dòng lý do của vị trí trong hàng đợi, vd. "Cut-off còn 4 giờ 20 phút", '
+            '"Xe đã gate-in 10:38" (từ Epic 5), "Lệnh dỡ tàu", "Tạo lúc 10:38", '
+            '"Đảo chuyển cho lệnh L-0931". Frontend hiển thị nguyên văn.'
+        ),
+    )
+    issue: str | None = Field(
+        description=(
+            "Câu tóm tắt lý do lệnh bị chặn hoặc tạm dừng (vi phạm HC, container bị "
+            "giữ hoặc bị đè, chờ lệnh khác); không có thì null."
+        ),
+    )
+    created_at: dt.datetime
+    version: int
+
+
+class WorkOrderQueueOut(Schema):
+    """Một trang hàng đợi: các lệnh đã theo thứ tự ưu tiên (hạng 1: lệnh xếp tàu còn ≤
+    ngưỡng giờ tới cut-off; 2: lệnh cổng của xe đã gate-in, giờ gate-in do Epic 5 cấp
+    nên tới lúc đó hạng này luôn trống; 3: lệnh dỡ tàu; 4: còn lại theo thời điểm tạo;
+    lệnh đảo chuyển đứng ngay trước lệnh nó phục vụ)."""
+
+    count: int = Field(description="Số lệnh của cả hàng đợi (sau lọc), mọi trang.")
+    items: list[WorkOrderQueueItemOut]

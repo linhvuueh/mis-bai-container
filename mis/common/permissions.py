@@ -158,6 +158,12 @@ PERMISSIONS: dict[str, Rule] = {
     "list_transfer_slots": frozenset({Role.DISPATCHER_ADMIN}),
     "check_transfer_slot": frozenset({Role.DISPATCHER_ADMIN}),
     "create_transfer": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-11 (PRD §6; story 4.4 phần A): hàng đợi tác nghiệp. Điều độ/Quản trị, Quản lý,
+    # GATE xem toàn bộ; Lái RTG (r, chỉ lệnh của RTG mình trong ca hiện tại;
+    # `operations.services` lọc).
+    "list_work_order_queue": frozenset(
+        {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
+    ),
 }
 
 

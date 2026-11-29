@@ -47,6 +47,8 @@ from mis.operations.schemas import VesselVisitIdPath
 from mis.operations.schemas import VesselVisitListQuery
 from mis.operations.schemas import VesselVisitUpdateIn
 from mis.operations.schemas import WorkOrderOut
+from mis.operations.schemas import WorkOrderQueueOut
+from mis.operations.schemas import WorkOrderQueueQuery
 
 if TYPE_CHECKING:
     from mis.catalog.services import EquipmentView
@@ -375,6 +377,34 @@ def remove_shift_assignment(
 def _work_order_body(summary: WorkOrderSummary) -> dict[str, Any]:
     """Body JSON của `WorkOrderOut` (lưu được vào CSDL cho lần gửi lại)."""
     return WorkOrderOut.model_validate(summary).model_dump(mode="json")
+
+
+# Hàng đợi tác nghiệp (story 4.4 phần A): đặt trước mọi đường dẫn `/work-orders/{id}`
+# để `queue` không bị hiểu là một id.
+@router.get(
+    "/work-orders/queue",
+    response=WorkOrderQueueOut,
+    operation_id="list_work_order_queue",
+    tags=["work-orders"],
+)
+def list_work_order_queue(request, query: Query[WorkOrderQueueQuery]):
+    """Hàng đợi tác nghiệp: mọi lệnh chưa xong (chưa DONE/CANCELLED) theo thứ tự ưu
+    tiên, mỗi lệnh kèm một dòng lý do (máy chủ tính lúc đọc, không lưu): lệnh xếp tàu
+    còn ≤ 6 giờ (setting) tới cut-off, kể cả đã quá; lệnh cổng của xe đã gate-in (giờ
+    gate-in do Epic 5 cấp, tới lúc đó hạng này luôn trống); lệnh dỡ tàu; còn lại theo
+    thời điểm tạo. Lệnh đảo chuyển đứng ngay trước lệnh nó phục vụ.
+    Sắp cả hàng đợi rồi mới cắt trang (`offset`, `limit`). Chỉ đọc.
+
+    `rtg` lọc theo mã RTG (`none`: chỉ lệnh chưa có RTG; mã không có: rỗng). Lái RTG chỉ
+    nhận lệnh của RTG mình trong ca hiện tại (chưa được gán: rỗng; `rtg` khác RTG mình:
+    rỗng).
+    """
+    return services.list_work_order_queue(
+        user_actor(request.user),
+        rtg=query.rtg,
+        limit=query.limit,
+        offset=query.offset,
+    )
 
 
 @router.get(

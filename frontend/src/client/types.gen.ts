@@ -3342,6 +3342,120 @@ export type WorkOrderOut = {
 };
 
 /**
+ * WorkOrderQueueItemOut
+ *
+ * Một lệnh của hàng đợi, kèm dòng lý do ưu tiên do máy chủ tính lúc đọc.
+ */
+export type WorkOrderQueueItemOut = {
+    /**
+     * Code
+     *
+     * Mã lệnh, vd. L-0931.
+     */
+    code: string;
+    container: WorkOrderContainerOut;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Issue
+     *
+     * Câu tóm tắt lý do lệnh bị chặn hoặc tạm dừng (vi phạm HC, container bị giữ hoặc bị đè, chờ lệnh khác); không có thì null.
+     */
+    issue: string | null;
+    kind: OrderKind;
+    /**
+     * Kind Label
+     *
+     * Nhãn loại lệnh, vd. "Dời container".
+     */
+    kind_label: string;
+    /**
+     * Priority Reason
+     *
+     * Dòng lý do của vị trí trong hàng đợi, vd. "Cut-off còn 4 giờ 20 phút", "Xe đã gate-in 10:38" (từ Epic 5), "Lệnh dỡ tàu", "Tạo lúc 10:38", "Đảo chuyển cho lệnh L-0931". Frontend hiển thị nguyên văn.
+     */
+    priority_reason: string;
+    /**
+     * Rtg Code
+     *
+     * Mã RTG được giao; chưa có RTG thì null.
+     */
+    rtg_code: string | null;
+    /**
+     * Ô nguồn: ô container đang nằm; không nằm trong bãi thì null.
+     */
+    source: SlotSchema | null;
+    status: OrderStatus;
+    /**
+     * Status Label
+     *
+     * Nhãn trạng thái, vd. "Đã phát hành".
+     */
+    status_label: string;
+    /**
+     * Ô đích; chưa có thì null.
+     */
+    target: SlotSchema | null;
+    /**
+     * Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK; null khi chưa có ô đích.
+     */
+    target_source: TargetSource | null;
+    /**
+     * Version
+     */
+    version: number;
+};
+
+/**
+ * WorkOrderQueueOut
+ *
+ * Một trang hàng đợi: các lệnh đã theo thứ tự ưu tiên (hạng 1: lệnh xếp tàu còn ≤
+ * ngưỡng giờ tới cut-off; 2: lệnh cổng của xe đã gate-in, giờ gate-in do Epic 5 cấp
+ * nên tới lúc đó hạng này luôn trống; 3: lệnh dỡ tàu; 4: còn lại theo thời điểm tạo;
+ * lệnh đảo chuyển đứng ngay trước lệnh nó phục vụ).
+ */
+export type WorkOrderQueueOut = {
+    /**
+     * Count
+     *
+     * Số lệnh của cả hàng đợi (sau lọc), mọi trang.
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<WorkOrderQueueItemOut>;
+};
+
+/**
+ * WorkOrderQueueQuery
+ *
+ * Tham số query của `GET /api/work-orders/queue`.
+ */
+export type WorkOrderQueueQuery = {
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Offset
+     */
+    offset?: number;
+    /**
+     * Rtg
+     *
+     * Lọc theo mã RTG (không phân biệt hoa thường, vd. RTG-07); `none`: chỉ lệnh chưa có RTG; rỗng: không lọc. Mã không có: danh sách rỗng. Lái RTG chỉ nhận lệnh của RTG mình trong ca hiện tại; giá trị khác RTG đó: danh sách rỗng.
+     */
+    rtg?: string | null;
+};
+
+/**
  * WorkerHealthOut
  */
 export type WorkerHealthOut = {
@@ -4695,6 +4809,37 @@ export type UpdateVesselVisitResponses = {
 };
 
 export type UpdateVesselVisitResponse = UpdateVesselVisitResponses[keyof UpdateVesselVisitResponses];
+
+export type ListWorkOrderQueueData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Rtg
+         *
+         * Lọc theo mã RTG (không phân biệt hoa thường, vd. RTG-07); `none`: chỉ lệnh chưa có RTG; rỗng: không lọc. Mã không có: danh sách rỗng. Lái RTG chỉ nhận lệnh của RTG mình trong ca hiện tại; giá trị khác RTG đó: danh sách rỗng.
+         */
+        rtg?: string | null;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+    };
+    url: '/api/work-orders/queue';
+};
+
+export type ListWorkOrderQueueResponses = {
+    /**
+     * OK
+     */
+    200: WorkOrderQueueOut;
+};
+
+export type ListWorkOrderQueueResponse = ListWorkOrderQueueResponses[keyof ListWorkOrderQueueResponses];
 
 export type ListTransferSlotsData = {
     body?: never;

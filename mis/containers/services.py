@@ -763,6 +763,20 @@ def visit_labels(container_ids: Iterable[int]) -> dict[int, VisitLabel]:
     }
 
 
+def vessel_visit_ids(container_ids: Iterable[int]) -> dict[int, int]:
+    """Id chuyến tàu theo id lượt (lượt không có, hoặc chưa gắn chuyến, thì không có
+    khóa). Một câu SQL `values_list`, không có id nào thì không truy vấn. Chỉ đọc, không
+    khóa (story 4.4: cut-off của lệnh xếp tàu trong hàng đợi)."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return {}
+    return dict(
+        Container.objects.filter(pk__in=ids, vessel_visit__isnull=False)
+        .order_by()
+        .values_list("pk", "vessel_visit_id"),
+    )
+
+
 def hc_facts(container: Container) -> ContainerFacts:
     """Dữ kiện nhân HC của một lượt (`rules.facts.ContainerFacts`): loại hàng, hướng
     hàng, VGM, lớp IMDG (None khi trống)."""

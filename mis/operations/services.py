@@ -44,6 +44,10 @@ Dời container (story 4.3 phần A): bộ chọn ô `list_transfer_slots` /
 dưới giữ chỗ cho lệnh đang tạm dừng"); `create_transfer` tạo rồi phát hành lệnh
 `TRANSFER` trong một transaction (bị chặn thì 409, không ghi gì); `orders_for_bay` đọc
 lệnh cho mặt cắt D2.
+
+Hàng đợi tác nghiệp (story 4.4 phần A): `list_work_order_queue` đọc mọi lệnh đang hoạt
+động trong phạm vi của tác nhân, nạp dữ kiện theo lô rồi sắp bằng
+`operations.rules.queue.order_queue` (tính lúc đọc, không lưu).
 """
 
 from __future__ import annotations
@@ -53,6 +57,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 from typing import Any
 
+from django.conf import settings
 from django.db import IntegrityError
 from django.db import transaction
 from django.db.models import Q
@@ -86,6 +91,7 @@ from mis.operations.models import SHIFT_USER_UNIQUE
 from mis.operations.models import OrderDependency
 from mis.operations.models import ShiftAssignment
 from mis.operations.models import WorkOrder
+from mis.operations.rules import queue as queue_rules
 from mis.operations.rules import shift_assignment as assignment_rules
 from mis.operations.rules import work_order as order_rules
 from mis.yard import services as yard_services
@@ -2443,3 +2449,225 @@ def orders_for_bay(
         if container_id in wanted and status in active_values:
             active.setdefault(container_id, OrderRef(id=pk, code=code))
     return BayOrders(active=active, codes=codes)
+
+
+# ---------------------------------------------------------------------------
+# Hàng đợi tác nghiệp (story 4.4 phần A; FR-11, UX-DR56).
+# ---------------------------------------------------------------------------
+
+# `?rtg=` mang giá trị này (không phân biệt hoa thường): chỉ lệnh chưa có RTG.
+QUEUE_NO_RTG = "none"
+
+
+@dataclass(frozen=True, slots=True)
+class QueueRow:
+    """Một dòng của hàng đợi (`WorkOrderQueueItemOut`): lệnh, container, ô nguồn (claim
+    `OCCUPIED` hiện tại; None khi container không nằm trong bãi), ô đích, mã RTG, dòng
+    lý do ưu tiên (`operations.rules.queue`) và câu tóm tắt lý do bị chặn/tạm dừng
+    (`issue`; None khi không có)."""
+
+    id: int
+    code: str
+    kind: order_rules.OrderKind
+    kind_label: str
+    status: order_rules.OrderStatus
+    status_label: str
+    container: OrderContainer
+    source: Slot | None
+    target: Slot | None
+    rtg_code: str | None
+    target_source: order_rules.TargetSource | None
+    priority_reason: str
+    issue: str | None
+    created_at: datetime
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
+class WorkOrderQueue:
+    """Một trang hàng đợi: `count` là số lệnh của cả hàng đợi (sau lọc), `items` đã
+    theo thứ tự hàng đợi."""
+
+    items: list[QueueRow]
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class _QueueScope:
+    """Lọc RTG của hàng đợi, áp lên danh sách đã sắp: `empty` là chắc chắn rỗng; không
+    `empty` thì giữ lệnh có `rtg_id` thuộc `rtg_ids` (None trong tập là lệnh chưa có
+    RTG); `rtg_ids` None là không lọc."""
+
+    empty: bool = False
+    rtg_ids: frozenset[int | None] | None = None
+
+    def keeps(self, order: WorkOrder) -> bool:
+        return not self.empty and (self.rtg_ids is None or order.rtg_id in self.rtg_ids)
+
+
+def _queue_scope(actor: Actor, rtg: str | None) -> _QueueScope:
+    """Lọc RTG của hàng đợi.
+
+    - `rtg` rỗng hay chỉ có khoảng trắng: không lọc; `none` (không phân biệt hoa
+      thường): lệnh chưa có RTG; một mã: lệnh của RTG đó (mã không có thì rỗng).
+    - Phạm vi "(r)" của Lái RTG: chỉ lệnh của RTG trong phân công của ca hiện tại; chưa
+      được gán thì rỗng; `rtg` khác RTG của mình (kể cả `none`) cũng rỗng."""
+    nothing = _QueueScope(empty=True)
+    operator = _is_rtg_operator(actor)
+    rtg = (rtg or "").strip()
+    wanted: int | None = None
+    if rtg:
+        if rtg.lower() == QUEUE_NO_RTG:
+            return nothing if operator else _QueueScope(rtg_ids=frozenset({None}))
+        wanted = catalog_services.find_equipment_id(rtg)
+        if wanted is None:
+            return nothing
+    if not operator:
+        return (
+            _QueueScope()
+            if wanted is None
+            else _QueueScope(rtg_ids=frozenset({wanted}))
+        )
+    own = _current_rtg_id(actor.id)
+    if own is None or (wanted is not None and wanted != own):
+        return nothing
+    return _QueueScope(rtg_ids=frozenset({own}))
+
+
+def _queue_items(
+    orders: Sequence[WorkOrder],
+) -> list[queue_rules.QueueItem]:
+    """Dữ kiện hàng đợi của các lệnh: cut-off của chuyến tàu của container cho lệnh
+    `LOAD` (`Container.vessel_visit`, hai câu SQL dù bao nhiêu lệnh). `gated_in_at` luôn
+    None ở Epic 4: `operations` không import `gate`, và lượt xe chưa có giờ gate-in;
+    Epic 5 cấp trường này."""
+    loads = [
+        order.container_id
+        for order in orders
+        if order.kind == order_rules.OrderKind.LOAD.value
+    ]
+    visits = containers_services.vessel_visit_ids(loads)
+    cutoffs = catalog_services.vessel_cutoffs(visits.values())
+    return [
+        queue_rules.QueueItem(
+            id=order.pk,
+            code=order.code,
+            kind=order_rules.OrderKind(order.kind),
+            status=order_rules.OrderStatus(order.status),
+            created_at=order.created_at,
+            serves_id=order.serves_id,
+            cut_off=(
+                cutoffs.get(visits[order.container_id])
+                if order.kind == order_rules.OrderKind.LOAD.value
+                and order.container_id in visits
+                else None
+            ),
+            gated_in_at=None,
+        )
+        for order in orders
+    ]
+
+
+def _queue_rows(
+    entries: Sequence[queue_rules.QueueEntry],
+    orders: Mapping[int, WorkOrder],
+) -> list[QueueRow]:
+    """Dòng API của một trang hàng đợi, gom theo lô: nhãn container (một câu), ô nguồn
+    (`yard.occupied_slots`, tối đa hai câu), mã block của ô đích (một câu), RTG
+    (`catalog.equipment_by_ids`, tối đa hai câu). Không truy vấn theo từng dòng."""
+    page = [orders[entry.item.id] for entry in entries]
+    container_ids = [order.container_id for order in page]
+    labels = containers_services.visit_labels(container_ids)
+    sources = yard_services.occupied_slots(container_ids)
+    target_blocks = {
+        order.target_block_id for order in page if order.target_block_id is not None
+    }
+    blocks = catalog_services.block_snapshots(target_blocks) if target_blocks else {}
+    rtg_ids = {order.rtg_id for order in page if order.rtg_id is not None}
+    rtgs = catalog_services.equipment_by_ids(rtg_ids) if rtg_ids else {}
+    rows = []
+    for entry, order in zip(entries, page, strict=True):
+        kind = order_rules.OrderKind(order.kind)
+        status = order_rules.OrderStatus(order.status)
+        label = labels[order.container_id]
+        block = blocks.get(order.target_block_id)
+        rtg = rtgs.get(order.rtg_id) if order.rtg_id is not None else None
+        rows.append(
+            QueueRow(
+                id=order.pk,
+                code=order.code,
+                kind=kind,
+                kind_label=kind.label,
+                status=status,
+                status_label=status.label,
+                container=OrderContainer(
+                    id=label.id,
+                    number=label.number,
+                    number_display=label.number_display,
+                ),
+                source=sources.get(order.container_id),
+                target=None
+                if block is None
+                else ORDER_TARGET.to_slot(order, block.code),
+                rtg_code=None if rtg is None else rtg.code,
+                target_source=(
+                    None
+                    if order.target_source is None
+                    else order_rules.TargetSource(order.target_source)
+                ),
+                priority_reason=entry.reason,
+                issue=queue_rules.issue_text(
+                    order_rules.blocked_from_json(order.blocked_reason),
+                    order_rules.reasons_from_json(order.suspend_reasons),
+                ),
+                created_at=order.created_at,
+                version=order.version,
+            ),
+        )
+    return rows
+
+
+def list_work_order_queue(
+    actor: Actor,
+    *,
+    rtg: str | None = None,
+    limit: int,
+    offset: int = 0,
+) -> WorkOrderQueue:
+    """Hàng đợi tác nghiệp (`GET /api/work-orders/queue`): mọi lệnh đang hoạt động (chưa
+    `DONE`/`CANCELLED`) theo thứ tự ưu tiên (`operations.rules.queue.order_queue`, tính
+    lúc đọc với giờ máy chủ, ngưỡng `MIS_LOAD_PRIORITY_CUTOFF_HOURS` và múi giờ
+    `MIS_TIME_ZONE`; không lưu), kèm dòng lý do; sắp cả hàng đợi rồi mới cắt trang
+    (`offset`, `limit`). Lọc và phạm vi theo `_queue_scope`, áp sau khi sắp. Số câu SQL
+    không tăng theo số lệnh. Chỉ đọc, không khóa.
+
+    `limit` (>= 1) và `offset` (>= 0) đã được schema kiểm; giá trị ngoài khoảng là lỗi
+    lập trình."""
+    if limit < 1 or offset < 0:
+        msg = f"limit phải >= 1 và offset >= 0, nhận {limit}, {offset}."
+        raise ValueError(msg)
+    scope = _queue_scope(actor, rtg)
+    if scope.empty:
+        return WorkOrderQueue(items=[], count=0)
+    # Sắp cả tập lệnh đang hoạt động trước, rồi mới lọc theo RTG: lệnh đảo chuyển giữ
+    # nhóm (vị trí, dòng lý do) của lệnh nó phục vụ dù lệnh đó thuộc RTG khác.
+    orders = {
+        order.pk: order
+        for order in WorkOrder.objects.filter(
+            status__in=[status.value for status in order_rules.ACTIVE],
+        ).order_by("pk")
+    }
+    entries = [
+        entry
+        for entry in queue_rules.order_queue(
+            _queue_items(list(orders.values())),
+            now=timezone.now(),
+            cutoff_hours=settings.MIS_LOAD_PRIORITY_CUTOFF_HOURS,
+            tz=common_services.shift_clock().tz,
+        )
+        if scope.keeps(orders[entry.item.id])
+    ]
+    return WorkOrderQueue(
+        items=_queue_rows(entries[offset : offset + limit], orders),
+        count=len(entries),
+    )

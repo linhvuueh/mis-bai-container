@@ -190,6 +190,9 @@ def test_current_rows():
         "list_transfer_slots": frozenset({Role.DISPATCHER_ADMIN}),
         "check_transfer_slot": frozenset({Role.DISPATCHER_ADMIN}),
         "create_transfer": frozenset({Role.DISPATCHER_ADMIN}),
+        "list_work_order_queue": frozenset(
+            {Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR},
+        ),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -718,6 +721,8 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
+    # Hàng đợi tác nghiệp (story 4.4 phần A). Chưa có lệnh: danh sách rỗng (chỉ đọc).
+    "list_work_order_queue": ("get", "/api/work-orders/queue", None, HTTPStatus.OK),
 }
 
 

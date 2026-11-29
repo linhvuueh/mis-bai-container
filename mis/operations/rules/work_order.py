@@ -1,7 +1,7 @@
 """Luật của lệnh tác nghiệp (WorkOrder; story 4.2 phần A, FR-12, AD-9).
 
 - Các enum của lệnh: loại, trạng thái, nguồn tạo lệnh, nguồn ô đích, nguyên nhân phụ
-  thuộc.
+  thuộc. Nhãn tiếng Việt của loại (`KIND_LABELS`, story 4.4) và của trạng thái.
 - Máy trạng thái (bảng WorkOrder của spine): `transition_error` là nơi duy nhất quyết
   định một lần chuyển có hợp lệ không; trả câu tiếng Việt nêu hai trạng thái (bên gọi
   ném 409 `INVALID_TRANSITION`) hoặc None.
@@ -52,6 +52,10 @@ class OrderKind(StrEnum):
     RESHUFFLE = "RESHUFFLE"
     TRANSFER = "TRANSFER"
 
+    @property
+    def label(self) -> str:
+        return KIND_LABELS[self]
+
 
 class OrderStatus(StrEnum):
     """Trạng thái lệnh (bảng "Trạng thái" của spine)."""
@@ -93,6 +97,15 @@ class DependencyCause(StrEnum):
     STACK = "STACK"
     RESHUFFLE = "RESHUFFLE"
 
+
+KIND_LABELS: dict[OrderKind, str] = {
+    OrderKind.DISCHARGE: "Dỡ tàu",
+    OrderKind.LOAD: "Xếp tàu",
+    OrderKind.YARD_IN: "Hạ bãi",
+    OrderKind.YARD_OUT: "Lấy ra",
+    OrderKind.RESHUFFLE: "Đảo chuyển",
+    OrderKind.TRANSFER: "Dời container",
+}
 
 STATUS_LABELS: dict[OrderStatus, str] = {
     OrderStatus.PLANNING: "Đang lập",

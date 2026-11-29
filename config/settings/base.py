@@ -337,6 +337,11 @@ SESSION_HEARTBEAT_INTERVAL_SECONDS = 60
 # Màn Tàu/chuyến (D4) cảnh báo `chip-warning` khi cut-off của chuyến còn ≤ chừng này giờ
 # [GIẢ ĐỊNH] (FR-01, UX-DR55). SPA đọc qua GET /api/meta (`cutoff_warning_hours`).
 MIS_CUTOFF_WARNING_HOURS = 6
+# Hàng đợi tác nghiệp (story 4.4, FR-11): lệnh xếp tàu của chuyến còn ≤ chừng này giờ tới
+# cut-off (kể cả đã quá cut-off) đứng hạng 1. `operations.services` đọc rồi truyền vào
+# `operations.rules.queue.order_queue`. Hạng 2 (lệnh cổng của xe đã gate-in) luôn trống
+# tới Epic 5, khi lượt xe có giờ gate-in.
+MIS_LOAD_PRIORITY_CUTOFF_HOURS = 6
 # HC-8: VGM tối đa (kg) của một container [GIẢ ĐỊNH] theo PRD §5.3 (30.480 kg). Nhân HC
 # (mis/yard/rules/hc.py) không đọc setting: từ story 2.5, `yard.services` đọc số này rồi
 # truyền vào `check(..., max_vgm_kg=...)`.
