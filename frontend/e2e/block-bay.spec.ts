@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
+import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK } from './locks.ts'
+
 // I/O Matrix story 2.8 phần B: D2 · Block → bay → mặt cắt (/bai/<mã>, /bai/<mã>/<bay>) và panel ô.
 // Repo chưa có unit test frontend, nên hàm thuần của src/features/yard-block (tên đọc bay và ô,
 // dựng lưới, chốt container lơ lửng/trùng ô) được phủ ở đây.
@@ -1724,63 +1726,70 @@ test('bộ chọn ô ở 1024px và 1440px: trang không cuộn ngang, lưới �
 test('API thật (không giả): block của container e2e có đủ bay, tên đọc khớp GET /api/yard/blocks/{code}; mặt cắt bay đó khớp GET …/bays/{bay} và có container e2e ở đúng ô', async ({
   browser,
 }) => {
-  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
-  // Dữ liệu e2e cố định (manage.py seed_e2e_containers, chạy trong scripts/check.sh e2e trước
-  // Playwright; bãi chưa có block thì lệnh nạp cấu hình mặc định): EZEU 000001 6 và EZEU 000002 1
-  // nằm ở tier 1 của cùng một bay. Ô của chúng đọc từ API tra cứu, không giả định block hay bay.
-  const lookup = await context.request.get(`/api/containers/${E2E_NUMBER}`)
-  expect(lookup.status(), `chạy manage.py seed_e2e_containers trước e2e: ${await lookup.text()}`).toBe(200)
-  const slot = ((await lookup.json()) as { visits: { slot: CellJson['slot'] | null }[] }).visits[0].slot
-  expect(slot, 'container e2e đang ở bãi').not.toBeNull()
-  const { block_code: code, bay } = slot!
+  // Ô của container e2e đọc một lần ở đầu: luồng thật của e2e/cabin.spec.ts không được dời A giữa chừng (e2e/locks.ts).
+  test.setTimeout(ACQUIRE_TIMEOUT_MS + 2 * 60_000)
+  const releaseContainers = await acquireLock(E2E_CONTAINERS_LOCK)
+  try {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    // Dữ liệu e2e cố định (manage.py seed_e2e_containers, chạy trong scripts/check.sh e2e trước
+    // Playwright; bãi chưa có block thì lệnh nạp cấu hình mặc định): EZEU 000001 6 và EZEU 000002 1
+    // nằm ở tier 1 của cùng một bay. Ô của chúng đọc từ API tra cứu, không giả định block hay bay.
+    const lookup = await context.request.get(`/api/containers/${E2E_NUMBER}`)
+    expect(lookup.status(), `chạy manage.py seed_e2e_containers trước e2e: ${await lookup.text()}`).toBe(200)
+    const slot = ((await lookup.json()) as { visits: { slot: CellJson['slot'] | null }[] }).visits[0].slot
+    expect(slot, 'container e2e đang ở bãi').not.toBeNull()
+    const { block_code: code, bay } = slot!
 
-  const requests = recordYardRequests(page)
-  await page.goto(`/bai/${code}`)
-  await expect(async () => {
-    const response = await context.request.get(`/api/yard/blocks/${code}`)
-    expect(response.status()).toBe(200)
-    const block = (await response.json()) as ReturnType<typeof blockJson>
-    await expect(stripList(page, code, block.bays.length).getByRole('link')).toHaveCount(block.bays.length, { timeout: 1000 })
-    for (const item of block.bays) {
-      const name = item.reserved > 0 ? `Bay ${item.bay}, lấp đầy ${percent(item.fill_percent)}, ${item.reserved} ô giữ chỗ` : `Bay ${item.bay}, lấp đầy ${percent(item.fill_percent)}`
-      await expect(page.locator(`[data-bay="${item.bay}"]`)).toHaveAccessibleName(name, { timeout: 1000 })
-    }
-    // Bay của container e2e có container: lấp đầy khác 0.
-    expect(block.bays[bay - 1].occupied).toBeGreaterThan(0)
-  }).toPass({ timeout: 20_000 })
-  expect(isPoll(requests[0])).toBe(false)
-
-  await page.locator(`[data-bay="${bay}"]`).click()
-  await expect(heading(page)).toHaveText(fill(yb.headingBay, { code, bay }))
-  await expect(async () => {
-    const response = await context.request.get(`/api/yard/blocks/${code}/bays/${bay}`)
-    expect(response.status()).toBe(200)
-    const section = (await response.json()) as ReturnType<typeof bayJson>
-    await expect(grid(page).getByRole('columnheader')).toHaveCount(section.rows + 1, { timeout: 1000 })
-    await expect(grid(page).getByRole('gridcell')).toHaveCount(section.rows * section.tier_limit, { timeout: 1000 })
-    const claims = new Map(section.cells.map((item) => [`${item.slot.row}-${item.slot.tier}`, item]))
-    expect(claims.get(`${slot!.row}-${slot!.tier}`)?.container?.number).toBe(E2E_NUMBER)
-    for (let row = 1; row <= section.rows; row += 1) {
-      for (let tier = 1; tier <= section.tier_limit; tier += 1) {
-        const claim = claims.get(`${row}-${tier}`)
-        const cellCode = `${code}-${bay}-${row}-${tier}`
-        const expected =
-          claim === undefined
-            ? `${cellCode}, Trống`
-            : claim.kind === 'RESERVED'
-              ? `${cellCode}, Giữ chỗ`
-              : new RegExp(`^${cellCode}, ${claim.container!.number_display}`)
-        await expect(cell(page, row, tier)).toHaveAccessibleName(expected, { timeout: 1000 })
+    const requests = recordYardRequests(page)
+    await page.goto(`/bai/${code}`)
+    await expect(async () => {
+      const response = await context.request.get(`/api/yard/blocks/${code}`)
+      expect(response.status()).toBe(200)
+      const block = (await response.json()) as ReturnType<typeof blockJson>
+      await expect(stripList(page, code, block.bays.length).getByRole('link')).toHaveCount(block.bays.length, { timeout: 1000 })
+      for (const item of block.bays) {
+        const name = item.reserved > 0 ? `Bay ${item.bay}, lấp đầy ${percent(item.fill_percent)}, ${item.reserved} ô giữ chỗ` : `Bay ${item.bay}, lấp đầy ${percent(item.fill_percent)}`
+        await expect(page.locator(`[data-bay="${item.bay}"]`)).toHaveAccessibleName(name, { timeout: 1000 })
       }
-    }
-  }).toPass({ timeout: 20_000 })
-  // Ô của container e2e: tên đọc có số, panel hiện số và link sang D7.
-  await expect(cell(page, slot!.row, slot!.tier)).toHaveAccessibleName(new RegExp(`^${slot!.code}, EZEU 000001 6`))
-  await cell(page, slot!.row, slot!.tier).click()
-  await expect(panel(page).locator('[data-slot="panel-number"]')).toContainText('EZEU 000001 6')
-  await expect(panel(page).getByRole('link', { name: yb.panel.viewContainer })).toHaveAttribute('href', `/container/${E2E_NUMBER}`)
-  await expect(page.locator('[data-slot="banner"][data-variant="warning"]')).toHaveCount(0)
-  await context.close()
+      // Bay của container e2e có container: lấp đầy khác 0.
+      expect(block.bays[bay - 1].occupied).toBeGreaterThan(0)
+    }).toPass({ timeout: 20_000 })
+    expect(isPoll(requests[0])).toBe(false)
+
+    await page.locator(`[data-bay="${bay}"]`).click()
+    await expect(heading(page)).toHaveText(fill(yb.headingBay, { code, bay }))
+    await expect(async () => {
+      const response = await context.request.get(`/api/yard/blocks/${code}/bays/${bay}`)
+      expect(response.status()).toBe(200)
+      const section = (await response.json()) as ReturnType<typeof bayJson>
+      await expect(grid(page).getByRole('columnheader')).toHaveCount(section.rows + 1, { timeout: 1000 })
+      await expect(grid(page).getByRole('gridcell')).toHaveCount(section.rows * section.tier_limit, { timeout: 1000 })
+      const claims = new Map(section.cells.map((item) => [`${item.slot.row}-${item.slot.tier}`, item]))
+      expect(claims.get(`${slot!.row}-${slot!.tier}`)?.container?.number).toBe(E2E_NUMBER)
+      for (let row = 1; row <= section.rows; row += 1) {
+        for (let tier = 1; tier <= section.tier_limit; tier += 1) {
+          const claim = claims.get(`${row}-${tier}`)
+          const cellCode = `${code}-${bay}-${row}-${tier}`
+          const expected =
+            claim === undefined
+              ? `${cellCode}, Trống`
+              : claim.kind === 'RESERVED'
+                ? `${cellCode}, Giữ chỗ`
+                : new RegExp(`^${cellCode}, ${claim.container!.number_display}`)
+          await expect(cell(page, row, tier)).toHaveAccessibleName(expected, { timeout: 1000 })
+        }
+      }
+    }).toPass({ timeout: 20_000 })
+    // Ô của container e2e: tên đọc có số, panel hiện số và link sang D7.
+    await expect(cell(page, slot!.row, slot!.tier)).toHaveAccessibleName(new RegExp(`^${slot!.code}, EZEU 000001 6`))
+    await cell(page, slot!.row, slot!.tier).click()
+    await expect(panel(page).locator('[data-slot="panel-number"]')).toContainText('EZEU 000001 6')
+    await expect(panel(page).getByRole('link', { name: yb.panel.viewContainer })).toHaveAttribute('href', `/container/${E2E_NUMBER}`)
+    await expect(page.locator('[data-slot="banner"][data-variant="warning"]')).toHaveCount(0)
+    await context.close()
+  } finally {
+    releaseContainers()
+  }
 })
 
 // ---------------------------------------------------------------------------------------
@@ -1793,7 +1802,9 @@ test('API thật (không giả): block của container e2e có đủ bay, tên �
 // Mỗi container vì vậy có đúng một lệnh sau hai test (thứ tự ngược lại thì A đã có lệnh, test đồng thời
 // không còn hai container trống lệnh để tranh một ô). Lệnh được dọn bởi `reset_e2e_work_orders`, chỉ chạy
 // ở đầu `scripts/check.sh e2e`: chạy lại riêng file này thì hai container đã có lệnh của lần trước, và
-// test nào gặp container đã có lệnh thì tự bỏ qua kèm lý do.
+// test nào gặp container đã có lệnh thì tự bỏ qua kèm lý do. Luồng thật của e2e/cabin.spec.ts (story 4.5
+// phần B) cũng tạo lệnh cho A và làm xong lệnh đó (A dời sang ô khác trong cùng bay): mỗi test ở đây giữ khóa
+// `E2E_CONTAINERS_LOCK` (e2e/locks.ts) từ lúc kiểm "chưa có lệnh" tới lúc xong.
 
 const NUMBER_A = E2E_NUMBER
 const NUMBER_B = 'EZEU0000021'
@@ -1852,75 +1863,89 @@ async function eligibleFloor(page: Page): Promise<string[]> {
 test('API thật: hai Điều độ (hai context) cùng mở bộ chọn trên một trạng thái bãi, cho A và cho B, cùng chọn một ô trống; người gửi trước (B) nhận lệnh, người gửi sau (A) nhận SLOT_TAKEN, bỏ ô đang chọn và lưới tải lại (ô thành "Giữ chỗ")', async ({
   browser,
 }) => {
-  test.setTimeout(60_000)
-  const first = await openAs(browser, 'DISPATCHER_ADMIN')
-  const second = await openAs(browser, 'DISPATCHER_ADMIN')
-  const a = await e2eSlot(first.context, NUMBER_A)
-  const b = await e2eSlot(first.context, NUMBER_B)
-  const skip = await busyReason(first.context, [
-    [NUMBER_A, a],
-    [NUMBER_B, b],
-  ])
-  if (skip) {
+  // Gồm thời gian chờ khóa (tối đa ACQUIRE_TIMEOUT_MS): luồng thật của e2e/cabin.spec.ts cũng tạo lệnh
+  // cho container e2e (e2e/locks.ts).
+  test.setTimeout(ACQUIRE_TIMEOUT_MS + 2 * 60_000)
+  const releaseContainers = await acquireLock(E2E_CONTAINERS_LOCK)
+  try {
+    const first = await openAs(browser, 'DISPATCHER_ADMIN')
+    const second = await openAs(browser, 'DISPATCHER_ADMIN')
+    const a = await e2eSlot(first.context, NUMBER_A)
+    const b = await e2eSlot(first.context, NUMBER_B)
+    const skip = await busyReason(first.context, [
+      [NUMBER_A, a],
+      [NUMBER_B, b],
+    ])
+    if (skip) {
+      await first.context.close()
+      await second.context.close()
+    }
+    test.skip(skip !== null, skip ?? '')
+    expect(`${b.block_code}-${b.bay}`, 'A và B cùng một bay').toBe(`${a.block_code}-${a.bay}`)
+
+    // Cả hai bộ chọn cùng mở trên cùng một trạng thái bãi.
+    await Promise.all([openRealPicker(first.page, a), openRealPicker(second.page, b)])
+    const forB = await eligibleFloor(second.page)
+    const shared = (await eligibleFloor(first.page)).filter((cell) => forB.includes(cell))
+    expect(shared.length, 'có ô tier 1 trống đạt cho cả A và B').toBeGreaterThan(0)
+    const [row, tier] = shared[shared.length - 1].split('-').map(Number)
+    const target = `${a.block_code}-${a.bay}-${row}-${tier}`
+    for (const { page } of [first, second]) {
+      await pickCell(page, row, tier).click()
+      await expect(targetLine(page)).toHaveText(fill(yb.transfer.target, { slot: target }))
+    }
+
+    await submitButton(second.page).click()
+    await expect(toasts(second.page)).toHaveText(new RegExp(`dời EZEU 000002 1 sang ${target}\\.$`))
+    await expect(sectionCell(second.page, row, tier)).toHaveAccessibleName(`${target}, Giữ chỗ`)
+
+    await submitButton(first.page).click()
+    await expect(pickerError(first.page)).toHaveText(`Ô ${target} vừa được gán cho lệnh khác. Chọn ô khác.`)
+    await expect(targetLine(first.page)).toHaveText(yb.transfer.noTarget)
+    await expect(pickCell(first.page, row, tier)).toHaveAttribute('data-state', 'RESERVED')
+    await expect(pickCell(first.page, row, tier)).toHaveAttribute('aria-disabled', 'true')
     await first.context.close()
     await second.context.close()
+  } finally {
+    releaseContainers()
   }
-  test.skip(skip !== null, skip ?? '')
-  expect(`${b.block_code}-${b.bay}`, 'A và B cùng một bay').toBe(`${a.block_code}-${a.bay}`)
-
-  // Cả hai bộ chọn cùng mở trên cùng một trạng thái bãi.
-  await Promise.all([openRealPicker(first.page, a), openRealPicker(second.page, b)])
-  const forB = await eligibleFloor(second.page)
-  const shared = (await eligibleFloor(first.page)).filter((cell) => forB.includes(cell))
-  expect(shared.length, 'có ô tier 1 trống đạt cho cả A và B').toBeGreaterThan(0)
-  const [row, tier] = shared[shared.length - 1].split('-').map(Number)
-  const target = `${a.block_code}-${a.bay}-${row}-${tier}`
-  for (const { page } of [first, second]) {
-    await pickCell(page, row, tier).click()
-    await expect(targetLine(page)).toHaveText(fill(yb.transfer.target, { slot: target }))
-  }
-
-  await submitButton(second.page).click()
-  await expect(toasts(second.page)).toHaveText(new RegExp(`dời EZEU 000002 1 sang ${target}\\.$`))
-  await expect(sectionCell(second.page, row, tier)).toHaveAccessibleName(`${target}, Giữ chỗ`)
-
-  await submitButton(first.page).click()
-  await expect(pickerError(first.page)).toHaveText(`Ô ${target} vừa được gán cho lệnh khác. Chọn ô khác.`)
-  await expect(targetLine(first.page)).toHaveText(yb.transfer.noTarget)
-  await expect(pickCell(first.page, row, tier)).toHaveAttribute('data-state', 'RESERVED')
-  await expect(pickCell(first.page, row, tier)).toHaveAttribute('aria-disabled', 'true')
-  await first.context.close()
-  await second.context.close()
 })
 
 test('API thật, luồng chính: Điều độ dời A sang một ô trống của bay e2e; toast có mã lệnh, ô đích "Giữ chỗ", nút "Dời container" aria-disabled kèm mã lệnh', async ({
   browser,
 }) => {
-  test.setTimeout(60_000)
-  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
-  const a = await e2eSlot(context, NUMBER_A)
-  const skip = await busyReason(context, [[NUMBER_A, a]])
-  if (skip) await context.close()
-  test.skip(skip !== null, skip ?? '')
-  await openRealPicker(page, a)
-  const floor = await eligibleFloor(page)
-  expect(floor.length, 'có ô tier 1 trống đạt cho A').toBeGreaterThan(0)
-  const [row, tier] = floor[0].split('-').map(Number)
-  const target = `${a.block_code}-${a.bay}-${row}-${tier}`
-  await pickCell(page, row, tier).click()
-  await submitButton(page).click()
+  // Gồm thời gian chờ khóa (tối đa ACQUIRE_TIMEOUT_MS): luồng thật của e2e/cabin.spec.ts cũng tạo lệnh
+  // cho container e2e (e2e/locks.ts).
+  test.setTimeout(ACQUIRE_TIMEOUT_MS + 2 * 60_000)
+  const releaseContainers = await acquireLock(E2E_CONTAINERS_LOCK)
+  try {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const a = await e2eSlot(context, NUMBER_A)
+    const skip = await busyReason(context, [[NUMBER_A, a]])
+    if (skip) await context.close()
+    test.skip(skip !== null, skip ?? '')
+    await openRealPicker(page, a)
+    const floor = await eligibleFloor(page)
+    expect(floor.length, 'có ô tier 1 trống đạt cho A').toBeGreaterThan(0)
+    const [row, tier] = floor[0].split('-').map(Number)
+    const target = `${a.block_code}-${a.bay}-${row}-${tier}`
+    await pickCell(page, row, tier).click()
+    await submitButton(page).click()
 
-  await expect(toasts(page)).toHaveCount(1)
-  const text = (await toasts(page).textContent()) ?? ''
-  const code = /L-\d+/.exec(text)?.[0] ?? ''
-  expect(code, `toast có mã lệnh: ${text}`).not.toBe('')
-  expect(text).toBe(fill(yb.transfer.created, { code, number: 'EZEU 000001 6', slot: target }))
-  await expect(picker(page)).toHaveCount(0)
-  await expect(transferButton(page)).toBeFocused()
-  await expect(transferButton(page)).toHaveAttribute('aria-disabled', 'true')
-  await expect(transferButton(page)).toHaveAccessibleDescription(fill(yb.transfer.hasOrder, { code }))
-  await expect(sectionCell(page, row, tier)).toHaveAccessibleName(`${target}, Giữ chỗ`)
-  await sectionCell(page, row, tier).click()
-  await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(fill(yb.panel.reserved, { code }))
-  await context.close()
+    await expect(toasts(page)).toHaveCount(1)
+    const text = (await toasts(page).textContent()) ?? ''
+    const code = /L-\d+/.exec(text)?.[0] ?? ''
+    expect(code, `toast có mã lệnh: ${text}`).not.toBe('')
+    expect(text).toBe(fill(yb.transfer.created, { code, number: 'EZEU 000001 6', slot: target }))
+    await expect(picker(page)).toHaveCount(0)
+    await expect(transferButton(page)).toBeFocused()
+    await expect(transferButton(page)).toHaveAttribute('aria-disabled', 'true')
+    await expect(transferButton(page)).toHaveAccessibleDescription(fill(yb.transfer.hasOrder, { code }))
+    await expect(sectionCell(page, row, tier)).toHaveAccessibleName(`${target}, Giữ chỗ`)
+    await sectionCell(page, row, tier).click()
+    await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(fill(yb.panel.reserved, { code }))
+    await context.close()
+  } finally {
+    releaseContainers()
+  }
 })

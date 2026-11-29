@@ -5,6 +5,7 @@ import {
   skipToken,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type QueryKey,
 } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -258,6 +259,15 @@ export function usePolledQuery<T>({
 export function usePolledQueryData<T>(queryKey: QueryKey): T | undefined {
   const query = useQuery<Stamped<T>>({ queryKey, queryFn: skipToken })
   return query.data?.value
+}
+
+/** Đặt ngay dữ liệu đang có của một vùng tự cập nhật theo kết quả một thao tác (ví dụ cabin R1 sau
+ *  "Bắt đầu"), trước lần đọc lại (`refresh`). Giữ `updatedAt` của lần tải gần nhất: độ mới vẫn là của
+ *  lần đọc từ máy chủ. Chưa có dữ liệu thì không làm gì. */
+export function updatePolledQueryData<T>(queryClient: QueryClient, queryKey: QueryKey, update: (value: T) => T) {
+  queryClient.setQueryData<Stamped<T>>(queryKey, (previous) =>
+    previous === undefined ? previous : { ...previous, value: update(previous.value) },
+  )
 }
 
 async function stamp<T>(fetch: (request: PollRequest) => Promise<T>, request: PollRequest): Promise<Stamped<T>> {

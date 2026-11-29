@@ -135,8 +135,9 @@ const sessions = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageStat
 
 /** Dòng đầu header hiện trường của Lái RTG (story 4.1 phần B): "Lái RTG" khi chưa được gán ca này,
  *  hoặc "RTG · block · ca" khi e2e/phan-cong-ca.spec.ts (chạy song song, cùng tài khoản e2e-rtg) vừa
- *  gán một RTG `E2E-…` vào ca hiện tại. */
-const RTG_HEADER_ASSIGNED = /^E2E-[A-Z0-9-]+( · .+)? · Ca (ngày|đêm)$/
+ *  gán một RTG `E2E-…` vào ca hiện tại, hay luồng thật của e2e/cabin.spec.ts vừa gán RTG thật của block
+ *  có container e2e. */
+const RTG_HEADER_ASSIGNED = /^[A-Z0-9-]+( · .+)? · Ca (ngày|đêm)$/
 
 /** Thay biến `{{tên}}` trong chuỗi dịch. */
 function fill(template: string, values: Record<string, string>): string {
@@ -254,8 +255,9 @@ for (const role of ROLE_KEYS) {
       await expect(g1).toBeVisible()
       await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
     } else if (screen === 'cabin') {
-      // R1 đã có màn thật (story 4.1 phần B): một trong ba trạng thái của cabin (thường là "chưa gán";
-      // e2e/phan-cong-ca.spec.ts chạy song song có thể vừa gán e2e-rtg), không còn câu khung trống.
+      // R1 đã có màn thật (story 4.1 phần B, 4.5 phần B): một trạng thái của cabin, hoặc thẻ lệnh
+      // (thường là "chưa gán"; e2e/phan-cong-ca.spec.ts và e2e/cabin.spec.ts chạy song song có thể vừa
+      // gán e2e-rtg), không còn câu khung trống.
       await expect(page.getByRole('main').locator('[data-cabin-state]')).toBeVisible()
       await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
     } else {

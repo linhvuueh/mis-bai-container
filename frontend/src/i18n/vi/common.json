@@ -1480,7 +1480,35 @@
     "error": "Không tải được ca làm việc.",
     "unassigned": "Ca này chưa được gán RTG. Liên hệ Điều độ/Quản trị.",
     "idle": "Chưa có lệnh cho {{rtg}}. Lệnh mới sẽ hiện ở đây.",
-    "maintenance": "{{rtg}} đang bảo trì. Lệnh chưa làm đã trả về hàng đợi."
+    "maintenance": "{{rtg}} đang bảo trì. Lệnh chưa làm đã trả về hàng đợi.",
+    "ordersLoading": "Đang tải hàng đợi lệnh…",
+    "ordersError": "Không tải được hàng đợi lệnh.",
+    "card": {
+      "from": "Từ",
+      "to": "Đến",
+      "sts": "STS",
+      "cutoff": "Cut-off {{remaining}} · {{time}}",
+      "next": "Lệnh kế tiếp"
+    },
+    "status": {
+      "IN_PROGRESS": "Đang làm",
+      "SUSPENDED": "Tạm dừng"
+    },
+    "action": {
+      "start": "Bắt đầu",
+      "starting": "Đang bắt đầu…",
+      "complete": "Hoàn thành",
+      "completing": "Đang hoàn thành…",
+      "suspended": "Lệnh đang tạm dừng, chờ Điều độ chọn ô mới.",
+      "targetChanged": "Ô đích vừa đổi, đã tải lại lệnh.",
+      "retry": "Thử lại",
+      "retrying": "Đang thử lại…"
+    },
+    "announce": {
+      "started": "Đã bắt đầu {{code}}.",
+      "done": "Đã hoàn thành {{code}}.",
+      "suspended": "{{code}} tạm dừng: {{reason}}"
+    }
   },
   "queue": {
     "loading": "Đang tải hàng đợi…",

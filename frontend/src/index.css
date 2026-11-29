@@ -407,6 +407,16 @@
   letter-spacing: 0.01em;
 }
 
+/* Giá trị then chốt cỡ lớn ở hiện trường (DESIGN.md field-key): ô đích trên thẻ lệnh cabin, block–bay
+   GATE báo tài xế. Line-height 1,15 vì chỉ chứa mã ngắn, không có dấu chồng (DESIGN.md Typography). */
+@utility field-key {
+  font-family: var(--font-sans);
+  font-size: 40px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+}
+
 /* Hoa văn gạch chéo 135° của bậc heatmap 95–100% (DESIGN.md heatmap-block step-5), phủ lên
    nền bậc 5; cũng dùng cho mẫu bậc 5 của chú giải. */
 @utility heatmap-hatch {

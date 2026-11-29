@@ -1,37 +1,84 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
-import { useState } from 'react'
+import { OctagonX } from 'lucide-react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  completeWorkOrder,
+  startWorkOrder,
+  type CabinActionIn,
+  type CabinActionOut,
+  type CabinOrderOut,
+  type CabinOrdersOut,
+} from '@/client'
 import { Banner } from '@/components/ui/banner'
+import { Button } from '@/components/ui/button'
+import { FieldActions, FieldPrimaryButton } from '@/components/ui/field-actions'
 import { Freshness } from '@/components/ui/freshness'
 import { LoadError } from '@/components/ui/load-error'
+import { OrderCard, OrderPreviewList } from '@/components/ui/order-card'
+import {
+  actionErrorView,
+  applyOutcome,
+  COOLDOWN_MS,
+  currentOrder,
+  outcomeAnnouncement,
+  primaryButton,
+  startsCooldown,
+  type ActionErrorView,
+  type CabinActionKind,
+} from '@/features/cabin/cabin-orders'
 import { ContainerOutline } from '@/features/cabin/container-outline'
-import { useCabinMe } from '@/features/cabin/queries'
+import { cabinKeys, useCabinMe, useCabinOrders } from '@/features/cabin/queries'
 import { cabinState, cabinStateKey, type CabinState } from '@/features/cabin/shift-label'
 import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS } from '@/features/shell/screens'
+import { isRetryable, useAction } from '@/lib/actions'
+import type { ApiError } from '@/lib/errors'
 import type { Me } from '@/lib/me'
+import { metaQuery } from '@/lib/meta'
+import { updatePolledQueryData } from '@/lib/polled-query'
+import { useServerNow } from '@/lib/server-clock'
 
-// R1 · Cabin RTG (/cabin; FR-23, UX-DR51, story 4.1 phần B), màn đầu của Lái RTG. Bề mặt: Cabin RTG,
-// điện thoại trong cabin · Chế độ: Hiện trường · Núm 1/1/4 · Theme: theo nút Sáng/Tối. Câu hỏi chính:
-// ca này tôi lái RTG nào, có lệnh chưa? Khối lớn nhất là khối trạng thái bên dưới h1 "Cabin RTG"; RTG,
-// block và ca nằm ở dòng đầu header hiện trường (field-header.tsx).
+// R1 · Cabin RTG (/cabin; FR-13, FR-14, FR-23, UX-DR6, UX-DR19, UX-DR51; story 4.1 phần B, 4.5 phần B),
+// màn đầu của Lái RTG. Bề mặt: Cabin RTG, điện thoại trong cabin · Chế độ: Hiện trường · Núm 1/1/4 ·
+// Theme: theo nút Sáng/Tối. Câu hỏi chính: lệnh tiếp theo là gì, đặt ở đâu? Khối lớn nhất là thẻ lệnh
+// hiện tại (order-card); chưa có lệnh thì khối trạng thái bên dưới h1 "Cabin RTG". RTG, block và ca nằm
+// ở dòng đầu header hiện trường (field-header.tsx).
 //
-// Ca hiện tại đọc từ GET /api/me (`shift`), tự cập nhật mỗi 3 giây (src/features/cabin/queries.ts),
-// kèm dòng độ mới. Màn không tự tính ca. Ba trạng thái (`cabinState`):
-// - Chưa gán: "Ca này chưa được gán RTG. Liên hệ Điều độ/Quản trị.".
-// - Đã gán, RTG hoạt động: "Chưa có lệnh cho RTG-07. Lệnh mới sẽ hiện ở đây." kèm hình container nét
-//   đơn. Lệnh và hàng đợi của cabin ở story 4.5.
-// - RTG bảo trì: chỉ `banner-warning` "RTG-07 đang bảo trì. Lệnh chưa làm đã trả về hàng đợi.".
+// Ca hiện tại đọc từ GET /api/me (`shift`), lệnh từ GET /api/cabin/orders; cả hai tự cập nhật mỗi 3 giây
+// (src/features/cabin/queries.ts), kèm dòng độ mới. Màn không tự tính ca. Trạng thái:
+// - Chưa gán: "Ca này chưa được gán RTG. Liên hệ Điều độ/Quản trị." (không đọc lệnh).
+// - Đã gán, chưa có lệnh (`count` 0): "Chưa có lệnh cho RTG-07. Lệnh mới sẽ hiện ở đây." kèm hình
+//   container nét đơn.
+// - Đã gán, có lệnh: thẻ lệnh hiện tại (lệnh Đang làm, không thì lệnh đầu hàng đợi, do máy chủ chọn),
+//   tối đa 3 dòng xem trước, thanh đáy một nút chính.
+// - RTG bảo trì: `banner-warning` "RTG-07 đang bảo trì. Lệnh chưa làm đã trả về hàng đợi."; lệnh Đang làm
+//   giữ RTG (nếu còn) vẫn hiện dưới dải để làm xong.
+// Lệnh tải lỗi trước lần dữ liệu đầu: "Không tải được hàng đợi lệnh." kèm "Thử lại".
+//
+// Nút chính (FieldActions + FieldPrimaryButton; "Báo sự cố" ở story 4.7): Đã phát hành → "Bắt đầu",
+// Đang làm → "Hoàn thành", gửi `{target_version, rtg_id}` của lệnh qua `useAction` (Idempotency-Key).
+// Khi gửi: `pending`, chữ "Đang bắt đầu…"/"Đang hoàn thành…". Kết quả đổi trạng thái lệnh (STARTED,
+// DONE) thì nút mới khóa 1 giây (`aria-disabled`). Lệnh Tạm dừng: "Bắt đầu" `aria-disabled` kèm dòng lý
+// do. Thành công: dữ liệu đổi ngay theo `order` trả về (`applyOutcome`), rồi đọc lại; vùng `aria-live`
+// đọc "Đã bắt đầu L-…", "Đã hoàn thành L-…" hoặc "L-… tạm dừng: {lý do}". Lỗi: dòng `role="alert"` cạnh
+// nút với câu của máy chủ (ô đích đổi thì thêm "Ô đích vừa đổi, đã tải lại lệnh." và đọc lại; mạng/5xx
+// thì kèm "Thử lại" cùng key); lệnh hiện tại đổi sang lệnh khác thì dòng lỗi mất.
 //
 // Phân công hoặc trạng thái RTG đổi trong lúc màn mở thì màn và header đổi theo ở lần poll kế tiếp
-// (≤ 5 giây), và một vùng `aria-live="polite"` riêng đọc đúng một câu (câu của trạng thái mới); dải bảo
-// trì không tự đọc (`announce={false}`) để không đọc hai lần. Lần tải đầu: dòng "Đang tải…" và khung
-// nền mist; lần tải đầu lỗi: câu lỗi kèm "Thử lại" (cỡ hiện trường); poll lỗi thì giữ trạng thái cũ, dòng
-// độ mới báo dữ liệu có thể đã cũ.
+// (≤ 5 giây), và vùng `aria-live="polite"` đọc đúng một câu (câu của trạng thái mới); dải bảo trì không
+// tự đọc (`announce={false}`) để không đọc hai lần. Lệnh mới đến không đọc gì (story 4.6).
 //
-// Không có thanh nút đáy (chưa có lệnh để bắt đầu): xoay ngang chỉ là một cột nội dung. Khối co theo
-// bề rộng, chữ xuống dòng, nên 320px không cuộn ngang.
+// Xoay ngang: nội dung bên trái, nút ở cột phải (FieldActions). Khối co theo bề rộng, chữ xuống dòng,
+// nên 320px không cuộn ngang; khoảng trống cuối nội dung bằng chiều cao thanh đáy.
+
+interface ActionVars {
+  kind: CabinActionKind
+  orderId: number
+  body: CabinActionIn
+}
 
 export function CabinScreen({ me }: { me: Me }) {
   const { t } = useTranslation()
@@ -39,26 +86,43 @@ export function CabinScreen({ me }: { me: Me }) {
   const data = cabin.data
   const state = data ? cabinState(data.shift) : null
   const sentence = state ? stateSentence(state, t) : ''
-  const announcement = useAnnouncement(state ? cabinStateKey(state) : null, sentence)
+  const [announcement, announce] = useAnnouncement(state ? cabinStateKey(state) : null, sentence)
+
+  const assigned = state !== null && state.kind !== 'unassigned'
+  const orders = useCabinOrders(assigned)
+  const current = assigned ? currentOrder(orders.data) : null
+
+  // Độ mới của cả màn: có lệnh thì tính cả hai vùng (ca và lệnh): cũ nếu một trong hai cũ, giờ cập nhật là
+  // giờ của vùng cập nhật lâu nhất.
+  const withOrders = assigned && orders.data !== undefined
+  const freshness = {
+    updatedAt: withOrders ? olderOf(cabin.updatedAt, orders.updatedAt) : cabin.updatedAt,
+    stale: cabin.stale || (withOrders && orders.stale),
+  }
+  const refreshAll = () => {
+    cabin.refresh()
+    if (assigned) orders.refresh()
+  }
 
   return (
     <AppShell me={me} heading={t(SCREENS['/cabin'].titleKey)}>
-      {/* Một câu cho mỗi lần trạng thái đổi trong lúc màn mở; lần hiện đầu không đọc. */}
+      {/* Một câu cho mỗi lần trạng thái đổi trong lúc màn mở và mỗi kết quả "Bắt đầu"/"Hoàn thành"; lần
+          hiện đầu không đọc. `key` đổi để câu giống lần trước vẫn được đọc lại. */}
       <p aria-live="polite" className="sr-only" data-slot="cabin-announcement">
-        {announcement}
+        {announcement.text && <span key={announcement.seq}>{announcement.text}</span>}
       </p>
 
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p role="status" className="label-field text-muted-foreground">
-          {cabin.loading ? t('cabin.loading') : ''}
+          {cabin.loading ? t('cabin.loading') : assigned && orders.loading ? t('cabin.ordersLoading') : ''}
         </p>
         {data && (
           <Freshness
             size="field"
-            updatedAt={cabin.updatedAt}
-            stale={cabin.stale}
-            refreshing={cabin.refreshing}
-            onRefresh={cabin.refresh}
+            updatedAt={freshness.updatedAt}
+            stale={freshness.stale}
+            refreshing={cabin.refreshing || (assigned && orders.refreshing)}
+            onRefresh={refreshAll}
           />
         )}
       </div>
@@ -72,20 +136,197 @@ export function CabinScreen({ me }: { me: Me }) {
           field
         />
       ) : state === null ? (
-        <div aria-hidden="true" className="h-28 rounded-xl bg-mist" />
-      ) : state.kind === 'maintenance' ? (
-        <Banner variant="warning" announce={false} data-cabin-state={state.kind} title={sentence} />
+        <Skeleton />
+      ) : state.kind === 'unassigned' ? (
+        <StateBlock state={state} sentence={sentence} />
       ) : (
-        <div
-          data-slot="cabin-state"
-          data-cabin-state={state.kind}
-          className="flex flex-col items-start gap-4 rounded-xl border border-line p-4 text-slate"
-        >
-          {state.kind === 'idle' && <ContainerOutline />}
-          <p className="body-field text-pretty break-words">{sentence}</p>
-        </div>
+        <>
+          {state.kind === 'maintenance' && (
+            <Banner variant="warning" announce={false} data-cabin-state={state.kind} title={sentence} />
+          )}
+          {orders.error ? (
+            <LoadError
+              message={t('cabin.ordersError')}
+              error={orders.error}
+              retrying={orders.refreshing}
+              onRetry={orders.refresh}
+              field
+            />
+          ) : orders.data === undefined ? (
+            <Skeleton />
+          ) : current ? (
+            <CabinOrders
+              current={current}
+              next={orders.data.next}
+              maintenance={state.kind === 'maintenance'}
+              onAnnounce={announce}
+              onRefresh={orders.refresh}
+            />
+          ) : (
+            state.kind === 'idle' && <StateBlock state={state} sentence={sentence} />
+          )}
+        </>
       )}
     </AppShell>
+  )
+}
+
+/** Mốc cũ hơn của hai lần cập nhật (ms); thiếu một bên thì lấy bên còn lại. */
+function olderOf(first: number | undefined, second: number | undefined): number | undefined {
+  if (first === undefined) return second
+  if (second === undefined) return first
+  return Math.min(first, second)
+}
+
+function Skeleton() {
+  return <div aria-hidden="true" className="h-28 rounded-xl bg-mist" />
+}
+
+function StateBlock({ state, sentence }: { state: CabinState; sentence: string }) {
+  return (
+    <div
+      data-slot="cabin-state"
+      data-cabin-state={state.kind}
+      className="flex flex-col items-start gap-4 rounded-xl border border-line p-4 text-slate"
+    >
+      {state.kind === 'idle' && <ContainerOutline />}
+      <p className="body-field text-pretty break-words">{sentence}</p>
+    </div>
+  )
+}
+
+interface CabinOrdersProps {
+  current: CabinOrderOut
+  next: readonly CabinOrderOut[]
+  /** RTG đang bảo trì: dải bảo trì đã mang `data-cabin-state`. */
+  maintenance: boolean
+  onAnnounce: (text: string) => void
+  onRefresh: () => void
+}
+
+/** Lệnh hiện tại, lệnh kế tiếp và thanh đáy với nút chính. */
+function CabinOrders({ current, next, maintenance, onAnnounce, onRefresh }: CabinOrdersProps) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const now = useServerNow()
+  const meta = useQuery(metaQuery)
+  const noteId = useId()
+
+  const [sending, setSending] = useState<CabinActionKind | null>(null)
+  const [cooling, setCooling] = useState(false)
+  const [failure, setFailure] = useState<{ orderId: number; kind: CabinActionKind; view: ActionErrorView } | null>(null)
+
+  // Lệnh hiện tại đổi sang lệnh khác (làm xong, poll đổi thứ tự): dòng lỗi của lệnh cũ không còn đúng.
+  const [seenOrderId, setSeenOrderId] = useState(current.id)
+  if (current.id !== seenOrderId) {
+    setSeenOrderId(current.id)
+    setFailure(null)
+  }
+
+  // Khóa 1 giây sau khi trạng thái lệnh đổi: chạm đúp không nhảy sang bước sau.
+  useEffect(() => {
+    if (!cooling) return
+    const timer = window.setTimeout(() => setCooling(false), COOLDOWN_MS)
+    return () => window.clearTimeout(timer)
+  }, [cooling])
+
+  const action = useAction<ActionVars, CabinActionOut>(
+    ({ kind, orderId, body }, options) =>
+      kind === 'start'
+        ? startWorkOrder({ path: { order_id: orderId }, body, ...options })
+        : completeWorkOrder({ path: { order_id: orderId }, body, ...options }),
+    {
+      onSuccess: (result) => {
+        setSending(null)
+        setFailure(null)
+        updatePolledQueryData<CabinOrdersOut>(queryClient, cabinKeys.orders, (value) =>
+          applyOutcome(value, result, { IN_PROGRESS: t('cabin.status.IN_PROGRESS'), SUSPENDED: t('cabin.status.SUSPENDED') }),
+        )
+        if (startsCooldown(result)) setCooling(true)
+        const sentence = outcomeAnnouncement(result)
+        onAnnounce(t(sentence.key, sentence.values))
+        onRefresh()
+      },
+      onError: (error: ApiError, vars) => {
+        setSending(null)
+        const view = actionErrorView(error, isRetryable(error))
+        setFailure(view ? { orderId: vars.orderId, kind: vars.kind, view } : null)
+        if (view?.reload) onRefresh()
+      },
+    },
+  )
+
+  const button = primaryButton(current, { sending: action.pending ? sending : null, cooling })
+  // Lỗi chỉ còn đúng khi lệnh và thao tác của nút vẫn như lúc gửi (poll có thể đã đưa lệnh sang Đang làm).
+  const shownFailure =
+    failure !== null && failure.orderId === current.id && failure.kind === button?.action ? failure.view : null
+  const suspended = button?.blocked === 'suspended'
+
+  function run(kind: CabinActionKind) {
+    if (current.rtg_id === null) return
+    setFailure(null)
+    setSending(kind)
+    action.run({ kind, orderId: current.id, body: { target_version: current.target_version, rtg_id: current.rtg_id } })
+  }
+
+  /** "Thử lại" sau lỗi mạng/5xx: cùng Idempotency-Key, cùng thân (bộ gửi hành động giữ lần gửi đó). */
+  function retry() {
+    if (!action.retryable || failure === null || action.pending) return
+    setSending(failure.kind)
+    action.retry()
+  }
+
+  const note =
+    suspended || shownFailure ? (
+      <div className="flex flex-col gap-2">
+        {suspended && (
+          <p id={noteId} data-slot="cabin-blocked" className="label-field text-pretty text-slate">
+            {t('cabin.action.suspended')}
+          </p>
+        )}
+        {shownFailure && (
+          <div role="alert" data-slot="cabin-action-error" className="flex flex-col gap-2">
+            <p className="body-field flex items-start gap-2 font-semibold text-destructive">
+              <OctagonX aria-hidden="true" className="mt-1 size-5 shrink-0" />
+              <span className="min-w-0 break-words">
+                {shownFailure.message}
+                {shownFailure.extraKey && <> {t(shownFailure.extraKey)}</>}
+              </span>
+            </p>
+            {shownFailure.retry && (
+              <Button type="button" variant="secondary" className="h-12" pending={action.pending} onClick={retry}>
+                {action.pending ? t('cabin.action.retrying') : t('cabin.action.retry')}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    ) : undefined
+
+  return (
+    <FieldActions
+      note={note}
+      primary={
+        button && (
+          <FieldPrimaryButton
+            type="button"
+            data-slot="cabin-primary"
+            data-action={button.action}
+            pending={button.pending}
+            aria-disabled={button.blocked !== null || undefined}
+            aria-describedby={suspended ? noteId : undefined}
+            onClick={() => run(button.action)}
+          >
+            {t(button.labelKey)}
+          </FieldPrimaryButton>
+        )
+      }
+    >
+      <div data-slot="cabin-orders" data-cabin-state={maintenance ? undefined : 'orders'} className="flex min-w-0 flex-col gap-4">
+        <OrderCard order={current} now={now} warningHours={meta.data?.cutoff_warning_hours} />
+        <OrderPreviewList orders={next} />
+      </div>
+    </FieldActions>
   )
 }
 
@@ -100,14 +341,21 @@ function stateSentence(state: CabinState, t: TFunction): string {
   }
 }
 
-/** Câu cho vùng `aria-live`: rỗng lúc đầu; khóa trạng thái đổi (sau lần có dữ liệu đầu tiên) thì là
- *  câu của trạng thái mới. Điều chỉnh state ngay lúc render khi khóa đổi, không qua effect. */
-function useAnnouncement(key: string | null, sentence: string): string {
+interface Announcement {
+  text: string
+  seq: number
+}
+
+/** Câu cho vùng `aria-live`: rỗng lúc đầu; khóa trạng thái đổi (sau lần có dữ liệu đầu tiên) thì là câu
+ *  của trạng thái mới; `announce` đặt câu của một kết quả thao tác. Điều chỉnh state ngay lúc render khi
+ *  khóa đổi, không qua effect. */
+function useAnnouncement(key: string | null, sentence: string): [Announcement, (text: string) => void] {
   const [seenKey, setSeenKey] = useState<string | null>(key)
-  const [announcement, setAnnouncement] = useState('')
+  const [announcement, setAnnouncement] = useState<Announcement>({ text: '', seq: 0 })
   if (key !== null && key !== seenKey) {
-    if (seenKey !== null) setAnnouncement(sentence)
+    if (seenKey !== null) setAnnouncement((previous) => ({ text: sentence, seq: previous.seq + 1 }))
     setSeenKey(key)
   }
-  return announcement
+  const announce = useCallback((text: string) => setAnnouncement((previous) => ({ text, seq: previous.seq + 1 })), [])
+  return [announcement, announce]
 }

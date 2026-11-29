@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Page, type Request, type Route } from '@playwright/test'
 
 import { addDays, currentShift } from '../src/features/cabin/shift-label.ts'
+import { ACQUIRE_TIMEOUT_MS, acquireLock, RTG_SHIFT_LOCK } from './locks.ts'
 
 // I/O Matrix story 4.1 phần B: D11 · khung "Gán RTG theo ca" (gán, xem, bỏ gán) và cabin R1 ban đầu
 // (header "RTG · block · ca", ba trạng thái, tự cập nhật ≤ 5 giây), nhãn S3 của nhật ký phân công.
@@ -19,6 +20,8 @@ import { addDays, currentShift } from '../src/features/cabin/shift-label.ts'
 //   e2e-rtg thì beforeAll bỏ gán trước.
 // - Lỗi của bỏ gán (404, 409) và "Thử lại" (cùng Idempotency-Key) dùng API phân công và thiết bị giả
 //   bằng page.route: không ghi CSDL.
+// - e2e/cabin.spec.ts (luồng thật, story 4.5 phần B) cũng gán e2e-rtg vào ca hiện tại: file này giữ
+//   khóa `RTG_SHIFT_LOCK` (e2e/locks.ts) từ beforeAll tới afterAll, để hai file không gán hay bỏ gán chéo.
 // - Gần lúc đổi ca (06:00, 18:00 giờ cảng) test có thể lệch ca giữa chừng; ca tính bằng cùng hàm của
 //   app (src/features/cabin/shift-label.ts).
 //
@@ -96,6 +99,8 @@ let rtgA = ''
 let rtgB = ''
 /** Phân công do luồng chính tạo (cho test nhật ký). */
 let created: AssignmentJson | undefined
+/** Nhả khóa phân công ca của e2e-rtg (afterAll). */
+let releaseShiftLock: (() => void) | undefined
 
 // ---------------------------------------------------------------------------------------
 // Tiện ích
@@ -214,6 +219,9 @@ async function horizontalOverflow(page: Page): Promise<number> {
 
 test.beforeAll(async ({ browser }) => {
   expect(PASSWORD, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
+  // Có thể phải chờ luồng thật của e2e/cabin.spec.ts nhả phân công của e2e-rtg.
+  test.setTimeout(ACQUIRE_TIMEOUT_MS + 2 * 60_000)
+  releaseShiftLock = await acquireLock(RTG_SHIFT_LOCK)
   for (const role of Object.keys(SESSIONS) as RoleKey[]) {
     const context = await browser.newContext({ viewport: SESSIONS[role].viewport })
     const page = await context.newPage()
@@ -240,10 +248,14 @@ test.beforeAll(async ({ browser }) => {
 })
 
 test.afterAll(async ({ browser }) => {
-  if (!cookies.has('DISPATCHER_ADMIN')) return
-  const { context } = await openAs(browser, 'DISPATCHER_ADMIN')
-  await clearAssignments(context)
-  await context.close()
+  try {
+    if (!cookies.has('DISPATCHER_ADMIN')) return
+    const { context } = await openAs(browser, 'DISPATCHER_ADMIN')
+    await clearAssignments(context)
+    await context.close()
+  } finally {
+    releaseShiftLock?.()
+  }
 })
 
 // ---------------------------------------------------------------------------------------

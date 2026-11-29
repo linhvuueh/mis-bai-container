@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test'
 
+import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK } from './locks.ts'
+
 // I/O Matrix story 2.9 phần B: D7 · Container (/container, /container/<số>), ô tìm ở top bar
 // (phím `/`), ô số container (src/components/ui/container-number-input.tsx) và link "Xem
 // container" của D2.
@@ -1068,36 +1070,44 @@ test('API thật: Quản lý gõ `/` rồi `EZEU` ở /bai thì tới danh sách
 test('API thật: trang số A có hai lượt (trong bãi mở sẵn, đã rời gập) và dòng thời gian khớp GET /api/containers/{number}', async ({
   browser,
 }) => {
-  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
-  const response = await context.request.get(`${LIST_PATH}/${E2E_A}`)
-  expect(response.status(), 'chạy manage.py seed_e2e_containers trước e2e').toBe(200)
-  const lookup = (await response.json()) as ReturnType<typeof twoVisits>
-  expect(lookup.visits.map((visit) => visit.stage)).toEqual(['IN_YARD', 'DEPARTED'])
-  const [current, old] = lookup.visits
+  // Ô của lượt trong bãi đọc một lần ở đầu: luồng thật của e2e/cabin.spec.ts không được dời A giữa chừng
+  // (e2e/locks.ts).
+  test.setTimeout(ACQUIRE_TIMEOUT_MS + 2 * 60_000)
+  const releaseContainers = await acquireLock(E2E_CONTAINERS_LOCK)
+  try {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const response = await context.request.get(`${LIST_PATH}/${E2E_A}`)
+    expect(response.status(), 'chạy manage.py seed_e2e_containers trước e2e').toBe(200)
+    const lookup = (await response.json()) as ReturnType<typeof twoVisits>
+    expect(lookup.visits.map((visit) => visit.stage)).toEqual(['IN_YARD', 'DEPARTED'])
+    const [current, old] = lookup.visits
 
-  await page.goto(`/container/${E2E_A}`)
-  await expect(visits(page)).toHaveCount(2)
-  await expect(visits(page).first().locator('[data-field="slot"]')).toHaveText(current.slot!.code)
-  await expect(visits(page).first().locator('[data-slot="chip"][data-variant="success"]')).toHaveText(c.detail.eligible.load)
-  const older = visits(page).nth(1)
-  await expect(older.getByRole('button')).toHaveAttribute('aria-expanded', 'false')
-  await older.getByRole('button').click()
-  const [place, move] = old.events
-  const timeline = c.detail.timeline
-  await expect(milestones(page, older).locator('[data-slot="milestone-label"]')).toHaveText([
-    timeline.created,
-    fill(timeline.place, { slot: place.dst!.code }),
-    fill(timeline.move, { from: move.src!.code, to: move.dst!.code }),
-    timeline.removeVESSEL,
-  ])
-  await expect(milestones(page, older).nth(1).locator('[data-slot="milestone-meta"]')).toContainText(
-    common.yardBlock.panel.causes.SEED,
-  )
+    await page.goto(`/container/${E2E_A}`)
+    await expect(visits(page)).toHaveCount(2)
+    await expect(visits(page).first().locator('[data-field="slot"]')).toHaveText(current.slot!.code)
+    await expect(visits(page).first().locator('[data-slot="chip"][data-variant="success"]')).toHaveText(c.detail.eligible.load)
+    const older = visits(page).nth(1)
+    await expect(older.getByRole('button')).toHaveAttribute('aria-expanded', 'false')
+    await older.getByRole('button').click()
+    const [place, move] = old.events
+    const timeline = c.detail.timeline
+    await expect(milestones(page, older).locator('[data-slot="milestone-label"]')).toHaveText([
+      timeline.created,
+      fill(timeline.place, { slot: place.dst!.code }),
+      fill(timeline.move, { from: move.src!.code, to: move.dst!.code }),
+      timeline.removeVESSEL,
+    ])
+    await expect(milestones(page, older).nth(1).locator('[data-slot="milestone-meta"]')).toContainText(
+      common.yardBlock.panel.causes.SEED,
+    )
 
-  // Số B: bị giữ vì chưa thông quan.
-  await page.goto(`/container/${E2E_B}`)
-  await expect(visits(page)).toHaveCount(1)
-  await expect(visits(page).first().locator('[data-slot="chip"][data-variant="blocked"]')).toHaveText(c.detail.held)
-  await expect(visits(page).first().locator('[data-slot="visit-held-reasons"] li')).toHaveCount(1)
-  await context.close()
+    // Số B: bị giữ vì chưa thông quan.
+    await page.goto(`/container/${E2E_B}`)
+    await expect(visits(page)).toHaveCount(1)
+    await expect(visits(page).first().locator('[data-slot="chip"][data-variant="blocked"]')).toHaveText(c.detail.held)
+    await expect(visits(page).first().locator('[data-slot="visit-held-reasons"] li')).toHaveCount(1)
+    await context.close()
+  } finally {
+    releaseContainers()
+  }
 })

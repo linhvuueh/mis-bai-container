@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import type { TFunction } from 'i18next'
-import { Cpu, LifeBuoy, ListPlus, Pause, Pen, Play, Plus, RefreshCw, TriangleAlert, type LucideIcon } from 'lucide-react'
+import { ListPlus, Pause, Play, Plus, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState, type FocusEvent, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -35,8 +35,8 @@ import {
   statusChip,
   type QueueSearch,
   type QueueView,
-  type SourceChip,
 } from '@/features/work-orders/queue'
+import { SOURCE_ICONS } from '@/features/work-orders/source-icons'
 import { unwrap } from '@/lib/api'
 import { formatInteger } from '@/lib/format'
 import type { Me } from '@/lib/me'
@@ -64,8 +64,6 @@ import { usePolledQuery } from '@/lib/polled-query'
 // do story 4.8 thêm.
 
 type Item = WorkOrderQueueItemOut
-
-const SOURCE_ICONS: Record<SourceChip['icon'], LucideIcon> = { pen: Pen, mip: Cpu, fallback: LifeBuoy }
 
 /** Nền nổi của dòng mới: mist nhạt dần 2 giây; giảm chuyển động thì giữ mist 2 giây rồi tắt. */
 const NEW_ROW_CLASS = 'motion-safe:[&>td]:animate-row-arrive motion-reduce:[&>td]:animate-row-arrive-static'

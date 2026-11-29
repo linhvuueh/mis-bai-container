@@ -1,4 +1,4 @@
-import { getMe as requestMe, type MeOut } from '@/client'
+import { getMe as requestMe, listCabinOrders, type CabinOrdersOut, type MeOut } from '@/client'
 import { cabinHeaderTitle } from '@/features/cabin/shift-label'
 import { unwrap } from '@/lib/api'
 import type { Me } from '@/lib/me'
@@ -14,6 +14,8 @@ export const cabinKeys = {
   all: ['cabin'] as const,
   /** GET /api/me của cabin (khóa riêng: route guard gọi `getMe` ngoài react-query). */
   me: ['cabin', 'me'] as const,
+  /** GET /api/cabin/orders: lệnh hiện tại và tối đa 3 lệnh kế tiếp của RTG trong ca (story 4.5 phần B). */
+  orders: ['cabin', 'orders'] as const,
 }
 
 /** Vùng tự cập nhật của màn R1. */
@@ -21,6 +23,17 @@ export function useCabinMe() {
   return usePolledQuery<MeOut>({
     queryKey: cabinKeys.me,
     queryFn: (request) => unwrap(requestMe(request)),
+  })
+}
+
+/** Hàng đợi lệnh của R1 (story 4.5 phần B): tự cập nhật mỗi 3 giây, cùng nhịp với `useCabinMe`. Sau
+ *  "Bắt đầu"/"Hoàn thành" màn đặt ngay dữ liệu theo kết quả (`updatePolledQueryData`) rồi đọc lại.
+ *  `enabled` false (ca này chưa được gán RTG) thì không đọc. */
+export function useCabinOrders(enabled = true) {
+  return usePolledQuery<CabinOrdersOut>({
+    queryKey: cabinKeys.orders,
+    queryFn: (request) => unwrap(listCabinOrders(request)),
+    enabled,
   })
 }
 

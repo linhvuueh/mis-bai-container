@@ -1021,15 +1021,16 @@ test('vai trò khác (Cổng, Lái RTG, Khách hàng): D10 và trang con thấy 
     await page.waitForLoadState('networkidle')
     expect(seen, role).toEqual([])
     // Lái RTG đọc được RTG của mình (story 4.1): e2e-rtg thường chưa được gán ca hiện tại nên danh
-    // sách rỗng; e2e/phan-cong-ca.spec.ts (chạy song song) có thể vừa gán một RTG `E2E-RTG-…`, khi đó
-    // danh sách chỉ có đúng RTG đó.
+    // sách rỗng; e2e/phan-cong-ca.spec.ts (chạy song song) có thể vừa gán một RTG `E2E-RTG-…`, hay luồng
+    // thật của e2e/cabin.spec.ts vừa gán RTG thật của block có container e2e, khi đó danh sách chỉ có
+    // đúng RTG đó.
     const list = await page.request.get('/api/equipment')
     if (role === 'RTG_OPERATOR') {
       expect(list.status(), role).toBe(200)
       const own = (await list.json()) as { items: { code: string; type: string }[]; count: number }
       expect(own.count, role).toBeLessThanOrEqual(1)
       expect(own.items.length, role).toBe(own.count)
-      for (const item of own.items) expect(item.code, role).toMatch(/^E2E-RTG-/)
+      for (const item of own.items) expect(item.type, role).toBe('RTG')
     } else {
       expect(list.status(), role).toBe(403)
     }
