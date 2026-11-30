@@ -26,6 +26,12 @@ Phần B (story 4.2, AD-9):
   do tạm dừng thì lệnh về `suspended_from` (có thể là `IN_PROGRESS`), không qua cabin.
 - `work_block`, `pick_rtg`: block làm việc và RTG của lệnh.
 
+Story 4.7 phần A: mã lý do sự cố `INCIDENT_*` (`IncidentKind`, `clean_incident_note`,
+`incident_reason`, `incident_error`); mục "Cần xử lý" (`attention_of`: loại, hành động
+theo `CHOOSE_SLOT_CODES`/`OPEN_MAP_CODES`); luật "Chọn ô mới" (`slots_error`,
+`retarget_error`, `choose_slot_reasons`); lệnh hiện tại của cabin
+(`cabin_current_index`).
+
 Python thuần: không import django.
 """
 
@@ -39,10 +45,13 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from mis.catalog.rules.equipment import EquipmentStatus
+from mis.common.rules.reason import REASON_MAX_LENGTH
+from mis.common.rules.reason import check_reason
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Mapping
+    from collections.abc import Sequence
 
 
 class OrderKind(StrEnum):
@@ -250,7 +259,8 @@ def suspended_from_after(
 
 class ReasonCode(StrEnum):
     """Mã lý do, dùng chung cho `suspend_reasons` và `blocked_reason`: container bị giữ
-    (`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…)."""
+    (`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…), sự
+    cố Lái RTG báo ở cabin (`INCIDENT_*`, story 4.7; ghi chú ở `params.note`)."""
 
     HELD = "HELD"
     BURIED = "BURIED"
@@ -263,6 +273,9 @@ class ReasonCode(StrEnum):
     HC_6 = "HC_6"
     HC_7 = "HC_7"
     HC_8 = "HC_8"
+    INCIDENT_SLOT_TAKEN = "INCIDENT_SLOT_TAKEN"
+    INCIDENT_WRONG_POSITION = "INCIDENT_WRONG_POSITION"
+    INCIDENT_OTHER = "INCIDENT_OTHER"
 
 
 def hc_reason_code(hc_code: str) -> ReasonCode:
@@ -543,6 +556,225 @@ def complete_kind_error(kind: OrderKind) -> str | None:
     if kind in COMPLETABLE_KINDS:
         return None
     return COMPLETE_KIND_UNSUPPORTED.format(kind=kind.label)
+
+
+def cabin_current_index(
+    items: Sequence[tuple[OrderStatus, OrderStatus | None]],
+) -> int:
+    """Vị trí lệnh hiện tại của cabin trong danh sách lệnh của RTG (theo thứ tự hàng
+    đợi; mỗi mục là (trạng thái, `suspended_from`); story 4.7):
+    1. lệnh `IN_PROGRESS`;
+    2. không có thì lệnh `SUSPENDED` tạm dừng khi đang làm (`suspended_from =
+       IN_PROGRESS`);
+    3. không có nữa thì lệnh đầu tiên không ở `SUSPENDED` (lệnh độc lập kế tiếp lên
+       đầu);
+    4. mọi lệnh đều `SUSPENDED` (hoặc danh sách rỗng) thì 0."""
+    states = [
+        (OrderStatus(status), None if source is None else OrderStatus(source))
+        for status, source in items
+    ]
+    rules = (
+        lambda status, _: status is OrderStatus.IN_PROGRESS,
+        lambda status, source: (
+            status is OrderStatus.SUSPENDED and source is OrderStatus.IN_PROGRESS
+        ),
+        lambda status, _: status is not OrderStatus.SUSPENDED,
+    )
+    for rule in rules:
+        for index, (status, source) in enumerate(states):
+            if rule(status, source):
+                return index
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Báo sự cố ở cabin, "Cần xử lý", chọn ô mới (story 4.7 phần A; FR-15, AD-9).
+# ---------------------------------------------------------------------------
+
+
+class IncidentKind(StrEnum):
+    """Loại sự cố Lái RTG báo ở cabin `[GIẢ ĐỊNH]`."""
+
+    SLOT_TAKEN = "SLOT_TAKEN"
+    WRONG_POSITION = "WRONG_POSITION"
+    OTHER = "OTHER"
+
+
+INCIDENT_REASONS: Mapping[IncidentKind, ReasonCode] = MappingProxyType(
+    {
+        IncidentKind.SLOT_TAKEN: ReasonCode.INCIDENT_SLOT_TAKEN,
+        IncidentKind.WRONG_POSITION: ReasonCode.INCIDENT_WRONG_POSITION,
+        IncidentKind.OTHER: ReasonCode.INCIDENT_OTHER,
+    },
+)
+# Trường lỗi 422 và khóa trong `params` của lý do sự cố.
+NOTE = "note"
+NOTE_MAX_LENGTH = REASON_MAX_LENGTH
+NOTE_REQUIRED = "Cần ghi chú cho sự cố Khác."
+
+
+def clean_incident_note(kind: IncidentKind, note: str | None) -> tuple[str, list[str]]:
+    """Ghi chú của sự cố đã bỏ khoảng trắng đầu/cuối, kèm lỗi (422 ở `note`): `OTHER`
+    bắt buộc ghi chú; mọi loại tối đa `NOTE_MAX_LENGTH` ký tự, không ký tự NUL."""
+    text = (note or "").strip()
+    if not text:
+        return text, [NOTE_REQUIRED] if IncidentKind(kind) is IncidentKind.OTHER else []
+    return text, check_reason(text)
+
+
+def incident_reason(kind: IncidentKind, note: str) -> Reason:
+    """Lý do tạm dừng của một sự cố (`root` để `suspend_core` điền)."""
+    return Reason(code=INCIDENT_REASONS[IncidentKind(kind)], params={NOTE: note})
+
+
+def incident_error(current: OrderStatus) -> str | None:
+    """Báo sự cố chỉ cho lệnh `RELEASED`/`IN_PROGRESS`; còn lại câu 409
+    `INVALID_TRANSITION` nêu hai trạng thái."""
+    current = OrderStatus(current)
+    if current in SUSPENDABLE:
+        return None
+    return INVALID_TRANSITION.format(
+        current=current.label,
+        target=OrderStatus.SUSPENDED.label,
+    )
+
+
+# 409 `INVALID_TRANSITION`: lệnh đưa container ra khỏi bãi (`LOAD`, `YARD_OUT`) không có
+# ô đích trong bãi.
+INCIDENT_NO_TARGET = (
+    "Lệnh {kind} không có ô đích trong bãi; không báo được sự cố Ô đích đã có "
+    "container."
+)
+RETARGET_NO_TARGET = "Lệnh {kind} không có ô đích trong bãi; không chọn ô mới được."
+
+
+def incident_kind_error(kind: OrderKind, incident: IncidentKind) -> str | None:
+    """Sự cố "Ô đích đã có container" chỉ cho loại lệnh có ô đích trong bãi
+    (`NEEDS_TARGET`); còn lại câu 409 `INVALID_TRANSITION`."""
+    kind = OrderKind(kind)
+    if IncidentKind(incident) is IncidentKind.SLOT_TAKEN and kind not in NEEDS_TARGET:
+        return INCIDENT_NO_TARGET.format(kind=kind.label)
+    return None
+
+
+class AttentionKind(StrEnum):
+    """Loại mục "Cần xử lý": lệnh tạm dừng vì lý do riêng, lệnh bị chặn lúc phát
+    hành, lệnh đã phát hành chưa có RTG."""
+
+    SUSPENDED = "SUSPENDED"
+    BLOCKED = "BLOCKED"
+    NO_RTG = "NO_RTG"
+
+
+class AttentionAction(StrEnum):
+    """Hành động duy nhất của một mục "Cần xử lý" (UX-DR52 `[GIẢ ĐỊNH]`)."""
+
+    CHOOSE_SLOT = "CHOOSE_SLOT"
+    OPEN_MAP = "OPEN_MAP"
+    OPEN_QUEUE = "OPEN_QUEUE"
+
+
+# Thứ tự nhóm của "Cần xử lý" (và thứ tự ưu tiên khi một lệnh rơi vào nhiều loại).
+ATTENTION_RANK: Mapping[AttentionKind, int] = MappingProxyType(
+    {AttentionKind.SUSPENDED: 0, AttentionKind.BLOCKED: 1, AttentionKind.NO_RTG: 2},
+)
+# Lý do riêng gỡ được bằng "Chọn ô mới" (ô đích có vấn đề); lý do còn lại cần xem trên
+# sơ đồ bãi (container, không phải ô đích). Hai tập phủ mọi mã trừ `CASCADE`.
+CHOOSE_SLOT_CODES: frozenset[ReasonCode] = frozenset(
+    {ReasonCode.INCIDENT_SLOT_TAKEN, ReasonCode.INCIDENT_OTHER}
+    | {code for code in ReasonCode if code.value.startswith("HC_")},
+)
+OPEN_MAP_CODES: frozenset[ReasonCode] = frozenset(
+    {ReasonCode.INCIDENT_WRONG_POSITION, ReasonCode.HELD, ReasonCode.BURIED},
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Attention:
+    """Một mục "Cần xử lý" của một lệnh: loại, hành động, và các lý do để dựng câu
+    (lý do quyết định hành động đứng đầu; rỗng với `NO_RTG`)."""
+
+    kind: AttentionKind
+    action: AttentionAction
+    reasons: tuple[Reason, ...]
+
+
+def attention_of(
+    status: OrderStatus,
+    *,
+    kind: OrderKind,
+    rtg_id: int | None,
+    blocked: Reason | None,
+    reasons: Sequence[Reason],
+) -> Attention | None:
+    """Mục "Cần xử lý" của một lệnh đang hoạt động; None khi lệnh không cần xử lý. Một
+    lệnh tối đa một mục, ưu tiên `SUSPENDED` > `BLOCKED` > `NO_RTG`:
+    - `SUSPENDED`: lệnh tạm dừng có ít nhất một lý do không phải `CASCADE` (lệnh chỉ
+      dừng theo lệnh khác không thành mục riêng). Hành động `CHOOSE_SLOT` khi có lý do
+      thuộc `CHOOSE_SLOT_CODES`, không thì `OPEN_MAP`; loại lệnh không có ô đích trong
+      bãi (ngoài `NEEDS_TARGET`) thì `OPEN_QUEUE` thay cho `CHOOSE_SLOT`.
+    - `BLOCKED`: lệnh chưa phát hành có `blocked_reason` khác `CASCADE`; `OPEN_QUEUE`.
+    - `NO_RTG`: lệnh đã phát hành (`RELEASED`/`IN_PROGRESS`/`SUSPENDED`) chưa có RTG;
+      `OPEN_QUEUE`. Lệnh chưa phát hành chưa được chọn RTG nên không tính."""
+    status = OrderStatus(status)
+    own = [reason for reason in reasons if reason.code is not ReasonCode.CASCADE]
+    if status is OrderStatus.SUSPENDED and own:
+        choose = [reason for reason in own if reason.code in CHOOSE_SLOT_CODES]
+        rest = [reason for reason in own if reason.code not in CHOOSE_SLOT_CODES]
+        action = AttentionAction.CHOOSE_SLOT if choose else AttentionAction.OPEN_MAP
+        if choose and OrderKind(kind) not in NEEDS_TARGET:
+            action = AttentionAction.OPEN_QUEUE
+        return Attention(AttentionKind.SUSPENDED, action, (*choose, *rest))
+    if (
+        status in UNRELEASED
+        and blocked is not None
+        and blocked.code is not ReasonCode.CASCADE
+    ):
+        return Attention(AttentionKind.BLOCKED, AttentionAction.OPEN_QUEUE, (blocked,))
+    if status in TAKES_SUSPEND_REASONS and rtg_id is None:
+        return Attention(AttentionKind.NO_RTG, AttentionAction.OPEN_QUEUE, ())
+    return None
+
+
+RETARGET_NOT_SUSPENDED = (
+    "Lệnh đang ở trạng thái {current}; chỉ chọn ô mới cho lệnh Tạm dừng."
+)
+RETARGET_WRONG_REASON = (
+    "Lệnh không tạm dừng vì ô đích; chọn ô mới không gỡ được lý do tạm dừng của lệnh."
+)
+
+
+def slots_error(current: OrderStatus) -> str | None:
+    """Bộ chọn ô cho lệnh có sẵn chỉ cho lệnh `SUSPENDED`; còn lại câu 409
+    `INVALID_TRANSITION`."""
+    current = OrderStatus(current)
+    if current is OrderStatus.SUSPENDED:
+        return None
+    return RETARGET_NOT_SUSPENDED.format(current=current.label)
+
+
+def choose_slot_reasons(reasons: Iterable[Reason]) -> tuple[Reason, ...]:
+    """Các lý do "Chọn ô mới" gỡ được (mã thuộc `CHOOSE_SLOT_CODES`)."""
+    return tuple(reason for reason in reasons if reason.code in CHOOSE_SLOT_CODES)
+
+
+def retarget_error(
+    current: OrderStatus,
+    reasons: Iterable[Reason],
+    *,
+    kind: OrderKind,
+) -> str | None:
+    """ "Chọn ô mới" (và bộ chọn ô của nó) chỉ cho lệnh `SUSPENDED`, loại có ô đích
+    trong bãi (`NEEDS_TARGET`), có lý do thuộc `CHOOSE_SLOT_CODES`; còn lại câu 409
+    `INVALID_TRANSITION`."""
+    if error := slots_error(current):
+        return error
+    kind = OrderKind(kind)
+    if kind not in NEEDS_TARGET:
+        return RETARGET_NO_TARGET.format(kind=kind.label)
+    if not choose_slot_reasons(reasons):
+        return RETARGET_WRONG_REASON
+    return None
 
 
 def release_error(current: OrderStatus) -> str | None:

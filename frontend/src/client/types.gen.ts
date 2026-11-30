@@ -296,6 +296,128 @@ export type AlertResolveIn = {
 };
 
 /**
+ * AttentionAction
+ *
+ * Hành động duy nhất của một mục "Cần xử lý" (UX-DR52 `[GIẢ ĐỊNH]`).
+ */
+export type AttentionAction = 'CHOOSE_SLOT' | 'OPEN_MAP' | 'OPEN_QUEUE';
+
+/**
+ * AttentionItemOut
+ *
+ * Một mục "Cần xử lý": đúng một hành động.
+ */
+export type AttentionItemOut = {
+    /**
+     * CHOOSE_SLOT: Chọn ô mới; OPEN_MAP: Mở trên sơ đồ bãi; OPEN_QUEUE: Mở hàng đợi.
+     */
+    action: AttentionAction;
+    /**
+     * Cascade Count
+     *
+     * Số lệnh phụ thuộc đang Tạm dừng theo lệnh này.
+     */
+    cascade_count: number;
+    /**
+     * SUSPENDED: lệnh Tạm dừng vì lý do riêng (sự cố, HC, container bị giữ hay bị đè); BLOCKED: lệnh bị chặn lúc phát hành; NO_RTG: lệnh đã phát hành chưa có RTG.
+     */
+    kind: AttentionKind;
+    order: AttentionOrderOut;
+    /**
+     * Reason
+     *
+     * Câu lý do tiếng Việt; frontend hiển thị nguyên văn.
+     */
+    reason: string;
+};
+
+/**
+ * AttentionKind
+ *
+ * Loại mục "Cần xử lý": lệnh tạm dừng vì lý do riêng, lệnh bị chặn lúc phát
+ * hành, lệnh đã phát hành chưa có RTG.
+ */
+export type AttentionKind = 'SUSPENDED' | 'BLOCKED' | 'NO_RTG';
+
+/**
+ * AttentionListOut
+ *
+ * Danh sách "Cần xử lý": SUSPENDED trước, rồi BLOCKED, rồi NO_RTG; trong mỗi nhóm,
+ * mục mới trước.
+ */
+export type AttentionListOut = {
+    /**
+     * Count
+     *
+     * Số mục.
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<AttentionItemOut>;
+};
+
+/**
+ * AttentionOrderOut
+ *
+ * Lệnh của một mục "Cần xử lý".
+ */
+export type AttentionOrderOut = {
+    /**
+     * Code
+     *
+     * Mã lệnh, vd. L-0931.
+     */
+    code: string;
+    container: WorkOrderContainerOut;
+    /**
+     * Id
+     */
+    id: number;
+    kind: OrderKind;
+    /**
+     * Kind Label
+     *
+     * Nhãn loại lệnh, vd. "Dời container".
+     */
+    kind_label: string;
+    /**
+     * Rtg Code
+     *
+     * Mã RTG được giao; chưa có RTG thì null.
+     */
+    rtg_code: string | null;
+    /**
+     * Ô nguồn: ô container đang nằm; không nằm trong bãi thì null.
+     */
+    source: SlotSchema | null;
+    status: OrderStatus;
+    /**
+     * Status Label
+     *
+     * Nhãn trạng thái, vd. "Tạm dừng".
+     */
+    status_label: string;
+    /**
+     * Ô đích; chưa có thì null.
+     */
+    target: SlotSchema | null;
+    /**
+     * Target Version
+     *
+     * Phiên bản ô đích.
+     */
+    target_version: number;
+    /**
+     * Version
+     *
+     * Gửi lại khi Chọn ô mới; lệch thì 409.
+     */
+    version: number;
+};
+
+/**
  * AuditEntryOut
  */
 export type AuditEntryOut = {
@@ -888,7 +1010,7 @@ export type CabinOrdersOut = {
      */
     count: number;
     /**
-     * Lệnh hiện tại: lệnh Đang làm nếu có, không thì lệnh đầu tiên của hàng đợi; không có lệnh thì null.
+     * Lệnh hiện tại: lệnh Đang làm nếu có; không thì lệnh tạm dừng khi đang làm; không nữa thì lệnh đầu tiên không tạm dừng; mọi lệnh đều tạm dừng thì lệnh đầu; không có lệnh thì null.
      */
     current: CabinOrderOut | null;
     /**
@@ -918,7 +1040,7 @@ export type CabinOutcome = 'STARTED' | 'SUSPENDED' | 'DONE';
  */
 export type CabinReasonOut = {
     /**
-     * Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8.
+     * Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8 (sự cố cabin: INCIDENT_SLOT_TAKEN, INCIDENT_WRONG_POSITION, INCIDENT_OTHER).
      */
     code: ReasonCode;
     /**
@@ -2133,6 +2255,52 @@ export type ImportValidationOut = {
 };
 
 /**
+ * IncidentIn
+ *
+ * Báo sự cố ở cabin, kèm giá trị bảo vệ của lệnh đang hiện.
+ */
+export type IncidentIn = {
+    /**
+     * SLOT_TAKEN: ô đích đã có container; WRONG_POSITION: container không đúng vị trí; OTHER: khác (bắt buộc `note`).
+     */
+    kind: IncidentKind;
+    /**
+     * Note
+     *
+     * Ghi chú, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); bắt buộc khi `kind` là OTHER, thiếu thì 422 ở `note`.
+     */
+    note?: string | null;
+    /**
+     * Rtg Id
+     *
+     * `rtg_id` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.
+     */
+    rtg_id: number;
+    /**
+     * Target Version
+     *
+     * `target_version` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.
+     */
+    target_version: number;
+};
+
+/**
+ * IncidentKind
+ *
+ * Loại sự cố Lái RTG báo ở cabin `[GIẢ ĐỊNH]`.
+ */
+export type IncidentKind = 'SLOT_TAKEN' | 'WRONG_POSITION' | 'OTHER';
+
+/**
+ * IncidentOut
+ *
+ * Kết quả của Báo sự cố: lệnh đã Tạm dừng.
+ */
+export type IncidentOut = {
+    order: WorkOrderOut;
+};
+
+/**
  * InitialPasswordIn
  *
  * Bước "Đặt mật khẩu mới" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.
@@ -2391,9 +2559,36 @@ export type PositionOut = {
  * ReasonCode
  *
  * Mã lý do, dùng chung cho `suspend_reasons` và `blocked_reason`: container bị giữ
- * (`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…).
+ * (`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…), sự
+ * cố Lái RTG báo ở cabin (`INCIDENT_*`, story 4.7; ghi chú ở `params.note`).
  */
-export type ReasonCode = 'HELD' | 'BURIED' | 'CASCADE' | 'HC_1' | 'HC_2' | 'HC_3' | 'HC_4' | 'HC_5' | 'HC_6' | 'HC_7' | 'HC_8';
+export type ReasonCode = 'HELD' | 'BURIED' | 'CASCADE' | 'HC_1' | 'HC_2' | 'HC_3' | 'HC_4' | 'HC_5' | 'HC_6' | 'HC_7' | 'HC_8' | 'INCIDENT_SLOT_TAKEN' | 'INCIDENT_WRONG_POSITION' | 'INCIDENT_OTHER';
+
+/**
+ * RetargetIn
+ *
+ * Chọn ô mới cho lệnh Tạm dừng vì ô đích. Bắt buộc lý do.
+ */
+export type RetargetIn = {
+    /**
+     * Reason
+     *
+     * Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
+    /**
+     * Target
+     *
+     * Mã ô đích mới (vd. F6-12-3-1). Sai dạng hoặc ngoài bãi: 422 ở `target`. Ô vừa bị giữ: 409 SLOT_TAKEN; vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`; ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED.
+     */
+    target: string;
+    /**
+     * Version
+     *
+     * `version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.
+     */
+    version: number;
+};
 
 /**
  * Role
@@ -2667,6 +2862,40 @@ export type SpecialZone = 'NONE' | 'REEFER' | 'DG';
  * Giai đoạn của một lượt (AD-8).
  */
 export type Stage = 'EXPECTED' | 'IN_YARD' | 'ON_TRUCK' | 'DEPARTED' | 'VOID';
+
+/**
+ * TargetSlotCheckQuery
+ *
+ * Tham số query của `GET /api/work-orders/{id}/target-slots/check`.
+ */
+export type TargetSlotCheckQuery = {
+    /**
+     * Slot
+     *
+     * Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.
+     */
+    slot: string;
+};
+
+/**
+ * TargetSlotsQuery
+ *
+ * Tham số query của `GET /api/work-orders/{id}/target-slots`.
+ */
+export type TargetSlotsQuery = {
+    /**
+     * Bay
+     *
+     * Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.
+     */
+    bay: number;
+    /**
+     * Block
+     *
+     * Mã block muốn xem (không phân biệt hoa thường, vd. F6). Không có trong bãi: 422 ở `block`.
+     */
+    block: string;
+};
 
 /**
  * TargetSource
@@ -5016,6 +5245,22 @@ export type UpdateVesselVisitResponses = {
 
 export type UpdateVesselVisitResponse = UpdateVesselVisitResponses[keyof UpdateVesselVisitResponses];
 
+export type ListAttentionData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/work-orders/attention';
+};
+
+export type ListAttentionResponses = {
+    /**
+     * OK
+     */
+    200: AttentionListOut;
+};
+
+export type ListAttentionResponse = ListAttentionResponses[keyof ListAttentionResponses];
+
 export type ListWorkOrderQueueData = {
     body?: never;
     path?: never;
@@ -5164,6 +5409,64 @@ export type CompleteWorkOrderResponses = {
 
 export type CompleteWorkOrderResponse = CompleteWorkOrderResponses[keyof CompleteWorkOrderResponses];
 
+export type ReportIncidentData = {
+    body: IncidentIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query?: never;
+    url: '/api/work-orders/{order_id}/incident';
+};
+
+export type ReportIncidentResponses = {
+    /**
+     * OK
+     */
+    200: IncidentOut;
+};
+
+export type ReportIncidentResponse = ReportIncidentResponses[keyof ReportIncidentResponses];
+
+export type RetargetWorkOrderData = {
+    body: RetargetIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query?: never;
+    url: '/api/work-orders/{order_id}/retarget';
+};
+
+export type RetargetWorkOrderResponses = {
+    /**
+     * OK
+     */
+    200: WorkOrderOut;
+};
+
+export type RetargetWorkOrderResponse = RetargetWorkOrderResponses[keyof RetargetWorkOrderResponses];
+
 export type StartWorkOrderData = {
     body: CabinActionIn;
     headers: {
@@ -5192,6 +5495,68 @@ export type StartWorkOrderResponses = {
 };
 
 export type StartWorkOrderResponse = StartWorkOrderResponses[keyof StartWorkOrderResponses];
+
+export type ListTargetSlotsData = {
+    body?: never;
+    path: {
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query: {
+        /**
+         * Block
+         *
+         * Mã block muốn xem (không phân biệt hoa thường, vd. F6). Không có trong bãi: 422 ở `block`.
+         */
+        block: string;
+        /**
+         * Bay
+         *
+         * Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.
+         */
+        bay: number;
+    };
+    url: '/api/work-orders/{order_id}/target-slots';
+};
+
+export type ListTargetSlotsResponses = {
+    /**
+     * OK
+     */
+    200: TransferSlotsOut;
+};
+
+export type ListTargetSlotsResponse = ListTargetSlotsResponses[keyof ListTargetSlotsResponses];
+
+export type CheckTargetSlotData = {
+    body?: never;
+    path: {
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query: {
+        /**
+         * Slot
+         *
+         * Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.
+         */
+        slot: string;
+    };
+    url: '/api/work-orders/{order_id}/target-slots/check';
+};
+
+export type CheckTargetSlotResponses = {
+    /**
+     * OK
+     */
+    200: TransferSlotOut;
+};
+
+export type CheckTargetSlotResponse = CheckTargetSlotResponses[keyof CheckTargetSlotResponses];
 
 export type GetYardBlockData = {
     body?: never;

@@ -441,6 +441,177 @@
         "title": "AlertResolveIn",
         "type": "object"
       },
+      "AttentionAction": {
+        "description": "Hành động duy nhất của một mục \"Cần xử lý\" (UX-DR52 `[GIẢ ĐỊNH]`).",
+        "enum": [
+          "CHOOSE_SLOT",
+          "OPEN_MAP",
+          "OPEN_QUEUE"
+        ],
+        "title": "AttentionAction",
+        "type": "string"
+      },
+      "AttentionItemOut": {
+        "description": "Một mục \"Cần xử lý\": đúng một hành động.",
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/AttentionAction",
+            "description": "CHOOSE_SLOT: Chọn ô mới; OPEN_MAP: Mở trên sơ đồ bãi; OPEN_QUEUE: Mở hàng đợi."
+          },
+          "cascade_count": {
+            "description": "Số lệnh phụ thuộc đang Tạm dừng theo lệnh này.",
+            "title": "Cascade Count",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/AttentionKind",
+            "description": "SUSPENDED: lệnh Tạm dừng vì lý do riêng (sự cố, HC, container bị giữ hay bị đè); BLOCKED: lệnh bị chặn lúc phát hành; NO_RTG: lệnh đã phát hành chưa có RTG."
+          },
+          "order": {
+            "$ref": "#/components/schemas/AttentionOrderOut"
+          },
+          "reason": {
+            "description": "Câu lý do tiếng Việt; frontend hiển thị nguyên văn.",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order",
+          "kind",
+          "reason",
+          "action",
+          "cascade_count"
+        ],
+        "title": "AttentionItemOut",
+        "type": "object"
+      },
+      "AttentionKind": {
+        "description": "Loại mục \"Cần xử lý\": lệnh tạm dừng vì lý do riêng, lệnh bị chặn lúc phát\nhành, lệnh đã phát hành chưa có RTG.",
+        "enum": [
+          "SUSPENDED",
+          "BLOCKED",
+          "NO_RTG"
+        ],
+        "title": "AttentionKind",
+        "type": "string"
+      },
+      "AttentionListOut": {
+        "description": "Danh sách \"Cần xử lý\": SUSPENDED trước, rồi BLOCKED, rồi NO_RTG; trong mỗi nhóm,\nmục mới trước.",
+        "properties": {
+          "count": {
+            "description": "Số mục.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "items"
+        ],
+        "title": "AttentionListOut",
+        "type": "object"
+      },
+      "AttentionOrderOut": {
+        "description": "Lệnh của một mục \"Cần xử lý\".",
+        "properties": {
+          "code": {
+            "description": "Mã lệnh, vd. L-0931.",
+            "title": "Code",
+            "type": "string"
+          },
+          "container": {
+            "$ref": "#/components/schemas/WorkOrderContainerOut"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/OrderKind"
+          },
+          "kind_label": {
+            "description": "Nhãn loại lệnh, vd. \"Dời container\".",
+            "title": "Kind Label",
+            "type": "string"
+          },
+          "rtg_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã RTG được giao; chưa có RTG thì null.",
+            "title": "Rtg Code"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô nguồn: ô container đang nằm; không nằm trong bãi thì null."
+          },
+          "status": {
+            "$ref": "#/components/schemas/OrderStatus"
+          },
+          "status_label": {
+            "description": "Nhãn trạng thái, vd. \"Tạm dừng\".",
+            "title": "Status Label",
+            "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích; chưa có thì null."
+          },
+          "target_version": {
+            "description": "Phiên bản ô đích.",
+            "title": "Target Version",
+            "type": "integer"
+          },
+          "version": {
+            "description": "Gửi lại khi Chọn ô mới; lệch thì 409.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "kind",
+          "kind_label",
+          "status",
+          "status_label",
+          "container",
+          "source",
+          "target",
+          "rtg_code",
+          "version",
+          "target_version"
+        ],
+        "title": "AttentionOrderOut",
+        "type": "object"
+      },
       "AuditEntryOut": {
         "properties": {
           "action": {
@@ -1329,7 +1500,7 @@
                 "type": "null"
               }
             ],
-            "description": "Lệnh hiện tại: lệnh Đang làm nếu có, không thì lệnh đầu tiên của hàng đợi; không có lệnh thì null."
+            "description": "Lệnh hiện tại: lệnh Đang làm nếu có; không thì lệnh tạm dừng khi đang làm; không nữa thì lệnh đầu tiên không tạm dừng; mọi lệnh đều tạm dừng thì lệnh đầu; không có lệnh thì null."
           },
           "next": {
             "description": "Tối đa 3 lệnh kế tiếp theo thứ tự hàng đợi (bỏ lệnh hiện tại).",
@@ -1375,7 +1546,7 @@
         "properties": {
           "code": {
             "$ref": "#/components/schemas/ReasonCode",
-            "description": "Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8."
+            "description": "Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8 (sự cố cabin: INCIDENT_SLOT_TAKEN, INCIDENT_WRONG_POSITION, INCIDENT_OTHER)."
           },
           "message": {
             "description": "Câu tiếng Việt của lý do.",
@@ -3120,6 +3291,70 @@
         "title": "ImportValidationOut",
         "type": "object"
       },
+      "IncidentIn": {
+        "description": "Báo sự cố ở cabin, kèm giá trị bảo vệ của lệnh đang hiện.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/IncidentKind",
+            "description": "SLOT_TAKEN: ô đích đã có container; WRONG_POSITION: container không đúng vị trí; OTHER: khác (bắt buộc `note`)."
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ghi chú, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); bắt buộc khi `kind` là OTHER, thiếu thì 422 ở `note`.",
+            "title": "Note"
+          },
+          "rtg_id": {
+            "description": "`rtg_id` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.",
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "title": "Rtg Id",
+            "type": "integer"
+          },
+          "target_version": {
+            "description": "`target_version` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.",
+            "minimum": 0,
+            "title": "Target Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "target_version",
+          "rtg_id"
+        ],
+        "title": "IncidentIn",
+        "type": "object"
+      },
+      "IncidentKind": {
+        "description": "Loại sự cố Lái RTG báo ở cabin `[GIẢ ĐỊNH]`.",
+        "enum": [
+          "SLOT_TAKEN",
+          "WRONG_POSITION",
+          "OTHER"
+        ],
+        "title": "IncidentKind",
+        "type": "string"
+      },
+      "IncidentOut": {
+        "description": "Kết quả của Báo sự cố: lệnh đã Tạm dừng.",
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/WorkOrderOut"
+          }
+        },
+        "required": [
+          "order"
+        ],
+        "title": "IncidentOut",
+        "type": "object"
+      },
       "InitialPasswordIn": {
         "description": "Bước \"Đặt mật khẩu mới\" ở lần đăng nhập đầu: hai ô, không hỏi mật khẩu tạm.",
         "properties": {
@@ -3467,7 +3702,7 @@
         "type": "object"
       },
       "ReasonCode": {
-        "description": "Mã lý do, dùng chung cho `suspend_reasons` và `blocked_reason`: container bị giữ\n(`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…).",
+        "description": "Mã lý do, dùng chung cho `suspend_reasons` và `blocked_reason`: container bị giữ\n(`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…), sự\ncố Lái RTG báo ở cabin (`INCIDENT_*`, story 4.7; ghi chú ở `params.note`).",
         "enum": [
           "HELD",
           "BURIED",
@@ -3479,10 +3714,47 @@
           "HC_5",
           "HC_6",
           "HC_7",
-          "HC_8"
+          "HC_8",
+          "INCIDENT_SLOT_TAKEN",
+          "INCIDENT_WRONG_POSITION",
+          "INCIDENT_OTHER"
         ],
         "title": "ReasonCode",
         "type": "string"
+      },
+      "RetargetIn": {
+        "description": "Chọn ô mới cho lệnh Tạm dừng vì ô đích. Bắt buộc lý do.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.",
+            "title": "Reason"
+          },
+          "target": {
+            "description": "Mã ô đích mới (vd. F6-12-3-1). Sai dạng hoặc ngoài bãi: 422 ở `target`. Ô vừa bị giữ: 409 SLOT_TAKEN; vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`; ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED.",
+            "maxLength": 32,
+            "title": "Target",
+            "type": "string"
+          },
+          "version": {
+            "description": "`version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "target",
+          "version"
+        ],
+        "title": "RetargetIn",
+        "type": "object"
       },
       "Role": {
         "enum": [
@@ -3825,6 +4097,47 @@
         ],
         "title": "Stage",
         "type": "string"
+      },
+      "TargetSlotCheckQuery": {
+        "description": "Tham số query của `GET /api/work-orders/{id}/target-slots/check`.",
+        "properties": {
+          "slot": {
+            "description": "Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.",
+            "maxLength": 32,
+            "title": "Slot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot"
+        ],
+        "title": "TargetSlotCheckQuery",
+        "type": "object"
+      },
+      "TargetSlotsQuery": {
+        "description": "Tham số query của `GET /api/work-orders/{id}/target-slots`.",
+        "properties": {
+          "bay": {
+            "description": "Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.",
+            "maximum": 99,
+            "minimum": 1,
+            "title": "Bay",
+            "type": "integer"
+          },
+          "block": {
+            "description": "Mã block muốn xem (không phân biệt hoa thường, vd. F6). Không có trong bãi: 422 ở `block`.",
+            "maxLength": 10,
+            "minLength": 1,
+            "title": "Block",
+            "type": "string"
+          }
+        },
+        "required": [
+          "block",
+          "bay"
+        ],
+        "title": "TargetSlotsQuery",
+        "type": "object"
       },
       "TargetSource": {
         "description": "Nguồn của ô đích: gán tay, theo gợi ý của bộ tối ưu, hay luật dự phòng.",
@@ -6279,7 +6592,7 @@
     },
     "/api/cabin/orders": {
       "get": {
-        "description": "Màn cabin của Lái RTG: lệnh (Đã phát hành, Đang làm, Tạm dừng) của RTG trong\nphân công ca hiện tại, theo thứ tự hàng đợi. `current` là lệnh Đang làm nếu có,\nkhông thì lệnh đầu tiên; `next` là tối đa 3 lệnh kế tiếp; `count` là số lệnh của\nRTG. Chưa được gán RTG: `rtg_code` null, danh sách rỗng. Chỉ đọc.",
+        "description": "Màn cabin của Lái RTG: lệnh (Đã phát hành, Đang làm, Tạm dừng) của RTG trong\nphân công ca hiện tại, theo thứ tự hàng đợi. `current` là lệnh Đang làm nếu có,\nkhông thì lệnh tạm dừng khi đang làm, không nữa thì lệnh đầu tiên không tạm dừng\n(mọi lệnh đều tạm dừng: lệnh đầu); `next` là tối đa 3 lệnh kế tiếp (gồm lệnh tạm\ndừng); `count` là số lệnh của RTG. Chưa được gán RTG: `rtg_code` null, danh sách\nrỗng. Chỉ đọc.",
         "operationId": "list_cabin_orders",
         "parameters": [],
         "responses": {
@@ -8022,6 +8335,34 @@
         ]
       }
     },
+    "/api/work-orders/attention": {
+      "get": {
+        "description": "Cột \"Cần xử lý\" (D1): lệnh Tạm dừng vì lý do riêng (sự cố, HC, container bị giữ\nhay bị đè; lệnh chỉ dừng theo lệnh khác không thành mục riêng), lệnh bị chặn lúc\nphát hành, lệnh đã phát hành chưa có RTG. Mỗi lệnh tối đa một mục, mỗi mục đúng\nmột hành động (`CHOOSE_SLOT`, `OPEN_MAP`, `OPEN_QUEUE`) và số lệnh phụ thuộc đang\ndừng theo nó. Tạm dừng trước, rồi bị chặn, rồi chưa có RTG; trong mỗi nhóm, mục\nmới trước. Chỉ đọc.",
+        "operationId": "list_attention",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionListOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Attention",
+        "tags": [
+          "work-orders"
+        ]
+      }
+    },
     "/api/work-orders/queue": {
       "get": {
         "description": "Hàng đợi tác nghiệp: mọi lệnh chưa xong (chưa DONE/CANCELLED) theo thứ tự ưu\ntiên, mỗi lệnh kèm một dòng lý do (máy chủ tính lúc đọc, không lưu): lệnh xếp tàu\ncòn ≤ 6 giờ (setting) tới cut-off, kể cả đã quá; lệnh cổng của xe đã gate-in (giờ\ngate-in do Epic 5 cấp, tới lúc đó hạng này luôn trống); lệnh dỡ tàu; còn lại theo\nthời điểm tạo. Lệnh đảo chuyển đứng ngay trước lệnh nó phục vụ.\nSắp cả hàng đợi rồi mới cắt trang (`offset`, `limit`). Chỉ đọc.\n\n`rtg` lọc theo mã RTG (`none`: chỉ lệnh chưa có RTG; mã không có: rỗng). Lái RTG chỉ\nnhận lệnh của RTG mình trong ca hiện tại (chưa được gán: rỗng; `rtg` khác RTG mình:\nrỗng).",
@@ -8329,6 +8670,130 @@
         ]
       }
     },
+    "/api/work-orders/{order_id}/incident": {
+      "post": {
+        "description": "Lái RTG báo sự cố (ô đích đã có container, container không đúng vị trí, khác\nkèm ghi chú), kèm giá trị bảo vệ. Lệnh Tạm dừng, lệnh phụ thuộc nó cũng tạm dừng;\nlệnh hiện ở \"Cần xử lý\". Trả 200 kèm lệnh.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận đúng phản hồi lần đầu.\nSự cố Khác thiếu ghi chú, hay ghi chú quá 500 ký tự: 422 ở `note`. Không có lệnh:\n404. Lệnh không ở Đã phát hành/Đang làm: 409 INVALID_TRANSITION. Không có phân\ncông ca hiện tại trên RTG của lệnh và không phải người đã bấm Bắt đầu: 403. Ô đích\nhoặc RTG đã đổi: 409 TARGET_CHANGED.",
+        "operationId": "report_incident",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IncidentIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IncidentOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Report Incident",
+        "tags": [
+          "cabin"
+        ]
+      }
+    },
+    "/api/work-orders/{order_id}/retarget": {
+      "post": {
+        "description": "Chọn ô mới cho lệnh Tạm dừng vì ô đích (sự cố ô đích đã có container, sự cố\nkhác, vi phạm HC), kèm `version` và lý do. Ô giữ chỗ chuyển sang ô mới; lý do tạm\ndừng thuộc ô đích được gỡ: lệnh chạy tiếp (về trạng thái trước khi dừng) và lệnh\nphụ thuộc cũng chạy tiếp, trừ khi còn lý do khác (vd. container bị giữ). Trả 200\nkèm lệnh; ghi nhật ký kèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422\nở `target`. Không có lệnh: 404. `version` cũ: 409 STALE_VERSION. Lệnh không Tạm\ndừng hoặc không dừng vì ô đích (vd. container không đúng vị trí, container bị\ngiữ): 409 INVALID_TRANSITION. Ô vừa bị giữ: 409 SLOT_TAKEN. Vi phạm HC: 409\nHC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang tạm dừng: 409\nORDER_BLOCKED.",
+        "operationId": "retarget_work_order",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetargetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Retarget Work Order",
+        "tags": [
+          "work-orders"
+        ]
+      }
+    },
     "/api/work-orders/{order_id}/start": {
       "post": {
         "description": "Lái RTG bấm \"Bắt đầu\", kèm giá trị bảo vệ (`target_version`, `rtg_id`) của lệnh\nđang hiện. Máy chủ kiểm lại như lúc phát hành (lệnh phục vụ nó còn tạm dừng, ô\nđích theo HC, điều kiện, container bị đè): đạt thì 200 `outcome` STARTED (lệnh\nĐang làm); không đạt thì lệnh Tạm dừng và 200 `outcome` SUSPENDED kèm `reason`\n(không phải lỗi).\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu\n(kể cả SUSPENDED). Không có lệnh: 404. Không có phân công ca hiện tại trên RTG của\nlệnh: 403. Lệnh không ở Đã phát hành, hoặc RTG đang làm lệnh khác (câu nêu mã lệnh\nđó): 409 INVALID_TRANSITION. Ô đích hoặc RTG đã đổi: 409 TARGET_CHANGED. Còn chờ\nlệnh khác (chưa hoàn thành hay hủy): 409 ORDER_WAITING nêu mã lệnh đó.",
@@ -8388,6 +8853,124 @@
         "summary": "Start Work Order",
         "tags": [
           "cabin"
+        ]
+      }
+    },
+    "/api/work-orders/{order_id}/target-slots": {
+      "get": {
+        "description": "Bộ chọn ô của \"Chọn ô mới\": đánh giá mọi ô của một bay làm ô đích mới cho lệnh\nTạm dừng (cùng dạng với bộ chọn ô dời container). Ô giữ chỗ của chính lệnh coi như\ntrống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.\n\nKhông có lệnh: 404. Lệnh không Tạm dừng, hoặc container không nằm trong bãi: 409\nINVALID_TRANSITION. Block không có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.",
+        "operationId": "list_target_slots",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Mã block muốn xem (không phân biệt hoa thường, vd. F6). Không có trong bãi: 422 ở `block`.",
+            "in": "query",
+            "name": "block",
+            "required": true,
+            "schema": {
+              "description": "Mã block muốn xem (không phân biệt hoa thường, vd. F6). Không có trong bãi: 422 ở `block`.",
+              "maxLength": 10,
+              "minLength": 1,
+              "title": "Block",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.",
+            "in": "query",
+            "name": "bay",
+            "required": true,
+            "schema": {
+              "description": "Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.",
+              "maximum": 99,
+              "minimum": 1,
+              "title": "Bay",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferSlotsOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Target Slots",
+        "tags": [
+          "work-orders"
+        ]
+      }
+    },
+    "/api/work-orders/{order_id}/target-slots/check": {
+      "get": {
+        "description": "Đánh giá một mã ô gõ tay như một ô của bộ chọn ô \"Chọn ô mới\". Chỉ đọc.\n\nMã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không\ncó lệnh: 404. Lệnh không Tạm dừng: 409 INVALID_TRANSITION.",
+        "operationId": "check_target_slot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.",
+            "in": "query",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "description": "Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.",
+              "maxLength": 32,
+              "title": "Slot",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferSlotOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Check Target Slot",
+        "tags": [
+          "work-orders"
         ]
       }
     },

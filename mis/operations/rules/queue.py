@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from datetime import tzinfo
 
+    from mis.operations.rules.work_order import Attention
     from mis.operations.rules.work_order import Reason
 
 
@@ -258,6 +259,15 @@ CASCADE_TEXT = "Chờ lệnh {code}"
 CASCADE_UNKNOWN = "Chờ lệnh khác"
 HELD_TEXT = "Container chưa đủ điều kiện"
 HC_TEXT = "Vi phạm {code}"
+# Sự cố Lái RTG báo ở cabin (story 4.7).
+INCIDENT_TEXTS: Mapping[ReasonCode, str] = {
+    ReasonCode.INCIDENT_SLOT_TAKEN: "Ô đích đã có container",
+    ReasonCode.INCIDENT_WRONG_POSITION: "Container không đúng vị trí",
+}
+INCIDENT_OTHER_TEXT = "Khác: {note}"
+INCIDENT_OTHER_EMPTY = "Khác"
+# Mục "Cần xử lý" của lệnh đã phát hành chưa có RTG.
+NO_RTG_TEXT = "Lệnh chưa có RTG."
 
 
 def reason_text(reason: Reason) -> str:
@@ -265,9 +275,17 @@ def reason_text(reason: Reason) -> str:
     - mã HC: `message` (thiếu thì "Vi phạm HC-n");
     - `HELD`: nối câu của `held_reasons` (thiếu thì `message`, rồi câu mặc định);
     - `BURIED`: "Container đang bị đè";
-    - `CASCADE`: "Chờ lệnh {root_code}"."""
+    - `CASCADE`: "Chờ lệnh {root_code}";
+    - `INCIDENT_SLOT_TAKEN`: "Ô đích đã có container"; `INCIDENT_WRONG_POSITION`:
+      "Container không đúng vị trí"; `INCIDENT_OTHER`: "Khác: {note}" (không có ghi
+      chú thì "Khác")."""
     params = reason.params
     code = ReasonCode(reason.code)
+    if code in INCIDENT_TEXTS:
+        return INCIDENT_TEXTS[code]
+    if code is ReasonCode.INCIDENT_OTHER:
+        note = str(params.get("note") or "").strip()
+        return INCIDENT_OTHER_TEXT.format(note=note) if note else INCIDENT_OTHER_EMPTY
     if code is ReasonCode.BURIED:
         return BURIED_TEXT
     if code is ReasonCode.CASCADE:
@@ -301,3 +319,10 @@ def issue_text(blocked: Reason | None, suspended: Sequence[Reason]) -> str | Non
         if text not in texts:
             texts.append(text)
     return " ".join(texts) if texts else None
+
+
+def attention_text(attention: Attention) -> str:
+    """Câu lý do của một mục "Cần xử lý" (story 4.7): các lý do của mục (lý do quyết
+    định hành động đứng đầu) nối như `issue_text`; mục `NO_RTG` là "Lệnh chưa có
+    RTG."."""
+    return issue_text(None, attention.reasons) or NO_RTG_TEXT

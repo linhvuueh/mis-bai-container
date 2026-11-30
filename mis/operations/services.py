@@ -55,6 +55,13 @@ theo thứ tự hàng đợi; `start_core` (kiểm lại, không đạt thì t�
 đường chuyển tới duy nhất vào `IN_PROGRESS` và `DONE`; gỡ hết lý do tạm dừng
 (`unsuspend_core`, `_release_root`) chỉ trả lệnh về `suspended_from` (có thể là
 `IN_PROGRESS`).
+
+Báo sự cố và "Cần xử lý" (story 4.7 phần A): `report_incident_core` (Lái RTG, qua
+`suspend_core` với lý do `INCIDENT_*`); `list_attention` (lệnh tạm dừng vì lý do riêng,
+bị chặn lúc phát hành, chưa có RTG; mỗi mục một hành động); bộ chọn ô cho lệnh có sẵn
+`list_target_slots`/`check_target_slot`; `retarget_core` ("Chọn ô mới": `_set_target`
+rồi gỡ lý do nhóm `CHOOSE_SLOT` qua `unsuspend_core`). Cabin chọn lệnh hiện tại theo
+`order_rules.cabin_current_index`.
 """
 
 from __future__ import annotations
@@ -2253,10 +2260,14 @@ def _parse_slot(raw: str, field: str) -> Slot:
         ) from None
 
 
-def _paused_codes(order_ids: Iterable[int | None]) -> dict[int, str]:
+def _paused_codes(
+    order_ids: Iterable[int | None],
+    exclude: frozenset[int] = frozenset(),
+) -> dict[int, str]:
     """Lệnh trong `order_ids` đang tạm dừng hoặc bị chặn do lan → mã lệnh gốc
-    (`_cascade_root`, như `_upstream_blocker` lúc ghi): lệnh tựa lên chúng không phát
-    hành được. Một câu SQL; không có id nào thì không truy vấn."""
+    (`_cascade_root`, như `_upstream_blocker` lúc ghi; bỏ các gốc trong `exclude`):
+    lệnh tựa lên chúng không phát hành được. Một câu SQL; không có id nào thì không
+    truy vấn."""
     ids = sorted({order_id for order_id in order_ids if order_id is not None})
     if not ids:
         return {}
@@ -2268,7 +2279,7 @@ def _paused_codes(order_ids: Iterable[int | None]) -> dict[int, str]:
         "blocked_reason",
     )
     for row in rows:
-        if (reason := _cascade_root(row, set())) is not None:
+        if (reason := _cascade_root(row, set(exclude))) is not None:
             paused[row["pk"]] = str(reason.params.get("root_code") or "")
     return paused
 
@@ -2803,8 +2814,11 @@ def list_cabin_orders(actor: Actor) -> CabinOrders:
       `{rtg_code: None, current: None, next: [], count: 0}`.
     - Lệnh `RELEASED`/`IN_PROGRESS`/`SUSPENDED` có `rtg_id` là RTG đó, theo đúng thứ tự
       hàng đợi (`_sorted_active`: sắp cả hàng đợi rồi mới lọc).
-    - `current`: lệnh `IN_PROGRESS` nếu có, không thì lệnh đầu tiên; `next`: tối đa
-      `CABIN_NEXT_COUNT` lệnh tiếp theo (bỏ lệnh hiện tại); `count`: số lệnh của RTG.
+    - `current` (`order_rules.cabin_current_index`, story 4.7): lệnh `IN_PROGRESS`;
+      không có thì lệnh tạm dừng khi đang làm; không có nữa thì lệnh đầu tiên không
+      tạm dừng; mọi lệnh đều tạm dừng thì lệnh đầu. `next`: tối đa `CABIN_NEXT_COUNT`
+      lệnh tiếp theo theo thứ tự hàng đợi (bỏ lệnh hiện tại, gồm cả lệnh tạm dừng);
+      `count`: số lệnh của RTG.
     Số câu SQL không tăng theo số lệnh."""
     rtg_id = _current_rtg_id(actor.id)
     if rtg_id is None:
@@ -2820,14 +2834,16 @@ def list_cabin_orders(actor: Actor) -> CabinOrders:
     ]
     if not mine:
         return CabinOrders(rtg_code=rtg.code, current=None, next=[], count=0)
-    in_progress = order_rules.OrderStatus.IN_PROGRESS.value
-    index = next(
-        (
-            position
-            for position, entry in enumerate(mine)
-            if orders[entry.item.id].status == in_progress
-        ),
-        0,
+    index = order_rules.cabin_current_index(
+        [
+            (
+                order_rules.OrderStatus(orders[entry.item.id].status),
+                None
+                if orders[entry.item.id].suspended_from is None
+                else order_rules.OrderStatus(orders[entry.item.id].suspended_from),
+            )
+            for entry in mine
+        ],
     )
     rest = [entry for position, entry in enumerate(mine) if position != index]
     shown = [mine[index], *rest[: order_rules.CABIN_NEXT_COUNT]]
@@ -3063,3 +3079,336 @@ def complete_order(
 ) -> CabinActionResult:
     """Vỏ `@entrypoint` của `complete_core`."""
     return complete_core(actor, order_id, guard)
+
+
+# ---------------------------------------------------------------------------
+# Báo sự cố, "Cần xử lý", chọn ô mới (story 4.7 phần A; FR-15, AD-9, UX-DR52).
+# ---------------------------------------------------------------------------
+
+ACTION_WORK_ORDER_RETARGET = "WORK_ORDER_RETARGET"
+# 409 `ORDER_BLOCKED` khi ô mới tựa lên ô giữ chỗ của một lệnh đang tạm dừng.
+RETARGET_CASCADE_MESSAGE = "Ô {slot} phụ thuộc lệnh {code} đang tạm dừng. Chọn ô khác."
+
+
+@dataclass(frozen=True, slots=True)
+class IncidentResult:
+    """Kết quả 200 của "Báo sự cố" (`IncidentOut`): lệnh sau khi tạm dừng."""
+
+    order: WorkOrderSummary
+
+
+def report_incident_core(
+    actor: Actor,
+    order_id: int,
+    kind: order_rules.IncidentKind,
+    note: str | None,
+    guard: order_rules.CabinGuard,
+) -> IncidentResult:
+    """Lái RTG báo sự cố ở cabin (hàm lõi; POST /api/work-orders/{id}/incident).
+
+    Ghi chú qua `clean_incident_note` trước mọi khóa (`OTHER` thiếu ghi chú, hay ghi
+    chú quá 500 ký tự: 422 `VALIDATION_ERROR` ở `note`). Rồi, theo mẫu `complete_core`:
+    1. khóa như các lõi khác; không có lệnh: 404;
+    2. lệnh không ở `RELEASED`/`IN_PROGRESS`, hay sự cố "Ô đích đã có container" cho
+       loại lệnh không có ô đích trong bãi (`LOAD`, `YARD_OUT`): 409
+       `INVALID_TRANSITION`;
+    3. người gọi không có phân công ca hiện tại trên `rtg_id`, cũng không phải
+       `started_by`: 403;
+    4. giá trị bảo vệ lệch: 409 `TARGET_CHANGED`.
+    Ghi qua `suspend_core([lệnh], Reason(INCIDENT_*, {note}))`: lệnh `SUSPENDED`, lan
+    `CASCADE` sang lệnh phụ thuộc, nhật ký `WORK_ORDER_SUSPEND` (tác nhân là người
+    báo). Claim `RESERVED` giữ nguyên. Bị từ chối thì không ghi gì."""
+    require_transaction()
+    kind = order_rules.IncidentKind(kind)
+    text, problems = order_rules.clean_incident_note(kind, note)
+    if problems:
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={order_rules.NOTE: problems},
+        )
+    order = _lock_order(order_id)
+    if error := order_rules.incident_error(order_rules.OrderStatus(order.status)):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    if error := order_rules.incident_kind_error(
+        order_rules.OrderKind(order.kind),
+        kind,
+    ):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    started_by_me = actor.kind is ActorKind.USER and order.started_by_id == actor.id
+    if not (started_by_me or _has_current_assignment(actor, order)):
+        raise DomainError(ErrorCode.PERMISSION_DENIED, NOT_YOUR_ORDER)
+    _refuse_changed_target(order, guard)
+    suspend_core([order.pk], order_rules.incident_reason(kind, text), actor=actor)
+    # `suspend_core` ghi trên object khác (khóa lại qua `_lock_orders_nowait`).
+    order = WorkOrder.objects.get(pk=order.pk)
+    return IncidentResult(order=_summary(_view(order)))
+
+
+@entrypoint
+def report_incident(
+    actor: Actor,
+    order_id: int,
+    kind: order_rules.IncidentKind,
+    note: str | None,
+    guard: order_rules.CabinGuard,
+) -> IncidentResult:
+    """Vỏ `@entrypoint` của `report_incident_core`."""
+    return report_incident_core(actor, order_id, kind, note, guard)
+
+
+@dataclass(frozen=True, slots=True)
+class AttentionItem:
+    """Một mục "Cần xử lý" (`AttentionItemOut`): lệnh (dòng hàng đợi), loại mục, câu
+    lý do, hành động, số lệnh đang tạm dừng theo nó (mục `CASCADE{lệnh}`)."""
+
+    order: QueueRow
+    kind: order_rules.AttentionKind
+    reason: str
+    action: order_rules.AttentionAction
+    cascade_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class AttentionList:
+    """Danh sách "Cần xử lý" đã sắp và số mục."""
+
+    items: list[AttentionItem]
+    count: int
+
+
+def list_attention() -> AttentionList:
+    """Danh sách "Cần xử lý" (`GET /api/work-orders/attention`; D1). Chỉ đọc.
+
+    Mỗi lệnh đang hoạt động tối đa một mục (`order_rules.attention_of`): tạm dừng vì lý
+    do riêng (`SUSPENDED`), bị chặn lúc phát hành (`BLOCKED`), đã phát hành chưa có RTG
+    (`NO_RTG`). Sắp theo nhóm `SUSPENDED`, `BLOCKED`, `NO_RTG`; trong nhóm, mục mới
+    trước (`updated_at` giảm, rồi id giảm). `cascade_count`: số lệnh mang mục
+    `CASCADE{lệnh}` trong `suspend_reasons`. Dùng lại `_sorted_active`/`_queue_rows`:
+    số câu SQL không tăng theo số lệnh."""
+    orders, ordered = _sorted_active()
+    cascade_counts: dict[int, int] = {}
+    for order in orders.values():
+        for reason in order_rules.reasons_from_json(order.suspend_reasons):
+            root = reason.root
+            if reason.code is order_rules.ReasonCode.CASCADE and root is not None:
+                cascade_counts[root] = cascade_counts.get(root, 0) + 1
+    found: list[tuple[queue_rules.QueueEntry, WorkOrder, order_rules.Attention]] = []
+    for entry in ordered:
+        order = orders[entry.item.id]
+        attention = order_rules.attention_of(
+            order_rules.OrderStatus(order.status),
+            kind=order_rules.OrderKind(order.kind),
+            rtg_id=order.rtg_id,
+            blocked=order_rules.blocked_from_json(order.blocked_reason),
+            reasons=order_rules.reasons_from_json(order.suspend_reasons),
+        )
+        if attention is not None:
+            found.append((entry, order, attention))
+    found.sort(key=lambda item: (item[1].updated_at, item[1].pk), reverse=True)
+    found.sort(key=lambda item: order_rules.ATTENTION_RANK[item[2].kind])
+    rows = _queue_rows([entry for entry, _, _ in found], orders)
+    items = [
+        AttentionItem(
+            order=row,
+            kind=attention.kind,
+            reason=queue_rules.attention_text(attention),
+            action=attention.action,
+            cascade_count=cascade_counts.get(order.pk, 0),
+        )
+        for row, (_, order, attention) in zip(rows, found, strict=True)
+    ]
+    return AttentionList(items=items, count=len(items))
+
+
+def _retarget_error(order: WorkOrder) -> str | None:
+    """Luật "Chọn ô mới" (`order_rules.retarget_error`) trên một dòng lệnh."""
+    return order_rules.retarget_error(
+        order_rules.OrderStatus(order.status),
+        order_rules.reasons_from_json(order.suspend_reasons),
+        kind=order_rules.OrderKind(order.kind),
+    )
+
+
+def _suspended_order(order_id: int) -> WorkOrder:
+    """Lệnh của bộ chọn ô "Chọn ô mới" (đọc không khóa): không có thì 404; không chọn ô
+    mới được (cùng luật với lúc ghi: không `SUSPENDED`, loại không có ô đích trong bãi,
+    không có lý do thuộc `CHOOSE_SLOT_CODES`) thì 409 `INVALID_TRANSITION`."""
+    order = WorkOrder.objects.filter(pk=order_id).first()
+    if order is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if error := _retarget_error(order):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    return order
+
+
+def _leaves_source(order: WorkOrder) -> bool:
+    return order_rules.OrderKind(order.kind) in order_rules.LEAVING_KINDS
+
+
+def list_target_slots(
+    order_id: int,
+    block_code: str,
+    bay: int,
+) -> yard_services.BayEvaluation:
+    """Bộ chọn ô của "Chọn ô mới" (GET /api/work-orders/{id}/target-slots): như
+    `list_transfer_slots` nhưng cho lệnh có sẵn (`yard.evaluate_order_slots`: bỏ claim
+    `RESERVED` của chính lệnh; ô nguồn đánh dấu đang rời chỉ khi loại lệnh thuộc
+    `LEAVING_KINDS`), cộng lý do "ô phía dưới giữ chỗ cho lệnh đang tạm dừng" (không
+    tính lệnh chỉ dừng theo chính lệnh này). Không có lệnh: 404; lệnh không
+    `SUSPENDED`: 409 `INVALID_TRANSITION`; container không nằm trong bãi: 409
+    `INVALID_TRANSITION`; block hay bay sai: 422 ở `block`/`bay`. Chỉ đọc."""
+    order = _suspended_order(order_id)
+    evaluation = yard_services.evaluate_order_slots(
+        order.pk,
+        order.container_id,
+        block_code,
+        bay,
+        leaving=_leaves_source(order),
+    )
+    paused = _paused_codes(
+        (slot.rests_on for slot in evaluation.slots),
+        exclude=frozenset({order.pk}),
+    )
+    return replace(
+        evaluation,
+        slots=tuple(_with_paused_below(slot, paused) for slot in evaluation.slots),
+    )
+
+
+def check_target_slot(order_id: int, slot: str) -> yard_services.SlotEvaluation:
+    """Một mã ô gõ tay của bộ chọn ô "Chọn ô mới" (GET …/target-slots/check): parse qua
+    `Slot` (sai dạng: 422 ở `slot`), rồi đánh giá như `list_target_slots`."""
+    target = _parse_slot(slot, SLOT_FIELD)
+    order = _suspended_order(order_id)
+    evaluation = yard_services.evaluate_order_slot(
+        order.pk,
+        order.container_id,
+        target,
+        leaving=_leaves_source(order),
+        field=SLOT_FIELD,
+    )
+    return _with_paused_below(
+        evaluation,
+        _paused_codes([evaluation.rests_on], exclude=frozenset({order.pk})),
+    )
+
+
+def _refuse_same_slot_violations(order: WorkOrder, slot: Slot) -> None:
+    """Chọn lại đúng ô đích hiện tại: `reserve` giữ nguyên claim mà không kiểm, nên kiểm
+    lại ở đây như `reserve` kiểm ô mới (`yard.reservation_violations`): HC-1 thì 409
+    `SLOT_TAKEN`, vi phạm khác thì 409 `HC_VIOLATION` kèm `hc_violations`."""
+    violations = yard_services.reservation_violations(
+        order.pk,
+        order.container_id,
+        slot,
+    )
+    if any(violation.code is HcCode.HC_1 for violation in violations):
+        raise DomainError(
+            ErrorCode.SLOT_TAKEN,
+            yard_services.SLOT_TAKEN_MESSAGE.format(slot=slot),
+        )
+    if violations:
+        raise DomainError(
+            ErrorCode.HC_VIOLATION,
+            " ".join(violation.message for violation in violations),
+            hc_violations=[
+                {"code": violation.code.value, "message": violation.message}
+                for violation in violations
+            ],
+        )
+
+
+def retarget_core(
+    actor: Actor,
+    order_id: int,
+    target: str,
+    version: int,
+    reason: str | None,
+) -> WorkOrderSummary:
+    """Chọn ô mới cho lệnh tạm dừng vì ô đích (hàm lõi; POST
+    /api/work-orders/{id}/retarget). Bắt buộc lý do.
+
+    Thứ tự:
+    0. lý do qua `clean_reason` (thiếu: 422 `REASON_REQUIRED`; quá 500 ký tự: 422 ở
+       `reason`), trước mọi khóa;
+    1. `target` qua `Slot.parse` và `yard.check_slot_in_yard` (422 ở `target`);
+    2. khóa lệnh, block (gồm block của ô mới), Container (`_lock_order`, AD-28); không
+       có lệnh: 404;
+    3. `version` cũ: 409 `STALE_VERSION`;
+    4. lệnh không `SUSPENDED`, loại không có ô đích trong bãi (`LOAD`, `YARD_OUT`), hay
+       không có lý do thuộc `CHOOSE_SLOT_CODES`: 409 `INVALID_TRANSITION`.
+    Ghi:
+    - `_set_target(ô mới, MANUAL)` (ô đổi thì `target_version` + 1): ô đã bị giữ thì
+      409 `SLOT_TAKEN`; vi phạm HC: 409 `HC_VIOLATION` kèm `hc_violations`. Chọn lại
+      đúng ô hiện tại thì kiểm lại ô đó (`_refuse_same_slot_violations`). Ô mới tựa
+      lên ô giữ chỗ của một lệnh đang tạm dừng (chỉ xét `rests_on` của ô mới): 409
+      `ORDER_BLOCKED`.
+    - `version` + 1; lệnh mất chỗ tựa (`orphaned`) bị tạm dừng `HC_2`.
+    - Gỡ mọi lý do nhóm `CHOOSE_SLOT` qua `unsuspend_core`: hết lý do thì lệnh về
+      `suspended_from` và mục `CASCADE` của nó ở lệnh khác được gỡ; lý do khác (vd.
+      `HELD`) còn thì lệnh vẫn `SUSPENDED`. `INCIDENT_WRONG_POSITION` không bao giờ bị
+      gỡ ở đây (story 4.9).
+    - Nhật ký `WORK_ORDER_RETARGET`: trước (ô cũ), sau (ô mới, trạng thái cuối) kèm
+      `lifted_reasons` (mã các lý do vừa gỡ), lý do.
+    Bị từ chối thì không ghi gì."""
+    require_transaction()
+    clean = common_services.clean_reason(reason)
+    slot = _parse_slot(target, TARGET_FIELD)
+    yard_services.check_slot_in_yard(slot, TARGET_FIELD)
+    order = _lock_order(order_id, [slot])
+    if order.version != version:
+        raise DomainError(ErrorCode.STALE_VERSION)
+    if error := _retarget_error(order):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    lifted = order_rules.choose_slot_reasons(
+        order_rules.reasons_from_json(order.suspend_reasons),
+    )
+    before = _audit_state(order)
+    if slot == _target_slot(order):
+        _refuse_same_slot_violations(order, slot)
+    orphaned = _set_target(order, slot, order_rules.TargetSource.MANUAL)
+    # Chỉ xét lệnh giữ ô ngay dưới ô mới: lệnh phía trên khác (cạnh `RESHUFFLE`, lệnh
+    # phục vụ) đang tạm dừng đã lan `CASCADE` sang lệnh này, nên lệnh chỉ ở lại Tạm
+    # dừng sau khi gỡ lý do, không chặn việc chọn ô.
+    rests_on = yard_services.reservation_rests_on(order.pk, slot)
+    if (blocked := _cascade_from(rests_on, exclude={order.pk})) is not None:
+        raise DomainError(
+            ErrorCode.ORDER_BLOCKED,
+            RETARGET_CASCADE_MESSAGE.format(
+                slot=slot,
+                code=str(blocked.params.get("root_code") or ""),
+            ),
+        )
+    order.version += 1
+    _save(order, "version")
+    _suspend_orphaned(actor, order, orphaned)
+    for item in lifted:
+        root = order.pk if item.root is None else item.root
+        unsuspend_core(order.pk, item.code, root, actor=actor)
+    final = WorkOrder.objects.get(pk=order.pk)
+    audit_services.record(
+        actor,
+        action=ACTION_WORK_ORDER_RETARGET,
+        object_type=AUDIT_OBJECT_WORK_ORDER,
+        object_id=final.pk,
+        object_code=final.code,
+        before=before,
+        after={
+            **_audit_state(final),
+            "lifted_reasons": [item.code.value for item in lifted],
+        },
+        reason=clean,
+    )
+    return _summary(_view(final))
+
+
+@entrypoint
+def retarget_order(
+    actor: Actor,
+    order_id: int,
+    target: str,
+    version: int,
+    reason: str | None,
+) -> WorkOrderSummary:
+    """Vỏ `@entrypoint` của `retarget_core`."""
+    return retarget_core(actor, order_id, target, version, reason)

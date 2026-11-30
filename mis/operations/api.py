@@ -28,12 +28,16 @@ from mis.operations.rules.shift_assignment import NewShiftAssignment
 from mis.operations.rules.work_order import CabinGuard
 
 # Ninja đọc annotation của endpoint lúc chạy: schema body phải import thật.
+from mis.operations.schemas import AttentionListOut
 from mis.operations.schemas import CabinActionIn
 from mis.operations.schemas import CabinActionOut
 from mis.operations.schemas import CabinOrdersOut
 from mis.operations.schemas import EquipmentCreateIn
 from mis.operations.schemas import EquipmentStatusIn
 from mis.operations.schemas import EquipmentUpdateIn
+from mis.operations.schemas import IncidentIn
+from mis.operations.schemas import IncidentOut
+from mis.operations.schemas import RetargetIn
 from mis.operations.schemas import RtgBlocksIn
 from mis.operations.schemas import ShiftAssignmentCreateIn
 from mis.operations.schemas import ShiftAssignmentIdPath
@@ -41,6 +45,8 @@ from mis.operations.schemas import ShiftAssignmentListOut
 from mis.operations.schemas import ShiftAssignmentListQuery
 from mis.operations.schemas import ShiftAssignmentOut
 from mis.operations.schemas import ShiftAssignmentRemoveIn
+from mis.operations.schemas import TargetSlotCheckQuery
+from mis.operations.schemas import TargetSlotsQuery
 from mis.operations.schemas import TransferCreateIn
 from mis.operations.schemas import TransferSlotCheckQuery
 from mis.operations.schemas import TransferSlotOut
@@ -58,6 +64,7 @@ from mis.operations.schemas import WorkOrderQueueQuery
 if TYPE_CHECKING:
     from mis.catalog.services import EquipmentView
     from mis.operations.services import CabinActionResult
+    from mis.operations.services import IncidentResult
     from mis.operations.services import ShiftAssignmentView
     from mis.operations.services import WorkOrderSummary
 
@@ -414,6 +421,22 @@ def list_work_order_queue(request, query: Query[WorkOrderQueueQuery]):
 
 
 @router.get(
+    "/work-orders/attention",
+    response=AttentionListOut,
+    operation_id="list_attention",
+    tags=["work-orders"],
+)
+def list_attention(request):
+    """Cột "Cần xử lý" (D1): lệnh Tạm dừng vì lý do riêng (sự cố, HC, container bị giữ
+    hay bị đè; lệnh chỉ dừng theo lệnh khác không thành mục riêng), lệnh bị chặn lúc
+    phát hành, lệnh đã phát hành chưa có RTG. Mỗi lệnh tối đa một mục, mỗi mục đúng
+    một hành động (`CHOOSE_SLOT`, `OPEN_MAP`, `OPEN_QUEUE`) và số lệnh phụ thuộc đang
+    dừng theo nó. Tạm dừng trước, rồi bị chặn, rồi chưa có RTG; trong mỗi nhóm, mục
+    mới trước. Chỉ đọc."""
+    return services.list_attention()
+
+
+@router.get(
     "/work-orders/transfer-slots",
     response=TransferSlotsOut,
     operation_id="list_transfer_slots",
@@ -504,8 +527,10 @@ def _cabin_action_body(result: CabinActionResult) -> dict[str, Any]:
 def list_cabin_orders(request):
     """Màn cabin của Lái RTG: lệnh (Đã phát hành, Đang làm, Tạm dừng) của RTG trong
     phân công ca hiện tại, theo thứ tự hàng đợi. `current` là lệnh Đang làm nếu có,
-    không thì lệnh đầu tiên; `next` là tối đa 3 lệnh kế tiếp; `count` là số lệnh của
-    RTG. Chưa được gán RTG: `rtg_code` null, danh sách rỗng. Chỉ đọc."""
+    không thì lệnh tạm dừng khi đang làm, không nữa thì lệnh đầu tiên không tạm dừng
+    (mọi lệnh đều tạm dừng: lệnh đầu); `next` là tối đa 3 lệnh kế tiếp (gồm lệnh tạm
+    dừng); `count` là số lệnh của RTG. Chưa được gán RTG: `rtg_code` null, danh sách
+    rỗng. Chỉ đọc."""
     return services.list_cabin_orders(user_actor(request.user))
 
 
@@ -581,5 +606,137 @@ def complete_work_order(
         user_actor(request.user),
         order_id,
         CabinGuard(target_version=payload.target_version, rtg_id=payload.rtg_id),
+    )
+    return Status(reply.status, reply.body)
+
+
+# ---------------------------------------------------------------------------
+# Báo sự cố, chọn ô mới (FR-15, AD-9, UX-DR52; story 4.7 phần A). Báo sự cố: chỉ Lái
+# RTG; bộ chọn ô và chọn ô mới: chỉ Điều độ/Quản trị (ma trận quyền).
+# ---------------------------------------------------------------------------
+
+
+def _incident_body(result: IncidentResult) -> dict[str, Any]:
+    """Body JSON của `IncidentOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return IncidentOut.model_validate(result).model_dump(mode="json")
+
+
+@router.post(
+    "/work-orders/{order_id}/incident",
+    response=IncidentOut,
+    operation_id="report_incident",
+    tags=["cabin"],
+)
+def report_incident(
+    request,
+    order_id: WorkOrderIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: IncidentIn,
+):
+    """Lái RTG báo sự cố (ô đích đã có container, container không đúng vị trí, khác
+    kèm ghi chú), kèm giá trị bảo vệ. Lệnh Tạm dừng, lệnh phụ thuộc nó cũng tạm dừng;
+    lệnh hiện ở "Cần xử lý". Trả 200 kèm lệnh.
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận đúng phản hồi lần đầu.
+    Sự cố Khác thiếu ghi chú, hay ghi chú quá 500 ký tự: 422 ở `note`. Không có lệnh:
+    404. Lệnh không ở Đã phát hành/Đang làm: 409 INVALID_TRANSITION. Không có phân
+    công ca hiện tại trên RTG của lệnh và không phải người đã bấm Bắt đầu: 403. Ô đích
+    hoặc RTG đã đổi: 409 TARGET_CHANGED.
+    """
+    reply = services.report_incident.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=order_id,
+            body=_incident_body,
+        ),
+        user_actor(request.user),
+        order_id,
+        payload.kind,
+        payload.note,
+        CabinGuard(target_version=payload.target_version, rtg_id=payload.rtg_id),
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.get(
+    "/work-orders/{order_id}/target-slots",
+    response=TransferSlotsOut,
+    operation_id="list_target_slots",
+    tags=["work-orders"],
+)
+def list_target_slots(
+    request,
+    order_id: WorkOrderIdPath,
+    query: Query[TargetSlotsQuery],
+):
+    """Bộ chọn ô của "Chọn ô mới": đánh giá mọi ô của một bay làm ô đích mới cho lệnh
+    Tạm dừng (cùng dạng với bộ chọn ô dời container). Ô giữ chỗ của chính lệnh coi như
+    trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.
+
+    Không có lệnh: 404. Lệnh không Tạm dừng, hoặc container không nằm trong bãi: 409
+    INVALID_TRANSITION. Block không có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.
+    """
+    return services.list_target_slots(order_id, query.block, query.bay)
+
+
+@router.get(
+    "/work-orders/{order_id}/target-slots/check",
+    response=TransferSlotOut,
+    operation_id="check_target_slot",
+    tags=["work-orders"],
+)
+def check_target_slot(
+    request,
+    order_id: WorkOrderIdPath,
+    query: Query[TargetSlotCheckQuery],
+):
+    """Đánh giá một mã ô gõ tay như một ô của bộ chọn ô "Chọn ô mới". Chỉ đọc.
+
+    Mã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không
+    có lệnh: 404. Lệnh không Tạm dừng: 409 INVALID_TRANSITION.
+    """
+    return services.check_target_slot(order_id, query.slot)
+
+
+@router.post(
+    "/work-orders/{order_id}/retarget",
+    response=WorkOrderOut,
+    operation_id="retarget_work_order",
+    tags=["work-orders"],
+)
+def retarget_work_order(
+    request,
+    order_id: WorkOrderIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: RetargetIn,
+):
+    """Chọn ô mới cho lệnh Tạm dừng vì ô đích (sự cố ô đích đã có container, sự cố
+    khác, vi phạm HC), kèm `version` và lý do. Ô giữ chỗ chuyển sang ô mới; lý do tạm
+    dừng thuộc ô đích được gỡ: lệnh chạy tiếp (về trạng thái trước khi dừng) và lệnh
+    phụ thuộc cũng chạy tiếp, trừ khi còn lý do khác (vd. container bị giữ). Trả 200
+    kèm lệnh; ghi nhật ký kèm lý do.
+
+    Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422
+    ở `target`. Không có lệnh: 404. `version` cũ: 409 STALE_VERSION. Lệnh không Tạm
+    dừng hoặc không dừng vì ô đích (vd. container không đúng vị trí, container bị
+    giữ): 409 INVALID_TRANSITION. Ô vừa bị giữ: 409 SLOT_TAKEN. Vi phạm HC: 409
+    HC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang tạm dừng: 409
+    ORDER_BLOCKED.
+    """
+    reply = services.retarget_order.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=order_id,
+            body=_work_order_body,
+        ),
+        user_actor(request.user),
+        order_id,
+        payload.target,
+        payload.version,
+        payload.reason,
     )
     return Status(reply.status, reply.body)

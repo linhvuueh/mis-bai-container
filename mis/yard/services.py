@@ -31,7 +31,9 @@ Phần B: `reservation_violations` (kiểm HC chỉ đọc lúc phát hành), `b
 bị đè), `busy_blocks` (block có lệnh chưa xong, cho `BLOCKS_BUSY` của import tồn bãi);
 `revalidate` kiểm thêm claim `RESERVED` (`reserved_violations`). Story 4.3:
 `evaluate_slots`/`evaluate_slot` (bộ chọn ô của lệnh dời container, chỉ đọc, không khóa)
-giả lập đúng cái lúc ghi sẽ kiểm.
+giả lập đúng cái lúc ghi sẽ kiểm. Story 4.7: `evaluate_order_slots` và
+`evaluate_order_slot` cùng cách cho ô đích mới của lệnh có sẵn (bỏ claim `RESERVED` của
+chính lệnh).
 
 Đọc (không cần transaction), cho `reporting`:
 - `occupancy_by_block` (story 2.7) đếm claim `OCCUPIED` theo block và theo bay cho
@@ -1336,10 +1338,17 @@ def _visit_label(container_id: int) -> containers_services.VisitLabel:
 def _simulate(
     label: containers_services.VisitLabel,
     target_block_id: int,
+    *,
+    holder_order_id: int | None = None,
+    leaving: bool = True,
 ) -> _Simulation:
     """Bãi dự kiến của block đích và block nguồn, đọc không khóa. Lượt không nằm trong
     bãi: 409 `INVALID_TRANSITION`. Claim nguồn vừa đổi giữa hai câu đọc: 409
-    `CONFLICT_RETRY`."""
+    `CONFLICT_RETRY`.
+
+    Mặc định (lệnh mới của bộ chọn ô dời container): claim nguồn đánh dấu đang rời.
+    Cho lệnh có sẵn (story 4.7): `holder_order_id` bỏ claim `RESERVED` của chính lệnh
+    khỏi bãi dự kiến (như `reserve`); `leaving` False thì không đánh dấu claim nguồn."""
     claim = _occupied_claim(label.id)
     if claim is None:
         raise _not_in_yard_error(label.number, label.stage, "dời")
@@ -1352,9 +1361,14 @@ def _simulate(
         raise DomainError(ErrorCode.CONFLICT_RETRY)
     claims = [
         replace(other, leaving_order_id=_SIMULATED_ORDER_ID)
-        if other.slot == source
+        if leaving and other.slot == source
         else other
         for other in yard.projection.claims.values()
+        if not (
+            holder_order_id is not None
+            and other.kind is hc.ClaimKind.RESERVED
+            and other.holder_order_id == holder_order_id
+        )
     ]
     return _Simulation(
         container=label,
@@ -1410,12 +1424,51 @@ def evaluate_slots(container_id: int, block_code: str, bay: int) -> BayEvaluatio
     Lượt không có: 404. Mã block không có (không phân biệt hoa thường): 422 ở `block`.
     Bay ngoài block: 422 ở `bay`. Lượt không nằm trong bãi: 409 `INVALID_TRANSITION`.
     """
-    label = _visit_label(container_id)
+    return _evaluate_bay(_visit_label(container_id), block_code, bay)
+
+
+def evaluate_order_slots(
+    order_id: int,
+    container_id: int,
+    block_code: str,
+    bay: int,
+    *,
+    leaving: bool,
+) -> BayEvaluation:
+    """Như `evaluate_slots`, cho ô đích mới của lệnh có sẵn `order_id` (story 4.7, bộ
+    chọn ô của "Chọn ô mới"). Chỉ đọc, không khóa, không ghi.
+
+    Claim `RESERVED` của chính lệnh bị bỏ khỏi bãi dự kiến, như `reserve` lúc ghi: ô
+    đích cũ hiện trống, không vướng HC-1. Claim nguồn chỉ đánh dấu đang rời khi
+    `leaving` (loại lệnh lấy container khỏi ô, bên gọi quyết). Cùng lỗi với
+    `evaluate_slots`."""
+    return _evaluate_bay(
+        _visit_label(container_id),
+        block_code,
+        bay,
+        holder_order_id=order_id,
+        leaving=leaving,
+    )
+
+
+def _evaluate_bay(
+    label: containers_services.VisitLabel,
+    block_code: str,
+    bay: int,
+    *,
+    holder_order_id: int | None = None,
+    leaving: bool = True,
+) -> BayEvaluation:
     code = block_code.strip().upper() if block_code.isascii() else block_code
     block_id = catalog_services.find_block_id(code)
     if block_id is None:
         raise _field_error(BLOCK_FIELD, BLOCK_MISSING.format(code=code))
-    simulation = _simulate(label, block_id)
+    simulation = _simulate(
+        label,
+        block_id,
+        holder_order_id=holder_order_id,
+        leaving=leaving,
+    )
     layout = simulation.projection.blocks[code]
     if not MIN_NUMBER <= bay <= layout.bays:
         raise _field_error(
@@ -1477,6 +1530,27 @@ def evaluate_slot(
     label = _visit_label(container_id)
     block_id = check_slot_in_yard(slot, field)
     return _evaluate(_simulate(label, block_id), slot)
+
+
+def evaluate_order_slot(
+    order_id: int,
+    container_id: int,
+    slot: Slot,
+    *,
+    leaving: bool,
+    field: str = SLOT_FIELD,
+) -> SlotEvaluation:
+    """Bản một ô của `evaluate_order_slots` (mã ô gõ tay), cùng logic và lỗi với
+    `evaluate_slot`."""
+    label = _visit_label(container_id)
+    block_id = check_slot_in_yard(slot, field)
+    simulation = _simulate(
+        label,
+        block_id,
+        holder_order_id=order_id,
+        leaving=leaving,
+    )
+    return _evaluate(simulation, slot)
 
 
 def buried_now(container_id: int) -> tuple[Slot, ...]:

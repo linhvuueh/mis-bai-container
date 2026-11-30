@@ -32,7 +32,10 @@ from mis.common.rules.shifts import Shift
 from mis.common.rules.slot import MAX_NUMBER
 from mis.common.rules.slot import MIN_NUMBER
 from mis.common.schemas import SlotSchema
+from mis.operations.rules.work_order import AttentionAction
+from mis.operations.rules.work_order import AttentionKind
 from mis.operations.rules.work_order import CabinOutcome
+from mis.operations.rules.work_order import IncidentKind
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderStatus
 from mis.operations.rules.work_order import ReasonCode
@@ -606,8 +609,9 @@ class CabinOrdersOut(Schema):
     )
     current: CabinOrderOut | None = Field(
         description=(
-            "Lệnh hiện tại: lệnh Đang làm nếu có, không thì lệnh đầu tiên của hàng "
-            "đợi; không có lệnh thì null."
+            "Lệnh hiện tại: lệnh Đang làm nếu có; không thì lệnh tạm dừng khi đang "
+            "làm; không nữa thì lệnh đầu tiên không tạm dừng; mọi lệnh đều tạm dừng "
+            "thì lệnh đầu; không có lệnh thì null."
         ),
     )
     next: list[CabinOrderOut] = Field(
@@ -634,7 +638,10 @@ class CabinActionIn(Schema):
 
 class CabinReasonOut(Schema):
     code: ReasonCode = Field(
-        description="Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8.",
+        description=(
+            "Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8 (sự cố cabin: "
+            "INCIDENT_SLOT_TAKEN, INCIDENT_WRONG_POSITION, INCIDENT_OTHER)."
+        ),
     )
     message: str = Field(description="Câu tiếng Việt của lý do.")
 
@@ -651,4 +658,159 @@ class CabinActionOut(Schema):
     order: WorkOrderOut
     reason: CabinReasonOut | None = Field(
         description="Lý do tạm dừng khi `outcome` là SUSPENDED; còn lại null.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Báo sự cố, "Cần xử lý", chọn ô mới (story 4.7 phần A).
+# ---------------------------------------------------------------------------
+
+
+class IncidentIn(Schema):
+    """Báo sự cố ở cabin, kèm giá trị bảo vệ của lệnh đang hiện."""
+
+    kind: IncidentKind = Field(
+        description=(
+            "SLOT_TAKEN: ô đích đã có container; WRONG_POSITION: container không đúng "
+            "vị trí; OTHER: khác (bắt buộc `note`)."
+        ),
+    )
+    # Không đặt ràng buộc ở schema: thiếu ghi chú khi OTHER, hay quá dài, là 422 ở
+    # `note` do services kiểm.
+    note: str | None = Field(
+        None,
+        description=(
+            "Ghi chú, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); bắt buộc khi `kind` "
+            "là OTHER, thiếu thì 422 ở `note`."
+        ),
+    )
+    target_version: StrictInt = Field(
+        ge=0,
+        description="`target_version` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.",
+    )
+    rtg_id: StrictInt = Field(
+        ge=1,
+        le=MAX_ID,
+        description="`rtg_id` của lệnh đang hiện; lệch thì 409 TARGET_CHANGED.",
+    )
+
+
+class IncidentOut(Schema):
+    """Kết quả của Báo sự cố: lệnh đã Tạm dừng."""
+
+    order: WorkOrderOut
+
+
+class AttentionOrderOut(Schema):
+    """Lệnh của một mục "Cần xử lý"."""
+
+    id: int
+    code: str = Field(description="Mã lệnh, vd. L-0931.")
+    kind: OrderKind
+    kind_label: str = Field(description='Nhãn loại lệnh, vd. "Dời container".')
+    status: OrderStatus
+    status_label: str = Field(description='Nhãn trạng thái, vd. "Tạm dừng".')
+    container: WorkOrderContainerOut
+    source: SlotSchema | None = Field(
+        description="Ô nguồn: ô container đang nằm; không nằm trong bãi thì null.",
+    )
+    target: SlotSchema | None = Field(description="Ô đích; chưa có thì null.")
+    rtg_code: str | None = Field(
+        description="Mã RTG được giao; chưa có RTG thì null.",
+    )
+    version: int = Field(description="Gửi lại khi Chọn ô mới; lệch thì 409.")
+    target_version: int = Field(description="Phiên bản ô đích.")
+
+
+class AttentionItemOut(Schema):
+    """Một mục "Cần xử lý": đúng một hành động."""
+
+    order: AttentionOrderOut
+    kind: AttentionKind = Field(
+        description=(
+            "SUSPENDED: lệnh Tạm dừng vì lý do riêng (sự cố, HC, container bị giữ hay "
+            "bị đè); BLOCKED: lệnh bị chặn lúc phát hành; NO_RTG: lệnh đã phát hành "
+            "chưa có RTG."
+        ),
+    )
+    reason: str = Field(
+        description="Câu lý do tiếng Việt; frontend hiển thị nguyên văn.",
+    )
+    action: AttentionAction = Field(
+        description=(
+            "CHOOSE_SLOT: Chọn ô mới; OPEN_MAP: Mở trên sơ đồ bãi; OPEN_QUEUE: Mở hàng "
+            "đợi."
+        ),
+    )
+    cascade_count: int = Field(
+        description="Số lệnh phụ thuộc đang Tạm dừng theo lệnh này.",
+    )
+
+
+class AttentionListOut(Schema):
+    """Danh sách "Cần xử lý": SUSPENDED trước, rồi BLOCKED, rồi NO_RTG; trong mỗi nhóm,
+    mục mới trước."""
+
+    count: int = Field(description="Số mục.")
+    items: list[AttentionItemOut]
+
+
+class TargetSlotsQuery(Schema):
+    """Tham số query của `GET /api/work-orders/{id}/target-slots`."""
+
+    block: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True,
+            min_length=1,
+            max_length=BLOCK_CODE_MAX_LENGTH,
+        ),
+    ] = Field(
+        description=(
+            "Mã block muốn xem (không phân biệt hoa thường, vd. F6). Không có trong "
+            "bãi: 422 ở `block`."
+        ),
+    )
+    bay: int = Field(
+        ge=MIN_NUMBER,
+        le=MAX_NUMBER,
+        description="Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.",
+    )
+
+
+class TargetSlotCheckQuery(Schema):
+    """Tham số query của `GET /api/work-orders/{id}/target-slots/check`."""
+
+    slot: str = Field(
+        max_length=SLOT_CODE_MAX_LENGTH,
+        description=(
+            "Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1). Sai dạng, block "
+            "không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu."
+        ),
+    )
+
+
+class RetargetIn(Schema):
+    """Chọn ô mới cho lệnh Tạm dừng vì ô đích. Bắt buộc lý do."""
+
+    target: str = Field(
+        max_length=SLOT_CODE_MAX_LENGTH,
+        description=(
+            "Mã ô đích mới (vd. F6-12-3-1). Sai dạng hoặc ngoài bãi: 422 ở `target`. "
+            "Ô vừa bị giữ: 409 SLOT_TAKEN; vi phạm HC: 409 HC_VIOLATION kèm "
+            "`hc_violations`; ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED."
+        ),
+    )
+    version: StrictInt = Field(
+        description="`version` đọc được lần trước; khác bản hiện tại thì 409 "
+        "STALE_VERSION.",
+    )
+    # Không đặt ràng buộc ở schema: thiếu hay rỗng là 422 REASON_REQUIRED, quá dài là
+    # 422 VALIDATION_ERROR ở `reason`, cả hai do services kiểm.
+    reason: str | None = Field(
+        None,
+        description=(
+            "Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 "
+            "REASON_REQUIRED. Ghi vào nhật ký kiểm toán."
+        ),
     )

@@ -170,6 +170,15 @@ PERMISSIONS: dict[str, Rule] = {
     "list_cabin_orders": frozenset({Role.RTG_OPERATOR}),
     "start_work_order": frozenset({Role.RTG_OPERATOR}),
     "complete_work_order": frozenset({Role.RTG_OPERATOR}),
+    # FR-15 (PRD §6; story 4.7 phần A): báo sự cố ở cabin chỉ Lái RTG (r: phân công ca
+    # hiện tại trên RTG của lệnh, hoặc người đã bấm Bắt đầu; `operations.services`
+    # kiểm). "Cần xử lý" (D1): Điều độ/Quản trị, Quản lý xem. Bộ chọn ô và "Chọn ô
+    # mới" cho lệnh tạm dừng chỉ Điều độ/Quản trị.
+    "report_incident": frozenset({Role.RTG_OPERATOR}),
+    "list_attention": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    "list_target_slots": frozenset({Role.DISPATCHER_ADMIN}),
+    "check_target_slot": frozenset({Role.DISPATCHER_ADMIN}),
+    "retarget_work_order": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

@@ -196,6 +196,11 @@ def test_current_rows():
         "list_cabin_orders": frozenset({Role.RTG_OPERATOR}),
         "start_work_order": frozenset({Role.RTG_OPERATOR}),
         "complete_work_order": frozenset({Role.RTG_OPERATOR}),
+        "report_incident": frozenset({Role.RTG_OPERATOR}),
+        "list_attention": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "list_target_slots": frozenset({Role.DISPATCHER_ADMIN}),
+        "check_target_slot": frozenset({Role.DISPATCHER_ADMIN}),
+        "retarget_work_order": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -738,6 +743,35 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "complete_work_order": (
         "post",
         "/api/work-orders/999999999/complete",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Báo sự cố, "Cần xử lý", chọn ô mới (story 4.7 phần A). Không gửi Idempotency-Key,
+    # thiếu mọi trường: 422, không đổi lệnh nào.
+    "report_incident": (
+        "post",
+        "/api/work-orders/999999999/incident",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Chưa có lệnh: danh sách rỗng (chỉ đọc).
+    "list_attention": ("get", "/api/work-orders/attention", None, HTTPStatus.OK),
+    # Không có lệnh: 404 (chỉ đọc).
+    "list_target_slots": (
+        "get",
+        "/api/work-orders/999999999/target-slots?block=F5&bay=31",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    "check_target_slot": (
+        "get",
+        "/api/work-orders/999999999/target-slots/check?slot=F5-31-1-1",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    "retarget_work_order": (
+        "post",
+        "/api/work-orders/999999999/retarget",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),

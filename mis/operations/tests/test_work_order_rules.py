@@ -150,6 +150,10 @@ def test_reason_codes():
         "BURIED",
         "CASCADE",
         *(f"HC_{number}" for number in range(1, 9)),
+        # Sự cố cabin (story 4.7).
+        "INCIDENT_SLOT_TAKEN",
+        "INCIDENT_WRONG_POSITION",
+        "INCIDENT_OTHER",
     }
     assert hc_reason_code("HC-5") is ReasonCode.HC_5
 

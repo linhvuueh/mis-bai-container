@@ -300,3 +300,58 @@ def test_bay_claims_carry_the_leaving_order():
         (1, 42),
         (2, None),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Lệnh có sẵn (story 4.7 phần A): `evaluate_order_slots`, `evaluate_order_slot`.
+# ---------------------------------------------------------------------------
+
+OWN_ORDER = 77
+OTHER_ORDER = 88
+
+
+def test_own_reservation_is_left_out_but_others_still_count():
+    moving = box("F5-31-2-1", leaving_order_id=OWN_ORDER)
+    create_claim(moving, "F6-12-1-1", "RESERVED", seq=500, holder_order_id=OWN_ORDER)
+    box("F6-12-2-1", "RESERVED", seq=501, holder_order_id=OTHER_ORDER)
+
+    cells = by_code(
+        services.evaluate_order_slots(OWN_ORDER, moving.pk, "F6", 12, leaving=True),
+    )
+
+    own = cells["F6-12-1-1"]
+    assert own.state is SlotState.EMPTY
+    assert own.eligible
+    assert own.rests_on is None
+    # Ô ngay trên ô giữ chỗ cũ của chính lệnh: không còn chỗ tựa.
+    assert codes(cells["F6-12-1-2"]) == ["HC-2"]
+    assert codes(cells["F6-12-2-1"]) == ["HC-1"]
+    assert cells["F6-12-2-2"].rests_on == OTHER_ORDER
+    single = services.evaluate_order_slot(
+        OWN_ORDER,
+        moving.pk,
+        S("F6-12-1-1"),
+        leaving=True,
+    )
+    assert single == own
+    # Bộ chọn ô dời container (lệnh mới) vẫn thấy ô đó đang giữ chỗ.
+    assert codes(
+        by_code(services.evaluate_slots(moving.pk, "F6", 12))["F6-12-1-1"],
+    ) == [
+        "HC-1",
+    ]
+
+
+def test_source_is_leaving_only_when_asked():
+    moving = box("F5-31-2-1")
+
+    leaving = by_code(
+        services.evaluate_order_slots(OWN_ORDER, moving.pk, "F5", 31, leaving=True),
+    )
+    staying = by_code(
+        services.evaluate_order_slots(OWN_ORDER, moving.pk, "F5", 31, leaving=False),
+    )
+
+    assert codes(leaving["F5-31-2-2"]) == ["HC-2"]
+    assert staying["F5-31-2-2"].eligible
+    assert staying["F5-31-2-1"].state is SlotState.SOURCE
