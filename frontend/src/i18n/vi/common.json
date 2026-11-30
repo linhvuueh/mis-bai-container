@@ -1525,6 +1525,26 @@
         "third": "ở vị trí thứ 3",
         "queue": "trong hàng đợi"
       }
+    },
+    "incident": {
+      "report": "Báo sự cố",
+      "title": "Báo sự cố · {{code}}",
+      "kindLegend": "Loại sự cố",
+      "kind": {
+        "SLOT_TAKEN": "Ô đích đã có container",
+        "WRONG_POSITION": "Container không đúng vị trí",
+        "OTHER": "Khác"
+      },
+      "noteLabel": "Ghi chú",
+      "noteHint": "Gửi kèm báo sự cố cho Điều độ. Tối đa {{max}} ký tự.",
+      "notePlaceholder": "Ví dụ: Ô đích có container lạ, không đọc được số.",
+      "cancel": "Hủy",
+      "submit": "Gửi báo sự cố",
+      "submitting": "Đang gửi…",
+      "needKind": "Chọn loại sự cố.",
+      "needNote": "Cần ghi chú cho sự cố Khác.",
+      "announce": "Đã báo sự cố {{code}}. Lệnh tạm dừng, chờ Điều độ chọn ô mới.",
+      "paused": "Tạm dừng · chờ Điều độ chọn ô mới"
     }
   },
   "queue": {

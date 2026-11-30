@@ -1,23 +1,51 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
 import { OctagonX } from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+  type Ref,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   completeWorkOrder,
+  reportIncident,
   startWorkOrder,
   type CabinActionIn,
   type CabinActionOut,
   type CabinOrderOut,
   type CabinOrdersOut,
+  type IncidentIn,
+  type IncidentOut,
 } from '@/client'
 import { Banner } from '@/components/ui/banner'
 import { Button } from '@/components/ui/button'
-import { FieldActions, FieldPrimaryButton } from '@/components/ui/field-actions'
+import { FieldActions, FieldExceptionButton, FieldPrimaryButton } from '@/components/ui/field-actions'
 import { Freshness } from '@/components/ui/freshness'
 import { LoadError } from '@/components/ui/load-error'
 import { OrderCard, OrderPreviewList } from '@/components/ui/order-card'
+import { RadioGroup } from '@/components/ui/radio-group'
+import { REASON_MAX_LENGTH, ReasonField } from '@/components/ui/reason-field'
+import {
+  canReportIncident,
+  incidentAnnouncement,
+  incidentBody,
+  incidentErrorView,
+  incidentKinds,
+  incidentOutcome,
+  noteRequired,
+  reportButton,
+  SUBMIT_NOTE_KEYS,
+  submitButton,
+  type IncidentErrorView,
+  type IncidentForm,
+} from '@/features/cabin/cabin-incident'
 import {
   actionErrorView,
   applyOutcome,
@@ -36,6 +64,7 @@ import {
   newOrdersMessage,
   outcomeCabin,
   receiveCabin,
+  receiveOwnCabin,
   releaseCabin,
   type CabinLiveView,
   type NewOrdersMessage,
@@ -51,7 +80,7 @@ import type { ApiError } from '@/lib/errors'
 import { formatInteger } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
-import { updatePolledQueryData } from '@/lib/polled-query'
+import { POLL_INTERVAL_MS, updatePolledQueryData } from '@/lib/polled-query'
 import { useServerNow } from '@/lib/server-clock'
 import { useWakeLock } from '@/lib/wake-lock'
 
@@ -72,7 +101,7 @@ import { useWakeLock } from '@/lib/wake-lock'
 //   giữ RTG (nếu còn) vẫn hiện dưới dải để làm xong.
 // Lệnh tải lỗi trước lần dữ liệu đầu: "Không tải được hàng đợi lệnh." kèm "Thử lại".
 //
-// Nút chính (FieldActions + FieldPrimaryButton; "Báo sự cố" ở story 4.7): Đã phát hành → "Bắt đầu",
+// Nút chính (FieldActions + FieldPrimaryButton): Đã phát hành → "Bắt đầu",
 // Đang làm → "Hoàn thành", gửi `{target_version, rtg_id}` của lệnh qua `useAction` (Idempotency-Key).
 // Khi gửi: `pending`, chữ "Đang bắt đầu…"/"Đang hoàn thành…". Kết quả đổi trạng thái lệnh (STARTED,
 // DONE) thì nút mới khóa 1 giây (`aria-disabled`). Lệnh Tạm dừng: "Bắt đầu" `aria-disabled` kèm dòng lý
@@ -80,6 +109,27 @@ import { useWakeLock } from '@/lib/wake-lock'
 // đọc "Đã bắt đầu L-…", "Đã hoàn thành L-…" hoặc "L-… tạm dừng: {lý do}". Lỗi: dòng `role="alert"` cạnh
 // nút với câu của máy chủ (ô đích đổi thì thêm "Ô đích vừa đổi, đã tải lại lệnh." và đọc lại; mạng/5xx
 // thì kèm "Thử lại" cùng key); lệnh hiện tại đổi sang lệnh khác thì dòng lỗi mất.
+//
+// Báo sự cố (story 4.7 phần B; FR-15, UX-DR51; luật thuần ở cabin-incident.ts): lệnh hiện tại Đã phát hành
+// hoặc Đang làm thì thanh đáy có nút ngoại lệ "Báo sự cố" (FieldExceptionButton, trên nút chính, cách 24px);
+// mất kết nối, đang gửi một thao tác, hoặc trong 1 giây khóa sau khi lệnh hiện tại đổi thì nút `aria-disabled`
+// (mất kết nối: dùng chung dòng "Mất kết nối, chưa gửi được."). Lệnh có ô đích trong bãi mới có loại "Ô đích
+// đã có container" (không có với LOAD, YARD_OUT). Bấm thì bước hai mở ngay trong trang (không modal), giữa thẻ hiện tại và
+// lệnh kế tiếp, theo mẫu "Từ chối" của G1: tiêu đề "Báo sự cố · L-…", nhóm radio cỡ hiện trường ba loại sự cố
+// (focus vào radio đầu khi mở), ô ghi chú (reason-field, ≤ 500 ký tự; "Khác" thì bắt buộc). Thanh đáy đổi
+// sang "Hủy" (ngoại lệ; đóng bước hai, trả focus về "Báo sự cố") và "Gửi báo sự cố" (chính; chưa chọn loại
+// hoặc "Khác" thiếu ghi chú, hay mất kết nối, thì `aria-disabled` kèm dòng lý do); "Bắt đầu"/"Hoàn thành"
+// không hiện. Gửi qua `useAction` (Idempotency-Key, khóa khi mất kết nối), thân `{kind, note, target_version,
+// rtg_id}`; đang gửi: "Đang gửi…", `aria-busy`. Thành công: bước hai đóng, lệnh sang Tạm dừng ngay
+// (`incidentOutcome` → `applyOutcome`), vùng `aria-live` đọc "Đã báo sự cố L-…. Lệnh tạm dừng, chờ Điều độ
+// chọn ô mới.", đọc lại lệnh ngay; lần đọc lại đó áp ngay kể cả khi đang giữ, không tính là lệnh mới
+// (`receiveOwnCabin`); lệnh hiện tại mới do máy chủ chọn thì nút khóa 1 giây như mọi lần đổi lệnh hiện tại.
+// Lỗi: dòng `role="alert"` trong bước hai với câu của máy chủ (ghi chú sai: dưới ô ghi chú; ô đích đổi: thêm
+// "Ô đích vừa đổi, đã tải lại lệnh." và đọc lại; sai trạng thái, 403: đọc lại; mạng/5xx: thêm "Thử lại" cùng
+// key; sửa lựa chọn sau lỗi đó thì lần gửi sau là yêu cầu mới). Lệnh hiện tại đổi sang lệnh khác, hoặc hết báo
+// sự cố được (vd. đã Tạm dừng), thì bước hai đóng, không gửi; focus đang ở trong thì về "Báo sự cố" hay nút
+// chính. Lần đọc lại "của chính mình" hết hạn sau 2 nhịp poll. Mọi lệnh
+// Tạm dừng (thẻ và dòng xem trước) mang chip-paused "Tạm dừng · chờ Điều độ chọn ô mới" (order-card.tsx).
 //
 // Phân công hoặc trạng thái RTG đổi trong lúc màn mở thì màn và header đổi theo ở lần poll kế tiếp
 // (≤ 5 giây), và vùng `aria-live="polite"` đọc đúng một câu (câu của trạng thái mới); dải bảo trì không
@@ -111,6 +161,9 @@ import { useWakeLock } from '@/lib/wake-lock'
 // Xoay ngang: nội dung bên trái, nút ở cột phải (FieldActions). Khối co theo bề rộng, chữ xuống dòng,
 // nên 320px không cuộn ngang; khoảng trống cuối nội dung bằng chiều cao thanh đáy.
 
+/** Sau "Báo sự cố", lần nhận có dữ liệu mới trong khoảng này mới là lần đọc lại của chính mình. */
+const OWN_READ_MS = 2 * POLL_INTERVAL_MS
+
 interface ActionVars {
   kind: CabinActionKind
   orderId: number
@@ -134,6 +187,20 @@ export function CabinScreen({ me }: { me: Me }) {
   const regionRef = useRef<HTMLDivElement>(null)
   const [live, setLive] = useState<CabinLiveView | null>(null)
   const [received, setReceived] = useState<CabinOrdersOut | undefined>(undefined)
+  // Sau "Báo sự cố" của chính mình: `updatedAt` của dữ liệu lệnh lúc có kết quả. Lần nhận đầu tiên có
+  // `updatedAt` khác (lần đọc lại từ máy chủ; dữ liệu đặt theo kết quả giữ `updatedAt` cũ) áp ngay, kể cả
+  // khi đang giữ, và không tính là lệnh mới. Hết hạn sau `OWN_READ_MS` (lần đọc lại lỗi hay bị hủy): lần
+  // poll sau đó là lần nhận thường.
+  const [ownSince, setOwnSince] = useState<number | null>(null)
+  const ordersUpdatedAt = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    ordersUpdatedAt.current = orders.updatedAt
+  })
+  useEffect(() => {
+    if (ownSince === null) return
+    const timer = window.setTimeout(() => setOwnSince(null), OWN_READ_MS)
+    return () => window.clearTimeout(timer)
+  }, [ownSince])
   const adopt = (view: CabinLiveView, previous: CabinLiveView | null) => {
     setLive(view)
     if (view.banner !== null && view.seq !== (previous?.seq ?? 0)) {
@@ -143,7 +210,9 @@ export function CabinScreen({ me }: { me: Me }) {
   const incoming = assigned ? orders.data : undefined
   if (incoming !== undefined && incoming !== received) {
     setReceived(incoming)
-    adopt(receiveCabin(live, incoming, hold.holding), live)
+    const own = ownSince !== null && orders.updatedAt !== ownSince
+    if (own) setOwnSince(null)
+    adopt(own ? receiveOwnCabin(live, incoming) : receiveCabin(live, incoming, hold.holding), live)
   } else if (incoming === undefined && !assigned && (live !== null || received !== undefined)) {
     setLive(null)
     setReceived(undefined)
@@ -159,6 +228,21 @@ export function CabinScreen({ me }: { me: Me }) {
           ? outcomeCabin(view, result, { IN_PROGRESS: t('cabin.status.IN_PROGRESS'), SUSPENDED: t('cabin.status.SUSPENDED') })
           : view,
       ),
+    [t],
+  )
+  /** Kết quả "Báo sự cố": lệnh sang Tạm dừng ngay trên bản đang hiện; lần đọc lại kế tiếp là của chính mình. */
+  const onIncident = useCallback(
+    (result: IncidentOut) => {
+      setLive((view) =>
+        view
+          ? outcomeCabin(view, incidentOutcome(result), {
+              IN_PROGRESS: t('cabin.status.IN_PROGRESS'),
+              SUSPENDED: t('cabin.status.SUSPENDED'),
+            })
+          : view,
+      )
+      setOwnSince(ordersUpdatedAt.current ?? 0)
+    },
     [t],
   )
 
@@ -287,6 +371,7 @@ export function CabinScreen({ me }: { me: Me }) {
               lost={lost}
               onAnnounce={announce}
               onOutcome={onOutcome}
+              onIncident={onIncident}
               onRefresh={orders.refresh}
             />
           ) : (
@@ -329,20 +414,29 @@ interface CabinOrdersProps {
   newIds: readonly number[]
   /** Câu của dải "Lệnh mới"; null là không có dải. */
   liveMessage: string | null
-  /** Vùng lệnh (thẻ, dải, dòng xem trước): chạm vào thì giữ danh sách. */
+  /** Vùng lệnh (thẻ, bước hai "Báo sự cố", dải, dòng xem trước): chạm vào thì giữ danh sách. */
   regionRef: Ref<HTMLDivElement>
   onRegionPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
   /** RTG đang bảo trì: dải bảo trì đã mang `data-cabin-state`. */
   maintenance: boolean
-  /** Mất kết nối (src/lib/connection.ts): nút chính và "Thử lại" `aria-disabled`, bộ gửi khóa. */
+  /** Mất kết nối (src/lib/connection.ts): nút chính, "Báo sự cố" và "Thử lại" `aria-disabled`, bộ gửi khóa. */
   lost: boolean
   onAnnounce: (text: string) => void
   /** Kết quả "Bắt đầu"/"Hoàn thành": áp ngay lên bản chụp đang hiện. */
   onOutcome: (result: CabinActionOut) => void
+  /** Kết quả "Báo sự cố": áp ngay lên bản chụp đang hiện; lần đọc lại kế tiếp là của chính mình. */
+  onIncident: (result: IncidentOut) => void
   onRefresh: () => void
 }
 
-/** Lệnh hiện tại, lệnh kế tiếp và thanh đáy với nút chính. */
+interface IncidentVars {
+  orderId: number
+  body: IncidentIn
+}
+
+const EMPTY_FORM: IncidentForm = { kind: '', note: '' }
+
+/** Lệnh hiện tại, bước hai "Báo sự cố", lệnh kế tiếp và thanh đáy. */
 function CabinOrders({
   current,
   next,
@@ -354,6 +448,7 @@ function CabinOrders({
   lost,
   onAnnounce,
   onOutcome,
+  onIncident,
   onRefresh,
 }: CabinOrdersProps) {
   const { t } = useTranslation()
@@ -362,18 +457,39 @@ function CabinOrders({
   const meta = useQuery(metaQuery)
   const noteId = useId()
   const offlineNoteId = useId()
+  const stepHeadingId = useId()
+  const formId = useId()
+  const submitNoteId = useId()
+  const statusLabels = { IN_PROGRESS: t('cabin.status.IN_PROGRESS'), SUSPENDED: t('cabin.status.SUSPENDED') }
 
   const [sending, setSending] = useState<CabinActionKind | null>(null)
   const [cooling, setCooling] = useState(false)
   const [failure, setFailure] = useState<{ orderId: number; kind: CabinActionKind; view: ActionErrorView } | null>(null)
 
+  // Bước hai "Báo sự cố": đang mở, lựa chọn, lỗi của lần gửi gần nhất (theo lệnh lúc gửi).
+  const [reporting, setReporting] = useState(false)
+  const [form, setForm] = useState<IncidentForm>(EMPTY_FORM)
+  const [incidentFailure, setIncidentFailure] = useState<{ orderId: number; view: IncidentErrorView } | null>(null)
+  const reportRef = useRef<HTMLButtonElement>(null)
+  const primaryRef = useRef<HTMLButtonElement>(null)
+  const stepRef = useRef<HTMLElement>(null)
+  // Bước hai vừa đóng ("Hủy", gửi được): trả focus về "Báo sự cố" (không còn thì nút chính) khi nút hiện lại.
+  const returnFocus = useRef(false)
+  // Focus đang ở trong bước hai: bước hai tự đóng (lệnh hiện tại đổi, hết báo sự cố được) thì focus không rơi
+  // về `body` mà về "Báo sự cố" hay nút chính.
+  const focusInStep = useRef(false)
+
   // Lệnh hiện tại đổi sang lệnh khác (làm xong, poll đổi thứ tự): dòng lỗi của lệnh cũ không còn đúng, và
-  // nút khóa 1 giây để một lần chạm đang tới không "Bắt đầu" nhầm lệnh vừa hiện.
+  // nút khóa 1 giây để một lần chạm đang tới không "Bắt đầu" nhầm lệnh vừa hiện. Bước hai "Báo sự cố" của
+  // lệnh cũ đóng, không gửi.
   const [seenOrderId, setSeenOrderId] = useState(current.id)
   if (current.id !== seenOrderId) {
     setSeenOrderId(current.id)
     setFailure(null)
     setCooling(true)
+    setReporting(false)
+    setForm(EMPTY_FORM)
+    setIncidentFailure(null)
   }
 
   // Khóa 1 giây sau khi trạng thái lệnh đổi: chạm đúp không nhảy sang bước sau.
@@ -382,6 +498,24 @@ function CabinOrders({
     const timer = window.setTimeout(() => setCooling(false), COOLDOWN_MS)
     return () => window.clearTimeout(timer)
   }, [cooling])
+
+  // Bước hai mở: focus vào radio đầu (control đầu của khối). Đóng bằng "Hủy" hoặc gửi được, hoặc tự đóng khi
+  // focus đang ở trong nó (focus rơi về `body`): focus về nút "Báo sự cố", không còn nút đó (lệnh vừa Tạm
+  // dừng) thì nút chính. Mở lại thì bỏ dấu cũ (vd. kết quả về sau khi bước hai đã tự đóng).
+  useEffect(() => {
+    if (reporting) {
+      returnFocus.current = false
+      focusInStep.current = false
+      stepRef.current?.querySelector<HTMLInputElement>('input[type="radio"]')?.focus()
+      return
+    }
+    const active = document.activeElement
+    const dropped = focusInStep.current && (active === null || active === document.body)
+    focusInStep.current = false
+    if (!returnFocus.current && !dropped) return
+    returnFocus.current = false
+    ;(reportRef.current ?? primaryRef.current)?.focus()
+  }, [reporting])
 
   const action = useAction<ActionVars, CabinActionOut>(
     ({ kind, orderId, body }, options) =>
@@ -395,7 +529,7 @@ function CabinOrders({
         // Bản đang hiện đổi ngay (kể cả khi đang giữ), rồi dữ liệu của query: lần nhận sau đó không khác gì.
         onOutcome(result)
         updatePolledQueryData<CabinOrdersOut>(queryClient, cabinKeys.orders, (value) =>
-          applyOutcome(value, result, { IN_PROGRESS: t('cabin.status.IN_PROGRESS'), SUSPENDED: t('cabin.status.SUSPENDED') }),
+          applyOutcome(value, result, statusLabels),
         )
         if (startsCooldown(result)) setCooling(true)
         const sentence = outcomeAnnouncement(result)
@@ -413,13 +547,60 @@ function CabinOrders({
     },
   )
 
+  const incident = useAction<IncidentVars, IncidentOut>(
+    ({ orderId, body }, options) => reportIncident({ path: { order_id: orderId }, body, ...options }),
+    {
+      onSuccess: (result) => {
+        returnFocus.current = true
+        setReporting(false)
+        setForm(EMPTY_FORM)
+        setIncidentFailure(null)
+        // Như "Bắt đầu" bị tạm dừng: bản đang hiện đổi ngay, rồi dữ liệu của query; lần đọc lại ngay sau đó
+        // (máy chủ đưa lệnh độc lập kế tiếp lên đầu) áp ngay, không tính là lệnh mới.
+        onIncident(result)
+        updatePolledQueryData<CabinOrdersOut>(queryClient, cabinKeys.orders, (value) =>
+          applyOutcome(value, incidentOutcome(result), statusLabels),
+        )
+        const sentence = incidentAnnouncement(result)
+        onAnnounce(t(sentence.key, sentence.values))
+        onRefresh()
+      },
+      onError: (error: ApiError, vars) => {
+        const view = incidentErrorView(error, isRetryable(error))
+        setIncidentFailure(view ? { orderId: vars.orderId, view } : null)
+        if (view?.field === null && view.view.reload) onRefresh()
+      },
+      // Mất kết nối: không gửi, không lưu báo sự cố để gửi sau.
+      locked: lost,
+    },
+  )
+
+  // Lệnh hiện tại (cùng lệnh) hết báo sự cố được (poll: Tạm dừng, xong, …) mà không có gì đang gửi: bước hai
+  // đóng, không gửi.
+  if (reporting && !incident.pending && !canReportIncident(current)) {
+    setReporting(false)
+    setForm(EMPTY_FORM)
+    setIncidentFailure(null)
+  }
+
   const button = primaryButton(current, { sending: action.pending ? sending : null, cooling, offline: lost })
   // Lỗi chỉ còn đúng khi lệnh và thao tác của nút vẫn như lúc gửi (poll có thể đã đưa lệnh sang Đang làm).
   const shownFailure =
     failure !== null && failure.orderId === current.id && failure.kind === button?.action ? failure.view : null
   const suspended = button?.blocked === 'suspended'
-  // Dòng "Mất kết nối, chưa gửi được." khi nút chính hoặc "Thử lại" đang khóa vì mất kết nối.
-  const offlineNote = lost && (button?.blocked === 'offline' || shownFailure?.retry === true)
+  // Bận: đang gửi một thao tác (kể cả báo sự cố vừa đóng bước hai), hoặc trong 1 giây khóa sau khi lệnh hiện
+  // tại hay trạng thái của nó đổi (một lần chạm đang tới không báo sự cố nhầm lệnh vừa hiện).
+  const report = reporting
+    ? null
+    : reportButton(current, { offline: lost, busy: action.pending || incident.pending || cooling })
+  // Dòng "Mất kết nối, chưa gửi được." khi nút chính, "Báo sự cố" hoặc "Thử lại" đang khóa vì mất kết nối.
+  const offlineNote =
+    lost && (button?.blocked === 'offline' || report?.blocked === 'offline' || shownFailure?.retry === true)
+
+  const submit = submitButton(form, { sending: incident.pending, offline: lost })
+  const shownIncident = reporting && incidentFailure?.orderId === current.id ? incidentFailure.view : null
+  const noteError = shownIncident?.field === 'note' ? shownIncident.message : undefined
+  const incidentAlert = shownIncident?.field === null ? shownIncident.view : null
 
   function run(kind: CabinActionKind) {
     if (lost || current.rtg_id === null) return
@@ -435,65 +616,179 @@ function CabinOrders({
     action.retry()
   }
 
-  const note =
-    suspended || shownFailure || offlineNote ? (
+  function openReport() {
+    if (report === null || report.blocked !== null) return
+    // Lần báo sự cố mới: không còn "Thử lại" của lần trước (có thể của lệnh khác).
+    incident.reset()
+    setFailure(null)
+    setForm(EMPTY_FORM)
+    setIncidentFailure(null)
+    setReporting(true)
+  }
+
+  function cancelReport() {
+    if (incident.pending) return
+    incident.reset()
+    setForm(EMPTY_FORM)
+    setIncidentFailure(null)
+    returnFocus.current = true
+    setReporting(false)
+  }
+
+  function changeForm(patch: Partial<IncidentForm>) {
+    if (incident.pending) return
+    setForm((previous) => ({ ...previous, ...patch }))
+    // Sửa lựa chọn sau lỗi mạng/5xx: "Thử lại" (gửi lựa chọn cũ) không còn đúng, lần gửi sau là yêu cầu
+    // mới. Lỗi của ô ghi chú cũng bỏ khi sửa.
+    if (incident.retryable || incidentFailure?.view.field === 'note') {
+      incident.reset()
+      setIncidentFailure(null)
+    }
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (lost || incident.pending || submit.notes.length > 0) return
+    if (incident.retryable) {
+      incident.retry()
+      return
+    }
+    if (form.kind === '' || current.rtg_id === null) return
+    setIncidentFailure(null)
+    incident.run({
+      orderId: current.id,
+      body: incidentBody(
+        { kind: form.kind, note: form.note },
+        { target_version: current.target_version, rtg_id: current.rtg_id },
+      ),
+    })
+  }
+
+  /** "Thử lại" trong bước hai: cùng Idempotency-Key, cùng thân. */
+  function retryIncident() {
+    if (lost || !incident.retryable || incident.pending) return
+    incident.retry()
+  }
+
+  const offlineLine = (
+    <p id={offlineNoteId} data-slot="cabin-offline" className="label-field text-pretty text-slate">
+      {t('cabin.connection.blocked')}
+    </p>
+  )
+
+  const note = reporting ? (
+    submit.notes.length > 0 ? (
       <div className="flex flex-col gap-2">
-        {suspended && (
-          <p id={noteId} data-slot="cabin-blocked" className="label-field text-pretty text-slate">
-            {t('cabin.action.suspended')}
-          </p>
-        )}
-        {shownFailure && (
-          <div role="alert" data-slot="cabin-action-error" className="flex flex-col gap-2">
-            <p className="body-field flex items-start gap-2 font-semibold text-destructive">
-              <OctagonX aria-hidden="true" className="mt-1 size-5 shrink-0" />
-              <span className="min-w-0 break-words">
-                {shownFailure.message}
-                {shownFailure.extraKey && <> {t(shownFailure.extraKey)}</>}
-              </span>
+        {submit.notes.map((item) =>
+          item === 'offline' ? (
+            <div key={item}>{offlineLine}</div>
+          ) : (
+            <p
+              key={item}
+              id={submitNoteId}
+              data-slot="cabin-incident-blocked"
+              data-note={item}
+              className="label-field text-pretty text-slate"
+            >
+              {t(SUBMIT_NOTE_KEYS[item])}
             </p>
-            {shownFailure.retry && (
-              <Button
-                type="button"
-                variant="secondary"
-                className="h-12"
-                pending={action.pending}
-                aria-disabled={lost || undefined}
-                aria-describedby={offlineNote ? offlineNoteId : undefined}
-                onClick={retry}
-              >
-                {action.pending ? t('cabin.action.retrying') : t('cabin.action.retry')}
-              </Button>
-            )}
-          </div>
-        )}
-        {offlineNote && (
-          <p id={offlineNoteId} data-slot="cabin-offline" className="label-field text-pretty text-slate">
-            {t('cabin.connection.blocked')}
-          </p>
+          ),
         )}
       </div>
     ) : undefined
+  ) : suspended || shownFailure || offlineNote ? (
+    <div className="flex flex-col gap-2">
+      {suspended && (
+        <p id={noteId} data-slot="cabin-blocked" className="label-field text-pretty text-slate">
+          {t('cabin.action.suspended')}
+        </p>
+      )}
+      {shownFailure && (
+        <div role="alert" data-slot="cabin-action-error" className="flex flex-col gap-2">
+          <p className="body-field flex items-start gap-2 font-semibold text-destructive">
+            <OctagonX aria-hidden="true" className="mt-1 size-5 shrink-0" />
+            <span className="min-w-0 break-words">
+              {shownFailure.message}
+              {shownFailure.extraKey && <> {t(shownFailure.extraKey)}</>}
+            </span>
+          </p>
+          {shownFailure.retry && (
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-12"
+              pending={action.pending}
+              aria-disabled={lost || undefined}
+              aria-describedby={offlineNote ? offlineNoteId : undefined}
+              onClick={retry}
+            >
+              {action.pending ? t('cabin.action.retrying') : t('cabin.action.retry')}
+            </Button>
+          )}
+        </div>
+      )}
+      {offlineNote && offlineLine}
+    </div>
+  ) : undefined
+
+  const submitDescribedBy =
+    submit.notes.map((item) => (item === 'offline' ? offlineNoteId : submitNoteId)).join(' ') || undefined
+
+  const exception = reporting ? (
+    <FieldExceptionButton
+      type="button"
+      data-slot="cabin-incident-cancel"
+      aria-disabled={incident.pending || undefined}
+      onClick={cancelReport}
+    >
+      {t('cabin.incident.cancel')}
+    </FieldExceptionButton>
+  ) : (
+    report && (
+      <FieldExceptionButton
+        ref={reportRef}
+        type="button"
+        data-slot="cabin-report"
+        aria-disabled={report.blocked !== null || undefined}
+        aria-describedby={report.blocked === 'offline' ? offlineNoteId : undefined}
+        onClick={openReport}
+      >
+        {t('cabin.incident.report')}
+      </FieldExceptionButton>
+    )
+  )
+
+  const primary = reporting ? (
+    <FieldPrimaryButton
+      ref={primaryRef}
+      type="submit"
+      form={formId}
+      data-slot="cabin-incident-submit"
+      pending={submit.pending}
+      aria-disabled={submit.notes.length > 0 || undefined}
+      aria-describedby={submitDescribedBy}
+    >
+      {t(submit.labelKey)}
+    </FieldPrimaryButton>
+  ) : (
+    button && (
+      <FieldPrimaryButton
+        ref={primaryRef}
+        type="button"
+        data-slot="cabin-primary"
+        data-action={button.action}
+        pending={button.pending}
+        aria-disabled={button.blocked !== null || undefined}
+        aria-describedby={suspended ? noteId : button.blocked === 'offline' ? offlineNoteId : undefined}
+        onClick={() => run(button.action)}
+      >
+        {t(button.labelKey)}
+      </FieldPrimaryButton>
+    )
+  )
 
   return (
-    <FieldActions
-      note={note}
-      primary={
-        button && (
-          <FieldPrimaryButton
-            type="button"
-            data-slot="cabin-primary"
-            data-action={button.action}
-            pending={button.pending}
-            aria-disabled={button.blocked !== null || undefined}
-            aria-describedby={suspended ? noteId : button.blocked === 'offline' ? offlineNoteId : undefined}
-            onClick={() => run(button.action)}
-          >
-            {t(button.labelKey)}
-          </FieldPrimaryButton>
-        )
-      }
-    >
+    <FieldActions note={note} exception={exception} primary={primary}>
       <div
         ref={regionRef}
         data-slot="cabin-orders"
@@ -502,6 +797,76 @@ function CabinOrders({
         onPointerDown={onRegionPointerDown}
       >
         <OrderCard order={current} now={now} warningHours={meta.data?.cutoff_warning_hours} newIds={newIds} />
+        {reporting && (
+          <section
+            ref={stepRef}
+            aria-labelledby={stepHeadingId}
+            data-slot="cabin-incident"
+            className="flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-panel p-4"
+            onFocus={() => {
+              focusInStep.current = true
+            }}
+            onBlur={(event) => {
+              // Focus sang chỗ khác trên trang; phần tử bị gỡ (bước hai tự đóng) thì `relatedTarget` rỗng.
+              const to = event.relatedTarget
+              if (to instanceof Node && !event.currentTarget.contains(to)) focusInStep.current = false
+            }}
+          >
+            <h2 id={stepHeadingId} className="body-field font-semibold break-words text-ink">
+              {t('cabin.incident.title', { code: current.code })}
+            </h2>
+            <form id={formId} noValidate onSubmit={handleSubmit} className="flex min-w-0 flex-col gap-4">
+              <RadioGroup
+                name={`${formId}-loai`}
+                legend={t('cabin.incident.kindLegend')}
+                required
+                size="field"
+                options={incidentKinds(current.kind).map((value) => ({
+                  value,
+                  label: t(`cabin.incident.kind.${value}`),
+                }))}
+                value={form.kind}
+                onChange={(kind) => changeForm({ kind })}
+              />
+              <ReasonField
+                name="note"
+                size="field"
+                label={t('cabin.incident.noteLabel')}
+                required={noteRequired(form.kind)}
+                hint={t('cabin.incident.noteHint', { max: REASON_MAX_LENGTH })}
+                placeholder={t('cabin.incident.notePlaceholder')}
+                value={form.note}
+                onChange={(value) => changeForm({ note: value })}
+                error={noteError}
+                readOnly={incident.pending}
+              />
+            </form>
+            {incidentAlert && (
+              <div role="alert" data-slot="cabin-incident-error" className="flex flex-col gap-2">
+                <p className="body-field flex items-start gap-2 font-semibold text-destructive">
+                  <OctagonX aria-hidden="true" className="mt-1 size-5 shrink-0" />
+                  <span className="min-w-0 break-words">
+                    {incidentAlert.message}
+                    {incidentAlert.extraKey && <> {t(incidentAlert.extraKey)}</>}
+                  </span>
+                </p>
+                {incidentAlert.retry && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="h-12"
+                    pending={incident.pending}
+                    aria-disabled={lost || undefined}
+                    aria-describedby={submit.notes.includes('offline') ? offlineNoteId : undefined}
+                    onClick={retryIncident}
+                  >
+                    {incident.pending ? t('cabin.action.retrying') : t('cabin.action.retry')}
+                  </Button>
+                )}
+              </div>
+            )}
+          </section>
+        )}
         {liveMessage && (
           <Banner variant="info" compact field announce={false} data-live="new-orders">
             {liveMessage}

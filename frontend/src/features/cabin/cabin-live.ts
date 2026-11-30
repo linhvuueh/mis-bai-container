@@ -30,7 +30,8 @@ import { applyOutcome, type OutcomeStatusLabels } from './cabin-orders.ts'
 //   rời danh sách hoặc đã lên vị trí hiện tại (lệnh vào thẳng vị trí hiện tại thì dải vẫn giữ), hoặc khi
 //   màn gọi `dismissBanner` (lần chạm kế tiếp ngoài vùng giữ).
 // - Kết quả "Bắt đầu"/"Hoàn thành" của chính Lái RTG (`outcomeCabin`) áp ngay, kể cả khi đang giữ;
-//   không tính là lệnh mới, không đọc câu "Lệnh mới".
+//   không tính là lệnh mới, không đọc câu "Lệnh mới". "Báo sự cố" (story 4.7 phần B) cũng vậy, và lần đọc
+//   lại ngay sau đó (`receiveOwnCabin`) cũng áp ngay, không tính là lệnh mới.
 //
 // Không gọi API, không đọc i18n: trả khóa dịch kèm giá trị, màn tự dịch.
 
@@ -134,6 +135,15 @@ export function outcomeCabin(view: CabinLiveView, result: CabinActionOut, labels
   const after = applyOutcome(data, result, labels)
   if (after === data) return view
   return settle(view, applyQueue(view.queue, snapshotOf(after, null)), true)
+}
+
+/** Lần đọc lại ngay sau "Báo sự cố" của chính Lái RTG (story 4.7 phần B): máy chủ đã đưa lệnh độc lập kế
+ *  tiếp lên đầu; áp ngay kể cả khi đang giữ, không tính là lệnh mới (không dải, không câu, không chip "Mới").
+ *  Đổi RTG thì như lần tải đầu. */
+export function receiveOwnCabin(view: CabinLiveView | null, data: CabinOrdersOut): CabinLiveView {
+  const key = data.rtg_code ?? ''
+  if (view === null || view.queue.key !== key) return receiveCabin(view, data, false)
+  return settle(view, applyQueue(view.queue, snapshotOf(data, view.queue.snapshot.rows)), true)
 }
 
 /** Lần chạm kế tiếp ngoài vùng giữ: dải "Lệnh mới" mất (chip "Mới" giữ nguyên). */

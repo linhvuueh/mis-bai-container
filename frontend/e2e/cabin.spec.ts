@@ -12,7 +12,14 @@ import {
   type Route,
 } from '@playwright/test'
 
-import type { CabinActionOut, CabinOrderOut, CabinOrdersOut, MeShiftOut, OrderStatus } from '../src/client/types.gen.ts'
+import type {
+  CabinActionOut,
+  CabinOrderOut,
+  CabinOrdersOut,
+  IncidentOut,
+  MeShiftOut,
+  OrderStatus,
+} from '../src/client/types.gen.ts'
 import { COOLDOWN_MS } from '../src/features/cabin/cabin-orders.ts'
 import { currentShift } from '../src/features/cabin/shift-label.ts'
 import { containerCheckDigit } from '../src/lib/container-number.ts'
@@ -44,6 +51,12 @@ import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK, RTG_SHIFT_LOCK } 
 // hoàn thành của chính mình, lần đầu, dải mất; khung 320 có dải. Đổi `mock.data` lúc chạy, giờ trôi bằng
 // `page.clock` (nhịp poll 3 giây, bỏ giữ 1 giây sau khi thả tay), chạm bằng `page.mouse`.
 //
+// I/O Matrix story 4.7 phần B (giả, không ghi CSDL): bước "Báo sự cố" (POST /api/work-orders/{id}/incident giả,
+// `mock.onIncident`): mở bước hai, gửi được (kèm đang chạm danh sách, chạm đúp chỉ một POST), "Khác" thiếu
+// ghi chú (và 422 tại `note`), hủy, ô đích đổi, mất kết nối, lệnh đang làm, lệnh tạm dừng, lỗi mạng/5xx, sai
+// trạng thái/403, lệnh hiện tại đổi khi bước hai mở; khung 320 và xoay ngang khi bước hai mở. Chip của lệnh
+// Tạm dừng là "Tạm dừng · chờ Điều độ chọn ô mới" ở mọi test.
+//
 // Mỗi vai trò đăng nhập một lần mỗi worker (`sessionOf`). Chữ giao diện đọc từ file dịch.
 
 const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
@@ -73,6 +86,20 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       many: string
       new: string
       position: Record<'current' | 'next' | 'second' | 'third' | 'queue', string>
+    }
+    incident: {
+      report: string
+      title: string
+      kindLegend: string
+      kind: Record<'SLOT_TAKEN' | 'WRONG_POSITION' | 'OTHER', string>
+      noteLabel: string
+      cancel: string
+      submit: string
+      submitting: string
+      needKind: string
+      needNote: string
+      announce: string
+      paused: string
     }
   }
   loadError: { retry: string }
@@ -260,6 +287,23 @@ function actionJson(
   }
 }
 
+/** Phản hồi 200 của POST …/incident: lệnh đã Tạm dừng. */
+function incidentJson(of: CabinOrderOut): IncidentOut {
+  return {
+    order: {
+      id: of.id,
+      code: of.code,
+      kind: of.kind,
+      container: of.container,
+      rtg_code: MOCK_RTG,
+      status: 'SUSPENDED',
+      target: of.target,
+      target_source: of.target_source,
+      version: of.version + 1,
+    },
+  }
+}
+
 function errorJson(code: string, message: string) {
   return { code, message, fields: {} }
 }
@@ -279,7 +323,7 @@ function shiftJson(rtgStatus: MeShiftOut['rtg_status'] = 'ACTIVE'): MeShiftOut {
 }
 
 interface ActionCall {
-  kind: 'start' | 'complete'
+  kind: 'start' | 'complete' | 'incident'
   id: number
   key: string
   body: unknown
@@ -307,9 +351,11 @@ interface CabinMock {
   calls: ActionCall[]
   onStart?: ActionHandler
   onComplete?: ActionHandler
+  /** POST /api/work-orders/{id}/incident (story 4.7 phần B). */
+  onIncident?: ActionHandler
 }
 
-/** GET /api/me (thật, thay `shift`), GET /api/cabin/orders và POST start/complete giả. */
+/** GET /api/me (thật, thay `shift`), GET /api/cabin/orders và POST start/complete/incident giả. */
 async function mockCabin(page: Page, data: CabinOrdersOut, shift: MeShiftOut | null = shiftJson()): Promise<CabinMock> {
   const mock: CabinMock = { shift, data, reads: 0, failReads: 0, failMe: 0, hold: null, offline: false, posts: 0, calls: [] }
   page.on('request', (request) => {
@@ -349,7 +395,7 @@ async function mockCabin(page: Page, data: CabinOrdersOut, shift: MeShiftOut | n
     },
   )
   await page.route(
-    (url) => /^\/api\/work-orders\/\d+\/(start|complete)$/.test(url.pathname),
+    (url) => /^\/api\/work-orders\/\d+\/(start|complete|incident)$/.test(url.pathname),
     async (route) => {
       const request = route.request()
       const [, , , id, kind] = new URL(request.url()).pathname.split('/')
@@ -361,7 +407,7 @@ async function mockCabin(page: Page, data: CabinOrdersOut, shift: MeShiftOut | n
       }
       mock.calls.push(call)
       if (mock.offline) return route.abort('internetdisconnected').catch(() => {})
-      const handler = call.kind === 'start' ? mock.onStart : mock.onComplete
+      const handler = { start: mock.onStart, complete: mock.onComplete, incident: mock.onIncident }[call.kind]
       if (handler) return handler(route, call)
       return route.abort()
     },
@@ -470,7 +516,7 @@ test('có lệnh: thẻ lệnh hiện tại (loại · mã, chip trạng thái, 
     )
   }
   await expect(previews(page).nth(0).locator('[data-slot=chip]')).toHaveCount(0)
-  await expect(previews(page).nth(1).locator('[data-slot=chip][data-variant=paused]')).toHaveText('Tạm dừng')
+  await expect(previews(page).nth(1).locator('[data-slot=chip][data-variant=paused]')).toHaveText(cab.incident.paused)
   await expect(previews(page).nth(2).locator('[data-slot=chip]')).toHaveCount(0)
   // Chỉ để xem: không có gì bấm hay focus được trong dòng.
   await expect(page.locator('[data-slot=order-next]').locator('a, button, input, [tabindex]')).toHaveCount(0)
@@ -560,7 +606,7 @@ test('bắt đầu, bị đè (200 SUSPENDED, BURIED): chip-paused và câu lý 
   }
   await primary(page).click()
 
-  await expect(statusChip(page)).toHaveText('Tạm dừng')
+  await expect(statusChip(page)).toHaveText(cab.incident.paused)
   await expect(statusChip(page)).toHaveAttribute('data-variant', 'paused')
   await expect(card(page).locator('[data-slot=order-issue]')).toHaveText(REASON)
   await expect(primary(page)).toHaveText(cab.action.start)
@@ -1587,7 +1633,7 @@ test('đổi nội dung: lý do, ô đích hay trạng thái một dòng đổi 
   )
   await expect(card(page).locator('[data-slot=priority-reason]')).toHaveText('Lý do mới.')
   await expect(card(page).locator('[data-slot=order-target]')).toHaveText('F6-40-4-1')
-  await expect(previews(page).nth(0).locator('[data-slot=chip][data-variant=paused]')).toHaveText('Tạm dừng')
+  await expect(previews(page).nth(0).locator('[data-slot=chip][data-variant=paused]')).toHaveText(cab.incident.paused)
   expect(await previewIds(page)).toEqual(['932', '933'])
   await expect(liveBanner(page)).toHaveCount(0)
   await expect(liveRegion(page)).toHaveText('')
@@ -1656,6 +1702,457 @@ test('dải mất: lệnh trong dải lên vị trí hiện tại ở lần áp 
   await expect(liveBanner(page)).toHaveCount(0)
   await expect(page.locator('[data-slot=order-preview][data-new]')).toHaveCount(2)
   expect(mock.calls).toEqual([])
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// I/O Matrix story 4.7 phần B: bước "Báo sự cố" (giả)
+// ---------------------------------------------------------------------------------------
+
+const reportButton = (page: Page) => page.locator('[data-slot=cabin-report]')
+const incidentStep = (page: Page) => page.locator('[data-slot=cabin-incident]')
+const incidentSubmit = (page: Page) => page.locator('[data-slot=cabin-incident-submit]')
+const incidentCancel = (page: Page) => page.locator('[data-slot=cabin-incident-cancel]')
+const incidentError = (page: Page) => page.locator('[data-slot=cabin-incident-error]')
+const incidentBlocked = (page: Page) => page.locator('[data-slot=cabin-incident-blocked]')
+const kindRadio = (page: Page, kind: keyof typeof cab.incident.kind) =>
+  incidentStep(page).getByRole('radio', { name: cab.incident.kind[kind], exact: true })
+const noteInput = (page: Page) => incidentStep(page).getByRole('textbox')
+/** Ô lựa chọn (nhãn bọc radio) của một loại sự cố. */
+const kindOption = (page: Page, kind: keyof typeof cab.incident.kind) =>
+  incidentStep(page)
+    .locator('label')
+    .filter({ has: page.getByRole('radio', { name: cab.incident.kind[kind], exact: true }) })
+
+test('mở bước hai: "Báo sự cố" (nút ngoại lệ ≥ 48px, cách nút chính ≥ 24px) mở bước hai ngay trên trang giữa thẻ và lệnh kế tiếp, focus radio đầu; thanh đáy "Hủy" + "Gửi báo sự cố" (aria-disabled, "Chọn loại sự cố."); "Hủy" đóng và trả focus', async ({
+  browser,
+}) => {
+  const current = orderJson(931)
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, [orderJson(932), orderJson(933)]))
+  await expect(reportButton(page)).toHaveText(cab.incident.report)
+  await expect(reportButton(page)).not.toHaveAttribute('aria-disabled')
+  await expect(reportButton(page)).toHaveAttribute('data-variant', 'exception')
+  // Nút ngoại lệ ở trên nút chính, cao ≥ 48px, cách ≥ 24px (spacing.6).
+  const exception = await box(reportButton(page))
+  const main = await box(primary(page))
+  expect(exception.height).toBeGreaterThanOrEqual(48)
+  expect(main.y - (exception.y + exception.height), 'khoảng cách hai nút').toBeGreaterThanOrEqual(24)
+
+  await reportButton(page).click()
+  await expect(incidentStep(page)).toBeVisible()
+  await expect(incidentStep(page).getByRole('heading', { level: 2 })).toHaveText(fill(cab.incident.title, { code: 'L-0931' }))
+  await expect(incidentStep(page)).toHaveAttribute('aria-labelledby', /.+/)
+  await expect(kindRadio(page, 'SLOT_TAKEN')).toBeFocused()
+  await expect(incidentStep(page).getByRole('radio')).toHaveCount(3)
+  for (const kind of ['SLOT_TAKEN', 'WRONG_POSITION', 'OTHER'] as const) {
+    await expect(kindRadio(page, kind)).not.toBeChecked()
+    // Ô lựa chọn (nhãn bọc radio) cao ≥ 48px.
+    const option = await box(kindOption(page, kind))
+    expect(option.height, kind).toBeGreaterThanOrEqual(48)
+  }
+  // Ghi chú tùy chọn khi chưa chọn "Khác": nhãn không kèm "(bắt buộc)".
+  await expect(incidentStep(page).getByLabel(cab.incident.noteLabel, { exact: true })).toHaveAttribute('maxlength', '500')
+  await expect(noteInput(page)).toHaveAttribute('placeholder', /^Ví dụ: /)
+  // Không modal: bước hai nằm giữa thẻ hiện tại và lệnh kế tiếp.
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const cardBox = await box(card(page))
+  const stepBox = await box(incidentStep(page))
+  const nextBox = await box(page.locator('[data-slot=order-next]'))
+  expect(stepBox.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height)
+  expect(stepBox.y + stepBox.height).toBeLessThanOrEqual(nextBox.y)
+
+  // Thanh đáy: "Hủy" (ngoại lệ) và "Gửi báo sự cố" (chính); "Bắt đầu" và "Báo sự cố" không hiện.
+  await expect(primary(page)).toHaveCount(0)
+  await expect(reportButton(page)).toHaveCount(0)
+  await expect(incidentCancel(page)).toHaveText(cab.incident.cancel)
+  await expect(incidentSubmit(page)).toHaveText(cab.incident.submit)
+  await expect(incidentSubmit(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(incidentBlocked(page)).toHaveText(cab.incident.needKind)
+  await expect(incidentSubmit(page)).toHaveAccessibleDescription(cab.incident.needKind)
+  await incidentSubmit(page).click({ force: true })
+  await page.waitForTimeout(200)
+  expect(mock.posts).toBe(0)
+
+  // "Hủy": đóng, focus về "Báo sự cố", nút chính trở lại; mở lại thì lựa chọn cũ đã bỏ.
+  await kindRadio(page, 'WRONG_POSITION').check()
+  await incidentCancel(page).click()
+  await expect(incidentStep(page)).toHaveCount(0)
+  await expect(reportButton(page)).toBeFocused()
+  await expect(primary(page)).toHaveText(cab.action.start)
+  await reportButton(page).click()
+  await expect(kindRadio(page, 'WRONG_POSITION')).not.toBeChecked()
+  expect(mock.calls).toEqual([])
+  await context.close()
+})
+
+test('"Báo sự cố" khóa khi đang gửi "Bắt đầu" và trong 1 giây sau khi trạng thái lệnh đổi: aria-disabled, chạm (kể cả cưỡng) không mở bước hai; hết khóa thì mở được', async ({
+  browser,
+}) => {
+  const current = orderJson(931)
+  const next = [orderJson(932)]
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, next), PHONE, undefined, true)
+  const answer = gate()
+  mock.onStart = async (route) => {
+    await answer.promise
+    mock.data = ordersJson({ ...current, status: 'IN_PROGRESS', status_label: 'Đang làm', started_by_me: true }, next)
+    await route.fulfill({ json: actionJson('STARTED', current) })
+  }
+  await expect(reportButton(page)).not.toHaveAttribute('aria-disabled')
+  // Giờ đứng yên: 1 giây khóa chỉ hết khi test cho đồng hồ chạy.
+  await pauseClock(page)
+
+  await primary(page).click()
+  await expect(primary(page)).toHaveText(cab.action.starting)
+  await expect(reportButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await reportButton(page).click({ force: true })
+  await page.waitForTimeout(200)
+  await expect(incidentStep(page)).toHaveCount(0)
+
+  answer.open()
+  await expect(primary(page)).toHaveText(cab.action.complete)
+  await expect(reportButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await reportButton(page).click({ force: true })
+  await page.waitForTimeout(200)
+  await expect(incidentStep(page)).toHaveCount(0)
+  await page.clock.runFor(COOLDOWN_MS)
+  await expect(reportButton(page)).not.toHaveAttribute('aria-disabled')
+  await reportButton(page).click()
+  await expect(incidentStep(page)).toBeVisible()
+  expect(mock.calls).toHaveLength(1)
+  await context.close()
+})
+
+test('gửi được (đang chạm danh sách): một POST kèm Idempotency-Key dù chạm đúp, "Đang gửi…" aria-busy giữ cỡ; bước hai đóng, câu "Đã báo sự cố …", lệnh độc lập kế tiếp lên đầu ngay (không chờ bỏ giữ, không dải "Lệnh mới"), lệnh bị dừng có chip "Tạm dừng · chờ Điều độ chọn ô mới"; nút khóa 1 giây', async ({
+  browser,
+}) => {
+  const current = orderJson(931, 'RELEASED', { target_version: 3 })
+  const next = [orderJson(932), orderJson(933)]
+  const { context, page, mock, vibrations } = await openLive(browser, ordersJson(current, next))
+  const answer = gate()
+  const reread = gate()
+  mock.onIncident = async (route) => {
+    await answer.promise
+    // Lần đọc lại ngay sau kết quả chờ tới khi test mở: thấy được trạng thái ngay sau kết quả.
+    mock.hold = reread.promise
+    mock.data = ordersJson(orderJson(932), [
+      orderJson(931, 'SUSPENDED', { target_version: 3, issue: 'Ô đích đã có container.' }),
+      orderJson(933),
+    ])
+    await route.fulfill({ json: incidentJson(current) })
+  }
+  await expect(reportButton(page)).toBeVisible()
+  await pauseClock(page)
+
+  // Chạm danh sách rồi thả: còn giữ tới 1 giây sau (đồng hồ dừng).
+  await pressOn(page, card(page))
+  await page.mouse.up()
+  await reportButton(page).click()
+  await kindRadio(page, 'SLOT_TAKEN').check()
+  await expect(incidentSubmit(page)).not.toHaveAttribute('aria-disabled')
+  await expect(incidentBlocked(page)).toHaveCount(0)
+  const before = await box(incidentSubmit(page))
+  await incidentSubmit(page).click()
+  await expect(incidentSubmit(page)).toHaveText(cab.incident.submitting)
+  await expect(incidentSubmit(page)).toHaveAttribute('aria-busy', 'true')
+  await expect(incidentCancel(page)).toHaveAttribute('aria-disabled', 'true')
+  const during = await box(incidentSubmit(page))
+  expect([during.width, during.height]).toEqual([before.width, before.height])
+  // Chạm đúp trong lúc gửi: không có POST thứ hai.
+  await incidentSubmit(page).click({ force: true })
+  await incidentSubmit(page).click({ force: true })
+  expect(mock.calls).toHaveLength(1)
+
+  answer.open()
+  await expect(incidentStep(page)).toHaveCount(0)
+  await expect(liveRegion(page)).toHaveText(fill(cab.incident.announce, { code: 'L-0931' }))
+  // Ngay sau kết quả (lần đọc lại chưa về): lệnh tạm dừng tại chỗ, nút chính nhận focus.
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await expect(statusChip(page)).toHaveAttribute('data-variant', 'paused')
+  await expect(statusChip(page)).toHaveText(cab.incident.paused)
+  await expect(reportButton(page)).toHaveCount(0)
+  await expect(primary(page)).toBeFocused()
+
+  // Lần đọc lại: áp ngay dù vẫn đang giữ (đồng hồ mới chạy 50ms trong 1 giây giữ).
+  mock.hold = null
+  reread.open()
+  await expect.poll(async () => {
+    await page.clock.runFor(10)
+    return card(page).getAttribute('data-order-id')
+  }).toBe('932')
+  expect(await previewIds(page)).toEqual(['931', '933'])
+  await expect(previews(page).nth(0).locator('[data-slot=chip][data-variant=paused]')).toHaveText(cab.incident.paused)
+  await expect(liveBanner(page)).toHaveCount(0)
+  await expect(page.locator('[data-new]')).toHaveCount(0)
+  await expect(liveRegion(page)).toHaveText(fill(cab.incident.announce, { code: 'L-0931' }))
+  expect(await vibrations()).toEqual([])
+  // Lệnh hiện tại mới: nút khóa 1 giây; "Báo sự cố" hiện lại cho L-0932.
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(reportButton(page)).toBeVisible()
+  await expect(reportButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await page.clock.runFor(COOLDOWN_MS)
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+  await expect(reportButton(page)).not.toHaveAttribute('aria-disabled')
+
+  expect(mock.posts).toBe(1)
+  expect(mock.calls).toEqual([
+    {
+      kind: 'incident',
+      id: 931,
+      key: expect.stringMatching(UUID),
+      body: { kind: 'SLOT_TAKEN', note: null, target_version: 3, rtg_id: MOCK_RTG_ID },
+    },
+  ])
+  await context.close()
+})
+
+test('"Khác" thiếu ghi chú: "Gửi báo sự cố" aria-disabled kèm "Cần ghi chú cho sự cố Khác.", chạm không gửi; có ghi chú thì gửi kèm ghi chú; 422 tại `note` hiện dưới ô ghi chú, sửa thì mất', async ({
+  browser,
+}) => {
+  const current = orderJson(931)
+  const { context, page, mock } = await openCabin(browser, ordersJson(current))
+  const NOTE_ERROR = 'Ghi chú tối đa 500 ký tự.'
+  mock.onIncident = async (route) =>
+    route.fulfill({
+      status: 422,
+      json: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.', fields: { note: [NOTE_ERROR] } },
+    })
+  await reportButton(page).click()
+  await kindRadio(page, 'OTHER').check()
+  // "Khác": ghi chú bắt buộc.
+  await expect(incidentStep(page).getByLabel(`${cab.incident.noteLabel} ${common.form.required}`, { exact: true })).toBeVisible()
+  await expect(incidentSubmit(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(incidentBlocked(page)).toHaveText(cab.incident.needNote)
+  await expect(incidentSubmit(page)).toHaveAccessibleDescription(cab.incident.needNote)
+  await incidentSubmit(page).click({ force: true })
+  await noteInput(page).fill('   ')
+  await expect(incidentSubmit(page)).toHaveAttribute('aria-disabled', 'true')
+  await noteInput(page).press('Enter')
+  await page.waitForTimeout(200)
+  expect(mock.posts).toBe(0)
+
+  await noteInput(page).fill('  Cẩu bị kẹt, không hạ được.  ')
+  await expect(incidentSubmit(page)).not.toHaveAttribute('aria-disabled')
+  await expect(incidentBlocked(page)).toHaveCount(0)
+  await incidentSubmit(page).click()
+  await expect(noteInput(page)).toHaveAttribute('aria-invalid', 'true')
+  await expect(incidentStep(page)).toContainText(NOTE_ERROR)
+  await expect(incidentError(page)).toHaveCount(0)
+  await expect(incidentStep(page)).toBeVisible()
+  await noteInput(page).fill('Cẩu bị kẹt.')
+  await expect(noteInput(page)).not.toHaveAttribute('aria-invalid')
+  expect(mock.calls).toHaveLength(1)
+  expect(mock.calls[0].body).toEqual({ kind: 'OTHER', note: 'Cẩu bị kẹt, không hạ được.', target_version: 1, rtg_id: MOCK_RTG_ID })
+  await context.close()
+})
+
+test('ô đích đổi (409 TARGET_CHANGED): câu máy chủ + "Ô đích vừa đổi, đã tải lại lệnh." trong alert của bước hai, đọc lại lệnh; gửi lại dùng target_version mới, key mới', async ({
+  browser,
+}) => {
+  const current = orderJson(931)
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, [orderJson(932)]))
+  const MESSAGE = 'Ô đích của lệnh vừa đổi. Xem lại lệnh rồi làm tiếp.'
+  const moved = { ...current, target: slotJson('F6-40-4-1'), target_version: 2 }
+  mock.onIncident = async (route) => {
+    mock.data = ordersJson(moved, [orderJson(932)])
+    mock.onIncident = async (again) => {
+      mock.data = ordersJson(orderJson(932), [{ ...moved, status: 'SUSPENDED', status_label: 'Tạm dừng' }])
+      await again.fulfill({ json: incidentJson(moved) })
+    }
+    await route.fulfill({ status: 409, json: errorJson('TARGET_CHANGED', MESSAGE) })
+  }
+  await reportButton(page).click()
+  await kindRadio(page, 'SLOT_TAKEN').check()
+  const readsBefore = mock.reads
+  await incidentSubmit(page).click()
+
+  await expect(incidentError(page)).toHaveAttribute('role', 'alert')
+  await expect(incidentError(page)).toHaveText(`${MESSAGE} ${cab.action.targetChanged}`)
+  await expect(incidentError(page).getByRole('button')).toHaveCount(0)
+  await expect(card(page).locator('[data-slot=order-target]')).toHaveText('F6-40-4-1')
+  expect(mock.reads).toBeGreaterThan(readsBefore)
+  // Bước hai vẫn mở, lựa chọn còn nguyên.
+  await expect(kindRadio(page, 'SLOT_TAKEN')).toBeChecked()
+
+  await incidentSubmit(page).click()
+  await expect(incidentStep(page)).toHaveCount(0)
+  await expect(card(page)).toHaveAttribute('data-order-id', '932')
+  expect(mock.calls).toHaveLength(2)
+  expect(mock.calls[1].body).toEqual({ kind: 'SLOT_TAKEN', note: null, target_version: 2, rtg_id: MOCK_RTG_ID })
+  expect(mock.calls[1].key).toMatch(UUID)
+  expect(mock.calls[1].key).not.toBe(mock.calls[0].key)
+  await context.close()
+})
+
+test('sai trạng thái (409 INVALID_TRANSITION), không thuộc RTG (403): chỉ câu máy chủ trong alert của bước hai, không "Thử lại", đọc lại lệnh; lệnh hiện tại đổi sang lệnh khác hoặc cùng lệnh sang Tạm dừng thì bước hai đóng, không gửi, focus không rơi', async ({
+  browser,
+}) => {
+  const current = orderJson(931)
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, [orderJson(932)]))
+  const answers: [number, string, string][] = [
+    [409, 'INVALID_TRANSITION', 'Trạng thái hiện tại không cho phép thao tác này.'],
+    [403, 'PERMISSION_DENIED', 'Lệnh này không thuộc RTG của bạn trong ca hiện tại.'],
+  ]
+  mock.onIncident = async (route) => {
+    const [status, code, message] = answers[mock.calls.length - 1]
+    await route.fulfill({ status, json: errorJson(code, message) })
+  }
+  await reportButton(page).click()
+  await kindRadio(page, 'WRONG_POSITION').check()
+  for (const [, , message] of answers) {
+    const readsBefore = mock.reads
+    await incidentSubmit(page).click()
+    await expect(incidentError(page)).toHaveText(message)
+    // Lệnh có thể đã đổi trạng thái hay RTG: đọc lại ngay.
+    await expect.poll(() => mock.reads).toBeGreaterThan(readsBefore)
+    await expect(incidentError(page).getByRole('button')).toHaveCount(0)
+    await expect(incidentStep(page)).toBeVisible()
+    await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  }
+  expect(mock.calls).toHaveLength(2)
+
+  // Poll đưa lệnh khác lên vị trí hiện tại: bước hai đóng, không gửi gì thêm.
+  mock.data = ordersJson(orderJson(940), [current, orderJson(932)])
+  await expect(card(page)).toHaveAttribute('data-order-id', '940', FRESH)
+  await expect(incidentStep(page)).toHaveCount(0)
+  await expect(incidentCancel(page)).toHaveCount(0)
+  await expect(reportButton(page)).toBeVisible()
+  await expect(primary(page)).toHaveText(cab.action.start)
+  expect(mock.calls).toHaveLength(2)
+
+  // Cùng lệnh hết báo sự cố được (poll: Tạm dừng) trong lúc focus ở trong bước hai: bước hai đóng, focus về
+  // nút chính (không còn "Báo sự cố"), không gửi.
+  await expect(reportButton(page)).not.toHaveAttribute('aria-disabled')
+  await reportButton(page).click()
+  await expect(kindRadio(page, 'SLOT_TAKEN')).toBeFocused()
+  mock.data = ordersJson(orderJson(940, 'SUSPENDED', { issue: 'Ô đích đã có container.' }), [current, orderJson(932)])
+  await expect(statusChip(page)).toHaveText(cab.incident.paused, FRESH)
+  await expect(incidentStep(page)).toHaveCount(0)
+  await expect(reportButton(page)).toHaveCount(0)
+  await expect(primary(page)).toBeFocused()
+  expect(mock.calls).toHaveLength(2)
+  await context.close()
+})
+
+test('lỗi mạng, rồi 5xx: câu lỗi kèm "Thử lại" trong bước hai; "Thử lại" hay bấm lại "Gửi báo sự cố" gửi lại cùng Idempotency-Key, cùng thân; sửa lựa chọn sau lỗi thì lần gửi sau là key mới', async ({
+  browser,
+}) => {
+  const current = orderJson(931, 'RELEASED', { target_version: 5 })
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, [orderJson(932)]))
+  const plan: ('abort' | 500 | 200)[] = ['abort', 500, 'abort', 200]
+  mock.onIncident = async (route) => {
+    const step = plan.shift()
+    if (step === 'abort') return route.abort('internetdisconnected')
+    if (step === 500) return route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } })
+    mock.data = ordersJson(orderJson(932), [{ ...current, status: 'SUSPENDED', status_label: 'Tạm dừng' }])
+    return route.fulfill({ json: incidentJson(current) })
+  }
+  await reportButton(page).click()
+  await kindRadio(page, 'SLOT_TAKEN').check()
+  await incidentSubmit(page).click()
+  await expect(incidentError(page)).toHaveAttribute('role', 'alert')
+  await expect(incidentError(page)).toContainText(common.errors.network)
+  const retry = incidentError(page).getByRole('button', { name: cab.action.retry, exact: true })
+  await expect(retry).toBeVisible()
+  expect((await box(retry)).height).toBeGreaterThanOrEqual(48)
+  // Bấm lại nút chính "Gửi báo sự cố" (không sửa lựa chọn) cũng là thử lại: cùng key, cùng thân.
+  await incidentSubmit(page).click()
+  await expect(incidentError(page)).toContainText(common.errors.server)
+  expect(mock.calls).toHaveLength(2)
+  expect(mock.calls[1].key).toBe(mock.calls[0].key)
+  expect(mock.calls[1].body).toEqual(mock.calls[0].body)
+  await retry.click()
+  await expect(incidentError(page)).toContainText(common.errors.network)
+  expect(mock.calls).toHaveLength(3)
+  for (const call of mock.calls) {
+    expect(call.key).toBe(mock.calls[0].key)
+    expect(call.body).toEqual({ kind: 'SLOT_TAKEN', note: null, target_version: 5, rtg_id: MOCK_RTG_ID })
+  }
+
+  // Sửa lựa chọn: "Thử lại" (gửi lựa chọn cũ) mất; gửi lần sau là yêu cầu mới.
+  await kindRadio(page, 'WRONG_POSITION').check()
+  await expect(incidentError(page)).toHaveCount(0)
+  await incidentSubmit(page).click()
+  await expect(incidentStep(page)).toHaveCount(0)
+  await expect(card(page)).toHaveAttribute('data-order-id', '932')
+  expect(mock.calls).toHaveLength(4)
+  expect(mock.calls[3].key).toMatch(UUID)
+  expect(mock.calls[3].key).not.toBe(mock.calls[0].key)
+  expect(mock.calls[3].body).toEqual({ kind: 'WRONG_POSITION', note: null, target_version: 5, rtg_id: MOCK_RTG_ID })
+  await context.close()
+})
+
+test('mất kết nối: "Báo sự cố" aria-disabled kèm "Mất kết nối, chưa gửi được." (không mở); bước hai đang mở thì "Gửi báo sự cố" aria-disabled kèm dòng đó, chạm hay Enter không gửi', async ({
+  browser,
+}) => {
+  const current = orderJson(931)
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, [orderJson(932)]))
+  await expect(reportButton(page)).toBeVisible()
+
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await expect(reportButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(reportButton(page)).toHaveAccessibleDescription(cab.connection.blocked)
+  // Dòng mất kết nối dùng chung với nút chính: chỉ một dòng.
+  await expect(offlineNote(page)).toHaveCount(1)
+  await expect(offlineNote(page)).toHaveText(cab.connection.blocked)
+  await reportButton(page).click({ force: true })
+  await expect(incidentStep(page)).toHaveCount(0)
+
+  await setOffline(context, mock, false)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'reconnected')
+  await expect(reportButton(page)).not.toHaveAttribute('aria-disabled')
+  await reportButton(page).click()
+  await kindRadio(page, 'SLOT_TAKEN').check()
+  await expect(incidentSubmit(page)).not.toHaveAttribute('aria-disabled')
+
+  await setOffline(context, mock, true)
+  await expect(incidentSubmit(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(offlineNote(page)).toHaveText(cab.connection.blocked)
+  await expect(incidentSubmit(page)).toHaveAccessibleDescription(cab.connection.blocked)
+  for (let index = 0; index < 3; index += 1) await incidentSubmit(page).click({ force: true })
+  await noteInput(page).press('Enter')
+  await page.waitForTimeout(300)
+  expect(mock.posts).toBe(0)
+  expect(mock.calls).toEqual([])
+  await expect(incidentStep(page)).toBeVisible()
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await context.close()
+})
+
+test('lệnh đang làm: báo sự cố được; máy chủ giữ lệnh ở vị trí hiện tại với chip "Tạm dừng · chờ Điều độ chọn ô mới"; lệnh tạm dừng thì không có nút "Báo sự cố"', async ({
+  browser,
+}) => {
+  const current = orderJson(931, 'IN_PROGRESS', { started_by_me: true })
+  const next = [orderJson(932)]
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, next))
+  const SERVER_ISSUE = 'Container không đúng vị trí.'
+  mock.onIncident = async (route) => {
+    mock.data = ordersJson({ ...current, status: 'SUSPENDED', status_label: 'Tạm dừng', issue: SERVER_ISSUE }, next)
+    await route.fulfill({ json: incidentJson(current) })
+  }
+  await expect(primary(page)).toHaveText(cab.action.complete)
+  await reportButton(page).click()
+  await kindRadio(page, 'WRONG_POSITION').check()
+  await incidentSubmit(page).click()
+
+  await expect(incidentStep(page)).toHaveCount(0)
+  await expect(liveRegion(page)).toHaveText(fill(cab.incident.announce, { code: 'L-0931' }))
+  await expect(card(page).locator('[data-slot=order-issue]')).toHaveText(SERVER_ISSUE, FRESH)
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await expect(statusChip(page)).toHaveAttribute('data-variant', 'paused')
+  await expect(statusChip(page)).toHaveText(cab.incident.paused)
+  await expect(reportButton(page)).toHaveCount(0)
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(blockedNote(page)).toHaveText(cab.action.suspended)
+  expect(await previewIds(page)).toEqual(['932'])
+  expect(mock.calls).toEqual([
+    {
+      kind: 'incident',
+      id: 931,
+      key: expect.stringMatching(UUID),
+      body: { kind: 'WRONG_POSITION', note: null, target_version: 1, rtg_id: MOCK_RTG_ID },
+    },
+  ])
   await context.close()
 })
 
@@ -1814,6 +2311,70 @@ test('khung 320 (cỡ hiển thị lớn), lệnh mới: dải "Lệnh mới", t
   expect(last.y + last.height, 'dòng cuối không nằm dưới thanh đáy').toBeLessThanOrEqual(bar.y + 0.5)
   await context.close()
 })
+
+// Story 4.7 phần B: bước hai "Báo sự cố" đang mở ở khung hẹp nhất và xoay ngang.
+for (const frame of FRAMES.filter((item) => item.viewport.width === 320 || item.landscape)) {
+  test(`khung ${frame.name}, bước hai "Báo sự cố" mở (lệnh LOAD: 2 lựa chọn): tiêu đề, các lựa chọn, ô ghi chú, dòng lý do, "Hủy" và "Gửi báo sự cố" đều thấy được, không cuộn ngang, vùng chạm ≥ 48px`, async ({
+    browser,
+  }) => {
+    const current = orderJson(931, 'RELEASED', {
+      kind: 'LOAD',
+      kind_label: 'Xếp tàu',
+      cut_off: new Date(Date.now() + 30 * 3_600_000).toISOString(),
+      sts: 'QC17',
+      target: slotJson('H12-75-6-5'),
+      priority_reason: 'Xếp tàu Sông Hậu 2611W, cut-off còn 30 giờ.',
+    })
+    const next = [orderJson(932, 'SUSPENDED'), orderJson(933), orderJson(934)]
+    const { context, page } = await openCabin(browser, ordersJson(current, next), frame.viewport)
+    await expect(card(page)).toBeVisible()
+    await reportButton(page).click()
+    await kindRadio(page, 'OTHER').check()
+    await expect(incidentBlocked(page)).toHaveText(cab.incident.needNote)
+    expect(await horizontalOverflow(page), frame.name).toBeLessThanOrEqual(0)
+
+    // Lệnh xếp tàu (LOAD) không có ô đích trong bãi: không có "Ô đích đã có container" (máy chủ luôn từ chối).
+    await expect(kindRadio(page, 'SLOT_TAKEN')).toHaveCount(0)
+    await expect(incidentStep(page).getByRole('radio')).toHaveCount(2)
+    const options = (['WRONG_POSITION', 'OTHER'] as const).map((kind) => kindOption(page, kind))
+    for (const target of [
+      incidentStep(page).getByRole('heading', { level: 2 }),
+      ...options,
+      noteInput(page),
+      incidentBlocked(page),
+      incidentCancel(page),
+      incidentSubmit(page),
+    ]) {
+      await target.scrollIntoViewIfNeeded()
+      await expect(target).toBeInViewport()
+    }
+    for (const option of options) expect((await box(option)).height, 'lựa chọn').toBeGreaterThanOrEqual(48)
+    expect((await box(noteInput(page))).height, 'ô ghi chú').toBeGreaterThanOrEqual(48)
+    expect((await box(incidentCancel(page))).height, '"Hủy"').toBeGreaterThanOrEqual(48)
+    expect((await box(incidentSubmit(page))).height, '"Gửi báo sự cố"').toBeGreaterThanOrEqual(56)
+    // Bước hai và các lựa chọn không tràn khỏi khối chính.
+    const main = await box(page.getByRole('main'))
+    const step = await box(incidentStep(page))
+    expect(step.x + step.width, 'bước hai').toBeLessThanOrEqual(main.x + main.width + 0.5)
+    for (const option of options) {
+      const area = await box(option)
+      expect(area.x + area.width, 'lựa chọn').toBeLessThanOrEqual(step.x + step.width + 0.5)
+    }
+
+    if (frame.landscape) {
+      // Xoay ngang: nút ở cột phải, cạnh nội dung.
+      const button = await box(incidentSubmit(page))
+      expect(button.x, 'nút ở cột phải').toBeGreaterThanOrEqual(step.x + step.width)
+    } else {
+      // Cuộn hết trang: dòng xem trước cuối nằm trên thanh đáy cố định.
+      await page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+      const last = await box(previews(page).nth(2))
+      const bar = await box(actionBar(page))
+      expect(last.y + last.height, 'dòng cuối không nằm dưới thanh đáy').toBeLessThanOrEqual(bar.y + 0.5)
+    }
+    await context.close()
+  })
+}
 
 // ---------------------------------------------------------------------------------------
 // API thật, có ghi

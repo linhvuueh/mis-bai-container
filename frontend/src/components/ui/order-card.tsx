@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { CabinOrderOut } from '@/client'
 import { Chip } from '@/components/ui/chip'
-import { cutoffChip, PREVIEW_SEPARATOR, previewLine } from '@/features/cabin/cabin-orders'
+import { cutoffChip, PREVIEW_SEPARATOR, previewLine, statusLabel } from '@/features/cabin/cabin-orders'
 import { routeParts, sourceChip, statusChip } from '@/features/work-orders/queue'
 import { SOURCE_ICONS } from '@/features/work-orders/source-icons'
 import { formatRemaining, formatShortDateTime } from '@/lib/format'
@@ -17,9 +17,10 @@ import { cn } from '@/lib/utils'
 //   container `mono-key`; khối tuyến đường nền mist bo 12px, đệm 12px: "Từ" ô nguồn, "Đến" ô đích cỡ
 //   `field-key`; dòng cuối (mục nào có mới hiện) STS, chip cut-off, chip nguồn; dòng lý do của máy chủ
 //   (`priority_reason`), rồi câu sự cố (`issue`, màu cảnh báo, như D5). Lệnh Tạm dừng có chip-paused (từ
-//   `statusChip`) kèm câu sự cố.
+//   `statusChip`) "Tạm dừng · chờ Điều độ chọn ô mới" (story 4.7 phần B) kèm câu sự cố.
 // - `OrderPreviewList`: tối đa 3 lệnh kế tiếp, chỉ để xem (không bấm được). Mỗi dòng `body-field`, cao ≥
-//   48px, kẻ dưới 1px line: "loại · mã · số container → ô đích", kèm chip trạng thái khi khác Đã phát hành.
+//   48px, kẻ dưới 1px line: "loại · mã · số container → ô đích", kèm chip trạng thái khi khác Đã phát hành
+//   (Tạm dừng: cùng chữ chip-paused như thẻ).
 //   Xuống dòng ở 320px; số container và mã ô không bị cắt giữa chừng.
 //
 // Lệnh mới (story 4.6 phần B, `newIds`): thẻ và dòng xem trước có id mới mang chip "Mới" (`data-new`).
@@ -85,7 +86,7 @@ function OrderCard({ order, now, warningHours, newIds, className }: OrderCardPro
         <span className="flex flex-wrap items-center gap-2">
           {isNew && <NewChip />}
           <Chip variant={statusChip(order.status)} size="field" data-slot="order-status">
-            {order.status_label}
+            {statusLabel(order, t('cabin.incident.paused'))}
           </Chip>
         </span>
       </div>
@@ -165,6 +166,7 @@ function OrderPreviewList({ orders, newIds, className }: OrderPreviewListProps) 
   const headingId = useId()
   if (orders.length === 0) return null
   const dash = t('queue.dash')
+  const paused = t('cabin.incident.paused')
 
   return (
     <section aria-labelledby={headingId} data-slot="order-next" className={cn('flex min-w-0 flex-col', className)}>
@@ -173,7 +175,7 @@ function OrderPreviewList({ orders, newIds, className }: OrderPreviewListProps) 
       </h2>
       <ul className="flex flex-col">
         {orders.map((order) => {
-          const line = previewLine(order, dash)
+          const line = previewLine(order, dash, paused)
           const isNew = newIds?.includes(order.id) ?? false
           return (
             <li

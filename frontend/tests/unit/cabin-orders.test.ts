@@ -14,6 +14,7 @@ import {
   previewLine,
   primaryButton,
   startsCooldown,
+  statusLabel,
 } from '../../src/features/cabin/cabin-orders.ts'
 
 // Story 4.5 phần B: R1 · Cabin RTG, phần lệnh: nhãn và trạng thái nút chính, câu thông báo sau một thao
@@ -287,6 +288,26 @@ describe('previewLine: dòng xem trước của lệnh kế tiếp', () => {
 
   test('chưa có ô đích: dấu gạch', () => {
     assert.equal(previewLine(order(935, 'RELEASED', { target: null }), '—').target, '—')
+  })
+
+  test('story 4.7 phần B: có chữ chip-paused thì lệnh Tạm dừng mang chữ đó; trạng thái khác giữ nhãn máy chủ', () => {
+    const paused = 'Tạm dừng · chờ Điều độ chọn ô mới'
+    assert.deepEqual(previewLine(order(933, 'SUSPENDED'), '—', paused).chip, { variant: 'paused', label: paused })
+    assert.deepEqual(previewLine(order(934, 'IN_PROGRESS'), '—', paused).chip, { variant: 'in-progress', label: 'Đang làm' })
+    assert.equal(previewLine(order(935), '—', paused).chip, null)
+  })
+})
+
+describe('statusLabel: chữ chip trạng thái trên thẻ và dòng xem trước', () => {
+  const paused = 'Tạm dừng · chờ Điều độ chọn ô mới'
+  test('Tạm dừng: chữ chip-paused; thiếu chữ đó thì nhãn máy chủ', () => {
+    assert.equal(statusLabel(order(1, 'SUSPENDED'), paused), paused)
+    assert.equal(statusLabel(order(1, 'SUSPENDED')), 'Tạm dừng')
+  })
+
+  test('trạng thái khác: nhãn máy chủ', () => {
+    assert.equal(statusLabel(order(1, 'RELEASED'), paused), 'Đã phát hành')
+    assert.equal(statusLabel(order(1, 'IN_PROGRESS'), paused), 'Đang làm')
   })
 })
 

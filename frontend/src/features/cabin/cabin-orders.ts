@@ -71,7 +71,7 @@ const PENDING_LABEL: Record<CabinActionKind, PrimaryLabelKey> = {
 }
 
 /** Nút chính theo trạng thái lệnh hiện tại: Đã phát hành → "Bắt đầu"; Đang làm → "Hoàn thành"; Tạm dừng
- *  → "Bắt đầu" `aria-disabled` (chờ Điều độ chọn ô mới; "Báo sự cố" và gỡ tạm dừng ở story 4.7). Mất kết
+ *  → "Bắt đầu" `aria-disabled` (chờ Điều độ chọn ô mới; "Báo sự cố" ở cabin-incident.ts). Mất kết
  *  nối → `aria-disabled` (sau tạm dừng, trước khóa 1 giây). Đang gửi thì chữ chờ của thao tác đang gửi, kể
  *  cả khi vừa mất kết nối (yêu cầu đang bay tự xong hoặc lỗi). Không có lệnh, hoặc trạng thái khác: không
  *  có nút. */
@@ -175,15 +175,23 @@ export interface PreviewLine {
   chip: { variant: QueueStatusChip; label: string } | null
 }
 
-/** Nội dung một dòng xem trước. Chưa có ô đích thì `dash`. */
-export function previewLine(order: CabinOrderOut, dash: string): PreviewLine {
+/** Nội dung một dòng xem trước. Chưa có ô đích thì `dash`. `pausedLabel`: chữ chip của lệnh Tạm dừng
+ *  (`statusLabel`); thiếu thì nhãn trạng thái của máy chủ. */
+export function previewLine(order: CabinOrderOut, dash: string, pausedLabel?: string): PreviewLine {
   return {
     kind: order.kind_label,
     code: order.code,
     container: order.container.number_display,
     target: order.target?.code ?? dash,
-    chip: order.status === 'RELEASED' ? null : { variant: statusChip(order.status), label: order.status_label },
+    chip:
+      order.status === 'RELEASED' ? null : { variant: statusChip(order.status), label: statusLabel(order, pausedLabel) },
   }
+}
+
+/** Chữ chip trạng thái trên thẻ và dòng xem trước của cabin. Lệnh Tạm dừng: chip-paused "Tạm dừng · chờ
+ *  Điều độ chọn ô mới" (`pausedLabel`, story 4.7 phần B; EXPERIENCE.md UJ-3); còn lại nhãn của máy chủ. */
+export function statusLabel(order: Pick<CabinOrderOut, 'status' | 'status_label'>, pausedLabel?: string): string {
+  return order.status === 'SUSPENDED' && pausedLabel !== undefined ? pausedLabel : order.status_label
 }
 
 /** Phần chữ thường của dòng xem trước (trước số container), nối bằng " · ". */

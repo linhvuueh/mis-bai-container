@@ -13,6 +13,7 @@ import {
   orderPosition,
   outcomeCabin,
   receiveCabin,
+  receiveOwnCabin,
   refreshShown,
   releaseCabin,
   resolveBanner,
@@ -425,5 +426,43 @@ describe('kết quả của chính mình (applyOutcome)', () => {
   test('kết quả của lệnh không còn là lệnh hiện tại: giữ nguyên', () => {
     const view = receiveCabin(null, orders(order(1), [order(2)]), false)
     assert.equal(outcomeCabin(view, outcome('DONE', order(2)), LABELS), view)
+  })
+})
+
+describe('báo sự cố của chính mình (story 4.7 phần B)', () => {
+  test('kết quả áp ngay (lệnh sang Tạm dừng); lần đọc lại đưa lệnh độc lập kế tiếp lên đầu ngay cả khi đang giữ, không lệnh mới, không dải', () => {
+    const current = order(1)
+    let view = receiveCabin(null, orders(current, [order(2), order(3)]), false)
+    view = outcomeCabin(view, outcome('SUSPENDED', current), LABELS)
+    assert.equal(view.queue.snapshot.rows[0].status, 'SUSPENDED')
+    // Ngón tay đang giữ: một lần nhận thường sẽ chờ; lần đọc lại của chính mình thì áp ngay.
+    const reread = orders(order(2), [order(1, 'SUSPENDED'), order(3)])
+    assert.notEqual(receiveCabin(view, reread, true).queue.pending, null)
+    view = receiveOwnCabin(view, reread)
+    assert.deepEqual(ids(view), [2, 1, 3])
+    assert.equal(view.queue.pending, null)
+    assert.deepEqual(view.newIds, [])
+    assert.equal(view.banner, null)
+    assert.equal(view.seq, 0)
+  })
+
+  test('lần đọc lại có thêm lệnh lạ cũng không tính là lệnh mới; có danh sách chờ thì bỏ', () => {
+    let view = receiveCabin(null, orders(order(1), [order(2)]), false)
+    view = receiveCabin(view, orders(order(9), [order(1), order(2)]), true)
+    assert.notEqual(view.queue.pending, null)
+    view = receiveOwnCabin(view, orders(order(2), [order(1, 'SUSPENDED'), order(7)]))
+    assert.deepEqual(ids(view), [2, 1, 7])
+    assert.equal(view.queue.pending, null)
+    assert.deepEqual(view.newIds, [])
+    assert.equal(view.seq, 0)
+  })
+
+  test('chưa có bản chụp hoặc đổi RTG: như lần tải đầu', () => {
+    const view = receiveOwnCabin(null, orders(order(1), [order(2)]))
+    assert.deepEqual(ids(view), [1, 2])
+    assert.equal(view.banner, null)
+    const other = receiveOwnCabin(view, orders(order(5), [], 1, 'RTG-09'))
+    assert.equal(other.queue.key, 'RTG-09')
+    assert.deepEqual(other.newIds, [])
   })
 })

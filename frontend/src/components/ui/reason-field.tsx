@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ComponentProps } from 'react'
+import { useEffect, useRef, type ComponentProps, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { InputField } from '@/components/ui/input-field'
@@ -16,6 +16,9 @@ import { cn } from '@/lib/utils'
 //
 // Cỡ `field` (màn hiện trường G1, G5): ô cao 48px, nhãn `label-field`, dòng lỗi, gợi ý và
 // "Cần lý do để lưu" 15px.
+//
+// Ô ghi chú (cabin R1 "Báo sự cố", story 4.7 phần B) dùng cùng ô với nhãn, gợi ý riêng và `required`
+// theo loại sự cố (chỉ "Khác" bắt buộc).
 
 /** Bằng giới hạn của máy chủ (độ dài cột `AuditEntry.reason`). */
 export const REASON_MAX_LENGTH = 500
@@ -39,6 +42,12 @@ type ReasonFieldProps = Omit<
   focusOnMount?: boolean
   /** `default` (máy tính) hoặc `field` (hiện trường). */
   size?: 'default' | 'field'
+  /** Nhãn thay cho "Lý do" (vd. "Ghi chú" của bước "Báo sự cố" ở cabin R1, story 4.7 phần B). */
+  label?: string
+  /** Mặc định true; false thì nhãn không kèm "(bắt buộc)" (ghi chú tùy chọn). */
+  required?: boolean
+  /** Gợi ý thay cho câu "Lý do ghi vào nhật ký…". */
+  hint?: ReactNode
   className?: string
 }
 
@@ -48,6 +57,9 @@ function ReasonField({
   error,
   focusOnMount = false,
   size = 'default',
+  label,
+  required = true,
+  hint,
   className,
   ...props
 }: ReasonFieldProps) {
@@ -63,15 +75,15 @@ function ReasonField({
   return (
     <InputField
       ref={inputRef}
-      label={t('reasonField.label')}
-      required
+      label={label ?? t('reasonField.label')}
+      required={required}
       type="text"
       autoComplete="off"
       maxLength={REASON_MAX_LENGTH}
       value={value}
       onChange={(event) => onChange(event.target.value)}
       error={error}
-      hint={t('reasonField.hint', { max: REASON_MAX_LENGTH })}
+      hint={hint ?? t('reasonField.hint', { max: REASON_MAX_LENGTH })}
       size={size}
       messageSize={size}
       className={cn('w-full', className)}
