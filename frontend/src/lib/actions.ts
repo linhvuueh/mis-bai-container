@@ -14,6 +14,7 @@ import { ErrorCode, toApiError, type ApiError } from '@/lib/errors'
 //   phản hồi), máy chủ trả lại phản hồi đã lưu thay vì làm lần hai.
 // - Đã có phản hồi (2xx, 4xx) thì bỏ key: lần bấm sau là key mới.
 // - Đang gửi thì chặn bấm lặp (kiểm đồng bộ bằng ref, không chờ state của React).
+// - `locked` (màn hiện trường mất kết nối, story 4.6 phần A): `run`/`retry` không làm gì; mặc định false.
 // - Gọi API qua client sinh (src/client) và `unwrap`; lỗi về một dạng ApiError.
 
 export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key'
@@ -36,6 +37,10 @@ export interface ActionHandlers<Vars, Result> {
   /** Máy chủ trả lời thành công (kể cả phản hồi đã lưu của lần gửi trước cùng key). */
   onSuccess?: (result: Result, vars: Vars) => void
   onError?: (error: ApiError, vars: Vars) => void
+  /** Khóa bộ gửi (màn hiện trường mất kết nối, story 4.6 phần A): `run` và `retry` không gửi, không đổi
+   *  `pending`/`error`; lần gửi lỗi mạng/5xx vẫn được giữ để "Thử lại" sau khi mở khóa. Yêu cầu đang bay
+   *  không bị đụng: tự xong hoặc hết giờ như cũ. Mặc định false. */
+  locked?: boolean
 }
 
 export interface ActionState {
@@ -122,13 +127,13 @@ export function useAction<Vars, Result>(
   }
 
   function run(vars: Vars) {
-    if (inFlight.current) return
+    if (inFlight.current || handlers.locked) return
     void send({ vars, key: newIdempotencyKey() })
   }
 
   function retry() {
     const attempt = failed.current
-    if (inFlight.current || attempt === null) return
+    if (inFlight.current || handlers.locked || attempt === null) return
     void send(attempt)
   }
 

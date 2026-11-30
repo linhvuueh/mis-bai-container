@@ -34,6 +34,11 @@ import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK, RTG_SHIFT_LOCK } 
 //   của e2e/locks.ts, lấy theo thứ tự: phân công ca của e2e-rtg (e2e/phan-cong-ca.spec.ts cũng gán), rồi
 //   container e2e (e2e/block-bay.spec.ts, e2e/container.spec.ts cũng dùng).
 //
+// I/O Matrix story 4.6 phần A (giả, không ghi CSDL): mất mạng (`context.setOffline` kèm API giả trả lỗi
+// mạng), dữ liệu cũ (poll 5xx quá 15 giây, `page.clock`), kết nối lại, bỏ dải, đang gửi khi mất mạng, bảo
+// trì + mất kết nối, lệnh tạm dừng + mất kết nối, Wake Lock (`navigator.wakeLock` giả); khung 320 và xoay
+// ngang có dải mất kết nối. POST gửi đi đếm qua sự kiện `request` của trang.
+//
 // Mỗi vai trò đăng nhập một lần mỗi worker (`sessionOf`). Chữ giao diện đọc từ file dịch.
 
 const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
@@ -57,6 +62,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       retry: string
     }
     announce: { started: string; done: string; suspended: string }
+    connection: { lost: string; reconnected: string; blocked: string }
   }
   loadError: { retry: string }
 }
@@ -147,6 +153,9 @@ const blockedNote = (page: Page) => page.locator('[data-slot=cabin-blocked]')
 const liveRegion = (page: Page) => page.locator('[data-slot=cabin-announcement]')
 const actionBar = (page: Page) => page.locator('[data-slot=field-action-bar]')
 const statusChip = (page: Page) => card(page).locator('[data-slot=order-status]')
+const connectionBanner = (page: Page) => page.getByRole('main').locator('[data-slot=banner][data-connection]')
+const offlineNote = (page: Page) => page.locator('[data-slot=cabin-offline]')
+const mainBanners = (page: Page) => page.getByRole('main').locator('[data-slot=banner]')
 
 // ---------------------------------------------------------------------------------------
 // Dữ liệu giả, cùng dạng CabinOrdersOut, CabinActionOut
@@ -274,8 +283,14 @@ interface CabinMock {
   reads: number
   /** Số lần GET /api/cabin/orders tiếp theo trả 500. */
   failReads: number
+  /** Số lần GET /api/me tiếp theo trả 500. */
+  failMe: number
   /** Đặt thì GET /api/cabin/orders chờ promise này rồi mới trả. */
   hold: Promise<void> | null
+  /** Mất mạng (đặt qua `setOffline`): mọi API giả trả lỗi mạng. */
+  offline: boolean
+  /** Số POST /api/work-orders/… trang đã phát ra (đếm qua sự kiện `request`, kể cả khi bị chặn mạng). */
+  posts: number
   calls: ActionCall[]
   onStart?: ActionHandler
   onComplete?: ActionHandler
@@ -283,10 +298,18 @@ interface CabinMock {
 
 /** GET /api/me (thật, thay `shift`), GET /api/cabin/orders và POST start/complete giả. */
 async function mockCabin(page: Page, data: CabinOrdersOut, shift: MeShiftOut | null = shiftJson()): Promise<CabinMock> {
-  const mock: CabinMock = { shift, data, reads: 0, failReads: 0, hold: null, calls: [] }
+  const mock: CabinMock = { shift, data, reads: 0, failReads: 0, failMe: 0, hold: null, offline: false, posts: 0, calls: [] }
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname.startsWith('/api/work-orders/')) mock.posts += 1
+  })
   await page.route(
     (url) => url.pathname === '/api/me',
     async (route) => {
+      if (mock.offline) return route.abort('internetdisconnected').catch(() => {})
+      if (mock.failMe > 0) {
+        mock.failMe -= 1
+        return route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } })
+      }
       const response = await route.fetch()
       const json = (await response.json()) as Record<string, unknown>
       await route.fulfill({ response, json: { ...json, shift: mock.shift } })
@@ -299,7 +322,9 @@ async function mockCabin(page: Page, data: CabinOrdersOut, shift: MeShiftOut | n
       if (mock.hold) await mock.hold
       // Lần đọc bị trang hủy trong lúc chờ (vd. "Thử lại" chen ngang) thì bỏ qua lỗi trả lời.
       try {
-        if (mock.failReads > 0) {
+        if (mock.offline) {
+          await route.abort('internetdisconnected')
+        } else if (mock.failReads > 0) {
           mock.failReads -= 1
           await route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } })
         } else {
@@ -322,6 +347,7 @@ async function mockCabin(page: Page, data: CabinOrdersOut, shift: MeShiftOut | n
         body: request.postDataJSON(),
       }
       mock.calls.push(call)
+      if (mock.offline) return route.abort('internetdisconnected').catch(() => {})
       const handler = call.kind === 'start' ? mock.onStart : mock.onComplete
       if (handler) return handler(route, call)
       return route.abort()
@@ -361,6 +387,13 @@ async function pauseClock(page: Page) {
 }
 
 const isOrdersRead = (url: string) => new URL(url).pathname === '/api/cabin/orders'
+
+/** Mất mạng / có mạng lại: trình duyệt offline (`navigator.onLine`, sự kiện `offline`/`online`) và mọi API
+ *  giả trả lỗi mạng. */
+async function setOffline(context: BrowserContext, mock: CabinMock, offline: boolean) {
+  mock.offline = offline
+  await context.setOffline(offline)
+}
 
 // ---------------------------------------------------------------------------------------
 // I/O Matrix (giả)
@@ -747,6 +780,423 @@ test('tải lỗi trước lần dữ liệu đầu: "Không tải được hàn
 })
 
 // ---------------------------------------------------------------------------------------
+// I/O Matrix story 4.6 phần A: mất kết nối, khóa bộ gửi, Wake Lock (giả)
+// ---------------------------------------------------------------------------------------
+
+test('mất mạng: dải "Mất kết nối, đang thử lại" ngay (role status), nút aria-disabled kèm "Mất kết nối, chưa gửi được.", thẻ và lệnh kế tiếp giữ nguyên; chạm nút nhiều lần không gửi POST nào', async ({
+  browser,
+}) => {
+  const current = orderJson(931)
+  const next = [orderJson(932), orderJson(933)]
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, next))
+  await expect(primary(page)).toHaveText(cab.action.start)
+  // Lần mở màn đầu khi đang có mạng: không có dải nào.
+  await expect(connectionBanner(page)).toHaveCount(0)
+  await expect(mainBanners(page)).toHaveCount(0)
+
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await expect(connectionBanner(page)).toHaveAttribute('role', 'status')
+  await expect(connectionBanner(page)).toHaveAttribute('data-variant', 'warning')
+  await expect(connectionBanner(page)).toHaveText(cab.connection.lost)
+  await expect(primary(page)).toHaveText(cab.action.start)
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(offlineNote(page)).toHaveText(cab.connection.blocked)
+  await expect(primary(page)).toHaveAccessibleDescription(cab.connection.blocked)
+  // Dữ liệu cũ giữ nguyên, không skeleton.
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await expect(previews(page)).toHaveCount(2)
+  await expect(statusChip(page)).toHaveText('Đã phát hành')
+
+  for (let index = 0; index < 4; index += 1) await primary(page).click({ force: true })
+  await primary(page).focus()
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Space')
+  await page.waitForTimeout(300)
+  expect(mock.posts).toBe(0)
+  expect(mock.calls).toEqual([])
+  await expect(actionError(page)).toHaveCount(0)
+  await expect(liveRegion(page)).toHaveText('')
+  // Vẫn offline qua các nhịp poll: thẻ vẫn giữ, dải vẫn hiện.
+  await page.waitForTimeout(3_500)
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  expect(mock.posts).toBe(0)
+  await context.close()
+})
+
+test('dữ liệu cũ: có mạng nhưng poll lệnh lỗi 5xx quá 15 giây thì như mất mạng (dải, nút khóa, không gửi); poll lại được thì "Đã kết nối lại"', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openCabin(browser, ordersJson(orderJson(931)), PHONE, undefined, true)
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await pauseClock(page)
+
+  mock.failReads = 1_000
+  const failed = page.waitForResponse((response) => isOrdersRead(response.url()) && response.status() === 500)
+  await page.clock.runFor(3_001)
+  await failed
+  await page.evaluate('0')
+  // Chưa tới 15 giây: chưa coi là mất kết nối.
+  await expect(connectionBanner(page)).toHaveCount(0)
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+  await page.clock.runFor(16_000)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await expect(connectionBanner(page)).toHaveText(cab.connection.lost)
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(primary(page)).toHaveAccessibleDescription(cab.connection.blocked)
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await primary(page).click({ force: true })
+  await primary(page).click({ force: true })
+  expect(mock.posts).toBe(0)
+
+  // Máy chủ trả lời lại: lần poll kế tiếp tải được, dải đổi sang "Đã kết nối lại", nút bấm được.
+  mock.failReads = 0
+  const recovered = page.waitForResponse((response) => isOrdersRead(response.url()) && response.status() === 200)
+  await page.clock.runFor(3_001)
+  await recovered
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'reconnected')
+  await expect(connectionBanner(page)).toHaveText(cab.connection.reconnected)
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+  await expect(offlineNote(page)).toHaveCount(0)
+  await context.close()
+})
+
+test('kết nối lại (offline → online): "Đã kết nối lại" (role status) thay dải mất kết nối, đọc lại lệnh ngay (không chờ nhịp poll), nút bấm được và gửi được', async ({
+  browser,
+}) => {
+  const current = orderJson(931)
+  const { context, page, mock } = await openCabin(browser, ordersJson(current), PHONE, undefined, true)
+  mock.onStart = async (route) => {
+    mock.data = ordersJson({ ...current, status: 'IN_PROGRESS', status_label: 'Đang làm', started_by_me: true })
+    await route.fulfill({ json: actionJson('STARTED', current) })
+  }
+  await expect(primary(page)).toHaveText(cab.action.start)
+  // Giờ đứng yên: không có nhịp poll nào, mọi lần đọc sau đây là đọc lại khi có mạng.
+  await pauseClock(page)
+
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  // Trong lúc mất mạng, Điều độ đổi ô đích: máy về thì thấy ngay.
+  mock.data = ordersJson({ ...current, target: slotJson('F6-40-4-1'), target_version: 2 })
+  const readsBefore = mock.reads
+  const reread = page.waitForResponse((response) => isOrdersRead(response.url()) && response.status() === 200)
+
+  await setOffline(context, mock, false)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'reconnected')
+  await expect(connectionBanner(page)).toHaveAttribute('role', 'status')
+  await expect(connectionBanner(page)).toHaveAttribute('data-variant', 'success')
+  await expect(connectionBanner(page)).toHaveText(cab.connection.reconnected)
+  await expect(mainBanners(page)).toHaveCount(1)
+  await reread
+  expect(mock.reads).toBeGreaterThan(readsBefore)
+  await expect(card(page).locator('[data-slot=order-target]')).toHaveText('F6-40-4-1')
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+  await expect(offlineNote(page)).toHaveCount(0)
+
+  await primary(page).click()
+  await expect(statusChip(page)).toHaveText('Đang làm')
+  expect(mock.calls).toHaveLength(1)
+  expect(mock.calls[0].body).toEqual({ target_version: 2, rtg_id: MOCK_RTG_ID })
+  await context.close()
+})
+
+test('bỏ dải: "Đã kết nối lại" mất ở lần chạm kế tiếp, ở lần bấm phím kế tiếp, hoặc khi mất kết nối lần nữa', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openCabin(browser, ordersJson(orderJson(931)))
+  await expect(card(page)).toBeVisible()
+
+  // Chạm màn (vào thẻ, không phải nút).
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await setOffline(context, mock, false)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'reconnected')
+  await card(page).click()
+  await expect(connectionBanner(page)).toHaveCount(0)
+  await expect(mainBanners(page)).toHaveCount(0)
+
+  // Bấm phím.
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await setOffline(context, mock, false)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'reconnected')
+  await page.keyboard.press('Shift')
+  await expect(connectionBanner(page)).toHaveCount(0)
+
+  // Mất kết nối lần nữa: dải mất kết nối thay chỗ.
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await setOffline(context, mock, false)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'reconnected')
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await expect(mainBanners(page)).toHaveCount(1)
+  expect(mock.posts).toBe(0)
+  await context.close()
+})
+
+test('đang gửi khi mất mạng: bấm "Hoàn thành" rồi offline, yêu cầu đang bay lỗi mạng như cũ kèm "Thử lại"; "Thử lại" aria-disabled tới khi có mạng, rồi gửi lại cùng Idempotency-Key', async ({
+  browser,
+}) => {
+  const current = orderJson(931, 'IN_PROGRESS', { started_by_me: true })
+  const next = [orderJson(932)]
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, next))
+  const answer = gate()
+  mock.onComplete = async (route) => {
+    await answer.promise
+    // Mạng rớt giữa chừng: yêu cầu đang bay không tới được máy chủ (trình duyệt có thể đã tự hủy).
+    await route.abort('internetdisconnected').catch(() => {})
+  }
+  await primary(page).click()
+  await expect(primary(page)).toHaveText(cab.action.completing)
+  await expect(primary(page)).toHaveAttribute('aria-busy', 'true')
+
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  answer.open()
+  await expect(actionError(page)).toContainText(common.errors.network)
+  const retry = actionError(page).getByRole('button', { name: cab.action.retry, exact: true })
+  await expect(retry).toHaveAttribute('aria-disabled', 'true')
+  await expect(retry).toHaveAccessibleDescription(cab.connection.blocked)
+  await expect(primary(page)).toHaveText(cab.action.complete)
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(offlineNote(page)).toHaveText(cab.connection.blocked)
+  // Thẻ vẫn là lệnh đang làm.
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await retry.click({ force: true })
+  await primary(page).click({ force: true })
+  await page.waitForTimeout(300)
+  expect(mock.posts).toBe(1)
+  expect(mock.calls).toHaveLength(1)
+  // Dòng lỗi giữ nguyên trong lúc mất mạng.
+  await expect(actionError(page)).toContainText(common.errors.network)
+
+  // Có mạng: "Thử lại" bấm được, gửi lại cùng key và cùng thân.
+  mock.onComplete = async (route) => {
+    mock.data = ordersJson(next[0])
+    await route.fulfill({ json: actionJson('DONE', current) })
+  }
+  await setOffline(context, mock, false)
+  await expect(retry).not.toHaveAttribute('aria-disabled')
+  await expect(offlineNote(page)).toHaveCount(0)
+  await retry.click()
+  await expect(liveRegion(page)).toHaveText(fill(cab.announce.done, { code: 'L-0931' }))
+  await expect(card(page)).toHaveAttribute('data-order-id', '932')
+  expect(mock.calls).toHaveLength(2)
+  expect(mock.calls[1].key).toMatch(UUID)
+  expect(mock.calls[1].key).toBe(mock.calls[0].key)
+  expect(mock.calls[1].body).toEqual(mock.calls[0].body)
+  await context.close()
+})
+
+test('bảo trì + mất kết nối: chỉ dải mất kết nối (thay dải bảo trì); kết nối lại thì dải bảo trì trở lại ngay, không có "Đã kết nối lại"', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openCabin(
+    browser,
+    ordersJson(orderJson(931, 'IN_PROGRESS', { started_by_me: true })),
+    PHONE,
+    shiftJson('MAINTENANCE'),
+  )
+  const maintenance = fill(cab.maintenance, { rtg: MOCK_RTG })
+  await expect(mainBanners(page)).toHaveText([maintenance])
+
+  await setOffline(context, mock, true)
+  await expect(mainBanners(page)).toHaveCount(1)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await expect(mainBanners(page)).toHaveText([cab.connection.lost])
+  await expect(page.getByRole('main').getByText(maintenance, { exact: true })).toHaveCount(0)
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+
+  await setOffline(context, mock, false)
+  await expect(mainBanners(page)).toHaveText([maintenance])
+  await expect(connectionBanner(page)).toHaveCount(0)
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+  await context.close()
+})
+
+test('dữ liệu cũ của ca: GET /api/me lỗi 5xx (lệnh vẫn tải được) thì chưa mất kết nối tới đúng 15 giây sau lần lỗi đầu, quá 15 giây thì dải và nút khóa; chưa gán RTG cũng vậy', async ({
+  browser,
+}) => {
+  const isMeRead = (url: string) => new URL(url).pathname === '/api/me'
+  for (const assigned of [true, false]) {
+    const label = assigned ? 'đã gán' : 'chưa gán'
+    const { context, page, mock } = await openCabin(
+      browser,
+      ordersJson(orderJson(931)),
+      PHONE,
+      assigned ? undefined : null,
+      true,
+    )
+    if (assigned) await expect(card(page), label).toHaveAttribute('data-order-id', '931')
+    else await expect(page.locator('[data-cabin-state=unassigned]'), label).toBeVisible()
+    await pauseClock(page)
+
+    mock.failMe = 1_000
+    const failed = page.waitForResponse((response) => isMeRead(response.url()) && response.status() === 500)
+    await page.clock.runFor(3_001)
+    await failed
+    await page.evaluate('0')
+    // Ngay dưới 15 giây kể từ lần lỗi đầu: chưa mất kết nối.
+    await page.clock.runFor(14_900)
+    await expect(connectionBanner(page), label).toHaveCount(0)
+    if (assigned) await expect(primary(page), label).not.toHaveAttribute('aria-disabled')
+    // Quá 15 giây: mất kết nối.
+    await page.clock.runFor(200)
+    await expect(connectionBanner(page), label).toHaveAttribute('data-connection', 'lost')
+    await expect(connectionBanner(page), label).toHaveText(cab.connection.lost)
+    if (assigned) {
+      await expect(primary(page), label).toHaveAttribute('aria-disabled', 'true')
+      await expect(primary(page), label).toHaveAccessibleDescription(cab.connection.blocked)
+      await expect(card(page), label).toHaveAttribute('data-order-id', '931')
+    } else {
+      await expect(page.locator('[data-cabin-state=unassigned]'), label).toBeVisible()
+    }
+    expect(mock.posts, label).toBe(0)
+    await context.close()
+  }
+})
+
+test('chưa gán RTG + mất kết nối: dải "Mất kết nối, đang thử lại" vẫn hiện trên câu "Ca này chưa được gán RTG…"', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openCabin(browser, ordersJson(null), PHONE, null)
+  await expect(page.locator('[data-cabin-state=unassigned]')).toBeVisible()
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await expect(page.locator('[data-cabin-state=unassigned]')).toBeVisible()
+  await context.close()
+})
+
+test('lệnh tạm dừng + mất kết nối: lý do tạm dừng được ưu tiên (không có dòng mất kết nối cạnh nút)', async ({ browser }) => {
+  const current = orderJson(931, 'SUSPENDED', { issue: 'Ô đích đã có container.' })
+  const { context, page, mock } = await openCabin(browser, ordersJson(current))
+  await expect(blockedNote(page)).toHaveText(cab.action.suspended)
+
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(blockedNote(page)).toHaveText(cab.action.suspended)
+  await expect(primary(page)).toHaveAccessibleDescription(cab.action.suspended)
+  await expect(offlineNote(page)).toHaveCount(0)
+  await context.close()
+})
+
+/** `navigator.wakeLock` giả, cài trước khi trang chạy: ghi lại các lần xin và nhả vào `window.__wake`.
+ *  `mode`: `ok` cấp khóa, `deny` từ chối, `missing` không có API. Chuỗi (tsconfig của e2e không có kiểu DOM). */
+function wakeLockStub(mode: 'ok' | 'deny' | 'missing'): string {
+  return `(() => {
+    const record = { requests: [], released: 0 }
+    let current = null
+    window.__wake = record
+    // Trình duyệt tự nhả khóa khi tab ẩn: đánh dấu khóa đang giữ là đã nhả (không tính vào record.released).
+    window.__wakeHide = () => {
+      if (current) current.released = true
+    }
+    const api = {
+      request: async (type) => {
+        record.requests.push(type)
+        if (${JSON.stringify(mode)} === 'deny') throw new DOMException('Không cho phép', 'NotAllowedError')
+        const sentinel = {
+          type,
+          released: false,
+          release: async () => {
+            if (sentinel.released) return
+            sentinel.released = true
+            record.released += 1
+          },
+          addEventListener() {},
+          removeEventListener() {},
+        }
+        current = sentinel
+        return sentinel
+      },
+    }
+    Object.defineProperty(Navigator.prototype, 'wakeLock', {
+      configurable: true,
+      get: () => (${JSON.stringify(mode)} === 'missing' ? undefined : api),
+    })
+  })()`
+}
+
+async function openCabinWithWakeLock(browser: Browser, mode: 'ok' | 'deny' | 'missing', shift?: MeShiftOut | null) {
+  const session = await openAs(browser, 'RTG_OPERATOR')
+  const errors: string[] = []
+  session.page.on('pageerror', (error) => errors.push(error.message))
+  await session.page.addInitScript(wakeLockStub(mode))
+  const mock = await mockCabin(session.page, ordersJson(orderJson(931)), shift === undefined ? shiftJson() : shift)
+  await session.page.goto('/cabin')
+  const wake = () => session.page.evaluate<{ requests: string[]; released: number }>('window.__wake')
+  return { ...session, mock, errors, wake }
+}
+
+test('Wake Lock có hỗ trợ: đã có phân công thì xin khóa màn hình ("screen"); bỏ phân công thì nhả', async ({ browser }) => {
+  const { context, page, mock, errors, wake } = await openCabinWithWakeLock(browser, 'ok')
+  await expect(card(page)).toBeVisible()
+  await expect.poll(async () => (await wake()).requests).toEqual(['screen'])
+  expect((await wake()).released).toBe(0)
+
+  mock.shift = null
+  await expect(page.locator('[data-cabin-state=unassigned]')).toBeVisible(FRESH)
+  await expect.poll(async () => (await wake()).released).toBe(1)
+  expect((await wake()).requests).toEqual(['screen'])
+  expect(errors).toEqual([])
+  await context.close()
+})
+
+test('Wake Lock: tab ẩn thì trình duyệt nhả khóa, không xin lại trong lúc ẩn; hiện lại (visibilitychange → visible) thì xin lại', async ({
+  browser,
+}) => {
+  const { context, page, errors, wake } = await openCabinWithWakeLock(browser, 'ok')
+  await expect(card(page)).toBeVisible()
+  await expect.poll(async () => (await wake()).requests).toEqual(['screen'])
+
+  // Chuỗi (tsconfig của e2e không có kiểu DOM).
+  const setVisibility = (state: 'hidden' | 'visible') =>
+    page.evaluate(`(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => '${state}' })
+      if ('${state}' === 'hidden') window.__wakeHide()
+      document.dispatchEvent(new Event('visibilitychange'))
+    })()`)
+
+  await setVisibility('hidden')
+  await page.waitForTimeout(300)
+  expect((await wake()).requests).toEqual(['screen'])
+
+  await setVisibility('visible')
+  await expect.poll(async () => (await wake()).requests).toEqual(['screen', 'screen'])
+  await page.waitForTimeout(300)
+  expect((await wake()).requests).toEqual(['screen', 'screen'])
+  expect(errors).toEqual([])
+  await context.close()
+})
+
+test('Wake Lock: chưa gán RTG thì không xin; trình duyệt không có API hoặc từ chối thì màn chạy bình thường, không lỗi, không hiện gì', async ({
+  browser,
+}) => {
+  const unassigned = await openCabinWithWakeLock(browser, 'ok', null)
+  await expect(unassigned.page.locator('[data-cabin-state=unassigned]')).toBeVisible()
+  await unassigned.page.waitForTimeout(300)
+  expect((await unassigned.wake()).requests).toEqual([])
+  await unassigned.context.close()
+
+  for (const mode of ['missing', 'deny'] as const) {
+    const { context, page, errors, wake } = await openCabinWithWakeLock(browser, mode)
+    await expect(card(page), mode).toBeVisible()
+    await expect(primary(page), mode).not.toHaveAttribute('aria-disabled')
+    if (mode === 'deny') await expect.poll(async () => (await wake()).requests, mode).toEqual(['screen'])
+    await page.waitForTimeout(300)
+    expect(errors, mode).toEqual([])
+    await expect(page.getByRole('main').getByRole('alert'), mode).toHaveCount(0)
+    await expect(mainBanners(page), mode).toHaveCount(0)
+    await context.close()
+  }
+})
+
+// ---------------------------------------------------------------------------------------
 // Kích thước khung
 // ---------------------------------------------------------------------------------------
 
@@ -798,6 +1248,58 @@ for (const frame of FRAMES) {
       expect(button.x, 'nút ở cột phải').toBeGreaterThanOrEqual(cardBox.x + cardBox.width)
     } else {
       // Cuộn hết trang: dòng cuối nằm trên thanh đáy cố định.
+      await page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+      const last = await box(previews(page).nth(2))
+      const bar = await box(actionBar(page))
+      expect(last.y + last.height, 'dòng cuối không nằm dưới thanh đáy').toBeLessThanOrEqual(bar.y + 0.5)
+    }
+    await context.close()
+  })
+}
+
+// Story 4.6 phần A: dải mất kết nối và dòng "Mất kết nối, chưa gửi được." ở khung hẹp nhất và xoay ngang.
+for (const frame of FRAMES.filter((item) => item.viewport.width === 320 || item.landscape)) {
+  test(`khung ${frame.name}, mất kết nối: dải, thẻ, 3 dòng xem trước, dòng lý do và nút đều thấy được, không cuộn ngang`, async ({
+    browser,
+  }) => {
+    const current = orderJson(931, 'RELEASED', {
+      kind: 'LOAD',
+      kind_label: 'Xếp tàu',
+      cut_off: new Date(Date.now() + 30 * 3_600_000).toISOString(),
+      sts: 'QC17',
+      target: slotJson('H12-75-6-5'),
+      priority_reason: 'Xếp tàu Sông Hậu 2611W, cut-off còn 30 giờ.',
+    })
+    const next = [orderJson(932, 'SUSPENDED'), orderJson(933), orderJson(934, 'IN_PROGRESS')]
+    const { context, page, mock } = await openCabin(browser, ordersJson(current, next), frame.viewport)
+    await expect(card(page)).toBeVisible()
+    await setOffline(context, mock, true)
+    await expect(connectionBanner(page)).toHaveText(cab.connection.lost)
+    await expect(offlineNote(page)).toHaveText(cab.connection.blocked)
+    await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+    expect(await horizontalOverflow(page), frame.name).toBeLessThanOrEqual(0)
+
+    for (const target of [
+      connectionBanner(page),
+      card(page),
+      ...[0, 1, 2].map((index) => previews(page).nth(index)),
+      offlineNote(page),
+      primary(page),
+    ]) {
+      await target.scrollIntoViewIfNeeded()
+      await expect(target).toBeInViewport()
+    }
+    expect((await box(primary(page))).height, 'nút chính').toBeGreaterThanOrEqual(56)
+    // Dải không tràn khỏi khối chính.
+    const banner = await box(connectionBanner(page))
+    const main = await box(page.getByRole('main'))
+    expect(banner.x + banner.width, 'dải').toBeLessThanOrEqual(main.x + main.width + 0.5)
+
+    const cardBox = await box(card(page))
+    if (frame.landscape) {
+      const button = await box(primary(page))
+      expect(button.x, 'nút ở cột phải').toBeGreaterThanOrEqual(cardBox.x + cardBox.width)
+    } else {
       await page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
       const last = await box(previews(page).nth(2))
       const bar = await box(actionBar(page))

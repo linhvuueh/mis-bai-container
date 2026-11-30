@@ -35,11 +35,13 @@ import { cabinState, cabinStateKey, type CabinState } from '@/features/cabin/shi
 import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS } from '@/features/shell/screens'
 import { isRetryable, useAction } from '@/lib/actions'
+import { useConnection } from '@/lib/connection'
 import type { ApiError } from '@/lib/errors'
 import type { Me } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
 import { updatePolledQueryData } from '@/lib/polled-query'
 import { useServerNow } from '@/lib/server-clock'
+import { useWakeLock } from '@/lib/wake-lock'
 
 // R1 · Cabin RTG (/cabin; FR-13, FR-14, FR-23, UX-DR6, UX-DR19, UX-DR51; story 4.1 phần B, 4.5 phần B),
 // màn đầu của Lái RTG. Bề mặt: Cabin RTG, điện thoại trong cabin · Chế độ: Hiện trường · Núm 1/1/4 ·
@@ -69,7 +71,18 @@ import { useServerNow } from '@/lib/server-clock'
 //
 // Phân công hoặc trạng thái RTG đổi trong lúc màn mở thì màn và header đổi theo ở lần poll kế tiếp
 // (≤ 5 giây), và vùng `aria-live="polite"` đọc đúng một câu (câu của trạng thái mới); dải bảo trì không
-// tự đọc (`announce={false}`) để không đọc hai lần. Lệnh mới đến không đọc gì (story 4.6).
+// tự đọc (`announce={false}`) để không đọc hai lần. Lệnh mới đến không đọc gì (story 4.6 phần B).
+//
+// Mất kết nối (story 4.6 phần A; UX-DR32, src/lib/connection.ts): trình duyệt offline, hoặc ca hay lệnh
+// không tải lại được quá 15 giây (`stale`). Khi đó, ở đầu khối chính: `banner-warning` "Mất kết nối, đang
+// thử lại" (`role="status"`), thay dải bảo trì (mỗi màn tối đa một dải), kể cả khi chưa gán RTG; nút chính
+// và "Thử lại" `aria-disabled` kèm dòng "Mất kết nối, chưa gửi được." (lệnh tạm dừng thì lý do tạm dừng
+// được ưu tiên); bộ gửi hành động khóa (`locked`), yêu cầu đang bay tự xong hoặc lỗi như cũ; thẻ lệnh, lệnh
+// kế tiếp, trạng thái và dòng lỗi đang có giữ nguyên. Có mạng lại (sự kiện `online`) thì đọc lại ca và lệnh
+// ngay. Hết mất kết nối: `banner-success` "Đã kết nối lại" (`role="status"`) thay chỗ dải trên, mất ở lần
+// chạm (`click`) hoặc phím kế tiếp, hoặc khi mất kết nối lần nữa; RTG bảo trì thì dải bảo trì hiện lại
+// thay cho dải này. Lần mở màn đầu khi đang có mạng không hiện gì.
+// Đã có phân công thì giữ màn hình sáng (Wake Lock, src/lib/wake-lock.ts) nếu trình duyệt hỗ trợ.
 //
 // Xoay ngang: nội dung bên trái, nút ở cột phải (FieldActions). Khối co theo bề rộng, chữ xuống dòng,
 // nên 320px không cuộn ngang; khoảng trống cuối nội dung bằng chiều cao thanh đáy.
@@ -104,6 +117,28 @@ export function CabinScreen({ me }: { me: Me }) {
     if (assigned) orders.refresh()
   }
 
+  // Mất kết nối: offline, hoặc một trong hai vùng tự cập nhật đã cũ. Có mạng lại thì đọc lại ngay.
+  const connection = useConnection({ stale: cabin.stale || (assigned && orders.stale), onReconnect: refreshAll })
+  const { lost, reconnected, dismissReconnected } = connection
+  // Mỗi màn tối đa một dải: "Mất kết nối" thay dải bảo trì; "Đã kết nối lại" thì nhường dải bảo trì (dải
+  // bảo trì có thể kéo dài hàng giờ), nên bỏ luôn, để không bật ra khi bảo trì kết thúc.
+  const maintenance = state?.kind === 'maintenance'
+  if (reconnected && maintenance) dismissReconnected()
+  // "Đã kết nối lại" mất ở lần chạm (click: sau khi nhấc tay, bố cục không dời giữa lần chạm) hoặc phím kế
+  // tiếp; bắt ở pha capture để thao tác chặn lan truyền cũng tính.
+  useEffect(() => {
+    if (!reconnected) return
+    const options = { capture: true, passive: true }
+    window.addEventListener('click', dismissReconnected, options)
+    window.addEventListener('keydown', dismissReconnected, options)
+    return () => {
+      window.removeEventListener('click', dismissReconnected, options)
+      window.removeEventListener('keydown', dismissReconnected, options)
+    }
+  }, [reconnected, dismissReconnected])
+
+  useWakeLock(assigned)
+
   return (
     <AppShell me={me} heading={t(SCREENS['/cabin'].titleKey)}>
       {/* Một câu cho mỗi lần trạng thái đổi trong lúc màn mở và mỗi kết quả "Bắt đầu"/"Hoàn thành"; lần
@@ -111,6 +146,13 @@ export function CabinScreen({ me }: { me: Me }) {
       <p aria-live="polite" className="sr-only" data-slot="cabin-announcement">
         {announcement.text && <span key={announcement.seq}>{announcement.text}</span>}
       </p>
+
+      {lost ? (
+        <Banner variant="warning" data-connection="lost" title={t('cabin.connection.lost')} />
+      ) : (
+        reconnected &&
+        !maintenance && <Banner variant="success" data-connection="reconnected" title={t('cabin.connection.reconnected')} />
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p role="status" className="label-field text-muted-foreground">
@@ -141,7 +183,7 @@ export function CabinScreen({ me }: { me: Me }) {
         <StateBlock state={state} sentence={sentence} />
       ) : (
         <>
-          {state.kind === 'maintenance' && (
+          {state.kind === 'maintenance' && !lost && (
             <Banner variant="warning" announce={false} data-cabin-state={state.kind} title={sentence} />
           )}
           {orders.error ? (
@@ -159,6 +201,7 @@ export function CabinScreen({ me }: { me: Me }) {
               current={current}
               next={orders.data.next}
               maintenance={state.kind === 'maintenance'}
+              lost={lost}
               onAnnounce={announce}
               onRefresh={orders.refresh}
             />
@@ -200,17 +243,20 @@ interface CabinOrdersProps {
   next: readonly CabinOrderOut[]
   /** RTG đang bảo trì: dải bảo trì đã mang `data-cabin-state`. */
   maintenance: boolean
+  /** Mất kết nối (src/lib/connection.ts): nút chính và "Thử lại" `aria-disabled`, bộ gửi khóa. */
+  lost: boolean
   onAnnounce: (text: string) => void
   onRefresh: () => void
 }
 
 /** Lệnh hiện tại, lệnh kế tiếp và thanh đáy với nút chính. */
-function CabinOrders({ current, next, maintenance, onAnnounce, onRefresh }: CabinOrdersProps) {
+function CabinOrders({ current, next, maintenance, lost, onAnnounce, onRefresh }: CabinOrdersProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const now = useServerNow()
   const meta = useQuery(metaQuery)
   const noteId = useId()
+  const offlineNoteId = useId()
 
   const [sending, setSending] = useState<CabinActionKind | null>(null)
   const [cooling, setCooling] = useState(false)
@@ -253,17 +299,21 @@ function CabinOrders({ current, next, maintenance, onAnnounce, onRefresh }: Cabi
         setFailure(view ? { orderId: vars.orderId, kind: vars.kind, view } : null)
         if (view?.reload) onRefresh()
       },
+      // Mất kết nối: không gửi gì (không lưu để gửi sau); yêu cầu đang bay tự xong hoặc lỗi.
+      locked: lost,
     },
   )
 
-  const button = primaryButton(current, { sending: action.pending ? sending : null, cooling })
+  const button = primaryButton(current, { sending: action.pending ? sending : null, cooling, offline: lost })
   // Lỗi chỉ còn đúng khi lệnh và thao tác của nút vẫn như lúc gửi (poll có thể đã đưa lệnh sang Đang làm).
   const shownFailure =
     failure !== null && failure.orderId === current.id && failure.kind === button?.action ? failure.view : null
   const suspended = button?.blocked === 'suspended'
+  // Dòng "Mất kết nối, chưa gửi được." khi nút chính hoặc "Thử lại" đang khóa vì mất kết nối.
+  const offlineNote = lost && (button?.blocked === 'offline' || shownFailure?.retry === true)
 
   function run(kind: CabinActionKind) {
-    if (current.rtg_id === null) return
+    if (lost || current.rtg_id === null) return
     setFailure(null)
     setSending(kind)
     action.run({ kind, orderId: current.id, body: { target_version: current.target_version, rtg_id: current.rtg_id } })
@@ -271,13 +321,13 @@ function CabinOrders({ current, next, maintenance, onAnnounce, onRefresh }: Cabi
 
   /** "Thử lại" sau lỗi mạng/5xx: cùng Idempotency-Key, cùng thân (bộ gửi hành động giữ lần gửi đó). */
   function retry() {
-    if (!action.retryable || failure === null || action.pending) return
+    if (lost || !action.retryable || failure === null || action.pending) return
     setSending(failure.kind)
     action.retry()
   }
 
   const note =
-    suspended || shownFailure ? (
+    suspended || shownFailure || offlineNote ? (
       <div className="flex flex-col gap-2">
         {suspended && (
           <p id={noteId} data-slot="cabin-blocked" className="label-field text-pretty text-slate">
@@ -294,11 +344,24 @@ function CabinOrders({ current, next, maintenance, onAnnounce, onRefresh }: Cabi
               </span>
             </p>
             {shownFailure.retry && (
-              <Button type="button" variant="secondary" className="h-12" pending={action.pending} onClick={retry}>
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-12"
+                pending={action.pending}
+                aria-disabled={lost || undefined}
+                aria-describedby={offlineNote ? offlineNoteId : undefined}
+                onClick={retry}
+              >
                 {action.pending ? t('cabin.action.retrying') : t('cabin.action.retry')}
               </Button>
             )}
           </div>
+        )}
+        {offlineNote && (
+          <p id={offlineNoteId} data-slot="cabin-offline" className="label-field text-pretty text-slate">
+            {t('cabin.connection.blocked')}
+          </p>
         )}
       </div>
     ) : undefined
@@ -314,7 +377,7 @@ function CabinOrders({ current, next, maintenance, onAnnounce, onRefresh }: Cabi
             data-action={button.action}
             pending={button.pending}
             aria-disabled={button.blocked !== null || undefined}
-            aria-describedby={suspended ? noteId : undefined}
+            aria-describedby={suspended ? noteId : button.blocked === 'offline' ? offlineNoteId : undefined}
             onClick={() => run(button.action)}
           >
             {t(button.labelKey)}

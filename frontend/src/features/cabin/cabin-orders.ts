@@ -29,9 +29,10 @@ export function currentOrder(data: Pick<CabinOrdersOut, 'current' | 'count'> | u
 // Nút chính
 // ---------------------------------------------------------------------------------------
 
-/** Vì sao nút chính đang `aria-disabled`: lệnh tạm dừng (kèm dòng lý do cạnh nút), hoặc vừa đổi
- *  trạng thái lệnh (khóa 1 giây chống chạm đúp, không có dòng lý do). */
-export type PrimaryBlock = 'suspended' | 'cooldown'
+/** Vì sao nút chính đang `aria-disabled`, theo thứ tự ưu tiên: lệnh tạm dừng (kèm dòng lý do cạnh nút),
+ *  mất kết nối (story 4.6 phần A, kèm dòng "Mất kết nối, chưa gửi được."), hoặc vừa đổi trạng thái lệnh
+ *  (khóa 1 giây chống chạm đúp, không có dòng lý do). */
+export type PrimaryBlock = 'suspended' | 'offline' | 'cooldown'
 
 export type PrimaryLabelKey =
   | 'cabin.action.start'
@@ -53,6 +54,8 @@ export interface PrimaryUi {
   sending: CabinActionKind | null
   /** Đang trong 1 giây khóa sau khi trạng thái lệnh đổi. */
   cooling: boolean
+  /** Mất kết nối (offline hoặc dữ liệu cũ, src/lib/connection.ts). Mặc định false. */
+  offline?: boolean
 }
 
 const ACTION_OF: Partial<Record<OrderStatus, CabinActionKind>> = {
@@ -68,15 +71,18 @@ const PENDING_LABEL: Record<CabinActionKind, PrimaryLabelKey> = {
 }
 
 /** Nút chính theo trạng thái lệnh hiện tại: Đã phát hành → "Bắt đầu"; Đang làm → "Hoàn thành"; Tạm dừng
- *  → "Bắt đầu" `aria-disabled` (chờ Điều độ chọn ô mới; "Báo sự cố" và gỡ tạm dừng ở story 4.7). Đang gửi
- *  thì chữ chờ của thao tác đang gửi. Không có lệnh, hoặc trạng thái khác: không có nút. */
+ *  → "Bắt đầu" `aria-disabled` (chờ Điều độ chọn ô mới; "Báo sự cố" và gỡ tạm dừng ở story 4.7). Mất kết
+ *  nối → `aria-disabled` (sau tạm dừng, trước khóa 1 giây). Đang gửi thì chữ chờ của thao tác đang gửi, kể
+ *  cả khi vừa mất kết nối (yêu cầu đang bay tự xong hoặc lỗi). Không có lệnh, hoặc trạng thái khác: không
+ *  có nút. */
 export function primaryButton(order: Pick<CabinOrderOut, 'status'> | null, ui: PrimaryUi): PrimaryButton | null {
   if (ui.sending !== null) {
     return { action: ui.sending, labelKey: PENDING_LABEL[ui.sending], pending: true, blocked: null }
   }
   const action = order ? ACTION_OF[order.status] : undefined
   if (!order || !action) return null
-  const blocked: PrimaryBlock | null = order.status === 'SUSPENDED' ? 'suspended' : ui.cooling ? 'cooldown' : null
+  const blocked: PrimaryBlock | null =
+    order.status === 'SUSPENDED' ? 'suspended' : ui.offline ? 'offline' : ui.cooling ? 'cooldown' : null
   return { action, labelKey: LABEL[action], pending: false, blocked }
 }
 

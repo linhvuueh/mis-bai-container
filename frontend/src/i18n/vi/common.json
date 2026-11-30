@@ -1508,6 +1508,11 @@
       "started": "Đã bắt đầu {{code}}.",
       "done": "Đã hoàn thành {{code}}.",
       "suspended": "{{code}} tạm dừng: {{reason}}"
+    },
+    "connection": {
+      "lost": "Mất kết nối, đang thử lại",
+      "reconnected": "Đã kết nối lại",
+      "blocked": "Mất kết nối, chưa gửi được."
     }
   },
   "queue": {

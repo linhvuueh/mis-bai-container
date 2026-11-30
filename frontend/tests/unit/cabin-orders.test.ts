@@ -147,8 +147,38 @@ describe('primaryButton: nhãn và trạng thái nút chính', () => {
     assert.equal(primaryButton(order(2, 'RELEASED'), { sending: null, cooling: true })?.blocked, 'cooldown')
   })
 
+  test('mất kết nối (story 4.6 phần A): "Bắt đầu"/"Hoàn thành" aria-disabled vì offline, ưu tiên trên khóa 1 giây', () => {
+    for (const cooling of [false, true]) {
+      assert.deepEqual(primaryButton(order(1, 'RELEASED'), { sending: null, cooling, offline: true }), {
+        action: 'start',
+        labelKey: 'cabin.action.start',
+        pending: false,
+        blocked: 'offline',
+      })
+      assert.equal(primaryButton(order(1, 'IN_PROGRESS'), { sending: null, cooling, offline: true })?.blocked, 'offline')
+    }
+    // Có mạng (offline false hoặc không truyền): như cũ.
+    assert.equal(primaryButton(order(1, 'RELEASED'), { sending: null, cooling: false, offline: false })?.blocked, null)
+    assert.equal(primaryButton(order(1, 'RELEASED'), { sending: null, cooling: true, offline: false })?.blocked, 'cooldown')
+  })
+
+  test('tạm dừng + mất kết nối: lý do tạm dừng được ưu tiên', () => {
+    assert.equal(primaryButton(order(1, 'SUSPENDED'), { sending: null, cooling: false, offline: true })?.blocked, 'suspended')
+    assert.equal(primaryButton(order(1, 'SUSPENDED'), { sending: null, cooling: true, offline: true })?.blocked, 'suspended')
+  })
+
+  test('đang gửi rồi mất kết nối: vẫn chữ chờ, pending (yêu cầu đang bay tự xong hoặc lỗi)', () => {
+    assert.deepEqual(primaryButton(order(1, 'IN_PROGRESS'), { sending: 'complete', cooling: false, offline: true }), {
+      action: 'complete',
+      labelKey: 'cabin.action.completing',
+      pending: true,
+      blocked: null,
+    })
+  })
+
   test('không có lệnh, hoặc trạng thái khác: không có nút', () => {
     assert.equal(primaryButton(null, idle), null)
+    assert.equal(primaryButton(null, { ...idle, offline: true }), null)
     for (const status of ['PLANNING', 'PENDING_APPROVAL', 'DONE', 'CANCELLED'] as const) {
       assert.equal(primaryButton(order(1, status), idle), null, status)
     }

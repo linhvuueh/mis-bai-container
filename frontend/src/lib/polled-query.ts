@@ -30,6 +30,8 @@ import { serverNow } from '@/lib/server-clock'
 //   lần cập nhật thành công gần nhất. `stale` bật khi poll lỗi mạng hoặc 5xx liên tục quá
 //   `STALE_AFTER_MS` kể từ lần lỗi đầu (dòng độ mới đổi sang "Dữ liệu có thể đã cũ"); tuổi của
 //   dữ liệu trong cache không tính. Tab ẩn thì bỏ đếm; hiện lại thì đếm lại từ lần lỗi kế tiếp.
+//   `stale` đã bật thì giữ qua lúc ẩn/hiện tab, tới khi tải được (poll, hoặc `refresh` thành công:
+//   cũng hủy hẹn giờ "cũ" đang chờ).
 // - Poll trả 401/403: dừng poll, để luồng phiên (src/lib/session.ts) và route guard xử lý.
 // - `paused` (nút "Tạm dừng cập nhật" của bảng dày, D5): không poll, hủy lần tải đang chạy, giữ dữ
 //   liệu đang có; bỏ tạm dừng thì tải ngay một lần (không gắn header poll) rồi poll tiếp.
@@ -127,11 +129,12 @@ export function usePolledQuery<T>({
   // tại. Chỉ đặt trong hẹn giờ và bộ nghe sự kiện của vòng poll bên dưới; tuổi của dữ liệu trong
   // cache (vd. quay lại màn, đổi về bộ lọc cũ) không làm `stale` bật.
   const [staleKey, setStaleKey] = useState<string | null>(null)
+  // Hẹn giờ bật `stale` của chuỗi lỗi hiện tại; dùng chung giữa vòng poll và `refresh` (tải được thì hủy).
+  const staleTimer = useRef<number | undefined>(undefined)
 
   useEffect(() => {
     if (!active || !hasData || paused) return
     let timer: number | undefined
-    let staleTimer: number | undefined
     let stopped = false
 
     function schedule(delay: number) {
@@ -141,17 +144,25 @@ export function usePolledQuery<T>({
       timer = window.setTimeout(() => void poll(), delay)
     }
 
-    /** Chuỗi lỗi kết thúc (poll được, hoặc tab ẩn): bỏ hẹn giờ "cũ", tắt `stale`. */
+    /** Bỏ hẹn giờ "cũ" đang chờ (nếu có); `stale` đã bật thì giữ nguyên. */
+    function cancelStaleClock() {
+      window.clearTimeout(staleTimer.current)
+      staleTimer.current = undefined
+    }
+
+    /** Chuỗi lỗi kết thúc (poll được, hoặc 401/403): bỏ hẹn giờ "cũ", tắt `stale`. */
     function resetStale() {
-      window.clearTimeout(staleTimer)
-      staleTimer = undefined
+      cancelStaleClock()
       setStaleKey((current) => (current === key ? null : current))
     }
 
     /** Lần lỗi đầu của một chuỗi lỗi: hẹn bật `stale` sau `STALE_AFTER_MS` nếu vẫn chưa poll được. */
     function startStaleClock() {
-      if (staleTimer !== undefined) return
-      staleTimer = window.setTimeout(() => setStaleKey(key), STALE_AFTER_MS)
+      if (staleTimer.current !== undefined) return
+      staleTimer.current = window.setTimeout(() => {
+        staleTimer.current = undefined
+        setStaleKey(key)
+      }, STALE_AFTER_MS)
     }
 
     async function poll() {
@@ -190,7 +201,8 @@ export function usePolledQuery<T>({
       window.clearTimeout(timer)
       timer = undefined
       // Tab ẩn: không poll nên cũng không tính giờ "cũ". Hiện lại: poll ngay; lỗi thì đếm lại từ đầu.
-      resetStale()
+      // `stale` đã bật thì giữ tới khi poll được (máy chủ có thể vẫn chưa trả lời).
+      cancelStaleClock()
       if (document.visibilityState === 'visible') void poll()
     }
 
@@ -199,7 +211,7 @@ export function usePolledQuery<T>({
     return () => {
       stopped = true
       window.clearTimeout(timer)
-      window.clearTimeout(staleTimer)
+      cancelStaleClock()
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
     // `key` là băm của `queryKey`: đổi khóa thì vòng poll mới.
@@ -236,8 +248,16 @@ export function usePolledQuery<T>({
     setRefreshing(true)
     // Meta chưa có (lỗi): tải lại meta; có meta thì lần tải đầu của khóa tự chạy theo sau.
     const pending = metaFailed ? refetchMeta({ cancelRefetch: true }) : refetch({ cancelRefetch: true })
-    void pending.finally(() => setRefreshing(false))
-  }, [metaFailed, refetch, refetchMeta])
+    void pending
+      .then((result) => {
+        // Tải được: chuỗi lỗi kết thúc (như một lần poll được), không chờ nhịp poll kế tiếp.
+        if (metaFailed || !result.isSuccess) return
+        window.clearTimeout(staleTimer.current)
+        staleTimer.current = undefined
+        setStaleKey((current) => (current === key ? null : current))
+      })
+      .finally(() => setRefreshing(false))
+  }, [key, metaFailed, refetch, refetchMeta])
 
   const firstLoadError = query.data === undefined && query.isError ? query.error : null
   return {
