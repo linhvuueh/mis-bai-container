@@ -1,6 +1,6 @@
 import { redirect, type ParsedLocation } from '@tanstack/react-router'
 
-import { canView, groupScreensFor, type NavGroup, type ScreenPath } from '@/features/shell/screens'
+import { canOpen, groupScreensFor, type NavGroup, type PageName, type ScreenPath } from '@/features/shell/screens'
 import { getMe, INITIAL_PASSWORD_PATH, type Me } from '@/lib/me'
 import { loginTarget } from '@/lib/session'
 
@@ -8,13 +8,14 @@ import { loginTarget } from '@/lib/session'
  *  nên Back sau khi đăng xuất cũng về C2. Chưa đăng nhập thì về C2 (phiên vừa hết thì kèm
  *  `next` là màn đang mở và `het-phien=1`, `loginTarget`); còn cờ phải đổi mật khẩu thì về
  *  bước "Đặt mật khẩu mới"; sai vai trò thì màn hiện X1 "không có quyền". Trang con của màn
- *  (tạo, sửa) gọi với đường dẫn của màn đó. */
+ *  (tạo, sửa) gọi với đường dẫn của màn đó; trang riêng không thuộc màn nào (`PAGES`, vd. "Chọn ô
+ *  mới") gọi với tên trang. */
 export async function guardScreen(
-  path: ScreenPath,
+  path: ScreenPath | PageName,
   location: ParsedLocation,
 ): Promise<{ me: Me; allowed: boolean }> {
   const me = await signedInMe(location)
-  return { me, allowed: canView(path, me.role) }
+  return { me, allowed: canOpen(path, me.role) }
 }
 
 /** `beforeLoad` của đường dẫn nhóm (`/quan-tri`): chuyển tới màn đầu tiên của nhóm mà vai trò

@@ -1,11 +1,13 @@
-import { getYardOverview, type YardOverviewOut } from '@/client'
+import { getYardOverview, listAttention, type AttentionListOut, type YardOverviewOut } from '@/client'
+import { attentionKeys } from '@/features/yard-overview/attention'
 import { toOverviewQuery, type YardSearch } from '@/features/yard-overview/search'
 import { unwrap } from '@/lib/api'
 import { usePolledQuery, type PolledQuery } from '@/lib/polled-query'
 
 // Dữ liệu của D1 và trang block: GET /api/yard/overview qua client sinh, poll qua
 // `usePolledQuery` (src/lib/polled-query.ts). Khóa gồm bộ lọc, nên D1 và trang block cùng bộ lọc
-// dùng chung một mục cache.
+// dùng chung một mục cache. Cột "Cần xử lý" (story 4.7 phần C) đọc GET /api/work-orders/attention,
+// poll riêng, tạm dừng được (`paused`).
 
 export const yardOverviewKeys = {
   all: ['yard-overview'] as const,
@@ -17,5 +19,13 @@ export function useYardOverview(search: YardSearch): PolledQuery<YardOverviewOut
   return usePolledQuery({
     queryKey: yardOverviewKeys.overview(search),
     queryFn: (request) => unwrap(getYardOverview({ query, ...request })),
+  })
+}
+
+export function useAttention(paused: boolean): PolledQuery<AttentionListOut> {
+  return usePolledQuery({
+    queryKey: attentionKeys.list,
+    queryFn: (request) => unwrap(listAttention(request)),
+    paused,
   })
 }

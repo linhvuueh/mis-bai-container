@@ -154,6 +154,27 @@ export const SCREENS = {
 
 export type ScreenPath = keyof typeof SCREENS
 
+/** Trang riêng không có mục menu và không nằm dưới một màn có sẵn (đường dẫn có tham số, nên không
+ *  phải `ScreenPath`): h1, vai trò được mở, độ rộng. Route gọi `guardScreen` với tên trang (guard.ts). */
+export const PAGES = {
+  // Chọn ô mới (story 4.7 phần C): /lenh/<mã>/chon-o, mở từ nút "Chọn ô mới" của cột "Cần xử lý" (D1).
+  // Cùng vai trò với dòng `retarget_work_order` của ma trận quyền (Điều độ/Quản trị); Quản lý và vai trò
+  // khác thấy X1.
+  retarget: { titleKey: 'shell.screens.chon-o', roles: ['DISPATCHER_ADMIN'], width: 'full' },
+} as const satisfies Record<string, Screen>
+
+export type PageName = keyof typeof PAGES
+
+/** Vai trò mở được màn (`ScreenPath`) hay trang riêng (`PageName`). */
+export function canOpen(target: ScreenPath | PageName, role: Role): boolean {
+  const roles: readonly Role[] = isPageName(target) ? PAGES[target].roles : SCREENS[target].roles
+  return roles.includes(role)
+}
+
+function isPageName(target: string): target is PageName {
+  return Object.hasOwn(PAGES, target)
+}
+
 /** Màn đầu của từng vai trò (K1, màn đầu GATE, R1, D1, S1) khi cửa sổ hẹp (< 1024px) và khi rộng
  *  (≥ 1024px). Chỉ GATE khác nhau: điện thoại ở làn vào G1 · Chờ duyệt, máy tính ở nhà điều hành vào
  *  G6 · Import cờ hải quan (story 3.5 phần B). */

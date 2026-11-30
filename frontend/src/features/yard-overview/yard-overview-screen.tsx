@@ -23,7 +23,7 @@ import type { Me } from '@/lib/me'
 // khi có S1) của Quản lý. Bề mặt: Sơ đồ bãi · Chế độ: Vận hành · Núm 2/2/8 · Theme: theo nút
 // Sáng/Tối. Câu hỏi chính: bãi đang đầy ở đâu, chỗ nào có vấn đề? Khối lớn nhất là heatmap 24
 // block theo layout TCTT (heatmap.tsx); bên phải (từ 1280px, hẹp hơn thì bên dưới) là cột "Cần
-// xử lý" 360px, ở Epic 2 chỉ có trạng thái trống.
+// xử lý" 360px (attention-panel.tsx, story 4.7 phần C).
 //
 // Dữ liệu: GET /api/yard/overview, poll 3 giây qua `usePolledQuery` (src/lib/polled-query.ts),
 // dòng độ mới "Cập nhật n giây trước" + "Làm mới" (src/components/ui/freshness.tsx). Bộ lọc tàu,
@@ -32,7 +32,8 @@ import type { Me } from '@/lib/me'
 // Trạng thái: lần đầu là skeleton; lần đầu lỗi là thông điệp kèm "Thử lại"; poll lỗi thì giữ dữ
 // liệu cũ, quá 15 giây dòng độ mới chuyển "Dữ liệu có thể đã cũ"; đổi lọc thì giữ số cũ với
 // `aria-busy` tới khi số mới về; bãi chưa có block thì báo, kèm link sang D9 nếu được nạp cấu
-// hình. Màn chỉ đọc: Quản lý thấy y hệt Điều độ/Quản trị (không có nút ghi nào ở đây).
+// hình. Màn chỉ đọc: Quản lý thấy y hệt Điều độ/Quản trị, trừ nút "Chọn ô mới" của cột "Cần xử lý"
+// (mở trang ghi riêng, chỉ Điều độ/Quản trị).
 
 export function YardOverviewScreen({ me, search }: { me: Me; search: YardSearch }) {
   const { t } = useTranslation()
@@ -114,7 +115,7 @@ export function YardOverviewScreen({ me, search }: { me: Me; search: YardSearch 
           )}
         </section>
 
-        <AttentionPanel />
+        <AttentionPanel me={me} />
       </div>
     </AppShell>
   )

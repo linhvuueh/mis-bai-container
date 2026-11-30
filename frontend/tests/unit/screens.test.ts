@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { canView, homePathFor, navItemsFor, screenForPath } from '../../src/features/shell/screens.ts'
+import { canOpen, canView, homePathFor, navItemsFor, screenForPath } from '../../src/features/shell/screens.ts'
 
 // Mục menu và màn đầu theo vai trò và độ rộng (UX-DR8, story 3.5 phần B): GATE trên máy tính (≥ 1024px)
 // có "Import cờ hải quan" đứng đầu nav-pill và vào G6; trên điện thoại giữ "Chờ duyệt · Đã xử lý ·
@@ -94,5 +94,14 @@ describe('D5 /hang-doi', () => {
     }
     assert.equal(screenForPath('/hang-doi'), '/hang-doi')
     assert.equal(screenForPath('/hang-doi/1'), null)
+  })
+})
+
+describe('trang riêng "Chọn ô mới" (story 4.7 phần C)', () => {
+  test('chỉ Điều độ/Quản trị mở được; không thành mục menu, không là màn của đường dẫn nào', () => {
+    for (const role of ROLES) assert.equal(canOpen('retarget', role), role === 'DISPATCHER_ADMIN', role)
+    for (const role of ROLES) assert.equal(canOpen('/bai', role), canView('/bai', role), role)
+    assert.equal(screenForPath('/lenh/L-000001/chon-o'), null)
+    assert.deepEqual(navPaths('DISPATCHER_ADMIN', true), ['/bai', '/hang-doi', '/container', '/nhat-ky', '/quan-tri/tau-chuyen'])
   })
 })

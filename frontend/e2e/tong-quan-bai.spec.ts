@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
-// I/O Matrix story 2.7 phần B: D1 · Tổng quan bãi (/bai) và khung trang block (/bai/<mã>).
+// I/O Matrix story 2.7 phần B: D1 · Tổng quan bãi (/bai) và khung trang block (/bai/<mã>); story 4.7
+// phần C: cột "Cần xử lý" (GET /api/work-orders/attention giả, cuối file).
 // Repo chưa có unit test frontend, nên luật bậc màu, tên đọc, lọc trong URL và vòng poll
 // (src/lib/polled-query.ts) được phủ ở đây.
 //
@@ -11,6 +12,9 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 //   GET /api/yard/overview giả (page.route) với số liệu cố định. Poll lỗi kéo dài và tab ẩn dùng
 //   page.clock để không phải chờ thật.
 // - Một test đi tới API thật, không giả: 24 block và tên đọc khớp số liệu máy chủ trả.
+// - Cột "Cần xử lý" mặc định nhận danh sách rỗng giả (`openAs`), để số nút, link và dòng độ mới của các
+//   test cũ không phụ thuộc lệnh đang có trong CSDL; test của cột tự giả danh sách riêng. Cột có dòng độ
+//   mới và nút "Làm mới" riêng, nên các test của tổng quan đọc chúng trong vùng sơ đồ (`mapSection`).
 //
 // Các test trong file chạy nối tiếp. Mỗi vai trò đăng nhập một lần, ở test đầu tiên cần tới vai
 // trò đó (`sessionOf`), các test sau dùng lại phiên. Chữ giao diện đọc từ file dịch.
@@ -27,7 +31,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   x1: { forbidden: { heading: string }; notFound: { heading: string } }
   blocks: { zones: LabelMap }
   yardOverview: {
-    map: { label: string; sideF: string; sideH: string; gate: string; cfs: string; berth: string }
+    map: { heading: string; label: string; sideF: string; sideH: string; gate: string; cfs: string; berth: string }
     zones: string
     matchingTotal: string
     block: {
@@ -59,8 +63,23 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     retry: string
     empty: string
     toBlocks: string
-    attention: { heading: string; empty: string }
+    attention: {
+      heading: string
+      empty: string
+      error: string
+      listLabel: string
+      kinds: LabelMap
+      new: string
+      noRtg: string
+      cascade: string
+      actions: LabelMap
+      pending: { new: string; update: string }
+      announce: LabelMap
+      pause: string
+      resume: string
+    }
   }
+  loadError: { retry: string }
   yardBlock: { heading: string; breadcrumb: { label: string; yard: string }; summary: { label: string } }
 }
 const yo = common.yardOverview
@@ -79,6 +98,7 @@ const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
 const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DESKTOP = { width: 1440, height: 900 }
 const OVERVIEW_PATH = '/api/yard/overview'
+const ATTENTION_PATH = '/api/work-orders/attention'
 
 const cookies = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageState']>>['cookies']>()
 
@@ -183,6 +203,21 @@ async function mockOverview(page: Page, respond: (url: URL, request: Request) =>
   )
 }
 
+/** GET /api/work-orders/attention giả (cột "Cần xử lý"). Route đăng ký sau thắng route trước, nên test
+ *  của cột ghi đè danh sách rỗng mặc định của `openAs`. */
+async function mockAttention(page: Page, respond: (request: Request) => Answer | Promise<Answer>) {
+  await page.route(
+    (url) => url.pathname === ATTENTION_PATH,
+    async (route) => {
+      const answer = await respond(route.request())
+      if (answer.abort) return route.abort()
+      return route.fulfill({ status: answer.status ?? 200, json: answer.json })
+    },
+  )
+}
+
+const EMPTY_ATTENTION = { count: 0, items: [] }
+
 /** Ghi lại mọi request GET /api/yard/overview của trang. */
 function recordOverviewRequests(page: Page): Request[] {
   const requests: Request[] = []
@@ -263,7 +298,9 @@ async function sessionOf(browser: Browser, role: RoleKey) {
 async function openAs(browser: Browser, role: RoleKey, viewport = DESKTOP) {
   const saved = await sessionOf(browser, role)
   const context = await browser.newContext({ viewport, storageState: { cookies: saved, origins: [] } })
-  return { context, page: await context.newPage() }
+  const page = await context.newPage()
+  await mockAttention(page, () => ({ json: EMPTY_ATTENTION }))
+  return { context, page }
 }
 
 async function login(page: Page, username: string) {
@@ -282,6 +319,9 @@ async function csrfHeaders(context: BrowserContext): Promise<Record<string, stri
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
 const mainNav = (page: Page) => page.getByRole('navigation', { name: common.shell.mainNav })
 const heatmap = (page: Page) => page.getByRole('region', { name: yo.map.label })
+/** Vùng sơ đồ (heatmap, lọc, dòng khu, dòng độ mới của tổng quan), không gồm cột "Cần xử lý". */
+const mapSection = (page: Page) => page.getByRole('region', { name: yo.map.heading, exact: true })
+const attentionPanel = (page: Page) => page.getByRole('region', { name: yo.attention.heading, exact: true })
 /** Nút block theo mã (tên đọc bắt đầu bằng "Block F5,"). */
 const blockButton = (page: Page, code: string) =>
   page.getByRole('button', { name: new RegExp(`^Block ${code},`) })
@@ -319,7 +359,7 @@ async function pauseAfterRefresh(page: Page) {
   const now = await page.evaluate<number>('Date.now()')
   await page.clock.pauseAt(new Date(now + 1000))
   const refreshed = page.waitForResponse((response) => isOverview(response.request()) && !isPoll(response.request()))
-  await page.getByRole('button', { name: common.freshness.refresh, exact: true }).click()
+  await mapSection(page).getByRole('button', { name: common.freshness.refresh, exact: true }).click()
   await refreshed
   await page.evaluate('0')
 }
@@ -421,10 +461,10 @@ test('Điều độ/Quản trị đăng nhập vào /bai: 24 nút block đúng v
 
   // Dòng độ mới và nút làm mới; không có chấm "live".
   const updated = new RegExp(`^${escapeRegExp(common.freshness.updated).replace(escapeRegExp('{{seconds}}'), '\\d+')}$`)
-  await expect(page.locator('[data-slot="freshness-age"]')).toHaveText(updated)
-  await expect(page.getByRole('button', { name: common.freshness.refresh, exact: true })).toBeVisible()
+  await expect(mapSection(page).locator('[data-slot="freshness-age"]')).toHaveText(updated)
+  await expect(mapSection(page).getByRole('button', { name: common.freshness.refresh, exact: true })).toBeVisible()
 
-  // Cột "Cần xử lý" 360px bên phải heatmap, chỉ trạng thái trống.
+  // Cột "Cần xử lý" 360px bên phải heatmap; danh sách rỗng (giả) thì câu trống.
   const attention = page.getByRole('region', { name: yo.attention.heading })
   await expect(attention.getByText(yo.attention.empty, { exact: true })).toBeVisible()
   const attentionBox = await box(attention)
@@ -449,9 +489,12 @@ test('Quản lý đăng nhập vào /bai, xem được, không có nút ghi; men
     common.shell.screens['nhat-ky'],
     common.shell.groups['quan-tri'],
   ])
-  // Nút trong vùng nội dung: 24 block, "Xem dạng bảng", "Làm mới", 3 chip lọc. Không nút ghi.
+  // Nút trong vùng sơ đồ: 24 block, "Xem dạng bảng", "Làm mới", 3 chip lọc. Cột "Cần xử lý" (trống):
+  // "Làm mới", "Tạm dừng cập nhật". Không nút ghi, không link.
   const main = page.getByRole('main')
-  await expect(main.getByRole('button')).toHaveCount(24 + 1 + 1 + 3)
+  await expect(mapSection(page).getByRole('button')).toHaveCount(24 + 1 + 1 + 3)
+  await expect(attentionPanel(page).getByRole('button')).toHaveText([common.freshness.refresh, yo.attention.pause])
+  await expect(main.getByRole('button')).toHaveCount(24 + 1 + 1 + 3 + 2)
   await expect(main.getByRole('link')).toHaveCount(0)
 
   await mainNav(page).getByRole('link', { name: common.shell.screens['bao-cao'], exact: true }).click()
@@ -825,7 +868,7 @@ test('poll: F5 252 rồi 253, màn đổi trong ≤ 5 giây; request poll có X-
 
   // "Làm mới" là thao tác của người dùng: không gắn header poll.
   const manual = page.waitForRequest((request) => new URL(request.url()).pathname === OVERVIEW_PATH && !isPoll(request))
-  await page.getByRole('button', { name: common.freshness.refresh, exact: true }).click()
+  await mapSection(page).getByRole('button', { name: common.freshness.refresh, exact: true }).click()
   await manual
   await context.close()
 })
@@ -901,7 +944,7 @@ test('mất kết nối: poll lỗi liên tục quá 15 giây thì chip-warning 
   await overviewFailed(page, firstFailure)
   // T + 10,001s: "Cập nhật 10 giây trước" (tính từ lần cập nhật thành công), chưa cũ.
   await page.clock.runFor(7_000)
-  await expect(page.locator('[data-slot="freshness-age"]')).toHaveText(fill(common.freshness.updated, { seconds: 10 }))
+  await expect(mapSection(page).locator('[data-slot="freshness-age"]')).toHaveText(fill(common.freshness.updated, { seconds: 10 }))
   await expect(staleChip(page)).toHaveCount(0)
   // 14 giây sau lần lỗi đầu thì chưa cũ; quá 15 giây thì cũ. Không kiểm sát từng mili giây:
   // mốc lỗi đầu là lúc gửi hay lúc nhận lỗi lệch nhau vài mili giây.
@@ -913,7 +956,7 @@ test('mất kết nối: poll lỗi liên tục quá 15 giây thì chip-warning 
   await expect(
     page.locator('[data-slot="chip"][data-variant="warning"]').filter({ hasText: common.freshness.stale }),
   ).toBeVisible()
-  await expect(page.locator('[data-slot="freshness-age"]')).toHaveCount(0)
+  await expect(mapSection(page).locator('[data-slot="freshness-age"]')).toHaveCount(0)
   await expect(page.getByRole('status').filter({ hasText: common.freshness.stale })).toHaveCount(1)
   await expect(blockButton(page, 'F5')).toHaveAccessibleName('Block F5, lấp đầy 14%, 252/1.800 ô, khu xuất')
 
@@ -965,7 +1008,7 @@ test('quay lại /bai hay về bộ lọc cũ (dữ liệu cache đã cũ) thì 
   await expect.poll(() => settled).toBe(requests.length)
   await page.clock.fastForward(60_000)
   await filterGroup(page).getByRole('button', { name: yo.filters.clearAll, exact: true }).click()
-  await expect(page.locator('[data-slot="freshness-age"]')).toHaveText(oldAge)
+  await expect(mapSection(page).locator('[data-slot="freshness-age"]')).toHaveText(oldAge)
   await expect(staleChip(page)).toHaveCount(0)
 
   // Sang màn khác, 60 giây sau quay lại /bai bằng menu: dữ liệu cache cũ hiện, không báo "cũ".
@@ -977,7 +1020,7 @@ test('quay lại /bai hay về bộ lọc cũ (dữ liệu cache đã cũ) thì 
   await page.clock.fastForward(60_000)
   await mainNav(page).getByRole('link', { name: common.shell.screens.bai, exact: true }).click()
   await expect(heading(page)).toHaveText(common.shell.screens.bai)
-  await expect(page.locator('[data-slot="freshness-age"]')).toHaveText(oldAge)
+  await expect(mapSection(page).locator('[data-slot="freshness-age"]')).toHaveText(oldAge)
   await expect(staleChip(page)).toHaveCount(0)
   await context.close()
 })
@@ -1093,7 +1136,7 @@ test('màn hẹp: heatmap cuộn trong khung riêng ở 390px; trang không cu�
     for (const path of ['/bai', '/bai?xem=bang', '/bai/F5']) {
       await page.goto(path)
       await expect(heading(page)).toBeVisible()
-      await expect(page.locator('[data-slot="freshness"]')).toBeVisible()
+      await expect(mapSection(page).locator('[data-slot="freshness"]')).toBeVisible()
       expect(await horizontalOverflow(page), `cuộn ngang ở ${path}, ${width}px`).toBe(0)
     }
   }
@@ -1137,5 +1180,223 @@ test('API thật (không giả): 24 nút block, tên đọc khớp số liệu m
       await expect(page.locator(`[data-block="${block.code}"]`)).toHaveAccessibleName(blockName(block), { timeout: 1000 })
     }
   }).toPass({ timeout: 20_000 })
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Cột "Cần xử lý" (story 4.7 phần C): GET /api/work-orders/attention giả
+// ---------------------------------------------------------------------------------------
+
+type AttentionKind = 'SUSPENDED' | 'BLOCKED' | 'NO_RTG'
+type AttentionAction = 'CHOOSE_SLOT' | 'OPEN_MAP' | 'OPEN_QUEUE'
+
+function slotJson(code: string) {
+  const [block_code, bay, row, tier] = code.split('-')
+  return { code, block_code, bay: Number(bay), row: Number(row), tier: Number(tier) }
+}
+
+/** Một mục (cùng dạng AttentionItemOut). */
+function attentionItem(
+  id: number,
+  kind: AttentionKind,
+  action: AttentionAction,
+  extra: { reason?: string; cascade?: number; rtg?: string | null; source?: string | null; target?: string | null } = {},
+) {
+  const source = extra.source === undefined ? 'F5-31-2-1' : extra.source
+  const target = extra.target === undefined ? 'F6-12-3-1' : extra.target
+  return {
+    action,
+    kind,
+    cascade_count: extra.cascade ?? 0,
+    reason: extra.reason ?? 'Ô đích đã có container.',
+    order: {
+      id,
+      code: `L-${String(id).padStart(6, '0')}`,
+      kind: 'TRANSFER',
+      kind_label: 'Dời container',
+      container: { id: 100 + id, number: 'TCXU0759543', number_display: 'TCXU 075954 3' },
+      rtg_code: extra.rtg === undefined ? 'RTG-07' : extra.rtg,
+      source: source ? slotJson(source) : null,
+      target: target ? slotJson(target) : null,
+      status: kind === 'SUSPENDED' ? 'SUSPENDED' : 'RELEASED',
+      status_label: kind === 'SUSPENDED' ? 'Tạm dừng' : 'Đã phát hành',
+      version: 3,
+      target_version: 1,
+    },
+  }
+}
+
+const attentionList = (items: ReturnType<typeof attentionItem>[]) => ({ count: items.length, items })
+const attentionItems = (page: Page) => attentionPanel(page).locator('[data-slot="attention-item"]')
+const attentionCard = (page: Page, code: string) => attentionPanel(page).locator(`[data-slot="attention-item"][data-order="${code}"]`)
+const isAttention = (request: Request) => new URL(request.url()).pathname === ATTENTION_PATH
+
+/** Ba mục của I/O Matrix: Tạm dừng (Chọn ô mới, 1 lệnh phụ thuộc), Bị chặn, Chưa có RTG. */
+const THREE = [
+  attentionItem(931, 'SUSPENDED', 'CHOOSE_SLOT', { cascade: 1 }),
+  attentionItem(932, 'BLOCKED', 'OPEN_QUEUE', { reason: 'Ô đích vi phạm HC-5: block F5 không phải khu reefer.' }),
+  attentionItem(933, 'NO_RTG', 'OPEN_QUEUE', { reason: 'Lệnh chưa có RTG.', rtg: null }),
+]
+
+test('Cần xử lý (Điều độ): 3 thẻ đúng thứ tự máy chủ; chip loại, lý do nguyên văn, "+1 lệnh phụ thuộc"; mỗi thẻ đúng một hành động; "Chọn ô mới" mở trang riêng', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await mockAttention(page, () => ({ json: attentionList(THREE) }))
+  await page.goto('/bai')
+
+  await expect(attentionItems(page)).toHaveCount(3)
+  expect(await attentionItems(page).evaluateAll((items) => items.map((item) => item.getAttribute('data-order')))).toEqual([
+    'L-000931',
+    'L-000932',
+    'L-000933',
+  ])
+  await expect(attentionPanel(page).locator('[data-slot="attention-kind"]')).toHaveText([
+    yo.attention.kinds.SUSPENDED,
+    yo.attention.kinds.BLOCKED,
+    yo.attention.kinds.NO_RTG,
+  ])
+  await expect(attentionPanel(page).locator('[data-slot="attention-title"]')).toHaveText([
+    'L-000931 · Dời container',
+    'L-000932 · Dời container',
+    'L-000933 · Dời container',
+  ])
+  await expect(attentionPanel(page).locator('[data-slot="attention-reason"]')).toHaveText(THREE.map((item) => item.reason))
+  await expect(attentionCard(page, 'L-000931').locator('[data-slot="attention-route"]')).toHaveText('F5-31-2-1 → F6-12-3-1')
+  await expect(attentionCard(page, 'L-000933').locator('[data-slot="attention-rtg"]')).toHaveText(yo.attention.noRtg)
+  // "+1 lệnh phụ thuộc" chỉ ở mục có lệnh phụ thuộc.
+  await expect(attentionPanel(page).locator('[data-slot="attention-cascade"]')).toHaveText([fill(yo.attention.cascade, { count: 1 })])
+  await expect(attentionCard(page, 'L-000931').locator('[data-slot="attention-cascade"]')).toBeVisible()
+
+  // Mỗi thẻ đúng một link hành động.
+  for (const code of ['L-000931', 'L-000932', 'L-000933']) await expect(attentionCard(page, code).getByRole('link')).toHaveCount(1)
+  const choose = attentionCard(page, 'L-000931').getByRole('link', { name: yo.attention.actions.CHOOSE_SLOT })
+  await expect(choose).toHaveAttribute('href', '/lenh/L-000931/chon-o')
+  await expect(attentionCard(page, 'L-000932').getByRole('link', { name: yo.attention.actions.OPEN_QUEUE })).toHaveAttribute('href', '/hang-doi')
+  await expect(attentionCard(page, 'L-000933').getByRole('link', { name: yo.attention.actions.OPEN_QUEUE })).toHaveAttribute(
+    'href',
+    '/hang-doi?rtg=none',
+  )
+
+  await choose.click()
+  await expect(page).toHaveURL(/\/lenh\/L-000931\/chon-o$/)
+  await expect(heading(page)).toHaveText(common.shell.screens['chon-o'])
+  await context.close()
+})
+
+test('Cần xử lý: "Mở trên sơ đồ bãi" tới mặt cắt bay của ô nguồn kèm o=; nguồn rỗng thì ô đích; Quản lý thấy cùng danh sách, không có "Chọn ô mới"', async ({
+  browser,
+}) => {
+  const items = [
+    attentionItem(941, 'SUSPENDED', 'CHOOSE_SLOT'),
+    attentionItem(942, 'SUSPENDED', 'OPEN_MAP', { reason: 'Container không đúng vị trí.' }),
+    attentionItem(943, 'SUSPENDED', 'OPEN_MAP', { reason: 'Container đang bị giữ.', source: null }),
+    attentionItem(944, 'NO_RTG', 'OPEN_QUEUE', { rtg: null }),
+  ]
+  for (const role of ['DISPATCHER_ADMIN', 'MANAGER'] as const) {
+    const { context, page } = await openAs(browser, role)
+    await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+    await mockAttention(page, () => ({ json: attentionList(items) }))
+    await page.goto('/bai')
+    await expect(attentionItems(page), role).toHaveCount(4)
+    await expect(attentionCard(page, 'L-000942').getByRole('link', { name: yo.attention.actions.OPEN_MAP })).toHaveAttribute(
+      'href',
+      '/bai/F5/31?o=2-1',
+    )
+    await expect(attentionCard(page, 'L-000943').getByRole('link', { name: yo.attention.actions.OPEN_MAP })).toHaveAttribute(
+      'href',
+      '/bai/F6/12?o=3-1',
+    )
+    await expect(attentionCard(page, 'L-000944').getByRole('link')).toHaveText(yo.attention.actions.OPEN_QUEUE)
+    const choose = attentionPanel(page).getByRole('link', { name: yo.attention.actions.CHOOSE_SLOT })
+    if (role === 'MANAGER') {
+      await expect(choose).toHaveCount(0)
+      await expect(attentionCard(page, 'L-000941').getByRole('link')).toHaveCount(0)
+      // Lý do vẫn hiện: Quản lý thấy cùng danh sách.
+      await expect(attentionCard(page, 'L-000941').locator('[data-slot="attention-reason"]')).toHaveText(items[0].reason)
+    } else {
+      await expect(choose).toHaveCount(1)
+    }
+    await context.close()
+  }
+})
+
+test('Cần xử lý: focus trong cột thì danh sách giữ nguyên, nút "1 mục mới"; bấm thì áp, mục mới có chip "Mới", vùng aria-live đọc một câu', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  const server = { items: [THREE[1]] }
+  await mockAttention(page, () => ({ json: attentionList(server.items) }))
+  await page.goto('/bai')
+  await expect(attentionItems(page)).toHaveCount(1)
+
+  // Focus vào link của thẻ đang có, rồi máy chủ có thêm một mục ở đầu.
+  await attentionCard(page, 'L-000932').getByRole('link').focus()
+  server.items = [THREE[0], THREE[1]]
+  await page.waitForResponse((response) => isAttention(response.request()) && isPoll(response.request()))
+  const pending = attentionPanel(page).getByRole('button', { name: fill(yo.attention.pending.new, { count: 1 }), exact: true })
+  await expect(pending).toBeVisible()
+  await expect(attentionItems(page)).toHaveCount(1)
+  await expect(attentionCard(page, 'L-000932').getByRole('link')).toBeFocused()
+  await expect(page.locator('[data-slot="attention-announcement"]')).toHaveText(`${fill(yo.attention.announce.pendingNew, { count: 1 })}.`)
+
+  await pending.click()
+  await expect(attentionItems(page)).toHaveCount(2)
+  await expect(attentionCard(page, 'L-000931').locator('[data-slot="new-chip"]')).toHaveText(yo.attention.new)
+  await expect(attentionCard(page, 'L-000932').locator('[data-slot="new-chip"]')).toHaveCount(0)
+  await expect(page.locator('[data-slot="attention-announcement"]')).toHaveText(`${fill(yo.attention.announce.added, { count: 1 })}.`)
+  await context.close()
+})
+
+test('Cần xử lý: "Tạm dừng cập nhật" thì không poll, nút thành "Tiếp tục" (aria-pressed); "Tiếp tục" tải lại ngay', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await mockAttention(page, () => ({ json: attentionList(THREE) }))
+  const requests: Request[] = []
+  page.on('request', (request) => {
+    if (isAttention(request)) requests.push(request)
+  })
+  await page.goto('/bai')
+  await expect(attentionItems(page)).toHaveCount(3)
+
+  const pause = attentionPanel(page).getByRole('button', { name: yo.attention.pause, exact: true })
+  await expect(pause).toHaveAttribute('aria-pressed', 'false')
+  await pause.click()
+  const resume = attentionPanel(page).getByRole('button', { name: yo.attention.resume, exact: true })
+  await expect(resume).toHaveAttribute('aria-pressed', 'true')
+  await expect(attentionPanel(page).locator('[data-slot="freshness-paused"]')).toBeVisible()
+  const before = requests.length
+  // Hơn một nhịp poll (3 giây): không request nào của cột.
+  await page.waitForTimeout(4000)
+  expect(requests.length).toBe(before)
+
+  const reloaded = page.waitForRequest(isAttention)
+  await resume.click()
+  await reloaded
+  await expect(attentionPanel(page).getByRole('button', { name: yo.attention.pause, exact: true })).toHaveAttribute('aria-pressed', 'false')
+  await context.close()
+})
+
+test('Cần xử lý: lần đầu lỗi thì "Không tải được mục cần xử lý." kèm "Thử lại"; thử lại được thì hiện danh sách', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  const server = { failing: true }
+  await mockAttention(page, () =>
+    server.failing
+      ? { status: 500, json: { code: 'INTERNAL_ERROR', message: 'Máy chủ gặp lỗi.', fields: {} } }
+      : { json: attentionList(THREE) },
+  )
+  await page.goto('/bai')
+  const alert = attentionPanel(page).getByRole('alert').filter({ hasText: yo.attention.error })
+  await expect(alert).toBeVisible()
+  // Sơ đồ vẫn hiện: lỗi của cột không chặn tổng quan.
+  await expect(blockButton(page, 'F5')).toBeVisible()
+
+  server.failing = false
+  await alert.getByRole('button', { name: common.loadError.retry, exact: true }).click()
+  await expect(attentionItems(page)).toHaveCount(3)
+  await expect(alert).toHaveCount(0)
   await context.close()
 })

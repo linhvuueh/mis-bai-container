@@ -107,7 +107,8 @@
       "thiet-bi": "Thiết bị",
       "tai-khoan": "Tài khoản",
       "dang-ky-giao-dich": "Đăng ký giao dịch",
-      "luot-xe-chi-tiet": "Theo dõi lượt xe"
+      "luot-xe-chi-tiet": "Theo dõi lượt xe",
+      "chon-o": "Chọn ô mới"
     },
     "groups": {
       "quan-tri": "Quản trị"
@@ -817,7 +818,39 @@
     "toBlocks": "Mở Cấu hình bãi",
     "attention": {
       "heading": "Cần xử lý",
-      "empty": "Không có mục cần xử lý."
+      "empty": "Không có mục cần xử lý.",
+      "loading": "Đang tải mục cần xử lý…",
+      "error": "Không tải được mục cần xử lý.",
+      "listLabel": "Mục cần xử lý",
+      "kinds": {
+        "SUSPENDED": "Tạm dừng",
+        "BLOCKED": "Bị chặn",
+        "NO_RTG": "Chưa có RTG"
+      },
+      "new": "Mới",
+      "container": "Container",
+      "route": "Từ → Đến",
+      "rtg": "RTG",
+      "noRtg": "Chưa có RTG",
+      "dash": "—",
+      "cascade": "+{{count}} lệnh phụ thuộc",
+      "actions": {
+        "CHOOSE_SLOT": "Chọn ô mới",
+        "OPEN_MAP": "Mở trên sơ đồ bãi",
+        "OPEN_QUEUE": "Mở hàng đợi"
+      },
+      "pending": {
+        "new": "{{count}} mục mới",
+        "update": "Cập nhật danh sách"
+      },
+      "announce": {
+        "added": "{{count}} mục cần xử lý mới",
+        "removed": "{{count}} mục rời danh sách",
+        "pendingNew": "{{count}} mục mới đang chờ",
+        "pendingUpdate": "Có thay đổi đang chờ"
+      },
+      "pause": "Tạm dừng cập nhật",
+      "resume": "Tiếp tục"
     }
   },
   "yardBlock": {
@@ -1596,5 +1629,28 @@
     },
     "pause": "Tạm dừng cập nhật",
     "resume": "Tiếp tục"
+  },
+  "retarget": {
+    "loading": "Đang tải lệnh…",
+    "error": "Không tải được lệnh.",
+    "gone": "Lệnh {{code}} không còn cần chọn ô mới.",
+    "backToYard": "Về tổng quan bãi",
+    "pausedReason": "Lý do tạm dừng",
+    "noStart": "Lệnh chưa có ô nguồn hay ô đích, chưa mở được bộ chọn ô.",
+    "pickerHeading": "Chọn ô đích mới",
+    "pickerIntro": "Chọn ô đích mới cho {{number}}. Ô đích cũ của lệnh coi như trống. Máy chủ kiểm lại ô lúc lưu.",
+    "target": "Ô đích mới: {{slot}}",
+    "noTarget": "Chưa chọn ô đích mới.",
+    "loadError": "Không tải được ô.",
+    "reasonPlaceholder": "Ví dụ: Ô đích cũ đã có container, chọn ô trống cùng bay",
+    "needTarget": "Chọn một ô đạt.",
+    "submit": "Chọn ô này",
+    "submitting": "Đang lưu…",
+    "cancel": "Hủy",
+    "retry": "Thử lại",
+    "reload": "Tải lại",
+    "reloading": "Đang tải lại…",
+    "done": "Đã chọn ô {{slot}} cho {{code}}.",
+    "stillPaused": "Lệnh vẫn tạm dừng."
   }
 }
