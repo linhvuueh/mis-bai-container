@@ -39,6 +39,11 @@ import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK, RTG_SHIFT_LOCK } 
 // trì + mất kết nối, lệnh tạm dừng + mất kết nối, Wake Lock (`navigator.wakeLock` giả); khung 320 và xoay
 // ngang có dải mất kết nối. POST gửi đi đếm qua sự kiện `request` của trang.
 //
+// I/O Matrix story 4.6 phần B (giả, không ghi CSDL): lệnh mới (dải "Lệnh mới", câu đọc một lần, rung qua
+// `navigator.vibrate` giả, chip "Mới"), đang chạm, chạm lại, lệnh đang làm, lệnh chen lên đầu, đổi nội dung,
+// hoàn thành của chính mình, lần đầu, dải mất; khung 320 có dải. Đổi `mock.data` lúc chạy, giờ trôi bằng
+// `page.clock` (nhịp poll 3 giây, bỏ giữ 1 giây sau khi thả tay), chạm bằng `page.mouse`.
+//
 // Mỗi vai trò đăng nhập một lần mỗi worker (`sessionOf`). Chữ giao diện đọc từ file dịch.
 
 const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
@@ -63,6 +68,12 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     }
     announce: { started: string; done: string; suspended: string }
     connection: { lost: string; reconnected: string; blocked: string }
+    live: {
+      one: string
+      many: string
+      new: string
+      position: Record<'current' | 'next' | 'second' | 'third' | 'queue', string>
+    }
   }
   loadError: { retry: string }
 }
@@ -156,6 +167,8 @@ const statusChip = (page: Page) => card(page).locator('[data-slot=order-status]'
 const connectionBanner = (page: Page) => page.getByRole('main').locator('[data-slot=banner][data-connection]')
 const offlineNote = (page: Page) => page.locator('[data-slot=cabin-offline]')
 const mainBanners = (page: Page) => page.getByRole('main').locator('[data-slot=banner]')
+const liveBanner = (page: Page) => page.getByRole('main').locator('[data-slot=banner][data-live=new-orders]')
+const newChip = (scope: Locator) => scope.locator('[data-slot=new-chip]')
 
 // ---------------------------------------------------------------------------------------
 // Dữ liệu giả, cùng dạng CabinOrdersOut, CabinActionOut
@@ -1197,6 +1210,456 @@ test('Wake Lock: chưa gán RTG thì không xin; trình duyệt không có API h
 })
 
 // ---------------------------------------------------------------------------------------
+// I/O Matrix story 4.6 phần B: lệnh mới tự hiện, giữ danh sách khi chạm (giả)
+// ---------------------------------------------------------------------------------------
+
+/** Thời gian giữ sau khi thả tay (src/features/cabin/cabin-live.ts `HOLD_RELEASE_MS`). */
+const HOLD_RELEASE_MS = 1_000
+
+/** `navigator.vibrate` giả, cài trước khi trang chạy: ghi các lần rung vào `window.__vibrations`. `mode`: `ok`
+ *  rung được, `throw` ném lỗi, `missing` không có API. Chuỗi (tsconfig của e2e không có kiểu DOM). */
+function vibrateStub(mode: 'ok' | 'throw' | 'missing'): string {
+  return `(() => {
+    window.__vibrations = []
+    if (${JSON.stringify(mode)} === 'missing') {
+      delete Navigator.prototype.vibrate
+      return
+    }
+    Navigator.prototype.vibrate = function (pattern) {
+      window.__vibrations.push(pattern)
+      if (${JSON.stringify(mode)} === 'throw') throw new Error('Rung bị chặn')
+      return true
+    }
+  })()`
+}
+
+/** Mở R1 với `navigator.vibrate` giả và đồng hồ giả (chưa dừng: lần tải đầu chạy như thường). */
+async function openLive(
+  browser: Browser,
+  data: CabinOrdersOut,
+  { vibrate = 'ok', viewport = PHONE }: { vibrate?: 'ok' | 'throw' | 'missing'; viewport?: typeof PHONE } = {},
+) {
+  const session = await openAs(browser, 'RTG_OPERATOR', viewport)
+  const errors: string[] = []
+  session.page.on('pageerror', (error) => errors.push(error.message))
+  await session.page.addInitScript(vibrateStub(vibrate))
+  await session.page.clock.install()
+  const mock = await mockCabin(session.page, data)
+  await session.page.goto('/cabin')
+  const vibrations = () => session.page.evaluate<unknown[]>('window.__vibrations')
+  return { ...session, mock, errors, vibrations }
+}
+
+/** Đồng hồ đã dừng (`pauseClock`): đổi dữ liệu máy chủ (nếu có), cho tới nhịp poll kế tiếp, chờ lần đọc lệnh
+ *  đó trả về rồi cho giờ trôi thêm 50ms để trang xử lý xong. */
+async function nextPoll(page: Page, mock: CabinMock, data?: CabinOrdersOut) {
+  if (data) mock.data = data
+  const read = page.waitForResponse((response) => isOrdersRead(response.url()) && response.status() === 200)
+  await page.clock.runFor(3_001)
+  await read
+  await page.evaluate('0')
+  await page.clock.runFor(50)
+}
+
+/** Đặt ngón tay (chuột) xuống giữa phần tử, chưa nhấc. */
+async function pressOn(page: Page, target: Locator) {
+  const area = await box(target)
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2)
+  await page.mouse.down()
+}
+
+/** Mã lệnh của các dòng xem trước, theo thứ tự trên màn. */
+async function previewIds(page: Page): Promise<string[]> {
+  // Chuỗi (tsconfig của e2e không có kiểu DOM).
+  return page.evaluate<string[]>(
+    `[...document.querySelectorAll('[data-slot=order-preview]')].map((item) => item.getAttribute('data-order-id'))`,
+  )
+}
+
+/** Đánh dấu câu đang có trong vùng `aria-live`: câu được đọc lại (span mới) thì dấu mất. */
+async function markAnnouncement(page: Page) {
+  await page.evaluate(`document.querySelector('[data-slot=cabin-announcement] span').dataset.seen = '1'`)
+}
+
+test('lệnh mới: lần đầu không dải, không câu, không "Mới"; poll có L-1215 ở next[0] thì dải "Lệnh mới: L-1215, ở vị trí Tiếp theo" (info gọn, không role) ngay trên lệnh kế tiếp, câu đọc đúng một lần, rung 200ms, chip "Mới"; không có vibrate hoặc vibrate lỗi thì không lỗi', async ({
+  browser,
+}) => {
+  for (const mode of ['ok', 'missing', 'throw'] as const) {
+    const current = orderJson(1200, 'IN_PROGRESS', { started_by_me: true })
+    const { context, page, mock, errors, vibrations } = await openLive(browser, ordersJson(current, [orderJson(1210)]), {
+      vibrate: mode,
+    })
+    await expect(card(page), mode).toHaveAttribute('data-order-id', '1200')
+    await expect(previews(page), mode).toHaveCount(1)
+    // Lần đầu: không dải, không câu, không "Mới".
+    await expect(liveBanner(page), mode).toHaveCount(0)
+    await expect(liveRegion(page), mode).toHaveText('')
+    await expect(page.locator('[data-slot=new-chip]'), mode).toHaveCount(0)
+    await expect(page.locator('[data-new]'), mode).toHaveCount(0)
+    expect(await vibrations(), mode).toEqual([])
+    await pauseClock(page)
+
+    await nextPoll(page, mock, ordersJson(current, [orderJson(1215), orderJson(1210)]))
+    const sentence = fill(cab.live.one, { code: 'L-1215', position: cab.live.position.next })
+    await expect(liveBanner(page), mode).toHaveText(sentence)
+    await expect(liveBanner(page), mode).toHaveAttribute('data-variant', 'info')
+    await expect(liveBanner(page), mode).not.toHaveAttribute('role')
+    await expect(liveRegion(page), mode).toHaveText(sentence)
+    expect(await previewIds(page), mode).toEqual(['1215', '1210'])
+    await expect(previews(page).nth(0), mode).toHaveAttribute('data-new', 'true')
+    await expect(newChip(previews(page).nth(0)), mode).toHaveText(cab.live.new)
+    await expect(previews(page).nth(1), mode).not.toHaveAttribute('data-new')
+    await expect(card(page), mode).not.toHaveAttribute('data-new')
+    await expect(card(page), mode).toHaveAttribute('data-order-id', '1200')
+    // Dải nằm giữa thẻ hiện tại và khối lệnh kế tiếp.
+    const bannerBox = await box(liveBanner(page))
+    const cardBox = await box(card(page))
+    const nextBox = await box(page.locator('[data-slot=order-next]'))
+    expect(bannerBox.y, 'dải dưới thẻ').toBeGreaterThanOrEqual(cardBox.y + cardBox.height)
+    expect(bannerBox.y + bannerBox.height, 'dải trên lệnh kế tiếp').toBeLessThanOrEqual(nextBox.y)
+    await expect.poll(vibrations, { message: mode }).toEqual(mode === 'missing' ? [] : [200])
+
+    // Nhịp poll sau không đổi gì: câu không đọc lại, không rung lại, dải vẫn giữ (không tự ẩn).
+    await markAnnouncement(page)
+    await nextPoll(page, mock)
+    await page.clock.runFor(10_000)
+    await expect(liveBanner(page), mode).toHaveText(sentence)
+    await expect(liveRegion(page).locator('span[data-seen]'), mode).toHaveCount(1)
+    expect(await vibrations(), mode).toEqual(mode === 'missing' ? [] : [200])
+    expect(errors, mode).toEqual([])
+    await context.close()
+  }
+})
+
+test('đang chạm: ngón tay giữ trên danh sách thì lệnh mới không làm danh sách dịch (qua nhiều nhịp poll); thả tay 1 giây sau mới áp, kèm dải và câu', async ({
+  browser,
+}) => {
+  const current = orderJson(1200, 'IN_PROGRESS', { started_by_me: true })
+  const { context, page, mock, vibrations } = await openLive(browser, ordersJson(current, [orderJson(1210)]))
+  await expect(previews(page)).toHaveCount(1)
+  await pauseClock(page)
+
+  await pressOn(page, previews(page).nth(0))
+  await nextPoll(page, mock, ordersJson(current, [orderJson(1215), orderJson(1210)]))
+  await nextPoll(page, mock)
+  await page.waitForTimeout(200)
+  expect(await previewIds(page)).toEqual(['1210'])
+  await expect(liveBanner(page)).toHaveCount(0)
+  await expect(liveRegion(page)).toHaveText('')
+  expect(await vibrations()).toEqual([])
+
+  await page.mouse.up()
+  await page.clock.runFor(HOLD_RELEASE_MS - 100)
+  await page.waitForTimeout(200)
+  expect(await previewIds(page), 'chưa tới 1 giây').toEqual(['1210'])
+  await expect(liveBanner(page)).toHaveCount(0)
+
+  await page.clock.runFor(150)
+  const sentence = fill(cab.live.one, { code: 'L-1215', position: cab.live.position.next })
+  await expect(liveBanner(page)).toHaveText(sentence)
+  await expect(liveRegion(page)).toHaveText(sentence)
+  expect(await previewIds(page)).toEqual(['1215', '1210'])
+  await expect(previews(page).nth(0)).toHaveAttribute('data-new', 'true')
+  await expect.poll(vibrations).toEqual([200])
+  await context.close()
+})
+
+test('chạm lại: thả tay rồi chạm lại trong 1 giây thì tiếp tục giữ, chưa áp; thả hẳn 1 giây sau mới áp', async ({ browser }) => {
+  const current = orderJson(1200, 'IN_PROGRESS', { started_by_me: true })
+  const { context, page, mock } = await openLive(browser, ordersJson(current, [orderJson(1210)]))
+  await expect(previews(page)).toHaveCount(1)
+  await pauseClock(page)
+
+  await pressOn(page, previews(page).nth(0))
+  await nextPoll(page, mock, ordersJson(current, [orderJson(1215), orderJson(1210)]))
+  await page.mouse.up()
+  await page.clock.runFor(600)
+  // Chạm lại (vào thẻ) trong 1 giây: hẹn bỏ giữ bị hủy.
+  await pressOn(page, card(page))
+  await page.clock.runFor(1_500)
+  await page.waitForTimeout(200)
+  expect(await previewIds(page)).toEqual(['1210'])
+  await expect(liveBanner(page)).toHaveCount(0)
+
+  await page.mouse.up()
+  await page.clock.runFor(HOLD_RELEASE_MS - 100)
+  await page.waitForTimeout(200)
+  expect(await previewIds(page)).toEqual(['1210'])
+  await page.clock.runFor(150)
+  await expect(liveBanner(page)).toHaveText(fill(cab.live.one, { code: 'L-1215', position: cab.live.position.next }))
+  expect(await previewIds(page)).toEqual(['1215', '1210'])
+  await context.close()
+})
+
+/** Sự kiện chạm giả trên vùng lệnh: `pointerdown`/`pointercancel` của ngón tay (`pointerType` touch) và
+ *  `touchend` không còn ngón nào. Chuỗi (tsconfig của e2e không có kiểu DOM). */
+async function touchEvent(page: Page, kind: 'down' | 'cancel' | 'end') {
+  await page.evaluate(`(() => {
+    const target = document.querySelector('[data-slot=order-card]')
+    const kind = ${JSON.stringify(kind)}
+    if (kind === 'end') {
+      const event = typeof TouchEvent === 'function'
+        ? new TouchEvent('touchend', { bubbles: true, touches: [] })
+        : new Event('touchend', { bubbles: true })
+      target.dispatchEvent(event)
+      return
+    }
+    const type = kind === 'down' ? 'pointerdown' : 'pointercancel'
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 41, pointerType: 'touch', isPrimary: true }))
+  })()`)
+}
+
+test('ngón tay kéo thành cuộn: pointercancel của ngón tay không bỏ giữ (ngón tay còn trên màn), lệnh mới chờ; touchend không còn ngón nào thì 1 giây sau mới áp', async ({
+  browser,
+}) => {
+  const current = orderJson(1200, 'IN_PROGRESS', { started_by_me: true })
+  const { context, page, mock } = await openLive(browser, ordersJson(current, [orderJson(1210)]))
+  await expect(previews(page)).toHaveCount(1)
+  await pauseClock(page)
+
+  await touchEvent(page, 'down')
+  await touchEvent(page, 'cancel')
+  await nextPoll(page, mock, ordersJson(current, [orderJson(1215), orderJson(1210)]))
+  await page.clock.runFor(HOLD_RELEASE_MS + 500)
+  await page.waitForTimeout(200)
+  expect(await previewIds(page), 'vẫn đang chạm').toEqual(['1210'])
+  await expect(liveBanner(page)).toHaveCount(0)
+
+  await touchEvent(page, 'end')
+  await page.clock.runFor(HOLD_RELEASE_MS - 100)
+  await page.waitForTimeout(200)
+  expect(await previewIds(page), 'chưa tới 1 giây').toEqual(['1210'])
+  await page.clock.runFor(150)
+  await expect(liveBanner(page)).toHaveText(fill(cab.live.one, { code: 'L-1215', position: cab.live.position.next }))
+  expect(await previewIds(page)).toEqual(['1215', '1210'])
+  await context.close()
+})
+
+test('không bao giờ có sự kiện nhấc tay: trang ẩn (visibilitychange → hidden) hoặc cửa sổ mất focus (blur) thì bỏ giữ 1 giây sau, lệnh mới áp', async ({
+  browser,
+}) => {
+  for (const leave of ['hidden', 'blur'] as const) {
+    const current = orderJson(1200, 'IN_PROGRESS', { started_by_me: true })
+    const { context, page, mock } = await openLive(browser, ordersJson(current, [orderJson(1210)]))
+    await expect(previews(page), leave).toHaveCount(1)
+    await pauseClock(page)
+
+    // Chuột nhấn giữ trên thẻ, không bao giờ nhả.
+    await pressOn(page, card(page))
+    await nextPoll(page, mock, ordersJson(current, [orderJson(1215), orderJson(1210)]))
+    await page.waitForTimeout(200)
+    expect(await previewIds(page), leave).toEqual(['1210'])
+
+    await page.evaluate(
+      leave === 'hidden'
+        ? `(() => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+            document.dispatchEvent(new Event('visibilitychange'))
+          })()`
+        : `window.dispatchEvent(new Event('blur'))`,
+    )
+    await page.clock.runFor(HOLD_RELEASE_MS - 100)
+    await page.waitForTimeout(200)
+    expect(await previewIds(page), `${leave}: chưa tới 1 giây`).toEqual(['1210'])
+    await page.clock.runFor(150)
+    await expect.poll(() => previewIds(page), { message: leave }).toEqual(['1215', '1210'])
+    await expect(liveBanner(page), leave).toHaveText(fill(cab.live.one, { code: 'L-1215', position: cab.live.position.next }))
+    await context.close()
+  }
+})
+
+test('đang giữ rồi bấm "Hoàn thành" (trong 1 giây sau khi thả tay): kết quả áp ngay, lệnh kế tiếp lên thẻ trước khi hết 1 giây, không dải "Lệnh mới"', async ({
+  browser,
+}) => {
+  const current = orderJson(1200, 'IN_PROGRESS', { started_by_me: true })
+  const next = [orderJson(1210), orderJson(1211)]
+  const { context, page, mock } = await openLive(browser, ordersJson(current, next))
+  mock.onComplete = async (route) => {
+    mock.data = ordersJson(next[0], next.slice(1))
+    await route.fulfill({ json: actionJson('DONE', current) })
+  }
+  await expect(primary(page)).toHaveText(cab.action.complete)
+  await pauseClock(page)
+
+  // Chạm vùng lệnh rồi thả: còn giữ tới 1 giây sau (đồng hồ dừng, nên giữ suốt bước sau).
+  await pressOn(page, card(page))
+  await page.mouse.up()
+  await primary(page).click()
+  await expect(card(page)).toHaveAttribute('data-order-id', '1210')
+  expect(await previewIds(page)).toEqual(['1211'])
+  await expect(liveRegion(page)).toHaveText(fill(cab.announce.done, { code: 'L-1200' }))
+  await expect(liveBanner(page)).toHaveCount(0)
+  await expect(page.locator('[data-new]')).toHaveCount(0)
+
+  // Hết giữ và lần đọc lại xong: vẫn không có dải.
+  await page.clock.runFor(HOLD_RELEASE_MS + 50)
+  await nextPoll(page, mock)
+  await expect(card(page)).toHaveAttribute('data-order-id', '1210')
+  await expect(liveBanner(page)).toHaveCount(0)
+  expect(mock.calls).toHaveLength(1)
+  await context.close()
+})
+
+test('lệnh đang làm: máy chủ đổi thứ tự lệnh kế tiếp thì thẻ hiện tại giữ nguyên, không dải; máy chủ đưa lệnh Đang làm khác lên đầu thì lệnh đang làm vẫn ở thẻ hiện tại', async ({
+  browser,
+}) => {
+  const current = orderJson(931, 'IN_PROGRESS', { started_by_me: true })
+  const { context, page, mock } = await openLive(
+    browser,
+    ordersJson(current, [orderJson(932), orderJson(933), orderJson(934)]),
+  )
+  await expect(previews(page)).toHaveCount(3)
+  await pauseClock(page)
+
+  await nextPoll(page, mock, ordersJson(current, [orderJson(934), orderJson(932), orderJson(933)]))
+  await expect.poll(() => previewIds(page)).toEqual(['934', '932', '933'])
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await expect(primary(page)).toHaveText(cab.action.complete)
+  await expect(liveBanner(page)).toHaveCount(0)
+  await expect(liveRegion(page)).toHaveText('')
+  await expect(page.locator('[data-new]')).toHaveCount(0)
+
+  // Máy chủ trả một lệnh Đang làm khác ở `current` (L-0940), lệnh đang làm L-0931 ở next[0].
+  await nextPoll(
+    page,
+    mock,
+    ordersJson(orderJson(940, 'IN_PROGRESS'), [current, orderJson(934), orderJson(932)], 5),
+  )
+  await expect.poll(() => previewIds(page)).toEqual(['940', '934', '932'])
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await expect(primary(page)).toHaveText(cab.action.complete)
+  await context.close()
+})
+
+test('lệnh chen lên đầu: lệnh hiện tại còn Đã phát hành, máy chủ đưa L-1220 lên đầu thì L-1220 thành thẻ hiện tại (áp sau 1 giây nếu đang chạm), dải "Lệnh mới: L-1220, ở vị trí hiện tại", lệnh cũ xuống "Tiếp theo"', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openLive(browser, ordersJson(orderJson(1201), [orderJson(1202)]))
+  await expect(card(page)).toHaveAttribute('data-order-id', '1201')
+  await pauseClock(page)
+
+  await pressOn(page, card(page))
+  await nextPoll(page, mock, ordersJson(orderJson(1220), [orderJson(1201), orderJson(1202)]))
+  await page.waitForTimeout(200)
+  await expect(card(page)).toHaveAttribute('data-order-id', '1201')
+  await page.mouse.up()
+  await page.clock.runFor(HOLD_RELEASE_MS + 50)
+
+  const sentence = fill(cab.live.one, { code: 'L-1220', position: cab.live.position.current })
+  await expect(card(page)).toHaveAttribute('data-order-id', '1220')
+  await expect(card(page)).toHaveAttribute('data-new', 'true')
+  await expect(newChip(card(page))).toHaveText(cab.live.new)
+  await expect(liveBanner(page)).toHaveText(sentence)
+  await expect(liveRegion(page)).toHaveText(sentence)
+  expect(await previewIds(page)).toEqual(['1201', '1202'])
+  await expect(page.locator('[data-slot=order-preview][data-new]')).toHaveCount(0)
+  await expect(primary(page)).toHaveText(cab.action.start)
+  // Lệnh hiện tại vừa đổi: nút khóa 1 giây, chạm đang tới không "Bắt đầu" nhầm L-1220.
+  // (Không bấm thử: chạm ngoài vùng lệnh làm dải mất, dải còn được kiểm bên dưới.)
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await page.clock.runFor(COOLDOWN_MS)
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+
+  // Lần áp sau (chỉ đổi nội dung): lệnh vào thẳng vị trí hiện tại không làm dải mất.
+  await nextPoll(page, mock, ordersJson(orderJson(1220, 'RELEASED', { priority_reason: 'Lý do khác.' }), [orderJson(1201), orderJson(1202)]))
+  await expect(card(page).locator('[data-slot=priority-reason]')).toHaveText('Lý do khác.')
+  await expect(liveBanner(page)).toHaveText(sentence)
+  await context.close()
+})
+
+test('đổi nội dung: lý do, ô đích hay trạng thái một dòng đổi thì áp ngay, kể cả khi đang chạm; không dải, không câu, không "Mới"', async ({
+  browser,
+}) => {
+  const current = orderJson(931)
+  const next = [orderJson(932), orderJson(933)]
+  const { context, page, mock, vibrations } = await openLive(browser, ordersJson(current, next))
+  await expect(previews(page)).toHaveCount(2)
+  await pauseClock(page)
+
+  await pressOn(page, card(page))
+  await nextPoll(
+    page,
+    mock,
+    ordersJson(
+      { ...current, priority_reason: 'Lý do mới.', target: slotJson('F6-40-4-1'), target_version: 2 },
+      [orderJson(932, 'SUSPENDED', { issue: 'Ô đích đã có container.' }), orderJson(933)],
+    ),
+  )
+  await expect(card(page).locator('[data-slot=priority-reason]')).toHaveText('Lý do mới.')
+  await expect(card(page).locator('[data-slot=order-target]')).toHaveText('F6-40-4-1')
+  await expect(previews(page).nth(0).locator('[data-slot=chip][data-variant=paused]')).toHaveText('Tạm dừng')
+  expect(await previewIds(page)).toEqual(['932', '933'])
+  await expect(liveBanner(page)).toHaveCount(0)
+  await expect(liveRegion(page)).toHaveText('')
+  await expect(page.locator('[data-new]')).toHaveCount(0)
+  await page.mouse.up()
+  await page.clock.runFor(HOLD_RELEASE_MS + 50)
+  await expect(liveBanner(page)).toHaveCount(0)
+  expect(await vibrations()).toEqual([])
+  await context.close()
+})
+
+test('hoàn thành của chính mình (200 DONE): lệnh kế tiếp lên ngay, không dải "Lệnh mới"; lệnh cũ đang khuất lộ ra sau lần đọc lại cũng không phải lệnh mới', async ({
+  browser,
+}) => {
+  const current = orderJson(931, 'IN_PROGRESS', { started_by_me: true })
+  const next = [orderJson(932), orderJson(933), orderJson(934)]
+  // count 5: còn một lệnh khuất (L-0935) sau 3 lệnh kế tiếp.
+  const { context, page, mock, vibrations } = await openLive(browser, ordersJson(current, next, 5))
+  mock.onComplete = async (route) => {
+    mock.data = ordersJson(next[0], [orderJson(933), orderJson(934), orderJson(935)], 4)
+    await route.fulfill({ json: actionJson('DONE', current) })
+  }
+  await expect(primary(page)).toHaveText(cab.action.complete)
+
+  await primary(page).click()
+  await expect(card(page)).toHaveAttribute('data-order-id', '932')
+  await expect(liveRegion(page)).toHaveText(fill(cab.announce.done, { code: 'L-0931' }))
+  // Lần đọc lại ngay sau kết quả: L-0935 lộ ra ở "thứ 3".
+  await expect.poll(() => previewIds(page)).toEqual(['933', '934', '935'])
+  await page.waitForTimeout(300)
+  await expect(liveBanner(page)).toHaveCount(0)
+  await expect(page.locator('[data-new]')).toHaveCount(0)
+  await expect(liveRegion(page)).toHaveText(fill(cab.announce.done, { code: 'L-0931' }))
+  expect(await vibrations()).toEqual([])
+  await context.close()
+})
+
+test('dải mất: lệnh trong dải lên vị trí hiện tại ở lần áp sau (lệnh trước xong); chạm trong vùng lệnh thì dải giữ, chạm ngoài vùng thì dải mất (chip "Mới" giữ)', async ({
+  browser,
+}) => {
+  const current = orderJson(1200, 'IN_PROGRESS', { started_by_me: true })
+  const { context, page, mock } = await openLive(browser, ordersJson(current, [orderJson(1210)]))
+  await expect(previews(page)).toHaveCount(1)
+  await pauseClock(page)
+
+  // Lệnh trong dải lên vị trí hiện tại (L-1200 xong): dải mất.
+  await nextPoll(page, mock, ordersJson(current, [orderJson(1215), orderJson(1210)]))
+  await expect(liveBanner(page)).toHaveText(fill(cab.live.one, { code: 'L-1215', position: cab.live.position.next }))
+  await nextPoll(page, mock, ordersJson(orderJson(1215), [orderJson(1210)]))
+  await expect(card(page)).toHaveAttribute('data-order-id', '1215')
+  await expect(liveBanner(page)).toHaveCount(0)
+
+  // Hai lệnh mới: "2 lệnh mới: L-1216, L-1217".
+  await nextPoll(page, mock, ordersJson(orderJson(1215), [orderJson(1210), orderJson(1216), orderJson(1217)]))
+  await expect(liveBanner(page)).toHaveText(fill(cab.live.many, { count: 2, codes: 'L-1216, L-1217' }))
+  await expect(liveRegion(page)).toHaveText(fill(cab.live.many, { count: 2, codes: 'L-1216, L-1217' }))
+
+  // Chạm trong vùng lệnh (dòng xem trước, rồi chính dải): dải giữ.
+  await previews(page).nth(0).click()
+  await liveBanner(page).click()
+  await page.clock.runFor(HOLD_RELEASE_MS + 50)
+  await expect(liveBanner(page)).toBeVisible()
+
+  // Chạm ngoài vùng (nền thanh đáy): dải mất, chip "Mới" còn.
+  await actionBar(page).click({ position: { x: 4, y: 4 } })
+  await expect(liveBanner(page)).toHaveCount(0)
+  await expect(page.locator('[data-slot=order-preview][data-new]')).toHaveCount(2)
+  expect(mock.calls).toEqual([])
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
 // Kích thước khung
 // ---------------------------------------------------------------------------------------
 
@@ -1308,6 +1771,49 @@ for (const frame of FRAMES.filter((item) => item.viewport.width === 320 || item.
     await context.close()
   })
 }
+
+// Story 4.6 phần B: dải "Lệnh mới" ở khung hẹp nhất.
+test('khung 320 (cỡ hiển thị lớn), lệnh mới: dải "Lệnh mới", thẻ, 3 dòng xem trước (chip "Mới") và nút đều thấy được, không cuộn ngang, dải không tràn', async ({
+  browser,
+}) => {
+  const current = orderJson(931, 'IN_PROGRESS', {
+    started_by_me: true,
+    kind: 'LOAD',
+    kind_label: 'Xếp tàu',
+    cut_off: new Date(Date.now() + 30 * 3_600_000).toISOString(),
+    sts: 'QC17',
+    target: slotJson('H12-75-6-5'),
+    priority_reason: 'Xếp tàu Sông Hậu 2611W, cut-off còn 30 giờ.',
+  })
+  const { context, page, mock } = await openLive(browser, ordersJson(current, [orderJson(932, 'SUSPENDED'), orderJson(933)]), {
+    viewport: { width: 320, height: 640 },
+  })
+  await expect(previews(page)).toHaveCount(2)
+  await pauseClock(page)
+  await nextPoll(page, mock, ordersJson(current, [orderJson(932, 'SUSPENDED'), orderJson(933), orderJson(1234)]))
+  await expect(liveBanner(page)).toHaveText(fill(cab.live.one, { code: 'L-1234', position: cab.live.position.third }))
+  await expect(newChip(previews(page).nth(2))).toBeVisible()
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0)
+
+  for (const target of [card(page), liveBanner(page), ...[0, 1, 2].map((index) => previews(page).nth(index)), primary(page)]) {
+    await target.scrollIntoViewIfNeeded()
+    await expect(target).toBeInViewport()
+  }
+  for (const index of [0, 1, 2]) {
+    expect((await box(previews(page).nth(index))).height, `dòng ${index + 1}`).toBeGreaterThanOrEqual(48)
+  }
+  const banner = await box(liveBanner(page))
+  const main = await box(page.getByRole('main'))
+  expect(banner.x + banner.width, 'dải').toBeLessThanOrEqual(main.x + main.width + 0.5)
+  const chip = await box(newChip(previews(page).nth(2)))
+  const row = await box(previews(page).nth(2))
+  expect(chip.x + chip.width, 'chip "Mới"').toBeLessThanOrEqual(row.x + row.width + 0.5)
+  await page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+  const last = await box(previews(page).nth(2))
+  const bar = await box(actionBar(page))
+  expect(last.y + last.height, 'dòng cuối không nằm dưới thanh đáy').toBeLessThanOrEqual(bar.y + 0.5)
+  await context.close()
+})
 
 // ---------------------------------------------------------------------------------------
 // API thật, có ghi

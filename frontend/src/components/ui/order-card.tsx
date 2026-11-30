@@ -1,4 +1,4 @@
-import { Clock, TriangleAlert } from 'lucide-react'
+import { Clock, Plus, TriangleAlert } from 'lucide-react'
 import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -22,7 +22,9 @@ import { cn } from '@/lib/utils'
 //   48px, kẻ dưới 1px line: "loại · mã · số container → ô đích", kèm chip trạng thái khi khác Đã phát hành.
 //   Xuống dòng ở 320px; số container và mã ô không bị cắt giữa chừng.
 //
-// Chưa có ở story này: "Đảo 1/2 cho L-…" (Epic 5), "Ô đích đổi" và chip "Đã đổi" (4.6/4.8). Nhãn loại,
+// Lệnh mới (story 4.6 phần B, `newIds`): thẻ và dòng xem trước có id mới mang chip "Mới" (`data-new`).
+//
+// Chưa có ở story này: "Đảo 1/2 cho L-…" (Epic 5), "Ô đích đổi" và chip "Đã đổi" (4.8). Nhãn loại,
 // nhãn trạng thái, dòng lý do và câu sự cố là chữ của máy chủ.
 
 /** Mã định danh trong dòng chữ hiện trường: JetBrains Mono theo cỡ của dòng (`mono-id` 13px nhỏ hơn
@@ -35,10 +37,22 @@ interface OrderCardProps {
   now: number
   /** `cutoff_warning_hours` của GET /api/meta; chưa có thì chip cut-off trung tính. */
   warningHours: number | undefined
+  /** Id các lệnh mới (chip "Mới"); mặc định không có. */
+  newIds?: readonly number[]
   className?: string
 }
 
-function OrderCard({ order, now, warningHours, className }: OrderCardProps) {
+/** Chip "Mới" của lệnh vừa đến (cùng dạng chip "Mới" của D5, cỡ hiện trường). */
+function NewChip() {
+  const { t } = useTranslation()
+  return (
+    <Chip variant="source" icon={Plus} size="field" data-slot="new-chip">
+      {t('cabin.live.new')}
+    </Chip>
+  )
+}
+
+function OrderCard({ order, now, warningHours, newIds, className }: OrderCardProps) {
   const { t } = useTranslation()
   const headingId = useId()
   const dash = t('queue.dash')
@@ -49,6 +63,7 @@ function OrderCard({ order, now, warningHours, className }: OrderCardProps) {
       ? null
       : cutoffChip(order.cut_off, now, warningHours, { time: formatShortDateTime, remaining: formatRemaining })
   const hasFooter = order.sts !== null || order.cut_off !== null || source !== null
+  const isNew = newIds?.includes(order.id) ?? false
 
   return (
     <article
@@ -56,6 +71,7 @@ function OrderCard({ order, now, warningHours, className }: OrderCardProps) {
       data-slot="order-card"
       data-order-id={order.id}
       data-status={order.status}
+      data-new={isNew || undefined}
       className={cn('flex min-w-0 flex-col gap-3 rounded-xl border-2 border-ink bg-panel p-4 text-ink', className)}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -66,9 +82,12 @@ function OrderCard({ order, now, warningHours, className }: OrderCardProps) {
             {order.code}
           </span>
         </h2>
-        <Chip variant={statusChip(order.status)} size="field" data-slot="order-status">
-          {order.status_label}
-        </Chip>
+        <span className="flex flex-wrap items-center gap-2">
+          {isNew && <NewChip />}
+          <Chip variant={statusChip(order.status)} size="field" data-slot="order-status">
+            {order.status_label}
+          </Chip>
+        </span>
       </div>
 
       <p data-slot="order-container" className="mono-key [overflow-wrap:anywhere]">
@@ -135,11 +154,13 @@ function OrderCard({ order, now, warningHours, className }: OrderCardProps) {
 
 interface OrderPreviewListProps {
   orders: readonly CabinOrderOut[]
+  /** Id các lệnh mới (chip "Mới"); mặc định không có. */
+  newIds?: readonly number[]
   className?: string
 }
 
 /** Tối đa 3 lệnh kế tiếp (máy chủ đã cắt); không có lệnh nào thì không hiện gì. */
-function OrderPreviewList({ orders, className }: OrderPreviewListProps) {
+function OrderPreviewList({ orders, newIds, className }: OrderPreviewListProps) {
   const { t } = useTranslation()
   const headingId = useId()
   if (orders.length === 0) return null
@@ -153,11 +174,13 @@ function OrderPreviewList({ orders, className }: OrderPreviewListProps) {
       <ul className="flex flex-col">
         {orders.map((order) => {
           const line = previewLine(order, dash)
+          const isNew = newIds?.includes(order.id) ?? false
           return (
             <li
               key={order.id}
               data-slot="order-preview"
               data-order-id={order.id}
+              data-new={isNew || undefined}
               className="body-field flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line py-2 text-ink"
             >
               <span className="min-w-0 break-words">
@@ -172,6 +195,7 @@ function OrderPreviewList({ orders, className }: OrderPreviewListProps) {
                   <span className={MONO_INLINE}>{line.target}</span>
                 </span>
               </span>
+              {isNew && <NewChip />}
               {line.chip && (
                 <Chip variant={line.chip.variant} size="field">
                   {line.chip.label}

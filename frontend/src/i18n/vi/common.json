@@ -1513,6 +1513,18 @@
       "lost": "Mất kết nối, đang thử lại",
       "reconnected": "Đã kết nối lại",
       "blocked": "Mất kết nối, chưa gửi được."
+    },
+    "live": {
+      "one": "Lệnh mới: {{code}}, {{position}}",
+      "many": "{{count}} lệnh mới: {{codes}}",
+      "new": "Mới",
+      "position": {
+        "current": "ở vị trí hiện tại",
+        "next": "ở vị trí Tiếp theo",
+        "second": "ở vị trí thứ 2",
+        "third": "ở vị trí thứ 3",
+        "queue": "trong hàng đợi"
+      }
     }
   },
   "queue": {

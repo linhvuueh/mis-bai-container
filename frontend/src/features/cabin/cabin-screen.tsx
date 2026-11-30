@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { TFunction } from 'i18next'
 import { OctagonX } from 'lucide-react'
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -29,6 +29,17 @@ import {
   type ActionErrorView,
   type CabinActionKind,
 } from '@/features/cabin/cabin-orders'
+import {
+  cabinData,
+  dismissBanner,
+  HOLD_RELEASE_MS,
+  newOrdersMessage,
+  outcomeCabin,
+  receiveCabin,
+  releaseCabin,
+  type CabinLiveView,
+  type NewOrdersMessage,
+} from '@/features/cabin/cabin-live'
 import { ContainerOutline } from '@/features/cabin/container-outline'
 import { cabinKeys, useCabinMe, useCabinOrders } from '@/features/cabin/queries'
 import { cabinState, cabinStateKey, type CabinState } from '@/features/cabin/shift-label'
@@ -37,6 +48,7 @@ import { SCREENS } from '@/features/shell/screens'
 import { isRetryable, useAction } from '@/lib/actions'
 import { useConnection } from '@/lib/connection'
 import type { ApiError } from '@/lib/errors'
+import { formatInteger } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
 import { updatePolledQueryData } from '@/lib/polled-query'
@@ -71,7 +83,19 @@ import { useWakeLock } from '@/lib/wake-lock'
 //
 // Phân công hoặc trạng thái RTG đổi trong lúc màn mở thì màn và header đổi theo ở lần poll kế tiếp
 // (≤ 5 giây), và vùng `aria-live="polite"` đọc đúng một câu (câu của trạng thái mới); dải bảo trì không
-// tự đọc (`announce={false}`) để không đọc hai lần. Lệnh mới đến không đọc gì (story 4.6 phần B).
+// tự đọc (`announce={false}`) để không đọc hai lần.
+//
+// Lệnh mới tự hiện (story 4.6 phần B; UX-DR28, UX-DR35; luật thuần ở cabin-live.ts): màn hiện một bản chụp
+// của danh sách lệnh (`[current, ...next]`), dựng trên bản chụp của D5. Lần tải đầu hoặc đổi RTG thay
+// thẳng. Ngón tay chạm vào vùng lệnh (thẻ, dải "Lệnh mới", dòng xem trước; `pointerdown`) thì danh sách
+// giữ nguyên: đổi thành phần hay thứ tự chờ, áp 1 giây sau khi thả tay (`pointerup`/`pointercancel`; chạm
+// lại trong 1 giây đó thì vẫn giữ). Chỉ đổi nội dung dòng thì áp ngay. Kết quả "Bắt đầu"/"Hoàn thành" của
+// chính mình áp ngay, không tính là lệnh mới. Lệnh Đang làm ở vị trí hiện tại không bao giờ bị thay. Lần áp
+// có lệnh mới: `banner-info` bản gọn ngay trên khối lệnh kế tiếp ("Lệnh mới: L-1215, ở vị trí Tiếp theo";
+// `announce={false}`), vùng `aria-live` đọc đúng câu đó một lần, rung 200ms nếu trình duyệt hỗ trợ (không
+// bao giờ là tín hiệu duy nhất), chip "Mới" trên thẻ hoặc dòng xem trước. Dải không tự ẩn: mất khi mọi lệnh
+// trong dải đã rời danh sách hoặc đã lên vị trí hiện tại, hoặc ở lần chạm (`click`) kế tiếp ngoài vùng lệnh.
+// Mất kết nối thì bản chụp giữ như cũ.
 //
 // Mất kết nối (story 4.6 phần A; UX-DR32, src/lib/connection.ts): trình duyệt offline, hoặc ca hay lệnh
 // không tải lại được quá 15 giây (`stale`). Khi đó, ở đầu khối chính: `banner-warning` "Mất kết nối, đang
@@ -103,7 +127,62 @@ export function CabinScreen({ me }: { me: Me }) {
 
   const assigned = state !== null && state.kind !== 'unassigned'
   const orders = useCabinOrders(assigned)
-  const current = assigned ? currentOrder(orders.data) : null
+
+  // Bản chụp đang hiện (cabin-live.ts). Điều chỉnh ngay lúc render khi có dữ liệu mới hoặc khi vừa bỏ giữ;
+  // lần áp có lệnh mới thì đọc câu của dải (một lần). Bỏ phân công thì bỏ bản chụp: gán lại là lần tải đầu.
+  const hold = useHold()
+  const regionRef = useRef<HTMLDivElement>(null)
+  const [live, setLive] = useState<CabinLiveView | null>(null)
+  const [received, setReceived] = useState<CabinOrdersOut | undefined>(undefined)
+  const adopt = (view: CabinLiveView, previous: CabinLiveView | null) => {
+    setLive(view)
+    if (view.banner !== null && view.seq !== (previous?.seq ?? 0)) {
+      announce(newOrdersText(newOrdersMessage(view.banner, view.queue.snapshot.rows), t))
+    }
+  }
+  const incoming = assigned ? orders.data : undefined
+  if (incoming !== undefined && incoming !== received) {
+    setReceived(incoming)
+    adopt(receiveCabin(live, incoming, hold.holding), live)
+  } else if (incoming === undefined && !assigned && (live !== null || received !== undefined)) {
+    setLive(null)
+    setReceived(undefined)
+  } else if (live?.queue.pending && !hold.holding) {
+    adopt(releaseCabin(live), live)
+  }
+  const shown = assigned && live !== null ? cabinData(live) : undefined
+  const current = currentOrder(shown)
+  const onOutcome = useCallback(
+    (result: CabinActionOut) =>
+      setLive((view) =>
+        view
+          ? outcomeCabin(view, result, { IN_PROGRESS: t('cabin.status.IN_PROGRESS'), SUSPENDED: t('cabin.status.SUSPENDED') })
+          : view,
+      ),
+    [t],
+  )
+
+  // Rung khi có lệnh mới (không bao giờ là tín hiệu duy nhất: còn dải, câu đọc và chip "Mới").
+  const liveSeq = live?.seq ?? 0
+  useEffect(() => {
+    if (liveSeq > 0) vibrate()
+  }, [liveSeq])
+
+  // Dải "Lệnh mới" mất ở lần chạm kế tiếp ngoài vùng lệnh (pha capture, như "Đã kết nối lại").
+  const bannerShown = live?.banner != null
+  useEffect(() => {
+    if (!bannerShown) return
+    const onClick = (event: MouseEvent) => {
+      const region = regionRef.current
+      if (region && event.target instanceof Node && region.contains(event.target)) return
+      setLive((view) => (view ? dismissBanner(view) : view))
+    }
+    const options = { capture: true, passive: true }
+    window.addEventListener('click', onClick, options)
+    return () => window.removeEventListener('click', onClick, options)
+  }, [bannerShown])
+  const liveMessage =
+    live?.banner && shown ? newOrdersText(newOrdersMessage(live.banner, live.queue.snapshot.rows), t) : null
 
   // Độ mới của cả màn: có lệnh thì tính cả hai vùng (ca và lệnh): cũ nếu một trong hai cũ, giờ cập nhật là
   // giờ của vùng cập nhật lâu nhất.
@@ -194,15 +273,20 @@ export function CabinScreen({ me }: { me: Me }) {
               onRetry={orders.refresh}
               field
             />
-          ) : orders.data === undefined ? (
+          ) : shown === undefined ? (
             <Skeleton />
           ) : current ? (
             <CabinOrders
               current={current}
-              next={orders.data.next}
+              next={shown.next}
+              newIds={live?.newIds ?? []}
+              liveMessage={liveMessage}
+              regionRef={regionRef}
+              onRegionPointerDown={hold.start}
               maintenance={state.kind === 'maintenance'}
               lost={lost}
               onAnnounce={announce}
+              onOutcome={onOutcome}
               onRefresh={orders.refresh}
             />
           ) : (
@@ -241,16 +325,37 @@ function StateBlock({ state, sentence }: { state: CabinState; sentence: string }
 interface CabinOrdersProps {
   current: CabinOrderOut
   next: readonly CabinOrderOut[]
+  /** Id các lệnh mới (chip "Mới"). */
+  newIds: readonly number[]
+  /** Câu của dải "Lệnh mới"; null là không có dải. */
+  liveMessage: string | null
+  /** Vùng lệnh (thẻ, dải, dòng xem trước): chạm vào thì giữ danh sách. */
+  regionRef: Ref<HTMLDivElement>
+  onRegionPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void
   /** RTG đang bảo trì: dải bảo trì đã mang `data-cabin-state`. */
   maintenance: boolean
   /** Mất kết nối (src/lib/connection.ts): nút chính và "Thử lại" `aria-disabled`, bộ gửi khóa. */
   lost: boolean
   onAnnounce: (text: string) => void
+  /** Kết quả "Bắt đầu"/"Hoàn thành": áp ngay lên bản chụp đang hiện. */
+  onOutcome: (result: CabinActionOut) => void
   onRefresh: () => void
 }
 
 /** Lệnh hiện tại, lệnh kế tiếp và thanh đáy với nút chính. */
-function CabinOrders({ current, next, maintenance, lost, onAnnounce, onRefresh }: CabinOrdersProps) {
+function CabinOrders({
+  current,
+  next,
+  newIds,
+  liveMessage,
+  regionRef,
+  onRegionPointerDown,
+  maintenance,
+  lost,
+  onAnnounce,
+  onOutcome,
+  onRefresh,
+}: CabinOrdersProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const now = useServerNow()
@@ -262,11 +367,13 @@ function CabinOrders({ current, next, maintenance, lost, onAnnounce, onRefresh }
   const [cooling, setCooling] = useState(false)
   const [failure, setFailure] = useState<{ orderId: number; kind: CabinActionKind; view: ActionErrorView } | null>(null)
 
-  // Lệnh hiện tại đổi sang lệnh khác (làm xong, poll đổi thứ tự): dòng lỗi của lệnh cũ không còn đúng.
+  // Lệnh hiện tại đổi sang lệnh khác (làm xong, poll đổi thứ tự): dòng lỗi của lệnh cũ không còn đúng, và
+  // nút khóa 1 giây để một lần chạm đang tới không "Bắt đầu" nhầm lệnh vừa hiện.
   const [seenOrderId, setSeenOrderId] = useState(current.id)
   if (current.id !== seenOrderId) {
     setSeenOrderId(current.id)
     setFailure(null)
+    setCooling(true)
   }
 
   // Khóa 1 giây sau khi trạng thái lệnh đổi: chạm đúp không nhảy sang bước sau.
@@ -285,6 +392,8 @@ function CabinOrders({ current, next, maintenance, lost, onAnnounce, onRefresh }
       onSuccess: (result) => {
         setSending(null)
         setFailure(null)
+        // Bản đang hiện đổi ngay (kể cả khi đang giữ), rồi dữ liệu của query: lần nhận sau đó không khác gì.
+        onOutcome(result)
         updatePolledQueryData<CabinOrdersOut>(queryClient, cabinKeys.orders, (value) =>
           applyOutcome(value, result, { IN_PROGRESS: t('cabin.status.IN_PROGRESS'), SUSPENDED: t('cabin.status.SUSPENDED') }),
         )
@@ -385,9 +494,20 @@ function CabinOrders({ current, next, maintenance, lost, onAnnounce, onRefresh }
         )
       }
     >
-      <div data-slot="cabin-orders" data-cabin-state={maintenance ? undefined : 'orders'} className="flex min-w-0 flex-col gap-4">
-        <OrderCard order={current} now={now} warningHours={meta.data?.cutoff_warning_hours} />
-        <OrderPreviewList orders={next} />
+      <div
+        ref={regionRef}
+        data-slot="cabin-orders"
+        data-cabin-state={maintenance ? undefined : 'orders'}
+        className="flex min-w-0 flex-col gap-4"
+        onPointerDown={onRegionPointerDown}
+      >
+        <OrderCard order={current} now={now} warningHours={meta.data?.cutoff_warning_hours} newIds={newIds} />
+        {liveMessage && (
+          <Banner variant="info" compact field announce={false} data-live="new-orders">
+            {liveMessage}
+          </Banner>
+        )}
+        <OrderPreviewList orders={next} newIds={newIds} />
       </div>
     </FieldActions>
   )
@@ -402,6 +522,95 @@ function stateSentence(state: CabinState, t: TFunction): string {
     case 'maintenance':
       return t('cabin.maintenance', { rtg: state.rtgCode })
   }
+}
+
+/** Câu của dải "Lệnh mới" (cũng là câu vùng `aria-live` đọc một lần). */
+function newOrdersText(message: NewOrdersMessage, t: TFunction): string {
+  if (message.key === 'cabin.live.one') return t(message.key, { ...message.values, position: t(message.positionKey) })
+  return t(message.key, { count: formatInteger(message.values.count), codes: message.values.codes })
+}
+
+/** Rung 200ms nếu trình duyệt hỗ trợ; thiếu API hoặc lỗi thì bỏ qua lặng lẽ. */
+function vibrate() {
+  try {
+    navigator.vibrate?.(200)
+  } catch {
+    // Trình duyệt chặn rung (vd. chưa có tương tác): không làm gì.
+  }
+}
+
+/** Giữ danh sách khi chạm. `start` (pointerdown trong vùng lệnh) ghi con trỏ theo `pointerId`, bật giữ và hủy
+ *  hẹn bỏ giữ đang chờ. Hết con trỏ đang chạm thì hẹn bỏ giữ sau `HOLD_RELEASE_MS`:
+ *  - chuột, bút: `pointerup`/`pointercancel` của con trỏ đó;
+ *  - ngón tay: `pointerup`; `pointercancel` không tính (kéo thành cuộn thì trình duyệt hủy con trỏ ngay khi
+ *    ngón tay còn trên màn), mà chờ `touchend`/`touchcancel` khi không còn ngón nào (`touches` rỗng);
+ *  - trang ẩn (`visibilitychange` → hidden) hoặc cửa sổ mất focus (`blur`): coi như mọi con trỏ đã nhấc, để
+ *    giữ không kẹt mãi khi không bao giờ có sự kiện nhấc tay. */
+function useHold(): { holding: boolean; start: (event: ReactPointerEvent<HTMLDivElement>) => void } {
+  const [holding, setHolding] = useState(false)
+  const pointers = useRef(new Map<number, string>())
+  const timer = useRef<number | null>(null)
+
+  const cancelRelease = useCallback(() => {
+    if (timer.current === null) return
+    window.clearTimeout(timer.current)
+    timer.current = null
+  }, [])
+
+  useEffect(() => {
+    const active = pointers.current
+    const scheduleRelease = () => {
+      cancelRelease()
+      timer.current = window.setTimeout(() => {
+        timer.current = null
+        setHolding(false)
+      }, HOLD_RELEASE_MS)
+    }
+    /** Bỏ các con trỏ khớp `lifted`; vừa hết con trỏ thì hẹn bỏ giữ. */
+    const lift = (lifted: (id: number, type: string) => boolean) => {
+      if (active.size === 0) return
+      for (const [id, type] of active) if (lifted(id, type)) active.delete(id)
+      if (active.size === 0) scheduleRelease()
+    }
+    const onPointerUp = (event: PointerEvent) => lift((id) => id === event.pointerId)
+    const onPointerCancel = (event: PointerEvent) => lift((id, type) => id === event.pointerId && type !== 'touch')
+    const onTouchEnd = (event: TouchEvent) => {
+      if ((event.touches?.length ?? 0) > 0) return
+      lift((_, type) => type === 'touch')
+    }
+    // Cửa sổ mất focus (chỉ sự kiện của chính window: blur của phần tử không nổi bọt) hoặc trang ẩn.
+    const onBlur = () => lift(() => true)
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') lift(() => true)
+    }
+    const options = { capture: true, passive: true }
+    window.addEventListener('pointerup', onPointerUp, options)
+    window.addEventListener('pointercancel', onPointerCancel, options)
+    window.addEventListener('touchend', onTouchEnd, options)
+    window.addEventListener('touchcancel', onTouchEnd, options)
+    window.addEventListener('blur', onBlur)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.removeEventListener('pointerup', onPointerUp, options)
+      window.removeEventListener('pointercancel', onPointerCancel, options)
+      window.removeEventListener('touchend', onTouchEnd, options)
+      window.removeEventListener('touchcancel', onTouchEnd, options)
+      window.removeEventListener('blur', onBlur)
+      document.removeEventListener('visibilitychange', onVisibility)
+      cancelRelease()
+    }
+  }, [cancelRelease])
+
+  const start = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      pointers.current.set(event.pointerId, event.pointerType)
+      cancelRelease()
+      setHolding(true)
+    },
+    [cancelRelease],
+  )
+
+  return { holding, start }
 }
 
 interface Announcement {
