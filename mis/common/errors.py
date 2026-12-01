@@ -75,6 +75,8 @@ class ErrorCode(StrEnum):
     # - ORDER_WAITING (story 4.5 phần A): Lái RTG bấm "Bắt đầu" khi lệnh còn phụ thuộc
     #   một lệnh chưa hoàn thành (`depends_on` chưa DONE); 409, câu nêu mã lệnh đó,
     #   không đổi gì.
+    # - TARGET_NOT_ACKED (story 4.8 phần A): Lái RTG bấm "Hoàn thành" khi ô đích của
+    #   lệnh đã đổi mà chưa bấm "Đã xem" (`target_change` còn); 409, không đổi gì.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
     TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
@@ -91,6 +93,7 @@ class ErrorCode(StrEnum):
     CONTAINER_BURIED = "CONTAINER_BURIED"
     ORDER_BLOCKED = "ORDER_BLOCKED"
     ORDER_WAITING = "ORDER_WAITING"
+    TARGET_NOT_ACKED = "TARGET_NOT_ACKED"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -153,6 +156,7 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
         "Lệnh phụ thuộc một lệnh đang tạm dừng, chưa phát hành được."
     ),
     ErrorCode.ORDER_WAITING: "Lệnh còn chờ một lệnh khác hoàn thành trước.",
+    ErrorCode.TARGET_NOT_ACKED: 'Ô đích đã đổi. Bấm "Đã xem" trước khi hoàn thành.',
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -197,6 +201,7 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.CONTAINER_BURIED: HTTPStatus.CONFLICT,
     ErrorCode.ORDER_BLOCKED: HTTPStatus.CONFLICT,
     ErrorCode.ORDER_WAITING: HTTPStatus.CONFLICT,
+    ErrorCode.TARGET_NOT_ACKED: HTTPStatus.CONFLICT,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 

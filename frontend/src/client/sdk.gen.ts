@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, AssignShiftData, AssignShiftResponses, CheckTargetSlotData, CheckTargetSlotResponses, CheckTransferSlotData, CheckTransferSlotResponses, CommitImportData, CommitImportResponses, CompleteWorkOrderData, CompleteWorkOrderResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateTransferData, CreateTransferResponses, CreateVesselVisitData, CreateVesselVisitResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetEquipmentData, GetEquipmentResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAttentionData, ListAttentionResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListCabinOrdersData, ListCabinOrdersResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListShiftAssignmentsData, ListShiftAssignmentsResponses, ListTargetSlotsData, ListTargetSlotsResponses, ListTransferSlotsData, ListTransferSlotsResponses, ListVesselVisitsData, ListVesselVisitsResponses, ListWorkOrderQueueData, ListWorkOrderQueueResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, RejectGateTransactionData, RejectGateTransactionResponses, RemoveShiftAssignmentData, RemoveShiftAssignmentResponses, ReportIncidentData, ReportIncidentResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, RetargetWorkOrderData, RetargetWorkOrderResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, StartWorkOrderData, StartWorkOrderResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
+import type { AckTargetChangeData, AckTargetChangeResponses, ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, AssignShiftData, AssignShiftResponses, CancelWorkOrderData, CancelWorkOrderResponses, CheckTargetSlotData, CheckTargetSlotResponses, CheckTransferSlotData, CheckTransferSlotResponses, CommitImportData, CommitImportResponses, CompleteWorkOrderData, CompleteWorkOrderResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateTransferData, CreateTransferResponses, CreateVesselVisitData, CreateVesselVisitResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetEquipmentData, GetEquipmentResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAttentionData, ListAttentionResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListCabinOrdersData, ListCabinOrdersResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListShiftAssignmentsData, ListShiftAssignmentsResponses, ListTargetSlotsData, ListTargetSlotsResponses, ListTransferSlotsData, ListTransferSlotsResponses, ListVesselVisitsData, ListVesselVisitsResponses, ListWorkOrderQueueData, ListWorkOrderQueueResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ReassignWorkOrderData, ReassignWorkOrderResponses, RejectGateTransactionData, RejectGateTransactionResponses, RemoveShiftAssignmentData, RemoveShiftAssignmentResponses, ReportIncidentData, ReportIncidentResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, RetargetWorkOrderData, RetargetWorkOrderResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, StartWorkOrderData, StartWorkOrderResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -1064,6 +1064,58 @@ export const createTransfer = <ThrowOnError extends boolean = false>(options: Op
 });
 
 /**
+ * Ack Target Change
+ *
+ * Lái RTG bấm "Đã xem" lần đổi ô đích của lệnh, kèm `target_version` đang hiện.
+ * `target_change` của lệnh thành null; sau đó Hoàn thành được. Trả 200 kèm lệnh.
+ *
+ * Bắt buộc header `Idempotency-Key`. Không có lệnh: 404. Không có phân công ca hiện
+ * tại trên RTG của lệnh và không phải người đã bấm Bắt đầu: 403. `target_version`
+ * lệch (ô đích lại vừa đổi): 409 TARGET_CHANGED, kiểm trước cả khi lệnh không có lần
+ * đổi chưa xem. `target_version` đúng mà không có lần đổi chưa xem: 200, không ghi
+ * gì.
+ */
+export const ackTargetChange = <ThrowOnError extends boolean = false>(options: Options<AckTargetChangeData, ThrowOnError>): RequestResult<AckTargetChangeResponses, unknown, ThrowOnError> => (options.client ?? client).post<AckTargetChangeResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/work-orders/{order_id}/ack-target',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Cancel Work Order
+ *
+ * Hủy một lệnh chưa xong, kèm `version` và lý do. Ô giữ chỗ được nhả, container
+ * giữ nguyên chỗ cũ; lệnh tựa lên ô giữ chỗ đó bị Tạm dừng (mất chỗ tựa, HC-2); lệnh
+ * đang dừng theo lệnh này được gỡ lý do đó. Trả 200 kèm lệnh (Đã hủy); ghi nhật ký
+ * kèm lý do.
+ *
+ * Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có lệnh:
+ * 404. `version` cũ: 409 STALE_VERSION. Lệnh đã Hoàn thành hay Đã hủy: 409
+ * INVALID_TRANSITION.
+ */
+export const cancelWorkOrder = <ThrowOnError extends boolean = false>(options: Options<CancelWorkOrderData, ThrowOnError>): RequestResult<CancelWorkOrderResponses, unknown, ThrowOnError> => (options.client ?? client).post<CancelWorkOrderResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/work-orders/{order_id}/cancel',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
  * Complete Work Order
  *
  * Lái RTG bấm "Hoàn thành", kèm giá trị bảo vệ. Trong một transaction: container
@@ -1118,20 +1170,49 @@ export const reportIncident = <ThrowOnError extends boolean = false>(options: Op
 });
 
 /**
+ * Reassign Work Order
+ *
+ * Chuyển lệnh chưa bắt đầu sang RTG khác (gán tay, kể cả RTG không phụ trách
+ * block), kèm `version` và lý do. Lệnh giữ RTG này (tính lại RTG tự động bỏ qua);
+ * cabin RTG mới thấy lệnh, cabin RTG cũ thì không; lần đổi ô đích chưa xem
+ * (`target_change`) bị xóa. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.
+ *
+ * Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có lệnh:
+ * 404. `version` cũ: 409 STALE_VERSION. Lệnh Đang làm, tạm dừng khi đang làm,
+ * Hoàn thành hay Đã hủy: 409 INVALID_TRANSITION. RTG không có hoặc không phải RTG:
+ * 422 ở `rtg_id`. RTG không hoạt động, hoặc lệnh đã ở RTG đó: 409
+ * INVALID_TRANSITION.
+ */
+export const reassignWorkOrder = <ThrowOnError extends boolean = false>(options: Options<ReassignWorkOrderData, ThrowOnError>): RequestResult<ReassignWorkOrderResponses, unknown, ThrowOnError> => (options.client ?? client).post<ReassignWorkOrderResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/work-orders/{order_id}/reassign',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
  * Retarget Work Order
  *
- * Chọn ô mới cho lệnh Tạm dừng vì ô đích (sự cố ô đích đã có container, sự cố
- * khác, vi phạm HC), kèm `version` và lý do. Ô giữ chỗ chuyển sang ô mới; lý do tạm
- * dừng thuộc ô đích được gỡ: lệnh chạy tiếp (về trạng thái trước khi dừng) và lệnh
- * phụ thuộc cũng chạy tiếp, trừ khi còn lý do khác (vd. container bị giữ). Trả 200
- * kèm lệnh; ghi nhật ký kèm lý do.
+ * Sửa ô đích của một lệnh chưa xong (cả lệnh Đang làm), kèm `version` và lý do
+ * ("Chọn ô mới" cho lệnh Tạm dừng vì ô đích cũng dùng endpoint này). Ô giữ chỗ chuyển
+ * sang ô mới. Lệnh Tạm dừng: lý do thuộc ô đích (sự cố ô đích đã có container, sự cố
+ * khác, vi phạm HC) được gỡ, lệnh chạy tiếp (về trạng thái trước khi dừng) và lệnh
+ * phụ thuộc cũng chạy tiếp, trừ khi còn lý do khác (vd. container bị giữ: lệnh vẫn
+ * Tạm dừng, ô vẫn đổi). Lệnh đang ở cabin (Đã phát hành, Đang làm, Tạm dừng) thì ghi
+ * `target_change` cho Lái RTG bấm Đã xem. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.
  *
  * Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422
- * ở `target`. Không có lệnh: 404. `version` cũ: 409 STALE_VERSION. Lệnh không Tạm
- * dừng hoặc không dừng vì ô đích (vd. container không đúng vị trí, container bị
- * giữ): 409 INVALID_TRANSITION. Ô vừa bị giữ: 409 SLOT_TAKEN. Vi phạm HC: 409
- * HC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang tạm dừng: 409
- * ORDER_BLOCKED.
+ * ở `target`. Không có lệnh: 404. `version` cũ: 409 STALE_VERSION. Lệnh đã Hoàn
+ * thành/Đã hủy, hoặc loại lệnh không có ô đích trong bãi: 409 INVALID_TRANSITION. Ô
+ * vừa bị giữ: 409 SLOT_TAKEN. Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô
+ * phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED.
  */
 export const retargetWorkOrder = <ThrowOnError extends boolean = false>(options: Options<RetargetWorkOrderData, ThrowOnError>): RequestResult<RetargetWorkOrderResponses, unknown, ThrowOnError> => (options.client ?? client).post<RetargetWorkOrderResponses, unknown, ThrowOnError>({
     security: [{
@@ -1179,12 +1260,13 @@ export const startWorkOrder = <ThrowOnError extends boolean = false>(options: Op
 /**
  * List Target Slots
  *
- * Bộ chọn ô của "Chọn ô mới": đánh giá mọi ô của một bay làm ô đích mới cho lệnh
- * Tạm dừng (cùng dạng với bộ chọn ô dời container). Ô giữ chỗ của chính lệnh coi như
- * trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.
+ * Bộ chọn ô của "Sửa ô đích": đánh giá mọi ô của một bay làm ô đích mới cho một
+ * lệnh chưa xong (cùng dạng với bộ chọn ô dời container). Ô giữ chỗ của chính lệnh
+ * coi như trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.
  *
- * Không có lệnh: 404. Lệnh không Tạm dừng, hoặc container không nằm trong bãi: 409
- * INVALID_TRANSITION. Block không có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.
+ * Không có lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, loại lệnh không có ô đích trong bãi,
+ * hoặc container không nằm trong bãi: 409 INVALID_TRANSITION. Block không có: 422 ở
+ * `block`. Bay ngoài block: 422 ở `bay`.
  */
 export const listTargetSlots = <ThrowOnError extends boolean = false>(options: Options<ListTargetSlotsData, ThrowOnError>): RequestResult<ListTargetSlotsResponses, unknown, ThrowOnError> => (options.client ?? client).get<ListTargetSlotsResponses, unknown, ThrowOnError>({
     security: [{
@@ -1199,10 +1281,11 @@ export const listTargetSlots = <ThrowOnError extends boolean = false>(options: O
 /**
  * Check Target Slot
  *
- * Đánh giá một mã ô gõ tay như một ô của bộ chọn ô "Chọn ô mới". Chỉ đọc.
+ * Đánh giá một mã ô gõ tay như một ô của bộ chọn ô "Sửa ô đích". Chỉ đọc.
  *
  * Mã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không
- * có lệnh: 404. Lệnh không Tạm dừng: 409 INVALID_TRANSITION.
+ * có lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, hoặc loại lệnh không có ô đích trong bãi:
+ * 409 INVALID_TRANSITION.
  */
 export const checkTargetSlot = <ThrowOnError extends boolean = false>(options: Options<CheckTargetSlotData, ThrowOnError>): RequestResult<CheckTargetSlotResponses, unknown, ThrowOnError> => (options.client ?? client).get<CheckTargetSlotResponses, unknown, ThrowOnError>({
     security: [{

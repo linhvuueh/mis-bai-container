@@ -589,6 +589,35 @@ def _share_equipment(
     return {pk: equipment_rules.EquipmentStatus(status) for pk, status in rows}
 
 
+def share_equipment_rows(equipment_ids: Iterable[int]) -> dict[int, LockedEquipment]:
+    """Khóa `FOR SHARE` các dòng Equipment theo id tăng (bước khóa dòng `catalog` ở
+    `common/locks.py`, sau khóa WorkOrder; SQL thô vì ORM không có `FOR SHARE`), rồi trả
+    mã, loại, trạng thái theo id. Id không có thì không có trong kết quả. Hàm lõi:
+    `operations` chuyển RTG của lệnh (story 4.8). Không ghi gì."""
+    require_transaction()
+    ids = sorted(set(equipment_ids))
+    if not ids:
+        return {}
+    table = connection.ops.quote_name(Equipment._meta.db_table)  # noqa: SLF001
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT id, code, type, status, version FROM {table} "  # noqa: S608
+            "WHERE id = ANY(%s) ORDER BY id FOR SHARE",
+            [ids],
+        )
+        rows = cursor.fetchall()
+    return {
+        pk: LockedEquipment(
+            id=pk,
+            code=code,
+            type=equipment_rules.EquipmentType(kind),
+            status=equipment_rules.EquipmentStatus(status),
+            version=version,
+        )
+        for pk, code, kind, status, version in rows
+    }
+
+
 def share_block_rtgs(
     block_ids: Iterable[int],
 ) -> dict[int, tuple[int | None, equipment_rules.EquipmentStatus | None]]:

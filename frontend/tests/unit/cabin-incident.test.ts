@@ -41,6 +41,7 @@ function result(code = 'L-0931'): IncidentOut {
       target: { code: 'F6-12-3-1', block_code: 'F6', bay: 12, row: 3, tier: 1 },
       target_source: 'MANUAL',
       version: 5,
+      target_change: null,
     },
   }
 }

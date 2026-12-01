@@ -51,6 +51,7 @@ function order(id: number, status: OrderStatus = 'RELEASED', extra: Partial<Cabi
     sts: null,
     started_by_me: false,
     version: 3,
+    target_change: null,
     ...extra,
   }
 }
@@ -72,6 +73,7 @@ function result(outcome: CabinActionOut['outcome'], of: CabinOrderOut, extra: Pa
       target: of.target,
       target_source: of.target_source,
       version: of.version + 1,
+      target_change: null,
     },
     reason: null,
     ...extra,

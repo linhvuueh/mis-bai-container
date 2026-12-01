@@ -64,6 +64,9 @@ export const ErrorCode = {
   // Cabin (story 4.5 phần A, 409): Lái RTG bấm "Bắt đầu" khi lệnh còn chờ một lệnh khác hoàn
   // thành; câu của máy chủ nêu mã lệnh đó ("Chờ lệnh L-0931 hoàn thành trước."), lệnh không đổi.
   ORDER_WAITING: 'ORDER_WAITING',
+  // Cabin (story 4.8 phần A, 409): Lái RTG bấm "Hoàn thành" khi ô đích đã đổi mà chưa bấm "Đã xem";
+  // câu của máy chủ: 'Ô đích đã đổi. Bấm "Đã xem" trước khi hoàn thành.', lệnh không đổi.
+  TARGET_NOT_ACKED: 'TARGET_NOT_ACKED',
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',

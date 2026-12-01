@@ -259,6 +259,7 @@ def test_io_cabin_reads_current_and_three_next_in_queue_order(operator, five):
         "sts": None,
         "started_by_me": False,
         "version": first.version,
+        "target_change": None,
     }
     assert body["current"]["container"]["number_display"].startswith("TCXU 000001")
 
@@ -373,9 +374,17 @@ def _released_load(actor: Actor, rtg: Equipment, serial: int, source: str, cut_o
 
 
 def _mix(actor: Actor, rtg: Equipment, bay: int, cut_off) -> None:
-    """Ba lệnh của RTG-07 từ bay `bay`: dời container đã phát hành, dời container tạm
-    dừng (có `issue`), xếp tàu có cut-off; cộng một lệnh của RTG-03."""
-    transfer(actor, bay, f"F5-{bay}-1-1", f"F5-{bay}-2-1")
+    """Ba lệnh của RTG-07 từ bay `bay`: dời container đã phát hành có ô đích vừa đổi
+    (`target_change`, story 4.8), dời container tạm dừng (có `issue`), xếp tàu có
+    cut-off; cộng một lệnh của RTG-03."""
+    released = transfer(actor, bay, f"F5-{bay}-1-1", f"F5-{bay}-2-1")
+    services.retarget_order(
+        actor,
+        released.id,
+        f"F5-{bay}-3-1",
+        released.version,
+        "Đổi ô",
+    )
     paused = transfer(actor, bay + 1, f"F5-{bay + 1}-1-1", f"F5-{bay + 1}-2-1")
     move_to(actor, paused, OrderStatus.SUSPENDED)
     _released_load(actor, rtg, bay + 2, f"F5-{bay + 2}-1-1", cut_off)
@@ -384,7 +393,8 @@ def _mix(actor: Actor, rtg: Equipment, bay: int, cut_off) -> None:
 
 def test_query_count_does_not_grow_with_orders(operator, actor, rtgs):
     """Cả hai cỡ có đủ loại dòng: lệnh Đang làm (`started_by_me`), tạm dừng (`issue`),
-    xếp tàu có chuyến (`cut_off`), đã phát hành."""
+    xếp tàu có chuyến (`cut_off`), đã phát hành có ô đích đổi chưa xem
+    (`target_change`, story 4.8: tên người đổi lưu sẵn, không truy vấn thêm)."""
     client, _ = operator
     running = started(client, transfer(actor, 1, "F5-70-1-1", "F5-70-2-1"))
     _mix(actor, rtgs["RTG-07"], 3, vn(29, 12))
@@ -395,6 +405,9 @@ def test_query_count_does_not_grow_with_orders(operator, actor, rtgs):
     assert statuses == {"IN_PROGRESS", "RELEASED", "SUSPENDED"}
     assert any(item["cut_off"] for item in body["next"])
     assert any(item["issue"] for item in body["next"])
+    changed = [item for item in body["next"] if item["target_change"]]
+    assert changed
+    assert changed[0]["target_change"]["from"].endswith("-2-1")
     small = _queries(client)
     # Thêm lệnh cùng các loại; xếp tàu mới xa cut-off nên không chen lên trước.
     for bay in range(6, 36, 3):

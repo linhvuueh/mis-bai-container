@@ -15,6 +15,7 @@ from ninja import Field
 from ninja import P
 from ninja import PathEx
 from ninja import Schema
+from pydantic import AliasChoices
 from pydantic import StrictInt
 from pydantic import StringConstraints
 from pydantic import WithJsonSchema
@@ -454,6 +455,28 @@ class WorkOrderContainerOut(Schema):
     number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
 
 
+class TargetChangeOut(Schema):
+    """Lần đổi ô đích Lái RTG chưa bấm "Đã xem" (story 4.8). Endpoint trả schema này
+    đặt `by_alias=True` để khóa ra là `from`."""
+
+    from_: str = Field(
+        validation_alias=AliasChoices("from_slot", "from"),
+        serialization_alias="from",
+        description=(
+            "Mã ô đích Lái RTG đã biết (trước lần đổi đầu tiên chưa xem), vd. "
+            "F5-31-2-3. Đổi nhiều lần liên tiếp vẫn giữ ô này."
+        ),
+    )
+    by: str = Field(description="Tên hiển thị của người đổi gần nhất, vd. Misu.")
+    at: dt.datetime = Field(description="Lúc đổi gần nhất.")
+
+
+TARGET_CHANGE_DESCRIPTION = (
+    "Ô đích đã đổi mà Lái RTG chưa bấm Đã xem; không có thì null. Còn thì Hoàn thành "
+    "trả 409 TARGET_NOT_ACKED."
+)
+
+
 class WorkOrderOut(Schema):
     """Một lệnh tác nghiệp."""
 
@@ -470,6 +493,9 @@ class WorkOrderOut(Schema):
         description="Mã RTG được giao (theo block làm việc); chưa có RTG thì null.",
     )
     version: int
+    target_change: TargetChangeOut | None = Field(
+        description=TARGET_CHANGE_DESCRIPTION,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -516,6 +542,12 @@ class WorkOrderQueueItemOut(Schema):
     target: SlotSchema | None = Field(description="Ô đích; chưa có thì null.")
     rtg_code: str | None = Field(
         description="Mã RTG được giao; chưa có RTG thì null.",
+    )
+    rtg_pinned: bool = Field(
+        description=(
+            "RTG do Điều độ/Quản trị gán tay (Chuyển RTG): tính lại RTG tự động bỏ qua "
+            "lệnh này."
+        ),
     )
     target_source: TargetSource | None = Field(
         description="Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK; null khi "
@@ -599,6 +631,12 @@ class CabinOrderOut(Schema):
         description="Chính người gọi đã bấm Bắt đầu lệnh này.",
     )
     version: int
+    target_change: TargetChangeOut | None = Field(
+        description=(
+            "Ô đích đã đổi mà chưa bấm Đã xem (dòng Ô đích đổi: `from` → `target` · "
+            "`by`); không có thì null. Còn thì Hoàn thành trả 409 TARGET_NOT_ACKED."
+        ),
+    )
 
 
 class CabinOrdersOut(Schema):
@@ -812,5 +850,54 @@ class RetargetIn(Schema):
         description=(
             "Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 "
             "REASON_REQUIRED. Ghi vào nhật ký kiểm toán."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Chuyển RTG, hủy lệnh, "Đã xem" (story 4.8 phần A).
+# ---------------------------------------------------------------------------
+
+VERSION_DESCRIPTION = (
+    "`version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION."
+)
+REASON_DESCRIPTION = (
+    "Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi "
+    "vào nhật ký kiểm toán."
+)
+
+
+class ReassignIn(Schema):
+    """Chuyển lệnh sang RTG khác (gán tay). Bắt buộc lý do."""
+
+    rtg_id: StrictInt = Field(
+        ge=1,
+        le=MAX_ID,
+        description=(
+            "Id RTG mới. Không có hoặc không phải RTG: 422 ở `rtg_id`; RTG không hoạt "
+            "động, hoặc là RTG hiện tại của lệnh: 409 INVALID_TRANSITION."
+        ),
+    )
+    version: StrictInt = Field(description=VERSION_DESCRIPTION)
+    # Không đặt ràng buộc ở schema: thiếu hay rỗng là 422 REASON_REQUIRED, quá dài là
+    # 422 VALIDATION_ERROR ở `reason`, cả hai do services kiểm.
+    reason: str | None = Field(None, description=REASON_DESCRIPTION)
+
+
+class CancelIn(Schema):
+    """Hủy lệnh. Bắt buộc lý do."""
+
+    version: StrictInt = Field(description=VERSION_DESCRIPTION)
+    reason: str | None = Field(None, description=REASON_DESCRIPTION)
+
+
+class TargetAckIn(Schema):
+    """Lái RTG bấm "Đã xem" lần đổi ô đích, kèm phiên bản ô đích đang hiện."""
+
+    target_version: StrictInt = Field(
+        ge=0,
+        description=(
+            "`target_version` của lệnh đang hiện; lệch (ô đích lại vừa đổi) thì 409 "
+            "TARGET_CHANGED."
         ),
     )

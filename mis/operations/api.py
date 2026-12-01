@@ -32,11 +32,13 @@ from mis.operations.schemas import AttentionListOut
 from mis.operations.schemas import CabinActionIn
 from mis.operations.schemas import CabinActionOut
 from mis.operations.schemas import CabinOrdersOut
+from mis.operations.schemas import CancelIn
 from mis.operations.schemas import EquipmentCreateIn
 from mis.operations.schemas import EquipmentStatusIn
 from mis.operations.schemas import EquipmentUpdateIn
 from mis.operations.schemas import IncidentIn
 from mis.operations.schemas import IncidentOut
+from mis.operations.schemas import ReassignIn
 from mis.operations.schemas import RetargetIn
 from mis.operations.schemas import RtgBlocksIn
 from mis.operations.schemas import ShiftAssignmentCreateIn
@@ -45,6 +47,7 @@ from mis.operations.schemas import ShiftAssignmentListOut
 from mis.operations.schemas import ShiftAssignmentListQuery
 from mis.operations.schemas import ShiftAssignmentOut
 from mis.operations.schemas import ShiftAssignmentRemoveIn
+from mis.operations.schemas import TargetAckIn
 from mis.operations.schemas import TargetSlotCheckQuery
 from mis.operations.schemas import TargetSlotsQuery
 from mis.operations.schemas import TransferCreateIn
@@ -388,8 +391,9 @@ def remove_shift_assignment(
 
 
 def _work_order_body(summary: WorkOrderSummary) -> dict[str, Any]:
-    """Body JSON của `WorkOrderOut` (lưu được vào CSDL cho lần gửi lại)."""
-    return WorkOrderOut.model_validate(summary).model_dump(mode="json")
+    """Body JSON của `WorkOrderOut` (lưu được vào CSDL cho lần gửi lại). `by_alias`:
+    khóa `target_change.from` (story 4.8); mọi endpoint trả lệnh đặt `by_alias=True`."""
+    return WorkOrderOut.model_validate(summary).model_dump(mode="json", by_alias=True)
 
 
 # Hàng đợi tác nghiệp (story 4.4 phần A): đặt trước mọi đường dẫn `/work-orders/{id}`
@@ -473,6 +477,7 @@ def check_transfer_slot(request, query: Query[TransferSlotCheckQuery]):
     "/work-orders/transfers",
     response={HTTPStatus.CREATED: WorkOrderOut},
     operation_id="create_transfer",
+    by_alias=True,
     tags=["work-orders"],
 )
 def create_transfer(
@@ -515,13 +520,14 @@ def create_transfer(
 
 def _cabin_action_body(result: CabinActionResult) -> dict[str, Any]:
     """Body JSON của `CabinActionOut` (lưu được vào CSDL cho lần gửi lại)."""
-    return CabinActionOut.model_validate(result).model_dump(mode="json")
+    return CabinActionOut.model_validate(result).model_dump(mode="json", by_alias=True)
 
 
 @router.get(
     "/cabin/orders",
     response=CabinOrdersOut,
     operation_id="list_cabin_orders",
+    by_alias=True,
     tags=["cabin"],
 )
 def list_cabin_orders(request):
@@ -538,6 +544,7 @@ def list_cabin_orders(request):
     "/work-orders/{order_id}/start",
     response=CabinActionOut,
     operation_id="start_work_order",
+    by_alias=True,
     tags=["cabin"],
 )
 def start_work_order(
@@ -577,6 +584,7 @@ def start_work_order(
     "/work-orders/{order_id}/complete",
     response=CabinActionOut,
     operation_id="complete_work_order",
+    by_alias=True,
     tags=["cabin"],
 )
 def complete_work_order(
@@ -618,13 +626,14 @@ def complete_work_order(
 
 def _incident_body(result: IncidentResult) -> dict[str, Any]:
     """Body JSON của `IncidentOut` (lưu được vào CSDL cho lần gửi lại)."""
-    return IncidentOut.model_validate(result).model_dump(mode="json")
+    return IncidentOut.model_validate(result).model_dump(mode="json", by_alias=True)
 
 
 @router.post(
     "/work-orders/{order_id}/incident",
     response=IncidentOut,
     operation_id="report_incident",
+    by_alias=True,
     tags=["cabin"],
 )
 def report_incident(
@@ -671,12 +680,13 @@ def list_target_slots(
     order_id: WorkOrderIdPath,
     query: Query[TargetSlotsQuery],
 ):
-    """Bộ chọn ô của "Chọn ô mới": đánh giá mọi ô của một bay làm ô đích mới cho lệnh
-    Tạm dừng (cùng dạng với bộ chọn ô dời container). Ô giữ chỗ của chính lệnh coi như
-    trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.
+    """Bộ chọn ô của "Sửa ô đích": đánh giá mọi ô của một bay làm ô đích mới cho một
+    lệnh chưa xong (cùng dạng với bộ chọn ô dời container). Ô giữ chỗ của chính lệnh
+    coi như trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.
 
-    Không có lệnh: 404. Lệnh không Tạm dừng, hoặc container không nằm trong bãi: 409
-    INVALID_TRANSITION. Block không có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.
+    Không có lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, loại lệnh không có ô đích trong bãi,
+    hoặc container không nằm trong bãi: 409 INVALID_TRANSITION. Block không có: 422 ở
+    `block`. Bay ngoài block: 422 ở `bay`.
     """
     return services.list_target_slots(order_id, query.block, query.bay)
 
@@ -692,10 +702,11 @@ def check_target_slot(
     order_id: WorkOrderIdPath,
     query: Query[TargetSlotCheckQuery],
 ):
-    """Đánh giá một mã ô gõ tay như một ô của bộ chọn ô "Chọn ô mới". Chỉ đọc.
+    """Đánh giá một mã ô gõ tay như một ô của bộ chọn ô "Sửa ô đích". Chỉ đọc.
 
     Mã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không
-    có lệnh: 404. Lệnh không Tạm dừng: 409 INVALID_TRANSITION.
+    có lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, hoặc loại lệnh không có ô đích trong bãi:
+    409 INVALID_TRANSITION.
     """
     return services.check_target_slot(order_id, query.slot)
 
@@ -704,6 +715,7 @@ def check_target_slot(
     "/work-orders/{order_id}/retarget",
     response=WorkOrderOut,
     operation_id="retarget_work_order",
+    by_alias=True,
     tags=["work-orders"],
 )
 def retarget_work_order(
@@ -712,18 +724,19 @@ def retarget_work_order(
     idempotency_key: IdempotencyKeyHeader,
     payload: RetargetIn,
 ):
-    """Chọn ô mới cho lệnh Tạm dừng vì ô đích (sự cố ô đích đã có container, sự cố
-    khác, vi phạm HC), kèm `version` và lý do. Ô giữ chỗ chuyển sang ô mới; lý do tạm
-    dừng thuộc ô đích được gỡ: lệnh chạy tiếp (về trạng thái trước khi dừng) và lệnh
-    phụ thuộc cũng chạy tiếp, trừ khi còn lý do khác (vd. container bị giữ). Trả 200
-    kèm lệnh; ghi nhật ký kèm lý do.
+    """Sửa ô đích của một lệnh chưa xong (cả lệnh Đang làm), kèm `version` và lý do
+    ("Chọn ô mới" cho lệnh Tạm dừng vì ô đích cũng dùng endpoint này). Ô giữ chỗ chuyển
+    sang ô mới. Lệnh Tạm dừng: lý do thuộc ô đích (sự cố ô đích đã có container, sự cố
+    khác, vi phạm HC) được gỡ, lệnh chạy tiếp (về trạng thái trước khi dừng) và lệnh
+    phụ thuộc cũng chạy tiếp, trừ khi còn lý do khác (vd. container bị giữ: lệnh vẫn
+    Tạm dừng, ô vẫn đổi). Lệnh đang ở cabin (Đã phát hành, Đang làm, Tạm dừng) thì ghi
+    `target_change` cho Lái RTG bấm Đã xem. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.
 
     Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422
-    ở `target`. Không có lệnh: 404. `version` cũ: 409 STALE_VERSION. Lệnh không Tạm
-    dừng hoặc không dừng vì ô đích (vd. container không đúng vị trí, container bị
-    giữ): 409 INVALID_TRANSITION. Ô vừa bị giữ: 409 SLOT_TAKEN. Vi phạm HC: 409
-    HC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang tạm dừng: 409
-    ORDER_BLOCKED.
+    ở `target`. Không có lệnh: 404. `version` cũ: 409 STALE_VERSION. Lệnh đã Hoàn
+    thành/Đã hủy, hoặc loại lệnh không có ô đích trong bãi: 409 INVALID_TRANSITION. Ô
+    vừa bị giữ: 409 SLOT_TAKEN. Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô
+    phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED.
     """
     reply = services.retarget_order.idempotent(
         idempotency(
@@ -738,5 +751,127 @@ def retarget_work_order(
         payload.target,
         payload.version,
         payload.reason,
+    )
+    return Status(reply.status, reply.body)
+
+
+# ---------------------------------------------------------------------------
+# Chuyển RTG, hủy lệnh (chỉ Điều độ/Quản trị), "Đã xem" ô đích đổi (chỉ Lái RTG)
+# (FR-12c, AD-9, UX-DR19; story 4.8 phần A).
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/work-orders/{order_id}/reassign",
+    response=WorkOrderOut,
+    operation_id="reassign_work_order",
+    by_alias=True,
+    tags=["work-orders"],
+)
+def reassign_work_order(
+    request,
+    order_id: WorkOrderIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: ReassignIn,
+):
+    """Chuyển lệnh chưa bắt đầu sang RTG khác (gán tay, kể cả RTG không phụ trách
+    block), kèm `version` và lý do. Lệnh giữ RTG này (tính lại RTG tự động bỏ qua);
+    cabin RTG mới thấy lệnh, cabin RTG cũ thì không; lần đổi ô đích chưa xem
+    (`target_change`) bị xóa. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.
+
+    Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có lệnh:
+    404. `version` cũ: 409 STALE_VERSION. Lệnh Đang làm, tạm dừng khi đang làm,
+    Hoàn thành hay Đã hủy: 409 INVALID_TRANSITION. RTG không có hoặc không phải RTG:
+    422 ở `rtg_id`. RTG không hoạt động, hoặc lệnh đã ở RTG đó: 409
+    INVALID_TRANSITION.
+    """
+    reply = services.reassign_order.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=order_id,
+            body=_work_order_body,
+        ),
+        user_actor(request.user),
+        order_id,
+        payload.rtg_id,
+        payload.version,
+        payload.reason,
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/work-orders/{order_id}/cancel",
+    response=WorkOrderOut,
+    operation_id="cancel_work_order",
+    by_alias=True,
+    tags=["work-orders"],
+)
+def cancel_work_order(
+    request,
+    order_id: WorkOrderIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: CancelIn,
+):
+    """Hủy một lệnh chưa xong, kèm `version` và lý do. Ô giữ chỗ được nhả, container
+    giữ nguyên chỗ cũ; lệnh tựa lên ô giữ chỗ đó bị Tạm dừng (mất chỗ tựa, HC-2); lệnh
+    đang dừng theo lệnh này được gỡ lý do đó. Trả 200 kèm lệnh (Đã hủy); ghi nhật ký
+    kèm lý do.
+
+    Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có lệnh:
+    404. `version` cũ: 409 STALE_VERSION. Lệnh đã Hoàn thành hay Đã hủy: 409
+    INVALID_TRANSITION.
+    """
+    reply = services.cancel_work_order.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=order_id,
+            body=_work_order_body,
+        ),
+        user_actor(request.user),
+        order_id,
+        payload.version,
+        payload.reason,
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/work-orders/{order_id}/ack-target",
+    response=WorkOrderOut,
+    operation_id="ack_target_change",
+    by_alias=True,
+    tags=["cabin"],
+)
+def ack_target_change(
+    request,
+    order_id: WorkOrderIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: TargetAckIn,
+):
+    """Lái RTG bấm "Đã xem" lần đổi ô đích của lệnh, kèm `target_version` đang hiện.
+    `target_change` của lệnh thành null; sau đó Hoàn thành được. Trả 200 kèm lệnh.
+
+    Bắt buộc header `Idempotency-Key`. Không có lệnh: 404. Không có phân công ca hiện
+    tại trên RTG của lệnh và không phải người đã bấm Bắt đầu: 403. `target_version`
+    lệch (ô đích lại vừa đổi): 409 TARGET_CHANGED, kiểm trước cả khi lệnh không có lần
+    đổi chưa xem. `target_version` đúng mà không có lần đổi chưa xem: 200, không ghi
+    gì.
+    """
+    reply = services.ack_target.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=order_id,
+            body=_work_order_body,
+        ),
+        user_actor(request.user),
+        order_id,
+        payload.target_version,
     )
     return Status(reply.status, reply.body)

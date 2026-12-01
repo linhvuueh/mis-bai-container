@@ -179,6 +179,12 @@ PERMISSIONS: dict[str, Rule] = {
     "list_target_slots": frozenset({Role.DISPATCHER_ADMIN}),
     "check_target_slot": frozenset({Role.DISPATCHER_ADMIN}),
     "retarget_work_order": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-12c (PRD §6; story 4.8 phần A): chuyển RTG và hủy lệnh chỉ Điều độ/Quản trị;
+    # "Đã xem" ô đích đổi chỉ Lái RTG (r: phân công ca hiện tại trên RTG của lệnh, hoặc
+    # người đã bấm Bắt đầu; `operations.services` kiểm).
+    "reassign_work_order": frozenset({Role.DISPATCHER_ADMIN}),
+    "cancel_work_order": frozenset({Role.DISPATCHER_ADMIN}),
+    "ack_target_change": frozenset({Role.RTG_OPERATOR}),
 }
 
 

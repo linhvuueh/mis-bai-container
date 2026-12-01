@@ -62,12 +62,20 @@ bị chặn lúc phát hành, chưa có RTG; mỗi mục một hành động); b
 `list_target_slots`/`check_target_slot`; `retarget_core` ("Chọn ô mới": `_set_target`
 rồi gỡ lý do nhóm `CHOOSE_SLOT` qua `unsuspend_core`). Cabin chọn lệnh hiện tại theo
 `order_rules.cabin_current_index`.
+
+Điều chỉnh lệnh (story 4.8 phần A): `retarget_core` thành "Sửa ô đích" cho mọi lệnh
+chưa kết thúc và ghi `target_change` (lần đổi ô đích Lái RTG chưa xem); "Chuyển RTG"
+(`reassign_core`, gán tay, `rtg_pinned`); hủy lệnh từ API (`cancel_work_order`, qua
+`cancel_order_core`); "Đã xem" (`ack_target_core`). `target_change` chỉ ghi ở
+`retarget_core`, xóa ở `ack_target_core` và khi lệnh `DONE`/`CANCELLED`
+(`_apply_transition`); "Hoàn thành" bị chặn (409 `TARGET_NOT_ACKED`) khi còn lần đổi.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import replace
+from datetime import datetime
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -119,7 +127,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from collections.abc import Sequence
     from datetime import date
-    from datetime import datetime
 
     from mis.common.actors import Actor
     from mis.containers.rules.visit import AlertKind
@@ -1080,6 +1087,17 @@ ORPHANED_MESSAGE = "Ô giữ chỗ mất chỗ tựa do lệnh {code}."
 
 
 @dataclass(frozen=True, slots=True)
+class TargetChange:
+    """Lần đổi ô đích Lái RTG chưa bấm "Đã xem" (story 4.8): ô Lái RTG đã biết
+    (`from_slot`), tên hiển thị của người đổi gần nhất (`by`) và lúc đổi (`at`)."""
+
+    from_slot: str
+    by: str
+    by_id: int | None
+    at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class WorkOrderView:
     """Một lệnh sau thao tác (DTO; API của story sau tuần tự hóa)."""
 
@@ -1101,6 +1119,8 @@ class WorkOrderView:
     # Lái RTG đã bấm "Bắt đầu" và lúc bấm (story 4.5); None khi chưa bắt đầu.
     started_by_id: int | None = None
     started_at: datetime | None = None
+    # Lần đổi ô đích chưa được Lái RTG xem (story 4.8); None khi không có.
+    target_change: TargetChange | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1152,6 +1172,26 @@ def _view(order: WorkOrder) -> WorkOrderView:
         version=order.version,
         started_by_id=order.started_by_id,
         started_at=order.started_at,
+        target_change=_target_change(order.target_change),
+    )
+
+
+# Khóa JSON của `WorkOrder.target_change` (story 4.8).
+CHANGE_FROM = "from"
+CHANGE_BY_ID = "by_id"
+CHANGE_BY_NAME = "by_name"
+CHANGE_AT = "at"
+
+
+def _target_change(data: Mapping[str, Any] | None) -> TargetChange | None:
+    """`WorkOrder.target_change` (JSON) thành `TargetChange`; None khi không có."""
+    if not data:
+        return None
+    return TargetChange(
+        from_slot=str(data[CHANGE_FROM]),
+        by=str(data.get(CHANGE_BY_NAME) or ""),
+        by_id=data.get(CHANGE_BY_ID),
+        at=datetime.fromisoformat(str(data[CHANGE_AT])),
     )
 
 
@@ -1177,6 +1217,17 @@ def _audit_state(order: WorkOrder) -> dict[str, object]:
         "started_by": order.started_by_id,
         "started_at": (
             None if order.started_at is None else order.started_at.isoformat()
+        ),
+        # Story 4.8: lần đổi ô đích chưa xem (ô Lái RTG đã biết, id người đổi, lúc
+        # đổi; không ghi tên).
+        "target_change": (
+            None
+            if not order.target_change
+            else {
+                CHANGE_FROM: order.target_change.get(CHANGE_FROM),
+                CHANGE_BY_ID: order.target_change.get(CHANGE_BY_ID),
+                CHANGE_AT: order.target_change.get(CHANGE_AT),
+            }
         ),
     }
 
@@ -1688,6 +1739,14 @@ def _end_suspension(order: WorkOrder) -> None:
         _save(order, "suspend_reasons", "blocked_reason")
 
 
+def _clear_target_change(order: WorkOrder) -> None:
+    """Xóa lần đổi ô đích chưa xem của lệnh (lưu ngay): Lái RTG bấm "Đã xem", hoặc lệnh
+    vừa `DONE`/`CANCELLED` (story 4.8). Không có thì không ghi gì."""
+    if order.target_change is not None:
+        order.target_change = None
+        _save(order, "target_change")
+
+
 def _orphaned_reason(order: WorkOrder) -> order_rules.Reason:
     """Lý do `HC_2` của lệnh mất chỗ tựa vì thao tác trên `order`."""
     return order_rules.Reason(
@@ -1836,7 +1895,8 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     áp lại `_set_target` với ô hiện có để claim khớp trạng thái mới; vào `DONE` hay
     `CANCELLED` thì gỡ đánh dấu lấy đi (`yard.clear_leaving`) và xóa lý do của lệnh;
     nhật ký; rồi tạm dừng lệnh `orphaned` với `HC_2`, và lệnh vừa kết thúc thì gỡ mọi
-    mục `CASCADE` của nó ở lệnh khác."""
+    mục `CASCADE` của nó ở lệnh khác. Vào `DONE`/`CANCELLED` cũng xóa `target_change`
+    (story 4.8)."""
     current = order_rules.OrderStatus(order.status)
     suspended_from = (
         None
@@ -1863,6 +1923,7 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     ended = to in order_rules.TERMINAL
     if ended:
         _end_suspension(order)
+        _clear_target_change(order)
     source = (
         None
         if order.target_source is None
@@ -2223,6 +2284,8 @@ class WorkOrderSummary:
     target_source: order_rules.TargetSource | None
     rtg_code: str | None
     version: int
+    # Lần đổi ô đích chưa được Lái RTG xem (story 4.8); None khi không có.
+    target_change: TargetChange | None = None
 
 
 def _summary(order: WorkOrderView) -> WorkOrderSummary:
@@ -2246,6 +2309,7 @@ def _summary(order: WorkOrderView) -> WorkOrderSummary:
         target_source=order.target_source,
         rtg_code=None if rtg is None else rtg.code,
         version=order.version,
+        target_change=order.target_change,
     )
 
 
@@ -2527,6 +2591,10 @@ class QueueRow:
     target_version: int = 0
     rtg_id: int | None = None
     started_by_id: int | None = None
+    # Story 4.8: RTG do Điều độ gán tay (hàng đợi trả); lần đổi ô đích chưa xem (cabin
+    # trả).
+    rtg_pinned: bool = False
+    target_change: TargetChange | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2672,6 +2740,8 @@ def _queue_rows(
                 target_version=order.target_version,
                 rtg_id=order.rtg_id,
                 started_by_id=order.started_by_id,
+                rtg_pinned=order.rtg_pinned,
+                target_change=_target_change(order.target_change),
             ),
         )
     return rows
@@ -2766,6 +2836,8 @@ class CabinOrder:
     sts: str | None
     started_by_me: bool
     version: int
+    # Lần đổi ô đích chưa bấm "Đã xem" (story 4.8); None khi không có.
+    target_change: TargetChange | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2804,6 +2876,7 @@ def _cabin_order(row: QueueRow, actor: Actor) -> CabinOrder:
             and row.started_by_id == actor.id
         ),
         version=row.version,
+        target_change=row.target_change,
     )
 
 
@@ -3012,6 +3085,8 @@ def complete_core(
     3. người gọi không có phân công ca hiện tại trên `rtg_id`, cũng không phải người đã
        bấm "Bắt đầu" (`started_by`): 403;
     4. giá trị bảo vệ lệch: 409 `TARGET_CHANGED`;
+    4b. ô đích đã đổi mà Lái RTG chưa bấm "Đã xem" (`target_change` còn; story 4.8):
+       409 `TARGET_NOT_ACKED`;
     5. loại lệnh khác `TRANSFER` (Epic 4): 409 `INVALID_TRANSITION` kèm câu;
     6. `yard.move(holder_order_id=lệnh, cause=ORDER, order=EventOrder(...))`: claim
        `RESERVED` ở ô đích thành `OCCUPIED`, đúng một OperationEvent `MOVE` (`order_id`,
@@ -3031,6 +3106,11 @@ def complete_core(
     if not (started_by_me or _has_current_assignment(actor, order)):
         raise DomainError(ErrorCode.PERMISSION_DENIED, NOT_YOUR_ORDER)
     _refuse_changed_target(order, guard)
+    if order.target_change is not None:
+        raise DomainError(
+            ErrorCode.TARGET_NOT_ACKED,
+            order_rules.TARGET_NOT_ACKED_MESSAGE,
+        )
     kind = order_rules.OrderKind(order.kind)
     if error := order_rules.complete_kind_error(kind):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
@@ -3221,18 +3301,17 @@ def list_attention() -> AttentionList:
 
 
 def _retarget_error(order: WorkOrder) -> str | None:
-    """Luật "Chọn ô mới" (`order_rules.retarget_error`) trên một dòng lệnh."""
+    """Luật "Sửa ô đích" (`order_rules.retarget_error`) trên một dòng lệnh."""
     return order_rules.retarget_error(
         order_rules.OrderStatus(order.status),
-        order_rules.reasons_from_json(order.suspend_reasons),
         kind=order_rules.OrderKind(order.kind),
     )
 
 
-def _suspended_order(order_id: int) -> WorkOrder:
-    """Lệnh của bộ chọn ô "Chọn ô mới" (đọc không khóa): không có thì 404; không chọn ô
-    mới được (cùng luật với lúc ghi: không `SUSPENDED`, loại không có ô đích trong bãi,
-    không có lý do thuộc `CHOOSE_SLOT_CODES`) thì 409 `INVALID_TRANSITION`."""
+def _retargetable_order(order_id: int) -> WorkOrder:
+    """Lệnh của bộ chọn ô "Sửa ô đích" (đọc không khóa): không có thì 404; không sửa ô
+    đích được (cùng luật với lúc ghi: lệnh đã `DONE`/`CANCELLED`, loại không có ô đích
+    trong bãi) thì 409 `INVALID_TRANSITION`."""
     order = WorkOrder.objects.filter(pk=order_id).first()
     if order is None:
         raise DomainError(ErrorCode.NOT_FOUND)
@@ -3250,14 +3329,15 @@ def list_target_slots(
     block_code: str,
     bay: int,
 ) -> yard_services.BayEvaluation:
-    """Bộ chọn ô của "Chọn ô mới" (GET /api/work-orders/{id}/target-slots): như
+    """Bộ chọn ô của "Sửa ô đích" (GET /api/work-orders/{id}/target-slots): như
     `list_transfer_slots` nhưng cho lệnh có sẵn (`yard.evaluate_order_slots`: bỏ claim
     `RESERVED` của chính lệnh; ô nguồn đánh dấu đang rời chỉ khi loại lệnh thuộc
     `LEAVING_KINDS`), cộng lý do "ô phía dưới giữ chỗ cho lệnh đang tạm dừng" (không
-    tính lệnh chỉ dừng theo chính lệnh này). Không có lệnh: 404; lệnh không
-    `SUSPENDED`: 409 `INVALID_TRANSITION`; container không nằm trong bãi: 409
-    `INVALID_TRANSITION`; block hay bay sai: 422 ở `block`/`bay`. Chỉ đọc."""
-    order = _suspended_order(order_id)
+    tính lệnh chỉ dừng theo chính lệnh này). Không có lệnh: 404; lệnh đã kết thúc hoặc
+    loại không có ô đích trong bãi: 409 `INVALID_TRANSITION`; container không nằm
+    trong bãi: 409 `INVALID_TRANSITION`; block hay bay sai: 422 ở `block`/`bay`. Chỉ
+    đọc."""
+    order = _retargetable_order(order_id)
     evaluation = yard_services.evaluate_order_slots(
         order.pk,
         order.container_id,
@@ -3276,10 +3356,10 @@ def list_target_slots(
 
 
 def check_target_slot(order_id: int, slot: str) -> yard_services.SlotEvaluation:
-    """Một mã ô gõ tay của bộ chọn ô "Chọn ô mới" (GET …/target-slots/check): parse qua
+    """Một mã ô gõ tay của bộ chọn ô "Sửa ô đích" (GET …/target-slots/check): parse qua
     `Slot` (sai dạng: 422 ở `slot`), rồi đánh giá như `list_target_slots`."""
     target = _parse_slot(slot, SLOT_FIELD)
-    order = _suspended_order(order_id)
+    order = _retargetable_order(order_id)
     evaluation = yard_services.evaluate_order_slot(
         order.pk,
         order.container_id,
@@ -3318,6 +3398,50 @@ def _refuse_same_slot_violations(order: WorkOrder, slot: Slot) -> None:
         )
 
 
+# Tên người đổi ô đích khi tác nhân không phải tài khoản và không có nhãn (SYSTEM).
+SYSTEM_NAME = "Hệ thống"
+
+
+def _actor_name(actor: Actor) -> str:
+    """Tên hiển thị của tác nhân cho dòng "Ô đích đổi" trên cabin: tên tài khoản (chưa
+    có tên thì tên đăng nhập); không phải tài khoản thì nhãn của tác nhân, hoặc "Hệ
+    thống"."""
+    brief = (
+        identity_services.user_brief(actor.id) if actor.kind is ActorKind.USER else None
+    )
+    if brief is not None:
+        return brief.display_name
+    return actor.label or SYSTEM_NAME
+
+
+def _record_target_change(
+    actor: Actor,
+    order: WorkOrder,
+    *,
+    status: order_rules.OrderStatus,
+    old: Slot | None,
+) -> bool:
+    """Ghi lần đổi ô đích chưa xem lên `order` (chưa lưu; story 4.8) khi lệnh đang ở
+    `RECORDS_TARGET_CHANGE` lúc đổi và có ô cũ: đã có lần đổi chưa xem thì giữ `from`
+    (ô Lái RTG đã biết), chỉ cập nhật người đổi và lúc đổi; ô mới trùng `from` (đổi về
+    ô Lái RTG đã biết) thì xóa `target_change`. Trả True khi có ghi."""
+    if status not in order_rules.RECORDS_TARGET_CHANGE or old is None:
+        return False
+    previous = order.target_change or {}
+    known = previous.get(CHANGE_FROM) or str(old)
+    if known == str(_target_slot(order)):
+        # Đổi về đúng ô Lái RTG đã biết: không còn gì để xem.
+        order.target_change = None
+        return True
+    order.target_change = {
+        CHANGE_FROM: known,
+        CHANGE_BY_ID: actor.id if actor.kind is ActorKind.USER else None,
+        CHANGE_BY_NAME: _actor_name(actor),
+        CHANGE_AT: timezone.now().isoformat(),
+    }
+    return True
+
+
 def retarget_core(
     actor: Actor,
     order_id: int,
@@ -3325,8 +3449,9 @@ def retarget_core(
     version: int,
     reason: str | None,
 ) -> WorkOrderSummary:
-    """Chọn ô mới cho lệnh tạm dừng vì ô đích (hàm lõi; POST
-    /api/work-orders/{id}/retarget). Bắt buộc lý do.
+    """Sửa ô đích của một lệnh chưa kết thúc (hàm lõi; POST
+    /api/work-orders/{id}/retarget; "Chọn ô mới" của story 4.7, mở rộng ở 4.8). Bắt
+    buộc lý do.
 
     Thứ tự:
     0. lý do qua `clean_reason` (thiếu: 422 `REASON_REQUIRED`; quá 500 ký tự: 422 ở
@@ -3335,19 +3460,22 @@ def retarget_core(
     2. khóa lệnh, block (gồm block của ô mới), Container (`_lock_order`, AD-28); không
        có lệnh: 404;
     3. `version` cũ: 409 `STALE_VERSION`;
-    4. lệnh không `SUSPENDED`, loại không có ô đích trong bãi (`LOAD`, `YARD_OUT`), hay
-       không có lý do thuộc `CHOOSE_SLOT_CODES`: 409 `INVALID_TRANSITION`.
+    4. lệnh đã `DONE`/`CANCELLED`, hay loại không có ô đích trong bãi (`LOAD`,
+       `YARD_OUT`): 409 `INVALID_TRANSITION`.
     Ghi:
-    - `_set_target(ô mới, MANUAL)` (ô đổi thì `target_version` + 1): ô đã bị giữ thì
-      409 `SLOT_TAKEN`; vi phạm HC: 409 `HC_VIOLATION` kèm `hc_violations`. Chọn lại
-      đúng ô hiện tại thì kiểm lại ô đó (`_refuse_same_slot_violations`). Ô mới tựa
-      lên ô giữ chỗ của một lệnh đang tạm dừng (chỉ xét `rests_on` của ô mới): 409
-      `ORDER_BLOCKED`.
+    - `_set_target(ô mới, MANUAL)` (ô đổi thì `target_version` + 1): lệnh giữ claim
+      (`HOLDS_TARGET`) thì claim dời theo; ô đã bị giữ thì 409 `SLOT_TAKEN`; vi phạm
+      HC: 409 `HC_VIOLATION` kèm `hc_violations`. Lệnh `PLANNING` chưa giữ claim: chỉ
+      ghi ô, HC kiểm lúc phát hành. Chọn lại đúng ô hiện tại thì kiểm lại ô đó
+      (`_refuse_same_slot_violations`). Ô mới tựa lên ô giữ chỗ của một lệnh đang tạm
+      dừng (chỉ xét `rests_on` của ô mới): 409 `ORDER_BLOCKED`.
+    - Ô đổi thật, lệnh ở `RELEASED`/`IN_PROGRESS`/`SUSPENDED` và có ô cũ: ghi
+      `target_change` (`_record_target_change`; giữ `from` của lần đổi chưa xem).
     - `version` + 1; lệnh mất chỗ tựa (`orphaned`) bị tạm dừng `HC_2`.
-    - Gỡ mọi lý do nhóm `CHOOSE_SLOT` qua `unsuspend_core`: hết lý do thì lệnh về
-      `suspended_from` và mục `CASCADE` của nó ở lệnh khác được gỡ; lý do khác (vd.
-      `HELD`) còn thì lệnh vẫn `SUSPENDED`. `INCIDENT_WRONG_POSITION` không bao giờ bị
-      gỡ ở đây (story 4.9).
+    - Lệnh `SUSPENDED`: gỡ mọi lý do nhóm `CHOOSE_SLOT` qua `unsuspend_core`; hết lý do
+      thì lệnh về `suspended_from` và mục `CASCADE` của nó ở lệnh khác được gỡ; lý do
+      khác (vd. `HELD`) còn thì lệnh vẫn `SUSPENDED`. `INCIDENT_WRONG_POSITION` không
+      bao giờ bị gỡ ở đây (story 4.9).
     - Nhật ký `WORK_ORDER_RETARGET`: trước (ô cũ), sau (ô mới, trạng thái cuối) kèm
       `lifted_reasons` (mã các lý do vừa gỡ), lý do.
     Bị từ chối thì không ghi gì."""
@@ -3360,11 +3488,14 @@ def retarget_core(
         raise DomainError(ErrorCode.STALE_VERSION)
     if error := _retarget_error(order):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    status = order_rules.OrderStatus(order.status)
     lifted = order_rules.choose_slot_reasons(
         order_rules.reasons_from_json(order.suspend_reasons),
     )
     before = _audit_state(order)
-    if slot == _target_slot(order):
+    old = _target_slot(order)
+    old_version = order.target_version
+    if slot == old:
         _refuse_same_slot_violations(order, slot)
     orphaned = _set_target(order, slot, order_rules.TargetSource.MANUAL)
     # Chỉ xét lệnh giữ ô ngay dưới ô mới: lệnh phía trên khác (cạnh `RESHUFFLE`, lệnh
@@ -3379,8 +3510,16 @@ def retarget_core(
                 code=str(blocked.params.get("root_code") or ""),
             ),
         )
+    fields = ["version"]
+    if order.target_version != old_version and _record_target_change(
+        actor,
+        order,
+        status=status,
+        old=old,
+    ):
+        fields.append("target_change")
     order.version += 1
-    _save(order, "version")
+    _save(order, *fields)
     _suspend_orphaned(actor, order, orphaned)
     for item in lifted:
         root = order.pk if item.root is None else item.root
@@ -3412,3 +3551,170 @@ def retarget_order(
 ) -> WorkOrderSummary:
     """Vỏ `@entrypoint` của `retarget_core`."""
     return retarget_core(actor, order_id, target, version, reason)
+
+
+# ---------------------------------------------------------------------------
+# Chuyển RTG, hủy lệnh, "Đã xem" ô đích đổi (story 4.8 phần A; FR-12c, AD-9,
+# UX-DR19).
+# ---------------------------------------------------------------------------
+
+ACTION_WORK_ORDER_REASSIGN = "WORK_ORDER_REASSIGN"
+ACTION_WORK_ORDER_TARGET_ACK = "WORK_ORDER_TARGET_ACK"
+
+
+def _lock_order_row(order_id: int) -> WorkOrder:
+    """Khóa riêng dòng WorkOrder (`FOR UPDATE`; bước đầu của AD-28, không khóa block hay
+    Container vì thao tác không đụng claim). Không có lệnh: 404."""
+    order = WorkOrder.objects.select_for_update().filter(pk=order_id).first()
+    if order is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return order
+
+
+def reassign_core(
+    actor: Actor,
+    order_id: int,
+    rtg_id: int,
+    version: int,
+    reason: str | None,
+) -> WorkOrderSummary:
+    """Chuyển lệnh sang RTG khác (hàm lõi; POST /api/work-orders/{id}/reassign). Bắt
+    buộc lý do. Không đòi RTG mới phụ trách block làm việc: Điều độ gán tay.
+
+    Thứ tự:
+    1. lý do qua `clean_reason` (422 `REASON_REQUIRED` / 422 ở `reason`), trước mọi
+       khóa;
+    2. khóa dòng lệnh (không có: 404), rồi dòng Equipment của RTG mới `FOR SHARE`
+       (`catalog.share_equipment_rows`; AD-28: WorkOrder trước `catalog`);
+    3. `version` cũ: 409 `STALE_VERSION`;
+    4. lệnh `IN_PROGRESS`, `DONE`, `CANCELLED`, hoặc `SUSPENDED` tạm dừng khi đang
+       làm (`suspended_from = IN_PROGRESS`): 409 `INVALID_TRANSITION` kèm câu;
+    5. `rtg_id` không có hoặc không phải RTG: 422 ở `rtg_id`; RTG không `ACTIVE`: 409
+       `INVALID_TRANSITION` "RTG-0X không hoạt động.";
+    6. trùng RTG hiện tại: 409 `INVALID_TRANSITION` "Lệnh đã ở RTG-0X.".
+    Ghi: `rtg_id` mới, `rtg_pinned = True` (tính lại RTG bỏ qua lệnh này), xóa
+    `target_change` (Lái RTG mới chưa từng biết ô cũ), `version` + 1, nhật ký
+    `WORK_ORDER_REASSIGN` (trước/sau, lý do). Bị từ chối thì không ghi gì."""
+    require_transaction()
+    clean = common_services.clean_reason(reason)
+    order = _lock_order_row(order_id)
+    rtg = catalog_services.share_equipment_rows([rtg_id]).get(rtg_id)
+    if order.version != version:
+        raise DomainError(ErrorCode.STALE_VERSION)
+    if error := order_rules.reassign_error(
+        order_rules.OrderStatus(order.status),
+        None
+        if order.suspended_from is None
+        else order_rules.OrderStatus(order.suspended_from),
+    ):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    if rtg is None or rtg.type is not equipment_rules.EquipmentType.RTG:
+        message = (
+            order_rules.RTG_MISSING
+            if rtg is None
+            else order_rules.NOT_AN_RTG.format(code=rtg.code)
+        )
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={order_rules.RTG_ID: [message]},
+        )
+    if rtg.status is not equipment_rules.EquipmentStatus.ACTIVE:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            order_rules.RTG_NOT_ACTIVE.format(rtg=rtg.code),
+        )
+    if order.rtg_id == rtg.id:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            order_rules.REASSIGN_SAME_RTG.format(rtg=rtg.code),
+        )
+    before = _audit_state(order)
+    order.rtg_id = rtg.id
+    order.rtg_pinned = True
+    order.target_change = None
+    order.version += 1
+    _save(order, "rtg", "rtg_pinned", "target_change", "version")
+    audit_services.record(
+        actor,
+        action=ACTION_WORK_ORDER_REASSIGN,
+        object_type=AUDIT_OBJECT_WORK_ORDER,
+        object_id=order.pk,
+        object_code=order.code,
+        before=before,
+        after=_audit_state(order),
+        reason=clean,
+    )
+    return _summary(_view(order))
+
+
+@entrypoint
+def reassign_order(
+    actor: Actor,
+    order_id: int,
+    rtg_id: int,
+    version: int,
+    reason: str | None,
+) -> WorkOrderSummary:
+    """Vỏ `@entrypoint` của `reassign_core`."""
+    return reassign_core(actor, order_id, rtg_id, version, reason)
+
+
+@entrypoint
+def cancel_work_order(
+    actor: Actor,
+    order_id: int,
+    version: int,
+    reason: str | None,
+) -> WorkOrderSummary:
+    """Hủy lệnh từ API (POST /api/work-orders/{id}/cancel): `cancel_order_core` (lý do
+    bắt buộc, nhả claim, gỡ đánh dấu lấy đi, lệnh tựa lên ô bị `HC_2`, gỡ `CASCADE`,
+    xóa `target_change`, nhật ký `WORK_ORDER_CANCEL`), trả lệnh cho `WorkOrderOut`."""
+    return _summary(cancel_order_core(actor, order_id, version, reason).order)
+
+
+def ack_target_core(
+    actor: Actor,
+    order_id: int,
+    target_version: int,
+) -> WorkOrderSummary:
+    """Lái RTG bấm "Đã xem" lần đổi ô đích (hàm lõi; POST
+    /api/work-orders/{id}/ack-target).
+
+    Thứ tự:
+    1. khóa dòng lệnh; không có lệnh: 404;
+    2. người gọi không có phân công ca hiện tại trên `rtg_id`, cũng không phải người đã
+       bấm "Bắt đầu" (`started_by`; như "Hoàn thành"): 403;
+    3. `target_version` lệch: 409 `TARGET_CHANGED` (ô đích lại vừa đổi), kiểm trước
+       bước 4 nên cả khi lệnh không có lần đổi chưa xem;
+    4. có `target_change`: xóa, nhật ký `WORK_ORDER_TARGET_ACK`; không có thì 200,
+       không ghi gì. `version` không đổi (thao tác của Điều độ không bị `STALE_VERSION`)."""
+    require_transaction()
+    order = _lock_order_row(order_id)
+    started_by_me = actor.kind is ActorKind.USER and order.started_by_id == actor.id
+    if not (started_by_me or _has_current_assignment(actor, order)):
+        raise DomainError(ErrorCode.PERMISSION_DENIED, NOT_YOUR_ORDER)
+    if order.target_version != target_version:
+        raise DomainError(ErrorCode.TARGET_CHANGED)
+    if order.target_change is not None:
+        before = _audit_state(order)
+        _clear_target_change(order)
+        audit_services.record(
+            actor,
+            action=ACTION_WORK_ORDER_TARGET_ACK,
+            object_type=AUDIT_OBJECT_WORK_ORDER,
+            object_id=order.pk,
+            object_code=order.code,
+            before=before,
+            after=_audit_state(order),
+        )
+    return _summary(_view(order))
+
+
+@entrypoint
+def ack_target(
+    actor: Actor,
+    order_id: int,
+    target_version: int,
+) -> WorkOrderSummary:
+    """Vỏ `@entrypoint` của `ack_target_core`."""
+    return ack_target_core(actor, order_id, target_version)

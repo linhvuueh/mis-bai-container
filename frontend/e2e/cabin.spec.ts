@@ -251,6 +251,7 @@ function orderJson(
     sts: null,
     started_by_me: false,
     version: 2,
+    target_change: null,
     ...extra,
   }
 }
@@ -282,6 +283,7 @@ function actionJson(
       target: of.target,
       target_source: of.target_source,
       version: of.version + 1,
+      target_change: null,
     },
     reason,
   }
@@ -300,6 +302,7 @@ function incidentJson(of: CabinOrderOut): IncidentOut {
       target: of.target,
       target_source: of.target_source,
       version: of.version + 1,
+      target_change: null,
     },
   }
 }

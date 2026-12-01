@@ -982,6 +982,10 @@ export type CabinOrderOut = {
      */
     target: SlotSchema | null;
     /**
+     * Ô đích đã đổi mà chưa bấm Đã xem (dòng Ô đích đổi: `from` → `target` · `by`); không có thì null. Còn thì Hoàn thành trả 409 TARGET_NOT_ACKED.
+     */
+    target_change: TargetChangeOut | null;
+    /**
      * Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK; null khi chưa có ô đích.
      */
     target_source: TargetSource | null;
@@ -1049,6 +1053,26 @@ export type CabinReasonOut = {
      * Câu tiếng Việt của lý do.
      */
     message: string;
+};
+
+/**
+ * CancelIn
+ *
+ * Hủy lệnh. Bắt buộc lý do.
+ */
+export type CancelIn = {
+    /**
+     * Reason
+     *
+     * Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
+    /**
+     * Version
+     *
+     * `version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.
+     */
+    version: number;
 };
 
 /**
@@ -2565,6 +2589,32 @@ export type PositionOut = {
 export type ReasonCode = 'HELD' | 'BURIED' | 'CASCADE' | 'HC_1' | 'HC_2' | 'HC_3' | 'HC_4' | 'HC_5' | 'HC_6' | 'HC_7' | 'HC_8' | 'INCIDENT_SLOT_TAKEN' | 'INCIDENT_WRONG_POSITION' | 'INCIDENT_OTHER';
 
 /**
+ * ReassignIn
+ *
+ * Chuyển lệnh sang RTG khác (gán tay). Bắt buộc lý do.
+ */
+export type ReassignIn = {
+    /**
+     * Reason
+     *
+     * Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
+    /**
+     * Rtg Id
+     *
+     * Id RTG mới. Không có hoặc không phải RTG: 422 ở `rtg_id`; RTG không hoạt động, hoặc là RTG hiện tại của lệnh: 409 INVALID_TRANSITION.
+     */
+    rtg_id: number;
+    /**
+     * Version
+     *
+     * `version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.
+     */
+    version: number;
+};
+
+/**
  * RetargetIn
  *
  * Chọn ô mới cho lệnh Tạm dừng vì ô đích. Bắt buộc lý do.
@@ -2862,6 +2912,47 @@ export type SpecialZone = 'NONE' | 'REEFER' | 'DG';
  * Giai đoạn của một lượt (AD-8).
  */
 export type Stage = 'EXPECTED' | 'IN_YARD' | 'ON_TRUCK' | 'DEPARTED' | 'VOID';
+
+/**
+ * TargetAckIn
+ *
+ * Lái RTG bấm "Đã xem" lần đổi ô đích, kèm phiên bản ô đích đang hiện.
+ */
+export type TargetAckIn = {
+    /**
+     * Target Version
+     *
+     * `target_version` của lệnh đang hiện; lệch (ô đích lại vừa đổi) thì 409 TARGET_CHANGED.
+     */
+    target_version: number;
+};
+
+/**
+ * TargetChangeOut
+ *
+ * Lần đổi ô đích Lái RTG chưa bấm "Đã xem" (story 4.8). Endpoint trả schema này
+ * đặt `by_alias=True` để khóa ra là `from`.
+ */
+export type TargetChangeOut = {
+    /**
+     * At
+     *
+     * Lúc đổi gần nhất.
+     */
+    at: string;
+    /**
+     * By
+     *
+     * Tên hiển thị của người đổi gần nhất, vd. Misu.
+     */
+    by: string;
+    /**
+     * From
+     *
+     * Mã ô đích Lái RTG đã biết (trước lần đổi đầu tiên chưa xem), vd. F5-31-2-3. Đổi nhiều lần liên tiếp vẫn giữ ô này.
+     */
+    from: string;
+};
 
 /**
  * TargetSlotCheckQuery
@@ -3751,6 +3842,10 @@ export type WorkOrderOut = {
      */
     target: SlotSchema | null;
     /**
+     * Ô đích đã đổi mà Lái RTG chưa bấm Đã xem; không có thì null. Còn thì Hoàn thành trả 409 TARGET_NOT_ACKED.
+     */
+    target_change: TargetChangeOut | null;
+    /**
      * Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK.
      */
     target_source: TargetSource | null;
@@ -3806,6 +3901,12 @@ export type WorkOrderQueueItemOut = {
      * Mã RTG được giao; chưa có RTG thì null.
      */
     rtg_code: string | null;
+    /**
+     * Rtg Pinned
+     *
+     * RTG do Điều độ/Quản trị gán tay (Chuyển RTG): tính lại RTG tự động bỏ qua lệnh này.
+     */
+    rtg_pinned: boolean;
     /**
      * Ô nguồn: ô container đang nằm; không nằm trong bãi thì null.
      */
@@ -5380,6 +5481,64 @@ export type CreateTransferResponses = {
 
 export type CreateTransferResponse = CreateTransferResponses[keyof CreateTransferResponses];
 
+export type AckTargetChangeData = {
+    body: TargetAckIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query?: never;
+    url: '/api/work-orders/{order_id}/ack-target';
+};
+
+export type AckTargetChangeResponses = {
+    /**
+     * OK
+     */
+    200: WorkOrderOut;
+};
+
+export type AckTargetChangeResponse = AckTargetChangeResponses[keyof AckTargetChangeResponses];
+
+export type CancelWorkOrderData = {
+    body: CancelIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query?: never;
+    url: '/api/work-orders/{order_id}/cancel';
+};
+
+export type CancelWorkOrderResponses = {
+    /**
+     * OK
+     */
+    200: WorkOrderOut;
+};
+
+export type CancelWorkOrderResponse = CancelWorkOrderResponses[keyof CancelWorkOrderResponses];
+
 export type CompleteWorkOrderData = {
     body: CabinActionIn;
     headers: {
@@ -5437,6 +5596,35 @@ export type ReportIncidentResponses = {
 };
 
 export type ReportIncidentResponse = ReportIncidentResponses[keyof ReportIncidentResponses];
+
+export type ReassignWorkOrderData = {
+    body: ReassignIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query?: never;
+    url: '/api/work-orders/{order_id}/reassign';
+};
+
+export type ReassignWorkOrderResponses = {
+    /**
+     * OK
+     */
+    200: WorkOrderOut;
+};
+
+export type ReassignWorkOrderResponse = ReassignWorkOrderResponses[keyof ReassignWorkOrderResponses];
 
 export type RetargetWorkOrderData = {
     body: RetargetIn;

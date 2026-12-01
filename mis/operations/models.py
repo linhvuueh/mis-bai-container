@@ -241,6 +241,11 @@ class WorkOrder(Model):
         related_name="+",
     )
     started_at = DateTimeField("Thời điểm bắt đầu", null=True, blank=True)
+    # Lần đổi ô đích Lái RTG chưa bấm "Đã xem" (story 4.8): `{from, by_id, by_name, at}`
+    # (`from` là ô Lái RTG đã biết; giữ nguyên qua nhiều lần đổi liên tiếp), null khi
+    # không có. Chỉ ghi ở "Sửa ô đích" (`retarget_core`), xóa ở "Đã xem"
+    # (`ack_target_core`) và khi lệnh `DONE`/`CANCELLED`.
+    target_change = JSONField("Ô đích đổi chưa xem", null=True, blank=True)
 
     class Meta:
         verbose_name = "Lệnh tác nghiệp"

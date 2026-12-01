@@ -1439,6 +1439,17 @@
             ],
             "description": "Ô đích; chưa có thì null."
           },
+          "target_change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TargetChangeOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích đã đổi mà chưa bấm Đã xem (dòng Ô đích đổi: `from` → `target` · `by`); không có thì null. Còn thì Hoàn thành trả 409 TARGET_NOT_ACKED."
+          },
           "target_source": {
             "anyOf": [
               {
@@ -1478,7 +1489,8 @@
           "cut_off",
           "sts",
           "started_by_me",
-          "version"
+          "version",
+          "target_change"
         ],
         "title": "CabinOrderOut",
         "type": "object"
@@ -1559,6 +1571,33 @@
           "message"
         ],
         "title": "CabinReasonOut",
+        "type": "object"
+      },
+      "CancelIn": {
+        "description": "Hủy lệnh. Bắt buộc lý do.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.",
+            "title": "Reason"
+          },
+          "version": {
+            "description": "`version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "CancelIn",
         "type": "object"
       },
       "CargoKind": {
@@ -3722,6 +3761,41 @@
         "title": "ReasonCode",
         "type": "string"
       },
+      "ReassignIn": {
+        "description": "Chuyển lệnh sang RTG khác (gán tay). Bắt buộc lý do.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.",
+            "title": "Reason"
+          },
+          "rtg_id": {
+            "description": "Id RTG mới. Không có hoặc không phải RTG: 422 ở `rtg_id`; RTG không hoạt động, hoặc là RTG hiện tại của lệnh: 409 INVALID_TRANSITION.",
+            "maximum": 9223372036854775807,
+            "minimum": 1,
+            "title": "Rtg Id",
+            "type": "integer"
+          },
+          "version": {
+            "description": "`version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "rtg_id",
+          "version"
+        ],
+        "title": "ReassignIn",
+        "type": "object"
+      },
       "RetargetIn": {
         "description": "Chọn ô mới cho lệnh Tạm dừng vì ô đích. Bắt buộc lý do.",
         "properties": {
@@ -4097,6 +4171,50 @@
         ],
         "title": "Stage",
         "type": "string"
+      },
+      "TargetAckIn": {
+        "description": "Lái RTG bấm \"Đã xem\" lần đổi ô đích, kèm phiên bản ô đích đang hiện.",
+        "properties": {
+          "target_version": {
+            "description": "`target_version` của lệnh đang hiện; lệch (ô đích lại vừa đổi) thì 409 TARGET_CHANGED.",
+            "minimum": 0,
+            "title": "Target Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "target_version"
+        ],
+        "title": "TargetAckIn",
+        "type": "object"
+      },
+      "TargetChangeOut": {
+        "description": "Lần đổi ô đích Lái RTG chưa bấm \"Đã xem\" (story 4.8). Endpoint trả schema này\nđặt `by_alias=True` để khóa ra là `from`.",
+        "properties": {
+          "at": {
+            "description": "Lúc đổi gần nhất.",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "by": {
+            "description": "Tên hiển thị của người đổi gần nhất, vd. Misu.",
+            "title": "By",
+            "type": "string"
+          },
+          "from": {
+            "description": "Mã ô đích Lái RTG đã biết (trước lần đổi đầu tiên chưa xem), vd. F5-31-2-3. Đổi nhiều lần liên tiếp vẫn giữ ô này.",
+            "title": "From",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "by",
+          "at"
+        ],
+        "title": "TargetChangeOut",
+        "type": "object"
       },
       "TargetSlotCheckQuery": {
         "description": "Tham số query của `GET /api/work-orders/{id}/target-slots/check`.",
@@ -5390,6 +5508,17 @@
             ],
             "description": "Ô đích; chưa có thì null."
           },
+          "target_change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TargetChangeOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích đã đổi mà Lái RTG chưa bấm Đã xem; không có thì null. Còn thì Hoàn thành trả 409 TARGET_NOT_ACKED."
+          },
           "target_source": {
             "anyOf": [
               {
@@ -5415,7 +5544,8 @@
           "target",
           "target_source",
           "rtg_code",
-          "version"
+          "version",
+          "target_change"
         ],
         "title": "WorkOrderOut",
         "type": "object"
@@ -5477,6 +5607,11 @@
             "description": "Mã RTG được giao; chưa có RTG thì null.",
             "title": "Rtg Code"
           },
+          "rtg_pinned": {
+            "description": "RTG do Điều độ/Quản trị gán tay (Chuyển RTG): tính lại RTG tự động bỏ qua lệnh này.",
+            "title": "Rtg Pinned",
+            "type": "boolean"
+          },
           "source": {
             "anyOf": [
               {
@@ -5534,6 +5669,7 @@
           "source",
           "target",
           "rtg_code",
+          "rtg_pinned",
           "target_source",
           "priority_reason",
           "issue",
@@ -8608,6 +8744,130 @@
         ]
       }
     },
+    "/api/work-orders/{order_id}/ack-target": {
+      "post": {
+        "description": "Lái RTG bấm \"Đã xem\" lần đổi ô đích của lệnh, kèm `target_version` đang hiện.\n`target_change` của lệnh thành null; sau đó Hoàn thành được. Trả 200 kèm lệnh.\n\nBắt buộc header `Idempotency-Key`. Không có lệnh: 404. Không có phân công ca hiện\ntại trên RTG của lệnh và không phải người đã bấm Bắt đầu: 403. `target_version`\nlệch (ô đích lại vừa đổi): 409 TARGET_CHANGED, kiểm trước cả khi lệnh không có lần\nđổi chưa xem. `target_version` đúng mà không có lần đổi chưa xem: 200, không ghi\ngì.",
+        "operationId": "ack_target_change",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TargetAckIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Ack Target Change",
+        "tags": [
+          "cabin"
+        ]
+      }
+    },
+    "/api/work-orders/{order_id}/cancel": {
+      "post": {
+        "description": "Hủy một lệnh chưa xong, kèm `version` và lý do. Ô giữ chỗ được nhả, container\ngiữ nguyên chỗ cũ; lệnh tựa lên ô giữ chỗ đó bị Tạm dừng (mất chỗ tựa, HC-2); lệnh\nđang dừng theo lệnh này được gỡ lý do đó. Trả 200 kèm lệnh (Đã hủy); ghi nhật ký\nkèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có lệnh:\n404. `version` cũ: 409 STALE_VERSION. Lệnh đã Hoàn thành hay Đã hủy: 409\nINVALID_TRANSITION.",
+        "operationId": "cancel_work_order",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CancelIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Cancel Work Order",
+        "tags": [
+          "work-orders"
+        ]
+      }
+    },
     "/api/work-orders/{order_id}/complete": {
       "post": {
         "description": "Lái RTG bấm \"Hoàn thành\", kèm giá trị bảo vệ. Trong một transaction: container\nvào ô đích (giữ chỗ thành chiếm ô), một OperationEvent MOVE, lệnh Hoàn thành; trả\n200 `outcome` DONE. Lỗi giữa chừng thì không ghi gì.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận đúng phản hồi lần đầu\n(không 409). Không có lệnh: 404. Lệnh không ở Đang làm, hoặc không phải lệnh dời\ncontainer (Epic 4): 409 INVALID_TRANSITION. Không có phân công ca hiện tại trên RTG\ncủa lệnh và không phải người đã bấm Bắt đầu: 403. Ô đích hoặc RTG đã đổi: 409\nTARGET_CHANGED. Vi phạm ràng buộc cứng lúc này: 409 HC_VIOLATION.",
@@ -8732,9 +8992,71 @@
         ]
       }
     },
+    "/api/work-orders/{order_id}/reassign": {
+      "post": {
+        "description": "Chuyển lệnh chưa bắt đầu sang RTG khác (gán tay, kể cả RTG không phụ trách\nblock), kèm `version` và lý do. Lệnh giữ RTG này (tính lại RTG tự động bỏ qua);\ncabin RTG mới thấy lệnh, cabin RTG cũ thì không; lần đổi ô đích chưa xem\n(`target_change`) bị xóa. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có lệnh:\n404. `version` cũ: 409 STALE_VERSION. Lệnh Đang làm, tạm dừng khi đang làm,\nHoàn thành hay Đã hủy: 409 INVALID_TRANSITION. RTG không có hoặc không phải RTG:\n422 ở `rtg_id`. RTG không hoạt động, hoặc lệnh đã ở RTG đó: 409\nINVALID_TRANSITION.",
+        "operationId": "reassign_work_order",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReassignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Reassign Work Order",
+        "tags": [
+          "work-orders"
+        ]
+      }
+    },
     "/api/work-orders/{order_id}/retarget": {
       "post": {
-        "description": "Chọn ô mới cho lệnh Tạm dừng vì ô đích (sự cố ô đích đã có container, sự cố\nkhác, vi phạm HC), kèm `version` và lý do. Ô giữ chỗ chuyển sang ô mới; lý do tạm\ndừng thuộc ô đích được gỡ: lệnh chạy tiếp (về trạng thái trước khi dừng) và lệnh\nphụ thuộc cũng chạy tiếp, trừ khi còn lý do khác (vd. container bị giữ). Trả 200\nkèm lệnh; ghi nhật ký kèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422\nở `target`. Không có lệnh: 404. `version` cũ: 409 STALE_VERSION. Lệnh không Tạm\ndừng hoặc không dừng vì ô đích (vd. container không đúng vị trí, container bị\ngiữ): 409 INVALID_TRANSITION. Ô vừa bị giữ: 409 SLOT_TAKEN. Vi phạm HC: 409\nHC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang tạm dừng: 409\nORDER_BLOCKED.",
+        "description": "Sửa ô đích của một lệnh chưa xong (cả lệnh Đang làm), kèm `version` và lý do\n(\"Chọn ô mới\" cho lệnh Tạm dừng vì ô đích cũng dùng endpoint này). Ô giữ chỗ chuyển\nsang ô mới. Lệnh Tạm dừng: lý do thuộc ô đích (sự cố ô đích đã có container, sự cố\nkhác, vi phạm HC) được gỡ, lệnh chạy tiếp (về trạng thái trước khi dừng) và lệnh\nphụ thuộc cũng chạy tiếp, trừ khi còn lý do khác (vd. container bị giữ: lệnh vẫn\nTạm dừng, ô vẫn đổi). Lệnh đang ở cabin (Đã phát hành, Đang làm, Tạm dừng) thì ghi\n`target_change` cho Lái RTG bấm Đã xem. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422\nở `target`. Không có lệnh: 404. `version` cũ: 409 STALE_VERSION. Lệnh đã Hoàn\nthành/Đã hủy, hoặc loại lệnh không có ô đích trong bãi: 409 INVALID_TRANSITION. Ô\nvừa bị giữ: 409 SLOT_TAKEN. Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô\nphụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED.",
         "operationId": "retarget_work_order",
         "parameters": [
           {
@@ -8858,7 +9180,7 @@
     },
     "/api/work-orders/{order_id}/target-slots": {
       "get": {
-        "description": "Bộ chọn ô của \"Chọn ô mới\": đánh giá mọi ô của một bay làm ô đích mới cho lệnh\nTạm dừng (cùng dạng với bộ chọn ô dời container). Ô giữ chỗ của chính lệnh coi như\ntrống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.\n\nKhông có lệnh: 404. Lệnh không Tạm dừng, hoặc container không nằm trong bãi: 409\nINVALID_TRANSITION. Block không có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.",
+        "description": "Bộ chọn ô của \"Sửa ô đích\": đánh giá mọi ô của một bay làm ô đích mới cho một\nlệnh chưa xong (cùng dạng với bộ chọn ô dời container). Ô giữ chỗ của chính lệnh\ncoi như trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.\n\nKhông có lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, loại lệnh không có ô đích trong bãi,\nhoặc container không nằm trong bãi: 409 INVALID_TRANSITION. Block không có: 422 ở\n`block`. Bay ngoài block: 422 ở `bay`.",
         "operationId": "list_target_slots",
         "parameters": [
           {
@@ -8924,7 +9246,7 @@
     },
     "/api/work-orders/{order_id}/target-slots/check": {
       "get": {
-        "description": "Đánh giá một mã ô gõ tay như một ô của bộ chọn ô \"Chọn ô mới\". Chỉ đọc.\n\nMã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không\ncó lệnh: 404. Lệnh không Tạm dừng: 409 INVALID_TRANSITION.",
+        "description": "Đánh giá một mã ô gõ tay như một ô của bộ chọn ô \"Sửa ô đích\". Chỉ đọc.\n\nMã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không\ncó lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, hoặc loại lệnh không có ô đích trong bãi:\n409 INVALID_TRANSITION.",
         "operationId": "check_target_slot",
         "parameters": [
           {

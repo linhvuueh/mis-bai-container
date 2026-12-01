@@ -46,8 +46,8 @@ def login(user: User) -> Client:
     return client
 
 
-def client_of(role: Role) -> Client:
-    return login(UserFactory.create(role=role))
+def client_of(role: Role, **values: Any) -> Client:
+    return login(UserFactory.create(role=role, **values))
 
 
 def operator_on(rtg: Equipment, shift: str = "DAY") -> tuple[Client, User]:

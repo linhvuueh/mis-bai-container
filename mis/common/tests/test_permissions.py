@@ -201,6 +201,9 @@ def test_current_rows():
         "list_target_slots": frozenset({Role.DISPATCHER_ADMIN}),
         "check_target_slot": frozenset({Role.DISPATCHER_ADMIN}),
         "retarget_work_order": frozenset({Role.DISPATCHER_ADMIN}),
+        "reassign_work_order": frozenset({Role.DISPATCHER_ADMIN}),
+        "cancel_work_order": frozenset({Role.DISPATCHER_ADMIN}),
+        "ack_target_change": frozenset({Role.RTG_OPERATOR}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -772,6 +775,26 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "retarget_work_order": (
         "post",
         "/api/work-orders/999999999/retarget",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Chuyển RTG, hủy lệnh, "Đã xem" (story 4.8 phần A). Không gửi Idempotency-Key,
+    # thiếu mọi trường: 422, không đổi lệnh nào.
+    "reassign_work_order": (
+        "post",
+        "/api/work-orders/999999999/reassign",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "cancel_work_order": (
+        "post",
+        "/api/work-orders/999999999/cancel",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "ack_target_change": (
+        "post",
+        "/api/work-orders/999999999/ack-target",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),

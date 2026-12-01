@@ -1,6 +1,7 @@
 """Luật thuần của story 4.7 phần A (`operations/rules/work_order.py`,
 `operations/rules/queue.py`): mã lý do sự cố, ghi chú, mục "Cần xử lý" và hành động,
-luật "Chọn ô mới", lệnh hiện tại của cabin. Không CSDL."""
+lệnh hiện tại của cabin. Không CSDL. Luật "Sửa ô đích" (thay "Chọn ô mới" từ story
+4.8) ở `test_adjust_rules.py`."""
 
 from __future__ import annotations
 
@@ -15,7 +16,6 @@ from mis.operations.rules.work_order import CHOOSE_SLOT_CODES
 from mis.operations.rules.work_order import NOTE_MAX_LENGTH
 from mis.operations.rules.work_order import NOTE_REQUIRED
 from mis.operations.rules.work_order import OPEN_MAP_CODES
-from mis.operations.rules.work_order import RETARGET_WRONG_REASON
 from mis.operations.rules.work_order import AttentionAction
 from mis.operations.rules.work_order import AttentionKind
 from mis.operations.rules.work_order import IncidentKind
@@ -31,8 +31,6 @@ from mis.operations.rules.work_order import clean_incident_note
 from mis.operations.rules.work_order import incident_error
 from mis.operations.rules.work_order import incident_kind_error
 from mis.operations.rules.work_order import incident_reason
-from mis.operations.rules.work_order import retarget_error
-from mis.operations.rules.work_order import slots_error
 
 TRANSFER = OrderKind.TRANSFER
 # Loại lệnh đưa container ra khỏi bãi: không có ô đích trong bãi.
@@ -261,34 +259,13 @@ def test_attention_rank_order():
 
 
 # ---------------------------------------------------------------------------
-# "Chọn ô mới".
+# Lý do "Chọn ô mới" gỡ được.
 # ---------------------------------------------------------------------------
 
 
-def test_slot_picker_only_for_suspended_orders():
-    assert slots_error(SUSPENDED) is None
-    for status in set(OrderStatus) - {SUSPENDED}:
-        assert slots_error(status) is not None, status
-
-
-def test_retarget_needs_a_choose_slot_reason():
-    assert retarget_error(SUSPENDED, [SLOT_TAKEN], kind=TRANSFER) is None
-    assert retarget_error(SUSPENDED, [HELD, HC5], kind=TRANSFER) is None
-    assert retarget_error(SUSPENDED, [HELD], kind=TRANSFER) == RETARGET_WRONG_REASON
-    assert retarget_error(SUSPENDED, [WRONG], kind=TRANSFER) == RETARGET_WRONG_REASON
-    assert (
-        retarget_error(SUSPENDED, [cascade(9, "L-0009")], kind=TRANSFER)
-        == RETARGET_WRONG_REASON
-    )
-    assert retarget_error(RELEASED, [SLOT_TAKEN], kind=TRANSFER) is not None
-    for kind in OrderKind:
-        error = retarget_error(SUSPENDED, [HC5], kind=kind)
-        if kind in OUTBOUND:
-            assert error is not None, kind
-            assert kind.label in error
-        else:
-            assert error is None, kind
+def test_choose_slot_reasons_keep_only_slot_reasons():
     assert choose_slot_reasons([HELD, SLOT_TAKEN, WRONG, HC5]) == (SLOT_TAKEN, HC5)
+    assert choose_slot_reasons([HELD, WRONG, cascade(9, "L-0009")]) == ()
 
 
 # ---------------------------------------------------------------------------

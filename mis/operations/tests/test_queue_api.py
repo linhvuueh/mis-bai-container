@@ -232,6 +232,7 @@ def test_dispatcher_reads_active_orders_in_queue_order(admin, three):
             "tier": 1,
         },
         "rtg_code": "RTG-07",
+        "rtg_pinned": False,
         "target_source": "MANUAL",
         "priority_reason": "Tạo lúc 09:00",
         "issue": None,

@@ -344,6 +344,7 @@ def test_io_create_releases_a_manual_transfer(admin, dispatcher):
         "target_source": "MANUAL",
         "rtg_code": "RTG-07",
         "version": order.version,
+        "target_change": None,
     }
     assert (order.kind, order.status, order.origin, order.target_source) == (
         "TRANSFER",

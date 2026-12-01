@@ -28,9 +28,13 @@ Phần B (story 4.2, AD-9):
 
 Story 4.7 phần A: mã lý do sự cố `INCIDENT_*` (`IncidentKind`, `clean_incident_note`,
 `incident_reason`, `incident_error`); mục "Cần xử lý" (`attention_of`: loại, hành động
-theo `CHOOSE_SLOT_CODES`/`OPEN_MAP_CODES`); luật "Chọn ô mới" (`slots_error`,
-`retarget_error`, `choose_slot_reasons`); lệnh hiện tại của cabin
+theo `CHOOSE_SLOT_CODES`/`OPEN_MAP_CODES`); lệnh hiện tại của cabin
 (`cabin_current_index`).
+
+Story 4.8 phần A: luật "Sửa ô đích" (`retarget_error`: mọi lệnh chưa kết thúc có ô đích
+trong bãi; `choose_slot_reasons` là các lý do được gỡ), "Chuyển RTG"
+(`reassign_error` và các câu lỗi), "Đã xem" (`TARGET_NOT_ACKED_MESSAGE`,
+`RECORDS_TARGET_CHANGE`).
 
 Python thuần: không import django.
 """
@@ -645,7 +649,6 @@ INCIDENT_NO_TARGET = (
     "Lệnh {kind} không có ô đích trong bãi; không báo được sự cố Ô đích đã có "
     "container."
 )
-RETARGET_NO_TARGET = "Lệnh {kind} không có ô đích trong bãi; không chọn ô mới được."
 
 
 def incident_kind_error(kind: OrderKind, incident: IncidentKind) -> str | None:
@@ -736,45 +739,76 @@ def attention_of(
     return None
 
 
-RETARGET_NOT_SUSPENDED = (
-    "Lệnh đang ở trạng thái {current}; chỉ chọn ô mới cho lệnh Tạm dừng."
-)
-RETARGET_WRONG_REASON = (
-    "Lệnh không tạm dừng vì ô đích; chọn ô mới không gỡ được lý do tạm dừng của lệnh."
-)
-
-
-def slots_error(current: OrderStatus) -> str | None:
-    """Bộ chọn ô cho lệnh có sẵn chỉ cho lệnh `SUSPENDED`; còn lại câu 409
-    `INVALID_TRANSITION`."""
-    current = OrderStatus(current)
-    if current is OrderStatus.SUSPENDED:
-        return None
-    return RETARGET_NOT_SUSPENDED.format(current=current.label)
+# 409 `INVALID_TRANSITION` của "Sửa ô đích" (story 4.8 phần A; thay luật "Chọn ô mới"
+# chỉ cho lệnh tạm dừng của 4.7).
+RETARGET_ENDED = "Lệnh đang ở trạng thái {current}; không sửa ô đích được."
+RETARGET_NO_TARGET = "Lệnh {kind} không có ô đích trong bãi; không sửa ô đích được."
 
 
 def choose_slot_reasons(reasons: Iterable[Reason]) -> tuple[Reason, ...]:
-    """Các lý do "Chọn ô mới" gỡ được (mã thuộc `CHOOSE_SLOT_CODES`)."""
+    """Các lý do "Sửa ô đích" gỡ được (mã thuộc `CHOOSE_SLOT_CODES`)."""
     return tuple(reason for reason in reasons if reason.code in CHOOSE_SLOT_CODES)
 
 
-def retarget_error(
-    current: OrderStatus,
-    reasons: Iterable[Reason],
-    *,
-    kind: OrderKind,
-) -> str | None:
-    """ "Chọn ô mới" (và bộ chọn ô của nó) chỉ cho lệnh `SUSPENDED`, loại có ô đích
-    trong bãi (`NEEDS_TARGET`), có lý do thuộc `CHOOSE_SLOT_CODES`; còn lại câu 409
-    `INVALID_TRANSITION`."""
-    if error := slots_error(current):
-        return error
+def retarget_error(current: OrderStatus, *, kind: OrderKind) -> str | None:
+    """ "Sửa ô đích" (và bộ chọn ô của nó; story 4.8 phần A) cho mọi lệnh chưa kết thúc
+    (không `DONE`/`CANCELLED`) có loại thuộc `NEEDS_TARGET`; còn lại câu 409
+    `INVALID_TRANSITION`. Lệnh tạm dừng vì lý do không thuộc ô đích (vd. `HELD`) vẫn
+    sửa ô được và vẫn tạm dừng."""
+    current = OrderStatus(current)
+    if current in TERMINAL:
+        return RETARGET_ENDED.format(current=current.label)
     kind = OrderKind(kind)
     if kind not in NEEDS_TARGET:
         return RETARGET_NO_TARGET.format(kind=kind.label)
-    if not choose_slot_reasons(reasons):
-        return RETARGET_WRONG_REASON
     return None
+
+
+# "Chuyển RTG" (story 4.8 phần A): lệnh đang làm giữ RTG; lệnh đã kết thúc không đổi.
+REASSIGN_REFUSED = "Lệnh đang ở trạng thái {current}; không chuyển RTG được."
+REASSIGN_REFUSED_STATUSES: frozenset[OrderStatus] = TERMINAL | {
+    OrderStatus.IN_PROGRESS,
+}
+# 409 `INVALID_TRANSITION`: RTG đích không `ACTIVE`; RTG đích là RTG hiện tại.
+RTG_NOT_ACTIVE = "{rtg} không hoạt động."
+REASSIGN_SAME_RTG = "Lệnh đã ở {rtg}."
+# 422 ở `rtg_id`: id không có, hoặc thiết bị không phải RTG.
+RTG_ID = "rtg_id"
+RTG_MISSING = "Không có RTG này."
+NOT_AN_RTG = "{code} không phải RTG."
+
+
+REASSIGN_STARTED = (
+    "Lệnh tạm dừng khi đang làm (container có thể đang trên RTG); không chuyển RTG "
+    "được."
+)
+
+
+def reassign_error(
+    current: OrderStatus,
+    suspended_from: OrderStatus | None = None,
+) -> str | None:
+    """ "Chuyển RTG" cho lệnh chưa bắt đầu và chưa kết thúc (`PLANNING`,
+    `PENDING_APPROVAL`, `RELEASED`, `SUSPENDED` tạm dừng khi chưa làm); `IN_PROGRESS`,
+    `DONE`, `CANCELLED`, và `SUSPENDED` tạm dừng khi đang làm (`suspended_from =
+    IN_PROGRESS`: lệnh đang làm giữ RTG) thì câu 409 `INVALID_TRANSITION`."""
+    current = OrderStatus(current)
+    if current in REASSIGN_REFUSED_STATUSES:
+        return REASSIGN_REFUSED.format(current=current.label)
+    if (
+        current is OrderStatus.SUSPENDED
+        and suspended_from is not None
+        and OrderStatus(suspended_from) is OrderStatus.IN_PROGRESS
+    ):
+        return REASSIGN_STARTED
+    return None
+
+
+# 409 `TARGET_NOT_ACKED`: "Hoàn thành" khi còn lần đổi ô đích Lái RTG chưa bấm "Đã xem".
+TARGET_NOT_ACKED_MESSAGE = 'Ô đích đã đổi. Bấm "Đã xem" trước khi hoàn thành.'
+# Lệnh ở các trạng thái này mà ô đích đổi thì ghi `target_change` (Lái RTG có thể đã
+# thấy ô cũ trên cabin).
+RECORDS_TARGET_CHANGE: frozenset[OrderStatus] = CABIN_STATUSES
 
 
 def release_error(current: OrderStatus) -> str | None:
