@@ -6,14 +6,14 @@ import type { Role } from '../../client/types.gen.ts'
 // C), hàm thuần. Hook đọc độ rộng ở src/features/shell/use-frame.ts.
 //
 // - Khách hàng, Điều độ/Quản trị, Quản lý: top bar máy tính (UX-DR7) ở mọi độ rộng.
-// - Lái RTG: header hiện trường ở mọi độ rộng (cabin chỉ có trên điện thoại).
-// - GATE: từ `WIDE_MIN_WIDTH` (máy tính ở nhà điều hành) top bar có nav-pill; hẹp hơn (điện thoại ở
-//   làn) header hiện trường có nút "Menu".
+// - GATE và Lái RTG: từ `WIDE_MIN_WIDTH` (máy tính: GATE ở nhà điều hành; Lái RTG mở R1 trên máy tính,
+//   R1 máy tính ngày 01/12/2026) top bar có nav-pill; hẹp hơn (điện thoại ở làn, trong cabin) header
+//   hiện trường có nút "Cài đặt".
 
-/** Khung của màn: top bar máy tính (UX-DR7) hoặc header hiện trường (GATE trên điện thoại, Lái RTG). */
+/** Khung của màn: top bar máy tính (UX-DR7) hoặc header hiện trường (GATE, Lái RTG trên điện thoại). */
 export type Frame = 'top-bar' | 'field'
 
-/** Độ rộng cửa sổ (px) từ đó GATE dùng khung máy tính; cùng mốc `lg` của Tailwind. */
+/** Độ rộng cửa sổ (px) từ đó GATE và Lái RTG dùng khung máy tính; cùng mốc `lg` của Tailwind. */
 export const WIDE_MIN_WIDTH = 1024
 
 /** Media query của mốc trên, cho `matchMedia`. */
@@ -23,7 +23,7 @@ export const WIDE_QUERY = `(min-width: ${WIDE_MIN_WIDTH}px)`
 const ROLE_FRAMES = {
   CUSTOMER: { narrow: 'top-bar', wide: 'top-bar' },
   GATE: { narrow: 'field', wide: 'top-bar' },
-  RTG_OPERATOR: { narrow: 'field', wide: 'field' },
+  RTG_OPERATOR: { narrow: 'field', wide: 'top-bar' },
   DISPATCHER_ADMIN: { narrow: 'top-bar', wide: 'top-bar' },
   MANAGER: { narrow: 'top-bar', wide: 'top-bar' },
 } as const satisfies Record<Role, { narrow: Frame; wide: Frame }>

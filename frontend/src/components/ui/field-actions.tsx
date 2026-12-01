@@ -25,7 +25,8 @@ import { cn } from '@/lib/utils'
 // phần tử, nhưng nút nằm trong luồng trang thành một hàng ngay dưới nội dung (nút chính, nút ngoại lệ,
 // rồi dòng ghi chú), không thanh đáy cố định, không đo chiều cao, không bản xoay ngang. Đổi qua lại
 // giữa hai chế độ chỉ đổi lớp và hàng nút, nội dung (`children`) không bị gỡ: state và focus trong đó
-// còn nguyên.
+// còn nguyên. `contentClassName`, `actionsClassName` thêm lớp cho khối nội dung và hàng nút, để màn đặt
+// chúng vào lưới của riêng nó (R1 máy tính: hai cột, hàng nút ngay dưới thẻ lệnh ở cột trái).
 
 type FieldButtonProps = Omit<ButtonProps, 'variant' | 'size'>
 
@@ -52,9 +53,22 @@ interface FieldActionsProps {
   /** Hàng nút trong luồng trang thay cho thanh đáy cố định (máy tính). */
   inline?: boolean
   className?: string
+  /** Lớp thêm cho khối nội dung (bọc `children`), khi có hàng nút. */
+  contentClassName?: string
+  /** Lớp thêm cho thanh đáy / hàng nút. */
+  actionsClassName?: string
 }
 
-function FieldActions({ children, exception, primary, note, inline = false, className }: FieldActionsProps) {
+function FieldActions({
+  children,
+  exception,
+  primary,
+  note,
+  inline = false,
+  className,
+  contentClassName,
+  actionsClassName,
+}: FieldActionsProps) {
   const hasBar = Boolean(exception || primary)
   const barRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
@@ -98,7 +112,7 @@ function FieldActions({ children, exception, primary, note, inline = false, clas
         className,
       )}
     >
-      <div ref={contentRef} className="flex min-w-0 flex-col gap-4">
+      <div ref={contentRef} className={cn('flex min-w-0 flex-col gap-4', contentClassName)}>
         {children}
         {/* Chỗ của thanh đáy: cuộn hết trang thì nội dung cuối nằm trên thanh (`inline`: không cần). */}
         <div aria-hidden="true" className="shrink-0 field-landscape:hidden" style={{ height: inline ? 0 : barHeight }} />
@@ -116,6 +130,7 @@ function FieldActions({ children, exception, primary, note, inline = false, clas
                 'field-landscape:sticky field-landscape:top-20 field-landscape:bottom-auto field-landscape:z-auto',
                 'field-landscape:border-t-0 field-landscape:bg-transparent field-landscape:p-0',
               ],
+          actionsClassName,
         )}
       >
         {inline ? (

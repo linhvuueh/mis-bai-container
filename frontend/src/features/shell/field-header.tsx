@@ -17,8 +17,8 @@ import type { Me } from '@/lib/me'
 import { useSessionWarning } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
-// Header hiện trường cho Lái RTG ở mọi độ rộng và GATE dưới 1024px (UX-DR8, use-frame.ts; GATE trên
-// máy tính dùng top bar, story 3.2 phần C): tên vai trò, các mục điều hướng và nút "Cài đặt".
+// Header hiện trường cho GATE và Lái RTG dưới 1024px (UX-DR8, use-frame.ts; trên máy tính hai vai trò
+// dùng top bar: GATE story 3.2 phần C, Lái RTG R1 máy tính ngày 01/12/2026): tên vai trò, các mục điều hướng và nút "Cài đặt".
 //
 // - Lái RTG (story 4.1 phần B, UX-DR51): dòng đầu là RTG, block và ca của phân công hiện tại ("RTG-07
 //   · F5–F6 · Ca ngày", RTG chưa phụ trách block thì "RTG-07 · Ca ngày"); chưa được gán ca này thì
@@ -50,7 +50,7 @@ export function FieldHeader({ me }: { me: Me }) {
   const gate = me.role === 'GATE'
   // Số "Chờ duyệt (n)" của mục điều hướng trên header (tự cập nhật).
   const pendingCount = usePendingCount(gate)
-  // Header hiện trường là nav hẹp ở mọi độ rộng (cả Lái RTG trên cửa sổ rộng): không bao giờ có mục
+  // Header hiện trường chỉ hiện dưới 1024px, luôn là nav hẹp: không bao giờ có mục
   // `wideOnly` (G6 · Import cờ hải quan).
   const navItems = gate ? navItemsFor(me.role, false) : []
   // Cảnh báo vừa bật: đóng menu (điều chỉnh state ngay lúc render khi giá trị đổi).

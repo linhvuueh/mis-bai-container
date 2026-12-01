@@ -12,9 +12,9 @@ import { cn } from '@/lib/utils'
 // Khung mọi màn sau đăng nhập. Bề mặt: Vận hành (top bar, máy tính) hoặc Hiện trường
 // (header, điện thoại) theo vai trò · Theme: theo nút Sáng/Tối. Gồm link "Bỏ qua tới nội
 // dung", header của vai trò, <main id="noi-dung"> mở đầu bằng h1 nhận focus khi đổi màn.
-// Khung theo vai trò và độ rộng cửa sổ (use-frame.ts: GATE ≥ 1024px dùng top bar). Bộ theo dõi phiên
-// (src/lib/session.ts) chạy khi khung đang mở; khung hiện trường gửi
-// heartbeat theo tương tác.
+// Khung theo vai trò và độ rộng cửa sổ (use-frame.ts: GATE và Lái RTG ≥ 1024px dùng top bar). Bộ theo
+// dõi phiên (src/lib/session.ts) chạy khi khung đang mở; khung hiện trường gửi heartbeat theo tương
+// tác. Lái RTG gửi heartbeat ở mọi độ rộng, kể cả trong top bar (ca dài, R1 máy tính).
 
 interface AppShellProps {
   me: Me
@@ -35,7 +35,7 @@ interface AppShellProps {
 export function AppShell({ me, heading, width = 'full', subnav, breadcrumb, headingClassName, children }: AppShellProps) {
   const headingRef = useScreenHeading(heading)
   const field = useFrame(me.role) === 'field'
-  useSessionTracker({ heartbeat: field })
+  useSessionTracker({ heartbeat: field || me.role === 'RTG_OPERATOR' })
 
   const content = (
     <>

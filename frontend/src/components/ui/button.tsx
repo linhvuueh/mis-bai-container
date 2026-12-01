@@ -39,8 +39,8 @@ const buttonVariants = cva(
           'aria-busy:hover:border-slate aria-busy:hover:text-slate',
         ],
         // Nút ngoại lệ hiện trường (DESIGN.md button-field-exception): nền trong, viền 2px và chữ
-        // cùng màu status-blocked-text (theme tối tự đổi theo token). Chỉ dùng với cỡ `field`, qua
-        // src/components/ui/field-actions.tsx.
+        // cùng màu status-blocked-text (theme tối tự đổi theo token). Dùng với cỡ `field`, qua
+        // src/components/ui/field-actions.tsx; R1 máy tính (hàng nút `inline`) dùng cỡ app `default`.
         exception: [
           'border-2 border-status-blocked-text bg-transparent text-status-blocked-text',
           'aria-disabled:not-aria-busy:border-ash aria-disabled:not-aria-busy:text-slate',

@@ -71,7 +71,8 @@ export const SCREENS = {
   // và gỡ cảnh báo theo `me.permissions` (`set_customs_status`, `resolve_container_alert`). API
   // `get_container` còn cho Điều độ/Quản trị và Quản lý, nhưng màn của họ là D7 (/container).
   '/tra-cuu-container': { titleKey: 'shell.screens.tra-cuu-container', roles: ['GATE'], width: 'page', nested: true },
-  '/cabin': { titleKey: 'shell.screens.cabin', roles: ['RTG_OPERATOR'] },
+  // R1 · Cabin RTG. `width: 'page'` chỉ dùng ở khung máy tính (≥ 1024px, top bar; R1 máy tính).
+  '/cabin': { titleKey: 'shell.screens.cabin', roles: ['RTG_OPERATOR'], width: 'page' },
   // D1 · Tổng quan bãi (story 2.7): tập vai trò của dòng `get_yard_overview` trong ma trận quyền,
   // trừ GATE và Lái RTG (màn của họ ở Epic 4, 5). Quản lý chỉ xem (màn chỉ đọc). D2 (story 2.8):
   // trang block /bai/<mã> và mặt cắt /bai/<mã>/<bay> là trang con (`nested`).

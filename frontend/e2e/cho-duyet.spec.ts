@@ -8,7 +8,7 @@ import { containerCheckDigit } from '../src/lib/container-number.ts'
 // I/O Matrix story 3.2 phần B: G1 · Chờ duyệt (/cho-duyet) và hồ sơ (/cho-duyet/<id>) của GATE trên
 // điện thoại (390×844), mục "Chờ duyệt (n)" của menu toàn màn, component hiện trường dùng chung. Story
 // 3.2 phần C (cuối file): GATE trên máy tính (1280×800) dùng top bar có nav-pill, G1 là bảng, hồ sơ có
-// hàng nút trong trang; đổi cỡ cửa sổ giữ lý do đang gõ; Lái RTG vẫn khung hiện trường.
+// hàng nút trong trang; đổi cỡ cửa sổ giữ lý do đang gõ; Lái RTG ở 1280px cũng dùng top bar (R1 máy tính).
 //
 // - Luồng API thật: `e2e-khach-hang` đăng ký hạ rỗng qua API (số mã chủ `EZG`, sê-ri ngẫu nhiên, đúng
 //   chữ số kiểm tra); `e2e-vao-thang` (GATE) duyệt, từ chối, và hai trang của GATE cùng mở một hồ sơ
@@ -810,7 +810,8 @@ test('bố cục ở 320, 360×800, 390×844 và xoay ngang 844×390: không cu�
 
 // ---------------------------------------------------------------------------------------
 // Máy tính (story 3.2 phần C): GATE từ 1024px dùng top bar có nav-pill, G1 là bảng, hồ sơ có hàng
-// nút cỡ app trong trang (không thanh đáy cố định). Lái RTG vẫn khung hiện trường.
+// nút cỡ app trong trang (không thanh đáy cố định). Lái RTG từ 1024px cũng dùng top bar (R1 máy tính,
+// e2e/cabin.spec.ts).
 // ---------------------------------------------------------------------------------------
 
 const WIDE = { width: 1280, height: 800 }
@@ -1097,11 +1098,13 @@ test('đổi cỡ: đang gõ lý do ở hồ sơ 1280px, thu cửa sổ xuống 
   await context.close()
 })
 
-test('Lái RTG ở 1280px vẫn khung hiện trường: nút "Menu", không có nav-pill', async ({ browser }) => {
+test('Lái RTG ở 1280px dùng top bar (R1 máy tính): nav-pill một mục "Cabin RTG", không có nút "Cài đặt"', async ({
+  browser,
+}) => {
   const { context, page } = await openAs(browser, 'RTG_OPERATOR', WIDE)
   await page.goto('/cabin')
   await expect(heading(page)).toHaveText(screens.cabin)
-  await expect(menuButton(page)).toBeVisible()
-  await expect(mainNav(page)).toHaveCount(0)
+  await expect(mainNav(page).getByRole('link')).toHaveText([screens.cabin])
+  await expect(menuButton(page)).toHaveCount(0)
   await context.close()
 })

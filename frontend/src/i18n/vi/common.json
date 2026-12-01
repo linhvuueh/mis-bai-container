@@ -1521,7 +1521,8 @@
       "to": "Đến",
       "sts": "STS",
       "cutoff": "Cut-off {{remaining}} · {{time}}",
-      "next": "Lệnh kế tiếp"
+      "next": "Lệnh kế tiếp",
+      "noNext": "Chưa có lệnh kế tiếp."
     },
     "status": {
       "IN_PROGRESS": "Đang làm",

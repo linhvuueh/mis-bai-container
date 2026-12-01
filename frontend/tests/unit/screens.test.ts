@@ -42,6 +42,14 @@ describe('navItemsFor', () => {
     assert.equal(navItemsFor('DISPATCHER_ADMIN', true)[4].prefix, '/quan-tri')
   })
 
+  test('Lái RTG: một mục "Cabin RTG" ở mọi độ rộng (nav-pill của top bar khi rộng)', () => {
+    for (const wide of [true, false]) {
+      const items = navItemsFor('RTG_OPERATOR', wide)
+      assert.deepEqual(items.map((item) => item.to), ['/cabin'], String(wide))
+      assert.equal(items[0].labelKey, 'shell.screens.cabin')
+    }
+  })
+
   test('Quản lý: "Hàng đợi" ngay sau "Tổng quan bãi"', () => {
     assert.deepEqual(navPaths('MANAGER', true), ['/bai', '/hang-doi', '/container', '/bao-cao', '/nhat-ky', '/quan-tri/tau-chuyen'])
   })

@@ -3,8 +3,8 @@ import { describe, test } from 'node:test'
 
 import { frameFor, WIDE_MIN_WIDTH, WIDE_QUERY } from '../../src/features/shell/frame.ts'
 
-// Khung theo vai trò và độ rộng (UX-DR8, story 3.2 phần C): GATE ≥ 1024px dùng top bar, hẹp hơn dùng
-// header hiện trường; Lái RTG luôn hiện trường; các vai trò máy tính luôn top bar.
+// Khung theo vai trò và độ rộng (UX-DR8, story 3.2 phần C, R1 máy tính ngày 01/12/2026): GATE và Lái RTG
+// ≥ 1024px dùng top bar, hẹp hơn dùng header hiện trường; các vai trò máy tính luôn top bar.
 
 describe('frameFor', () => {
   test('GATE: top bar khi rộng, hiện trường khi hẹp', () => {
@@ -12,8 +12,8 @@ describe('frameFor', () => {
     assert.equal(frameFor('GATE', false), 'field')
   })
 
-  test('Lái RTG: hiện trường ở mọi độ rộng', () => {
-    assert.equal(frameFor('RTG_OPERATOR', true), 'field')
+  test('Lái RTG: top bar khi rộng, hiện trường khi hẹp', () => {
+    assert.equal(frameFor('RTG_OPERATOR', true), 'top-bar')
     assert.equal(frameFor('RTG_OPERATOR', false), 'field')
   })
 

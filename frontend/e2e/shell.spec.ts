@@ -123,7 +123,7 @@ function navLabels(role: RoleKey, width: number): string[] {
 const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DESKTOP = { width: 1440, height: 900 }
 const PHONE = { width: 390, height: 844 }
-/** Vai trò dùng top bar ở máy tính (gồm GATE từ 1024px) và vai trò dùng header hiện trường ở điện
+/** Vai trò dùng top bar ở máy tính (gồm GATE và Lái RTG từ 1024px) và vai trò dùng header hiện trường ở điện
  *  thoại. */
 const DESKTOP_ROLES = ROLE_KEYS.filter((role) => frameAt(role, DESKTOP.width) === 'top-bar')
 const FIELD_ROLES = ROLE_KEYS.filter((role) => frameAt(role, PHONE.width) === 'field')
@@ -344,6 +344,14 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
     const menu = page.getByRole('menu')
     await expect(menu).toBeVisible()
     await expect(menu.getByRole('menuitem', { name: common.shell.account.logout })).toBeVisible()
+    if (role === 'RTG_OPERATOR') {
+      // Lái RTG trên máy tính (R1 máy tính): cùng top bar như Điều độ, nav-pill một mục "Cabin RTG"
+      // (đã kiểm ở trên); menu tài khoản có dòng tài khoản và dòng vai trò "Lái RTG"; không còn dòng đầu
+      // của header hiện trường.
+      await expect(menu).toContainText(username)
+      await expect(menu).toContainText(label)
+      await expect(page.locator('[data-slot=field-header-title]')).toHaveCount(0)
+    }
     await page.keyboard.press('Escape')
     await expect(menu).toHaveCount(0)
     await expect(account).toBeFocused()
@@ -360,7 +368,7 @@ test('header hiện trường: tên vai trò, nút "Menu"; dialog có Sáng/Tố
 }) => {
   for (const role of FIELD_ROLES) {
     const { screen, label } = ROLES[role]
-    // Lái RTG: header hiện trường ở mọi độ rộng; GATE chỉ dưới 1024px.
+    // GATE và Lái RTG: header hiện trường chỉ dưới 1024px (máy tính: top bar, test ở trên).
     for (const viewport of [PHONE, DESKTOP].filter((size) => frameAt(role, size.width) === 'field')) {
       const { context, page } = await openAs(browser, role, viewport)
       await page.goto(homePath(role, viewport.width))
@@ -812,7 +820,7 @@ test('gia hạn ở một tab thì cảnh báo ở tab kia cùng đóng', async 
   await context.close()
 })
 
-test('heartbeat ở hiện trường: tương tác gửi extend tối đa 1 lần mỗi khoảng heartbeat, không cảnh báo; máy tính không gửi', async ({
+test('heartbeat ở hiện trường: tương tác gửi extend tối đa 1 lần mỗi khoảng heartbeat, không cảnh báo; máy tính không gửi, trừ Lái RTG', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'GATE')
@@ -891,6 +899,23 @@ test('heartbeat ở hiện trường: tương tác gửi extend tối đa 1 lầ
   await gateDesktop.page.clock.runFor(interval * 2)
   expect(gateExtends).toBe(0)
   await gateDesktop.context.close()
+
+  // Lái RTG trên máy tính (≥ 1024px, top bar; R1 máy tính): vẫn gửi heartbeat theo tương tác (ca dài).
+  const rtgDesktop = await openAs(browser, 'RTG_OPERATOR', DESKTOP)
+  await rtgDesktop.page.clock.install()
+  let rtgExtends = 0
+  await rtgDesktop.page.route(EXTEND_API, (route) => {
+    rtgExtends += 1
+    return route.continue()
+  })
+  await openTracked(rtgDesktop.page, '/cabin')
+  await expect(heading(rtgDesktop.page)).toHaveText(common.shell.screens.cabin)
+  await expect(rtgDesktop.page.getByRole('navigation', { name: common.shell.mainNav })).toBeVisible()
+  // Chạm vào góc của <main>, không trúng control nào.
+  await rtgDesktop.page.getByRole('main').click({ position: { x: 4, y: 4 } })
+  await rtgDesktop.page.keyboard.press('Shift')
+  await expect.poll(() => rtgExtends).toBe(1)
+  await rtgDesktop.context.close()
 })
 
 test('next: ngoài, C2 hoặc màn vai trò không xem được thì bỏ, về màn đầu; next nội bộ hợp lệ thì về đúng màn', async ({

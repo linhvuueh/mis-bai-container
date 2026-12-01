@@ -21,7 +21,7 @@ import type {
   OrderStatus,
 } from '../src/client/types.gen.ts'
 import { COOLDOWN_MS } from '../src/features/cabin/cabin-orders.ts'
-import { currentShift } from '../src/features/cabin/shift-label.ts'
+import { cabinHeaderTitle, currentShift } from '../src/features/cabin/shift-label.ts'
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK, RTG_SHIFT_LOCK } from './locks.ts'
 
@@ -57,6 +57,12 @@ import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK, RTG_SHIFT_LOCK } 
 // trạng thái/403, lệnh hiện tại đổi khi bước hai mở; khung 320 và xoay ngang khi bước hai mở. Chip của lệnh
 // Tạm dừng là "Tạm dừng · chờ Điều độ chọn ô mới" ở mọi test.
 //
+// R1 máy tính (01/12/2026, giả, không ghi CSDL): ở 1440×900 top bar có nav "Cabin RTG", dòng phụ RTG · block
+// · ca, khung `page`, hai cột, nút cỡ app ngay dưới thẻ, "Bắt đầu" bấm được; bước "Báo sự cố" và đổi cỡ 1440 ↔
+// 390 giữ bước hai đang mở; chạm thẻ vẫn giữ danh sách, dải "Lệnh mới" ở cột phải; 1024 và 1280 không cuộn
+// ngang; chưa gán RTG (câu cỡ app); không có lệnh kế tiếp ("Chưa có lệnh kế tiếp."); cột phải cao hơn thẻ
+// thì hàng nút vẫn sát dưới thẻ.
+//
 // Mỗi vai trò đăng nhập một lần mỗi worker (`sessionOf`). Chữ giao diện đọc từ file dịch.
 
 const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
@@ -67,9 +73,10 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   queue: { source: Record<'MANUAL' | 'SUGGESTION' | 'FALLBACK', string> }
   cabin: {
     idle: string
+    unassigned: string
     maintenance: string
     ordersError: string
-    card: { from: string; to: string; sts: string; cutoff: string; next: string }
+    card: { from: string; to: string; sts: string; cutoff: string; next: string; noNext: string }
     action: {
       start: string
       starting: string
@@ -103,6 +110,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     }
   }
   loadError: { retry: string }
+  shell: { mainNav: string; screens: { cabin: string }; fieldMenu: { open: string } }
 }
 const cab = common.cabin
 
@@ -2378,6 +2386,267 @@ for (const frame of FRAMES.filter((item) => item.viewport.width === 320 || item.
     await context.close()
   })
 }
+
+// ---------------------------------------------------------------------------------------
+// R1 máy tính (01/12/2026, giả): từ 1024px Lái RTG dùng top bar, R1 trong khung `page` hai cột, nút cỡ app
+// ngay dưới thẻ (FieldActions `inline`)
+// ---------------------------------------------------------------------------------------
+
+const mainNav = (page: Page) => page.getByRole('navigation', { name: common.shell.mainNav })
+const settingsButton = (page: Page) => page.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })
+const subtitle = (page: Page) => page.locator('[data-slot=cabin-subtitle]')
+const sideColumn = (page: Page) => page.locator('[data-slot=cabin-side]')
+const actionRow = (page: Page) => page.locator('[data-slot=field-action-row]')
+
+test('máy tính 1440×900: top bar có nav "Cabin RTG" (không nút "Cài đặt"), dòng phụ RTG · block · ca dưới h1, khung ≤ 1240px, hai cột (thẻ trái, "Tiếp theo" phải), nút cỡ app ngay dưới thẻ trong trang (không thanh đáy), bấm "Bắt đầu" được', async ({
+  browser,
+}) => {
+  const current = orderJson(931)
+  const next = [orderJson(932), orderJson(933), orderJson(934)]
+  const shift = shiftJson()
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, next), DESKTOP, shift)
+  mock.onStart = async (route) => {
+    mock.data = ordersJson({ ...current, status: 'IN_PROGRESS', status_label: 'Đang làm', started_by_me: true }, next)
+    await route.fulfill({ json: actionJson('STARTED', current) })
+  }
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+
+  // Top bar như Điều độ: nav-pill một mục "Cabin RTG" đang chọn; không có header hiện trường.
+  await expect(mainNav(page).getByRole('link')).toHaveText([common.shell.screens.cabin])
+  await expect(mainNav(page).getByRole('link')).toHaveAttribute('aria-current', 'page')
+  await expect(settingsButton(page)).toHaveCount(0)
+  await expect(page.locator('[data-slot=field-header-title]')).toHaveCount(0)
+
+  // Dòng phụ ngay dưới h1: chữ dòng đầu header hiện trường ("RTG-07 · F5–F6 · Ca ngày").
+  await expect(subtitle(page)).toHaveText(cabinHeaderTitle(shift, 'Lái RTG'))
+  const h1 = await box(page.getByRole('heading', { level: 1 }))
+  const sub = await box(subtitle(page))
+  expect(sub.y, 'dòng phụ dưới h1').toBeGreaterThanOrEqual(h1.y + h1.height)
+  expect(sub.y - (h1.y + h1.height), 'dòng phụ sát h1').toBeLessThanOrEqual(12)
+  await expect(page.locator('[data-slot=freshness]')).toBeVisible()
+
+  // Khung `page`: nội dung tối đa 1240px (cộng lề 24px mỗi bên).
+  const main = await box(page.getByRole('main'))
+  expect(main.width, 'khung page').toBeLessThanOrEqual(1240 + 48 + 0.5)
+
+  // Hai cột: thẻ bên trái (khoảng 2/3), "Tiếp theo" bên phải, cùng mép trên.
+  const cardBox = await box(card(page))
+  const side = await box(sideColumn(page))
+  await expect(sideColumn(page).locator('[data-slot=order-next]')).toBeVisible()
+  await expect(previews(page)).toHaveCount(3)
+  expect(side.x, 'cột phải').toBeGreaterThanOrEqual(cardBox.x + cardBox.width)
+  expect(Math.abs(side.y - cardBox.y), 'cùng mép trên').toBeLessThanOrEqual(1)
+  expect(cardBox.width / (cardBox.width + side.width), 'cột trái ~2/3').toBeGreaterThan(0.6)
+  expect(cardBox.width / (cardBox.width + side.width), 'cột trái ~2/3').toBeLessThan(0.72)
+
+  // Nút trong luồng trang ngay dưới thẻ, cỡ app (44px); không có thanh đáy cố định.
+  await expect(actionBar(page)).toHaveCount(0)
+  await expect(actionRow(page)).toBeVisible()
+  await expect(actionRow(page)).toHaveCSS('position', 'static')
+  const row = await box(actionRow(page))
+  expect(row.y, 'hàng nút dưới thẻ').toBeGreaterThanOrEqual(cardBox.y + cardBox.height)
+  expect(row.y - (cardBox.y + cardBox.height), 'hàng nút sát thẻ').toBeLessThanOrEqual(24)
+  expect(row.x + row.width, 'hàng nút ở cột trái').toBeLessThanOrEqual(cardBox.x + cardBox.width + 0.5)
+  await expect(primary(page)).toHaveText(cab.action.start)
+  await expect(primary(page)).toHaveAttribute('data-size', 'default')
+  expect(Math.abs((await box(primary(page))).height - 44), '"Bắt đầu" cỡ app').toBeLessThanOrEqual(0.5)
+  await expect(reportButton(page)).toHaveText(cab.incident.report)
+  await expect(reportButton(page)).toHaveAttribute('data-variant', 'exception')
+  await expect(reportButton(page)).toHaveAttribute('data-size', 'default')
+  expect(Math.abs((await box(reportButton(page))).height - 44), '"Báo sự cố" cỡ app').toBeLessThanOrEqual(0.5)
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0)
+
+  // Bấm "Bắt đầu": gửi một lần (Idempotency-Key), nút thành "Hoàn thành", câu đọc như ở điện thoại.
+  await primary(page).click()
+  await expect(primary(page)).toHaveText(cab.action.complete)
+  await expect(liveRegion(page)).toHaveText(fill(cab.announce.started, { code: 'L-0931' }))
+  expect(mock.calls.map((call) => [call.kind, call.id])).toEqual([['start', 931]])
+  expect(mock.calls[0].key).toMatch(UUID)
+  await context.close()
+})
+
+test('máy tính: bước "Báo sự cố" mở ngay dưới thẻ ở cột trái, hàng nút "Gửi báo sự cố" (aria-disabled kèm lý do) + "Hủy" ngay dưới; đổi cỡ 1440 → 390 → 1440 giữ bước hai, lựa chọn, ghi chú đang gõ và focus', async ({
+  browser,
+}) => {
+  const current = orderJson(931)
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, [orderJson(932)]), DESKTOP)
+  await reportButton(page).click()
+  await expect(incidentStep(page)).toBeVisible()
+  await expect(kindRadio(page, 'SLOT_TAKEN')).toBeFocused()
+  // Cột trái: thẻ, bước hai, rồi hàng nút; "Bắt đầu" không hiện.
+  const cardBox = await box(card(page))
+  const step = await box(incidentStep(page))
+  const side = await box(sideColumn(page))
+  expect(step.y).toBeGreaterThanOrEqual(cardBox.y + cardBox.height)
+  expect(step.x + step.width, 'bước hai ở cột trái').toBeLessThanOrEqual(side.x)
+  const row = await box(actionRow(page))
+  expect(row.y).toBeGreaterThanOrEqual(step.y + step.height)
+  expect(row.y - (step.y + step.height), 'hàng nút sát bước hai').toBeLessThanOrEqual(24)
+  await expect(primary(page)).toHaveCount(0)
+  await expect(incidentSubmit(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(incidentBlocked(page)).toHaveText(cab.incident.needKind)
+  await expect(incidentSubmit(page)).toHaveAccessibleDescription(cab.incident.needKind)
+  await expect(incidentCancel(page)).toHaveAttribute('data-variant', 'exception')
+  expect(Math.abs((await box(incidentSubmit(page))).height - 44), '"Gửi báo sự cố" cỡ app').toBeLessThanOrEqual(0.5)
+
+  const note = 'Container lạ ở ô đích, chưa có trên lệnh'
+  await kindRadio(page, 'WRONG_POSITION').check()
+  await noteInput(page).fill(note)
+  await expect(noteInput(page)).toBeFocused()
+
+  // Thu xuống điện thoại: header hiện trường, thanh đáy; bước hai, lựa chọn, ghi chú và focus còn nguyên.
+  await page.setViewportSize(PHONE)
+  await expect(settingsButton(page)).toBeVisible()
+  await expect(mainNav(page)).toHaveCount(0)
+  await expect(subtitle(page)).toHaveCount(0)
+  await expect(actionBar(page)).toBeVisible()
+  await expect(actionRow(page)).toHaveCount(0)
+  await expect(incidentStep(page)).toBeVisible()
+  await expect(kindRadio(page, 'WRONG_POSITION')).toBeChecked()
+  await expect(noteInput(page)).toHaveValue(note)
+  await expect(noteInput(page)).toBeFocused()
+  await expect(incidentSubmit(page)).toHaveAttribute('data-size', 'field-primary')
+  await expect(incidentCancel(page)).toHaveAttribute('data-size', 'field')
+
+  // Mở rộng lại: top bar, hàng nút trong trang; vẫn còn nguyên.
+  await page.setViewportSize(DESKTOP)
+  await expect(mainNav(page)).toBeVisible()
+  await expect(actionRow(page)).toBeVisible()
+  await expect(actionBar(page)).toHaveCount(0)
+  await expect(kindRadio(page, 'WRONG_POSITION')).toBeChecked()
+  await expect(noteInput(page)).toHaveValue(note)
+  await expect(noteInput(page)).toBeFocused()
+
+  // "Hủy" đóng bước hai, focus về "Báo sự cố" như ở điện thoại.
+  await incidentCancel(page).click()
+  await expect(incidentStep(page)).toHaveCount(0)
+  await expect(reportButton(page)).toBeFocused()
+  await expect(primary(page)).toHaveText(cab.action.start)
+  expect(mock.calls).toEqual([])
+  await context.close()
+})
+
+test('máy tính: chạm thẻ giữ danh sách (lệnh mới chờ tới 1 giây sau khi thả tay); dải "Lệnh mới" nằm ở cột phải, trên "Tiếp theo"', async ({
+  browser,
+}) => {
+  const current = orderJson(1200, 'IN_PROGRESS', { started_by_me: true })
+  const { context, page, mock } = await openLive(browser, ordersJson(current, [orderJson(1210)]), { viewport: DESKTOP })
+  await expect(previews(page)).toHaveCount(1)
+  await pauseClock(page)
+
+  // Chạm vào thẻ (vùng lệnh là `display: contents` ở máy tính: sự kiện vẫn nổi lên vùng).
+  await pressOn(page, card(page))
+  await nextPoll(page, mock, ordersJson(current, [orderJson(1215), orderJson(1210)]))
+  await page.waitForTimeout(200)
+  expect(await previewIds(page), 'đang chạm: danh sách giữ nguyên').toEqual(['1210'])
+  await expect(liveBanner(page)).toHaveCount(0)
+  await page.mouse.up()
+  await page.clock.runFor(HOLD_RELEASE_MS - 100)
+  await page.waitForTimeout(200)
+  expect(await previewIds(page), 'chưa tới 1 giây').toEqual(['1210'])
+  await page.clock.runFor(150)
+  await expect(liveBanner(page)).toHaveText(fill(cab.live.one, { code: 'L-1215', position: cab.live.position.next }))
+  expect(await previewIds(page)).toEqual(['1215', '1210'])
+  await expect(sideColumn(page).locator('[data-slot=banner][data-live=new-orders]')).toBeVisible()
+  const banner = await box(liveBanner(page))
+  const nextBox = await box(page.locator('[data-slot=order-next]'))
+  expect(banner.y + banner.height, 'dải trên "Tiếp theo"').toBeLessThanOrEqual(nextBox.y)
+  await context.close()
+})
+
+test('máy tính 1024 và 1280: top bar, hai cột, không cuộn ngang (kể cả khi bước hai mở và lệnh dài)', async ({ browser }) => {
+  const current = orderJson(931, 'RELEASED', {
+    kind: 'LOAD',
+    kind_label: 'Xếp tàu',
+    cut_off: new Date(Date.now() + 30 * 3_600_000).toISOString(),
+    sts: 'QC17',
+    target: slotJson('H12-75-6-5'),
+    priority_reason: 'Xếp tàu Sông Hậu 2611W, cut-off còn 30 giờ, ưu tiên trước các lệnh dời trong cùng block.',
+  })
+  const next = [orderJson(932, 'SUSPENDED', { issue: 'Ô đích đã có container.' }), orderJson(933), orderJson(934)]
+  const { context, page } = await openCabin(browser, ordersJson(current, next), { width: 1024, height: 768 })
+  await expect(card(page)).toBeVisible()
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    await expect(mainNav(page), `${width}px`).toBeVisible()
+    await expect(sideColumn(page), `${width}px`).toBeVisible()
+    expect(await horizontalOverflow(page), `${width}px`).toBeLessThanOrEqual(0)
+    if (!(await incidentStep(page).isVisible())) await reportButton(page).click()
+    await kindRadio(page, 'OTHER').check()
+    await expect(incidentBlocked(page)).toHaveText(cab.incident.needNote)
+    expect(await horizontalOverflow(page), `${width}px, bước hai mở`).toBeLessThanOrEqual(0)
+    const cardBox = await box(card(page))
+    const side = await box(sideColumn(page))
+    expect(side.x, `${width}px: cột phải`).toBeGreaterThanOrEqual(cardBox.x + cardBox.width)
+  }
+  await context.close()
+})
+
+test('máy tính 1440×900, chưa gán RTG: top bar, dòng phụ "Lái RTG", câu trạng thái cỡ app (16px), không cuộn ngang', async ({
+  browser,
+}) => {
+  const { context, page } = await openCabin(browser, ordersJson(null), DESKTOP, null)
+  const state = page.locator('[data-cabin-state=unassigned]')
+  await expect(state).toBeVisible()
+  await expect(mainNav(page).getByRole('link')).toHaveText([common.shell.screens.cabin])
+  await expect(settingsButton(page)).toHaveCount(0)
+  await expect(subtitle(page)).toHaveText(cabinHeaderTitle(null, 'Lái RTG'))
+  const sentence = state.getByText(cab.unassigned, { exact: true })
+  await expect(sentence).toBeVisible()
+  await expect(sentence).toHaveCSS('font-size', '16px')
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0)
+  await context.close()
+})
+
+test('máy tính: không có lệnh kế tiếp (và không có dải "Lệnh mới") thì cột phải có tiêu đề "Tiếp theo" kèm "Chưa có lệnh kế tiếp."; điện thoại không có câu này', async ({
+  browser,
+}) => {
+  const { context, page } = await openCabin(browser, ordersJson(orderJson(931), []), DESKTOP)
+  await expect(card(page)).toBeVisible()
+  const empty = sideColumn(page).locator('[data-slot=order-next-empty]')
+  await expect(empty.getByRole('heading', { level: 2 })).toHaveText(cab.card.next)
+  await expect(empty).toContainText(cab.card.noNext)
+  await expect(page.locator('[data-slot=order-next]')).toHaveCount(0)
+
+  await page.setViewportSize(PHONE)
+  await expect(actionBar(page)).toBeVisible()
+  await expect(page.locator('[data-slot=order-next-empty]')).toHaveCount(0)
+  await expect(page.getByText(cab.card.noNext, { exact: true })).toHaveCount(0)
+  await context.close()
+})
+
+test('máy tính: cột phải (dải "Lệnh mới" + 3 lệnh kế tiếp) cao hơn thẻ ngắn + hàng nút thì hàng nút vẫn sát dưới thẻ', async ({
+  browser,
+}) => {
+  // Thẻ ngắn: không có dòng STS / cut-off / chip nguồn.
+  const current = orderJson(1200, 'IN_PROGRESS', { started_by_me: true, target_source: null })
+  const paused = { issue: 'Ô đích đã có container.' }
+  const { context, page, mock } = await openLive(browser, ordersJson(current, [orderJson(1210, 'SUSPENDED', paused)]), {
+    viewport: DESKTOP,
+  })
+  await expect(previews(page)).toHaveCount(1)
+  await pauseClock(page)
+  await nextPoll(
+    page,
+    mock,
+    ordersJson(current, [
+      orderJson(1215, 'SUSPENDED', paused),
+      orderJson(1216, 'SUSPENDED', paused),
+      orderJson(1210, 'SUSPENDED', paused),
+    ]),
+  )
+  await expect(liveBanner(page)).toBeVisible()
+  await expect(previews(page)).toHaveCount(3)
+  await expect(card(page).locator('[data-slot=order-footer]')).toHaveCount(0)
+
+  const cardBox = await box(card(page))
+  const side = await box(sideColumn(page))
+  const row = await box(actionRow(page))
+  expect(side.height, 'cột phải cao hơn thẻ + hàng nút').toBeGreaterThan(cardBox.height + row.height)
+  expect(row.y, 'hàng nút dưới thẻ').toBeGreaterThanOrEqual(cardBox.y + cardBox.height)
+  expect(row.y - (cardBox.y + cardBox.height), 'hàng nút sát thẻ').toBeLessThanOrEqual(24)
+  await context.close()
+})
 
 // ---------------------------------------------------------------------------------------
 // API thật, có ghi

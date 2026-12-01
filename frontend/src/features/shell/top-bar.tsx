@@ -24,6 +24,8 @@ import { cn } from '@/lib/utils'
 // story 3.5 phần B; mục `wideOnly` của screens.ts chỉ có ở đây), n là số giao dịch chờ duyệt, gắn với
 // mục /cho-duyet chứ không theo vị trí (src/features/gate-transactions/pending-count.ts, chỉ poll khi
 // top bar đang hiện; chưa có số hoặc số đã cũ thì chỉ "Chờ duyệt"); GATE không có ô tìm container.
+// Lái RTG trên máy tính (≥ 1024px, R1 máy tính ngày 01/12/2026) cũng dùng top bar này: nav-pill một mục
+// "Cabin RTG", không có ô tìm container.
 // Chưa có nút "Thêm" và "Menu" (hoãn tới sau khi nộp, xem deferred-work.md). Với bốn mục của GATE, ở
 // 1024px nhóm Sáng/Tối và nút tài khoản xuống dòng thứ hai (không cuộn ngang).
 // Hẹp thì các nhóm xuống dòng theo đúng thứ tự đọc, không cuộn ngang. Dialog cảnh báo sắp

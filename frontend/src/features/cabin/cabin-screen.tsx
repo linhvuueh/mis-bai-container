@@ -9,6 +9,7 @@ import {
   useState,
   type FormEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type Ref,
 } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -25,7 +26,7 @@ import {
   type IncidentOut,
 } from '@/client'
 import { Banner } from '@/components/ui/banner'
-import { Button } from '@/components/ui/button'
+import { Button, type ButtonProps } from '@/components/ui/button'
 import { FieldActions, FieldExceptionButton, FieldPrimaryButton } from '@/components/ui/field-actions'
 import { Freshness } from '@/components/ui/freshness'
 import { LoadError } from '@/components/ui/load-error'
@@ -70,10 +71,11 @@ import {
   type NewOrdersMessage,
 } from '@/features/cabin/cabin-live'
 import { ContainerOutline } from '@/features/cabin/container-outline'
-import { cabinKeys, useCabinMe, useCabinOrders } from '@/features/cabin/queries'
+import { cabinKeys, useCabinHeaderTitle, useCabinMe, useCabinOrders } from '@/features/cabin/queries'
 import { cabinState, cabinStateKey, type CabinState } from '@/features/cabin/shift-label'
 import { AppShell } from '@/features/shell/app-shell'
-import { SCREENS } from '@/features/shell/screens'
+import { SCREENS, screenWidth } from '@/features/shell/screens'
+import { useFrame } from '@/features/shell/use-frame'
 import { isRetryable, useAction } from '@/lib/actions'
 import { useConnection } from '@/lib/connection'
 import type { ApiError } from '@/lib/errors'
@@ -82,6 +84,7 @@ import type { Me } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
 import { POLL_INTERVAL_MS, updatePolledQueryData } from '@/lib/polled-query'
 import { useServerNow } from '@/lib/server-clock'
+import { cn } from '@/lib/utils'
 import { useWakeLock } from '@/lib/wake-lock'
 
 // R1 · Cabin RTG (/cabin; FR-13, FR-14, FR-23, UX-DR6, UX-DR19, UX-DR51; story 4.1 phần B, 4.5 phần B),
@@ -160,6 +163,20 @@ import { useWakeLock } from '@/lib/wake-lock'
 //
 // Xoay ngang: nội dung bên trái, nút ở cột phải (FieldActions). Khối co theo bề rộng, chữ xuống dòng,
 // nên 320px không cuộn ngang; khoảng trống cuối nội dung bằng chiều cao thanh đáy.
+//
+// Máy tính (≥ 1024px, R1 máy tính ngày 01/12/2026): Lái RTG dùng top bar (frame.ts), màn nằm trong khung
+// `page` (tối đa 1240px). Bề mặt: Cabin RTG trên máy tính · Chế độ: Vận hành · Núm 2/1/6. Dưới h1 là dòng
+// phụ cùng chữ dòng đầu header hiện trường ("RTG-07 · F5–F6 · Ca ngày", chưa gán thì "Lái RTG"), rồi
+// hàng độ mới. Có lệnh thì hai cột: trái (2/3) thẻ lệnh hiện tại, bước "Báo sự cố" (khi mở) và hàng nút
+// cỡ app ngay dưới (FieldActions `inline`: nút chính, nút phụ kiểu ngoại lệ "Báo sự cố"/"Hủy", dòng lý
+// do); phải: dải "Lệnh mới" và "Tiếp theo" (không có lệnh kế tiếp và không có dải thì "Chưa có lệnh kế
+// tiếp."). Thẻ và bước hai giữ cùng phần tử ở hai khung: khối nội dung và vùng lệnh chỉ đổi sang `display:
+// contents` để thẻ, bước hai và hàng nút thành ô của lưới hai cột, nên đổi cỡ cửa sổ không gỡ thẻ hay bước
+// hai (lựa chọn, ghi chú đang gõ và focus trong bước hai còn nguyên). Các nút thì được dựng lại (đổi loại
+// component FieldPrimaryButton ↔ Button, và FieldActions đổi thanh đáy ↔ hàng nút), nên nút đang có focus
+// mất focus khi qua 1024px, như ở G1 của GATE. Mọi luật ở trên (khóa 1
+// giây, `aria-disabled` kèm dòng lý do, mất kết nối, giữ danh sách khi chạm, focus của bước hai) giữ
+// nguyên; chỉ cỡ chữ, cỡ nút và bố cục đổi. Dưới 1024px DOM và chữ như trước.
 
 /** Sau "Báo sự cố", lần nhận có dữ liệu mới trong khoảng này mới là lần đọc lại của chính mình. */
 const OWN_READ_MS = 2 * POLL_INTERVAL_MS
@@ -172,6 +189,10 @@ interface ActionVars {
 
 export function CabinScreen({ me }: { me: Me }) {
   const { t } = useTranslation()
+  // Khung theo độ rộng (frame.ts): hiện trường dưới 1024px, top bar từ 1024px.
+  const field = useFrame(me.role) === 'field'
+  // Dòng phụ dưới h1 ở máy tính: cùng chữ dòng đầu header hiện trường.
+  const headerTitle = useCabinHeaderTitle(me)
   const cabin = useCabinMe()
   const data = cabin.data
   const state = data ? cabinState(data.shift) : null
@@ -303,7 +324,13 @@ export function CabinScreen({ me }: { me: Me }) {
   useWakeLock(assigned)
 
   return (
-    <AppShell me={me} heading={t(SCREENS['/cabin'].titleKey)}>
+    <AppShell me={me} heading={t(SCREENS['/cabin'].titleKey)} width={screenWidth('/cabin')}>
+      {/* Máy tính: RTG · block · ca (hoặc "Lái RTG") ngay dưới h1; điện thoại có chữ này ở header. */}
+      {!field && (
+        <p data-slot="cabin-subtitle" className="body -mt-2 text-pretty break-words text-slate">
+          {headerTitle}
+        </p>
+      )}
       {/* Một câu cho mỗi lần trạng thái đổi trong lúc màn mở và mỗi kết quả "Bắt đầu"/"Hoàn thành"; lần
           hiện đầu không đọc. `key` đổi để câu giống lần trước vẫn được đọc lại. */}
       <p aria-live="polite" className="sr-only" data-slot="cabin-announcement">
@@ -318,12 +345,12 @@ export function CabinScreen({ me }: { me: Me }) {
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <p role="status" className="label-field text-muted-foreground">
+        <p role="status" className={cn(field ? 'label-field' : 'body-sm', 'text-muted-foreground')}>
           {cabin.loading ? t('cabin.loading') : assigned && orders.loading ? t('cabin.ordersLoading') : ''}
         </p>
         {data && (
           <Freshness
-            size="field"
+            size={field ? 'field' : 'default'}
             updatedAt={freshness.updatedAt}
             stale={freshness.stale}
             refreshing={cabin.refreshing || (assigned && orders.refreshing)}
@@ -338,12 +365,12 @@ export function CabinScreen({ me }: { me: Me }) {
           error={cabin.error}
           retrying={cabin.refreshing}
           onRetry={cabin.refresh}
-          field
+          field={field}
         />
       ) : state === null ? (
         <Skeleton />
       ) : state.kind === 'unassigned' ? (
-        <StateBlock state={state} sentence={sentence} />
+        <StateBlock state={state} sentence={sentence} field={field} />
       ) : (
         <>
           {state.kind === 'maintenance' && !lost && (
@@ -355,7 +382,7 @@ export function CabinScreen({ me }: { me: Me }) {
               error={orders.error}
               retrying={orders.refreshing}
               onRetry={orders.refresh}
-              field
+              field={field}
             />
           ) : shown === undefined ? (
             <Skeleton />
@@ -373,9 +400,10 @@ export function CabinScreen({ me }: { me: Me }) {
               onOutcome={onOutcome}
               onIncident={onIncident}
               onRefresh={orders.refresh}
+              field={field}
             />
           ) : (
-            state.kind === 'idle' && <StateBlock state={state} sentence={sentence} />
+            state.kind === 'idle' && <StateBlock state={state} sentence={sentence} field={field} />
           )}
         </>
       )}
@@ -394,7 +422,8 @@ function Skeleton() {
   return <div aria-hidden="true" className="h-28 rounded-xl bg-mist" />
 }
 
-function StateBlock({ state, sentence }: { state: CabinState; sentence: string }) {
+/** Khối trạng thái (chưa gán, chưa có lệnh). `field`: câu cỡ hiện trường; máy tính: cỡ app (`body`). */
+function StateBlock({ state, sentence, field }: { state: CabinState; sentence: string; field: boolean }) {
   return (
     <div
       data-slot="cabin-state"
@@ -402,7 +431,7 @@ function StateBlock({ state, sentence }: { state: CabinState; sentence: string }
       className="flex flex-col items-start gap-4 rounded-xl border border-line p-4 text-slate"
     >
       {state.kind === 'idle' && <ContainerOutline />}
-      <p className="body-field text-pretty break-words">{sentence}</p>
+      <p className={cn(field ? 'body-field' : 'body', 'text-pretty break-words')}>{sentence}</p>
     </div>
   )
 }
@@ -427,6 +456,9 @@ interface CabinOrdersProps {
   /** Kết quả "Báo sự cố": áp ngay lên bản chụp đang hiện; lần đọc lại kế tiếp là của chính mình. */
   onIncident: (result: IncidentOut) => void
   onRefresh: () => void
+  /** Khung hiện trường (< 1024px): thanh đáy, nút và chữ cỡ hiện trường. Không thì R1 máy tính: hai cột,
+   *  hàng nút cỡ app ngay dưới thẻ (FieldActions `inline`). */
+  field: boolean
 }
 
 interface IncidentVars {
@@ -450,8 +482,15 @@ function CabinOrders({
   onOutcome,
   onIncident,
   onRefresh,
+  field,
 }: CabinOrdersProps) {
   const { t } = useTranslation()
+  // Chữ của dòng lý do / lỗi cạnh nút và cỡ nút theo khung; chỉ lớp đổi, cây phần tử giữ nguyên.
+  const noteText = field ? 'label-field' : 'body-sm'
+  const errorText = field ? 'body-field' : 'body'
+  const retryClass = field ? 'h-12' : undefined
+  const PrimaryButton: ActionButton = field ? FieldPrimaryButton : Button
+  const ExceptionButton: ActionButton = field ? FieldExceptionButton : AppExceptionButton
   const queryClient = useQueryClient()
   const now = useServerNow()
   const meta = useQuery(metaQuery)
@@ -460,6 +499,7 @@ function CabinOrders({
   const stepHeadingId = useId()
   const formId = useId()
   const submitNoteId = useId()
+  const noNextId = useId()
   const statusLabels = { IN_PROGRESS: t('cabin.status.IN_PROGRESS'), SUSPENDED: t('cabin.status.SUSPENDED') }
 
   const [sending, setSending] = useState<CabinActionKind | null>(null)
@@ -671,7 +711,7 @@ function CabinOrders({
   }
 
   const offlineLine = (
-    <p id={offlineNoteId} data-slot="cabin-offline" className="label-field text-pretty text-slate">
+    <p id={offlineNoteId} data-slot="cabin-offline" className={cn(noteText, 'text-pretty text-slate')}>
       {t('cabin.connection.blocked')}
     </p>
   )
@@ -688,7 +728,7 @@ function CabinOrders({
               id={submitNoteId}
               data-slot="cabin-incident-blocked"
               data-note={item}
-              className="label-field text-pretty text-slate"
+              className={cn(noteText, 'text-pretty text-slate')}
             >
               {t(SUBMIT_NOTE_KEYS[item])}
             </p>
@@ -699,13 +739,13 @@ function CabinOrders({
   ) : suspended || shownFailure || offlineNote ? (
     <div className="flex flex-col gap-2">
       {suspended && (
-        <p id={noteId} data-slot="cabin-blocked" className="label-field text-pretty text-slate">
+        <p id={noteId} data-slot="cabin-blocked" className={cn(noteText, 'text-pretty text-slate')}>
           {t('cabin.action.suspended')}
         </p>
       )}
       {shownFailure && (
         <div role="alert" data-slot="cabin-action-error" className="flex flex-col gap-2">
-          <p className="body-field flex items-start gap-2 font-semibold text-destructive">
+          <p className={cn(errorText, 'flex items-start gap-2 font-semibold text-destructive')}>
             <OctagonX aria-hidden="true" className="mt-1 size-5 shrink-0" />
             <span className="min-w-0 break-words">
               {shownFailure.message}
@@ -716,7 +756,7 @@ function CabinOrders({
             <Button
               type="button"
               variant="secondary"
-              className="h-12"
+              className={retryClass}
               pending={action.pending}
               aria-disabled={lost || undefined}
               aria-describedby={offlineNote ? offlineNoteId : undefined}
@@ -735,17 +775,17 @@ function CabinOrders({
     submit.notes.map((item) => (item === 'offline' ? offlineNoteId : submitNoteId)).join(' ') || undefined
 
   const exception = reporting ? (
-    <FieldExceptionButton
+    <ExceptionButton
       type="button"
       data-slot="cabin-incident-cancel"
       aria-disabled={incident.pending || undefined}
       onClick={cancelReport}
     >
       {t('cabin.incident.cancel')}
-    </FieldExceptionButton>
+    </ExceptionButton>
   ) : (
     report && (
-      <FieldExceptionButton
+      <ExceptionButton
         ref={reportRef}
         type="button"
         data-slot="cabin-report"
@@ -754,12 +794,12 @@ function CabinOrders({
         onClick={openReport}
       >
         {t('cabin.incident.report')}
-      </FieldExceptionButton>
+      </ExceptionButton>
     )
   )
 
   const primary = reporting ? (
-    <FieldPrimaryButton
+    <PrimaryButton
       ref={primaryRef}
       type="submit"
       form={formId}
@@ -769,10 +809,10 @@ function CabinOrders({
       aria-describedby={submitDescribedBy}
     >
       {t(submit.labelKey)}
-    </FieldPrimaryButton>
+    </PrimaryButton>
   ) : (
     button && (
-      <FieldPrimaryButton
+      <PrimaryButton
         ref={primaryRef}
         type="button"
         data-slot="cabin-primary"
@@ -783,26 +823,55 @@ function CabinOrders({
         onClick={() => run(button.action)}
       >
         {t(button.labelKey)}
-      </FieldPrimaryButton>
+      </PrimaryButton>
     )
   )
 
+  const liveBanner = liveMessage && (
+    <Banner variant="info" compact field={field} announce={false} data-live="new-orders">
+      {liveMessage}
+    </Banner>
+  )
+  const preview = <OrderPreviewList orders={next} newIds={newIds} />
+
+  // Máy tính: lưới hai cột (trái 2/3, phải 1/3), bốn hàng: thẻ, bước hai, hàng nút, phần còn lại. Khối nội
+  // dung của FieldActions và vùng lệnh là `display: contents` nên thẻ, bước hai, hàng nút và cột phải là ô
+  // của lưới; cột phải trải hết bốn hàng, chiều cao dư của nó dồn vào hàng cuối (1fr), nên hàng nút luôn
+  // nằm ngay dưới thẻ (hoặc bước hai). Hàng không có gì (bước hai đóng) cao 0: khoảng cách giữa các ô cột
+  // trái là `mt-4` của ô, không phải `gap`. Điện thoại: không thêm lớp nào.
   return (
-    <FieldActions note={note} exception={exception} primary={primary}>
+    <FieldActions
+      inline={!field}
+      className={field ? undefined : DESKTOP_GRID}
+      contentClassName={field ? undefined : 'contents'}
+      actionsClassName={field ? undefined : 'col-start-1 row-start-3 mt-4'}
+      note={note}
+      exception={exception}
+      primary={primary}
+    >
       <div
         ref={regionRef}
         data-slot="cabin-orders"
         data-cabin-state={maintenance ? undefined : 'orders'}
-        className="flex min-w-0 flex-col gap-4"
+        className={field ? 'flex min-w-0 flex-col gap-4' : 'contents'}
         onPointerDown={onRegionPointerDown}
       >
-        <OrderCard order={current} now={now} warningHours={meta.data?.cutoff_warning_hours} newIds={newIds} />
+        <OrderCard
+          order={current}
+          now={now}
+          warningHours={meta.data?.cutoff_warning_hours}
+          newIds={newIds}
+          className={field ? undefined : 'col-start-1 row-start-1'}
+        />
         {reporting && (
           <section
             ref={stepRef}
             aria-labelledby={stepHeadingId}
             data-slot="cabin-incident"
-            className="flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-panel p-4"
+            className={cn(
+              'flex min-w-0 flex-col gap-4 rounded-xl border border-line bg-panel p-4',
+              !field && 'col-start-1 row-start-2 mt-4',
+            )}
             onFocus={() => {
               focusInStep.current = true
             }}
@@ -812,7 +881,7 @@ function CabinOrders({
               if (to instanceof Node && !event.currentTarget.contains(to)) focusInStep.current = false
             }}
           >
-            <h2 id={stepHeadingId} className="body-field font-semibold break-words text-ink">
+            <h2 id={stepHeadingId} className={cn(errorText, 'font-semibold break-words text-ink')}>
               {t('cabin.incident.title', { code: current.code })}
             </h2>
             <form id={formId} noValidate onSubmit={handleSubmit} className="flex min-w-0 flex-col gap-4">
@@ -820,7 +889,7 @@ function CabinOrders({
                 name={`${formId}-loai`}
                 legend={t('cabin.incident.kindLegend')}
                 required
-                size="field"
+                size={field ? 'field' : 'default'}
                 options={incidentKinds(current.kind).map((value) => ({
                   value,
                   label: t(`cabin.incident.kind.${value}`),
@@ -830,7 +899,7 @@ function CabinOrders({
               />
               <ReasonField
                 name="note"
-                size="field"
+                size={field ? 'field' : 'default'}
                 label={t('cabin.incident.noteLabel')}
                 required={noteRequired(form.kind)}
                 hint={t('cabin.incident.noteHint', { max: REASON_MAX_LENGTH })}
@@ -843,7 +912,7 @@ function CabinOrders({
             </form>
             {incidentAlert && (
               <div role="alert" data-slot="cabin-incident-error" className="flex flex-col gap-2">
-                <p className="body-field flex items-start gap-2 font-semibold text-destructive">
+                <p className={cn(errorText, 'flex items-start gap-2 font-semibold text-destructive')}>
                   <OctagonX aria-hidden="true" className="mt-1 size-5 shrink-0" />
                   <span className="min-w-0 break-words">
                     {incidentAlert.message}
@@ -854,7 +923,7 @@ function CabinOrders({
                   <Button
                     type="button"
                     variant="secondary"
-                    className="h-12"
+                    className={retryClass}
                     pending={incident.pending}
                     aria-disabled={lost || undefined}
                     aria-describedby={submit.notes.includes('offline') ? offlineNoteId : undefined}
@@ -867,15 +936,43 @@ function CabinOrders({
             )}
           </section>
         )}
-        {liveMessage && (
-          <Banner variant="info" compact field announce={false} data-live="new-orders">
-            {liveMessage}
-          </Banner>
+        {field ? (
+          <>
+            {liveBanner}
+            {preview}
+          </>
+        ) : (
+          // Cột phải: dải "Lệnh mới" rồi "Tiếp theo". Chỉ phần này đổi phần tử bọc khi qua 1024px (không có
+          // control nào, không state). Không có lệnh kế tiếp và không có dải: tiêu đề "Tiếp theo" kèm câu mờ,
+          // để cột phải không trống.
+          <div data-slot="cabin-side" className="col-start-2 row-span-full flex min-w-0 flex-col gap-4">
+            {liveBanner}
+            {next.length === 0 && !liveBanner ? (
+              <section aria-labelledby={noNextId} data-slot="order-next-empty" className="flex min-w-0 flex-col gap-1">
+                <h2 id={noNextId} className="label-field text-slate">
+                  {t('cabin.card.next')}
+                </h2>
+                <p className="body-sm text-muted-foreground">{t('cabin.card.noNext')}</p>
+              </section>
+            ) : (
+              preview
+            )}
+          </div>
         )}
-        <OrderPreviewList orders={next} newIds={newIds} />
       </div>
     </FieldActions>
   )
+}
+
+/** Lưới hai cột của R1 máy tính (xem chú thích trong `CabinOrders`). */
+const DESKTOP_GRID = 'grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] grid-rows-[auto_auto_auto_1fr] items-start gap-x-6 gap-y-0'
+
+/** Nút của hàng thao tác: kiểu và cỡ do khung chọn. */
+type ActionButton = (props: Omit<ButtonProps, 'variant' | 'size'>) => ReactNode
+
+/** Nút phụ kiểu ngoại lệ cỡ app (R1 máy tính), vị trí của nút ngoại lệ hiện trường ("Báo sự cố", "Hủy"). */
+function AppExceptionButton(props: Omit<ButtonProps, 'variant' | 'size'>) {
+  return <Button variant="exception" {...props} />
 }
 
 function stateSentence(state: CabinState, t: TFunction): string {
