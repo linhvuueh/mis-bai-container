@@ -18,6 +18,8 @@ from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderStatus
 from mis.operations.rules.work_order import Reason
 from mis.operations.rules.work_order import ReasonCode
+from mis.operations.rules.work_order import RtgEvent
+from mis.operations.rules.work_order import RtgRecompute
 from mis.operations.rules.work_order import SuspensionState
 from mis.operations.rules.work_order import add_reason
 from mis.operations.rules.work_order import blocked_from_json
@@ -28,10 +30,13 @@ from mis.operations.rules.work_order import complete_error
 from mis.operations.rules.work_order import complete_kind_error
 from mis.operations.rules.work_order import direct_transition_error
 from mis.operations.rules.work_order import hc_reason_code
+from mis.operations.rules.work_order import needs_rtg_recompute
+from mis.operations.rules.work_order import not_started
 from mis.operations.rules.work_order import pick_rtg
 from mis.operations.rules.work_order import reasons_from_json
 from mis.operations.rules.work_order import reasons_to_json
 from mis.operations.rules.work_order import release_error
+from mis.operations.rules.work_order import released_not_started
 from mis.operations.rules.work_order import remove_reason
 from mis.operations.rules.work_order import start_error
 from mis.operations.rules.work_order import state_after
@@ -368,3 +373,104 @@ def test_pinned_rtg_is_kept():
         pinned=True,
     )
     assert picked == 3
+
+
+# ---------------------------------------------------------------------------
+# Tính lại RTG (story 4.10).
+# ---------------------------------------------------------------------------
+
+# (trạng thái, suspended_from, chưa bắt đầu, đã phát hành và chưa bắt đầu)
+RECOMPUTE_STATES = [
+    (PLANNING, None, True, False),
+    (PENDING, None, True, False),
+    (RELEASED, None, True, True),
+    (IN_PROGRESS, None, False, False),
+    (SUSPENDED, RELEASED, True, True),
+    (SUSPENDED, IN_PROGRESS, False, False),
+    (DONE, None, False, False),
+    (CANCELLED, None, False, False),
+]
+RECOMPUTE_IDS = [f"{state[0]}-{state[1]}" for state in RECOMPUTE_STATES]
+ON_MAINTENANCE = RtgRecompute(event=RtgEvent.MAINTENANCE, rtg_id=7)
+BACK_ACTIVE = RtgRecompute(event=RtgEvent.ACTIVE, rtg_id=7, blocks=frozenset({5}))
+BLOCKS_MOVED = RtgRecompute(event=RtgEvent.BLOCKS, blocks=frozenset({5}))
+
+
+def _needs(  # noqa: PLR0913 (dữ kiện của một lệnh, gọi bằng tên)
+    scope,
+    status=RELEASED,
+    suspended_from=None,
+    *,
+    rtg_id=None,
+    pinned=False,
+    work_block=5,
+):
+    return needs_rtg_recompute(
+        scope,
+        status=status,
+        suspended_from=suspended_from,
+        rtg_id=rtg_id,
+        pinned=pinned,
+        work_block=work_block,
+    )
+
+
+@pytest.mark.parametrize("state", RECOMPUTE_STATES, ids=RECOMPUTE_IDS)
+def test_not_started_and_released_not_started(state):
+    status, suspended_from, unstarted, released = state
+    assert not_started(status, suspended_from) is unstarted
+    assert released_not_started(status, suspended_from) is released
+
+
+@pytest.mark.parametrize("state", RECOMPUTE_STATES, ids=RECOMPUTE_IDS)
+@pytest.mark.parametrize("pinned", [False, True], ids=["thuong", "gan-tay"])
+def test_maintenance_takes_every_unstarted_order_of_the_rtg(state, pinned):
+    """RTG bảo trì: mọi lệnh chưa bắt đầu của nó, kể cả gán tay và chưa phát hành;
+    block làm việc không quan trọng."""
+    status, suspended_from, unstarted, _ = state
+    assert (
+        _needs(
+            ON_MAINTENANCE,
+            status,
+            suspended_from,
+            rtg_id=7,
+            pinned=pinned,
+            work_block=None,
+        )
+        is unstarted
+    )
+
+
+@pytest.mark.parametrize("rtg_id", [None, 8], ids=["chua-co", "rtg-khac"])
+def test_maintenance_skips_orders_of_other_rtgs(rtg_id):
+    assert _needs(ON_MAINTENANCE, rtg_id=rtg_id) is False
+
+
+@pytest.mark.parametrize("state", RECOMPUTE_STATES, ids=RECOMPUTE_IDS)
+@pytest.mark.parametrize(
+    ("scope", "rtg_id"),
+    [(BACK_ACTIVE, None), (BLOCKS_MOVED, None), (BLOCKS_MOVED, 7)],
+    ids=["hoat-dong", "doi-block-chua-co-rtg", "doi-block-co-rtg"],
+)
+def test_active_and_blocks_take_released_unstarted_orders_only(state, scope, rtg_id):
+    """RTG về hoạt động, đổi block: chỉ lệnh đã phát hành, chưa bắt đầu (lệnh chưa
+    phát hành chọn RTG lúc phát hành)."""
+    status, suspended_from, _, released = state
+    assert _needs(scope, status, suspended_from, rtg_id=rtg_id) is released
+
+
+@pytest.mark.parametrize(
+    "scope",
+    [BACK_ACTIVE, BLOCKS_MOVED],
+    ids=["hoat-dong", "doi-block"],
+)
+def test_active_and_blocks_skip_pinned_orders_and_other_blocks(scope):
+    assert _needs(scope, pinned=True) is False
+    assert _needs(scope, work_block=6) is False
+    assert _needs(scope, work_block=None) is False
+
+
+def test_back_to_active_only_takes_orders_without_rtg():
+    assert _needs(BACK_ACTIVE, rtg_id=None) is True
+    assert _needs(BACK_ACTIVE, rtg_id=8) is False
+    assert _needs(BACK_ACTIVE, rtg_id=7) is False

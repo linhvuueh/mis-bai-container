@@ -75,6 +75,16 @@ là nơi duy nhất ngoài `reset_e2e_containers` gọi `yard.place`/`move`/`rem
 `cause = CORRECTION`. Lệnh giữ chỗ ở ô đích sửa bị nhả ô và tạm dừng `HC_1`, lệnh mất
 chỗ tựa bị tạm dừng `HC_2`, lệnh của container được đánh dấu lấy đi lại và gỡ lý do
 "Container không đúng vị trí", rồi `on_facts_changed`.
+
+RTG bảo trì và tính lại RTG (story 4.10): `set_equipment_status_core` và
+`assign_rtg_blocks_core` khóa `(RTG_ASSIGNMENT, 0)`, rồi dòng các lệnh có thể bị tính
+lại (id tăng), rồi Equipment; sau khi ghi `catalog` thì đọc lại tập lệnh và khóa NOWAIT
+phần thêm. Hai hook `after_rtg_status_change`/`after_rtg_blocks_change` tính lại RTG
+cho lệnh chưa bắt đầu (`_recompute_rtgs`; tập lệnh ở `order_rules.needs_rtg_recompute`):
+RTG bảo trì thì lệnh của nó (kể cả gán tay, bỏ pin) mất RTG hoặc sang RTG đang phụ
+trách block; RTG về hoạt động hay block đổi RTG thì lệnh đã phát hành không gán tay
+nhận RTG mới. Mỗi lệnh đổi một nhật ký `WORK_ORDER_RTG_RECOMPUTE`; lần đổi RTG cũng
+xóa `target_change`.
 """
 
 from __future__ import annotations
@@ -302,28 +312,33 @@ def update_equipment(
 
 
 def after_rtg_status_change(
+    actor: Actor,
     rtg_id: int,
     status: equipment_rules.EquipmentStatus,
+    orders: Mapping[int, WorkOrder],
 ) -> None:
-    """Chỗ gắn phản ứng của Epic 4 (story 4.10) khi một RTG đổi trạng thái.
+    """Phản ứng của Epic 4 (story 4.10) khi một RTG đổi trạng thái: tính lại RTG cho
+    các lệnh chưa bắt đầu bị ảnh hưởng.
 
     `set_equipment_status_core` gọi hàm này sau khi đã ghi trạng thái mới của RTG
-    `rtg_id`, cùng transaction, chỉ với RTG, không với STS. Phản ứng của 4.10: RTG
-    chuyển MAINTENANCE thì trả các lệnh chưa làm của nó về hàng đợi và tính lại RTG cho
-    các lệnh đó; RTG về ACTIVE thì tính lại RTG cho lệnh đang chờ ở các block nó phụ
-    trách. Ném DomainError thì cả lần đổi trạng thái rollback.
+    `rtg_id`, cùng transaction, chỉ với RTG, không với STS. `orders`: các lệnh có thể
+    thuộc tập cần tính lại, đã khóa dòng (`FOR UPDATE`) trong transaction này.
+    - RTG chuyển `MAINTENANCE`: mọi lệnh chưa bắt đầu có `rtg_id` là RTG này, kể cả
+      lệnh gán tay (bỏ pin), được tính lại; lệnh đã phát hành thường không còn RTG và
+      hiện ở "Cần xử lý" (`NO_RTG`), lệnh chưa phát hành chọn RTG lúc phát hành.
+    - RTG về `ACTIVE`: lệnh đã phát hành, chưa bắt đầu, không gán tay, chưa có RTG, ở
+      các block RTG này phụ trách được tính lại (nhận RTG này).
+    Lệnh `IN_PROGRESS` hay tạm dừng khi đang làm giữ nguyên RTG. Mỗi lệnh đổi: một
+    nhật ký `WORK_ORDER_RTG_RECOMPUTE` (`_recompute_rtgs`). Ném DomainError thì cả lần
+    đổi trạng thái rollback.
 
-    Khóa: lúc gọi hook, transaction đang giữ khóa dòng Equipment của RTG này (bước 4 của
-    thứ tự khóa ở `common/locks.py`). Hook KHÔNG được lấy khóa nào đứng trước khóa đó
-    trong thứ tự (đảo thứ tự là deadlock):
-    - `(RTG_ASSIGNMENT, 0)` (bước 1), để tập block của RTG không đổi giữa chừng;
-    - `(BLOCK, block_id)` (bước 2) của các block RTG phụ trách;
-    - khóa dòng lệnh / Container (bước 3).
-    4.10 cần các khóa đó thì lấy trong `set_equipment_status_core`, trước
-    `lock_equipment_rows` (tức trước `_lock_equipment`), rồi hook chỉ dùng chúng.
-
-    Story 2.2 chưa có lệnh nên không làm gì. Block phụ trách giữ nguyên khi RTG bảo trì.
+    Khóa: lúc gọi hook, transaction đang giữ `(RTG_ASSIGNMENT, 0)`, khóa dòng các lệnh
+    trong `orders` và khóa dòng Equipment của RTG này (thứ tự ở `common/locks.py`).
+    Hook không lấy khóa nào đứng trước khóa dòng Equipment; chọn RTG chỉ khóa thêm
+    Equipment `FOR SHARE` (`share_block_rtgs`). Block phụ trách giữ nguyên khi RTG bảo
+    trì.
     """
+    _recompute_rtgs(actor, _status_scope(rtg_id, status), orders)
 
 
 def set_equipment_status_core(
@@ -334,13 +349,39 @@ def set_equipment_status_core(
     """Chuyển thiết bị sang ACTIVE hoặc MAINTENANCE. Không cần lý do. RTG bảo trì vẫn
     giữ block phụ trách.
 
-    Thứ tự: không có thiết bị thì 404; khóa dòng Equipment; đang ở đúng trạng thái
-    `status` thì 409 `INVALID_TRANSITION` ("… đang bảo trì." / "… đang hoạt động."); ghi
-    qua `catalog.services` (`version` + 1, nhật ký `EQUIPMENT_STATUS` trước/sau); với
-    RTG thì gọi `after_rtg_status_change`. Bị từ chối thì không ghi gì.
+    Thứ tự (AD-28, `common/locks.py`):
+    1. khóa advisory `(RTG_ASSIGNMENT, 0)`: tập block của RTG không đổi giữa chừng;
+    2. không có thiết bị thì 404; với RTG, đọc (chưa khóa) tập lệnh có thể phải tính
+       lại (`_recompute_candidates`);
+    3. khóa dòng các lệnh đó `FOR UPDATE`, theo id tăng;
+    4. khóa dòng Equipment theo id đọc ở bước 2 (không tra lại mã; dòng đã bị xóa
+       thì 404);
+    5. đang ở đúng trạng thái `status` thì 409 `INVALID_TRANSITION` ("… đang bảo
+       trì." / "… đang hoạt động.");
+    6. ghi qua `catalog.services` (`version` + 1, nhật ký `EQUIPMENT_STATUS`
+       trước/sau);
+    7. với RTG: đọc lại tập lệnh; lệnh mới xuất hiện (vd. một lần phát hành vừa chọn
+       RTG này rồi commit) thì khóa NOWAIT (`_lock_orders_nowait`; bận thì
+       `@entrypoint` chạy lại cả lời gọi);
+    8. với RTG: gọi `after_rtg_status_change` với các lệnh đã khóa.
+    Bị từ chối thì không ghi gì.
     """
     require_transaction()
-    equipment = _lock_equipment(code)
+    advisory_xact_lock(LockNamespace.RTG_ASSIGNMENT, RTG_ASSIGNMENT_KEY)
+    equipment_id = catalog_services.find_equipment_id(code)
+    if equipment_id is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    is_rtg = (
+        catalog_services.get_equipment(equipment_id).type
+        is equipment_rules.EquipmentType.RTG
+    )
+    scope = _status_scope(equipment_id, status) if is_rtg else None
+    orders = {} if scope is None else _lock_recompute_orders(scope)
+    # Khóa theo id đã đọc ở bước 2 (không tra lại mã): một lần đổi mã đồng thời không
+    # làm khóa nhầm dòng sau khi tập lệnh đã tính theo `equipment_id`.
+    equipment = catalog_services.lock_equipment_rows([equipment_id]).get(equipment_id)
+    if equipment is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
     if equipment.status == status:
         raise DomainError(
             ErrorCode.INVALID_TRANSITION,
@@ -349,8 +390,9 @@ def set_equipment_status_core(
             ),
         )
     catalog_services.write_equipment_status_core(actor, equipment, status)
-    if equipment.type is equipment_rules.EquipmentType.RTG:
-        after_rtg_status_change(equipment.id, status)
+    if scope is not None:
+        orders = _lock_recompute_extra(scope, orders)
+        after_rtg_status_change(actor, equipment.id, status, orders)
     return catalog_services.get_equipment(equipment.id)
 
 
@@ -371,27 +413,28 @@ def set_equipment_status(
 
 
 def after_rtg_blocks_change(
+    actor: Actor,
     block_rtgs: Mapping[int, tuple[int | None, int | None]],
+    orders: Mapping[int, WorkOrder],
 ) -> None:
-    """Chỗ gắn phản ứng của Epic 4 (story 4.10) khi tập block của RTG đổi.
+    """Phản ứng của Epic 4 (story 4.10) khi tập block của RTG đổi: tính lại RTG cho lệnh
+    đã phát hành, chưa bắt đầu, không gán tay, có block làm việc thuộc các block đổi
+    RTG.
 
     `assign_rtg_blocks_core` gọi hàm này sau khi đã ghi, cùng transaction.
     `block_rtgs`: id block -> (id RTG cũ, id RTG mới), None là không có RTG; chỉ các
-    block đổi RTG. Phản ứng của 4.10: trả các lệnh chưa làm của RTG cũ trong những block
-    đó về hàng đợi và tính lại RTG cho chúng. Ném DomainError thì cả lần gán rollback.
+    block đổi RTG. `orders`: các lệnh có thể thuộc tập cần tính lại, đã khóa dòng
+    (`FOR UPDATE`). Lệnh nhận RTG mới phụ trách block (nếu `ACTIVE`), hoặc không còn
+    RTG và hiện ở "Cần xử lý" (`NO_RTG`). Lệnh gán tay giữ RTG; lệnh `IN_PROGRESS` hay
+    tạm dừng khi đang làm giữ RTG. Mỗi lệnh đổi: một nhật ký
+    `WORK_ORDER_RTG_RECOMPUTE`. Ném DomainError thì cả lần gán rollback.
 
-    Khóa: lúc gọi hook, transaction đang giữ `(RTG_ASSIGNMENT, 0)` (bước 1 của thứ tự
-    khóa ở `common/locks.py`), khóa dòng Equipment của các RTG đổi tập block và khóa
-    dòng các Block đổi RTG (bước 4). Hook KHÔNG được lấy khóa nào đứng trước khóa dòng
-    Equipment trong thứ tự (đảo thứ tự là deadlock):
-    - `(BLOCK, block_id)` (bước 2) của các block đổi RTG;
-    - khóa dòng lệnh / Container (bước 3).
-    4.10 cần các khóa đó thì lấy trong `assign_rtg_blocks_core`, sau
-    `(RTG_ASSIGNMENT, 0)` và trước `lock_equipment_rows` (lúc đó kế hoạch đã cho biết
-    block nào đổi RTG), rồi hook chỉ dùng chúng.
-
-    Story 2.2 chưa có lệnh nên không làm gì.
+    Khóa: lúc gọi hook, transaction đang giữ `(RTG_ASSIGNMENT, 0)`, khóa dòng các lệnh
+    trong `orders`, khóa dòng Equipment của các RTG đổi tập block và khóa dòng các
+    Block đổi RTG (thứ tự ở `common/locks.py`). Hook không lấy khóa nào đứng trước khóa
+    dòng Equipment; chọn RTG chỉ khóa thêm Equipment `FOR SHARE`.
     """
+    _recompute_rtgs(actor, _blocks_scope(block_rtgs), orders)
 
 
 def assign_rtg_blocks_core(
@@ -406,18 +449,22 @@ def assign_rtg_blocks_core(
     tập mới thì không còn RTG (tập rỗng là bỏ gán hết). Mỗi block đổi RTG:
     `rtg_version` + 1. Mỗi RTG đổi tập block (cả RTG mất block): `version` + 1 và một
     nhật ký `EQUIPMENT_BLOCKS` với danh sách block trước/sau. Tập không đổi thì không
-    ghi gì (`version` giữ nguyên).
+    ghi gì (`version` giữ nguyên). Lệnh ở các block đổi RTG được tính lại RTG
+    (`after_rtg_blocks_change`, story 4.10).
 
     Thứ tự:
     1. khóa advisory `(RTG_ASSIGNMENT, 0)`: mọi lần gán chạy lần lượt;
     2. không có thiết bị mang mã `code` thì 404 `NOT_FOUND`;
     3. đọc RTG phụ trách của mọi block (không lần gán nào khác đổi được khi đang giữ
        khóa ở bước 1) và lập kế hoạch;
-    4. khóa dòng Equipment của RTG này và các RTG mất block, theo id tăng, rồi:
+    4. đọc (chưa khóa) rồi khóa dòng các lệnh có thể phải tính lại ở các block đổi RTG
+       (`plan.moves`), `FOR UPDATE` theo id tăng (WorkOrder trước `catalog`, AD-28);
+    5. khóa dòng Equipment của RTG này và các RTG mất block, theo id tăng, rồi:
        STS thì 409 `INVALID_TRANSITION`; `version` cũ thì 409 `STALE_VERSION`; mã block
        không có trong bãi thì 422 `VALIDATION_ERROR` ở `blocks`;
-    5. khóa dòng các block đổi RTG, theo id tăng (Equipment trước Block, AD-28);
-    6. ghi qua `catalog.services`, rồi gọi `after_rtg_blocks_change`.
+    6. khóa dòng các block đổi RTG, theo id tăng (Equipment trước Block, AD-28);
+    7. ghi qua `catalog.services`; đọc lại tập lệnh, lệnh mới xuất hiện thì khóa NOWAIT
+       (`_lock_orders_nowait`); rồi gọi `after_rtg_blocks_change`.
 
     Hai lần gán đồng thời đi lần lượt nhờ khóa ở bước 1: lần sau thấy version mới nên
     nhận 409 `STALE_VERSION` nếu gửi version cũ. Bị từ chối thì không ghi gì.
@@ -436,6 +483,11 @@ def assign_rtg_blocks_core(
         chosen,
         {block_code: block.rtg_id for block_code, block in blocks.items()},
     )
+    scope = order_rules.RtgRecompute(
+        event=order_rules.RtgEvent.BLOCKS,
+        blocks=frozenset(blocks[block_code].id for block_code in plan.moves),
+    )
+    orders = _lock_recompute_orders(scope) if scope.blocks else {}
 
     equipment = catalog_services.lock_equipment_rows({rtg_id, *plan.rtg_blocks})
     rtg = equipment.get(rtg_id)
@@ -472,8 +524,11 @@ def assign_rtg_blocks_core(
         for changed_id, (before, after) in sorted(plan.rtg_blocks.items())
     ]
     catalog_services.write_rtg_assignment_core(actor, moves, changes)
+    orders = _lock_recompute_extra(scope, orders) if scope.blocks else orders
     after_rtg_blocks_change(
+        actor,
         {move.block.id: (move.block.rtg_id, move.rtg_id) for move in moves},
+        orders,
     )
     return catalog_services.list_equipment()
 
@@ -2118,28 +2173,51 @@ def _release_blocker(order: WorkOrder) -> order_rules.Reason | None:
     return None
 
 
+def _work_block_ids(orders: Iterable[WorkOrder]) -> dict[int, int | None]:
+    """Block làm việc (`order_rules.work_block`) theo id lệnh: block nguồn là block của
+    claim `OCCUPIED` của container (chỉ đọc cho loại làm việc ở block nguồn), block
+    đích là block của ô đích; None khi lệnh không có block đó. Không khóa; số câu SQL
+    không tăng theo số lệnh (trừ một câu mỗi mã block nguồn khác nhau)."""
+    orders = list(orders)
+    slots = yard_services.occupied_slots(
+        order.container_id
+        for order in orders
+        if order_rules.OrderKind(order.kind) in order_rules.SOURCE_BLOCK_KINDS
+    )
+    block_ids = {
+        code: catalog_services.find_block_id(code)
+        for code in sorted({slot.block_code for slot in slots.values()})
+    }
+    result: dict[int, int | None] = {}
+    for order in orders:
+        slot = slots.get(order.container_id)
+        result[order.pk] = order_rules.work_block(
+            order_rules.OrderKind(order.kind),
+            source=None if slot is None else block_ids[slot.block_code],
+            target=order.target_block_id,
+        )
+    return result
+
+
+def _work_block_id(order: WorkOrder) -> int | None:
+    """Block làm việc của một lệnh (`_work_block_ids`)."""
+    return _work_block_ids([order])[order.pk]
+
+
 def _pick_rtg(order: WorkOrder) -> int | None:
-    """RTG của lệnh lúc phát hành (`order_rules.pick_rtg`): block nguồn là block của
-    claim `OCCUPIED` của container, block đích là block của ô đích; RTG phụ trách và
-    trạng thái đọc qua `catalog.share_block_rtgs` (Equipment `FOR SHARE`, sau khóa
-    Container, AD-28 bước 4). Lệnh `rtg_pinned` giữ nguyên RTG."""
-    kind = order_rules.OrderKind(order.kind)
+    """RTG của lệnh (`order_rules.pick_rtg`) theo block làm việc (`_work_block_id`);
+    RTG phụ trách và trạng thái đọc qua `catalog.share_block_rtgs` (Equipment `FOR
+    SHARE`, sau khóa Container, AD-28 bước 4), nên thấy trạng thái mới khi cùng
+    transaction đã ghi `catalog` (story 4.10). Lệnh `rtg_pinned` giữ nguyên RTG."""
     if order.rtg_pinned:
         return order.rtg_id
-    source_slot = yard_services.occupied_slots([order.container_id]).get(
-        order.container_id,
-    )
-    source = (
-        None
-        if source_slot is None
-        else catalog_services.find_block_id(source_slot.block_code)
-    )
-    target = order.target_block_id
-    block = order_rules.work_block(kind, source=source, target=target)
+    block = _work_block_id(order)
+    # `block` đã là block làm việc: đưa vào cả hai chỗ, `pick_rtg` chọn đúng chỗ theo
+    # loại lệnh.
     return order_rules.pick_rtg(
-        kind,
-        source=source,
-        target=target,
+        order_rules.OrderKind(order.kind),
+        source=block,
+        target=block,
         block_rtgs=catalog_services.share_block_rtgs([] if block is None else [block]),
         current=order.rtg_id,
         pinned=order.rtg_pinned,
@@ -3745,6 +3823,175 @@ def ack_target(
 ) -> WorkOrderSummary:
     """Vỏ `@entrypoint` của `ack_target_core`."""
     return ack_target_core(actor, order_id, target_version)
+
+
+# ---------------------------------------------------------------------------
+# Tính lại RTG khi RTG chuyển bảo trì, về hoạt động hoặc đổi block phụ trách (story
+# 4.10; FR-03, AD-4, AD-9, AD-28). Hai hàm lõi của thiết bị khóa lệnh, hai hook gọi
+# `_recompute_rtgs`.
+# ---------------------------------------------------------------------------
+
+ACTION_WORK_ORDER_RTG_RECOMPUTE = "WORK_ORDER_RTG_RECOMPUTE"
+
+
+def _status_scope(
+    rtg_id: int,
+    status: equipment_rules.EquipmentStatus,
+) -> order_rules.RtgRecompute:
+    """Phạm vi tính lại khi RTG `rtg_id` chuyển sang `status`: bảo trì thì lệnh của RTG
+    đó; hoạt động thì lệnh chưa có RTG ở các block RTG đó phụ trách (đọc sau khóa
+    `(RTG_ASSIGNMENT, 0)`, nên tập block không đổi tới hết transaction)."""
+    if equipment_rules.EquipmentStatus(status) is (
+        equipment_rules.EquipmentStatus.MAINTENANCE
+    ):
+        return order_rules.RtgRecompute(
+            event=order_rules.RtgEvent.MAINTENANCE,
+            rtg_id=rtg_id,
+        )
+    return order_rules.RtgRecompute(
+        event=order_rules.RtgEvent.ACTIVE,
+        rtg_id=rtg_id,
+        blocks=frozenset(
+            block.id
+            for block in catalog_services.list_block_rtgs()
+            if block.rtg_id == rtg_id
+        ),
+    )
+
+
+def _blocks_scope(
+    block_rtgs: Mapping[int, tuple[int | None, int | None]],
+) -> order_rules.RtgRecompute:
+    """Phạm vi tính lại khi các block trong `block_rtgs` đổi RTG phụ trách."""
+    return order_rules.RtgRecompute(
+        event=order_rules.RtgEvent.BLOCKS,
+        blocks=frozenset(block_rtgs),
+    )
+
+
+def _recompute_matches(
+    scope: order_rules.RtgRecompute,
+    orders: Iterable[WorkOrder],
+) -> list[WorkOrder]:
+    """Các lệnh trong `orders` thuộc tập cần tính lại của `scope`
+    (`order_rules.needs_rtg_recompute`), theo id tăng. Block làm việc chỉ đọc khi sự
+    kiện cần (`ACTIVE`, `BLOCKS`)."""
+    orders = sorted(orders, key=lambda order: order.pk)
+    work_blocks = (
+        {}
+        if scope.event is order_rules.RtgEvent.MAINTENANCE
+        else _work_block_ids(orders)
+    )
+    return [
+        order
+        for order in orders
+        if order_rules.needs_rtg_recompute(
+            scope,
+            status=order_rules.OrderStatus(order.status),
+            suspended_from=(
+                None
+                if order.suspended_from is None
+                else order_rules.OrderStatus(order.suspended_from)
+            ),
+            rtg_id=order.rtg_id,
+            pinned=order.rtg_pinned,
+            work_block=work_blocks.get(order.pk),
+        )
+    ]
+
+
+def _recompute_candidates(scope: order_rules.RtgRecompute) -> set[int]:
+    """Id các lệnh thuộc tập cần tính lại của `scope`, đọc không khóa (lọc thô bằng SQL
+    rồi lọc đúng bằng `_recompute_matches`)."""
+    rows = WorkOrder.objects.filter(
+        status__in=[status.value for status in order_rules.ACTIVE],
+    )
+    if scope.event is order_rules.RtgEvent.MAINTENANCE:
+        rows = rows.filter(rtg_id=scope.rtg_id)
+    else:
+        rows = rows.filter(
+            rtg_pinned=False,
+            status__in=[
+                order_rules.OrderStatus.RELEASED.value,
+                order_rules.OrderStatus.SUSPENDED.value,
+            ],
+        )
+        if scope.event is order_rules.RtgEvent.ACTIVE:
+            rows = rows.filter(rtg__isnull=True)
+    return {order.pk for order in _recompute_matches(scope, rows)}
+
+
+def _lock_recompute_orders(scope: order_rules.RtgRecompute) -> dict[int, WorkOrder]:
+    """Lượt khóa một (AD-28, `common/locks.py` bước 1c): khóa dòng các lệnh đọc được
+    của tập cần tính lại (`_recompute_candidates`), `FOR UPDATE` theo id tăng; bên gọi
+    làm việc này trước khi khóa dòng Equipment."""
+    ids = sorted(_recompute_candidates(scope))
+    if not ids:
+        return {}
+    return {
+        order.pk: order
+        for order in WorkOrder.objects.select_for_update()
+        .filter(pk__in=ids)
+        .order_by("pk")
+    }
+
+
+def _lock_recompute_extra(
+    scope: order_rules.RtgRecompute,
+    locked: Mapping[int, WorkOrder],
+) -> dict[int, WorkOrder]:
+    """Lượt khóa hai, sau khi đã giữ Equipment `FOR UPDATE` và ghi `catalog`: đọc lại
+    tập cần tính lại; lệnh mới xuất hiện (vd. một lần phát hành vừa chọn RTG rồi
+    commit) thì khóa NOWAIT (`_lock_orders_nowait`; bận thì `@entrypoint` chạy lại cả
+    lời gọi). Trả mọi lệnh đã khóa của hai lượt."""
+    extra = _recompute_candidates(scope) - set(locked)
+    return {**locked, **_lock_orders_nowait(extra)}
+
+
+def _recompute_rtgs(
+    actor: Actor,
+    scope: order_rules.RtgRecompute,
+    orders: Mapping[int, WorkOrder],
+) -> None:
+    """Tính lại RTG cho các lệnh đã khóa `orders` còn thuộc tập của `scope` (lọc lại
+    theo dữ liệu trong khóa: lệnh vừa `IN_PROGRESS` hay vừa được chuyển RTG thì bỏ).
+    Không lấy khóa dòng nào mới ngoài Equipment `FOR SHARE` của lần chọn RTG."""
+    for order in _recompute_matches(scope, orders.values()):
+        _recompute_rtg(actor, order)
+
+
+def _recompute_rtg(actor: Actor, order: WorkOrder) -> None:
+    """Tính lại RTG của một lệnh đã khóa.
+
+    Lệnh gán tay (chỉ có trong tập khi RTG của nó chuyển bảo trì) bỏ pin. RTG mới: lệnh
+    chưa phát hành không có RTG (chọn lúc phát hành); lệnh đã phát hành chọn qua
+    `_pick_rtg` (đọc trạng thái và RTG phụ trách mới, cùng transaction). Chỉ ghi khi
+    `rtg_id` hoặc `rtg_pinned` đổi: `rtg_id` mới (có thể rỗng), `rtg_pinned`, xóa
+    `target_change` khi đổi RTG (Lái RTG mới chưa từng biết ô cũ), `version` + 1, nhật
+    ký `WORK_ORDER_RTG_RECOMPUTE` (trước/sau, không lý do)."""
+    unpin = order.rtg_pinned
+    status = order_rules.OrderStatus(order.status)
+    before = _audit_state(order)
+    order.rtg_pinned = False
+    new_rtg = None if status in order_rules.UNRELEASED else _pick_rtg(order)
+    if new_rtg == order.rtg_id and not unpin:
+        return
+    fields = ["rtg", "rtg_pinned", "version"]
+    if new_rtg != order.rtg_id:
+        order.rtg_id = new_rtg
+        order.target_change = None
+        fields.append("target_change")
+    order.version += 1
+    _save(order, *fields)
+    audit_services.record(
+        actor,
+        action=ACTION_WORK_ORDER_RTG_RECOMPUTE,
+        object_type=AUDIT_OBJECT_WORK_ORDER,
+        object_id=order.pk,
+        object_code=order.code,
+        before=before,
+        after=_audit_state(order),
+    )
 
 
 # ---------------------------------------------------------------------------

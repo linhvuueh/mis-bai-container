@@ -195,7 +195,11 @@ def test_same_set_is_200_without_version_bump_or_audit(admin, monkeypatch, chose
     create_equipment("RTG-07", blocks=("F5", "F6"))
     before = (equipment_state(), block_rtg_state())
     calls: list[Any] = []
-    monkeypatch.setattr(services, "after_rtg_blocks_change", calls.append)
+    monkeypatch.setattr(
+        services,
+        "after_rtg_blocks_change",
+        lambda actor, block_rtgs, orders: calls.append(block_rtgs),
+    )
 
     response = assign(admin, "RTG-07", chosen)
 
@@ -491,18 +495,24 @@ def test_row_locks_are_taken_in_ascending_id_order(admin):
 # ---------------------------------------------------------------------------
 
 
-def test_blocks_hook_gets_old_and_new_rtg_while_the_lock_is_held(admin, monkeypatch):
-    """Hook nhận id block -> (id RTG cũ, id RTG mới) của các block đổi RTG: 4.10 cần
-    RTG cũ để trả lệnh của nó về hàng đợi."""
+def test_blocks_hook_gets_old_and_new_rtg_while_the_lock_is_held(
+    admin,
+    dispatcher,
+    monkeypatch,
+):
+    """Hook nhận tác nhân, id block -> (id RTG cũ, id RTG mới) của các block đổi RTG
+    và các lệnh đã khóa (ở đây không có lệnh nào), khi khóa vẫn đang giữ."""
     rtg_07 = create_equipment("RTG-07", blocks=("F5", "F6"))
     rtg_08 = create_equipment("RTG-08")
     ids = dict(Block.objects.values_list("code", "pk"))
     seen: list[Any] = []
 
-    def hook(block_rtgs):
+    def hook(actor, block_rtgs, orders):
         seen.append(
             (
+                actor.id,
                 dict(block_rtgs),
+                dict(orders),
                 blocks_of("RTG-08"),
                 other_connection_can_take(LockNamespace.RTG_ASSIGNMENT, 0),
             ),
@@ -514,7 +524,9 @@ def test_blocks_hook_gets_old_and_new_rtg_while_the_lock_is_held(admin, monkeypa
 
     assert seen == [
         (
+            dispatcher.pk,
             {ids["F6"]: (rtg_07.pk, rtg_08.pk), ids["F7"]: (None, rtg_08.pk)},
+            {},
             ["F6", "F7"],
             False,
         ),
@@ -527,7 +539,7 @@ def test_blocks_hook_reports_unassigned_blocks_with_none_as_new(admin, monkeypat
     monkeypatch.setattr(
         services,
         "after_rtg_blocks_change",
-        lambda block_rtgs: calls.append(dict(block_rtgs)),
+        lambda actor, block_rtgs, orders: calls.append(dict(block_rtgs)),
     )
 
     assign(admin, "RTG-07", [])
@@ -539,7 +551,7 @@ def test_blocks_hook_refusal_saves_nothing(admin, monkeypatch):
     create_equipment("RTG-07", blocks=("F5",))
     before = (equipment_state(), block_rtg_state())
 
-    def refuse(block_rtgs):
+    def refuse(actor, block_rtgs, orders):
         raise DomainError(ErrorCode.BLOCKS_BUSY)
 
     monkeypatch.setattr(services, "after_rtg_blocks_change", refuse)
@@ -551,8 +563,16 @@ def test_blocks_hook_refusal_saves_nothing(admin, monkeypatch):
     assert not AuditEntry.objects.exists()
 
 
-def test_the_empty_blocks_hook_does_nothing():
-    services.after_rtg_blocks_change({1: (None, 2), 3: (2, None)})
+def test_blocks_hook_without_orders_writes_nothing(dispatcher):
+    """Không có lệnh nào đã khóa thì hook không ghi gì (phản ứng thật của 4.10 có test
+    ở `test_rtg_recompute.py`)."""
+    services.after_rtg_blocks_change(
+        user_actor(dispatcher),
+        {1: (None, 2), 3: (2, None)},
+        {},
+    )
+
+    assert not AuditEntry.objects.exists()
 
 
 # ---------------------------------------------------------------------------

@@ -36,6 +36,10 @@ trong bãi; `choose_slot_reasons` là các lý do được gỡ), "Chuyển RTG"
 (`reassign_error` và các câu lỗi), "Đã xem" (`TARGET_NOT_ACKED_MESSAGE`,
 `RECORDS_TARGET_CHANGE`).
 
+Story 4.10: tập lệnh cần tính lại RTG khi RTG chuyển bảo trì, về hoạt động hoặc đổi
+block phụ trách (`RtgEvent`, `RtgRecompute`, `needs_rtg_recompute`; `not_started`,
+`released_not_started`).
+
 Python thuần: không import django.
 """
 
@@ -866,3 +870,85 @@ def pick_rtg[B](  # noqa: PLR0913 (đủ dữ kiện của một lần chọn, g
     if EquipmentStatus(status) is not EquipmentStatus.ACTIVE:
         return None
     return rtg_id
+
+
+# ---------------------------------------------------------------------------
+# Tính lại RTG khi RTG đổi trạng thái hoặc đổi block phụ trách (story 4.10, AD-9).
+# ---------------------------------------------------------------------------
+
+
+class RtgEvent(StrEnum):
+    """Sự kiện làm tính lại RTG: RTG chuyển bảo trì, RTG về hoạt động, đổi RTG phụ
+    trách block."""
+
+    MAINTENANCE = "MAINTENANCE"
+    ACTIVE = "ACTIVE"
+    BLOCKS = "BLOCKS"
+
+
+@dataclass(frozen=True, slots=True)
+class RtgRecompute:
+    """Phạm vi một lần tính lại: sự kiện, RTG đổi trạng thái (`MAINTENANCE`,
+    `ACTIVE`), và tập block liên quan: block RTG đó phụ trách (`ACTIVE`) hoặc các block
+    đổi RTG (`BLOCKS`)."""
+
+    event: RtgEvent
+    rtg_id: int | None = None
+    blocks: frozenset[int] = frozenset()
+
+
+def not_started(current: OrderStatus, suspended_from: OrderStatus | None) -> bool:
+    """Lệnh chưa bắt đầu và chưa kết thúc (`reassign_error` trả None): `PLANNING`,
+    `PENDING_APPROVAL`, `RELEASED`, `SUSPENDED` tạm dừng khi chưa làm. `IN_PROGRESS`
+    và lệnh tạm dừng khi đang làm giữ RTG."""
+    return reassign_error(current, suspended_from) is None
+
+
+def released_not_started(
+    current: OrderStatus,
+    suspended_from: OrderStatus | None,
+) -> bool:
+    """Lệnh đã phát hành, chưa bắt đầu: `RELEASED`, hoặc `SUSPENDED` có
+    `suspended_from = RELEASED`. Lệnh chưa phát hành được chọn RTG lúc phát hành."""
+    current = OrderStatus(current)
+    if current is OrderStatus.RELEASED:
+        return True
+    return (
+        current is OrderStatus.SUSPENDED
+        and suspended_from is not None
+        and OrderStatus(suspended_from) is OrderStatus.RELEASED
+    )
+
+
+def needs_rtg_recompute(  # noqa: PLR0913 (đủ dữ kiện của một lệnh, gọi bằng tên)
+    scope: RtgRecompute,
+    *,
+    status: OrderStatus,
+    suspended_from: OrderStatus | None,
+    rtg_id: int | None,
+    pinned: bool,
+    work_block: int | None,
+) -> bool:
+    """Lệnh có thuộc tập cần tính lại RTG của `scope` không.
+
+    - `MAINTENANCE` (RTG X chuyển bảo trì): mọi lệnh chưa bắt đầu (`not_started`) có
+      `rtg_id = X`, kể cả lệnh `pinned` (lệnh đó bỏ pin).
+    - `ACTIVE` (RTG X về hoạt động): lệnh đã phát hành, chưa bắt đầu
+      (`released_not_started`), không `pinned`, chưa có RTG, block làm việc thuộc
+      block của X.
+    - `BLOCKS` (đổi RTG phụ trách block): lệnh đã phát hành, chưa bắt đầu, không
+      `pinned`, block làm việc thuộc các block đổi RTG.
+    `work_block`: block làm việc của lệnh (`work_block`); không dùng ở `MAINTENANCE`.
+    """
+    event = RtgEvent(scope.event)
+    if event is RtgEvent.MAINTENANCE:
+        return (
+            scope.rtg_id is not None
+            and rtg_id == scope.rtg_id
+            and not_started(status, suspended_from)
+        )
+    if pinned or not released_not_started(status, suspended_from):
+        return False
+    if work_block is None or work_block not in scope.blocks:
+        return False
+    return event is RtgEvent.BLOCKS or rtg_id is None

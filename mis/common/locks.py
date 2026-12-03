@@ -24,8 +24,11 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    `yard.services.lock_containers_blocks`);
 4. khóa dòng của `catalog`: dòng Equipment, rồi dòng Block, rồi dòng VesselVisit, mỗi
    loại theo id tăng dần (`catalog.services.lock_equipment_rows`,
-   `lock_block_rtg_rows`, `lock_vessel_visit_row`; AD-28). Chọn RTG lúc phát hành lệnh
-   khóa Equipment `FOR SHARE` (`catalog.services.share_block_rtgs`, story 4.2 phần B);
+   `lock_block_rtg_rows`, `lock_vessel_visit_row`; AD-28). Khóa Equipment `FOR SHARE`:
+   chọn RTG lúc phát hành lệnh (`catalog.services.share_block_rtgs`, story 4.2 phần
+   B), "Chuyển RTG" (`share_equipment_rows`, story 4.8), và chọn RTG khi tính lại RTG
+   trong hook của story 4.10 (xem dưới: lúc đó đã giữ `FOR UPDATE` dòng Equipment
+   khác);
 5. khóa `ADMIN_SET` sau cùng.
 Khóa dòng khác (vd. dòng User) đứng trước `ADMIN_SET`. Khóa dòng WorkOrder (Epic 4,
 bước 1c) và VesselPlan (Epic 6, ngay trước WorkOrder) đứng trước khóa block (AD-28),
@@ -36,7 +39,24 @@ nào đứng trước nó: `(RTG_ASSIGNMENT, 0)`, `(BLOCK, id)`, khóa dòng l�
 VesselPlan, WorkOrder. Cần các khóa đó thì lấy trong hàm lõi, trước khóa dòng
 `catalog`:
 - `operations.services.after_rtg_status_change`, `after_rtg_blocks_change` (story
-  4.10): trước `catalog.services.lock_equipment_rows`;
+  4.10, tính lại RTG của lệnh chưa bắt đầu): `set_equipment_status_core` và
+  `assign_rtg_blocks_core` lấy `(RTG_ASSIGNMENT, 0)`, rồi khóa dòng các lệnh đọc được
+  của tập cần tính lại (`FOR UPDATE`, id tăng), trước
+  `catalog.services.lock_equipment_rows`. Sau khi ghi `catalog`, hàm lõi đọc lại tập
+  lệnh và khóa phần mới xuất hiện bằng `FOR UPDATE NOWAIT` (như lệnh có id chỉ biết sau
+  khi kiểm, bước 1c), rồi gọi hook với các lệnh đã khóa. Hook chỉ khóa thêm Equipment
+  `FOR SHARE` khi chọn RTG; không cần khóa block hay Container vì đổi RTG không chạm
+  claim của `yard`. Hai chỗ lệch thứ tự có chủ ý, kèm lý do không deadlock hiện nay:
+  - khóa WorkOrder NOWAIT sau khóa Equipment (lượt hai): NOWAIT không chờ, dòng bận
+    thì báo lỗi ngay và `@entrypoint` chạy lại cả lời gọi, nên không có vòng chờ;
+  - hook đang giữ `FOR UPDATE` một (hoặc vài) dòng Equipment lại khóa `FOR SHARE` dòng
+    Equipment của RTG khác (có thể id nhỏ hơn), trái thứ tự id tăng. Không tạo vòng chờ
+    vì: đổi trạng thái và gán block (hai đường duy nhất khóa `FOR UPDATE` nhiều dòng
+    Equipment hoặc khóa thêm sau Equipment) chạy lần lượt nhờ `(RTG_ASSIGNMENT, 0)`;
+    đường ghi Equipment còn lại (`update_equipment_core`, sửa mã) khóa đúng một dòng và
+    không khóa gì sau đó; phát hành và "Chuyển RTG" chỉ khóa `FOR SHARE` một RTG, và
+    `FOR SHARE` không chặn `FOR SHARE`. Đường mới nào khóa `FOR UPDATE` Equipment rồi
+    chờ khóa khác mà không lấy `(RTG_ASSIGNMENT, 0)` thì phải xét lại điều này;
 - `operations.services.after_vessel_schedule_change` (story 6.6): khóa VesselPlan,
   WorkOrder trong `update_vessel_visit_core`, trước
   `catalog.services.lock_vessel_visit_row`.

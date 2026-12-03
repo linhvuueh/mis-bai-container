@@ -19,6 +19,7 @@ from mis.audit.models import AuditEntry
 from mis.catalog.models import Equipment
 from mis.catalog.rules.equipment import EquipmentStatus
 from mis.catalog.tests.factories import create_equipment
+from mis.common.actors import user_actor
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.models import IdempotencyRecord
@@ -222,20 +223,30 @@ def test_unknown_equipment_is_404_and_stores_no_reply(admin):
 # ---------------------------------------------------------------------------
 
 
-def test_rtg_status_hook_runs_after_the_write(admin, monkeypatch):
-    """Hook nhận id RTG và trạng thái mới; lúc đó trạng thái mới đã ghi (cùng
-    transaction)."""
+def test_rtg_status_hook_runs_after_the_write(admin, dispatcher, monkeypatch):
+    """Hook nhận tác nhân, id RTG, trạng thái mới và các lệnh đã khóa (ở đây không có
+    lệnh nào); lúc đó trạng thái mới đã ghi (cùng transaction)."""
     rtg = create_equipment("RTG-07")
     seen: list[Any] = []
 
-    def hook(rtg_id, status):
-        seen.append((rtg_id, status, Equipment.objects.get(pk=rtg_id).status))
+    def hook(actor, rtg_id, status, orders):
+        seen.append(
+            (
+                actor.id,
+                rtg_id,
+                status,
+                dict(orders),
+                Equipment.objects.get(pk=rtg_id).status,
+            ),
+        )
 
     monkeypatch.setattr(services, "after_rtg_status_change", hook)
 
     set_status(admin, "RTG-07", "MAINTENANCE")
 
-    assert seen == [(rtg.pk, EquipmentStatus.MAINTENANCE, "MAINTENANCE")]
+    assert seen == [
+        (dispatcher.pk, rtg.pk, EquipmentStatus.MAINTENANCE, {}, "MAINTENANCE"),
+    ]
 
 
 def test_status_hook_is_not_called_for_sts(admin, monkeypatch):
@@ -244,7 +255,7 @@ def test_status_hook_is_not_called_for_sts(admin, monkeypatch):
     monkeypatch.setattr(
         services,
         "after_rtg_status_change",
-        lambda rtg_id, status: calls.append(rtg_id),
+        lambda actor, rtg_id, status, orders: calls.append(rtg_id),
     )
 
     response = set_status(admin, "QC15", "MAINTENANCE")
@@ -259,7 +270,7 @@ def test_status_hook_refusal_saves_nothing(admin, monkeypatch):
     create_equipment("RTG-07")
     before = equipment_state()
 
-    def refuse(rtg_id, status):
+    def refuse(actor, rtg_id, status, orders):
         raise DomainError(ErrorCode.BLOCKS_BUSY)
 
     monkeypatch.setattr(services, "after_rtg_status_change", refuse)
@@ -272,8 +283,17 @@ def test_status_hook_refusal_saves_nothing(admin, monkeypatch):
     assert not IdempotencyRecord.objects.exists()
 
 
-def test_the_empty_status_hook_does_nothing():
-    services.after_rtg_status_change(1, EquipmentStatus.MAINTENANCE)
+def test_status_hook_without_orders_writes_nothing(dispatcher):
+    """Không có lệnh nào đã khóa thì hook không ghi gì (phản ứng thật của 4.10 có test
+    ở `test_rtg_recompute.py`)."""
+    services.after_rtg_status_change(
+        user_actor(dispatcher),
+        1,
+        EquipmentStatus.MAINTENANCE,
+        {},
+    )
+
+    assert not AuditEntry.objects.exists()
 
 
 # ---------------------------------------------------------------------------
