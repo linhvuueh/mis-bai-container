@@ -92,6 +92,7 @@ def test_assign_free_blocks(admin, dispatcher):
     # Trả danh sách như GET.
     assert response.json() == admin.get(URL).json()
     assert response.json()["items"][1] == {
+        "id": rtg.pk,
         "code": "RTG-07",
         "type": "RTG",
         "status": "ACTIVE",

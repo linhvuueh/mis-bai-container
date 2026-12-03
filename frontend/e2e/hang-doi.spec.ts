@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 
-import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test'
+import { expect, test, type Browser, type BrowserContext, type Page, type Request, type Response } from '@playwright/test'
 
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 
@@ -11,6 +11,9 @@ import { containerCheckDigit } from '../src/lib/container-number.ts'
 //   /api/work-orders/queue và GET /api/equipment giả (page.route). Vòng poll dùng page.clock để không
 //   phải chờ thật.
 // - Một test đi tới API thật (chỉ đọc), không giả: bảng khớp danh sách máy chủ trả cho Điều độ.
+// - Ba nút điều chỉnh lệnh (story 4.8 phần B: "Sửa ô đích", "Chuyển RTG", "Hủy lệnh") kiểm bằng POST
+//   …/retarget, …/reassign, …/cancel giả, cùng GET /api/blocks và …/target-slots(/check) giả. Không test
+//   nào ghi vào CSDL.
 //
 // Các test chạy nối tiếp. Mỗi vai trò đăng nhập một lần (`sessionOf`), các test sau dùng lại phiên.
 // Chữ giao diện đọc từ file dịch; nhãn và câu của máy chủ ghi thẳng ở đây.
@@ -24,6 +27,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   chipFilter: { clear: string }
   freshness: { refresh: string; paused: string; pausedAt: string }
   loadError: { retry: string }
+  reasonField: { label: string; missing: string }
+  yardBlock: { transfer: { block: string } }
   shell: { mainNav: string; screens: LabelMap }
   x1: { forbidden: { heading: string } }
   queue: {
@@ -44,9 +49,30 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     announce: { added: string; removed: string; pendingNew: string; pendingUpdate: string }
     pause: string
     resume: string
+    actions: {
+      column: string
+      retarget: string
+      retargetLabel: string
+      reassign: string
+      reassignLabel: string
+      cancel: string
+      cancelLabel: string
+      inProgress: string
+      gone: string
+      pinned: string
+      awaitingAck: string
+      oldTarget: string
+      close: string
+      retry: string
+      reload: string
+      retargetPanel: Record<string, string>
+      reassignPanel: Record<string, string>
+      cancelPanel: Record<string, string>
+    }
   }
 }
 const q = common.queue
+const qa = q.actions
 const screens = common.shell.screens
 
 type RoleKey = 'DISPATCHER_ADMIN' | 'MANAGER' | 'GATE' | 'CUSTOMER'
@@ -92,11 +118,13 @@ interface ItemJson {
   source: ReturnType<typeof slot> | null
   target: ReturnType<typeof slot> | null
   rtg_code: string | null
+  rtg_pinned: boolean
   target_source: Source | null
   priority_reason: string
   issue: string | null
   created_at: string
   version: number
+  target_change: { from: string; by: string; at: string } | null
 }
 
 function slot(code: string) {
@@ -124,11 +152,13 @@ function item(id: number, extra: Partial<ItemJson> = {}): ItemJson {
     source: slot('F5-31-2-1'),
     target: slot('F6-12-3-1'),
     rtg_code: 'RTG-07',
+    rtg_pinned: false,
     target_source: 'MANUAL',
     priority_reason: `Tạo lúc 10:${String(id).padStart(2, '0')}`,
     issue: null,
     created_at: '2026-11-29T03:00:00Z',
     version: 1,
+    target_change: null,
     ...extra,
   }
 }
@@ -159,11 +189,13 @@ function sampleItems(): ItemJson[] {
 const EQUIPMENT = {
   count: 3,
   items: [
-    { code: 'RTG-03', type: 'RTG', status: 'ACTIVE', blocks: ['F5'], version: 1 },
-    { code: 'QC15', type: 'STS', status: 'ACTIVE', blocks: [], version: 1 },
-    { code: 'RTG-07', type: 'RTG', status: 'MAINTENANCE', blocks: ['F6'], version: 1 },
+    { id: 3, code: 'RTG-03', type: 'RTG', status: 'ACTIVE', blocks: ['F5'], version: 1 },
+    { id: 15, code: 'QC15', type: 'STS', status: 'ACTIVE', blocks: [], version: 1 },
+    { id: 7, code: 'RTG-07', type: 'RTG', status: 'MAINTENANCE', blocks: ['F6'], version: 1 },
   ],
 }
+
+type EquipmentJson = typeof EQUIPMENT
 
 interface QueueJson {
   count: number
@@ -176,12 +208,14 @@ interface FakeServer {
   /** Tổng số lệnh trả về (mặc định bằng số dòng sau lọc). */
   count?: number
   status?: number
+  /** Danh sách thiết bị (mặc định EQUIPMENT). */
+  equipment?: EquipmentJson
 }
 
 async function mockQueue(page: Page, server: FakeServer) {
   await page.route(
     (url) => url.pathname === EQUIPMENT_PATH,
-    (route) => route.fulfill({ json: EQUIPMENT }),
+    (route) => route.fulfill({ json: server.equipment ?? EQUIPMENT }),
   )
   await page.route(
     (url) => url.pathname === QUEUE_PATH,
@@ -268,7 +302,7 @@ async function pauseAfterRefresh(page: Page) {
   await page.clock.pauseAt(new Date(now + 1000))
   const refreshed = page.waitForResponse((response) => isQueue(response.request()) && !isPoll(response.request()))
   await page.getByRole('button', { name: common.freshness.refresh, exact: true }).click()
-  await refreshed
+  await settle(page, await refreshed)
   await page.mouse.move(0, 0)
   await page.evaluate('0')
 }
@@ -277,8 +311,18 @@ async function pauseAfterRefresh(page: Page) {
 async function nextPoll(page: Page) {
   const polled = page.waitForResponse((response) => isQueue(response.request()) && isPoll(response.request()))
   await page.clock.runFor(3_001)
-  await polled
-  await page.evaluate('0')
+  await settle(page, await polled)
+}
+
+/** Đồng hồ đứng yên thì react-query (báo kết quả bằng `setTimeout(…, 0)`) cũng đứng: phản hồi về
+ *  sau `runFor` thì màn không vẽ lại. Chờ trình duyệt nhận hết thân phản hồi rồi nhích đồng hồ hai
+ *  lần (như `nextPoll` của e2e/cabin.spec.ts và `tickUntil` của e2e/tai-khoan.spec.ts). */
+async function settle(page: Page, response: Response) {
+  await response.finished()
+  for (let round = 0; round < 2; round += 1) {
+    await page.evaluate('0')
+    await page.clock.runFor(25)
+  }
 }
 
 test.beforeAll(() => {
@@ -316,6 +360,8 @@ test('mở màn: 3 lệnh đúng thứ tự máy chủ, đủ 8 cột; "Chưa c�
     q.columns.status,
     q.columns.source,
     q.columns.reason,
+    // Điều độ/Quản trị có thêm cột "Thao tác" (story 4.8 phần B).
+    qa.column,
   ])
 
   const [load, suspended, planning] = [rows(page).nth(0), rows(page).nth(1), rows(page).nth(2)]
@@ -329,6 +375,7 @@ test('mở màn: 3 lệnh đúng thứ tự máy chủ, đủ 8 cột; "Chưa c�
     STATUS_LABELS.IN_PROGRESS,
     q.source.SUGGESTION,
     'Cut-off còn 4 giờ 20 phút',
+    new RegExp(`^${qa.retarget}${qa.reassign}${qa.cancel}`),
   ])
   await expect(load.locator('[data-slot="chip"]').first()).toHaveAttribute('data-variant', 'in-progress')
 
@@ -648,9 +695,9 @@ test('tạm dừng: không còn request poll, "Đã tạm dừng cập nhật l�
   await expect(codes(page)).toHaveText(codesOf(sampleItems()))
 
   // Tiếp tục: tải ngay (thao tác người dùng, không gắn header poll), bảng cập nhật.
-  const resumed = page.waitForRequest((request) => isQueue(request) && !isPoll(request))
+  const resumed = page.waitForResponse((response) => isQueue(response.request()) && !isPoll(response.request()))
   await resumeButton(page).click()
-  await resumed
+  await settle(page, await resumed)
   await page.mouse.move(0, 0)
   await expect(pauseButton(page)).toHaveAttribute('aria-pressed', 'false')
   await expect(codes(page)).toHaveText(codesOf(server.items))
@@ -665,7 +712,7 @@ test('tạm dừng: không còn request poll, "Đã tạm dừng cập nhật l�
 // Bố cục
 // ---------------------------------------------------------------------------------------
 
-test('8 cột không cuộn ngang ngoài vùng bảng ở 1024px và 1440px (chữ dài)', async ({ browser }) => {
+test('9 cột (kể cả "Thao tác") không cuộn ngang ngoài vùng bảng ở 1024px và 1440px (chữ dài)', async ({ browser }) => {
   for (const width of [1024, 1440]) {
     const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN', { width, height: 800 })
     const long = item(50, {
@@ -699,6 +746,9 @@ test('Quản lý xem được D5 (chỉ đọc), mục "Hàng đợi" ngay sau "
   await expect(codes(page)).toHaveText(codesOf(sampleItems()))
   // Nút trong vùng nội dung: chip lọc RTG, "Làm mới", "Tạm dừng cập nhật". Không có nút ghi.
   await expect(page.getByRole('main').getByRole('button')).toHaveText([q.filter.label, common.freshness.refresh, q.pause])
+  // Không có cột "Thao tác" (story 4.8 phần B): 8 cột như trước.
+  await expect(table(page).locator('thead th')).toHaveCount(8)
+  await expect(table(page).locator('thead th').filter({ hasText: qa.column })).toHaveCount(0)
   await context.close()
 })
 
@@ -716,6 +766,672 @@ test('GATE và Khách hàng mở /hang-doi thì X1 "không có quyền", không 
     if (role === 'CUSTOMER') expect((await page.request.get(QUEUE_PATH)).status()).toBe(403)
     await context.close()
   }
+})
+
+// ---------------------------------------------------------------------------------------
+// Điều chỉnh lệnh: Sửa ô đích, Chuyển RTG, Hủy lệnh (story 4.8 phần B)
+// ---------------------------------------------------------------------------------------
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const BLOCK_LIST_PATH = '/api/blocks'
+const ROWS = 6
+const TIERS = 4
+
+/** Ba lệnh cho các test điều chỉnh: L-0931 Đang làm, L-0933 và L-0934 Đã phát hành (RTG-07). */
+function actionItems(): ItemJson[] {
+  return [
+    item(31, { status: 'IN_PROGRESS', status_label: STATUS_LABELS.IN_PROGRESS }),
+    item(33),
+    item(34, { source: slot('F5-40-1-1'), target: slot('F5-42-1-1') }),
+  ]
+}
+
+/** Thiết bị cho "Chuyển RTG": RTG-03 và RTG-09 hoạt động, RTG-07 (RTG hiện tại) hoạt động, RTG-08 bảo
+ *  trì, một STS. */
+const FLEET: EquipmentJson = {
+  count: 5,
+  items: [
+    { id: 3, code: 'RTG-03', type: 'RTG', status: 'ACTIVE', blocks: ['F5'], version: 1 },
+    { id: 15, code: 'QC15', type: 'STS', status: 'ACTIVE', blocks: [], version: 1 },
+    { id: 7, code: 'RTG-07', type: 'RTG', status: 'ACTIVE', blocks: ['F6'], version: 1 },
+    { id: 8, code: 'RTG-08', type: 'RTG', status: 'MAINTENANCE', blocks: ['F8'], version: 1 },
+    { id: 9, code: 'RTG-09', type: 'RTG', status: 'ACTIVE', blocks: ['F5', 'F6'], version: 1 },
+  ],
+}
+
+function blockOut(code: string) {
+  return {
+    code,
+    direction: 'EXPORT',
+    special_zone: 'NONE',
+    rows: ROWS,
+    bays: 75,
+    tiers: TIERS,
+    tier_limit: TIERS,
+    reefer_plugs: 0,
+    layout_version: 1,
+    is_code_locked: true,
+  }
+}
+
+/** Một bay (cùng dạng TransferSlotsOut): tier 1 trống đạt, tier trên HC-2; R1T1 có container (HC-1); ô
+ *  trong `held` vừa bị giữ (HC-1). */
+function slotsJson(row: ItemJson, block: string, bay: number, held: readonly string[]) {
+  const slots = []
+  for (let r = 1; r <= ROWS; r += 1) {
+    for (let tier = 1; tier <= TIERS; tier += 1) {
+      const code = `${block}-${bay}-${r}-${tier}`
+      let state = 'EMPTY'
+      const violations = []
+      if (r === 1 && tier === 1) {
+        state = 'OCCUPIED'
+        violations.push({ code: 'HC-1', message: `Vi phạm HC-1: ô ${code} đã có container.` })
+      } else if (held.includes(code)) {
+        state = 'RESERVED'
+        violations.push({ code: 'HC-1', message: `Vi phạm HC-1: ô ${code} đang giữ chỗ cho lệnh khác.` })
+      } else if (tier > 1) {
+        violations.push({ code: 'HC-2', message: `Vi phạm HC-2: ô ${code} sẽ lơ lửng.` })
+      }
+      slots.push({ slot: slot(code), state, eligible: violations.length === 0, violations, rests_on: null })
+    }
+  }
+  return {
+    container: { ...row.container, slot: row.source },
+    block_code: block,
+    bay,
+    rows: ROWS,
+    tiers: TIERS,
+    tier_limit: TIERS,
+    slots,
+  }
+}
+
+/** Lệnh sau khi lưu (cùng dạng WorkOrderOut). */
+function workOrderJson(row: ItemJson, status: string = row.status) {
+  return {
+    id: row.id,
+    code: row.code,
+    kind: row.kind,
+    status,
+    container: row.container,
+    target: row.target,
+    target_source: row.target_source,
+    rtg_code: row.rtg_code,
+    version: row.version,
+    target_change: row.target_change,
+  }
+}
+
+type Answer = { status?: number; json?: unknown }
+type ActionName = 'retarget' | 'reassign' | 'cancel'
+
+function conflict(code: string, message: string, extra: Record<string, unknown> = {}): Answer {
+  return { status: 409, json: { code, message, fields: {}, ...extra } }
+}
+
+interface ActionMock {
+  /** Trả lời POST theo lần gửi (1, 2, …); không có (undefined) thì làm như máy chủ thật trên `server.items`;
+   *  'abort': lỗi mạng. Trả Promise thì POST treo tới khi Promise xong (kiểm trạng thái đang gửi). */
+  answer?: Partial<
+    Record<ActionName, (request: Request, attempt: number) => Answer | 'abort' | undefined | Promise<Answer | 'abort' | undefined>>
+  >
+  /** Ô vừa bị giữ (đánh giá lại sau 409). */
+  held?: () => readonly string[]
+}
+
+/** Giả GET /api/blocks, …/target-slots(/check) và ba POST điều chỉnh. Mặc định POST đổi `server.items` như
+ *  máy chủ thật (đọc lại hàng đợi thấy thay đổi) và trả WorkOrderOut. */
+async function mockActions(page: Page, server: FakeServer, { answer = {}, held = () => [] }: ActionMock = {}) {
+  const requests = { slots: [] as URL[], retarget: [] as Request[], reassign: [] as Request[], cancel: [] as Request[] }
+  const rowById = (id: number) => server.items.find((row) => row.id === id)
+  await page.route(
+    (url) => url.pathname === BLOCK_LIST_PATH,
+    (route) => route.fulfill({ json: { count: 2, items: [blockOut('F5'), blockOut('F6')] } }),
+  )
+  await page.route(
+    (url) => /^\/api\/work-orders\/\d+\/target-slots(\/check)?$/.test(url.pathname),
+    (route) => {
+      const url = new URL(route.request().url())
+      const row = rowById(Number(url.pathname.split('/')[3]))!
+      if (url.pathname.endsWith('/check')) {
+        const code = (url.searchParams.get('slot') ?? '').trim().toUpperCase()
+        const [block, bay] = code.split('-')
+        const found = slotsJson(row, block, Number(bay), held()).slots.find((entry) => entry.slot.code === code)
+        return found
+          ? route.fulfill({ json: found })
+          : route.fulfill({ status: 422, json: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.', fields: { slot: ['Mã ô sai dạng.'] } } })
+      }
+      requests.slots.push(url)
+      return route.fulfill({
+        json: slotsJson(row, url.searchParams.get('block') ?? '', Number(url.searchParams.get('bay')), held()),
+      })
+    },
+  )
+  await page.route(
+    (url) => /^\/api\/work-orders\/\d+\/(retarget|reassign|cancel)$/.test(url.pathname),
+    async (route) => {
+      const [, , , id, name] = new URL(route.request().url()).pathname.split('/') as [string, string, string, string, ActionName]
+      requests[name].push(route.request())
+      const given = await answer[name]?.(route.request(), requests[name].length)
+      if (given === 'abort') return route.abort('failed')
+      if (given) return route.fulfill({ status: given.status ?? 200, json: given.json })
+      const row = rowById(Number(id))!
+      const body = route.request().postDataJSON() as { target?: string; rtg_id?: number }
+      if (name === 'cancel') {
+        server.items = server.items.filter((entry) => entry !== row)
+        return route.fulfill({ json: workOrderJson({ ...row, version: row.version + 1 }, 'CANCELLED') })
+      }
+      const changed: ItemJson =
+        name === 'retarget'
+          ? { ...row, target: slot(body.target!), target_source: 'MANUAL', version: row.version + 1 }
+          : {
+              ...row,
+              rtg_code: (server.equipment ?? EQUIPMENT).items.find((entry) => entry.id === body.rtg_id)!.code,
+              rtg_pinned: true,
+              version: row.version + 1,
+            }
+      server.items = server.items.map((entry) => (entry === row ? changed : entry))
+      return route.fulfill({ json: workOrderJson(changed) })
+    },
+  )
+  return requests
+}
+
+const panel = (page: Page) => page.locator('[data-slot="queue-action-panel"]')
+const rowOf = (page: Page, code: string) =>
+  rows(page).filter({ has: page.locator('[data-slot="order-code"]', { hasText: code }) })
+const opener = (page: Page, label: string, code: string) =>
+  table(page).getByRole('button', { name: fill(label, { code }), exact: true })
+const panelButton = (page: Page, name: string) => panel(page).getByRole('button', { name, exact: true })
+const reasonInput = (page: Page) => panel(page).getByRole('textbox', { name: new RegExp(`^${common.reasonField.label}`) })
+const panelError = (page: Page) => panel(page).locator('[data-slot="queue-action-error"]')
+const pickCell = (page: Page, row: number, tier: number) => panel(page).getByRole('grid').locator(`[data-cell="${row}-${tier}"]`)
+const toasts = (page: Page) => page.locator('[data-slot="toast"]')
+
+/** Mở D5 của Điều độ với ba lệnh của `actionItems()`. */
+async function openActions(browser: Browser, mock: ActionMock = {}, extra: Partial<FakeServer> = {}) {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const server: FakeServer = { items: actionItems(), ...extra }
+  await mockQueue(page, server)
+  const requests = await mockActions(page, server, mock)
+  await page.goto('/hang-doi')
+  await expect(codes(page)).toHaveCount(server.items.length)
+  return { context, page, server, requests }
+}
+
+test('Sửa ô đích: khối dưới hàng mở ở bay của ô đích; chọn ô đạt + lý do thì POST một lần kèm Idempotency-Key; khối đóng, toast, hàng hiện ô mới, focus về nút', async ({
+  browser,
+}) => {
+  const { context, page, requests } = await openActions(browser)
+  const button = opener(page, qa.retargetLabel, 'L-0933')
+  await expect(button).toHaveText(qa.retarget)
+  await expect(button).toHaveAttribute('aria-expanded', 'false')
+  await button.click()
+
+  await expect(panel(page)).toHaveCount(1)
+  await expect(panel(page)).toHaveAttribute('data-action', 'retarget')
+  await expect(button).toHaveAttribute('aria-expanded', 'true')
+  await expect(button).toHaveAttribute('aria-controls', (await panel(page).getAttribute('id'))!)
+  // Khối nằm ngay dưới hàng của nó.
+  await expect(rowOf(page, 'L-0933').locator('xpath=following-sibling::tr[1]')).toHaveAttribute('data-slot', 'expanded-row')
+  await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(fill(qa.retargetPanel.heading, { code: 'L-0933' }))
+  // Mở sẵn ở F6 bay 12 (ô đích), focus vào control đầu (select block).
+  const blockSelect = panel(page).getByRole('combobox', { name: common.yardBlock.transfer.block })
+  await expect(blockSelect).toHaveValue('F6')
+  await expect(blockSelect).toBeFocused()
+  expect(requests.slots[0].pathname).toBe('/api/work-orders/33/target-slots')
+  expect(requests.slots[0].searchParams.get('bay')).toBe('12')
+
+  const save = panelButton(page, qa.retargetPanel.submit)
+  await expect(save).toHaveAttribute('aria-disabled', 'true')
+  await expect(save).toHaveAccessibleDescription(qa.retargetPanel.needTarget)
+  await pickCell(page, 2, 1).click()
+  await expect(pickCell(page, 2, 1)).toHaveAttribute('aria-selected', 'true')
+  await expect(save).toHaveAccessibleDescription(common.reasonField.missing)
+  await reasonInput(page).fill('  Ô cũ nằm dưới lối xe  ')
+  await expect(save).not.toHaveAttribute('aria-disabled', 'true')
+  await save.click()
+
+  await expect(toasts(page)).toHaveText(fill(qa.retargetPanel.done, { code: 'L-0933', slot: 'F6-12-2-1' }))
+  await expect(page.locator('[data-slot="toast-region"]')).toHaveAttribute('role', 'status')
+  await expect(panel(page)).toHaveCount(0)
+  expect(requests.retarget).toHaveLength(1)
+  expect(requests.retarget[0].headers()['idempotency-key']).toMatch(UUID)
+  expect(requests.retarget[0].postDataJSON()).toEqual({ target: 'F6-12-2-1', version: 1, reason: 'Ô cũ nằm dưới lối xe' })
+  // Đọc lại và áp ngay dù focus còn trong bảng.
+  await expect(rowOf(page, 'L-0933').locator('[data-slot="order-route"]')).toHaveText('F5-31-2-1 → F6-12-2-1')
+  await expect(pendingButton(page)).toHaveCount(0)
+  await expect(button).toBeFocused()
+  await expect(button).toHaveAttribute('aria-expanded', 'false')
+  await context.close()
+})
+
+test('Sửa ô đích: ô vừa bị giữ (409 SLOT_TAKEN) thì dòng lỗi trong khối, bỏ ô đã chọn, đọc lại ô; khối giữ mở, giữ lý do', async ({
+  browser,
+}) => {
+  let held: string[] = []
+  const message = 'Ô F6-12-2-1 vừa được gán cho lệnh khác. Chọn ô khác.'
+  const { context, page, requests } = await openActions(browser, {
+    held: () => held,
+    answer: {
+      retarget: () => {
+        held = ['F6-12-2-1']
+        return conflict('SLOT_TAKEN', message)
+      },
+    },
+  })
+  await opener(page, qa.retargetLabel, 'L-0933').click()
+  await pickCell(page, 2, 1).click()
+  await reasonInput(page).fill('Ô cũ nằm dưới lối xe')
+  const before = requests.slots.length
+  await panelButton(page, qa.retargetPanel.submit).click()
+
+  await expect(panelError(page)).toHaveAttribute('role', 'alert')
+  await expect(panelError(page)).toContainText(message)
+  await expect(panel(page).locator('[data-slot="transfer-target"]')).toHaveText(qa.retargetPanel.noTarget)
+  await expect.poll(() => requests.slots.length).toBeGreaterThan(before)
+  await expect(pickCell(page, 2, 1)).toHaveAttribute('aria-disabled', 'true')
+  await expect(reasonInput(page)).toHaveValue('Ô cũ nằm dưới lối xe')
+  await expect(panel(page)).toHaveCount(1)
+  await expect(toasts(page)).toHaveCount(0)
+  await context.close()
+})
+
+test('Chuyển RTG: chỉ RTG khác đang hoạt động, ghi "RTG-09 · F5, F6"; chọn RTG-09 + lý do thì POST rtg_id của RTG-09; toast, cột RTG "RTG-09 · gán tay"', async ({
+  browser,
+}) => {
+  const { context, page, requests } = await openActions(browser, {}, { equipment: FLEET })
+  const button = opener(page, qa.reassignLabel, 'L-0933')
+  await button.click()
+  await expect(panel(page)).toHaveAttribute('data-action', 'reassign')
+  const radios = panel(page).getByRole('radio')
+  // Bỏ RTG-07 (RTG hiện tại), RTG-08 (bảo trì) và STS; thứ tự máy chủ.
+  await expect(radios).toHaveCount(2)
+  await expect(panel(page).locator('fieldset label')).toHaveText(['RTG-03 · F5', 'RTG-09 · F5, F6'])
+  await expect(radios.first()).toBeFocused()
+
+  const save = panelButton(page, qa.reassignPanel.submit)
+  await expect(save).toHaveAttribute('aria-disabled', 'true')
+  await expect(save).toHaveAccessibleDescription(qa.reassignPanel.needRtg)
+  await panel(page).getByRole('radio', { name: 'RTG-09 · F5, F6' }).check()
+  await reasonInput(page).fill('RTG-07 đang dồn việc')
+  await save.click()
+
+  await expect(toasts(page)).toHaveText(fill(qa.reassignPanel.done, { code: 'L-0933', rtg: 'RTG-09' }))
+  await expect(panel(page)).toHaveCount(0)
+  expect(requests.reassign).toHaveLength(1)
+  expect(requests.reassign[0].headers()['idempotency-key']).toMatch(UUID)
+  expect(requests.reassign[0].postDataJSON()).toEqual({ rtg_id: 9, version: 1, reason: 'RTG-07 đang dồn việc' })
+  await expect(rowOf(page, 'L-0933').locator('td').nth(4)).toHaveText(`RTG-09 · ${qa.pinned}`)
+  await expect(button).toBeFocused()
+  await context.close()
+})
+
+test('Chuyển RTG: không có RTG nào khác đang hoạt động thì một câu, không có nút lưu', async ({ browser }) => {
+  const only = { count: 1, items: [{ id: 7, code: 'RTG-07', type: 'RTG', status: 'ACTIVE', blocks: ['F6'], version: 1 }] }
+  const { context, page } = await openActions(browser, {}, { equipment: only })
+  await opener(page, qa.reassignLabel, 'L-0933').click()
+  await expect(panel(page).locator('[data-slot="reassign-none"]')).toHaveText(qa.reassignPanel.none)
+  await expect(panelButton(page, qa.reassignPanel.submit)).toHaveCount(0)
+  await expect(panel(page).getByRole('radio')).toHaveCount(0)
+  await expect(panelButton(page, qa.close)).toBeFocused()
+  await context.close()
+})
+
+test('lệnh Đang làm: "Chuyển RTG" aria-disabled kèm câu, bấm không mở khối; hai nút kia dùng được; máy chủ vẫn 409 thì câu máy chủ', async ({
+  browser,
+}) => {
+  const message = 'Lệnh L-0933 đang làm, không chuyển RTG được.'
+  const { context, page } = await openActions(
+    browser,
+    { answer: { reassign: () => conflict('INVALID_TRANSITION', message) } },
+    { equipment: FLEET },
+  )
+  const reassign = opener(page, qa.reassignLabel, 'L-0931')
+  await expect(reassign).toHaveAttribute('aria-disabled', 'true')
+  await expect(reassign).toHaveAccessibleDescription(qa.inProgress)
+  await expect(rowOf(page, 'L-0931').locator('[data-slot="action-lock"]')).toHaveText(qa.inProgress)
+  await reassign.click({ force: true })
+  await expect(panel(page)).toHaveCount(0)
+  await expect(reassign).toHaveAttribute('aria-expanded', 'false')
+  await expect(opener(page, qa.retargetLabel, 'L-0931')).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(opener(page, qa.cancelLabel, 'L-0931')).not.toHaveAttribute('aria-disabled', 'true')
+  // Lệnh khác không có câu khóa.
+  await expect(rowOf(page, 'L-0933').locator('[data-slot="action-lock"]')).toHaveCount(0)
+
+  // Hàng đợi chưa kịp biết lệnh đã bắt đầu: máy chủ trả 409, khối hiện câu của máy chủ, vẫn mở.
+  await opener(page, qa.reassignLabel, 'L-0933').click()
+  await panel(page).getByRole('radio', { name: 'RTG-03 · F5' }).check()
+  await reasonInput(page).fill('Dồn việc')
+  await panelButton(page, qa.reassignPanel.submit).click()
+  await expect(panelError(page)).toContainText(message)
+  await expect(panel(page)).toHaveCount(1)
+  await context.close()
+})
+
+test('Hủy lệnh: câu xác nhận đúng mã, container, ô; [Giữ lệnh] đóng không gửi; [Hủy lệnh] POST, toast, hàng rời bảng', async ({
+  browser,
+}) => {
+  const { context, page, requests } = await openActions(browser)
+  const number = containerOf(33).number_display
+  const button = opener(page, qa.cancelLabel, 'L-0933')
+  await button.click()
+  await expect(panel(page)).toHaveAttribute('data-action', 'cancel')
+  await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(
+    fill(qa.cancelPanel.question, { code: 'L-0933', number, slot: 'F5-31-2-1' }),
+  )
+  await expect(reasonInput(page)).toBeFocused()
+  // Nút xác nhận là nút ngoại lệ (kiểu nguy hiểm).
+  await expect(panelButton(page, qa.cancelPanel.submit)).toHaveAttribute('data-variant', 'exception')
+
+  // [Giữ lệnh]: đóng, không gửi, focus về nút đã mở khối.
+  await panelButton(page, qa.cancelPanel.keep).click()
+  await expect(panel(page)).toHaveCount(0)
+  await expect(button).toBeFocused()
+  expect(requests.cancel).toHaveLength(0)
+
+  // Esc cũng đóng.
+  await button.click()
+  await expect(reasonInput(page)).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(panel(page)).toHaveCount(0)
+  await expect(button).toBeFocused()
+
+  await button.click()
+  await reasonInput(page).fill('Chủ hàng đổi kế hoạch')
+  await panelButton(page, qa.cancelPanel.submit).click()
+  await expect(toasts(page)).toHaveText(fill(qa.cancelPanel.done, { code: 'L-0933' }))
+  expect(requests.cancel).toHaveLength(1)
+  expect(requests.cancel[0].headers()['idempotency-key']).toMatch(UUID)
+  expect(requests.cancel[0].postDataJSON()).toEqual({ version: 1, reason: 'Chủ hàng đổi kế hoạch' })
+  await expect(codes(page)).toHaveText(['L-0931', 'L-0934'])
+  await expect(panel(page)).toHaveCount(0)
+  // Nút của hàng đã rời: focus về bảng.
+  await expect(table(page)).toBeFocused()
+  await context.close()
+})
+
+test('Hủy lệnh: lệnh không có ô nguồn thì câu bỏ vế "giữ nguyên ở …"', async ({ browser }) => {
+  const { context, page } = await openActions(browser, {}, {
+    items: [item(35, { source: null, target: slot('F6-12-3-1') })],
+  })
+  await opener(page, qa.cancelLabel, 'L-0935').click()
+  await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(
+    fill(qa.cancelPanel.questionNoSource, { code: 'L-0935', number: containerOf(35).number_display }),
+  )
+  await context.close()
+})
+
+test('thiếu lý do: nút lưu aria-disabled kèm "Cần lý do để lưu", không gửi; máy chủ 422 thì câu dưới ô lý do', async ({
+  browser,
+}) => {
+  const message = 'Cần nhập lý do.'
+  const { context, page, requests } = await openActions(browser, {
+    answer: { cancel: () => ({ status: 422, json: { code: 'REASON_REQUIRED', message, fields: {} } }) },
+  })
+  await opener(page, qa.cancelLabel, 'L-0933').click()
+  const save = panelButton(page, qa.cancelPanel.submit)
+  await expect(save).toHaveAttribute('aria-disabled', 'true')
+  await expect(save).toHaveAccessibleDescription(common.reasonField.missing)
+  await reasonInput(page).fill('   ')
+  await save.click({ force: true })
+  expect(requests.cancel).toHaveLength(0)
+
+  await reasonInput(page).fill('Chủ hàng đổi kế hoạch')
+  await save.click()
+  await expect(reasonInput(page)).toHaveAccessibleDescription(new RegExp(message))
+  await expect(panelError(page)).toHaveCount(0)
+  await expect(reasonInput(page)).toHaveValue('Chủ hàng đổi kế hoạch')
+  await expect(panel(page)).toHaveCount(1)
+  await context.close()
+})
+
+test('lệnh cũ (409 STALE_VERSION): câu máy chủ + "Tải lại", lý do giữ; tải lại thì lần gửi sau mang version mới', async ({
+  browser,
+}) => {
+  const message = 'Lệnh vừa được người khác sửa. Tải lại để xem bản mới.'
+  // Máy chủ giả do `openActions` tạo; câu trả lời của POST đọc qua đây.
+  const holder: { server?: FakeServer } = {}
+  const { context, page, requests, server } = await openActions(
+    browser,
+    {
+      answer: {
+        reassign: (_, attempt) => {
+          if (attempt > 1) return undefined
+          // Người khác vừa sửa lệnh: máy chủ đã ở version 2.
+          holder.server!.items = holder.server!.items.map((row) => (row.id === 33 ? { ...row, version: 2 } : row))
+          return conflict('STALE_VERSION', message)
+        },
+      },
+    },
+    { equipment: FLEET },
+  )
+  holder.server = server
+  await opener(page, qa.reassignLabel, 'L-0933').click()
+  await panel(page).getByRole('radio', { name: 'RTG-03 · F5' }).check()
+  await reasonInput(page).fill('Dồn việc')
+  await panelButton(page, qa.reassignPanel.submit).click()
+  await expect(panelError(page)).toContainText(message)
+  await expect(reasonInput(page)).toHaveValue('Dồn việc')
+
+  const reloaded = page.waitForResponse((response) => isQueue(response.request()) && !isPoll(response.request()))
+  await panelError(page).getByRole('button', { name: qa.reload, exact: true }).click()
+  await reloaded
+  await expect(panelError(page)).toHaveCount(0)
+  await expect(reasonInput(page)).toHaveValue('Dồn việc')
+  await expect(panel(page).getByRole('radio', { name: 'RTG-03 · F5' })).toBeChecked()
+  await panelButton(page, qa.reassignPanel.submit).click()
+  await expect(toasts(page)).toHaveText(fill(qa.reassignPanel.done, { code: 'L-0933', rtg: 'RTG-03' }))
+  expect(requests.reassign.map((request) => (request.postDataJSON() as { version: number }).version)).toEqual([1, 2])
+  await context.close()
+})
+
+test('lỗi mạng: "Thử lại" gửi lại cùng Idempotency-Key', async ({ browser }) => {
+  const { context, page, requests } = await openActions(browser, {
+    answer: { cancel: (_, attempt) => (attempt === 1 ? 'abort' : undefined) },
+  })
+  await opener(page, qa.cancelLabel, 'L-0933').click()
+  await reasonInput(page).fill('Chủ hàng đổi kế hoạch')
+  await panelButton(page, qa.cancelPanel.submit).click()
+  await expect(panelError(page)).toBeVisible()
+  await panelError(page).getByRole('button', { name: qa.retry, exact: true }).click()
+  await expect(toasts(page)).toHaveText(fill(qa.cancelPanel.done, { code: 'L-0933' }))
+  expect(requests.cancel).toHaveLength(2)
+  expect(requests.cancel[1].headers()['idempotency-key']).toBe(requests.cancel[0].headers()['idempotency-key'])
+  await context.close()
+})
+
+test('một khối: khối hàng A mở, bấm nút hàng B thì khối A đóng, khối B mở; bấm lại thì đóng', async ({ browser }) => {
+  const { context, page } = await openActions(browser)
+  const first = opener(page, qa.cancelLabel, 'L-0933')
+  const second = opener(page, qa.retargetLabel, 'L-0934')
+  await first.click()
+  await expect(panel(page)).toHaveAttribute('data-action', 'cancel')
+  await second.click()
+  await expect(panel(page)).toHaveCount(1)
+  await expect(panel(page)).toHaveAttribute('data-action', 'retarget')
+  await expect(table(page).locator('tr[data-slot="expanded-row"]')).toHaveCount(1)
+  await expect(rowOf(page, 'L-0934').locator('xpath=following-sibling::tr[1]')).toHaveAttribute('data-slot', 'expanded-row')
+  await expect(first).toHaveAttribute('aria-expanded', 'false')
+  await expect(second).toHaveAttribute('aria-expanded', 'true')
+  await second.click()
+  await expect(panel(page)).toHaveCount(0)
+  await context.close()
+})
+
+test('lệnh rời hàng đợi khi khối đang mở: khối đóng, câu "Lệnh … không còn trong hàng đợi."', async ({ browser }) => {
+  const { context, page, server } = await openActions(browser)
+  await opener(page, qa.cancelLabel, 'L-0933').click()
+  await expect(panel(page)).toHaveCount(1)
+  server.items = server.items.filter((row) => row.id !== 33)
+  // Vòng poll thật (3 giây).
+  await expect(panel(page)).toHaveCount(0, { timeout: 10_000 })
+  await expect(page.locator('[data-slot="queue-action-gone"]')).toHaveText(fill(qa.gone, { code: 'L-0933' }))
+  await expect(page.locator('[data-slot="queue-action-gone"]')).toHaveAttribute('role', 'status')
+  await context.close()
+})
+
+test('Sửa ô đích: 409 HC_VIOLATION hiện từng dòng HC, 409 ORDER_BLOCKED hiện câu máy chủ (đều bỏ ô đã chọn, đọc lại ô); 422 tại target hiện câu của trường, bỏ ô đã chọn', async ({
+  browser,
+}) => {
+  const hcLines = ['Vi phạm HC-5: block F6 không phải khu reefer.', 'Vi phạm HC-7: vượt tải trọng chồng tầng.']
+  const blocked = 'Ô F6-12-2-1 tựa lên ô giữ chỗ của lệnh L-0930 đang tạm dừng.'
+  const fieldMessage = 'Ô F6-12-2-1 nằm ngoài block.'
+  const { context, page, requests } = await openActions(browser, {
+    answer: {
+      retarget: (_, attempt) => {
+        if (attempt === 1) {
+          return conflict('HC_VIOLATION', 'Ô vi phạm ràng buộc cứng.', {
+            hc_violations: [
+              { code: 'HC-5', message: hcLines[0] },
+              { code: 'HC-7', message: hcLines[1] },
+            ],
+          })
+        }
+        if (attempt === 2) return conflict('ORDER_BLOCKED', blocked)
+        return {
+          status: 422,
+          json: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.', fields: { target: [fieldMessage] } },
+        }
+      },
+    },
+  })
+  await opener(page, qa.retargetLabel, 'L-0933').click()
+  await reasonInput(page).fill('Ô cũ nằm dưới lối xe')
+  const targetLine = panel(page).locator('[data-slot="transfer-target"]')
+  const save = panelButton(page, qa.retargetPanel.submit)
+
+  // HC_VIOLATION: một dòng cho mỗi vi phạm (không phải câu chung), bỏ ô đã chọn, đọc lại ô.
+  await pickCell(page, 2, 1).click()
+  let before = requests.slots.length
+  await save.click()
+  await expect(panelError(page).locator('p')).toHaveText(hcLines)
+  await expect(panelError(page)).not.toContainText('Ô vi phạm ràng buộc cứng.')
+  await expect(targetLine).toHaveText(qa.retargetPanel.noTarget)
+  await expect.poll(() => requests.slots.length).toBeGreaterThan(before)
+
+  // ORDER_BLOCKED: câu của máy chủ, bỏ ô đã chọn, đọc lại ô.
+  await pickCell(page, 2, 1).click()
+  before = requests.slots.length
+  await save.click()
+  await expect(panelError(page).locator('p')).toHaveText([blocked])
+  await expect(targetLine).toHaveText(qa.retargetPanel.noTarget)
+  await expect.poll(() => requests.slots.length).toBeGreaterThan(before)
+
+  // 422 tại target: câu của trường, bỏ ô đã chọn.
+  await pickCell(page, 2, 1).click()
+  await save.click()
+  await expect(panelError(page)).toContainText(fieldMessage)
+  await expect(targetLine).toHaveText(qa.retargetPanel.noTarget)
+  await expect(reasonInput(page)).toHaveValue('Ô cũ nằm dưới lối xe')
+  expect(requests.retarget).toHaveLength(3)
+  await expect(panel(page)).toHaveCount(1)
+  await context.close()
+})
+
+test('đang gửi: nút của mọi hàng aria-disabled, bấm không đổi khối; "Giữ lệnh" và Esc không đóng; phản hồi về thì toast, hết khóa', async ({
+  browser,
+}) => {
+  let release: () => void = () => {}
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const { context, page } = await openActions(browser, {
+    answer: {
+      cancel: async () => {
+        await gate
+        return undefined
+      },
+    },
+  })
+  await opener(page, qa.cancelLabel, 'L-0933').click()
+  await reasonInput(page).fill('Chủ hàng đổi kế hoạch')
+  const submit = panelButton(page, qa.cancelPanel.submit)
+  await submit.click()
+  // Đang gửi: nút giữ chỗ, đổi chữ thành "Đang hủy…" và `aria-busy`.
+  await expect(panelButton(page, qa.cancelPanel.submitting)).toHaveAttribute('aria-busy', 'true')
+
+  const other = opener(page, qa.retargetLabel, 'L-0934')
+  await expect(other).toHaveAttribute('aria-disabled', 'true')
+  await expect(opener(page, qa.cancelLabel, 'L-0931')).toHaveAttribute('aria-disabled', 'true')
+  await other.click({ force: true })
+  await expect(panel(page)).toHaveCount(1)
+  await expect(panel(page)).toHaveAttribute('data-action', 'cancel')
+
+  const keep = panelButton(page, qa.cancelPanel.keep)
+  await expect(keep).toHaveAttribute('aria-disabled', 'true')
+  await keep.click({ force: true })
+  await expect(panel(page)).toHaveCount(1)
+  await keep.focus()
+  await page.keyboard.press('Escape')
+  await expect(panel(page)).toHaveCount(1)
+
+  release()
+  await expect(toasts(page)).toHaveText(fill(qa.cancelPanel.done, { code: 'L-0933' }))
+  await expect(panel(page)).toHaveCount(0)
+  await expect(other).not.toHaveAttribute('aria-disabled', 'true')
+  await context.close()
+})
+
+test('đổi lọc RTG khi khối đang mở: khối đóng, không có câu "không còn trong hàng đợi"', async ({ browser }) => {
+  const { context, page } = await openActions(browser, {}, { items: [item(33), item(34, { rtg_code: 'RTG-03' })] })
+  await opener(page, qa.cancelLabel, 'L-0933').click()
+  await expect(panel(page)).toHaveCount(1)
+  await rtgChip(page).click()
+  await page.getByRole('dialog', { name: q.filter.label }).getByRole('button').filter({ hasText: 'RTG-03' }).click()
+  await expect.poll(() => new URL(page.url()).searchParams.get('rtg')).toBe('RTG-03')
+  await expect(codes(page)).toHaveText(['L-0934'])
+  await expect(panel(page)).toHaveCount(0)
+  await expect(page.locator('[data-slot="queue-action-gone"]')).toHaveCount(0)
+  await context.close()
+})
+
+test('lệnh cũ khi danh sách mới (đổi thứ tự, version mới) đang chờ: "Tải lại" áp danh sách chờ, lần gửi sau mang version mới', async ({
+  browser,
+}) => {
+  const message = 'Lệnh vừa được người khác sửa. Tải lại để xem bản mới.'
+  const { context, page, server, requests } = await openActions(
+    browser,
+    { answer: { reassign: (_, attempt) => (attempt === 1 ? conflict('STALE_VERSION', message) : undefined) } },
+    { equipment: FLEET },
+  )
+  await opener(page, qa.reassignLabel, 'L-0933').click()
+  await panel(page).getByRole('radio', { name: 'RTG-03 · F5' }).check()
+  await reasonInput(page).fill('Dồn việc')
+
+  // Người khác sửa L-0933 (version 2) và thứ tự đổi: khối đang mở nên danh sách mới chờ ở nút.
+  const [running, stale, last] = server.items
+  server.items = [last, { ...stale, version: 2 }, running]
+  await expect(pendingButton(page)).toHaveText(q.pending.update, { timeout: 10_000 })
+  await expect(codes(page)).toHaveText(['L-0931', 'L-0933', 'L-0934'])
+
+  await panelButton(page, qa.reassignPanel.submit).click()
+  await expect(panelError(page)).toContainText(message)
+  // Lần đọc lại về đúng bản đang chờ: vẫn áp.
+  await panelError(page).getByRole('button', { name: qa.reload, exact: true }).click()
+  await expect(panelError(page)).toHaveCount(0)
+  await expect(pendingButton(page)).toHaveCount(0)
+  await expect(codes(page)).toHaveText(['L-0934', 'L-0933', 'L-0931'])
+  await expect(reasonInput(page)).toHaveValue('Dồn việc')
+  await panelButton(page, qa.reassignPanel.submit).click()
+  await expect(toasts(page)).toHaveText(fill(qa.reassignPanel.done, { code: 'L-0933', rtg: 'RTG-03' }))
+  expect(requests.reassign.map((request) => (request.postDataJSON() as { version: number }).version)).toEqual([1, 2])
+  await context.close()
+})
+
+test('chờ lái xem: hàng có target_change thì chip "Chờ lái xem ô mới" + "Ô cũ F5-31-2-3 · Misu"', async ({ browser }) => {
+  const { context, page } = await openActions(browser, {}, {
+    items: [
+      item(33, { target_change: { from: 'F5-31-2-3', by: 'Misu', at: '2026-12-03T03:00:00Z' } }),
+      item(34),
+    ],
+  })
+  const row = rowOf(page, 'L-0933')
+  await expect(row.locator('[data-slot="awaiting-ack"]')).toHaveText(qa.awaitingAck)
+  await expect(row.locator('[data-slot="awaiting-ack"]')).toHaveAttribute('data-variant', 'warning')
+  await expect(row.locator('[data-slot="old-target"]')).toHaveText(`${qa.oldTarget} F5-31-2-3 · Misu`)
+  await expect(rowOf(page, 'L-0934').locator('[data-slot="awaiting-ack"]')).toHaveCount(0)
+  await context.close()
 })
 
 // ---------------------------------------------------------------------------------------

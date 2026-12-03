@@ -100,6 +100,8 @@ describe('cabinState: trạng thái màn R1 theo me.shift', () => {
 
 describe('ô chọn RTG của D11', () => {
   const item = (code: string, type: 'RTG' | 'STS', status: 'ACTIVE' | 'MAINTENANCE'): EquipmentOut => ({
+    // Id riêng cho mỗi mã (QC15 → 15, RTG-07 → 7).
+    id: Number(code.replace(/\D/g, '')),
     code,
     type,
     status,

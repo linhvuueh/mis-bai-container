@@ -62,6 +62,7 @@ def test_maintenance_keeps_the_blocks_and_logs_before_after(admin, dispatcher):
 
     assert response.status_code == HTTPStatus.OK, response.json()
     assert response.json() == {
+        "id": rtg.pk,
         "code": "RTG-07",
         "type": "RTG",
         "status": "MAINTENANCE",

@@ -22,17 +22,19 @@ from mis.operations.tests.helpers import send
 pytestmark = pytest.mark.django_db
 
 READERS = (Role.DISPATCHER_ADMIN, Role.MANAGER)
-ITEM_FIELDS = {"code", "type", "status", "version", "blocks"}
+ITEM_FIELDS = {"id", "code", "type", "status", "version", "blocks"}
 
 
 @pytest.mark.parametrize("role", READERS, ids=str)
 @pytest.mark.usefixtures("blocks")
 def test_readers_get_sts_first_then_rtg_each_sorted_by_code(role):
-    create_equipment("RTG-08", blocks=("H12", "F2", "F10"))
-    create_equipment("QC21", "STS")
-    create_equipment("RTG-07", status="MAINTENANCE", blocks=("F6", "F5"))
-    create_equipment("QC15", "STS")
-    create_equipment("RTG-09")
+    created = [
+        create_equipment("RTG-08", blocks=("H12", "F2", "F10")),
+        create_equipment("QC21", "STS"),
+        create_equipment("RTG-07", status="MAINTENANCE", blocks=("F6", "F5")),
+        create_equipment("QC15", "STS"),
+        create_equipment("RTG-09"),
+    ]
 
     response = client_for(role).get(URL)
 
@@ -53,6 +55,10 @@ def test_readers_get_sts_first_then_rtg_each_sorted_by_code(role):
     assert statuses["RTG-07"] == "MAINTENANCE"
     assert statuses["QC15"] == "ACTIVE"
     assert all(item["version"] == 1 for item in body["items"])
+    # `id` là id thiết bị (Chuyển RTG gửi làm `rtg_id`; story 4.8 phần B).
+    assert {item["code"]: item["id"] for item in body["items"]} == {
+        equipment.code: equipment.pk for equipment in created
+    }
 
 
 def test_no_equipment_is_an_empty_list():

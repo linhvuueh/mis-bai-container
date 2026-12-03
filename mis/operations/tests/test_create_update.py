@@ -87,6 +87,7 @@ def test_create_stores_the_uppercase_code_active_version_1(
 
     assert response.status_code == HTTPStatus.OK, response.json()
     assert response.json() == {
+        "id": Equipment.objects.get().pk,
         "code": stored,
         "type": kind,
         "status": "ACTIVE",
@@ -310,6 +311,7 @@ def test_rename_bumps_the_version_and_logs_before_after(admin, dispatcher):
 
     assert response.status_code == HTTPStatus.OK, response.json()
     assert response.json() == {
+        "id": rtg.pk,
         "code": "RTG-70",
         "type": "RTG",
         "status": "ACTIVE",

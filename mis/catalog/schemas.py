@@ -54,6 +54,7 @@ class BlockListOut(Schema):
 class EquipmentOut(Schema):
     """Một thiết bị (STS hoặc RTG) kèm các block RTG phụ trách."""
 
+    id: int = Field(description="Id thiết bị (gửi làm `rtg_id` khi Chuyển RTG).")
     code: str = Field(
         description=(
             "Mã thiết bị, duy nhất: chữ hoa, số, `-`, 2-20 ký tự (vd. QC15, RTG-07)."

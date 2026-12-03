@@ -402,6 +402,7 @@ def _work_order_body(summary: WorkOrderSummary) -> dict[str, Any]:
     "/work-orders/queue",
     response=WorkOrderQueueOut,
     operation_id="list_work_order_queue",
+    by_alias=True,
     tags=["work-orders"],
 )
 def list_work_order_queue(request, query: Query[WorkOrderQueueQuery]):

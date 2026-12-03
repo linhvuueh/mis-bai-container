@@ -1,8 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import type { TFunction } from 'i18next'
 import { ListPlus, Pause, Play, Plus, RefreshCw, TriangleAlert } from 'lucide-react'
-import { useEffect, useRef, useState, type FocusEvent, type Ref } from 'react'
+import { useEffect, useRef, useState, type FocusEvent, type ReactNode, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -17,10 +17,25 @@ import { ChipFilter, ChipFilterOption, ChipFilterOptions } from '@/components/ui
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table'
 import { Freshness } from '@/components/ui/freshness'
 import { LoadError } from '@/components/ui/load-error'
+import { useToast } from '@/components/ui/toast'
 import { rtgOptions } from '@/features/cabin/shift-label'
 import { equipmentKeys } from '@/features/equipment/queries'
 import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS, screenWidth } from '@/features/shell/screens'
+import { QueueActionPanel } from '@/features/work-orders/queue-action-panels'
+import {
+  ACTION_PERMISSIONS,
+  actionGone,
+  actionLock,
+  oldTargetLine,
+  openerId,
+  panelId,
+  QUEUE_ACTIONS,
+  RETARGET_WORK_ORDER,
+  toggleAction,
+  type OpenAction,
+  type QueueActionKind,
+} from '@/features/work-orders/queue-actions'
 import {
   NO_RTG,
   pendingButton,
@@ -37,6 +52,9 @@ import {
   type QueueView,
 } from '@/features/work-orders/queue'
 import { SOURCE_ICONS } from '@/features/work-orders/source-icons'
+import { yardBlockKeys } from '@/features/yard-block/queries'
+import { attentionKeys } from '@/features/yard-overview/attention'
+import { yardOverviewKeys } from '@/features/yard-overview/queries'
 import { unwrap } from '@/lib/api'
 import { formatInteger } from '@/lib/format'
 import type { Me } from '@/lib/me'
@@ -60,18 +78,32 @@ import { usePolledQuery } from '@/lib/polled-query'
 // - Trạng thái: lần đầu là skeleton bảng; lỗi lần đầu là LoadError kèm "Thử lại"; poll lỗi thì giữ
 //   bảng cũ, dòng độ mới báo dữ liệu có thể đã cũ; trống thì câu theo lọc.
 //
-// Màn chỉ đọc: Quản lý thấy y hệt Điều độ/Quản trị. Nút điều chỉnh lệnh (sửa ô đích, chuyển RTG, hủy)
-// do story 4.8 thêm.
+// Điều chỉnh lệnh (story 4.8 phần B; FR-12c, UX-DR30, UX-DR34): Điều độ/Quản trị (quyền
+// `retarget_work_order`) có cột thứ 9 "Thao tác", mỗi hàng ba nút "Sửa ô đích", "Chuyển RTG", "Hủy lệnh"
+// (tên đọc kèm mã lệnh; lệnh Đang làm thì "Chuyển RTG" `aria-disabled` kèm câu). Bấm nút mở khối ngay dưới
+// hàng (queue-action-panels.tsx; mỗi lúc một khối, bấm lại nút đang mở thì đóng). Khối đang mở thì vùng
+// bảng tính là đang thao tác (giữ thứ tự). Lệnh của khối rời hàng đợi: khối đóng, câu "Lệnh … không còn
+// trong hàng đợi.". Đang gửi thì nút của mọi hàng `aria-disabled`. Thành công: toast, khối đóng, đọc lại
+// hàng đợi và áp ngay kể cả khi đang giữ thứ tự (thay đổi do chính người dùng), làm mới "Cần xử lý", tổng
+// quan và D2; focus về nút của hàng (hàng đã rời thì về bảng). Quản lý không có cột này: bảng như cũ.
+// Mọi người thấy chip "Chờ lái xem ô mới" kèm "Ô cũ … · …" (lệnh có ô đích đổi mà Lái RTG chưa bấm "Đã
+// xem") và chữ "· gán tay" sau RTG do Điều độ gán tay.
 
 type Item = WorkOrderQueueItemOut
 
 /** Nền nổi của dòng mới: mist nhạt dần 2 giây; giảm chuyển động thì giữ mist 2 giây rồi tắt. */
 const NEW_ROW_CLASS = 'motion-safe:[&>td]:animate-row-arrive motion-reduce:[&>td]:animate-row-arrive-static'
 
+/** Khối đang mở, kèm khóa lọc lúc mở (đổi lọc thì khối đóng). */
+type OpenPanel = OpenAction & { key: string }
+
 export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
   const { t } = useTranslation()
   const navigate = useNavigate({ from: '/hang-doi' })
+  const queryClient = useQueryClient()
+  const toast = useToast()
   const [paused, setPaused] = useState(false)
+  const canAct = me.permissions.includes(RETARGET_WORK_ORDER)
   const queue = usePolledQuery<WorkOrderQueueOut>({
     queryKey: queueKeys.list(search.rtg),
     queryFn: (request) =>
@@ -83,7 +115,21 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
   // Người dùng đang thao tác trong vùng bảng: focus (focusin/focusout có relatedTarget) hoặc con trỏ.
   const [focusInside, setFocusInside] = useState(false)
   const [pointerInside, setPointerInside] = useState(false)
-  const holding = focusInside || pointerInside
+  // Khối điều chỉnh đang mở (mỗi lúc một khối); đang chờ máy chủ; lệnh của khối vừa rời hàng đợi (mã).
+  const [open, setOpen] = useState<OpenPanel | null>(null)
+  const [actionPending, setActionPending] = useState(false)
+  // Kèm khóa lọc: đổi lọc (kể cả qua URL) thì câu không còn hiện.
+  const [gone, setGone] = useState<{ code: string; key: string } | null>(null)
+  // Đọc lại hàng đợi và áp ngay dù đang giữ thứ tự (`refreshQueueNow`: sau khi chính người dùng vừa đổi
+  // lệnh, "Tải lại", máy chủ báo lệnh đã khác). `pending`: đang đọc, danh sách về lúc này áp ngay;
+  // `settled`: đọc xong (được, lỗi, hay về đúng bản cũ), lần render kế tiếp áp danh sách mới nhất (kể cả
+  // danh sách đang chờ) rồi thôi ép.
+  const [forceApply, setForceApply] = useState<'pending' | 'settled' | null>(null)
+  // Nút của hàng cần nhận lại focus sau khi khối đóng và (nếu đang chờ) danh sách mới đã áp.
+  // `seq` tăng mỗi lần yêu cầu; `restoredSeq` là lần đã làm.
+  const [restoreFocus, setRestoreFocus] = useState<{ target: OpenAction; seq: number } | null>(null)
+  const restoredSeq = useRef(0)
+  const holding = focusInside || pointerInside || open !== null
 
   // Bản chụp đang hiện. Điều chỉnh ngay lúc render khi có danh sách mới (của đúng lọc đang chọn, không
   // phải dữ liệu cũ đang giữ chỗ lúc đổi lọc) hoặc khi người dùng vừa rời vùng bảng.
@@ -93,10 +139,32 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
   if (incoming !== undefined && incoming !== received) {
     setReceived(incoming)
     setView(
-      receiveQueue(view, filterKey, { rows: incoming.items, count: incoming.count, updatedAt: queue.updatedAt }, holding),
+      receiveQueue(
+        view,
+        filterKey,
+        { rows: incoming.items, count: incoming.count, updatedAt: queue.updatedAt },
+        holding && forceApply === null,
+      ),
     )
+    if (forceApply === 'settled') setForceApply(null)
+  } else if (forceApply === 'settled') {
+    // Lần đọc ép về đúng bản đã nhận (hay lỗi): áp danh sách đang chờ, nếu có.
+    if (view?.pending) setView(releaseQueue(view))
+    setForceApply(null)
   } else if (view?.pending && !holding) {
     setView(releaseQueue(view))
+  }
+  // Khối đang mở: đổi lọc thì đóng; lệnh của khối không còn trong danh sách mới nhất (kể cả danh sách đang
+  // chờ) thì đóng và báo một câu, focus về nút của hàng (hàng còn hiện tới khi danh sách chờ được áp).
+  // Đang gửi thì không đóng: phản hồi phải về tới khối.
+  if (open !== null && view !== null && !queue.switching && !actionPending) {
+    if (view.key !== open.key) {
+      setOpen(null)
+    } else if (actionGone(open, (view.pending ?? view.snapshot).rows)) {
+      setRestoreFocus({ target: open, seq: (restoreFocus?.seq ?? 0) + 1 })
+      setOpen(null)
+      setGone({ code: open.code, key: open.key })
+    }
   }
 
   const regionRef = useRef<HTMLDivElement>(null)
@@ -126,6 +194,72 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
     setFocusInside(false)
   }, [focusInside, view, queue.error])
 
+  // Trả focus về nút của hàng sau khi khối đóng (đợi lần áp ép nếu có). Nút không còn (hàng đã rời) thì về
+  // bảng. Chỉ khi focus còn trong vùng bảng hay đã rơi về <body>: người dùng đã đi chỗ khác thì thôi.
+  useEffect(() => {
+    if (restoreFocus === null || restoreFocus.seq === restoredSeq.current || forceApply !== null || open !== null) return
+    restoredSeq.current = restoreFocus.seq
+    const { target } = restoreFocus
+    const active = document.activeElement
+    const region = regionRef.current
+    if (active && active !== document.body && !(region && region.contains(active))) return
+    const button = document.getElementById(openerId(target.orderId, target.kind))
+    ;(button ?? tableRef.current)?.focus()
+  }, [restoreFocus, view, forceApply, open])
+
+  function toggleActionPanel(row: Item, kind: QueueActionKind) {
+    if (actionPending) return
+    const next = toggleAction(open, row, kind)
+    setGone(null)
+    setOpen(next && { ...next, key: filterKey })
+  }
+
+  function closeActionPanel() {
+    if (open === null) return
+    // Khối (đang có focus) sắp biến mất: focus về nút đã mở nó.
+    document.getElementById(openerId(open.orderId, open.kind))?.focus()
+    setOpen(null)
+  }
+
+  function invalidateAfterAction() {
+    void Promise.all([
+      // Hàng đợi của lọc đang xem đọc lại qua `refreshQueueNow`; các lọc khác chỉ đánh dấu cũ.
+      queryClient.invalidateQueries({ queryKey: queueKeys.all, refetchType: 'none' }),
+      queryClient.invalidateQueries({ queryKey: attentionKeys.all }),
+      queryClient.invalidateQueries({ queryKey: yardOverviewKeys.all }),
+      queryClient.invalidateQueries({ queryKey: yardBlockKeys.allBays }),
+      queryClient.invalidateQueries({ queryKey: yardBlockKeys.allBlocks }),
+    ])
+  }
+
+  function actionDone(text: string) {
+    toast(text)
+    if (open !== null) {
+      document.getElementById(openerId(open.orderId, open.kind))?.focus()
+      setRestoreFocus({ target: open, seq: restoredSeq.current + 1 })
+    }
+    setOpen(null)
+    setGone(null)
+    invalidateAfterAction()
+    void refreshQueueNow()
+  }
+
+  /** Đọc lại hàng đợi của lọc đang xem và áp ngay, kể cả khi đang giữ thứ tự (đọc lỗi hay về đúng bản
+   *  cũ thì vẫn áp danh sách đang chờ). Dùng sau khi chính người dùng vừa đổi lệnh, cho "Tải lại" sau
+   *  `STALE_VERSION` và khi máy chủ báo lệnh đã khác. false khi đọc lỗi. */
+  async function refreshQueueNow(): Promise<boolean> {
+    const key = queueKeys.list(search.rtg)
+    const started = Date.now()
+    setForceApply('pending')
+    try {
+      await queryClient.refetchQueries({ queryKey: key, exact: true })
+    } finally {
+      setForceApply('settled')
+    }
+    const state = queryClient.getQueryState(key)
+    return state !== undefined && state.status === 'success' && state.dataUpdatedAt >= started
+  }
+
   function applyPending() {
     // Nút sắp biến mất: đưa focus về bảng (vẫn trong vùng, nên các thay đổi sau lại chờ ở nút).
     tableRef.current?.focus()
@@ -138,6 +272,7 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
   }
 
   function changeRtg(rtg: string | undefined) {
+    setGone(null)
     void navigate({ to: '/hang-doi', search: (previous) => ({ ...previous, rtg }) })
   }
 
@@ -225,6 +360,11 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
                   : t('queue.pending.update')}
               </Button>
             )}
+            {gone !== null && gone.key === filterKey && (
+              <p role="status" data-slot="queue-action-gone" className="body-sm text-pretty text-slate">
+                {t('queue.actions.gone', { code: gone.code })}
+              </p>
+            )}
             {view && !switching && rows.length > 0 && (
               <p data-slot="queue-count" className="body-sm ml-auto text-slate tabular-nums">
                 {count > rows.length
@@ -247,6 +387,30 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
               // Đổi lọc từ một lọc trống: chưa có dòng nào để giữ, hiện khung đang tải.
               loading={view === null || (switching && rows.length === 0)}
               busy={switching}
+              actions={
+                canAct
+                  ? {
+                      permissions: me.permissions,
+                      open,
+                      pending: actionPending,
+                      onToggle: toggleActionPanel,
+                      panel: (row) =>
+                        open !== null && open.orderId === row.id ? (
+                          <QueueActionPanel
+                            key={open.kind}
+                            id={panelId(row.id)}
+                            kind={open.kind}
+                            row={row}
+                            onClose={closeActionPanel}
+                            onDone={actionDone}
+                            onPendingChange={setActionPending}
+                            onReload={refreshQueueNow}
+                            onStale={() => void refreshQueueNow()}
+                          />
+                        ) : null,
+                    }
+                  : undefined
+              }
             />
           )}
         </div>
@@ -307,16 +471,28 @@ function RtgFilter({ rtg, onChange }: { rtg: string | undefined; onChange: (rtg:
   )
 }
 
+/** Cột "Thao tác" và khối dưới hàng (chỉ Điều độ/Quản trị). */
+interface QueueTableActions {
+  permissions: readonly string[]
+  open: OpenAction | null
+  /** Một khối đang chờ máy chủ: mọi nút của mọi hàng `aria-disabled`. */
+  pending: boolean
+  onToggle: (row: Item, kind: QueueActionKind) => void
+  /** Khối dưới hàng; null là không có. */
+  panel: (row: Item) => ReactNode
+}
+
 interface QueueTableProps {
   ref: Ref<HTMLDivElement>
   rows: readonly Item[]
   newIds: readonly number[]
   loading: boolean
   busy: boolean
+  actions?: QueueTableActions
 }
 
-/** Bảng hàng đợi: 8 cột, đúng thứ tự máy chủ trả. */
-function QueueTable({ ref, rows, newIds, loading, busy }: QueueTableProps) {
+/** Bảng hàng đợi: 8 cột (Điều độ/Quản trị thêm cột 9 "Thao tác"), đúng thứ tự máy chủ trả. */
+function QueueTable({ ref, rows, newIds, loading, busy, actions }: QueueTableProps) {
   const { t } = useTranslation()
   const dash = t('queue.dash')
 
@@ -362,14 +538,40 @@ function QueueTable({ ref, rows, newIds, loading, busy }: QueueTableProps) {
     {
       id: 'rtg',
       header: t('queue.columns.rtg'),
-      cell: (row) =>
-        row.rtg_code ? <span className="mono-id whitespace-nowrap">{row.rtg_code}</span> : <span className="text-slate">{t('queue.noRtg')}</span>,
+      cell: (row) => {
+        if (!row.rtg_code) return <span className="text-slate">{t('queue.noRtg')}</span>
+        if (!row.rtg_pinned) return <span className="mono-id whitespace-nowrap">{row.rtg_code}</span>
+        // RTG do Điều độ gán tay (Chuyển RTG): tính lại RTG tự động bỏ qua lệnh này.
+        return (
+          <span data-slot="rtg-pinned" className="whitespace-nowrap">
+            <span className="mono-id">{row.rtg_code}</span>
+            <span className="text-slate"> · {t('queue.actions.pinned')}</span>
+          </span>
+        )
+      },
     },
     {
       id: 'status',
       header: t('queue.columns.status'),
-      className: 'whitespace-nowrap [overflow-wrap:normal]',
-      cell: (row) => <Chip variant={statusChip(row.status)}>{row.status_label}</Chip>,
+      // Từ 1280px chip một dòng; 1024–1279px (thêm cột "Thao tác") chip dài được xuống dòng để bảng
+      // không cuộn ngang.
+      className: 'xl:whitespace-nowrap [overflow-wrap:normal]',
+      cell: (row) => {
+        const chip = <Chip variant={statusChip(row.status)}>{row.status_label}</Chip>
+        if (!row.target_change) return chip
+        // Ô đích đổi mà Lái RTG chưa bấm "Đã xem" (cabin chặn "Hoàn thành" tới lúc đó).
+        return (
+          <span className="flex flex-col items-start gap-1">
+            {chip}
+            <Chip variant="warning" data-slot="awaiting-ack">
+              {t('queue.actions.awaitingAck')}
+            </Chip>
+            <span data-slot="old-target" className="body-sm whitespace-normal text-slate">
+              {oldTargetLine(row.target_change, t('queue.actions.oldTarget'))}
+            </span>
+          </span>
+        )
+      },
     },
     {
       id: 'source',
@@ -402,6 +604,16 @@ function QueueTable({ ref, rows, newIds, loading, busy }: QueueTableProps) {
     },
   ]
 
+  if (actions) {
+    columns.push({
+      id: 'actions',
+      header: t('queue.actions.column'),
+      // Ba nút trên một dòng khi đủ chỗ, hẹp thì xếp xuống; mỗi nút không ngắt chữ.
+      className: 'max-lg:min-w-48 [overflow-wrap:normal]',
+      cell: (row) => <RowActions row={row} actions={actions} />,
+    })
+  }
+
   return (
     <DataTable
       ref={ref}
@@ -411,7 +623,58 @@ function QueueTable({ ref, rows, newIds, loading, busy }: QueueTableProps) {
       rowKey={(row) => row.id}
       loading={loading}
       busy={busy}
+      expandedRow={actions?.panel}
       rowProps={(row) => (newIds.includes(row.id) ? { className: NEW_ROW_CLASS, 'data-new': 'true' } : undefined)}
     />
+  )
+}
+
+const ACTION_WORDS = {
+  retarget: { text: 'queue.actions.retarget', label: 'queue.actions.retargetLabel' },
+  reassign: { text: 'queue.actions.reassign', label: 'queue.actions.reassignLabel' },
+  cancel: { text: 'queue.actions.cancel', label: 'queue.actions.cancelLabel' },
+} as const satisfies Record<QueueActionKind, { text: string; label: string }>
+
+/** Nút của một hàng: "Sửa ô đích", "Chuyển RTG", "Hủy lệnh" (mỗi nút theo quyền của nó); tên đọc kèm mã
+ *  lệnh. Lệnh Đang làm: "Chuyển RTG" `aria-disabled` kèm câu ngay dưới. */
+function RowActions({ row, actions }: { row: Item; actions: QueueTableActions }) {
+  const { t } = useTranslation()
+  const kinds = QUEUE_ACTIONS.filter((kind) => actions.permissions.includes(ACTION_PERMISSIONS[kind]))
+  const locked = kinds.some((kind) => actionLock(kind, row) !== null)
+  const noteId = `${panelId(row.id)}-khoa`
+
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <div className="flex flex-wrap gap-1.5">
+        {kinds.map((kind) => {
+          const lock = actionLock(kind, row)
+          const isOpen = actions.open?.orderId === row.id && actions.open.kind === kind
+          return (
+            <Button
+              key={kind}
+              id={openerId(row.id, kind)}
+              variant="secondary"
+              size="row"
+              data-action={kind}
+              aria-label={t(ACTION_WORDS[kind].label, { code: row.code })}
+              aria-expanded={isOpen}
+              aria-controls={isOpen ? panelId(row.id) : undefined}
+              aria-disabled={actions.pending || lock !== null || undefined}
+              aria-describedby={lock !== null ? noteId : undefined}
+              onClick={() => {
+                if (lock === null) actions.onToggle(row, kind)
+              }}
+            >
+              {t(ACTION_WORDS[kind].text)}
+            </Button>
+          )
+        })}
+      </div>
+      {locked && (
+        <span id={noteId} data-slot="action-lock" className="body-sm text-pretty text-slate">
+          {t('queue.actions.inProgress')}
+        </span>
+      )}
+    </div>
   )
 }

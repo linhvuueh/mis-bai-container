@@ -2667,6 +2667,11 @@
             "title": "Code",
             "type": "string"
           },
+          "id": {
+            "description": "Id thiết bị (gửi làm `rtg_id` khi Chuyển RTG).",
+            "title": "Id",
+            "type": "integer"
+          },
           "status": {
             "$ref": "#/components/schemas/EquipmentStatus",
             "description": "Trạng thái: hoạt động hoặc bảo trì."
@@ -2682,6 +2687,7 @@
           }
         },
         "required": [
+          "id",
           "code",
           "type",
           "status",
@@ -5642,6 +5648,17 @@
             ],
             "description": "Ô đích; chưa có thì null."
           },
+          "target_change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TargetChangeOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích đã đổi mà Lái RTG chưa bấm Đã xem (D5: Chờ lái xem ô mới · Ô cũ `from` · `by`); không có thì null."
+          },
           "target_source": {
             "anyOf": [
               {
@@ -5674,7 +5691,8 @@
           "priority_reason",
           "issue",
           "created_at",
-          "version"
+          "version",
+          "target_change"
         ],
         "title": "WorkOrderQueueItemOut",
         "type": "object"

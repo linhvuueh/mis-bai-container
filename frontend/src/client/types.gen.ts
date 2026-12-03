@@ -1825,6 +1825,12 @@ export type EquipmentOut = {
      */
     code: string;
     /**
+     * Id
+     *
+     * Id thiết bị (gửi làm `rtg_id` khi Chuyển RTG).
+     */
+    id: number;
+    /**
      * Trạng thái: hoạt động hoặc bảo trì.
      */
     status: EquipmentStatus;
@@ -3922,6 +3928,10 @@ export type WorkOrderQueueItemOut = {
      * Ô đích; chưa có thì null.
      */
     target: SlotSchema | null;
+    /**
+     * Ô đích đã đổi mà Lái RTG chưa bấm Đã xem (D5: Chờ lái xem ô mới · Ô cũ `from` · `by`); không có thì null.
+     */
+    target_change: TargetChangeOut | null;
     /**
      * Nguồn ô đích: MANUAL (gán tay), SUGGESTION, FALLBACK; null khi chưa có ô đích.
      */

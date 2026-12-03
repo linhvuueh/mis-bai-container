@@ -9,6 +9,7 @@ F6 chưa có RTG. Container đặt vào ô qua `yard.services.place`; lệnh t�
 
 from __future__ import annotations
 
+from datetime import datetime
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -49,8 +50,6 @@ from mis.operations.tests.orders import placed
 from mis.operations.tests.orders import suspend
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from mis.catalog.models import Equipment
     from mis.common.actors import Actor
     from mis.identity.models import User
@@ -238,8 +237,32 @@ def test_dispatcher_reads_active_orders_in_queue_order(admin, three):
         "issue": None,
         "created_at": late["created_at"],
         "version": three["late"].version,
+        "target_change": None,
     }
     assert late["container"]["number_display"].startswith("TCXU 000001")
+
+
+def test_queue_item_carries_the_unacknowledged_target_change(admin, actor, three):
+    """Story 4.8 phần B: D5 báo lệnh có ô đích đổi mà Lái RTG chưa bấm Đã xem: `from`
+    là ô Lái RTG đã biết, `by` là tên người đổi (khóa `from`, không phải `from_`)."""
+    late = three["late"]
+    services.retarget_order(actor, late.id, "F5-35-1-1", late.version, "Đổi ô")
+    stored = WorkOrder.objects.get(pk=late.id).target_change
+
+    response = admin.get(QUEUE)
+
+    assert response.status_code == HTTPStatus.OK
+    items = {item["code"]: item for item in response.json()["items"]}
+    changed = items[late.code]
+    assert changed["target"]["code"] == "F5-35-1-1"
+    assert set(changed["target_change"]) == {"from", "by", "at"}
+    assert changed["target_change"]["from"] == "F5-33-1-1"
+    assert changed["target_change"]["by"] == stored["by_name"]
+    assert changed["target_change"]["by"]
+    # `at` là lúc đổi đã lưu (giờ đã đóng băng).
+    at = datetime.fromisoformat(changed["target_change"]["at"])
+    assert at == datetime.fromisoformat(stored["at"]) == NOW
+    assert items[three["early"].code]["target_change"] is None
 
 
 def test_load_far_from_cut_off_ranks_by_created_time(admin, actor, rtgs):

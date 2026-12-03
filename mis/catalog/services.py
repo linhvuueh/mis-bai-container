@@ -408,6 +408,7 @@ def write_block_layout_core(
 class EquipmentView:
     """Một thiết bị cho API (`GET /api/equipment` và phản hồi của các lệnh ghi)."""
 
+    id: int
     code: str
     type: equipment_rules.EquipmentType
     status: equipment_rules.EquipmentStatus
@@ -478,6 +479,7 @@ def _blocks_by_rtg(rtg_ids: Iterable[int] | None = None) -> dict[int, list[str]]
 
 def _equipment_view(equipment: Equipment, blocks: list[str]) -> EquipmentView:
     return EquipmentView(
+        id=equipment.pk,
         code=equipment.code,
         type=equipment_rules.EquipmentType(equipment.type),
         status=equipment_rules.EquipmentStatus(equipment.status),

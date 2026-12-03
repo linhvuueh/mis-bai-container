@@ -703,6 +703,7 @@ def test_rtg_operator_lists_only_own_rtg_of_the_current_shift(an, fleet):
     assert response.json() == {
         "items": [
             {
+                "id": fleet["RTG-07"].pk,
                 "code": "RTG-07",
                 "type": "RTG",
                 "status": "ACTIVE",
@@ -757,6 +758,7 @@ def test_dispatcher_and_manager_read_any_equipment(fleet, role):
 
     assert rtg.status_code == sts.status_code == HTTPStatus.OK
     assert rtg.json() == {
+        "id": fleet["RTG-07"].pk,
         "code": "RTG-07",
         "type": "RTG",
         "status": "ACTIVE",

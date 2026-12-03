@@ -568,6 +568,12 @@ class WorkOrderQueueItemOut(Schema):
     )
     created_at: dt.datetime
     version: int
+    target_change: TargetChangeOut | None = Field(
+        description=(
+            "Ô đích đã đổi mà Lái RTG chưa bấm Đã xem (D5: Chờ lái xem ô mới · Ô cũ "
+            "`from` · `by`); không có thì null."
+        ),
+    )
 
 
 class WorkOrderQueueOut(Schema):

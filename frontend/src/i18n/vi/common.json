@@ -1639,7 +1639,62 @@
       "pendingUpdate": "Có thay đổi đang chờ"
     },
     "pause": "Tạm dừng cập nhật",
-    "resume": "Tiếp tục"
+    "resume": "Tiếp tục",
+    "actions": {
+      "column": "Thao tác",
+      "retarget": "Sửa ô đích",
+      "retargetLabel": "Sửa ô đích {{code}}",
+      "reassign": "Chuyển RTG",
+      "reassignLabel": "Chuyển RTG {{code}}",
+      "cancel": "Hủy lệnh",
+      "cancelLabel": "Hủy lệnh {{code}}",
+      "inProgress": "Lệnh đang làm, không chuyển RTG được.",
+      "gone": "Lệnh {{code}} không còn trong hàng đợi.",
+      "pinned": "gán tay",
+      "awaitingAck": "Chờ lái xem ô mới",
+      "oldTarget": "Ô cũ",
+      "close": "Đóng",
+      "retry": "Thử lại",
+      "reload": "Tải lại",
+      "reloading": "Đang tải lại…",
+      "retargetPanel": {
+        "heading": "Sửa ô đích {{code}}",
+        "intro": "Chọn ô đích mới cho {{number}}. Ô đích hiện tại {{slot}} coi như trống. Máy chủ kiểm lại ô lúc lưu.",
+        "introNoTarget": "Chọn ô đích cho {{number}}. Máy chủ kiểm lại ô lúc lưu.",
+        "noStart": "Lệnh chưa có ô nguồn hay ô đích, chưa mở được bộ chọn ô.",
+        "target": "Ô đích mới: {{slot}}",
+        "noTarget": "Chưa chọn ô đích mới.",
+        "loadError": "Không tải được ô.",
+        "reasonPlaceholder": "Ví dụ: Ô đích cũ nằm dưới lối xe, chuyển sang bay kế bên",
+        "needTarget": "Chọn một ô đạt.",
+        "submit": "Lưu ô đích",
+        "submitting": "Đang lưu…",
+        "done": "Đã đổi ô đích {{code}} sang {{slot}}."
+      },
+      "reassignPanel": {
+        "heading": "Chuyển RTG {{code}}",
+        "intro": "Lệnh đang ở {{rtg}}. RTG được chọn giữ lệnh này khi máy chủ tính lại RTG.",
+        "introNoRtg": "Lệnh chưa có RTG. RTG được chọn giữ lệnh này khi máy chủ tính lại RTG.",
+        "legend": "RTG nhận lệnh",
+        "loading": "Đang tải danh sách RTG…",
+        "error": "Không tải được danh sách RTG.",
+        "none": "Không có RTG nào khác đang hoạt động.",
+        "needRtg": "Chọn một RTG.",
+        "reasonPlaceholder": "Ví dụ: RTG-07 đang dồn việc ở F5, chuyển sang RTG-09",
+        "submit": "Chuyển RTG",
+        "submitting": "Đang chuyển…",
+        "done": "Đã chuyển {{code}} sang {{rtg}}."
+      },
+      "cancelPanel": {
+        "question": "Hủy lệnh {{code}}? Container {{number}} giữ nguyên ở {{slot}}.",
+        "questionNoSource": "Hủy lệnh {{code}}? Container {{number}}.",
+        "reasonPlaceholder": "Ví dụ: Chủ hàng đổi kế hoạch, không dời container nữa",
+        "submit": "Hủy lệnh",
+        "submitting": "Đang hủy…",
+        "keep": "Giữ lệnh",
+        "done": "Đã hủy lệnh {{code}}."
+      }
+    }
   },
   "retarget": {
     "loading": "Đang tải lệnh…",
