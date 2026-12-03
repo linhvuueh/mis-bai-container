@@ -1579,6 +1579,16 @@
       "needNote": "Cần ghi chú cho sự cố Khác.",
       "announce": "Đã báo sự cố {{code}}. Lệnh tạm dừng, chờ Điều độ chọn ô mới.",
       "paused": "Tạm dừng · chờ Điều độ chọn ô mới"
+    },
+    "targetChange": {
+      "chip": "Đã đổi",
+      "old": "Ô cũ",
+      "label": "Ô đích đổi:",
+      "ack": "Đã xem",
+      "acking": "Đang gửi…",
+      "acked": "Đã xem ô đích mới {{slot}}.",
+      "blocked": "Bấm \"Đã xem\" trước khi hoàn thành.",
+      "announce": "Ô đích {{code}} đổi: {{from}} → {{to}}."
     }
   },
   "queue": {

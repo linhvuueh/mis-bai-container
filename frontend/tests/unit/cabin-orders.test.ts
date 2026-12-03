@@ -179,6 +179,38 @@ describe('primaryButton: nhãn và trạng thái nút chính', () => {
     })
   })
 
+  test('ô đích đổi chưa "Đã xem" (story 4.8 phần C): "Hoàn thành" aria-disabled (target-changed); "Bắt đầu" không bị khóa', () => {
+    const change = { from: 'F5-31-2-3', by: 'Misu', at: '2026-12-02T08:00:00Z' }
+    assert.deepEqual(primaryButton(order(1, 'IN_PROGRESS', { target_change: change }), idle), {
+      action: 'complete',
+      labelKey: 'cabin.action.complete',
+      pending: false,
+      blocked: 'target-changed',
+    })
+    assert.equal(primaryButton(order(1, 'RELEASED', { target_change: change }), idle)?.blocked, null)
+    assert.equal(primaryButton(order(1, 'RELEASED', { target_change: change }), { ...idle, cooling: true })?.blocked, 'cooldown')
+    // Không còn `target_change`: bấm được.
+    assert.equal(primaryButton(order(1, 'IN_PROGRESS', { target_change: null }), idle)?.blocked, null)
+  })
+
+  test('thứ tự khóa: suspended > offline > target-changed > cooldown', () => {
+    const change = { from: 'F5-31-2-3', by: 'Misu', at: '2026-12-02T08:00:00Z' }
+    const changed = order(1, 'IN_PROGRESS', { target_change: change })
+    const blocked = (ui: { cooling: boolean; offline: boolean }) => primaryButton(changed, { sending: null, ...ui })?.blocked
+    assert.equal(blocked({ cooling: true, offline: false }), 'target-changed')
+    assert.equal(blocked({ cooling: false, offline: false }), 'target-changed')
+    assert.equal(blocked({ cooling: true, offline: true }), 'offline')
+    assert.equal(blocked({ cooling: false, offline: true }), 'offline')
+    // Lệnh Tạm dừng có `target_change`: nút là "Bắt đầu", lý do tạm dừng thắng.
+    assert.equal(
+      primaryButton(order(1, 'SUSPENDED', { target_change: change }), { sending: null, cooling: true, offline: true })?.blocked,
+      'suspended',
+    )
+    // Đang gửi: chữ chờ, không khóa thêm.
+    assert.equal(primaryButton(changed, { sending: 'complete', cooling: false })?.pending, true)
+    assert.equal(primaryButton(changed, { sending: 'complete', cooling: false })?.blocked, null)
+  })
+
   test('không có lệnh, hoặc trạng thái khác: không có nút', () => {
     assert.equal(primaryButton(null, idle), null)
     assert.equal(primaryButton(null, { ...idle, offline: true }), null)
@@ -385,6 +417,16 @@ describe('actionErrorView: dòng lỗi cạnh nút', () => {
         retry: false,
       },
     )
+  })
+
+  test('TARGET_NOT_ACKED (story 4.8 phần C): câu máy chủ, đọc lại lệnh, không câu thêm, không "Thử lại"', () => {
+    const message = 'Ô đích đã đổi. Bấm "Đã xem" trước khi hoàn thành.'
+    assert.deepEqual(actionErrorView({ code: 'TARGET_NOT_ACKED', status: 409, message }, false), {
+      message,
+      extraKey: null,
+      reload: true,
+      retry: false,
+    })
   })
 
   test('ORDER_WAITING, INVALID_TRANSITION, 403: chỉ câu máy chủ', () => {

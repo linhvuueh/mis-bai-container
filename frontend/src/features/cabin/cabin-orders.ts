@@ -30,9 +30,10 @@ export function currentOrder(data: Pick<CabinOrdersOut, 'current' | 'count'> | u
 // ---------------------------------------------------------------------------------------
 
 /** Vì sao nút chính đang `aria-disabled`, theo thứ tự ưu tiên: lệnh tạm dừng (kèm dòng lý do cạnh nút),
- *  mất kết nối (story 4.6 phần A, kèm dòng "Mất kết nối, chưa gửi được."), hoặc vừa đổi trạng thái lệnh
- *  (khóa 1 giây chống chạm đúp, không có dòng lý do). */
-export type PrimaryBlock = 'suspended' | 'offline' | 'cooldown'
+ *  mất kết nối (story 4.6 phần A, kèm dòng "Mất kết nối, chưa gửi được."), ô đích đã đổi mà chưa bấm "Đã
+ *  xem" (story 4.8 phần C, chỉ "Hoàn thành", kèm dòng "Bấm "Đã xem" trước khi hoàn thành."), hoặc vừa đổi
+ *  trạng thái lệnh (khóa 1 giây chống chạm đúp, không có dòng lý do). */
+export type PrimaryBlock = 'suspended' | 'offline' | 'target-changed' | 'cooldown'
 
 export type PrimaryLabelKey =
   | 'cabin.action.start'
@@ -72,17 +73,29 @@ const PENDING_LABEL: Record<CabinActionKind, PrimaryLabelKey> = {
 
 /** Nút chính theo trạng thái lệnh hiện tại: Đã phát hành → "Bắt đầu"; Đang làm → "Hoàn thành"; Tạm dừng
  *  → "Bắt đầu" `aria-disabled` (chờ Điều độ chọn ô mới; "Báo sự cố" ở cabin-incident.ts). Mất kết
- *  nối → `aria-disabled` (sau tạm dừng, trước khóa 1 giây). Đang gửi thì chữ chờ của thao tác đang gửi, kể
- *  cả khi vừa mất kết nối (yêu cầu đang bay tự xong hoặc lỗi). Không có lệnh, hoặc trạng thái khác: không
- *  có nút. */
-export function primaryButton(order: Pick<CabinOrderOut, 'status'> | null, ui: PrimaryUi): PrimaryButton | null {
+ *  nối → `aria-disabled` (sau tạm dừng). "Hoàn thành" của lệnh còn `target_change` → `aria-disabled` (sau
+ *  mất kết nối, trước khóa 1 giây; "Bắt đầu" không bị khóa vì lý do này). Đang gửi thì chữ chờ của thao tác
+ *  đang gửi, kể cả khi vừa mất kết nối (yêu cầu đang bay tự xong hoặc lỗi). Không có lệnh, hoặc trạng thái
+ *  khác: không có nút. */
+export function primaryButton(
+  order: Pick<CabinOrderOut, 'status' | 'target_change'> | null,
+  ui: PrimaryUi,
+): PrimaryButton | null {
   if (ui.sending !== null) {
     return { action: ui.sending, labelKey: PENDING_LABEL[ui.sending], pending: true, blocked: null }
   }
   const action = order ? ACTION_OF[order.status] : undefined
   if (!order || !action) return null
   const blocked: PrimaryBlock | null =
-    order.status === 'SUSPENDED' ? 'suspended' : ui.offline ? 'offline' : ui.cooling ? 'cooldown' : null
+    order.status === 'SUSPENDED'
+      ? 'suspended'
+      : ui.offline
+        ? 'offline'
+        : action === 'complete' && order.target_change !== null
+          ? 'target-changed'
+          : ui.cooling
+            ? 'cooldown'
+            : null
   return { action, labelKey: LABEL[action], pending: false, blocked }
 }
 
@@ -268,6 +281,8 @@ export interface ActionErrorView {
 
 /** Dòng ghi chú lỗi cạnh nút. 401 thì null (luồng phiên đưa về trang đăng nhập).
  *  - 409 `TARGET_CHANGED`: câu máy chủ + "Ô đích vừa đổi, đã tải lại lệnh.", đọc lại lệnh.
+ *  - 409 `TARGET_NOT_ACKED` (story 4.8 phần C: "Hoàn thành" khi ô đích đã đổi mà chưa "Đã xem"): câu máy
+ *    chủ, đọc lại lệnh (lần đọc lại mang `target_change`, thẻ hiện "Ô đích đổi" và nút "Đã xem").
  *  - 409 `ORDER_WAITING`, `INVALID_TRANSITION`, 403 và lỗi khác máy chủ đã kết luận: chỉ câu máy chủ.
  *  - Lỗi mạng, 5xx (`retryable` của bộ gửi hành động): câu lỗi kèm "Thử lại". */
 export function actionErrorView(error: ActionErrorLike, retryable: boolean): ActionErrorView | null {
@@ -276,7 +291,7 @@ export function actionErrorView(error: ActionErrorLike, retryable: boolean): Act
   return {
     message: error.message,
     extraKey: targetChanged ? 'cabin.action.targetChanged' : null,
-    reload: targetChanged,
+    reload: targetChanged || error.code === 'TARGET_NOT_ACKED',
     retry: retryable,
   }
 }

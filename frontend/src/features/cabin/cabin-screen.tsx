@@ -15,6 +15,7 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import {
+  ackTargetChange,
   completeWorkOrder,
   reportIncident,
   startWorkOrder,
@@ -24,6 +25,8 @@ import {
   type CabinOrdersOut,
   type IncidentIn,
   type IncidentOut,
+  type TargetAckIn,
+  type WorkOrderOut,
 } from '@/client'
 import { Banner } from '@/components/ui/banner'
 import { Button, type ButtonProps } from '@/components/ui/button'
@@ -70,6 +73,14 @@ import {
   type CabinLiveView,
   type NewOrdersMessage,
 } from '@/features/cabin/cabin-live'
+import {
+  ackCabin,
+  ackErrorView,
+  clearTargetChange,
+  targetChangeAnnouncement,
+  watchTargetChanges,
+  type TargetChangeWatch,
+} from '@/features/cabin/cabin-target-change'
 import { ContainerOutline } from '@/features/cabin/container-outline'
 import { cabinKeys, useCabinHeaderTitle, useCabinMe, useCabinOrders } from '@/features/cabin/queries'
 import { cabinState, cabinStateKey, type CabinState } from '@/features/cabin/shift-label'
@@ -78,7 +89,7 @@ import { SCREENS, screenWidth } from '@/features/shell/screens'
 import { useFrame } from '@/features/shell/use-frame'
 import { isRetryable, useAction } from '@/lib/actions'
 import { useConnection } from '@/lib/connection'
-import type { ApiError } from '@/lib/errors'
+import { ErrorCode, type ApiError } from '@/lib/errors'
 import { formatInteger } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
@@ -160,6 +171,22 @@ import { useWakeLock } from '@/lib/wake-lock'
 // chạm (`click`) hoặc phím kế tiếp, hoặc khi mất kết nối lần nữa; RTG bảo trì thì dải bảo trì hiện lại
 // thay cho dải này. Lần mở màn đầu khi đang có mạng không hiện gì.
 // Đã có phân công thì giữ màn hình sáng (Wake Lock, src/lib/wake-lock.ts) nếu trình duyệt hỗ trợ.
+//
+// Ô đích đổi (story 4.8 phần C; UX-DR19, AD-9; luật thuần ở cabin-target-change.ts): lệnh có `target_change`
+// (Điều độ đổi ô đích mà Lái RTG chưa xác nhận) thì thẻ hiện ô cũ gạch ngang, chip "Đã đổi" và dòng "Ô đích
+// đổi: {from} → {ô hiện tại} · {by}" (order-card.tsx); dòng xem trước có chip nhỏ "Đã đổi". Ngay dưới dòng đó,
+// trong thẻ, là nút "Đã xem" (cỡ hiện trường trên điện thoại, cỡ app trên máy tính): gửi `{target_version}`
+// qua `useAction` (Idempotency-Key, khóa khi mất kết nối: `aria-disabled` kèm dòng "Mất kết nối, chưa gửi
+// được."); đang gửi: "Đang gửi…", `aria-busy`. Được thì `target_change` của lệnh mất ngay khỏi bản đang hiện
+// và dữ liệu của query (`ackCabin`, `clearTargetChange`), rồi đọc lại; vùng `polite` đọc "Đã xem ô đích mới
+// {ô}."; focus về nút chính (không có thì "Báo sự cố"). Lỗi: dòng `role="alert"` trong thẻ (ô đích vừa đổi:
+// thêm "Ô đích vừa đổi, đã tải lại lệnh."; 403/409 khác: đọc lại; mạng/5xx: thêm "Thử lại" cùng key). Còn
+// `target_change` thì "Hoàn thành" `aria-disabled` kèm dòng "Bấm "Đã xem" trước khi hoàn thành." (sau tạm dừng
+// và mất kết nối, trước khóa 1 giây); "Bắt đầu" không bị khóa; máy chủ vẫn trả 409 `TARGET_NOT_ACKED` thì câu
+// máy chủ và đọc lại. Mỗi cặp (lệnh, `target_version`) mới có `target_change` trong các dòng đang hiện thì vùng
+// `aria-live="assertive"` riêng (`cabin-target-changed`) đọc "Ô đích L-… đổi: {from} → {ô mới}." đúng một lần,
+// kèm rung 200ms nếu trình duyệt hỗ trợ (rung không bao giờ là tín hiệu duy nhất); lần tải đầu (và đổi RTG)
+// không đọc. Đổi nội dung dòng áp ngay (cabin-live.ts), kể cả khi đang chạm.
 //
 // Xoay ngang: nội dung bên trái, nút ở cột phải (FieldActions). Khối co theo bề rộng, chữ xuống dòng,
 // nên 320px không cuộn ngang; khoảng trống cuối nội dung bằng chiều cao thanh đáy.
@@ -267,11 +294,48 @@ export function CabinScreen({ me }: { me: Me }) {
     [t],
   )
 
+  /** "Đã xem" được: `target_change` của lệnh mất ngay trên bản đang hiện (kể cả danh sách đang chờ). */
+  const onAck = useCallback(
+    (orderId: number, targetVersion: number) =>
+      setLive((view) => (view ? ackCabin(view, orderId, targetVersion) : view)),
+    [],
+  )
+
   // Rung khi có lệnh mới (không bao giờ là tín hiệu duy nhất: còn dải, câu đọc và chip "Mới").
   const liveSeq = live?.seq ?? 0
   useEffect(() => {
     if (liveSeq > 0) vibrate()
   }, [liveSeq])
+
+  // Ô đích đổi: xét các dòng đang hiện mỗi khi bản chụp đổi (điều chỉnh ngay lúc render). Cặp (lệnh,
+  // `target_version`) mới có `target_change` thì vùng `assertive` đọc một lần và rung; lần tải đầu, đổi RTG
+  // hay bỏ phân công (bỏ bản chụp) thì chỉ ghi nhận.
+  const shownRows = assigned && live !== null ? live.queue.snapshot.rows : null
+  const [targetWatch, setTargetWatch] = useState<{
+    rows: readonly CabinOrderOut[] | null
+    watch: TargetChangeWatch | null
+  }>({ rows: null, watch: null })
+  const [targetAlert, setTargetAlert] = useState<Announcement>({ text: '', seq: 0 })
+  if (shownRows !== targetWatch.rows) {
+    if (shownRows === null || live === null) {
+      setTargetWatch({ rows: null, watch: null })
+    } else {
+      const checked = watchTargetChanges(targetWatch.watch, live.queue.key, shownRows, t('queue.dash'))
+      setTargetWatch({ rows: shownRows, watch: checked.watch })
+      if (checked.alerts.length > 0) {
+        const text = checked.alerts
+          .map((alert) => {
+            const sentence = targetChangeAnnouncement(alert)
+            return t(sentence.key, sentence.values)
+          })
+          .join(' ')
+        setTargetAlert((previous) => ({ text, seq: previous.seq + 1 }))
+      }
+    }
+  }
+  useEffect(() => {
+    if (targetAlert.seq > 0) vibrate()
+  }, [targetAlert.seq])
 
   // Dải "Lệnh mới" mất ở lần chạm kế tiếp ngoài vùng lệnh (pha capture, như "Đã kết nối lại").
   const bannerShown = live?.banner != null
@@ -336,6 +400,10 @@ export function CabinScreen({ me }: { me: Me }) {
       <p aria-live="polite" className="sr-only" data-slot="cabin-announcement">
         {announcement.text && <span key={announcement.seq}>{announcement.text}</span>}
       </p>
+      {/* Vùng riêng cho ô đích đổi (đọc ngắt lời): luôn có trong trang để trình đọc màn hình nhận nội dung mới. */}
+      <p aria-live="assertive" className="sr-only" data-slot="cabin-target-changed">
+        {targetAlert.text && <span key={targetAlert.seq}>{targetAlert.text}</span>}
+      </p>
 
       {lost ? (
         <Banner variant="warning" data-connection="lost" title={t('cabin.connection.lost')} />
@@ -399,6 +467,7 @@ export function CabinScreen({ me }: { me: Me }) {
               onAnnounce={announce}
               onOutcome={onOutcome}
               onIncident={onIncident}
+              onAck={onAck}
               onRefresh={orders.refresh}
               field={field}
             />
@@ -455,6 +524,8 @@ interface CabinOrdersProps {
   onOutcome: (result: CabinActionOut) => void
   /** Kết quả "Báo sự cố": áp ngay lên bản chụp đang hiện; lần đọc lại kế tiếp là của chính mình. */
   onIncident: (result: IncidentOut) => void
+  /** "Đã xem" được: xóa `target_change` của lệnh (đúng `target_version` đã xem) trên bản chụp đang hiện. */
+  onAck: (orderId: number, targetVersion: number) => void
   onRefresh: () => void
   /** Khung hiện trường (< 1024px): thanh đáy, nút và chữ cỡ hiện trường. Không thì R1 máy tính: hai cột,
    *  hàng nút cỡ app ngay dưới thẻ (FieldActions `inline`). */
@@ -464,6 +535,13 @@ interface CabinOrdersProps {
 interface IncidentVars {
   orderId: number
   body: IncidentIn
+}
+
+interface AckVars {
+  orderId: number
+  body: TargetAckIn
+  /** Ô đích mới lúc bấm, cho câu "Đã xem ô đích mới {ô}.". */
+  slot: string
 }
 
 const EMPTY_FORM: IncidentForm = { kind: '', note: '' }
@@ -481,6 +559,7 @@ function CabinOrders({
   onAnnounce,
   onOutcome,
   onIncident,
+  onAck,
   onRefresh,
   field,
 }: CabinOrdersProps) {
@@ -500,18 +579,33 @@ function CabinOrders({
   const formId = useId()
   const submitNoteId = useId()
   const noNextId = useId()
+  const targetNoteId = useId()
   const statusLabels = { IN_PROGRESS: t('cabin.status.IN_PROGRESS'), SUSPENDED: t('cabin.status.SUSPENDED') }
 
   const [sending, setSending] = useState<CabinActionKind | null>(null)
   const [cooling, setCooling] = useState(false)
-  const [failure, setFailure] = useState<{ orderId: number; kind: CabinActionKind; view: ActionErrorView } | null>(null)
+  // `notAcked`: lỗi TARGET_NOT_ACKED của "Hoàn thành" ('waiting' tới khi lần đọc lại hiện `target_change`, rồi
+  // 'seen'); `target_change` về null sau đó (đã xem ở nơi khác, poll) thì dòng lỗi không còn đúng và được bỏ.
+  const [failure, setFailure] = useState<{
+    orderId: number
+    kind: CabinActionKind
+    view: ActionErrorView
+    notAcked?: 'waiting' | 'seen'
+  } | null>(null)
 
   // Bước hai "Báo sự cố": đang mở, lựa chọn, lỗi của lần gửi gần nhất (theo lệnh lúc gửi).
   const [reporting, setReporting] = useState(false)
   const [form, setForm] = useState<IncidentForm>(EMPTY_FORM)
   const [incidentFailure, setIncidentFailure] = useState<{ orderId: number; view: IncidentErrorView } | null>(null)
+  // Lỗi của lần "Đã xem" gần nhất (theo lệnh lúc gửi); focus sau khi "Đã xem" được.
+  const [ackFailure, setAckFailure] = useState<{ orderId: number; targetVersion: number; view: ActionErrorView } | null>(
+    null,
+  )
+  // Tăng mỗi lần "Đã xem" được: focus chuyển sau lần render đã gỡ nút "Đã xem".
+  const [ackSeq, setAckSeq] = useState(0)
   const reportRef = useRef<HTMLButtonElement>(null)
   const primaryRef = useRef<HTMLButtonElement>(null)
+  const ackRef = useRef<HTMLButtonElement>(null)
   const stepRef = useRef<HTMLElement>(null)
   // Bước hai vừa đóng ("Hủy", gửi được): trả focus về "Báo sự cố" (không còn thì nút chính) khi nút hiện lại.
   const returnFocus = useRef(false)
@@ -530,6 +624,7 @@ function CabinOrders({
     setReporting(false)
     setForm(EMPTY_FORM)
     setIncidentFailure(null)
+    setAckFailure(null)
   }
 
   // Khóa 1 giây sau khi trạng thái lệnh đổi: chạm đúp không nhảy sang bước sau.
@@ -579,7 +674,16 @@ function CabinOrders({
       onError: (error: ApiError, vars) => {
         setSending(null)
         const view = actionErrorView(error, isRetryable(error))
-        setFailure(view ? { orderId: vars.orderId, kind: vars.kind, view } : null)
+        setFailure(
+          view
+            ? {
+                orderId: vars.orderId,
+                kind: vars.kind,
+                view,
+                notAcked: error.code === ErrorCode.TARGET_NOT_ACKED ? 'waiting' : undefined,
+              }
+            : null,
+        )
         if (view?.reload) onRefresh()
       },
       // Mất kết nối: không gửi gì (không lưu để gửi sau); yêu cầu đang bay tự xong hoặc lỗi.
@@ -615,12 +719,68 @@ function CabinOrders({
     },
   )
 
+  // "Đã xem" (story 4.8 phần C): xác nhận ô đích mới của lệnh hiện tại.
+  const ack = useAction<AckVars, WorkOrderOut>(
+    ({ orderId, body }, options) => ackTargetChange({ path: { order_id: orderId }, body, ...options }),
+    {
+      onSuccess: async (_result, vars) => {
+        // Lần poll đi trước "Đã xem" mà về sau sẽ mang lại đúng `target_change` vừa xem: hủy trước khi xóa (chờ
+        // xong cả bước trả dữ liệu cũ của lần hủy, để bước đó không đè lên dữ liệu đã xóa).
+        await queryClient.cancelQueries({ queryKey: cabinKeys.orders })
+        setAckFailure(null)
+        // Lỗi cũ của "Hoàn thành" (vd. TARGET_NOT_ACKED) không còn đúng.
+        setFailure(null)
+        // "Hoàn thành" vừa mở khóa và nhận focus: khóa 1 giây để Enter hay chạm đúp không hoàn thành nhầm.
+        setCooling(true)
+        // Như "Bắt đầu": bản đang hiện đổi ngay, rồi dữ liệu của query; sau đó đọc lại.
+        onAck(vars.orderId, vars.body.target_version)
+        updatePolledQueryData<CabinOrdersOut>(queryClient, cabinKeys.orders, (value) =>
+          clearTargetChange(value, vars.orderId, vars.body.target_version),
+        )
+        onAnnounce(t('cabin.targetChange.acked', { slot: vars.slot }))
+        setAckSeq((previous) => previous + 1)
+        onRefresh()
+      },
+      onError: (error: ApiError, vars) => {
+        const view = ackErrorView(error, isRetryable(error))
+        setAckFailure(view ? { orderId: vars.orderId, targetVersion: vars.body.target_version, view } : null)
+        if (view?.reload) onRefresh()
+      },
+      // Mất kết nối: không gửi.
+      locked: lost,
+    },
+  )
+
+  // "Đã xem" được: nút "Đã xem" đã mất. Focus còn ở nút đó hoặc rơi về `body` (không phải người dùng đã chuyển
+  // đi), và bước hai không mở: focus về nút chính, không có thì "Báo sự cố", không có nữa thì tiêu đề thẻ.
+  useEffect(() => {
+    if (ackSeq === 0 || stepRef.current !== null) return
+    const active = document.activeElement
+    if (active !== null && active !== document.body && active !== ackRef.current) return
+    const target = primaryRef.current ?? reportRef.current
+    if (target) {
+      target.focus()
+      return
+    }
+    const heading = document.querySelector<HTMLElement>('[data-slot=order-card] h2')
+    if (heading) {
+      heading.tabIndex = -1
+      heading.focus()
+    }
+  }, [ackSeq])
+
   // Lệnh hiện tại (cùng lệnh) hết báo sự cố được (poll: Tạm dừng, xong, …) mà không có gì đang gửi: bước hai
   // đóng, không gửi.
   if (reporting && !incident.pending && !canReportIncident(current)) {
     setReporting(false)
     setForm(EMPTY_FORM)
     setIncidentFailure(null)
+  }
+
+  // Lỗi TARGET_NOT_ACKED: lần đọc lại hiện `target_change` thì đánh dấu; sau đó `target_change` về null thì bỏ.
+  if (failure?.notAcked !== undefined && failure.orderId === current.id) {
+    if (failure.notAcked === 'waiting' && current.target_change !== null) setFailure({ ...failure, notAcked: 'seen' })
+    else if (failure.notAcked === 'seen' && current.target_change === null) setFailure(null)
   }
 
   const button = primaryButton(current, { sending: action.pending ? sending : null, cooling, offline: lost })
@@ -633,9 +793,21 @@ function CabinOrders({
   const report = reporting
     ? null
     : reportButton(current, { offline: lost, busy: action.pending || incident.pending || cooling })
-  // Dòng "Mất kết nối, chưa gửi được." khi nút chính, "Báo sự cố" hoặc "Thử lại" đang khóa vì mất kết nối.
+  const targetBlocked = button?.blocked === 'target-changed'
+  // "Đã xem": chỉ khi lệnh hiện tại còn `target_change`; lỗi chỉ còn đúng với lệnh lúc gửi.
+  const changed = current.target_change !== null
+  // Lỗi của "Đã xem" chỉ còn đúng với lần đổi lúc gửi (ô đích đổi tiếp thì "Thử lại" sẽ gửi `target_version` cũ).
+  const shownAck =
+    changed && ackFailure?.orderId === current.id && ackFailure.targetVersion === current.target_version
+      ? ackFailure.view
+      : null
+  // Đang gửi "Bắt đầu"/"Hoàn thành" hay báo sự cố: "Đã xem" chờ.
+  const ackBusy = action.pending || incident.pending
+  // Dòng "Mất kết nối, chưa gửi được." khi nút chính, "Báo sự cố", "Đã xem" hoặc "Thử lại" đang khóa vì mất
+  // kết nối.
   const offlineNote =
-    lost && (button?.blocked === 'offline' || report?.blocked === 'offline' || shownFailure?.retry === true)
+    lost &&
+    (button?.blocked === 'offline' || report?.blocked === 'offline' || changed || shownFailure?.retry === true)
 
   const submit = submitButton(form, { sending: incident.pending, offline: lost })
   const shownIncident = reporting && incidentFailure?.orderId === current.id ? incidentFailure.view : null
@@ -704,6 +876,19 @@ function CabinOrders({
     })
   }
 
+  function runAck() {
+    if (lost || ackBusy || ack.pending || current.target_change === null) return
+    setAckFailure(null)
+    const slot = current.target?.code ?? t('queue.dash')
+    ack.run({ orderId: current.id, body: { target_version: current.target_version }, slot })
+  }
+
+  /** "Thử lại" của "Đã xem": cùng Idempotency-Key, cùng thân. */
+  function retryAck() {
+    if (lost || ackBusy || !ack.retryable || ack.pending) return
+    ack.retry()
+  }
+
   /** "Thử lại" trong bước hai: cùng Idempotency-Key, cùng thân. */
   function retryIncident() {
     if (lost || !incident.retryable || incident.pending) return
@@ -736,11 +921,16 @@ function CabinOrders({
         )}
       </div>
     ) : undefined
-  ) : suspended || shownFailure || offlineNote ? (
+  ) : suspended || targetBlocked || shownFailure || offlineNote ? (
     <div className="flex flex-col gap-2">
       {suspended && (
         <p id={noteId} data-slot="cabin-blocked" className={cn(noteText, 'text-pretty text-slate')}>
           {t('cabin.action.suspended')}
+        </p>
+      )}
+      {targetBlocked && (
+        <p id={targetNoteId} data-slot="cabin-target-blocked" className={cn(noteText, 'text-pretty text-slate')}>
+          {t('cabin.targetChange.blocked')}
         </p>
       )}
       {shownFailure && (
@@ -819,12 +1009,64 @@ function CabinOrders({
         data-action={button.action}
         pending={button.pending}
         aria-disabled={button.blocked !== null || undefined}
-        aria-describedby={suspended ? noteId : button.blocked === 'offline' ? offlineNoteId : undefined}
+        aria-describedby={
+          suspended
+            ? noteId
+            : button.blocked === 'offline'
+              ? offlineNoteId
+              : targetBlocked
+                ? targetNoteId
+                : undefined
+        }
         onClick={() => run(button.action)}
       >
         {t(button.labelKey)}
       </PrimaryButton>
     )
+  )
+
+  // Trong thẻ, ngay dưới dòng "Ô đích đổi": nút "Đã xem" và dòng lỗi của nó.
+  const ackArea = changed && (
+    <div data-slot="cabin-target-ack" className="flex flex-col gap-2">
+      <Button
+        type="button"
+        variant="secondary"
+        size={field ? 'field' : 'default'}
+        className={field ? undefined : 'self-start'}
+        ref={ackRef}
+        data-slot="cabin-target-ack-button"
+        pending={ack.pending}
+        aria-disabled={lost || ackBusy || undefined}
+        aria-describedby={lost ? offlineNoteId : undefined}
+        onClick={runAck}
+      >
+        {ack.pending ? t('cabin.targetChange.acking') : t('cabin.targetChange.ack')}
+      </Button>
+      {shownAck && (
+        <div role="alert" data-slot="cabin-target-ack-error" className="flex flex-col gap-2">
+          <p className={cn(errorText, 'flex items-start gap-2 font-semibold text-destructive')}>
+            <OctagonX aria-hidden="true" className="mt-1 size-5 shrink-0" />
+            <span className="min-w-0 break-words">
+              {shownAck.message}
+              {shownAck.extraKey && <> {t(shownAck.extraKey)}</>}
+            </span>
+          </p>
+          {shownAck.retry && (
+            <Button
+              type="button"
+              variant="secondary"
+              className={cn(retryClass, !field && 'self-start')}
+              pending={ack.pending}
+              aria-disabled={lost || ackBusy || undefined}
+              aria-describedby={lost ? offlineNoteId : undefined}
+              onClick={retryAck}
+            >
+              {ack.pending ? t('cabin.action.retrying') : t('cabin.action.retry')}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
   )
 
   const liveBanner = liveMessage && (
@@ -861,6 +1103,7 @@ function CabinOrders({
           now={now}
           warningHours={meta.data?.cutoff_warning_hours}
           newIds={newIds}
+          ack={ackArea}
           className={field ? undefined : 'col-start-1 row-start-1'}
         />
         {reporting && (

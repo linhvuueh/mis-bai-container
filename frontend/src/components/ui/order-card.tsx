@@ -1,10 +1,11 @@
 import { Clock, Plus, TriangleAlert } from 'lucide-react'
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { CabinOrderOut } from '@/client'
 import { Chip } from '@/components/ui/chip'
 import { cutoffChip, PREVIEW_SEPARATOR, previewLine, statusLabel } from '@/features/cabin/cabin-orders'
+import { targetChangeLine } from '@/features/cabin/cabin-target-change'
 import { routeParts, sourceChip, statusChip } from '@/features/work-orders/queue'
 import { SOURCE_ICONS } from '@/features/work-orders/source-icons'
 import { formatRemaining, formatShortDateTime } from '@/lib/format'
@@ -25,8 +26,14 @@ import { cn } from '@/lib/utils'
 //
 // Lệnh mới (story 4.6 phần B, `newIds`): thẻ và dòng xem trước có id mới mang chip "Mới" (`data-new`).
 //
-// Chưa có ở story này: "Đảo 1/2 cho L-…" (Epic 5), "Ô đích đổi" và chip "Đã đổi" (4.8). Nhãn loại,
-// nhãn trạng thái, dòng lý do và câu sự cố là chữ của máy chủ.
+// Ô đích đổi (story 4.8 phần C; DESIGN.md order-card `changed-label`, `changed-old-value`): lệnh có
+// `target_change` thì trong khối tuyến đường, dòng "Đến" có ô cũ (`target_change.from`) gạch ngang màu slate
+// trước ô đích hiện tại, và `chip-warning` "Đã đổi" sau nó; ngay dưới khối tuyến đường là dòng "Ô đích đổi:
+// {from} → {ô hiện tại} · {by}", rồi phần `ack` của màn (nút "Đã xem", dòng lỗi). Dòng xem trước có
+// `target_change` mang chip nhỏ "Đã đổi" (không có nút). `target_change` null: DOM như trước 4.8C.
+//
+// Chưa có ở story này: "Đảo 1/2 cho L-…" (Epic 5). Nhãn loại, nhãn trạng thái, dòng lý do và câu sự cố là
+// chữ của máy chủ.
 
 /** Mã định danh trong dòng chữ hiện trường: JetBrains Mono theo cỡ của dòng (`mono-id` 13px nhỏ hơn
  *  sàn chữ hiện trường; DESIGN.md input-field cũng phóng mã định danh theo ô). */
@@ -40,6 +47,9 @@ interface OrderCardProps {
   warningHours: number | undefined
   /** Id các lệnh mới (chip "Mới"); mặc định không có. */
   newIds?: readonly number[]
+  /** Phần của màn đặt ngay dưới dòng "Ô đích đổi" (nút "Đã xem", dòng lỗi); chỉ hiện khi lệnh có
+   *  `target_change`. */
+  ack?: ReactNode
   className?: string
 }
 
@@ -53,11 +63,12 @@ function NewChip() {
   )
 }
 
-function OrderCard({ order, now, warningHours, newIds, className }: OrderCardProps) {
+function OrderCard({ order, now, warningHours, newIds, ack, className }: OrderCardProps) {
   const { t } = useTranslation()
   const headingId = useId()
   const dash = t('queue.dash')
   const { from, to } = routeParts(order, dash)
+  const change = targetChangeLine(order, dash)
   const source = sourceChip(order.target_source)
   const cutoff =
     order.cut_off === null
@@ -102,16 +113,41 @@ function OrderCard({ order, now, warningHours, newIds, className }: OrderCardPro
             {from}
           </span>
         </p>
-        <p className="flex flex-wrap items-baseline gap-x-2">
+        <p className={cn('flex flex-wrap items-baseline gap-x-2', change && 'gap-y-1')}>
           <span className="label-field text-slate">
             <span aria-hidden="true">→ </span>
             {t('cabin.card.to')}
           </span>
+          {change && (
+            <s data-slot="order-target-old" className={cn('body-field text-slate', MONO_INLINE, 'whitespace-nowrap')}>
+              <span className="sr-only">{t('cabin.targetChange.old')} </span>
+              {change.from}
+            </s>
+          )}
           <span data-slot="order-target" className="field-key [overflow-wrap:anywhere]">
             {to}
           </span>
+          {change && (
+            <Chip variant="warning" size="field" data-slot="order-target-changed" className="self-center">
+              {t('cabin.targetChange.chip')}
+            </Chip>
+          )}
         </p>
       </div>
+
+      {change && (
+        <div data-slot="order-target-change" className="flex min-w-0 flex-col gap-3">
+          <p data-slot="order-target-change-line" className="body-field font-semibold break-words">
+            {t('cabin.targetChange.label')}{' '}
+            <span className={cn(MONO_INLINE, 'whitespace-nowrap')}>{change.from}</span>
+            {' → '}
+            <span className={cn(MONO_INLINE, 'whitespace-nowrap')}>{change.to}</span>
+            {PREVIEW_SEPARATOR}
+            {change.by}
+          </p>
+          {ack}
+        </div>
+      )}
 
       {hasFooter && (
         <div data-slot="order-footer" className="flex flex-wrap items-center gap-2">
@@ -177,6 +213,7 @@ function OrderPreviewList({ orders, newIds, className }: OrderPreviewListProps) 
         {orders.map((order) => {
           const line = previewLine(order, dash, paused)
           const isNew = newIds?.includes(order.id) ?? false
+          const changed = targetChangeLine(order, dash) !== null
           return (
             <li
               key={order.id}
@@ -198,6 +235,11 @@ function OrderPreviewList({ orders, newIds, className }: OrderPreviewListProps) 
                 </span>
               </span>
               {isNew && <NewChip />}
+              {changed && (
+                <Chip variant="warning" data-slot="order-preview-changed">
+                  {t('cabin.targetChange.chip')}
+                </Chip>
+              )}
               {line.chip && (
                 <Chip variant={line.chip.variant} size="field">
                   {line.chip.label}

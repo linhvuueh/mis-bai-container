@@ -19,6 +19,7 @@ import type {
   IncidentOut,
   MeShiftOut,
   OrderStatus,
+  WorkOrderOut,
 } from '../src/client/types.gen.ts'
 import { COOLDOWN_MS } from '../src/features/cabin/cabin-orders.ts'
 import { cabinHeaderTitle, currentShift } from '../src/features/cabin/shift-label.ts'
@@ -62,6 +63,13 @@ import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK, RTG_SHIFT_LOCK } 
 // 390 giữ bước hai đang mở; chạm thẻ vẫn giữ danh sách, dải "Lệnh mới" ở cột phải; 1024 và 1280 không cuộn
 // ngang; chưa gán RTG (câu cỡ app); không có lệnh kế tiếp ("Chưa có lệnh kế tiếp."); cột phải cao hơn thẻ
 // thì hàng nút vẫn sát dưới thẻ.
+//
+// I/O Matrix story 4.8 phần C (giả, không ghi CSDL): ô đích đổi (chip "Đã đổi", ô cũ gạch ngang, dòng "Ô đích
+// đổi: … · Misu", nút "Đã xem", vùng assertive đọc một lần, rung qua `navigator.vibrate` giả, "Hoàn thành"
+// aria-disabled kèm lý do; không có vibrate thì không lỗi), "Đã xem" (POST /api/work-orders/{id}/ack-target giả,
+// `mock.onAck`: một POST kèm Idempotency-Key, phần báo mất, câu polite, focus về nút chính), đổi tiếp, ô vừa đổi
+// khi xem (409 TARGET_CHANGED), 403 và lỗi mạng/5xx của "Đã xem", mất kết nối, lần đầu (không đọc), dòng xem
+// trước (chip "Đã đổi"), máy chủ chặn "Hoàn thành" (409 TARGET_NOT_ACKED); ở 390×844, thêm một ca ở 1440×900.
 //
 // Mỗi vai trò đăng nhập một lần mỗi worker (`sessionOf`). Chữ giao diện đọc từ file dịch.
 
@@ -107,6 +115,16 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       needNote: string
       announce: string
       paused: string
+    }
+    targetChange: {
+      chip: string
+      old: string
+      label: string
+      ack: string
+      acking: string
+      acked: string
+      blocked: string
+      announce: string
     }
   }
   loadError: { retry: string }
@@ -334,7 +352,7 @@ function shiftJson(rtgStatus: MeShiftOut['rtg_status'] = 'ACTIVE'): MeShiftOut {
 }
 
 interface ActionCall {
-  kind: 'start' | 'complete' | 'incident'
+  kind: 'start' | 'complete' | 'incident' | 'ack'
   id: number
   key: string
   body: unknown
@@ -364,9 +382,11 @@ interface CabinMock {
   onComplete?: ActionHandler
   /** POST /api/work-orders/{id}/incident (story 4.7 phần B). */
   onIncident?: ActionHandler
+  /** POST /api/work-orders/{id}/ack-target ("Đã xem", story 4.8 phần C). */
+  onAck?: ActionHandler
 }
 
-/** GET /api/me (thật, thay `shift`), GET /api/cabin/orders và POST start/complete/incident giả. */
+/** GET /api/me (thật, thay `shift`), GET /api/cabin/orders và POST start/complete/incident/ack-target giả. */
 async function mockCabin(page: Page, data: CabinOrdersOut, shift: MeShiftOut | null = shiftJson()): Promise<CabinMock> {
   const mock: CabinMock = { shift, data, reads: 0, failReads: 0, failMe: 0, hold: null, offline: false, posts: 0, calls: [] }
   page.on('request', (request) => {
@@ -406,19 +426,21 @@ async function mockCabin(page: Page, data: CabinOrdersOut, shift: MeShiftOut | n
     },
   )
   await page.route(
-    (url) => /^\/api\/work-orders\/\d+\/(start|complete|incident)$/.test(url.pathname),
+    (url) => /^\/api\/work-orders\/\d+\/(start|complete|incident|ack-target)$/.test(url.pathname),
     async (route) => {
       const request = route.request()
       const [, , , id, kind] = new URL(request.url()).pathname.split('/')
       const call: ActionCall = {
-        kind: kind as ActionCall['kind'],
+        kind: (kind === 'ack-target' ? 'ack' : kind) as ActionCall['kind'],
         id: Number(id),
         key: request.headers()['idempotency-key'] ?? '',
         body: request.postDataJSON(),
       }
       mock.calls.push(call)
       if (mock.offline) return route.abort('internetdisconnected').catch(() => {})
-      const handler = { start: mock.onStart, complete: mock.onComplete, incident: mock.onIncident }[call.kind]
+      const handler = { start: mock.onStart, complete: mock.onComplete, incident: mock.onIncident, ack: mock.onAck }[
+        call.kind
+      ]
       if (handler) return handler(route, call)
       return route.abort()
     },
@@ -2645,6 +2667,407 @@ test('máy tính: cột phải (dải "Lệnh mới" + 3 lệnh kế tiếp) cao
   expect(side.height, 'cột phải cao hơn thẻ + hàng nút').toBeGreaterThan(cardBox.height + row.height)
   expect(row.y, 'hàng nút dưới thẻ').toBeGreaterThanOrEqual(cardBox.y + cardBox.height)
   expect(row.y - (cardBox.y + cardBox.height), 'hàng nút sát thẻ').toBeLessThanOrEqual(24)
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Ô đích đổi (story 4.8 phần C, giả)
+// ---------------------------------------------------------------------------------------
+
+const tc = cab.targetChange
+const CHANGE = { from: 'F5-31-2-3', by: 'Misu', at: '2026-12-02T08:00:00Z' }
+const changeLine = (page: Page) => card(page).locator('[data-slot=order-target-change-line]')
+const changedChip = (page: Page) => card(page).locator('[data-slot=order-target-changed]')
+const oldTarget = (page: Page) => card(page).locator('[data-slot=order-target-old]')
+const ackButton = (page: Page) => card(page).locator('[data-slot=cabin-target-ack-button]')
+const ackError = (page: Page) => card(page).locator('[data-slot=cabin-target-ack-error]')
+const targetBlocked = (page: Page) => page.locator('[data-slot=cabin-target-blocked]')
+const assertiveRegion = (page: Page) => page.locator('[data-slot=cabin-target-changed]')
+const previewChanged = (row: Locator) => row.locator('[data-slot=order-preview-changed]')
+
+/** Lệnh L-0931 Đang làm, ô đích F6-12-3-1, `target_version` 2; `change` thì kèm lần đổi chưa xem (từ F5-31-2-3,
+ *  do Misu). */
+function targetOrder(change: boolean, extra: Partial<CabinOrderOut> = {}): CabinOrderOut {
+  return orderJson(931, 'IN_PROGRESS', {
+    started_by_me: true,
+    source: slotJson('F5-30-1-1'),
+    target: slotJson('F6-12-3-1'),
+    target_version: 2,
+    target_change: change ? CHANGE : null,
+    ...extra,
+  })
+}
+
+/** Phản hồi 200 của POST …/ack-target: lệnh không còn `target_change`. */
+function ackJson(of: CabinOrderOut): WorkOrderOut {
+  return {
+    id: of.id,
+    code: of.code,
+    kind: of.kind,
+    container: of.container,
+    rtg_code: MOCK_RTG,
+    status: of.status,
+    target: of.target,
+    target_source: of.target_source,
+    version: of.version,
+    target_change: null,
+  }
+}
+
+/** Phần báo ô đích đổi trên thẻ không còn (DOM như lệnh không có `target_change`). */
+async function expectNoChange(page: Page) {
+  for (const locator of [changeLine(page), changedChip(page), oldTarget(page), ackButton(page)]) {
+    await expect(locator).toHaveCount(0)
+  }
+  await expect(card(page).locator('[data-slot=order-target-change]')).toHaveCount(0)
+}
+
+test('ô đích đổi (poll): chip "Đã đổi", ô cũ gạch ngang, dòng "Ô đích đổi: F5-31-2-3 → F6-12-3-1 · Misu", nút "Đã xem" (≥ 48px) ngay dưới dòng đó trong thẻ; vùng assertive đọc đúng một lần, rung 200ms; "Hoàn thành" aria-disabled kèm lý do, chạm không gửi; không có vibrate thì không lỗi', async ({
+  browser,
+}) => {
+  for (const mode of ['ok', 'missing'] as const) {
+    const next = [orderJson(932)]
+    const { context, page, mock, errors, vibrations } = await openLive(
+      browser,
+      ordersJson(targetOrder(false, { target_version: 1 }), next),
+      { vibrate: mode },
+    )
+    await expect(card(page), mode).toHaveAttribute('data-order-id', '931')
+    await expect(primary(page), mode).toHaveText(cab.action.complete)
+    await expect(primary(page), mode).not.toHaveAttribute('aria-disabled')
+    await expectNoChange(page)
+    await expect(assertiveRegion(page), mode).toHaveAttribute('aria-live', 'assertive')
+    await expect(assertiveRegion(page), mode).toHaveText('')
+    await pauseClock(page)
+
+    await nextPoll(page, mock, ordersJson(targetOrder(true), next))
+    await expect(changedChip(page), mode).toHaveText(tc.chip)
+    await expect(changedChip(page), mode).toHaveAttribute('data-variant', 'warning')
+    await expect(oldTarget(page), mode).toHaveText(`${tc.old} F5-31-2-3`)
+    await expect(oldTarget(page), mode).toHaveCSS('text-decoration-line', 'line-through')
+    await expect(card(page).locator('[data-slot=order-target]'), mode).toHaveText('F6-12-3-1')
+    await expect(changeLine(page), mode).toHaveText(`${tc.label} F5-31-2-3 → F6-12-3-1 · Misu`)
+    await expect(ackButton(page), mode).toHaveText(tc.ack)
+    await expect(ackButton(page), mode).not.toHaveAttribute('aria-disabled')
+    const lineBox = await box(changeLine(page))
+    const ackBox = await box(ackButton(page))
+    expect(ackBox.height, 'nút "Đã xem" cỡ hiện trường').toBeGreaterThanOrEqual(48)
+    expect(ackBox.y, 'nút ngay dưới dòng thay đổi').toBeGreaterThanOrEqual(lineBox.y + lineBox.height)
+    const sentence = fill(tc.announce, { code: 'L-0931', from: 'F5-31-2-3', to: 'F6-12-3-1' })
+    await expect(assertiveRegion(page), mode).toHaveText(sentence)
+    await expect.poll(vibrations, { message: mode }).toEqual(mode === 'missing' ? [] : [200])
+    // Vùng polite không đọc gì (không phải lệnh mới).
+    await expect(liveRegion(page), mode).toHaveText('')
+
+    await expect(primary(page), mode).toHaveAttribute('aria-disabled', 'true')
+    await expect(targetBlocked(page), mode).toHaveText(tc.blocked)
+    await expect(primary(page), mode).toHaveAccessibleDescription(tc.blocked)
+    await primary(page).click({ force: true })
+
+    // Nhịp poll sau không đổi gì: không đọc lại, không rung lại.
+    await page.evaluate(`document.querySelector('[data-slot=cabin-target-changed] span').dataset.seen = '1'`)
+    await nextPoll(page, mock)
+    await expect(assertiveRegion(page).locator('span[data-seen]'), mode).toHaveCount(1)
+    expect(await vibrations(), mode).toEqual(mode === 'missing' ? [] : [200])
+    expect(mock.posts, mode).toBe(0)
+    expect(errors, mode).toEqual([])
+    await context.close()
+  }
+})
+
+test('"Đã xem": một POST kèm Idempotency-Key và {target_version} dù chạm đúp, "Đang gửi…" aria-busy; được thì phần báo mất ngay (trước lần đọc lại), câu polite "Đã xem ô đích mới F6-12-3-1.", focus về "Hoàn thành" (khóa 1 giây: Enter lặp không hoàn thành nhầm), rồi bấm được', async ({
+  browser,
+}) => {
+  const changed = targetOrder(true)
+  const next = [orderJson(932)]
+  const { context, page, mock } = await openCabin(browser, ordersJson(changed, next), PHONE, undefined, true)
+  const answer = gate()
+  const reread = gate()
+  mock.onAck = async (route) => {
+    await answer.promise
+    // Lần đọc lại sau kết quả chờ tới khi test mở: thấy được màn ngay sau kết quả.
+    mock.hold = reread.promise
+    mock.data = ordersJson(targetOrder(false), next)
+    await route.fulfill({ json: ackJson(changed) })
+  }
+  mock.onComplete = async (route) => {
+    mock.data = ordersJson(next[0])
+    await route.fulfill({ json: actionJson('DONE', changed) })
+  }
+  await expect(ackButton(page)).toHaveText(tc.ack)
+  const before = await box(ackButton(page))
+  // Giờ đứng yên: 1 giây khóa sau "Đã xem" chỉ hết khi test cho đồng hồ chạy.
+  await pauseClock(page)
+
+  await ackButton(page).click()
+  await expect(ackButton(page)).toHaveText(tc.acking)
+  await expect(ackButton(page)).toHaveAttribute('aria-busy', 'true')
+  const during = await box(ackButton(page))
+  expect([during.width, during.height]).toEqual([before.width, before.height])
+  await ackButton(page).click({ force: true })
+  await ackButton(page).click({ force: true })
+  expect(mock.calls).toHaveLength(1)
+
+  answer.open()
+  await expectNoChange(page)
+  await expect(liveRegion(page)).toHaveText(fill(tc.acked, { slot: 'F6-12-3-1' }))
+  await expect(primary(page)).toBeFocused()
+  await expect(targetBlocked(page)).toHaveCount(0)
+  // "Hoàn thành" vừa nhận focus nhưng khóa 1 giây: Enter lặp hay chạm đúp không gửi gì.
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await primary(page).click({ force: true })
+  await page.clock.runFor(COOLDOWN_MS - 100)
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await page.clock.runFor(101)
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+  expect(mock.calls).toEqual([{ kind: 'ack', id: 931, key: expect.stringMatching(UUID), body: { target_version: 2 } }])
+
+  // Lần đọc lại (không còn `target_change`) không làm phần báo hiện lại.
+  mock.hold = null
+  reread.open()
+  await page.waitForTimeout(300)
+  await expectNoChange(page)
+  await primary(page).click()
+  await expect(liveRegion(page)).toHaveText(fill(cab.announce.done, { code: 'L-0931' }))
+  expect(mock.calls[1]).toEqual({
+    kind: 'complete',
+    id: 931,
+    key: expect.stringMatching(UUID),
+    body: { target_version: 2, rtg_id: MOCK_RTG_ID },
+  })
+  await context.close()
+})
+
+test('đổi tiếp: ô đích lại đổi (target_version +1) khi chưa xem thì vùng assertive đọc lần nữa với ô mới, dòng giữ ô đã biết; "Đã xem" gửi target_version mới', async ({
+  browser,
+}) => {
+  const { context, page, mock, vibrations } = await openLive(browser, ordersJson(targetOrder(true)))
+  await expect(changeLine(page)).toHaveText(`${tc.label} F5-31-2-3 → F6-12-3-1 · Misu`)
+  // Lần đầu: không đọc.
+  await expect(assertiveRegion(page)).toHaveText('')
+  await pauseClock(page)
+
+  const moved = targetOrder(true, {
+    target: slotJson('F6-40-4-1'),
+    target_version: 3,
+    target_change: { ...CHANGE, by: 'Mina' },
+  })
+  await nextPoll(page, mock, ordersJson(moved))
+  await expect(assertiveRegion(page)).toHaveText(fill(tc.announce, { code: 'L-0931', from: 'F5-31-2-3', to: 'F6-40-4-1' }))
+  await expect(changeLine(page)).toHaveText(`${tc.label} F5-31-2-3 → F6-40-4-1 · Mina`)
+  await expect(oldTarget(page)).toHaveText(`${tc.old} F5-31-2-3`)
+  await expect.poll(vibrations).toEqual([200])
+
+  mock.onAck = async (route) => {
+    mock.data = ordersJson(targetOrder(false, { target: slotJson('F6-40-4-1'), target_version: 3 }))
+    await route.fulfill({ json: ackJson(moved) })
+  }
+  await ackButton(page).click()
+  await expectNoChange(page)
+  expect(mock.calls).toEqual([{ kind: 'ack', id: 931, key: expect.stringMatching(UUID), body: { target_version: 3 } }])
+  await context.close()
+})
+
+test('ô vừa đổi khi xem (409 TARGET_CHANGED): câu máy chủ + "Ô đích vừa đổi, đã tải lại lệnh." trong alert của thẻ, đọc lại lệnh (ô mới, vùng assertive đọc); bấm lại gửi target_version mới, key mới', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openCabin(browser, ordersJson(targetOrder(true)))
+  const MESSAGE = 'Ô đích của lệnh vừa đổi. Xem lại lệnh rồi làm tiếp.'
+  const moved = targetOrder(true, { target: slotJson('F6-40-4-1'), target_version: 3 })
+  mock.onAck = async (route) => {
+    mock.data = ordersJson(moved)
+    mock.onAck = async (again) => {
+      mock.data = ordersJson(targetOrder(false, { target: slotJson('F6-40-4-1'), target_version: 3 }))
+      await again.fulfill({ json: ackJson(moved) })
+    }
+    await route.fulfill({ status: 409, json: errorJson('TARGET_CHANGED', MESSAGE) })
+  }
+  const readsBefore = mock.reads
+  await ackButton(page).click()
+
+  await expect(ackError(page)).toHaveAttribute('role', 'alert')
+  await expect(ackError(page)).toHaveText(`${MESSAGE} ${cab.action.targetChanged}`)
+  await expect(ackError(page).getByRole('button')).toHaveCount(0)
+  await expect(changeLine(page)).toHaveText(`${tc.label} F5-31-2-3 → F6-40-4-1 · Misu`)
+  await expect(assertiveRegion(page)).toHaveText(fill(tc.announce, { code: 'L-0931', from: 'F5-31-2-3', to: 'F6-40-4-1' }))
+  expect(mock.reads).toBeGreaterThan(readsBefore)
+
+  await ackButton(page).click()
+  await expectNoChange(page)
+  await expect(ackError(page)).toHaveCount(0)
+  expect(mock.calls).toHaveLength(2)
+  expect(mock.calls[1].body).toEqual({ target_version: 3 })
+  expect(mock.calls[1].key).toMatch(UUID)
+  expect(mock.calls[1].key).not.toBe(mock.calls[0].key)
+  await context.close()
+})
+
+test('"Đã xem" bị từ chối (403): câu máy chủ trong alert của thẻ, không "Thử lại", đọc lại; lỗi mạng rồi 5xx: câu lỗi kèm "Thử lại", gửi lại cùng Idempotency-Key, cùng thân', async ({
+  browser,
+}) => {
+  {
+    const { context, page, mock } = await openCabin(browser, ordersJson(targetOrder(true)))
+    const MESSAGE = 'Lệnh này không thuộc RTG của bạn trong ca hiện tại.'
+    mock.onAck = (route) => route.fulfill({ status: 403, json: errorJson('PERMISSION_DENIED', MESSAGE) })
+    const readsBefore = mock.reads
+    await ackButton(page).click()
+    await expect(ackError(page)).toHaveAttribute('role', 'alert')
+    await expect(ackError(page)).toHaveText(MESSAGE)
+    await expect(ackError(page).getByRole('button')).toHaveCount(0)
+    await expect.poll(() => mock.reads).toBeGreaterThan(readsBefore)
+    await expect(changeLine(page)).toBeVisible()
+    await expect(ackButton(page)).not.toHaveAttribute('aria-disabled')
+    await context.close()
+  }
+  {
+    const { context, page, mock } = await openCabin(browser, ordersJson(targetOrder(true)))
+    const plan: ('abort' | 500 | 200)[] = ['abort', 500, 200]
+    mock.onAck = async (route) => {
+      const step = plan.shift()
+      if (step === 'abort') return route.abort('internetdisconnected')
+      if (step === 500) return route.fulfill({ status: 500, json: { detail: 'Internal Server Error' } })
+      mock.data = ordersJson(targetOrder(false))
+      return route.fulfill({ json: ackJson(targetOrder(true)) })
+    }
+    await ackButton(page).click()
+    await expect(ackError(page)).toContainText(common.errors.network)
+    const retry = ackError(page).getByRole('button', { name: cab.action.retry, exact: true })
+    expect((await box(retry)).height).toBeGreaterThanOrEqual(48)
+    await retry.click()
+    await expect(ackError(page)).toContainText(common.errors.server)
+    await retry.click()
+    await expectNoChange(page)
+    expect(mock.calls).toHaveLength(3)
+    expect(mock.calls[0].key).toMatch(UUID)
+    for (const call of mock.calls) {
+      expect(call.key).toBe(mock.calls[0].key)
+      expect(call.body).toEqual({ target_version: 2 })
+    }
+    await context.close()
+  }
+})
+
+test('mất kết nối: "Đã xem" aria-disabled kèm "Mất kết nối, chưa gửi được.", chạm không gửi; phần báo giữ nguyên; nút chính khóa vì mất kết nối (ưu tiên trên "chưa xem")', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openCabin(browser, ordersJson(targetOrder(true)))
+  await expect(ackButton(page)).not.toHaveAttribute('aria-disabled')
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveText(cab.connection.lost)
+  await expect(ackButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(ackButton(page)).toHaveAccessibleDescription(cab.connection.blocked)
+  await expect(offlineNote(page)).toHaveText(cab.connection.blocked)
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(primary(page)).toHaveAccessibleDescription(cab.connection.blocked)
+  await expect(targetBlocked(page)).toHaveCount(0)
+  await ackButton(page).click({ force: true })
+  await ackButton(page).click({ force: true })
+  await page.waitForTimeout(300)
+  expect(mock.posts).toBe(0)
+  expect(mock.calls).toHaveLength(0)
+  await expect(changeLine(page)).toHaveText(`${tc.label} F5-31-2-3 → F6-12-3-1 · Misu`)
+  await expect(ackButton(page)).toHaveText(tc.ack)
+  await context.close()
+})
+
+test('lần đầu: mở R1 khi lệnh đã có target_change thì hiện phần báo nhưng vùng assertive không đọc, không rung; lệnh Đã phát hành: "Bắt đầu" không bị khóa', async ({
+  browser,
+}) => {
+  const current = targetOrder(true, { status: 'RELEASED', status_label: 'Đã phát hành', started_by_me: false })
+  const { context, page, mock, errors, vibrations } = await openLive(browser, ordersJson(current, [orderJson(932)]))
+  await expect(changeLine(page)).toHaveText(`${tc.label} F5-31-2-3 → F6-12-3-1 · Misu`)
+  await expect(changedChip(page)).toHaveText(tc.chip)
+  await expect(ackButton(page)).toHaveText(tc.ack)
+  await expect(primary(page)).toHaveText(cab.action.start)
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+  await expect(targetBlocked(page)).toHaveCount(0)
+  await pauseClock(page)
+  await nextPoll(page, mock)
+  await nextPoll(page, mock)
+  await expect(assertiveRegion(page)).toHaveText('')
+  expect(await vibrations()).toEqual([])
+  expect(errors).toEqual([])
+  await context.close()
+})
+
+test('dòng xem trước: lệnh trong next có target_change thì dòng có chip nhỏ "Đã đổi", không có nút; thẻ hiện tại không có target_change thì không có phần báo', async ({
+  browser,
+}) => {
+  const next = [orderJson(932, 'RELEASED', { target_change: CHANGE }), orderJson(933)]
+  const { context, page } = await openCabin(browser, ordersJson(targetOrder(false), next))
+  await expect(previews(page)).toHaveCount(2)
+  await expect(previewChanged(previews(page).nth(0))).toHaveText(tc.chip)
+  await expect(previewChanged(previews(page).nth(0))).toHaveAttribute('data-variant', 'warning')
+  await expect(previews(page).nth(0).getByRole('button')).toHaveCount(0)
+  await expect(previewChanged(previews(page).nth(1))).toHaveCount(0)
+  await expectNoChange(page)
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+  await expect(assertiveRegion(page)).toHaveText('')
+  await context.close()
+})
+
+test('máy chủ chặn (409 TARGET_NOT_ACKED khi bấm "Hoàn thành"): câu máy chủ, đọc lại lệnh (thẻ hiện "Ô đích đổi" và "Đã xem"), "Hoàn thành" aria-disabled kèm lý do; "Đã xem" được thì dòng lỗi mất', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openCabin(browser, ordersJson(targetOrder(false)))
+  const MESSAGE = 'Ô đích đã đổi. Bấm "Đã xem" trước khi hoàn thành.'
+  mock.onComplete = async (route) => {
+    mock.data = ordersJson(targetOrder(true))
+    await route.fulfill({ status: 409, json: errorJson('TARGET_NOT_ACKED', MESSAGE) })
+  }
+  mock.onAck = async (route) => {
+    mock.data = ordersJson(targetOrder(false))
+    await route.fulfill({ json: ackJson(targetOrder(true)) })
+  }
+  const readsBefore = mock.reads
+  await primary(page).click()
+  await expect(actionError(page)).toHaveAttribute('role', 'alert')
+  await expect(actionError(page)).toHaveText(MESSAGE)
+  await expect(actionError(page).getByRole('button')).toHaveCount(0)
+  await expect(changeLine(page)).toHaveText(`${tc.label} F5-31-2-3 → F6-12-3-1 · Misu`)
+  expect(mock.reads).toBeGreaterThan(readsBefore)
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(primary(page)).toHaveAccessibleDescription(tc.blocked)
+
+  await ackButton(page).click()
+  await expectNoChange(page)
+  await expect(actionError(page)).toHaveCount(0)
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+  await context.close()
+})
+
+test('máy tính 1440×900: phần báo ô đích đổi trong thẻ ở cột trái, nút "Đã xem" cỡ app (44px, không trải hết thẻ), chip "Đã đổi" ở dòng xem trước cột phải, không cuộn ngang; "Đã xem" được thì focus về "Hoàn thành"', async ({
+  browser,
+}) => {
+  const next = [orderJson(932, 'RELEASED', { target_change: CHANGE })]
+  const { context, page, mock } = await openCabin(browser, ordersJson(targetOrder(true), next), DESKTOP)
+  mock.onAck = async (route) => {
+    mock.data = ordersJson(targetOrder(false), next)
+    await route.fulfill({ json: ackJson(targetOrder(true)) })
+  }
+  await expect(mainNav(page)).toBeVisible()
+  await expect(actionBar(page)).toHaveCount(0)
+  await expect(changeLine(page)).toHaveText(`${tc.label} F5-31-2-3 → F6-12-3-1 · Misu`)
+  await expect(changedChip(page)).toHaveText(tc.chip)
+  await expect(oldTarget(page)).toHaveCSS('text-decoration-line', 'line-through')
+  await expect(previewChanged(sideColumn(page).locator('[data-slot=order-preview]').nth(0))).toHaveText(tc.chip)
+  const cardBox = await box(card(page))
+  const ackBox = await box(ackButton(page))
+  expect(Math.abs(ackBox.height - 44), 'nút cỡ app').toBeLessThanOrEqual(0.5)
+  expect(ackBox.width, 'nút không trải hết thẻ').toBeLessThan(cardBox.width / 2)
+  expect(ackBox.y + ackBox.height, 'nút trong thẻ').toBeLessThanOrEqual(cardBox.y + cardBox.height)
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0)
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(primary(page)).toHaveAccessibleDescription(tc.blocked)
+
+  await ackButton(page).click()
+  await expectNoChange(page)
+  await expect(primary(page)).toBeFocused()
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+  await expect(liveRegion(page)).toHaveText(fill(tc.acked, { slot: 'F6-12-3-1' }))
+  expect(mock.calls).toEqual([{ kind: 'ack', id: 931, key: expect.stringMatching(UUID), body: { target_version: 2 } }])
   await context.close()
 })
 
