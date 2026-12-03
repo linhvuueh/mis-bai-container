@@ -1024,6 +1024,43 @@
       "cancel": "Hủy",
       "created": "Đã tạo lệnh {{code}}: dời {{number}} sang {{slot}}."
     },
+    "correction": {
+      "open": "Sửa tồn bãi",
+      "heading": "Sửa tồn bãi",
+      "introContainer": "Sửa vị trí của {{number}} khi thực tế khác hệ thống. Máy chủ kiểm lại lúc lưu.",
+      "introSlot": "Container thực tế đang nằm ở {{slot}} mà hệ thống chưa ghi. Máy chủ kiểm lại lúc lưu.",
+      "legend": "Kiểu sửa",
+      "kinds": {
+        "MOVE": "Dời sang ô khác",
+        "REMOVE": "Gỡ khỏi bãi",
+        "PLACE": "Ghi nhận container ở ô này"
+      },
+      "hasOrder": "Container còn lệnh {{code}}. Hủy lệnh trước.",
+      "slot": "Ô mới",
+      "slotPlaceholder": "Ví dụ: F6-12-3-1",
+      "number": "Số container",
+      "numberPlaceholder": "Ví dụ: TCXU 075954 3",
+      "holder": "Lệnh {{code}} đang giữ ô này sẽ tạm dừng.",
+      "removeEffect": "Gỡ {{number}} khỏi bãi. Container được ghi là đã rời cảng.",
+      "reasonPlaceholder": "Ví dụ: Kiểm bãi thấy container nằm ở F6-12-3-1",
+      "needSlot": "Nhập ô mới trước.",
+      "needNumber": "Nhập số container trước.",
+      "submit": {
+        "MOVE": "Dời container",
+        "PLACE": "Ghi nhận",
+        "REMOVE": "Gỡ khỏi bãi"
+      },
+      "submitting": "Đang lưu…",
+      "cancel": "Hủy",
+      "retry": "Thử lại",
+      "done": {
+        "MOVE": "Đã sửa tồn bãi: {{number}} dời sang {{slot}}.",
+        "PLACE": "Đã sửa tồn bãi: {{number}} ghi nhận ở {{slot}}.",
+        "REMOVE": "Đã sửa tồn bãi: {{number}} gỡ khỏi bãi."
+      },
+      "suspended": "Tạm dừng {{codes}}.",
+      "resumed": "Chạy tiếp {{codes}}."
+    },
     "alertKinds": {
       "ATTRIBUTE_MISMATCH": "Dữ kiện lệch",
       "VGM_EXCEEDED": "VGM vượt mức",
@@ -1156,6 +1193,7 @@
         "removeVESSEL": "Rời bãi lên tàu",
         "removeTRUCK": "Rời bãi lên xe",
         "remove": "Rời bãi",
+        "removeCorrection": "Gỡ khỏi bãi",
         "gateOut": "Ra cổng",
         "source": "Nguồn: {{cause}}"
       }

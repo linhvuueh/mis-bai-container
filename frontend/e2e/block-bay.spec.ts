@@ -23,6 +23,10 @@ import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK } from './locks.ts
 // mà không qua check.sh thì hai container đã có lệnh từ lần trước, và hai test đó tự bỏ qua (`test.skip`
 // kèm lý do).
 //
+// Story 4.9 phần B thêm nút "Sửa tồn bãi" và khối sửa (correction-panel.tsx): chỉ kiểm bằng POST
+// /api/inventory-corrections giả, không có test API thật (sửa tồn bãi thật làm đổi vị trí container e2e mà
+// các test khác dựa vào).
+//
 // Các test trong file chạy nối tiếp. Mỗi vai trò đăng nhập một lần (`sessionOf`). Chữ giao diện
 // đọc từ file dịch.
 test.describe.configure({ mode: 'serial' })
@@ -32,6 +36,7 @@ type LabelMap = Record<string, string>
 const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
   errors: { network: string }
   form: { required: string }
+  reasonField: { label: string; missing: string }
   login: { username: string; password: string; submit: string }
   freshness: { refresh: string }
   shell: { mainNav: string; screens: LabelMap }
@@ -75,6 +80,25 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       created: string
       reasonHeading: string
       noReason: string
+    }
+    correction: {
+      open: string
+      heading: string
+      legend: string
+      kinds: { MOVE: string; REMOVE: string; PLACE: string }
+      hasOrder: string
+      slot: string
+      number: string
+      holder: string
+      removeEffect: string
+      needSlot: string
+      submit: { MOVE: string; PLACE: string; REMOVE: string }
+      submitting: string
+      cancel: string
+      retry: string
+      done: { MOVE: string; PLACE: string; REMOVE: string }
+      suspended: string
+      resumed: string
     }
     alertKinds: LabelMap
   }
@@ -717,8 +741,9 @@ test('panel ô container: số, loại, chuyến, POD, VGM, hải quan, điều 
   await expect(condition.locator('[data-slot="chip"]')).toHaveAttribute('data-variant', 'blocked')
   await expect(details.locator('[data-slot="panel-held-reasons"] li')).toHaveText(['Container chưa thông quan.'])
   await expect(details.getByRole('link', { name: yb.panel.viewContainer })).toHaveAttribute('href', '/container/TCXU0759543')
-  // Điều độ/Quản trị có nút "Dời container" (story 4.3 phần B): container không bị đè, chưa có lệnh.
-  await expect(details.getByRole('button')).toHaveText([yb.transfer.open])
+  // Điều độ/Quản trị có nút "Dời container" (story 4.3 phần B): container không bị đè, chưa có lệnh; cạnh đó
+  // là "Sửa tồn bãi" (story 4.9 phần B).
+  await expect(details.getByRole('button')).toHaveText([yb.transfer.open, yb.correction.open])
   await expect(details.getByRole('button', { name: yb.transfer.open })).not.toHaveAttribute('aria-disabled')
 
   // Ô có cảnh báo: chip-warning kèm detail.
@@ -1010,7 +1035,7 @@ test('bay lạ: /bai/F5/0, /bai/F5/abc là X1 "không tìm thấy" không gọi 
   await context.close()
 })
 
-test('quyền: GATE mở /bai/F5/31 và /bai/F5 thì X1 "không có quyền", không gọi API; Quản lý xem được, không có nút ghi (kể cả "Dời container")', async ({
+test('quyền: GATE mở /bai/F5/31 và /bai/F5 thì X1 "không có quyền", không gọi API; Quản lý xem được, không có nút ghi (kể cả "Dời container", "Sửa tồn bãi")', async ({
   browser,
 }) => {
   const gate = await openAs(browser, 'GATE')
@@ -1109,14 +1134,23 @@ const transferCode = (row: number, tier: number, block = 'F5', bay = TRANSFER_BA
 const SOURCE_SLOT = transferCode(1, 1)
 
 /** Mặt cắt D2 của bay 40. `reservedAt`: ô đích vừa được giữ chỗ cho lệnh L-000015 (container ở R1T1 có
- *  lệnh đó); `moverBuried`: vừa có container đặt lên container ở R1T1. */
-function transferBay({ reservedAt = null, moverBuried = false }: { reservedAt?: string | null; moverBuried?: boolean } = {}) {
+ *  lệnh đó); `moverBuried`: vừa có container đặt lên container ở R1T1; `moverGone`: container ở R1T1 vừa
+ *  rời ô (sửa tồn bãi, story 4.9 phần B), R1T1 trống. */
+function transferBay({
+  reservedAt = null,
+  moverBuried = false,
+  moverGone = false,
+}: { reservedAt?: string | null; moverBuried?: boolean; moverGone?: boolean } = {}) {
   const cells: CellJson[] = [
-    {
-      ...occupied(1, 1, MOVER, TRANSFER_BAY),
-      buried: moverBuried,
-      active_order: reservedAt ? { id: 15, code: orderCode(15) } : null,
-    },
+    ...(moverGone
+      ? []
+      : [
+          {
+            ...occupied(1, 1, MOVER, TRANSFER_BAY),
+            buried: moverBuried,
+            active_order: reservedAt ? { id: 15, code: orderCode(15) } : null,
+          },
+        ]),
     { ...occupied(2, 1, BURIED_BOX, TRANSFER_BAY), buried: true },
     occupied(2, 2, ON_TOP, TRANSFER_BAY),
     { ...occupied(3, 1, ORDERED, TRANSFER_BAY), active_order: { id: 12, code: orderCode(12) } },
@@ -1327,7 +1361,7 @@ async function openPicker(page: Page) {
   await expect(pickCell(page, 1, 1)).toBeVisible()
 }
 
-test('nút "Dời container": Điều độ thấy ở ô có container; bị đè hay đã có lệnh thì aria-disabled kèm câu (aria-describedby) và bấm không mở bộ chọn; ô trống, ô giữ chỗ (ghi mã lệnh) không có nút', async ({
+test('nút "Dời container": Điều độ thấy ở ô có container; bị đè hay đã có lệnh thì aria-disabled kèm câu (aria-describedby) và bấm không mở bộ chọn; ô trống, ô giữ chỗ (ghi mã lệnh) không có "Dời container", chỉ có "Sửa tồn bãi"', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
@@ -1353,10 +1387,10 @@ test('nút "Dời container": Điều độ thấy ở ô có container; bị đ
 
   await sectionCell(page, 4, 1).click()
   await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(yb.panel.empty)
-  await expect(panel(page).getByRole('button')).toHaveCount(0)
+  await expect(panel(page).getByRole('button')).toHaveText([yb.correction.open])
   await sectionCell(page, 5, 1).click()
   await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(fill(yb.panel.reserved, { code: 'L-000007' }))
-  await expect(panel(page).getByRole('button')).toHaveCount(0)
+  await expect(panel(page).getByRole('button')).toHaveText([yb.correction.open])
   await context.close()
 })
 
@@ -1719,6 +1753,432 @@ test('bộ chọn ô ở 1024px và 1440px: trang không cuộn ngang, lưới �
     const frame = picker(page).locator('[data-slot="transfer-grid-frame"]')
     expect(await frame.evaluate((element) => element.scrollWidth <= element.clientWidth), `khung lưới không cuộn ở ${width}px`).toBe(true)
     await expect(pickCell(page, 1, 1)).toHaveCSS('height', '58px')
+  }
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// I/O Matrix story 4.9 phần B: nút "Sửa tồn bãi" và khối sửa trong panel ô (API giả)
+// ---------------------------------------------------------------------------------------
+//
+// Chỉ giả lập POST /api/inventory-corrections: sửa tồn bãi thật làm đổi vị trí container e2e mà các test khác
+// (và các file e2e khác) dựa vào, nên không có test nào gọi API thật. Bay 40 của transferBay: R1T1 container
+// không có lệnh, R3T1 container còn lệnh L-000012, R4T1 trống, R5T1 giữ chỗ cho lệnh L-000007.
+
+const CORRECTIONS_PATH = '/api/inventory-corrections'
+const yc = yb.correction
+const NEW_SLOT = 'F6-12-3-1'
+const REASON = `Kiểm bãi thấy container nằm ở ${NEW_SLOT}`
+
+interface CorrectionBody {
+  kind: 'MOVE' | 'PLACE' | 'REMOVE'
+  container_number: string
+  slot: string | null
+  expected_slot: string | null
+  reason: string
+}
+
+function slotJson(code: string): CellJson['slot'] {
+  const [block_code, bay, row, tier] = code.split('-')
+  return { block_code, bay: Number(bay), row: Number(row), tier: Number(tier), code }
+}
+
+/** Kết quả sửa (cùng dạng InventoryCorrectionOut) cho body đã gửi. */
+function correctionOut(body: CorrectionBody, extra: { suspended?: string[]; resumed?: string[] } = {}) {
+  return {
+    kind: body.kind,
+    container_number: body.container_number,
+    from: body.expected_slot ? slotJson(body.expected_slot) : null,
+    to: body.kind === 'REMOVE' || body.slot === null ? null : slotJson(body.slot),
+    suspended: extra.suspended ?? [],
+    resumed: extra.resumed ?? [],
+  }
+}
+
+/** POST /api/inventory-corrections giả: mặc định 200 theo body. Trả danh sách request (header, body). */
+async function mockCorrection(page: Page, respond?: (body: CorrectionBody, attempt: number) => Answer | 'abort') {
+  const requests: Request[] = []
+  await page.route(
+    (url) => url.pathname === CORRECTIONS_PATH,
+    (route) => {
+      requests.push(route.request())
+      const body = route.request().postDataJSON() as CorrectionBody
+      const answer = respond ? respond(body, requests.length) : { json: correctionOut(body) }
+      if (answer === 'abort') return route.abort('failed')
+      return route.fulfill({ status: answer.status ?? 200, json: answer.json })
+    },
+  )
+  return requests
+}
+
+const correctionButton = (page: Page) => panel(page).getByRole('button', { name: yc.open, exact: true })
+const correctionPanel = (page: Page) => page.locator('[data-slot="correction-panel"]')
+const kindRadio = (page: Page, kind: keyof typeof yc.kinds) =>
+  correctionPanel(page).getByRole('radio', { name: yc.kinds[kind], exact: true })
+const newSlotInput = (page: Page) => correctionPanel(page).getByRole('textbox', { name: `${yc.slot} ${common.form.required}`, exact: true })
+const numberInput = (page: Page) => correctionPanel(page).getByRole('textbox', { name: `${yc.number} ${common.form.required}`, exact: true })
+const reasonInput = (page: Page) =>
+  correctionPanel(page).getByRole('textbox', { name: `${common.reasonField.label} ${common.form.required}`, exact: true })
+const correctionSubmit = (page: Page, kind: keyof typeof yc.submit) =>
+  correctionPanel(page).getByRole('button', { name: yc.submit[kind], exact: true })
+const correctionError = (page: Page) => correctionPanel(page).locator('[data-slot="correction-error"]')
+
+/** Mở D2 ở ô `row-tier` của bay 40 và mở khối "Sửa tồn bãi". */
+async function openCorrection(page: Page, row: number, tier: number) {
+  await page.goto(`/bai/F5/${TRANSFER_BAY}?o=${row}-${tier}`)
+  await expect(panel(page).locator('[data-slot="panel-slot"]')).toHaveText(transferCode(row, tier))
+  await correctionButton(page).click()
+  await expect(correctionPanel(page)).toBeVisible()
+}
+
+test('nút "Sửa tồn bãi": Điều độ thấy ở ô có container (cạnh "Dời container", nút phụ), ô trống, ô giữ chỗ; Quản lý không thấy; khối thay chi tiết, focus radio đang chọn; "Gỡ khỏi bãi" aria-disabled kèm mã lệnh khi container còn lệnh, bấm không chọn; Esc đóng, focus về nút', async ({
+  browser,
+}) => {
+  const manager = await openAs(browser, 'MANAGER')
+  await mockYard(manager.page, transferYard())
+  for (const at of ['1-1', '4-1', '5-1']) {
+    await manager.page.goto(`/bai/F5/${TRANSFER_BAY}?o=${at}`)
+    await expect(panel(manager.page).locator('[data-slot="panel-slot"]'), at).toHaveText(transferCode(Number(at[0]), 1))
+    await expect(panel(manager.page).getByRole('button'), at).toHaveCount(0)
+  }
+  await manager.context.close()
+
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockYard(page, transferYard())
+  const requests = await mockCorrection(page)
+  await page.goto(`/bai/F5/${TRANSFER_BAY}?o=1-1`)
+  await expect(panel(page).locator('[data-slot="cell-actions"]').getByRole('button')).toHaveText([yb.transfer.open, yc.open])
+  await expect(correctionButton(page)).toHaveAttribute('data-variant', 'secondary')
+  const transferBox = await box(transferButton(page))
+  const correctionBox = await box(correctionButton(page))
+  expect(Math.abs(correctionBox.y - transferBox.y), 'hai nút cùng hàng').toBeLessThan(1)
+
+  await correctionButton(page).click()
+  await expect(correctionPanel(page).getByRole('heading', { name: yc.heading })).toBeVisible()
+  await expect(correctionPanel(page)).toHaveAttribute('role', 'group')
+  await expect(panel(page).locator('[data-slot="panel-facts"]')).toHaveCount(0)
+  await expect(correctionButton(page)).toHaveCount(0)
+  // Nút gửi của "Dời sang ô khác" cũng tên "Dời container": kiểm vùng nút của ô, không kiểm theo tên.
+  await expect(panel(page).locator('[data-slot="cell-actions"]')).toHaveCount(0)
+  await expect(correctionPanel(page).getByRole('group', { name: yc.legend })).toBeVisible()
+  await expect(kindRadio(page, 'MOVE')).toBeChecked()
+  await expect(kindRadio(page, 'MOVE')).toBeFocused()
+  await expect(kindRadio(page, 'REMOVE')).not.toHaveAttribute('aria-disabled')
+  await expect(newSlotInput(page)).toHaveClass(/font-mono/)
+  await kindRadio(page, 'REMOVE').check()
+  await expect(newSlotInput(page)).toHaveCount(0)
+  await expect(correctionPanel(page).locator('[data-slot="correction-effect"]')).toHaveText(
+    fill(yc.removeEffect, { number: MOVER.number_display }),
+  )
+  await page.keyboard.press('Escape')
+  await expect(correctionPanel(page)).toHaveCount(0)
+  await expect(correctionButton(page)).toBeFocused()
+  await expect(panel(page).locator('[data-slot="panel-facts"]')).toBeVisible()
+
+  // Container còn lệnh L-000012: "Gỡ khỏi bãi" aria-disabled, vẫn focus được, bấm không chọn.
+  await sectionCell(page, 3, 1).click()
+  await expect(panel(page).locator('[data-slot="panel-slot"]')).toHaveText(transferCode(3, 1))
+  await correctionButton(page).click()
+  const locked = fill(yc.hasOrder, { code: 'L-000012' })
+  await expect(kindRadio(page, 'REMOVE')).toHaveAttribute('aria-disabled', 'true')
+  await expect(kindRadio(page, 'REMOVE')).toHaveAccessibleDescription(locked)
+  await expect(correctionPanel(page)).toContainText(locked)
+  await kindRadio(page, 'REMOVE').click({ force: true })
+  await expect(kindRadio(page, 'MOVE')).toBeChecked()
+  await expect(kindRadio(page, 'REMOVE')).not.toBeChecked()
+  await expect(newSlotInput(page)).toBeVisible()
+  await correctionPanel(page).getByRole('button', { name: yc.cancel, exact: true }).click()
+  await expect(correctionButton(page)).toBeFocused()
+
+  // Ô trống: chỉ "Ghi nhận container ở ô này", không có radio; focus vào ô số container.
+  await sectionCell(page, 4, 1).click()
+  await expect(panel(page).locator('[data-slot="panel-slot"]')).toHaveText(transferCode(4, 1))
+  await correctionButton(page).click()
+  await expect(correctionPanel(page).getByRole('radio')).toHaveCount(0)
+  await expect(correctionPanel(page).locator('[data-slot="correction-kind"]')).toHaveText(yc.kinds.PLACE)
+  await expect(numberInput(page)).toBeFocused()
+  await expect(correctionPanel(page).locator('[data-slot="correction-holder"]')).toHaveCount(0)
+
+  // Ô giữ chỗ: thêm dòng lệnh giữ ô sẽ tạm dừng.
+  await sectionCell(page, 5, 1).click()
+  await expect(panel(page).locator('[data-slot="panel-slot"]')).toHaveText(transferCode(5, 1))
+  await expect(correctionPanel(page)).toHaveCount(0)
+  await correctionButton(page).click()
+  await expect(correctionPanel(page).locator('[data-slot="correction-holder"]')).toHaveText(fill(yc.holder, { code: 'L-000007' }))
+  expect(requests).toHaveLength(0)
+  await context.close()
+})
+
+test('sửa tồn bãi, ba kiểu: body đúng và Idempotency-Key dạng UUID; toast role=status đúng câu (kèm lệnh tạm dừng); khối đóng, D2 đọc lại, focus về nút "Sửa tồn bãi" (kể cả khi ô vừa đổi container)', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  let moverGone = false
+  await mockYard(page, transferYard(() => ({ moverGone })))
+  const yardRequests = recordYardRequests(page)
+  const requests = await mockCorrection(page, (body, attempt) => {
+    if (body.kind !== 'PLACE') moverGone = true
+    return { json: correctionOut(body, attempt === 3 ? { suspended: ['L-000007'] } : {}) }
+  })
+  const freshBayLoads = () => yardRequests.filter((request) => !isPoll(request) && request.url().endsWith(`/${TRANSFER_BAY}`)).length
+
+  // Dời sang ô khác: ô gõ chữ thường, gửi viết hoa.
+  await openCorrection(page, 1, 1)
+  await newSlotInput(page).fill(NEW_SLOT.toLowerCase())
+  await reasonInput(page).fill(REASON)
+  const before = freshBayLoads()
+  await correctionSubmit(page, 'MOVE').click()
+  await expect(toasts(page)).toHaveText(fill(yc.done.MOVE, { number: MOVER.number_display, slot: NEW_SLOT }))
+  await expect(page.locator('[data-slot="toast-region"]')).toHaveAttribute('role', 'status')
+  await expect(correctionPanel(page)).toHaveCount(0)
+  await expect.poll(freshBayLoads).toBeGreaterThan(before)
+  // D2 đọc lại: R1T1 trống, phần chi tiết gắn lại; nút "Sửa tồn bãi" của ô trống nhận focus.
+  await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(yb.panel.empty)
+  await expect(correctionButton(page)).toBeFocused()
+  expect(requests[0].headers()['idempotency-key']).toMatch(UUID)
+  expect(requests[0].postDataJSON()).toEqual({
+    kind: 'MOVE',
+    container_number: MOVER.number,
+    slot: NEW_SLOT,
+    expected_slot: SOURCE_SLOT,
+    reason: REASON,
+  })
+
+  // Ghi nhận ở ô trống: số container chuẩn hóa, ô đang mở là `slot`.
+  await openCorrection(page, 4, 1)
+  await numberInput(page).fill('tcxu 075954 3')
+  await reasonInput(page).fill(REASON)
+  await correctionSubmit(page, 'PLACE').click()
+  await expect(toasts(page)).toHaveText(fill(yc.done.PLACE, { number: 'TCXU 075954 3', slot: transferCode(4, 1) }))
+  await expect(correctionButton(page)).toBeFocused()
+  expect(requests[1].headers()['idempotency-key']).toMatch(UUID)
+  expect(requests[1].headers()['idempotency-key']).not.toBe(requests[0].headers()['idempotency-key'])
+  expect(requests[1].postDataJSON()).toEqual({
+    kind: 'PLACE',
+    container_number: 'TCXU0759543',
+    slot: transferCode(4, 1),
+    expected_slot: null,
+    reason: REASON,
+  })
+
+  // Ghi nhận ở ô giữ chỗ của L-000007: toast nêu lệnh vừa tạm dừng.
+  await openCorrection(page, 5, 1)
+  await numberInput(page).fill('TCXU0759543')
+  await reasonInput(page).fill(REASON)
+  await correctionSubmit(page, 'PLACE').click()
+  await expect(toasts(page)).toHaveText(
+    `${fill(yc.done.PLACE, { number: 'TCXU 075954 3', slot: transferCode(5, 1) })} ${fill(yc.suspended, { codes: 'L-000007' })}`,
+  )
+  expect(requests[2].postDataJSON()).toEqual({
+    kind: 'PLACE',
+    container_number: 'TCXU0759543',
+    slot: transferCode(5, 1),
+    expected_slot: null,
+    reason: REASON,
+  })
+
+  // Gỡ khỏi bãi (container không có lệnh): `slot` null.
+  moverGone = false
+  await openCorrection(page, 1, 1)
+  await kindRadio(page, 'REMOVE').check()
+  await reasonInput(page).fill('Container đã rời cảng từ hôm qua')
+  await correctionSubmit(page, 'REMOVE').click()
+  await expect(toasts(page)).toHaveText(fill(yc.done.REMOVE, { number: MOVER.number_display }))
+  await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(yb.panel.empty)
+  await expect(correctionButton(page)).toBeFocused()
+  expect(requests[3].headers()['idempotency-key']).toMatch(UUID)
+  expect(requests[3].postDataJSON()).toEqual({
+    kind: 'REMOVE',
+    container_number: MOVER.number,
+    slot: null,
+    expected_slot: SOURCE_SLOT,
+    reason: 'Container đã rời cảng từ hôm qua',
+  })
+  expect(requests).toHaveLength(4)
+  await context.close()
+})
+
+test('sửa tồn bãi, lỗi: thiếu lý do thì nút aria-disabled kèm "Cần lý do để lưu", không gửi; 422 dưới đúng trường (ô mới, lý do, số container; aria-describedby); 409 HC mỗi vi phạm một dòng, khối mở; 409 INVALID_TRANSITION câu máy chủ, khối mở, D2 đọc lại; 409 STALE_VERSION khối đóng, câu dưới nút (bỏ khi đổi ô), D2 đọc lại', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  let moverGone = false
+  await mockYard(page, transferYard(() => ({ moverGone })))
+  const yardRequests = recordYardRequests(page)
+  const slotError = `Ô F6-99-1-1 không có trong bãi.`
+  const hcLines = [hc('HC-5', 'block F6 không phải khu reefer.'), hc('HC-8', 'VGM 34.000 kg vượt mức tối đa 32.000 kg.')]
+  const invalid = `Container ${MOVER.number_display} đang được lệnh L-000020 làm. Báo sự cố hoặc hủy lệnh trước.`
+  const stale = `Container ${MOVER.number_display} không còn ở ${SOURCE_SLOT}. Tải lại ô.`
+  const numberError = 'Container TCXU 075954 3 chưa có trong hệ thống. Đăng ký qua import trước.'
+  const reasonError = 'Lý do cần nêu điều đã thấy ở bãi'
+  const requests = await mockCorrection(page, (body, attempt) => {
+    if (body.kind === 'PLACE') {
+      return { status: 422, json: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.', fields: { container_number: [numberError] } } }
+    }
+    if (attempt === 1) return { status: 422, json: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.', fields: { slot: [slotError] } } }
+    if (attempt === 2) return { status: 422, json: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.', fields: { reason: [reasonError] } } }
+    if (attempt === 3) return conflict('HC_VIOLATION', 'Vi phạm ràng buộc cứng.', { hc_violations: hcLines })
+    if (attempt === 4) return conflict('INVALID_TRANSITION', invalid)
+    moverGone = true
+    return conflict('STALE_VERSION', stale)
+  })
+
+  await openCorrection(page, 1, 1)
+  // Chưa nhập ô mới, rồi chưa có lý do.
+  await expect(correctionSubmit(page, 'MOVE')).toHaveAttribute('aria-disabled', 'true')
+  await expect(correctionSubmit(page, 'MOVE')).toHaveAccessibleDescription(yc.needSlot)
+  await newSlotInput(page).fill('F6-99-1-1')
+  await expect(correctionSubmit(page, 'MOVE')).toHaveAttribute('aria-disabled', 'true')
+  await expect(correctionSubmit(page, 'MOVE')).toHaveAccessibleDescription(common.reasonField.missing)
+  await reasonInput(page).fill('   ')
+  await expect(correctionSubmit(page, 'MOVE')).toHaveAccessibleDescription(common.reasonField.missing)
+  await correctionSubmit(page, 'MOVE').click({ force: true })
+  expect(requests).toHaveLength(0)
+
+  // 422 tại `slot`: câu dưới ô mới, nối bằng aria-describedby; không có alert.
+  await reasonInput(page).fill(REASON)
+  await expect(correctionSubmit(page, 'MOVE')).not.toHaveAttribute('aria-disabled')
+  await correctionSubmit(page, 'MOVE').click()
+  await expect(newSlotInput(page)).toHaveAttribute('aria-invalid', 'true')
+  await expect(newSlotInput(page)).toHaveAccessibleDescription(slotError)
+  await expect(correctionError(page)).toHaveCount(0)
+
+  // Sửa ô: câu lỗi bỏ đi; 422 tại `reason`: câu dưới ô lý do (đọc kèm trước gợi ý), không có alert.
+  await newSlotInput(page).fill(NEW_SLOT)
+  await expect(newSlotInput(page)).not.toHaveAttribute('aria-invalid')
+  await correctionSubmit(page, 'MOVE').click()
+  await expect(reasonInput(page)).toHaveAttribute('aria-invalid', 'true')
+  await expect(reasonInput(page)).toHaveAccessibleDescription(new RegExp(`^${reasonError}`))
+  await expect(correctionError(page)).toHaveCount(0)
+
+  // Sửa lý do: câu lỗi bỏ đi; 409 HC: mỗi vi phạm một dòng (mã và câu), khối giữ mở và giữ dữ liệu.
+  // Gõ lại cùng câu không phát sự kiện đổi: xóa rồi gõ lại (người dùng sửa ô lý do).
+  await reasonInput(page).fill('')
+  await reasonInput(page).fill(REASON)
+  await expect(reasonInput(page)).not.toHaveAttribute('aria-invalid')
+  await correctionSubmit(page, 'MOVE').click()
+  await expect(correctionError(page)).toHaveAttribute('role', 'alert')
+  await expect(correctionError(page).locator('p')).toHaveText(hcLines.map((line) => line.message))
+  await expect(newSlotInput(page)).toHaveValue(NEW_SLOT)
+  await expect(reasonInput(page)).toHaveValue(REASON)
+
+  // 409 INVALID_TRANSITION: câu của máy chủ, khối giữ mở; D2 đọc lại ngay (lựa chọn khóa theo máy chủ).
+  const freshBayLoads = () => yardRequests.filter((request) => !isPoll(request) && request.url().endsWith(`/${TRANSFER_BAY}`)).length
+  const beforeInvalid = freshBayLoads()
+  await correctionSubmit(page, 'MOVE').click()
+  await expect(correctionError(page).locator('p')).toHaveText([invalid])
+  await expect(correctionPanel(page)).toBeVisible()
+  await expect.poll(freshBayLoads).toBeGreaterThan(beforeInvalid)
+
+  // 409 STALE_VERSION: khối đóng, câu của máy chủ dưới nút, D2 đọc lại ngay (R1T1 thành trống, phần chi
+  // tiết gắn lại mà câu vẫn hiện), focus về nút "Sửa tồn bãi".
+  const before = freshBayLoads()
+  await correctionSubmit(page, 'MOVE').click()
+  await expect(correctionPanel(page)).toHaveCount(0)
+  await expect.poll(freshBayLoads).toBeGreaterThan(before)
+  await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(yb.panel.empty)
+  await expect(panel(page).locator('[data-slot="correction-notice"]')).toHaveText(stale)
+  await expect(panel(page).locator('[data-slot="correction-notice"]')).toHaveAttribute('role', 'alert')
+  await expect(correctionButton(page)).toBeFocused()
+  // Chọn ô khác rồi quay lại: câu báo cũ bỏ đi.
+  await sectionCell(page, 4, 1).click()
+  await expect(panel(page).locator('[data-slot="panel-slot"]')).toHaveText(transferCode(4, 1))
+  await sectionCell(page, 1, 1).click()
+  await expect(panel(page).locator('[data-slot="panel-slot"]')).toHaveText(SOURCE_SLOT)
+  await expect(panel(page).locator('[data-slot="correction-notice"]')).toHaveCount(0)
+  // Mở lại khối (ô trống: "Ghi nhận").
+  await correctionButton(page).click()
+  await expect(panel(page).locator('[data-slot="correction-notice"]')).toHaveCount(0)
+
+  // 422 tại `container_number` khi ghi nhận: câu dưới ô số container.
+  await numberInput(page).fill('TCXU0759543')
+  await reasonInput(page).fill(REASON)
+  await correctionSubmit(page, 'PLACE').click()
+  await expect(numberInput(page)).toHaveAttribute('aria-invalid', 'true')
+  await expect(numberInput(page)).toHaveAccessibleDescription(numberError)
+  await expect(correctionError(page)).toHaveCount(0)
+  expect(requests).toHaveLength(6)
+  await context.close()
+})
+
+test('sửa tồn bãi, lỗi mạng: đổi kiểu sửa sau lỗi thì key mới, body mới; "Thử lại" và bấm lại nút gửi dùng cùng Idempotency-Key, cùng body; sửa lý do thì lần gửi sau là key mới', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockYard(page, transferYard())
+  const requests = await mockCorrection(page, (body, attempt) => (attempt <= 4 ? 'abort' : { json: correctionOut(body) }))
+
+  // Lỗi mạng khi dời, rồi đổi sang "Gỡ khỏi bãi": alert cũ bỏ đi, lần gửi sau là yêu cầu mới (key mới).
+  await openCorrection(page, 1, 1)
+  await newSlotInput(page).fill(NEW_SLOT)
+  await reasonInput(page).fill('Container đã rời cảng')
+  await correctionSubmit(page, 'MOVE').click()
+  await expect(correctionError(page)).toContainText(common.errors.network)
+  expect((requests[0].postDataJSON() as CorrectionBody).kind).toBe('MOVE')
+  await kindRadio(page, 'REMOVE').check()
+  await expect(correctionError(page)).toHaveCount(0)
+  await correctionSubmit(page, 'REMOVE').click()
+  await expect.poll(() => requests.length).toBe(2)
+  await expect(correctionError(page)).toContainText(common.errors.network)
+  const moveKey = requests[0].headers()['idempotency-key']
+  const firstKey = requests[1].headers()['idempotency-key']
+  expect(moveKey).toMatch(UUID)
+  expect(firstKey).toMatch(UUID)
+  expect(firstKey).not.toBe(moveKey)
+  expect(requests[1].postDataJSON()).toEqual({
+    kind: 'REMOVE',
+    container_number: MOVER.number,
+    slot: null,
+    expected_slot: SOURCE_SLOT,
+    reason: 'Container đã rời cảng',
+  })
+
+  await correctionError(page).getByRole('button', { name: yc.retry, exact: true }).click()
+  await expect.poll(() => requests.length).toBe(3)
+  await expect(correctionError(page)).toContainText(common.errors.network)
+  await correctionSubmit(page, 'REMOVE').click()
+  await expect.poll(() => requests.length).toBe(4)
+  await expect(correctionError(page)).toContainText(common.errors.network)
+  for (const attempt of requests.slice(2)) {
+    expect(attempt.headers()['idempotency-key']).toBe(firstKey)
+    expect(attempt.postDataJSON()).toEqual(requests[1].postDataJSON())
+  }
+
+  // Sửa lý do: alert cũ bỏ đi, lần gửi sau là yêu cầu mới.
+  await reasonInput(page).fill('Container đã rời cảng qua cổng B')
+  await expect(correctionError(page)).toHaveCount(0)
+  await correctionSubmit(page, 'REMOVE').click()
+  await expect(toasts(page)).toHaveText(fill(yc.done.REMOVE, { number: MOVER.number_display }))
+  expect(requests).toHaveLength(5)
+  expect(requests[4].headers()['idempotency-key']).toMatch(UUID)
+  expect(requests[4].headers()['idempotency-key']).not.toBe(firstKey)
+  expect((requests[4].postDataJSON() as CorrectionBody).reason).toBe('Container đã rời cảng qua cổng B')
+  await context.close()
+})
+
+test('khối "Sửa tồn bãi" ở 1024px và 1440px: trang không cuộn ngang, khối nằm gọn trong panel', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockYard(page, transferYard())
+  await mockCorrection(page)
+  for (const width of [1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const [row, tier] of [
+      [3, 1],
+      [5, 1],
+    ] as const) {
+      await openCorrection(page, row, tier)
+      if (row === 3) await kindRadio(page, 'REMOVE').focus()
+      await reasonInput(page).fill(REASON)
+      expect(await horizontalOverflow(page), `cuộn ngang ở ${width}px, ô ${row}-${tier}`).toBe(0)
+      const details = await box(panel(page))
+      const block = await box(correctionPanel(page))
+      expect(block.x, `khối trong panel ở ${width}px`).toBeGreaterThanOrEqual(details.x)
+      expect(block.x + block.width, `khối trong panel ở ${width}px`).toBeLessThanOrEqual(details.x + details.width + 0.5)
+      expect(
+        await correctionPanel(page).evaluate((element) => element.scrollWidth <= element.clientWidth),
+        `khối không cuộn ngang ở ${width}px`,
+      ).toBe(true)
+    }
   }
   await context.close()
 })

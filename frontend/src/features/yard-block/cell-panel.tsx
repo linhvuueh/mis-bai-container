@@ -7,6 +7,8 @@ import { useTranslation } from 'react-i18next'
 import type { CellContainerOut, PositionOut } from '@/client'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
+import { CorrectionPanel, type CorrectionClose } from '@/features/yard-block/correction-panel'
+import { canCorrect, type CorrectionCell } from '@/features/yard-block/correction-rules'
 import { yardBlockKeys } from '@/features/yard-block/queries'
 import { conditionOf, type SectionCell } from '@/features/yard-block/rules'
 import { TransferPicker, type PickerClose } from '@/features/yard-block/transfer-picker'
@@ -25,10 +27,28 @@ import type { Me } from '@/lib/me'
 // hoạt động thì nút `aria-disabled` kèm câu lý do (`aria-describedby`). Bấm thì bộ chọn ô
 // (transfer-picker.tsx) thay phần chi tiết container ngay trong panel; "Hủy", Esc hay tạo lệnh xong thì
 // đóng bộ chọn và trả focus về nút. Máy chủ trả 409 `CONTAINER_BURIED`/`CONTAINER_HAS_ORDER` lúc tạo
-// lệnh: bộ chọn đóng, câu của máy chủ hiện dưới nút, D2 tải lại. "Sửa tồn bãi" là story 4.9.
+// lệnh: bộ chọn đóng, câu của máy chủ hiện dưới nút, D2 tải lại.
+//
+// Nút "Sửa tồn bãi" (story 4.9 phần B, FR-15, UX-DR53, UX-DR16) khi `me.permissions` có `correct_inventory`
+// (Điều độ/Quản trị; Quản lý không thấy nút): ở ô có container (cạnh "Dời container"), ô trống và ô giữ
+// chỗ; dáng nút phụ. Bấm thì khối sửa (correction-panel.tsx: kiểu sửa, ô mới hay số container, lý do) thay
+// phần chi tiết ngay trong panel; "Hủy", Esc hay lưu xong thì đóng khối và trả focus về nút. Lưu xong thì D2
+// đọc lại; ô thường đổi container nên phần chi tiết gắn lại, và nút "Sửa tồn bãi" của phần mới nhận focus
+// (nếu focus đã rơi về <body>). Máy chủ trả 409 `STALE_VERSION`: khối đóng, câu của máy chủ hiện dưới nút
+// (giữ qua lần gắn lại), D2 tải lại. Vòng poll đổi container của ô khi bộ chọn hay khối sửa đang mở: phần
+// chi tiết gắn lại (khóa `detailsKey`), khối đóng, focus về tiêu đề panel.
 
 /** Quyền tạo lệnh dời container (operation_id trong `me.permissions`). */
 const CREATE_TRANSFER = 'create_transfer'
+
+/** Khối "Sửa tồn bãi" vừa đóng vì lưu xong hay vị trí đã đổi: ô nào, câu báo (vị trí đã đổi; lưu xong thì
+ *  null). */
+interface Corrected {
+  code: string
+  message: string | null
+  /** Phần chi tiết gắn lại lần tới nhận focus về nút "Sửa tồn bãi"; dùng một lần rồi bỏ. */
+  refocus: boolean
+}
 
 /** `loading`: mặt cắt chưa tải xong mà URL đã có ô đang chọn (skeleton thay cho câu chỉ đường).
  *  `code`, `bay`: block và bay của mặt cắt (bộ chọn ô mở ở đúng bay này). */
@@ -49,19 +69,23 @@ export function CellPanel({
   const headingId = useId()
   const headingRef = useRef<HTMLHeadingElement>(null)
   // Khóa của phần chi tiết: ô + trạng thái + container. Vòng poll thay container trong ô (hay ô hết
-  // container) thì phần chi tiết gắn lại, nên bộ chọn không lặng lẽ đổi sang container khác.
+  // container) thì phần chi tiết gắn lại, nên bộ chọn hay khối sửa không lặng lẽ đổi sang container khác.
   const detailsKey = cell
     ? `${cell.code}:${cell.state}:${cell.state === 'empty' ? '' : (cell.container?.id ?? '')}`
     : null
-  /** Khóa của phần chi tiết đang mở bộ chọn; null là không mở. */
+  /** Khóa của phần chi tiết đang mở bộ chọn hay khối sửa; null là không mở. */
   const [openFor, setOpenFor] = useState<string | null>(null)
   const [lostAt, setLostAt] = useState(0)
+  // Giữ ở đây, không ở phần chi tiết: sửa tồn bãi xong D2 đọc lại thường đổi container của ô, phần chi tiết
+  // gắn lại mà câu báo vẫn hiện và nút "Sửa tồn bãi" của phần mới nhận focus. Chọn ô khác thì bỏ.
+  const [corrected, setCorrected] = useState<Corrected | null>(null)
   if (openFor !== null && openFor !== detailsKey) {
     setOpenFor(null)
-    // Cùng ô mà không còn đúng container: bộ chọn vừa đóng, focus về tiêu đề panel (không rơi về
-    // <body>). Người dùng chọn ô khác thì focus đã ở ô đó, không kéo đi.
+    // Cùng ô mà không còn đúng container: bộ chọn (khối sửa) vừa đóng, focus về tiêu đề panel (không rơi
+    // về <body>). Người dùng chọn ô khác thì focus đã ở ô đó, không kéo đi.
     if (cell !== null && openFor.startsWith(`${cell.code}:`)) setLostAt((count) => count + 1)
   }
+  if (corrected !== null && corrected.code !== cell?.code) setCorrected(null)
 
   useEffect(() => {
     if (lostAt > 0) headingRef.current?.focus()
@@ -85,63 +109,137 @@ export function CellPanel({
       ) : cell === null ? (
         <p className="body text-pretty text-slate">{t('yardBlock.panel.none')}</p>
       ) : (
-        // Đổi ô (hay container trong ô) thì bộ chọn đang mở và câu báo của ô cũ bỏ đi.
+        // Đổi ô (hay container trong ô) thì bộ chọn, khối sửa đang mở và câu báo của ô cũ bỏ đi.
         <CellDetails
           key={detailsKey}
           cell={cell}
           block={code}
           bay={bay}
           canTransfer={me.permissions.includes(CREATE_TRANSFER)}
-          onPickingChange={(picking) => setOpenFor(picking ? detailsKey : null)}
+          correctable={canCorrect(me.permissions, correctionCellOf(cell))}
+          correctionNotice={corrected?.code === cell.code ? corrected.message : null}
+          refocusCorrection={corrected?.code === cell.code && corrected.refocus}
+          onOpenChange={(open) => {
+            setOpenFor(open ? detailsKey : null)
+            if (open) setCorrected(null)
+          }}
+          onCorrected={(message) => setCorrected({ code: cell.code, message, refocus: true })}
+          // Lần gắn lại ngay sau khi đóng khối đã dùng cờ: lần gắn lại sau (vd. vòng poll đổi container nhiều
+          // phút sau) không kéo focus nữa. Câu báo giữ nguyên.
+          onRefocused={() => setCorrected((current) => (current && current.refocus ? { ...current, refocus: false } : current))}
         />
       )}
     </section>
   )
 }
 
+/** Phần của ô mà khối "Sửa tồn bãi" đọc (correction-rules.ts). */
+function correctionCellOf(cell: SectionCell): CorrectionCell {
+  return {
+    code: cell.code,
+    state: cell.state,
+    container: cell.state === 'occupied' ? cell.container : null,
+    activeOrderCode: cell.state === 'occupied' ? (cell.activeOrder?.code ?? null) : null,
+    holderOrderCode: cell.state === 'reserved' ? cell.holderOrderCode : null,
+  }
+}
+
+type Opened = 'transfer' | 'correction'
+
 function CellDetails({
   cell,
   block,
   bay,
   canTransfer,
-  onPickingChange,
+  correctable,
+  correctionNotice,
+  refocusCorrection,
+  onOpenChange,
+  onCorrected,
+  onRefocused,
 }: {
   cell: SectionCell
   block: string
   bay: number
   canTransfer: boolean
-  /** Báo panel bộ chọn mở hay đóng (để biết khi vòng poll làm bộ chọn biến mất). */
-  onPickingChange: (picking: boolean) => void
+  correctable: boolean
+  /** Câu của máy chủ khi khối sửa vừa đóng vì vị trí đã đổi (giữ ở panel, qua lần gắn lại). */
+  correctionNotice: string | null
+  /** Khối sửa của ô này vừa đóng (lưu xong, vị trí đã đổi): lúc gắn lại mà focus đã rơi về <body> (phần
+   *  chi tiết cũ bị gỡ) thì nút "Sửa tồn bãi" nhận focus. */
+  refocusCorrection: boolean
+  /** Báo panel bộ chọn / khối sửa mở hay đóng (để biết khi vòng poll làm chúng biến mất). */
+  onOpenChange: (open: boolean) => void
+  /** Khối sửa đóng vì lưu xong (null) hay vị trí đã đổi (câu của máy chủ). */
+  onCorrected: (message: string | null) => void
+  /** Đã dùng `refocusCorrection` lúc gắn (dù focus có chuyển hay không): panel bỏ cờ. */
+  onRefocused: () => void
 }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const openerRef = useRef<HTMLButtonElement>(null)
-  const [picking, setPicking] = useState(false)
+  const transferRef = useRef<HTMLButtonElement>(null)
+  const correctionRef = useRef<HTMLButtonElement>(null)
+  const [opened, setOpened] = useState<Opened | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  // Bộ chọn vừa đóng: trả focus về nút "Dời container" sau khi nút hiện lại (mỗi lần đóng một số mới).
-  const [closedAt, setClosedAt] = useState(0)
+  // Khối vừa đóng: trả focus về nút đã mở nó sau khi nút hiện lại (mỗi lần đóng một số mới).
+  const [closed, setClosed] = useState<{ opener: Opened; count: number } | null>(null)
+  // Chỉ đọc lúc gắn, dùng một lần.
+  const focusOnMount = useRef(refocusCorrection)
 
   useEffect(() => {
-    if (closedAt > 0) openerRef.current?.focus()
-  }, [closedAt])
+    if (closed === null) return
+    const opener = closed.opener === 'transfer' ? transferRef : correctionRef
+    opener.current?.focus()
+  }, [closed])
 
-  function open() {
+  useEffect(() => {
+    if (!focusOnMount.current) return
+    focusOnMount.current = false
+    const active = document.activeElement
+    if (active === null || active === document.body) correctionRef.current?.focus()
+    onRefocused()
+  }, [onRefocused])
+
+  function open(which: Opened) {
     setNotice(null)
-    setPicking(true)
-    onPickingChange(true)
+    setOpened(which)
+    onOpenChange(true)
   }
 
-  function close(result: PickerClose) {
-    setPicking(false)
-    onPickingChange(false)
-    setClosedAt((count) => count + 1)
+  function closeBlock(opener: Opened) {
+    setOpened(null)
+    onOpenChange(false)
+    setClosed((current) => ({ opener, count: (current?.count ?? 0) + 1 }))
+  }
+
+  function refreshYard() {
+    void queryClient.invalidateQueries({ queryKey: yardBlockKeys.allBays })
+    void queryClient.invalidateQueries({ queryKey: yardBlockKeys.allBlocks })
+  }
+
+  function closeTransfer(result: PickerClose) {
+    closeBlock('transfer')
     if (result.kind === 'gone') {
       // Container vừa bị đè hay vừa có lệnh: câu của máy chủ dưới nút, D2 tải lại để nút đổi theo.
       setNotice(result.message)
-      void queryClient.invalidateQueries({ queryKey: yardBlockKeys.allBays })
-      void queryClient.invalidateQueries({ queryKey: yardBlockKeys.allBlocks })
+      refreshYard()
     }
   }
+
+  function closeCorrection(result: CorrectionClose) {
+    closeBlock('correction')
+    // Lưu xong: khối đã cho D2 đọc lại. Vị trí đã đổi (409 STALE_VERSION): câu của máy chủ dưới nút, D2 đọc
+    // lại (đường "gone" như bộ chọn ô).
+    if (result.kind === 'done') onCorrected(null)
+    if (result.kind === 'gone') {
+      onCorrected(result.message)
+      refreshYard()
+    }
+  }
+
+  const correctionCell = correctionCellOf(cell)
+  const correctionPanel = <CorrectionPanel cell={correctionCell} onClose={closeCorrection} />
+  const correction = correctable ? { notice: correctionNotice, onOpen: () => open('correction') } : null
 
   return (
     <div className="flex flex-col gap-3" data-cell-code={cell.code}>
@@ -164,23 +262,41 @@ function CellDetails({
         </p>
       )}
       {cell.state === 'reserved' && cell.container && <ContainerNumber container={cell.container} />}
+      {cell.state !== 'occupied' &&
+        (opened === 'correction' ? correctionPanel : (
+          <CellActions transfer={null} correction={correction} transferRef={transferRef} correctionRef={correctionRef} />
+        ))}
       {cell.state === 'occupied' &&
         (cell.container ? (
           <>
             <ContainerNumber container={cell.container} />
-            {picking ? (
-              <TransferPicker container={cell.container} source={cell.code} block={block} bay={bay} onClose={close} />
+            {opened === 'transfer' ? (
+              <TransferPicker
+                container={cell.container}
+                source={cell.code}
+                block={block}
+                bay={bay}
+                onClose={closeTransfer}
+              />
+            ) : opened === 'correction' ? (
+              correctionPanel
             ) : (
               <>
-                {canTransfer && (
-                  <TransferButton
-                    ref={openerRef}
-                    buried={cell.buried}
-                    activeOrder={cell.activeOrder?.code ?? null}
-                    notice={notice}
-                    onOpen={open}
-                  />
-                )}
+                <CellActions
+                  transfer={
+                    canTransfer
+                      ? {
+                          buried: cell.buried,
+                          activeOrder: cell.activeOrder?.code ?? null,
+                          notice,
+                          onOpen: () => open('transfer'),
+                        }
+                      : null
+                  }
+                  correction={correction}
+                  transferRef={transferRef}
+                  correctionRef={correctionRef}
+                />
                 <ContainerDetails container={cell.container} source={cell.source} />
               </>
             )}
@@ -194,56 +310,78 @@ function CellDetails({
   )
 }
 
-/** Nút "Dời container". Container đã có lệnh đang hoạt động (nêu mã lệnh), hay bị đè, thì nút
- *  `aria-disabled` kèm câu lý do nối bằng `aria-describedby`. `notice`: câu của máy chủ khi bộ chọn vừa
- *  đóng vì lỗi của container (bị đè, đã có lệnh, không còn trong bãi); câu lý do đã nói đúng câu đó
- *  thì không lặp lại. */
-function TransferButton({
-  ref,
-  buried,
-  activeOrder,
-  notice,
-  onOpen,
+/** Hàng nút của panel ô: "Dời container" rồi "Sửa tồn bãi" (cả hai dáng nút phụ), các câu bên dưới.
+ *
+ *  - "Dời container": container đã có lệnh đang hoạt động (nêu mã lệnh), hay bị đè, thì nút `aria-disabled`
+ *    kèm câu lý do nối bằng `aria-describedby`. `notice`: câu của máy chủ khi bộ chọn vừa đóng vì lỗi của
+ *    container (bị đè, đã có lệnh, không còn trong bãi); câu lý do đã nói đúng câu đó thì không lặp lại.
+ *  - "Sửa tồn bãi": `notice` là câu của máy chủ khi khối sửa vừa đóng vì vị trí đã đổi. */
+function CellActions({
+  transfer,
+  correction,
+  transferRef,
+  correctionRef,
 }: {
-  ref: Ref<HTMLButtonElement>
-  buried: boolean
-  activeOrder: string | null
-  notice: string | null
-  onOpen: () => void
+  transfer: {
+    buried: boolean
+    activeOrder: string | null
+    notice: string | null
+    onOpen: () => void
+  } | null
+  correction: { notice: string | null; onOpen: () => void } | null
+  transferRef: Ref<HTMLButtonElement>
+  correctionRef: Ref<HTMLButtonElement>
 }) {
   const { t } = useTranslation()
   const noteId = useId()
+  if (transfer === null && correction === null) return null
   const blocked =
-    activeOrder !== null
-      ? t('yardBlock.transfer.hasOrder', { code: activeOrder })
-      : buried
-        ? t('yardBlock.transfer.buried')
-        : null
+    transfer === null
+      ? null
+      : transfer.activeOrder !== null
+        ? t('yardBlock.transfer.hasOrder', { code: transfer.activeOrder })
+        : transfer.buried
+          ? t('yardBlock.transfer.buried')
+          : null
 
   return (
-    <div className="flex flex-col items-start gap-2" data-slot="transfer-action">
-      <Button
-        ref={ref}
-        type="button"
-        variant="secondary"
-        aria-disabled={blocked !== null || undefined}
-        aria-describedby={blocked ? noteId : undefined}
-        onClick={onOpen}
-      >
-        {t('yardBlock.transfer.open')}
-      </Button>
+    <div className="flex flex-col items-start gap-2" data-slot="cell-actions">
+      <div className="flex flex-wrap gap-2">
+        {transfer && (
+          <Button
+            ref={transferRef}
+            type="button"
+            variant="secondary"
+            aria-disabled={blocked !== null || undefined}
+            aria-describedby={blocked ? noteId : undefined}
+            onClick={transfer.onOpen}
+          >
+            {t('yardBlock.transfer.open')}
+          </Button>
+        )}
+        {correction && (
+          <Button ref={correctionRef} type="button" variant="secondary" onClick={correction.onOpen}>
+            {t('yardBlock.correction.open')}
+          </Button>
+        )}
+      </div>
       {blocked && (
         <p id={noteId} data-slot="transfer-blocked" className="body-sm text-pretty text-slate">
           {blocked}
         </p>
       )}
-      {notice && notice !== blocked && (
-        <p role="alert" data-slot="transfer-notice" className="body-sm flex items-start gap-2 font-medium text-destructive">
-          <OctagonX aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          <span className="min-w-0 break-words">{notice}</span>
-        </p>
-      )}
+      {transfer?.notice && transfer.notice !== blocked && <Notice slot="transfer-notice" message={transfer.notice} />}
+      {correction?.notice && <Notice slot="correction-notice" message={correction.notice} />}
     </div>
+  )
+}
+
+function Notice({ slot, message }: { slot: string; message: string }) {
+  return (
+    <p role="alert" data-slot={slot} className="body-sm flex items-start gap-2 font-medium text-destructive">
+      <OctagonX aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      <span className="min-w-0 break-words">{message}</span>
+    </p>
   )
 }
 

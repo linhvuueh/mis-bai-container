@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { describe, test } from 'node:test'
+
+import type { TFunction } from 'i18next'
+
+import type { ContainerEventOut, ContainerVisitOut, SlotSchema } from '../../src/client/types.gen.ts'
+import { removedByCorrection, timelineOf } from '../../src/features/containers/rules.ts'
+
+// D7 · Container (story 2.9, story 4.9 phần B): dòng thời gian của một lượt. Sự kiện REMOVE do sửa tồn bãi
+// (nguồn CORRECTION) ghi "Gỡ khỏi bãi", và lượt đó không có mốc "Ra cổng"; lượt rời qua cổng thường vẫn có.
+
+const common = JSON.parse(readFileSync(new URL('../../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
+  containers: { dash: string; detail: { timeline: Record<string, string> } }
+  yardBlock: { panel: { causes: Record<string, string> } }
+}
+
+/** `t` giả: đọc file dịch tiếng Việt, thay `{{biến}}`. */
+const t = ((key: string, options: Record<string, unknown> = {}) => {
+  let node: unknown = common
+  for (const part of key.split('.')) node = (node as Record<string, unknown> | undefined)?.[part]
+  const text = typeof node === 'string' ? node : String(options.defaultValue ?? key)
+  return text.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(options[name] ?? ''))
+}) as unknown as TFunction
+
+const words = common.containers.detail.timeline
+const causes = common.yardBlock.panel.causes
+
+function slot(code: string): SlotSchema {
+  const [block, bay, row, tier] = code.split('-')
+  return { code, block_code: block, bay: Number(bay), row: Number(row), tier: Number(tier) }
+}
+
+function event(id: number, extra: Partial<ContainerEventOut>): ContainerEventOut {
+  return {
+    id,
+    kind: 'PLACE',
+    cause: 'SEED',
+    src: null,
+    dst: null,
+    exit_via: null,
+    occurred_at: `2026-12-0${id}T03:00:00Z`,
+    reverses_id: null,
+    suggestion_source: null,
+    ...extra,
+  }
+}
+
+function visit(events: ContainerEventOut[], extra: Partial<ContainerVisitOut> = {}): ContainerVisitOut {
+  return {
+    id: 1,
+    number: 'TCXU0759543',
+    number_display: 'TCXU 075954 3',
+    created_at: '2026-12-01T01:00:00Z',
+    customs_status: 'CLEARED',
+    deliver_eligible: true,
+    load_eligible: false,
+    direction: 'IMPORT',
+    kind: 'GP',
+    events,
+    exit_via: 'GATE',
+    held: false,
+    held_reasons: [],
+    imdg_class: null,
+    open_alerts: [],
+    pod: null,
+    set_temperature_c: null,
+    slot: null,
+    stage: 'DEPARTED',
+    vessel_visit: null,
+    vgm_kg: null,
+    ...extra,
+  }
+}
+
+const PLACED = event(1, { kind: 'PLACE', dst: slot('F5-31-2-3') })
+
+describe('timelineOf', () => {
+  test('gỡ khỏi bãi do sửa tồn bãi: mốc "Gỡ khỏi bãi · Sửa tồn bãi", không có "Ra cổng"', () => {
+    const milestones = timelineOf(
+      t,
+      visit([PLACED, event(2, { kind: 'REMOVE', cause: 'CORRECTION', src: slot('F5-31-2-3'), exit_via: 'TRUCK' })]),
+    )
+    assert.deepEqual(
+      milestones.map((item) => item.label),
+      [words.created, 'Vào bãi tại F5-31-2-3', words.removeCorrection],
+    )
+    assert.equal(words.removeCorrection, 'Gỡ khỏi bãi')
+    assert.equal(milestones[2].source, causes.CORRECTION)
+    assert.equal(milestones[2].source, 'Sửa tồn bãi')
+    assert.ok(!milestones.some((item) => item.key === 'gate-out'))
+  })
+
+  test('lượt rời qua cổng thường (REMOVE lên xe do lệnh): vẫn có "Ra cổng" ở cuối, không giờ', () => {
+    const milestones = timelineOf(
+      t,
+      visit([PLACED, event(2, { kind: 'REMOVE', cause: 'ORDER', src: slot('F5-31-2-3'), exit_via: 'TRUCK' })]),
+    )
+    assert.deepEqual(
+      milestones.map((item) => item.label),
+      [words.created, 'Vào bãi tại F5-31-2-3', words.removeTRUCK, words.gateOut],
+    )
+    assert.equal(milestones[3].time, null)
+    assert.equal(milestones[3].source, null)
+  })
+
+  test('chỉ xét REMOVE cuối: dời do sửa tồn bãi rồi rời qua cổng bằng lệnh vẫn có "Ra cổng"', () => {
+    const milestones = timelineOf(
+      t,
+      visit([
+        PLACED,
+        event(2, { kind: 'MOVE', cause: 'CORRECTION', src: slot('F5-31-2-3'), dst: slot('F6-12-3-1') }),
+        event(3, { kind: 'REMOVE', cause: 'ORDER', src: slot('F6-12-3-1'), exit_via: 'TRUCK' }),
+      ]),
+    )
+    assert.equal(milestones[2].label, 'Dời F5-31-2-3 → F6-12-3-1')
+    assert.equal(milestones[2].source, causes.CORRECTION)
+    assert.equal(milestones.at(-1)?.label, words.gateOut)
+  })
+
+  test('REMOVE lên tàu không qua cổng: không có "Ra cổng"; lượt còn trong bãi: không có "Ra cổng"', () => {
+    const vessel = timelineOf(
+      t,
+      visit([PLACED, event(2, { kind: 'REMOVE', cause: 'ORDER', exit_via: 'VESSEL' })], { exit_via: 'VESSEL' }),
+    )
+    assert.deepEqual(vessel.map((item) => item.label).slice(2), [words.removeVESSEL])
+    const inYard = timelineOf(t, visit([PLACED], { stage: 'IN_YARD', exit_via: null, slot: slot('F5-31-2-3') }))
+    assert.deepEqual(inYard.map((item) => item.key), ['created', 'event-1'])
+  })
+})
+
+describe('removedByCorrection', () => {
+  const corrected = event(2, { kind: 'REMOVE', cause: 'CORRECTION', src: slot('F5-31-2-3'), exit_via: 'TRUCK' })
+  const byOrder = event(2, { kind: 'REMOVE', cause: 'ORDER', src: slot('F5-31-2-3'), exit_via: 'TRUCK' })
+
+  test('đã rời cảng và REMOVE cuối có nguồn CORRECTION', () => {
+    assert.equal(removedByCorrection(visit([PLACED, corrected])), true)
+  })
+
+  test('REMOVE do lệnh, chưa có REMOVE, hay lượt chưa rời cảng: không', () => {
+    assert.equal(removedByCorrection(visit([PLACED, byOrder])), false)
+    assert.equal(removedByCorrection(visit([PLACED])), false)
+    assert.equal(removedByCorrection(visit([PLACED, corrected], { stage: 'ON_TRUCK' })), false)
+  })
+
+  test('chỉ xét REMOVE cuối: dời do sửa tồn bãi rồi rời bằng lệnh thì không', () => {
+    const moved = event(2, { kind: 'MOVE', cause: 'CORRECTION', src: slot('F5-31-2-3'), dst: slot('F6-12-3-1') })
+    assert.equal(removedByCorrection(visit([PLACED, moved, event(3, { kind: 'REMOVE', cause: 'ORDER', exit_via: 'TRUCK' })])), false)
+  })
+})

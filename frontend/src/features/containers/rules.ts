@@ -1,7 +1,9 @@
+// Đường dẫn tương đối, chỉ nhập kiểu (và hàm thuần của facts.ts): test đơn vị
+// (tests/unit/container-timeline.test.ts, tsconfig.node.json không có alias `@/`) import file này.
 import type { TFunction } from 'i18next'
 
-import type { BlockDirection, ContainerEventOut, ContainerVisitOut, Stage } from '@/client'
-import { isOpenStage } from '@/features/containers/facts'
+import type { BlockDirection, ContainerEventOut, ContainerVisitOut, Stage } from '../../client/types.gen.ts'
+import { isOpenStage } from './facts.ts'
 
 // Luật hiển thị của D7 · Container (story 2.9), hàm thuần: điều kiện cần hiện của một lượt và dòng
 // thời gian vòng đời (mốc chữ, không chip). Số liệu do máy chủ tính; ở đây chỉ soạn chữ.
@@ -30,8 +32,10 @@ export interface Milestone {
 }
 
 /** Dòng thời gian của một lượt, cũ trước: "Tạo lượt", rồi mỗi sự kiện vị trí theo thứ tự ghi
- *  (PLACE "Vào bãi tại …", MOVE "Dời … → …", REMOVE "Rời bãi lên tàu/xe"), và với lượt đã rời qua
- *  GATE thì mốc cuối "Ra cổng" (máy chủ chưa ghi giờ ra cổng). */
+ *  (PLACE "Vào bãi tại …", MOVE "Dời … → …", REMOVE "Rời bãi lên tàu/xe", REMOVE do sửa tồn bãi "Gỡ khỏi
+ *  bãi"), và với lượt đã rời qua GATE thì mốc cuối "Ra cổng" (máy chủ chưa ghi giờ ra cổng). Lượt có sự
+ *  kiện REMOVE cuối mang nguồn CORRECTION (gỡ khỏi bãi do sửa tồn bãi; máy chủ vẫn ghi lượt rời qua cổng,
+ *  story 4.9 phần A) không có mốc "Ra cổng": container không thật sự qua cổng. */
 export function timelineOf(t: TFunction, visit: ContainerVisitOut): Milestone[] {
   const milestones: Milestone[] = [
     { key: 'created', label: t('containers.detail.timeline.created'), time: visit.created_at, source: null },
@@ -44,10 +48,18 @@ export function timelineOf(t: TFunction, visit: ContainerVisitOut): Milestone[] 
       source: t(`yardBlock.panel.causes.${event.cause}`, { defaultValue: event.cause }),
     })
   }
-  if (visit.stage === 'DEPARTED' && visit.exit_via === 'GATE') {
+  if (visit.stage === 'DEPARTED' && visit.exit_via === 'GATE' && !removedByCorrection(visit)) {
     milestones.push({ key: 'gate-out', label: t('containers.detail.timeline.gateOut'), time: null, source: null })
   }
   return milestones
+}
+
+/** Lượt rời cảng vì "Gỡ khỏi bãi" khi sửa tồn bãi (story 4.9): đã rời cảng và sự kiện REMOVE cuối có
+ *  nguồn CORRECTION. Máy chủ ghi lượt này rời qua cổng, nhưng container không thật sự qua cổng: D7 không
+ *  có mốc "Ra cổng", dòng "Rời cảng qua" ghi nguồn "Sửa tồn bãi". */
+export function removedByCorrection(visit: Pick<ContainerVisitOut, 'stage' | 'events'>): boolean {
+  if (visit.stage !== 'DEPARTED') return false
+  return visit.events.findLast((event) => event.kind === 'REMOVE')?.cause === 'CORRECTION'
 }
 
 function eventLabel(t: TFunction, event: ContainerEventOut): string {
@@ -58,6 +70,7 @@ function eventLabel(t: TFunction, event: ContainerEventOut): string {
     case 'MOVE':
       return t('containers.detail.timeline.move', { from: event.src?.code ?? dash, to: event.dst?.code ?? dash })
     case 'REMOVE':
+      if (event.cause === 'CORRECTION') return t('containers.detail.timeline.removeCorrection')
       if (event.exit_via === 'VESSEL') return t('containers.detail.timeline.removeVESSEL')
       if (event.exit_via === 'TRUCK') return t('containers.detail.timeline.removeTRUCK')
       return t('containers.detail.timeline.remove')

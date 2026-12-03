@@ -15,7 +15,7 @@ import {
 } from '@/features/containers/container-facts-actions'
 import { canResolveAlerts, canSetCustoms } from '@/features/containers/facts'
 import { useContainerLookup } from '@/features/containers/queries'
-import { conditionKind, isClosedStage, timelineOf } from '@/features/containers/rules'
+import { conditionKind, isClosedStage, removedByCorrection, timelineOf } from '@/features/containers/rules'
 import { useFactsBlocks } from '@/features/containers/use-facts-blocks'
 import { AppShell } from '@/features/shell/app-shell'
 import { screenWidth } from '@/features/shell/screens'
@@ -309,7 +309,14 @@ function VisitDetails({ me, visit, blocks }: { me: Me; visit: ContainerVisitOut;
     },
   )
   if (visit.stage === 'DEPARTED' && visit.exit_via) {
-    rows.push({ key: 'exitVia', term: t('containers.detail.fields.exitVia'), value: t(`containers.exitVia.${visit.exit_via}`) })
+    // Gỡ khỏi bãi do sửa tồn bãi: máy chủ ghi rời qua cổng, nhưng container không thật sự qua cổng.
+    rows.push({
+      key: 'exitVia',
+      term: t('containers.detail.fields.exitVia'),
+      value: removedByCorrection(visit)
+        ? t('yardBlock.panel.causes.CORRECTION')
+        : t(`containers.exitVia.${visit.exit_via}`),
+    })
   }
 
   return (
