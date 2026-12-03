@@ -33,6 +33,7 @@ from mis.common.rules.shifts import Shift
 from mis.common.rules.slot import MAX_NUMBER
 from mis.common.rules.slot import MIN_NUMBER
 from mis.common.schemas import SlotSchema
+from mis.operations.rules.inventory_correction import CorrectionKind
 from mis.operations.rules.work_order import AttentionAction
 from mis.operations.rules.work_order import AttentionKind
 from mis.operations.rules.work_order import CabinOutcome
@@ -905,5 +906,83 @@ class TargetAckIn(Schema):
         description=(
             "`target_version` của lệnh đang hiện; lệch (ô đích lại vừa đổi) thì 409 "
             "TARGET_CHANGED."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Sửa tồn bãi (story 4.9 phần A).
+# ---------------------------------------------------------------------------
+
+# Cận độ dài của số container gõ tay (11 ký tự; chừa khoảng trắng như `TCXU 075954 3`).
+CONTAINER_NUMBER_MAX_LENGTH = 32
+
+
+class InventoryCorrectionIn(Schema):
+    """Sửa tồn bãi khi container thực tế nằm khác hệ thống. Bắt buộc lý do."""
+
+    kind: CorrectionKind = Field(
+        description=(
+            "MOVE: dời container từ `expected_slot` (ô hiện tại) sang `slot`. PLACE: "
+            "ghi nhận container đang thực sự nằm ở `slot` (container đang ở ô khác thì "
+            "dời, chưa vào bãi thì đặt vào). REMOVE: gỡ container ở `expected_slot` "
+            "khỏi bãi (rời cảng qua cổng)."
+        ),
+    )
+    container_number: str = Field(
+        max_length=CONTAINER_NUMBER_MAX_LENGTH,
+        description=(
+            "Số container ISO 6346 (nhận khoảng trắng và chữ thường). Sai: 422 ở "
+            "`container_number`; chưa có lượt mở (PLACE: lượt không Dự kiến, không "
+            "Trong bãi): 422 ở `container_number`."
+        ),
+    )
+    slot: str | None = Field(
+        None,
+        max_length=SLOT_CODE_MAX_LENGTH,
+        description=(
+            "Ô mới (MOVE) hoặc ô container đang thực sự nằm (PLACE); REMOVE không gửi. "
+            "Thiếu, thừa, sai dạng, ngoài bãi, trùng ô hiện tại: 422 ở `slot`. Vi phạm "
+            "HC: 409 HC_VIOLATION kèm `hc_violations`."
+        ),
+    )
+    expected_slot: str | None = Field(
+        None,
+        max_length=SLOT_CODE_MAX_LENGTH,
+        description=(
+            "Ô hiện tại của container mà người sửa đang thấy (MOVE, REMOVE); PLACE "
+            "không gửi. Thiếu, thừa, sai dạng: 422 ở `expected_slot`. Container không "
+            "còn ở ô này: 409 STALE_VERSION."
+        ),
+    )
+    # Không đặt ràng buộc ở schema: thiếu hay rỗng là 422 REASON_REQUIRED, quá dài là
+    # 422 VALIDATION_ERROR ở `reason`, cả hai do services kiểm.
+    reason: str | None = Field(None, description=REASON_DESCRIPTION)
+
+
+class InventoryCorrectionOut(Schema):
+    """Kết quả sửa tồn bãi. Endpoint đặt `by_alias=True` để khóa ra là `from`."""
+
+    kind: CorrectionKind
+    container_number: str = Field(description="Số container dạng lưu: liền, chữ hoa.")
+    from_: SlotSchema | None = Field(
+        validation_alias=AliasChoices("from_slot", "from"),
+        serialization_alias="from",
+        description="Ô của container trước khi sửa; chưa ở ô nào (PLACE) thì null.",
+    )
+    to: SlotSchema | None = Field(
+        validation_alias=AliasChoices("to_slot", "to"),
+        description="Ô của container sau khi sửa; gỡ khỏi bãi (REMOVE) thì null.",
+    )
+    suspended: list[str] = Field(
+        description=(
+            "Mã các lệnh vừa bị Tạm dừng: lệnh giữ chỗ ở ô mới (HC-1, hiện ở Cần xử "
+            "lý), lệnh có ô giữ chỗ mất chỗ tựa (HC-2)."
+        ),
+    )
+    resumed: list[str] = Field(
+        description=(
+            "Mã các lệnh của container vừa được gỡ lý do Container không đúng vị trí "
+            "(chạy tiếp nếu không còn lý do khác)."
         ),
     )

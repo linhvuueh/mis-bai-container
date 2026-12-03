@@ -33,7 +33,8 @@ bị đè), `busy_blocks` (block có lệnh chưa xong, cho `BLOCKS_BUSY` của 
 `evaluate_slots`/`evaluate_slot` (bộ chọn ô của lệnh dời container, chỉ đọc, không khóa)
 giả lập đúng cái lúc ghi sẽ kiểm. Story 4.7: `evaluate_order_slots` và
 `evaluate_order_slot` cùng cách cho ô đích mới của lệnh có sẵn (bỏ claim `RESERVED` của
-chính lệnh).
+chính lệnh). Story 4.9: `reserved_holder_at` (lệnh giữ claim `RESERVED` ở một ô, cho sửa
+tồn bãi).
 
 Đọc (không cần transaction), cho `reporting`:
 - `occupancy_by_block` (story 2.7) đếm claim `OCCUPIED` theo block và theo bay cho
@@ -1577,6 +1578,26 @@ def claim_kind_at(slot: Slot) -> hc.ClaimKind | None:
         .first()
     )
     return None if kind is None else hc.ClaimKind(kind)
+
+
+def reserved_holder_at(slot: Slot) -> int | None:
+    """Id lệnh giữ claim `RESERVED` ở ô `slot` (None khi ô trống, có claim `OCCUPIED`
+    hoặc block không có; story 4.9: lệnh bị tạm dừng khi sửa tồn bãi đặt container vào
+    ô này). Một câu SQL sau khi tra id block. Chỉ đọc: đọc trước khi khóa để khóa dòng
+    lệnh theo thứ tự AD-28, rồi đọc lại sau khi khóa block (kết quả đứng vững tới hết
+    transaction)."""
+    block_id = catalog_services.find_block_id(slot.block_code)
+    if block_id is None:
+        return None
+    return (
+        SlotClaim.objects.filter(
+            block_id=block_id,
+            kind=hc.ClaimKind.RESERVED.value,
+            **CLAIM_SLOT.lookup(slot),
+        )
+        .values_list("holder_order_id", flat=True)
+        .first()
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -69,6 +69,12 @@ chưa kết thúc và ghi `target_change` (lần đổi ô đích Lái RTG chưa
 `cancel_order_core`); "Đã xem" (`ack_target_core`). `target_change` chỉ ghi ở
 `retarget_core`, xóa ở `ack_target_core` và khi lệnh `DONE`/`CANCELLED`
 (`_apply_transition`); "Hoàn thành" bị chặn (409 `TARGET_NOT_ACKED`) khi còn lần đổi.
+
+Sửa tồn bãi (story 4.9 phần A): `correct_inventory_core` (dời, ghi nhận, gỡ khỏi bãi)
+là nơi duy nhất ngoài `reset_e2e_containers` gọi `yard.place`/`move`/`remove` với
+`cause = CORRECTION`. Lệnh giữ chỗ ở ô đích sửa bị nhả ô và tạm dừng `HC_1`, lệnh mất
+chỗ tựa bị tạm dừng `HC_2`, lệnh của container được đánh dấu lấy đi lại và gỡ lý do
+"Container không đúng vị trí", rồi `on_facts_changed`.
 """
 
 from __future__ import annotations
@@ -88,6 +94,7 @@ from django.utils import timezone
 from mis.audit import services as audit_services
 from mis.audit.rules.events import EventCause
 from mis.audit.rules.events import EventOrder
+from mis.audit.rules.events import YardExit
 from mis.catalog import services as catalog_services
 from mis.catalog.rules import equipment as equipment_rules
 from mis.catalog.rules import vessel_visit as visit_rules
@@ -108,6 +115,9 @@ from mis.common.roles import Role
 from mis.common.rules import shifts as shift_rules
 from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
+from mis.containers.rules import iso6346
+from mis.containers.rules.visit import ExitVia
+from mis.containers.rules.visit import Stage
 from mis.identity import services as identity_services
 from mis.operations.models import ORDER_TARGET
 from mis.operations.models import SHIFT_RTG_UNIQUE
@@ -115,6 +125,7 @@ from mis.operations.models import SHIFT_USER_UNIQUE
 from mis.operations.models import OrderDependency
 from mis.operations.models import ShiftAssignment
 from mis.operations.models import WorkOrder
+from mis.operations.rules import inventory_correction as correction_rules
 from mis.operations.rules import queue as queue_rules
 from mis.operations.rules import shift_assignment as assignment_rules
 from mis.operations.rules import work_order as order_rules
@@ -130,6 +141,7 @@ if TYPE_CHECKING:
 
     from mis.common.actors import Actor
     from mis.containers.rules.visit import AlertKind
+    from mis.yard.rules.hc import Claim
 
 # Key duy nhất của khóa `(RTG_ASSIGNMENT, key)`: mọi lần gán block chạy lần lượt.
 RTG_ASSIGNMENT_KEY = 0
@@ -1761,13 +1773,28 @@ def _orphaned_reason(order: WorkOrder) -> order_rules.Reason:
 
 def _suspend_orphaned(
     actor: Actor,
-    order: WorkOrder,
+    order: WorkOrder | None,
     orphaned: Iterable[int],
+    *,
+    reason: order_rules.Reason | None = None,
+    run: _Suspension | None = None,
 ) -> _Suspension:
-    """Tạm dừng các lệnh `orphaned` với `HC_2` trong cùng transaction (`_suspend`)."""
-    run = _Suspension(actor, [order])
-    others = [order_id for order_id in orphaned if order_id != order.pk]
-    _suspend(run, others, _orphaned_reason(order))
+    """Tạm dừng các lệnh `orphaned` với `HC_2` trong cùng transaction (`_suspend`).
+
+    Lý do mặc định nêu lệnh `order` (`_orphaned_reason`). Sửa tồn bãi (story 4.9)
+    truyền `reason` khi chỗ tựa mất không do lệnh nào (`order` None), và `run` để dùng
+    chung các dòng lệnh đã khóa của cả lượt sửa."""
+    if run is None:
+        run = _Suspension(actor, [] if order is None else [order])
+    if reason is None:
+        if order is None:
+            msg = "Thiếu lý do: cần `order` hoặc `reason`."
+            raise ValueError(msg)
+        reason = _orphaned_reason(order)
+    others = [
+        order_id for order_id in orphaned if order is None or order_id != order.pk
+    ]
+    _suspend(run, others, reason)
     return run
 
 
@@ -3718,3 +3745,450 @@ def ack_target(
 ) -> WorkOrderSummary:
     """Vỏ `@entrypoint` của `ack_target_core`."""
     return ack_target_core(actor, order_id, target_version)
+
+
+# ---------------------------------------------------------------------------
+# Sửa tồn bãi (story 4.9 phần A; FR-15, AD-4, NFR-06): dời container sang ô khác, ghi
+# nhận container đang nằm ở một ô, gỡ container khỏi bãi.
+# ---------------------------------------------------------------------------
+
+ACTION_INVENTORY_CORRECT = "INVENTORY_CORRECT"
+# Giai đoạn mà "Ghi nhận" (`PLACE`) nhận: container chờ vào bãi hoặc đang trong bãi.
+_PLACEABLE_STAGES = frozenset({Stage.EXPECTED, Stage.IN_YARD})
+
+
+@dataclass(frozen=True, slots=True)
+class InventoryCorrection:
+    """Kết quả 200 của sửa tồn bãi (`InventoryCorrectionOut`): kiểu sửa, số container
+    (dạng lưu), ô trước và sau (None khi container không ở ô nào), mã các lệnh vừa bị
+    tạm dừng và các lệnh vừa được gỡ lý do "Container không đúng vị trí"."""
+
+    kind: correction_rules.CorrectionKind
+    container_number: str
+    from_slot: Slot | None
+    to_slot: Slot | None
+    suspended: tuple[str, ...]
+    resumed: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _CorrectionInput:
+    """Đầu vào đã kiểm của sửa tồn bãi (bước 2, trước mọi khóa)."""
+
+    kind: correction_rules.CorrectionKind
+    number: str
+    slot: Slot | None
+    expected: Slot | None
+
+
+def _parse_correction(
+    kind: correction_rules.CorrectionKind,
+    container_number: str,
+    slot: str | None,
+    expected_slot: str | None,
+) -> _CorrectionInput:
+    """Bước 2 (chỉ đọc, không khóa): số container qua ISO 6346, trường thừa/thiếu theo
+    kiểu sửa, mã ô qua `Slot.parse`; mọi lỗi gom thành một 422 theo trường. Rồi ô đích
+    sửa (`slot`) phải nằm trong bãi (`yard.check_slot_in_yard`, 422 ở `slot`); dời sang
+    đúng ô hiện tại: 422 ở `slot`."""
+    kind = correction_rules.CorrectionKind(kind)
+    errors = correction_rules.field_errors(
+        kind,
+        {correction_rules.SLOT: slot, correction_rules.EXPECTED_SLOT: expected_slot},
+    )
+    if problem := iso6346.check_number(container_number):
+        errors[correction_rules.CONTAINER_NUMBER] = [problem]
+    parsed: dict[str, Slot] = {}
+    wanted = correction_rules.REQUIRED_FIELDS[kind]
+    for name, raw in (
+        (correction_rules.SLOT, slot),
+        (correction_rules.EXPECTED_SLOT, expected_slot),
+    ):
+        if name in errors or name not in wanted or raw is None:
+            continue
+        try:
+            parsed[name] = Slot.parse(raw)
+        except ValueError as error:
+            errors[name] = [str(error)]
+    if errors:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    target = parsed.get(correction_rules.SLOT)
+    expected = parsed.get(correction_rules.EXPECTED_SLOT)
+    if target is not None:
+        yard_services.check_slot_in_yard(target, correction_rules.SLOT)
+    if target is not None and target == expected:
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={
+                correction_rules.SLOT: [
+                    correction_rules.SAME_SLOT.format(slot=target),
+                ],
+            },
+        )
+    return _CorrectionInput(
+        kind=kind,
+        number=iso6346.normalize_number(container_number),
+        slot=target,
+        expected=expected,
+    )
+
+
+def _not_registered(number: str) -> DomainError:
+    return DomainError(
+        ErrorCode.VALIDATION_ERROR,
+        fields={
+            correction_rules.CONTAINER_NUMBER: [
+                correction_rules.NOT_REGISTERED.format(number=number),
+            ],
+        },
+    )
+
+
+def _correction_order_ids(container_id: int, slot: Slot | None) -> set[int]:
+    """Lệnh mà lượt sửa có thể ghi: lệnh đang hoạt động của container, và lệnh giữ
+    claim `RESERVED` ở ô đích sửa (`yard.reserved_holder_at`). Đọc không khóa."""
+    ids = set(
+        WorkOrder.objects.filter(
+            container_id=container_id,
+            status__in=[status.value for status in order_rules.ACTIVE],
+        ).values_list("pk", flat=True),
+    )
+    if slot is not None and (holder := yard_services.reserved_holder_at(slot)):
+        ids.add(holder)
+    return ids
+
+
+def _lock_correction(
+    container_id: int,
+    data: _CorrectionInput,
+) -> dict[int, WorkOrder]:
+    """Bước 3 (AD-28, `common/locks.py`): khóa dòng các lệnh có thể bị ghi
+    (`_correction_order_ids`, `FOR UPDATE` theo id tăng), rồi block của mọi claim của
+    container cùng block của `slot` và `expected_slot`, rồi dòng Container
+    (`yard.lock_container_claim_blocks`). Đọc lại tập lệnh trong khóa; lệnh mới xuất
+    hiện giữa lúc đọc và lúc khóa thì khóa NOWAIT (`_lock_orders_nowait`). Lệnh giữ
+    chỗ ở `slot` chỉ bị nhả claim, không cần khóa dòng Container của nó."""
+    ids = sorted(_correction_order_ids(container_id, data.slot))
+    locked = {
+        order.pk: order
+        for order in WorkOrder.objects.select_for_update()
+        .filter(pk__in=ids)
+        .order_by("pk")
+    }
+    yard_services.lock_container_claim_blocks(
+        container_id,
+        [slot for slot in (data.slot, data.expected) if slot is not None],
+    )
+    extra = _correction_order_ids(container_id, data.slot) - set(locked)
+    locked |= _lock_orders_nowait(extra)
+    return locked
+
+
+def _refuse_busy_container(
+    kind: correction_rules.CorrectionKind,
+    own: list[WorkOrder],
+) -> None:
+    """Container có lệnh `IN_PROGRESS`: 409 `INVALID_TRANSITION` (mọi kiểu sửa). Gỡ khỏi
+    bãi khi container còn lệnh chưa xong: 409 `INVALID_TRANSITION` nêu mã lệnh (không
+    tự hủy, không tạm dừng)."""
+    for order in own:
+        if order.status == order_rules.OrderStatus.IN_PROGRESS.value:
+            raise DomainError(
+                ErrorCode.INVALID_TRANSITION,
+                correction_rules.ORDER_IN_PROGRESS.format(code=order.code),
+            )
+    if kind is correction_rules.CorrectionKind.REMOVE and own:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            correction_rules.ORDER_PENDING.format(code=own[0].code),
+        )
+
+
+def _orphan_holders(claims: Iterable[Claim]) -> tuple[int, ...]:
+    """Id lệnh giữ các claim `RESERVED` mất chỗ tựa (`orphaned` của `yard`)."""
+    return tuple(
+        dict.fromkeys(
+            claim.holder_order_id
+            for claim in claims
+            if claim.holder_order_id is not None
+        ),
+    )
+
+
+def _apply_correction(
+    actor: Actor,
+    container_id: int,
+    data: _CorrectionInput,
+    stage: Stage,
+) -> tuple[int, ...]:
+    """Bước 2 của trình tự ghi: `yard.place`/`move`/`remove` với `cause = CORRECTION`
+    (nhân HC kiểm; vi phạm: 409 `HC_VIOLATION` kèm `hc_violations`). Gỡ khỏi bãi: rời
+    bãi qua xe rồi `DEPARTED` qua cổng (như `reset_e2e_containers`). Trả id lệnh có
+    claim `RESERVED` mất chỗ tựa ở ô container vừa rời."""
+    kind = data.kind
+    if kind is correction_rules.CorrectionKind.REMOVE:
+        removal = yard_services.remove(
+            actor,
+            container_id=container_id,
+            exit_via=YardExit.TRUCK,
+            cause=EventCause.CORRECTION,
+        )
+        containers_services.set_stage(
+            container_id,
+            Stage.DEPARTED,
+            exit_via=ExitVia.GATE,
+        )
+        return _orphan_holders(removal.orphaned)
+    assert data.slot is not None  # MOVE, PLACE luôn có `slot` (bước 2)
+    if stage is Stage.EXPECTED:
+        yard_services.place(
+            actor,
+            container_id=container_id,
+            slot=data.slot,
+            cause=EventCause.CORRECTION,
+        )
+        return ()
+    placement = yard_services.move(
+        actor,
+        container_id=container_id,
+        target=data.slot,
+        cause=EventCause.CORRECTION,
+    )
+    return _orphan_holders(placement.orphaned)
+
+
+def _refuse_position(
+    data: _CorrectionInput,
+    number: str,
+    stage: Stage,
+    current: Slot | None,
+) -> None:
+    """Bước 4-5, trong khóa: `MOVE`/`REMOVE` mà container không còn ở `expected_slot`
+    (kể cả không ở ô nào): 409 `STALE_VERSION`; `PLACE` mà lượt vừa rời giai đoạn nhận
+    được: 422 ở `container_number`; `PLACE` vào đúng ô hiện tại: 422 ở `slot`."""
+    if data.kind is not correction_rules.CorrectionKind.PLACE:
+        if current != data.expected:
+            raise DomainError(
+                ErrorCode.STALE_VERSION,
+                correction_rules.STALE_SLOT.format(number=number, slot=data.expected),
+            )
+        return
+    if stage not in _PLACEABLE_STAGES:
+        raise _not_registered(number)
+    if current is not None and current == data.slot:
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={
+                correction_rules.SLOT: [
+                    correction_rules.ALREADY_THERE.format(number=number, slot=current),
+                ],
+            },
+        )
+
+
+def _free_correction_slot(
+    run: _Suspension,
+    data: _CorrectionInput,
+    locked: Mapping[int, WorkOrder],
+) -> tuple[WorkOrder | None, tuple[int, ...]]:
+    """Bước 1 của trình tự ghi: lệnh giữ claim `RESERVED` ở `slot` (đã khóa, kể cả
+    lệnh của chính container) mất ô đích (`_set_target(None)`) rồi tạm dừng `HC_1` "Ô
+    {ô} có container sau khi sửa tồn bãi.". Trả lệnh đó (None khi ô không có ô giữ
+    chỗ) và id các lệnh tựa lên ô giữ chỗ vừa nhả (`orphaned`, bên gọi tạm dừng)."""
+    if data.slot is None:
+        return None, ()
+    holder_id = yard_services.reserved_holder_at(data.slot)
+    if holder_id is None:
+        return None, ()
+    holder = locked[holder_id]
+    released = _set_target(holder, None, None)
+    _suspend(
+        run,
+        [holder.pk],
+        order_rules.Reason(
+            code=order_rules.ReasonCode.HC_1,
+            params={
+                "message": correction_rules.SLOT_NOW_OCCUPIED.format(slot=data.slot),
+                "slot": str(data.slot),
+            },
+        ),
+    )
+    return holder, released
+
+
+def _follow_own_orders(
+    actor: Actor,
+    run: _Suspension,
+    own: list[WorkOrder],
+    container_id: int,
+) -> tuple[list[int], list[int]]:
+    """Bước 4 của trình tự ghi, cho lệnh đang hoạt động của container (`MOVE`/`PLACE`;
+    `REMOVE` đã bị từ chối khi còn lệnh): loại lấy container đi thì `yard.mark_leaving`
+    lại ở ô mới (`yard.move` xóa `leaving_order_id`), lệnh giữ chỗ phía trên ô mới bị
+    tạm dừng `HC_2`; lý do `INCIDENT_WRONG_POSITION` được gỡ qua `unsuspend_core`. Trả
+    id các lệnh vừa tạm dừng vì đánh dấu lại và id các lệnh vừa được gỡ lý do."""
+    orphaned: list[int] = []
+    resumed: list[int] = []
+    for order in own:
+        if order_rules.OrderKind(order.kind) in order_rules.LEAVING_KINDS:
+            leaving = yard_services.mark_leaving(order.pk, container_id)
+            _suspend_orphaned(actor, order, leaving, run=run)
+            orphaned.extend(order_id for order_id in leaving if order_id != order.pk)
+        wrong = [
+            item
+            for item in order_rules.reasons_from_json(order.suspend_reasons)
+            if item.code is order_rules.ReasonCode.INCIDENT_WRONG_POSITION
+        ]
+        for item in wrong:
+            root = order.pk if item.root is None else item.root
+            unsuspend_core(order.pk, item.code, root, actor=actor)
+        if wrong:
+            resumed.append(order.pk)
+    return orphaned, resumed
+
+
+def correct_inventory_core(  # noqa: PLR0913 (các trường của body, gọi bằng tên)
+    actor: Actor,
+    *,
+    kind: correction_rules.CorrectionKind,
+    container_number: str,
+    slot: str | None,
+    expected_slot: str | None,
+    reason: str | None,
+) -> InventoryCorrection:
+    """Sửa tồn bãi khi thực tế lệch với hệ thống (hàm lõi; POST
+    /api/inventory-corrections). Bắt buộc lý do.
+
+    - `MOVE`: container ở `expected_slot` được dời sang `slot`.
+    - `PLACE`: container đang thực sự nằm ở `slot`: lượt `IN_YARD` ở ô khác thì
+      `yard.move`, lượt `EXPECTED` thì `yard.place`.
+    - `REMOVE`: container ở `expected_slot` được gỡ khỏi bãi (rời qua xe rồi
+      `DEPARTED` qua cổng).
+
+    Thứ tự kiểm:
+    1. lý do qua `clean_reason` (422 `REASON_REQUIRED` / 422 ở `reason`);
+    2. số container (ISO 6346), trường thừa/thiếu theo kiểu, mã ô (`_parse_correction`;
+       422 theo trường); không có lượt mở (`PLACE`: lượt không `EXPECTED`/`IN_YARD`):
+       422 ở `container_number`;
+    3. khóa (`_lock_correction`: lệnh, block, Container);
+    4. `MOVE`/`REMOVE`: container không còn ở `expected_slot`: 409 `STALE_VERSION`;
+    5. `PLACE` vào đúng ô hiện tại: 422 ở `slot`;
+    6. container có lệnh `IN_PROGRESS`, hay `REMOVE` khi còn lệnh chưa xong: 409
+       `INVALID_TRANSITION` (`_refuse_busy_container`).
+    Ghi (AD-4), một transaction:
+    1. lệnh đang hoạt động giữ claim `RESERVED` ở `slot` (kể cả lệnh của chính
+       container): `_set_target(None)` rồi tạm dừng `HC_1` "Ô {ô} có container sau khi
+       sửa tồn bãi." (nhóm `CHOOSE_SLOT`, hiện ở "Cần xử lý");
+    2. `yard.place`/`move`/`remove` với `cause = CORRECTION` (`_apply_correction`);
+    3. lệnh mất chỗ tựa (`orphaned` của bước 1 và 2) bị tạm dừng `HC_2`
+       (`_suspend_orphaned`);
+    4. lệnh đang hoạt động của container (`MOVE`/`PLACE`): loại lấy container đi thì
+       `yard.mark_leaving` lại (`yard.move` xóa `leaving_order_id`; lệnh mất chỗ tựa
+       vì thế bị tạm dừng `HC_2`); gỡ lý do `INCIDENT_WRONG_POSITION` qua
+       `unsuspend_core`;
+    5. kiểm lại: `on_facts_changed(container)`.
+    Đúng một OperationEvent `cause = CORRECTION` và một AuditEntry `INVENTORY_CORRECT`
+    (Container, trước/sau là ô, kèm lý do); lệnh bị tạm dừng hay gỡ lý do có nhật ký
+    của lõi tạm dừng. Bị từ chối (kể cả vi phạm HC ở bước 2) thì không ghi gì."""
+    require_transaction()
+    clean = common_services.clean_reason(reason)
+    data = _parse_correction(kind, container_number, slot, expected_slot)
+    visit = containers_services.open_visits([data.number]).get(data.number)
+    placing = data.kind is correction_rules.CorrectionKind.PLACE
+    if visit is None or (placing and visit.stage not in _PLACEABLE_STAGES):
+        raise _not_registered(data.number)
+    container_id = visit.id
+    locked = _lock_correction(container_id, data)
+    container = containers_services.lock_container(container_id)
+    stage = Stage(container.stage)
+    current = yard_services.occupied_slots([container_id]).get(container_id)
+    _refuse_position(data, container.number, stage, current)
+    own = sorted(
+        (
+            order
+            for order in locked.values()
+            if order.container_id == container_id
+            and order_rules.OrderStatus(order.status) in order_rules.ACTIVE
+        ),
+        key=lambda order: order.pk,
+    )
+    _refuse_busy_container(data.kind, own)
+
+    run = _Suspension(actor, locked.values())
+    holder, released = _free_correction_slot(run, data, locked)
+    vacated = _apply_correction(actor, container_id, data, stage)
+    if holder is not None:
+        _suspend_orphaned(actor, holder, released, run=run)
+    _suspend_orphaned(
+        actor,
+        None,
+        vacated,
+        reason=order_rules.Reason(
+            code=order_rules.ReasonCode.HC_2,
+            params={
+                "message": correction_rules.ORPHANED_BY_CORRECTION.format(
+                    number=container.number,
+                ),
+            },
+        ),
+        run=run,
+    )
+    leaving, resumed = _follow_own_orders(actor, run, own, container_id)
+    lock_container_facts(container_id)
+    on_facts_changed(container_id)
+    audit_services.record(
+        actor,
+        action=ACTION_INVENTORY_CORRECT,
+        object_type=containers_services.AUDIT_OBJECT_CONTAINER,
+        object_id=container_id,
+        object_code=container.number,
+        before={
+            "slot": None if current is None else str(current),
+            "stage": stage.value,
+        },
+        after={
+            "kind": data.kind.value,
+            "slot": None if data.slot is None else str(data.slot),
+            "stage": containers_services.lock_container(container_id).stage,
+        },
+        reason=clean,
+    )
+    direct = [*([] if holder is None else [holder.pk]), *released, *vacated, *leaving]
+    suspended = [
+        order_id for order_id in dict.fromkeys(direct) if order_id in run.changed
+    ]
+    codes = dict(
+        WorkOrder.objects.filter(pk__in=[*suspended, *resumed]).values_list(
+            "pk",
+            "code",
+        ),
+    )
+    return InventoryCorrection(
+        kind=data.kind,
+        container_number=container.number,
+        from_slot=current,
+        to_slot=data.slot,
+        suspended=tuple(codes[order_id] for order_id in suspended),
+        resumed=tuple(codes[order_id] for order_id in resumed),
+    )
+
+
+@entrypoint
+def correct_inventory(  # noqa: PLR0913 (các trường của body, gọi bằng tên)
+    actor: Actor,
+    *,
+    kind: correction_rules.CorrectionKind,
+    container_number: str,
+    slot: str | None,
+    expected_slot: str | None,
+    reason: str | None,
+) -> InventoryCorrection:
+    """Vỏ `@entrypoint` của `correct_inventory_core`."""
+    return correct_inventory_core(
+        actor,
+        kind=kind,
+        container_number=container_number,
+        slot=slot,
+        expected_slot=expected_slot,
+        reason=reason,
+    )

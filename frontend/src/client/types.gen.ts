@@ -1746,6 +1746,13 @@ export type ContainerVisitOut = {
 };
 
 /**
+ * CorrectionKind
+ *
+ * Kiểu sửa tồn bãi.
+ */
+export type CorrectionKind = 'MOVE' | 'PLACE' | 'REMOVE';
+
+/**
  * CustomsStatus
  *
  * Trạng thái hải quan.
@@ -2344,6 +2351,77 @@ export type InitialPasswordIn = {
      * New Password Confirm
      */
     new_password_confirm: string;
+};
+
+/**
+ * InventoryCorrectionIn
+ *
+ * Sửa tồn bãi khi container thực tế nằm khác hệ thống. Bắt buộc lý do.
+ */
+export type InventoryCorrectionIn = {
+    /**
+     * Container Number
+     *
+     * Số container ISO 6346 (nhận khoảng trắng và chữ thường). Sai: 422 ở `container_number`; chưa có lượt mở (PLACE: lượt không Dự kiến, không Trong bãi): 422 ở `container_number`.
+     */
+    container_number: string;
+    /**
+     * Expected Slot
+     *
+     * Ô hiện tại của container mà người sửa đang thấy (MOVE, REMOVE); PLACE không gửi. Thiếu, thừa, sai dạng: 422 ở `expected_slot`. Container không còn ở ô này: 409 STALE_VERSION.
+     */
+    expected_slot?: string | null;
+    /**
+     * MOVE: dời container từ `expected_slot` (ô hiện tại) sang `slot`. PLACE: ghi nhận container đang thực sự nằm ở `slot` (container đang ở ô khác thì dời, chưa vào bãi thì đặt vào). REMOVE: gỡ container ở `expected_slot` khỏi bãi (rời cảng qua cổng).
+     */
+    kind: CorrectionKind;
+    /**
+     * Reason
+     *
+     * Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
+    /**
+     * Slot
+     *
+     * Ô mới (MOVE) hoặc ô container đang thực sự nằm (PLACE); REMOVE không gửi. Thiếu, thừa, sai dạng, ngoài bãi, trùng ô hiện tại: 422 ở `slot`. Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`.
+     */
+    slot?: string | null;
+};
+
+/**
+ * InventoryCorrectionOut
+ *
+ * Kết quả sửa tồn bãi. Endpoint đặt `by_alias=True` để khóa ra là `from`.
+ */
+export type InventoryCorrectionOut = {
+    /**
+     * Container Number
+     *
+     * Số container dạng lưu: liền, chữ hoa.
+     */
+    container_number: string;
+    /**
+     * Ô của container trước khi sửa; chưa ở ô nào (PLACE) thì null.
+     */
+    from: SlotSchema | null;
+    kind: CorrectionKind;
+    /**
+     * Resumed
+     *
+     * Mã các lệnh của container vừa được gỡ lý do Container không đúng vị trí (chạy tiếp nếu không còn lý do khác).
+     */
+    resumed: Array<string>;
+    /**
+     * Suspended
+     *
+     * Mã các lệnh vừa bị Tạm dừng: lệnh giữ chỗ ở ô mới (HC-1, hiện ở Cần xử lý), lệnh có ô giữ chỗ mất chỗ tựa (HC-2).
+     */
+    suspended: Array<string>;
+    /**
+     * Ô của container sau khi sửa; gỡ khỏi bãi (REMOVE) thì null.
+     */
+    to: SlotSchema | null;
 };
 
 /**
@@ -5104,6 +5182,30 @@ export type DownloadImportErrorsResponses = {
 };
 
 export type DownloadImportErrorsResponse = DownloadImportErrorsResponses[keyof DownloadImportErrorsResponses];
+
+export type CorrectInventoryData = {
+    body: InventoryCorrectionIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/inventory-corrections';
+};
+
+export type CorrectInventoryResponses = {
+    /**
+     * OK
+     */
+    200: InventoryCorrectionOut;
+};
+
+export type CorrectInventoryResponse = CorrectInventoryResponses[keyof CorrectInventoryResponses];
 
 export type GetMeData = {
     body?: never;

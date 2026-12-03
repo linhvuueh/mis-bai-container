@@ -247,6 +247,18 @@ def test_release_without_a_claim_does_nothing():
     assert run(lambda: services.release_reservation(101)) == ()
 
 
+def test_reserved_holder_at_names_the_order_holding_the_slot():
+    """Story 4.9: chỉ claim `RESERVED` có lệnh giữ; ô có container, ô trống, block không
+    có thì None."""
+    reserve(101, box(1), "F6-12-3-1")
+    placed(2, "F5-31-2-1")
+
+    assert services.reserved_holder_at(S("F6-12-3-1")) == 101
+    assert services.reserved_holder_at(S("F5-31-2-1")) is None
+    assert services.reserved_holder_at(S("F6-12-3-2")) is None
+    assert services.reserved_holder_at(S("Z9-1-1-1")) is None
+
+
 # ---------------------------------------------------------------------------
 # mark_leaving / clear_leaving
 # ---------------------------------------------------------------------------

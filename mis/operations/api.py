@@ -38,6 +38,8 @@ from mis.operations.schemas import EquipmentStatusIn
 from mis.operations.schemas import EquipmentUpdateIn
 from mis.operations.schemas import IncidentIn
 from mis.operations.schemas import IncidentOut
+from mis.operations.schemas import InventoryCorrectionIn
+from mis.operations.schemas import InventoryCorrectionOut
 from mis.operations.schemas import ReassignIn
 from mis.operations.schemas import RetargetIn
 from mis.operations.schemas import RtgBlocksIn
@@ -68,6 +70,7 @@ if TYPE_CHECKING:
     from mis.catalog.services import EquipmentView
     from mis.operations.services import CabinActionResult
     from mis.operations.services import IncidentResult
+    from mis.operations.services import InventoryCorrection
     from mis.operations.services import ShiftAssignmentView
     from mis.operations.services import WorkOrderSummary
 
@@ -874,5 +877,67 @@ def ack_target_change(
         user_actor(request.user),
         order_id,
         payload.target_version,
+    )
+    return Status(reply.status, reply.body)
+
+
+# ---------------------------------------------------------------------------
+# Sửa tồn bãi (chỉ Điều độ/Quản trị; FR-15, AD-4, NFR-06; story 4.9 phần A).
+# ---------------------------------------------------------------------------
+
+# Đối tượng của khóa Idempotency: lượt sửa chưa có id (khóa theo người gửi + key).
+NEW_CORRECTION_TARGET = 0
+
+
+def _correction_body(result: InventoryCorrection) -> dict[str, Any]:
+    """Body JSON của `InventoryCorrectionOut` (lưu được vào CSDL cho lần gửi lại).
+    `by_alias`: khóa `from`."""
+    return InventoryCorrectionOut.model_validate(result).model_dump(
+        mode="json",
+        by_alias=True,
+    )
+
+
+@router.post(
+    "/inventory-corrections",
+    response=InventoryCorrectionOut,
+    operation_id="correct_inventory",
+    by_alias=True,
+    tags=["inventory-corrections"],
+)
+def correct_inventory(
+    request,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: InventoryCorrectionIn,
+):
+    """Sửa tồn bãi khi container thực tế nằm khác hệ thống, kèm lý do: dời container
+    sang ô khác (MOVE), ghi nhận container đang nằm ở một ô (PLACE), gỡ container khỏi
+    bãi (REMOVE). Lệnh đang giữ chỗ ở ô mới bị Tạm dừng (hiện ở Cần xử lý để chọn ô
+    khác); lệnh có ô giữ chỗ mất chỗ tựa bị Tạm dừng; lệnh của container dừng vì
+    "Container không đúng vị trí" được gỡ lý do đó. Trả 200 kèm ô trước/sau và mã các
+    lệnh bị tạm dừng, được gỡ lý do; ghi một sự kiện vị trí (nguồn CORRECTION) và nhật
+    ký kèm lý do.
+
+    Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Trường thừa,
+    thiếu hay sai theo kiểu sửa: 422 ở trường đó. Container chưa có lượt mở: 422 ở
+    `container_number`. Container không còn ở `expected_slot`: 409 STALE_VERSION. Vi
+    phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Container đang được một lệnh làm,
+    hoặc gỡ khỏi bãi khi container còn lệnh chưa xong: 409 INVALID_TRANSITION nêu mã
+    lệnh. Bị từ chối thì không ghi gì.
+    """
+    reply = services.correct_inventory.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=NEW_CORRECTION_TARGET,
+            body=_correction_body,
+        ),
+        user_actor(request.user),
+        kind=payload.kind,
+        container_number=payload.container_number,
+        slot=payload.slot,
+        expected_slot=payload.expected_slot,
+        reason=payload.reason,
     )
     return Status(reply.status, reply.body)

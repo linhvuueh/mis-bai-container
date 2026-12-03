@@ -2573,6 +2573,16 @@
         "title": "ContainerVisitOut",
         "type": "object"
       },
+      "CorrectionKind": {
+        "description": "Kiểu sửa tồn bãi.",
+        "enum": [
+          "MOVE",
+          "PLACE",
+          "REMOVE"
+        ],
+        "title": "CorrectionKind",
+        "type": "string"
+      },
       "CustomsStatus": {
         "description": "Trạng thái hải quan.",
         "enum": [
@@ -3417,6 +3427,126 @@
           "new_password_confirm"
         ],
         "title": "InitialPasswordIn",
+        "type": "object"
+      },
+      "InventoryCorrectionIn": {
+        "description": "Sửa tồn bãi khi container thực tế nằm khác hệ thống. Bắt buộc lý do.",
+        "properties": {
+          "container_number": {
+            "description": "Số container ISO 6346 (nhận khoảng trắng và chữ thường). Sai: 422 ở `container_number`; chưa có lượt mở (PLACE: lượt không Dự kiến, không Trong bãi): 422 ở `container_number`.",
+            "maxLength": 32,
+            "title": "Container Number",
+            "type": "string"
+          },
+          "expected_slot": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô hiện tại của container mà người sửa đang thấy (MOVE, REMOVE); PLACE không gửi. Thiếu, thừa, sai dạng: 422 ở `expected_slot`. Container không còn ở ô này: 409 STALE_VERSION.",
+            "title": "Expected Slot"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CorrectionKind",
+            "description": "MOVE: dời container từ `expected_slot` (ô hiện tại) sang `slot`. PLACE: ghi nhận container đang thực sự nằm ở `slot` (container đang ở ô khác thì dời, chưa vào bãi thì đặt vào). REMOVE: gỡ container ở `expected_slot` khỏi bãi (rời cảng qua cổng)."
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.",
+            "title": "Reason"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô mới (MOVE) hoặc ô container đang thực sự nằm (PLACE); REMOVE không gửi. Thiếu, thừa, sai dạng, ngoài bãi, trùng ô hiện tại: 422 ở `slot`. Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`.",
+            "title": "Slot"
+          }
+        },
+        "required": [
+          "kind",
+          "container_number"
+        ],
+        "title": "InventoryCorrectionIn",
+        "type": "object"
+      },
+      "InventoryCorrectionOut": {
+        "description": "Kết quả sửa tồn bãi. Endpoint đặt `by_alias=True` để khóa ra là `from`.",
+        "properties": {
+          "container_number": {
+            "description": "Số container dạng lưu: liền, chữ hoa.",
+            "title": "Container Number",
+            "type": "string"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô của container trước khi sửa; chưa ở ô nào (PLACE) thì null."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CorrectionKind"
+          },
+          "resumed": {
+            "description": "Mã các lệnh của container vừa được gỡ lý do Container không đúng vị trí (chạy tiếp nếu không còn lý do khác).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Resumed",
+            "type": "array"
+          },
+          "suspended": {
+            "description": "Mã các lệnh vừa bị Tạm dừng: lệnh giữ chỗ ở ô mới (HC-1, hiện ở Cần xử lý), lệnh có ô giữ chỗ mất chỗ tựa (HC-2).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Suspended",
+            "type": "array"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô của container sau khi sửa; gỡ khỏi bãi (REMOVE) thì null."
+          }
+        },
+        "required": [
+          "kind",
+          "container_number",
+          "from",
+          "to",
+          "suspended",
+          "resumed"
+        ],
+        "title": "InventoryCorrectionOut",
         "type": "object"
       },
       "MeOut": {
@@ -7969,6 +8099,57 @@
         "summary": "Download Import Errors",
         "tags": [
           "imports"
+        ]
+      }
+    },
+    "/api/inventory-corrections": {
+      "post": {
+        "description": "Sửa tồn bãi khi container thực tế nằm khác hệ thống, kèm lý do: dời container\nsang ô khác (MOVE), ghi nhận container đang nằm ở một ô (PLACE), gỡ container khỏi\nbãi (REMOVE). Lệnh đang giữ chỗ ở ô mới bị Tạm dừng (hiện ở Cần xử lý để chọn ô\nkhác); lệnh có ô giữ chỗ mất chỗ tựa bị Tạm dừng; lệnh của container dừng vì\n\"Container không đúng vị trí\" được gỡ lý do đó. Trả 200 kèm ô trước/sau và mã các\nlệnh bị tạm dừng, được gỡ lý do; ghi một sự kiện vị trí (nguồn CORRECTION) và nhật\nký kèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Trường thừa,\nthiếu hay sai theo kiểu sửa: 422 ở trường đó. Container chưa có lượt mở: 422 ở\n`container_number`. Container không còn ở `expected_slot`: 409 STALE_VERSION. Vi\nphạm HC: 409 HC_VIOLATION kèm `hc_violations`. Container đang được một lệnh làm,\nhoặc gỡ khỏi bãi khi container còn lệnh chưa xong: 409 INVALID_TRANSITION nêu mã\nlệnh. Bị từ chối thì không ghi gì.",
+        "operationId": "correct_inventory",
+        "parameters": [
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InventoryCorrectionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InventoryCorrectionOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Correct Inventory",
+        "tags": [
+          "inventory-corrections"
         ]
       }
     },

@@ -204,6 +204,7 @@ def test_current_rows():
         "reassign_work_order": frozenset({Role.DISPATCHER_ADMIN}),
         "cancel_work_order": frozenset({Role.DISPATCHER_ADMIN}),
         "ack_target_change": frozenset({Role.RTG_OPERATOR}),
+        "correct_inventory": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -795,6 +796,14 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "ack_target_change": (
         "post",
         "/api/work-orders/999999999/ack-target",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Sửa tồn bãi (story 4.9 phần A). Không gửi Idempotency-Key, thiếu mọi trường: 422,
+    # không ghi gì.
+    "correct_inventory": (
+        "post",
+        "/api/inventory-corrections",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
