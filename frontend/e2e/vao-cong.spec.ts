@@ -1,0 +1,829 @@
+import { randomInt, randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+
+import { expect, test, type Browser, type BrowserContext, type FileChooser, type Page, type Request, type Route } from '@playwright/test'
+
+import type { GateInStatusOut, GatePhotoOut, TruckVisitOut } from '../src/client/types.gen.ts'
+import { containerCheckDigit } from '../src/lib/container-number.ts'
+import { selectGateLane } from './gate-lane.ts'
+
+// I/O Matrix story 5.4 phần B: G2 · Vào cổng (/vao-cong) và G3 (trạng thái cuối của cùng route) của GATE
+// trên điện thoại ở làn IN. Cùng file: các test của bước Ảnh còn nợ từ story 5.3 phần B (thành phần
+// PhotoStep giờ đã gắn vào bước 3 của G2).
+//
+// - Luồng thật (test đầu): `e2e-khach-hang` đăng ký hạ hàng xuất (EXPORT_DROP) qua API, vào chuyến đầu
+//   tiên còn trước cut-off của CSDL dev, số container mã chủ `EZG` sê-ri ngẫu nhiên; `e2e-vao-thang`
+//   (GATE, phiên đã chọn làn IN-1, e2e/gate-lane.ts) duyệt qua API, rồi làm 4 bước trên màn: mã lượt,
+//   đối chiếu (hai chip "Khớp"), ảnh (setFiles qua hộp chọn file của nút "Chụp ảnh"), xác nhận. G3 hiện
+//   trong ≤ 11 giây (NFR-11) với nguồn "Dự phòng", dải thành công nhận focus. `scripts/check.sh e2e`
+//   dọn giao dịch của doanh nghiệp e2e trước và sau Playwright (reset_e2e_gate_transactions).
+// - Các test còn lại dùng API giả bằng page.route cho lượt `LX-990001` (tra lượt, danh sách/tải/xóa ảnh,
+//   file ảnh, xác nhận, trạng thái); GET /api/me và /api/meta thật (meta có thể bị sửa một trường).
+// - Camera: Chromium headless không có camera; `getUserMedia` được thay bằng bản giả (mở được, hoặc bị
+//   từ chối) trước khi trang chạy.
+//
+// Các test chạy nối tiếp; mỗi vai trò đăng nhập một lần (`sessionOf`). Chữ giao diện đọc từ file dịch.
+test.describe.configure({ mode: 'serial' })
+
+type LabelMap = Record<string, string>
+
+const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
+  form: { required: string }
+  login: { username: string; password: string; submit: string }
+  shell: { screens: LabelMap; fieldMenu: { nav: string } }
+  gateLane: { change: string }
+  gatePhotos: {
+    capture: string
+    captureMore: string
+    retake: string
+    listLabel: string
+    fromLibrary: string
+    tooLarge: string
+    camera: { library: string; unavailable: string }
+  }
+  gateIn: {
+    stepsLabel: string
+    steps: LabelMap & { position: string }
+    code: { label: string; submit: string; notFound: string }
+    lookup: { pickup: string }
+    waiting: { confirming: string; fallback: string }
+    wrongLane: string
+    check: { continue: string; match: string }
+    photos: { continue: string }
+    confirm: { submit: string; retry: string; networkError: string; noSlot: string; photoCount: string }
+    result: { title: string; blockBay: string; rtg: string; next: string; source: LabelMap; fallbackUsed: string }
+  }
+}
+const gi = common.gateIn
+const photosText = common.gatePhotos
+const screens = common.shell.screens
+
+const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
+const PHONE = { width: 390, height: 844 }
+const DESKTOP = { width: 1440, height: 900 }
+const FIELD_SIZES = [{ width: 320, height: 640 }, { width: 360, height: 800 }, PHONE, { width: 844, height: 390 }]
+const HOUR = 3_600_000
+/** Ngưỡng xấu nhất từ lúc bấm "Xác nhận gate-in" tới G3 (NFR-11). */
+const G3_WITHIN_MS = 11_000
+
+/** Ảnh PNG 1×1 hợp lệ (máy chủ nhận JPEG, PNG, WEBP). */
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+)
+const photoFile = (name = 'anh.png') => ({ name, mimeType: 'image/png', buffer: PNG })
+
+type RoleKey = 'CUSTOMER' | 'GATE'
+const SESSIONS: Record<RoleKey, { username: string; home: string; viewport: { width: number; height: number } }> = {
+  CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich', viewport: DESKTOP },
+  // GATE đăng nhập ở điện thoại vào trang chọn làn trước (story 5.1 phần B); sessionOf chọn làn IN-1 qua
+  // API nên phiên đã lưu vào thẳng G2.
+  GATE: { username: 'e2e-vao-thang', home: '/chon-lan', viewport: PHONE },
+}
+
+const cookies = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageState']>>['cookies']>()
+
+// ---------------------------------------------------------------------------------------
+// Phiên, API thật
+// ---------------------------------------------------------------------------------------
+
+function fill(template: string, values: Record<string, string | number>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(values[key] ?? ''))
+}
+
+async function sessionOf(browser: Browser, role: RoleKey) {
+  const saved = cookies.get(role)
+  if (saved) return saved
+  const context = await browser.newContext({ viewport: SESSIONS[role].viewport })
+  const page = await context.newPage()
+  await page.goto('/dang-nhap')
+  await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(SESSIONS[role].username)
+  await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
+  await page.getByRole('button', { name: common.login.submit, exact: true }).click()
+  await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  if (role === 'GATE') await selectGateLane(context)
+  const state = (await context.storageState()).cookies
+  cookies.set(role, state)
+  await context.close()
+  return state
+}
+
+type CameraMode = 'available' | 'denied'
+
+/** `getUserMedia` giả: mở được (luồng không có track) hoặc bị từ chối. Chuỗi: tsconfig.node của e2e
+ *  không có kiểu DOM. */
+function cameraScript(mode: CameraMode): string {
+  const body =
+    mode === 'available'
+      ? 'return { getTracks: function () { return [] } }'
+      : "throw new DOMException('Permission denied', 'NotAllowedError')"
+  return `Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true,
+    value: { getUserMedia: async function () { ${body} } },
+  })`
+}
+
+async function openAs(browser: Browser, role: RoleKey, options: { viewport?: { width: number; height: number }; camera?: CameraMode } = {}) {
+  const saved = await sessionOf(browser, role)
+  const context = await browser.newContext({
+    viewport: options.viewport ?? SESSIONS[role].viewport,
+    storageState: { cookies: saved, origins: [] },
+  })
+  await context.addInitScript(cameraScript(options.camera ?? 'available'))
+  return { context, page: await context.newPage() }
+}
+
+async function writeHeaders(context: BrowserContext): Promise<Record<string, string>> {
+  const token = (await context.cookies()).find((cookie) => cookie.name === 'csrftoken')?.value
+  expect(token, 'cookie csrftoken').toBeTruthy()
+  return { 'X-CSRFToken': token!, 'Idempotency-Key': randomUUID() }
+}
+
+/** Ngày hôm nay theo giờ Việt Nam (máy chủ cùng máy với Playwright). */
+function vietnamToday(): string {
+  return new Date(Date.now() + 7 * HOUR).toISOString().slice(0, 10)
+}
+
+/** Số container hợp lệ mã chủ EZG, sê-ri ngẫu nhiên (lệnh dọn e2e xóa theo doanh nghiệp e2e). */
+function randomEzgNumber(): string {
+  const prefix = `EZGU${String(randomInt(0, 1_000_000)).padStart(6, '0')}`
+  return `${prefix}${containerCheckDigit(prefix)}`
+}
+
+interface CreatedTransaction {
+  id: number
+  status: string
+  truck_visit_code: string | null
+  container_number: string
+  seal_no: string | null
+}
+
+/** Khách hàng e2e đăng ký hạ hàng xuất vào chuyến đầu tiên còn trước cut-off; GATE e2e duyệt. Trả giao
+ *  dịch đã duyệt (có mã lượt `LX-`). */
+async function approvedExportDrop(browser: Browser): Promise<CreatedTransaction> {
+  const customer = await openAs(browser, 'CUSTOMER')
+  const visits = await customer.context.request.get('/api/vessel-visits?open=true&limit=1')
+  expect(visits.status(), `GET /api/vessel-visits ${await visits.text()}`).toBe(200)
+  const vessel = ((await visits.json()) as { items: { id: number }[] }).items[0]
+  expect(vessel, 'CSDL dev cần ít nhất một chuyến còn trước cut-off (lịch tàu seed)').toBeTruthy()
+  const number = randomEzgNumber()
+  const created = await customer.context.request.post('/api/gate-transactions', {
+    headers: await writeHeaders(customer.context),
+    data: {
+      kind: 'EXPORT_DROP',
+      container_number: number,
+      cargo_kind: 'GP',
+      booking_no: `BKG-${number.slice(4, 10)}`,
+      declaration_no: `30${String(randomInt(0, 1_000_000_000)).padStart(9, '0')}`,
+      vgm_kg: 24600,
+      seal_no: `VN${String(randomInt(10_000, 100_000))}`,
+      vessel_visit_id: vessel.id,
+      expected_date: vietnamToday(),
+    },
+  })
+  expect(created.status(), `POST /api/gate-transactions ${await created.text()}`).toBe(200)
+  const transaction = (await created.json()) as CreatedTransaction
+  await customer.context.close()
+
+  const gate = await openAs(browser, 'GATE')
+  const approved = await gate.context.request.post(`/api/gate-transactions/${transaction.id}/approve`, {
+    headers: await writeHeaders(gate.context),
+  })
+  expect(approved.status(), `POST approve ${await approved.text()}`).toBe(200)
+  const result = (await approved.json()) as CreatedTransaction
+  await gate.context.close()
+  expect(result.truck_visit_code, 'mã lượt sau khi duyệt').toMatch(/^LX-\d+$/)
+  return result
+}
+
+// ---------------------------------------------------------------------------------------
+// Màn, thao tác
+// ---------------------------------------------------------------------------------------
+
+const heading = (page: Page) => page.getByRole('heading', { level: 1 })
+const stepHeading = (page: Page) => page.locator('[data-slot=step-heading]')
+const position = (n: number) => fill(gi.steps.position, { n, total: 4, label: gi.steps[['code', 'check', 'photos', 'confirm'][n - 1]] })
+/** Tên đọc của bước đã xong trên step indicator (nút quay lại bước đó). */
+const doneStep = (n: number) => `${position(n)} ${gi.steps.done}`
+const codeInput = (page: Page) => page.locator('#g2-ma-luot')
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const photoList = (page: Page) => page.getByRole('list', { name: photosText.listLabel })
+const photoImages = (page: Page) => photoList(page).getByRole('img')
+const success = (page: Page) => page.locator('[data-slot=gate-in-success]')
+
+async function horizontalOverflow(page: Page): Promise<number> {
+  // Biểu thức dạng chuỗi: tsconfig.node của e2e không có kiểu DOM.
+  return page.evaluate<number>('document.documentElement.scrollWidth - document.documentElement.clientWidth')
+}
+
+/** Bước 1: gõ phần số của mã lượt (tiền tố LX- cố định) rồi Enter. */
+async function lookUp(page: Page, code: string) {
+  await expect(stepHeading(page)).toHaveText(position(1))
+  await codeInput(page).fill(code.replace(/^LX-/, ''))
+  await codeInput(page).press('Enter')
+  await expect(stepHeading(page)).toHaveText(position(2))
+}
+
+/** Bước 2: nhập biển số, tài xế, số container, seal (hai ô "Tiền tố" · "Số seal" khi seal hồ sơ dạng chữ
+ *  rồi số); hai chip "Khớp" rồi "Tiếp tục". */
+async function check(page: Page, entry: { container: string; seal: string | null }) {
+  await page.locator('#g2-bien-so').fill('51C-123.45')
+  await page.locator('#g2-tai-xe').fill('Nguyễn Văn An')
+  await page.locator('#g2-container').fill(entry.container)
+  await expect(page.locator('[data-slot=match-container]')).toHaveText(gi.check.match)
+  if (entry.seal) {
+    const [, prefix, digits] = /^([A-Z]+)(\d+)$/.exec(entry.seal) ?? []
+    await page.locator('#g2-seal').fill(prefix)
+    await page.locator('#g2-seal-so').fill(digits)
+    await expect(page.locator('#g2-seal-so')).toHaveAttribute('inputmode', 'numeric')
+    await expect(page.locator('[data-slot=match-seal]')).toHaveText(gi.check.match)
+  }
+  await button(page, gi.check.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(3))
+}
+
+/** Bấm nút mở hộp chọn file, chọn `file` trong hộp. Trả hộp chọn (để đọc input đã mở). */
+async function chooseThrough(page: Page, name: string, file = photoFile()): Promise<FileChooser> {
+  const chooser = page.waitForEvent('filechooser')
+  await button(page, name).click()
+  const opened = await chooser
+  await opened.setFiles(file)
+  return opened
+}
+
+// ---------------------------------------------------------------------------------------
+// API giả của lượt LX-990001
+// ---------------------------------------------------------------------------------------
+
+const MOCK_CODE = 'LX-990001'
+const MOCK_CONTAINER = 'TCXU0759543'
+const MOCK_SEAL = 'VN88412'
+
+function truckVisitJson(): TruckVisitOut {
+  return {
+    code: MOCK_CODE,
+    created_at: '2026-12-05T01:00:00Z',
+    status: 'APPROVED',
+    transaction: {
+      id: 990401,
+      code: 'GD-990401',
+      kind: 'EXPORT_DROP',
+      status: 'APPROVED',
+      company: { id: 1, name: 'Doanh nghiệp giả lập A' },
+      container_number: MOCK_CONTAINER,
+      container_number_display: 'TCXU 075954 3',
+      cargo_kind: 'GP',
+      vessel_visit: { id: 7, label: 'CMA CGM BELLA / 0FL3RS1MA' },
+      booking_no: 'BKG2611-0457',
+      declaration_no: '30612345678',
+      document_no: null,
+      vgm_kg: 24600,
+      imdg_class: null,
+      set_temperature_c: null,
+      seal_no: MOCK_SEAL,
+      line: null,
+      expected_date: '2026-12-05',
+      truck_visit_code: MOCK_CODE,
+      reject_reason: null,
+      container_condition: { customs_status: 'CLEARED', held: false, held_reasons: [] },
+      decided_at: '2026-12-05T01:00:00Z',
+      decided_by: null,
+      created_at: '2026-12-05T00:00:00Z',
+    },
+  } as TruckVisitOut
+}
+
+function statusJson(extra: Partial<GateInStatusOut>): GateInStatusOut {
+  return {
+    code: MOCK_CODE,
+    gated_in_at: null,
+    lane_in: 'IN-1',
+    order_code: null,
+    rtg_code: null,
+    slot: null,
+    source: null,
+    stage: 'WAITING_OPTIMIZER',
+    status: 'GATE_IN_PENDING',
+    ...extra,
+  }
+}
+
+const PLACED_MIP = statusJson({
+  stage: 'PLACED',
+  status: 'GATED_IN',
+  gated_in_at: '2026-12-05T02:00:00Z',
+  order_code: 'WO-990001',
+  rtg_code: 'RTG-07',
+  slot: { code: 'F5-31-02-1', block_code: 'F5', bay: 31, row: 2, tier: 1 },
+  source: 'MIP',
+})
+
+interface GateMock {
+  photos: GatePhotoOut[]
+  nextPhotoId: number
+  uploads: { source: string | null; size: number }[]
+  deletes: number[]
+  confirms: Request[]
+  /** Số lần GET trạng thái (hỏi lặp). */
+  statusGets: number
+  /** Trả lời POST xác nhận (theo thứ tự lần gọi, bắt đầu từ 0). */
+  onConfirm: (route: Route, call: number) => Promise<void>
+  /** Trạng thái trả cho GET hỏi lặp. */
+  status: () => GateInStatusOut
+  /** Sửa `gate_photo_max_bytes` của GET /api/meta (null: giữ của máy chủ). */
+  maxBytes: number | null
+}
+
+/** Trường `source` của một body multipart (latin1: tên trường và giá trị là ASCII). */
+function multipartSource(request: Request): string | null {
+  const body = request.postDataBuffer()?.toString('latin1') ?? ''
+  return /name="source"\r\n\r\n([A-Z]+)/.exec(body)?.[1] ?? null
+}
+
+async function mockGate(page: Page, init: Partial<GateMock> = {}): Promise<GateMock> {
+  const mock: GateMock = {
+    photos: [],
+    nextPhotoId: 501,
+    uploads: [],
+    deletes: [],
+    confirms: [],
+    statusGets: 0,
+    onConfirm: (route) => route.fulfill({ json: statusJson({}) }),
+    status: () => PLACED_MIP,
+    maxBytes: null,
+    ...init,
+  }
+
+  await page.route(
+    (url) => url.pathname === '/api/meta',
+    async (route) => {
+      if (mock.maxBytes === null) return route.fallback()
+      const response = await route.fetch()
+      const json = (await response.json()) as Record<string, unknown>
+      return route.fulfill({ response, json: { ...json, gate_photo_max_bytes: mock.maxBytes } })
+    },
+  )
+  await page.route(
+    (url) => url.pathname === `/api/truck-visits/${MOCK_CODE}`,
+    (route) => route.fulfill({ json: truckVisitJson() }),
+  )
+  await page.route(
+    (url) => url.pathname === `/api/gate/truck-visits/${MOCK_CODE}/photos`,
+    async (route) => {
+      const request = route.request()
+      if (request.method() === 'GET') return route.fulfill({ json: { items: mock.photos } })
+      const source = multipartSource(request)
+      const size = request.postDataBuffer()?.length ?? 0
+      mock.uploads.push({ source, size })
+      const photo: GatePhotoOut = {
+        id: mock.nextPhotoId,
+        truck_visit_code: MOCK_CODE,
+        captured_at: new Date().toISOString(),
+        confirmed: false,
+        width: 1,
+        height: 1,
+        size_bytes: PNG.length,
+        source: source === 'LIBRARY' ? 'LIBRARY' : 'CAMERA',
+      }
+      mock.nextPhotoId += 1
+      mock.photos.push(photo)
+      return route.fulfill({ status: 201, json: photo })
+    },
+  )
+  await page.route(
+    (url) => /^\/api\/gate\/photos\/\d+(\/file)?$/.test(url.pathname),
+    async (route) => {
+      const request = route.request()
+      const url = new URL(request.url())
+      const id = Number(url.pathname.split('/')[4])
+      if (url.pathname.endsWith('/file')) return route.fulfill({ contentType: 'image/png', body: PNG })
+      if (request.method() === 'DELETE') {
+        mock.deletes.push(id)
+        mock.photos = mock.photos.filter((photo) => photo.id !== id)
+        return route.fulfill({ status: 204, body: '' })
+      }
+      return route.fallback()
+    },
+  )
+  await page.route(
+    (url) => url.pathname === `/api/gate/truck-visits/${MOCK_CODE}/gate-in`,
+    async (route) => {
+      const request = route.request()
+      if (request.method() === 'GET') {
+        mock.statusGets += 1
+        return route.fulfill({ json: mock.status() })
+      }
+      mock.confirms.push(request)
+      return mock.onConfirm(route, mock.confirms.length - 1)
+    },
+  )
+  return mock
+}
+
+/** Mở G2 với API giả, đi tới bước Ảnh của LX-990001. */
+async function openAtPhotos(browser: Browser, init: Partial<GateMock> = {}, camera: CameraMode = 'available', viewport = PHONE) {
+  const opened = await openAs(browser, 'GATE', { viewport, camera })
+  const mock = await mockGate(opened.page, init)
+  await opened.page.goto('/vao-cong')
+  await expect(heading(opened.page)).toHaveText(screens['vao-cong'])
+  await lookUp(opened.page, MOCK_CODE)
+  await check(opened.page, { container: MOCK_CONTAINER, seal: MOCK_SEAL })
+  return { ...opened, mock }
+}
+
+test.beforeAll(() => {
+  expect(PASSWORD, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
+})
+
+// ---------------------------------------------------------------------------------------
+// Luồng thật
+// ---------------------------------------------------------------------------------------
+
+test('luồng thật: hạ hàng xuất đã duyệt, GATE làn IN nhập mã, đối chiếu "Khớp", chụp ảnh, xác nhận → G3 trong ≤ 11 giây, nguồn "Dự phòng", focus ở dải', async ({
+  browser,
+}) => {
+  test.setTimeout(90_000)
+  const transaction = await approvedExportDrop(browser)
+  const code = transaction.truck_visit_code!
+
+  const { context, page } = await openAs(browser, 'GATE')
+  // Làn IN: màn đầu là G2.
+  await page.goto('/')
+  await expect(page).toHaveURL(/\/vao-cong$/)
+  await expect(heading(page)).toHaveText(screens['vao-cong'])
+  await expect(page.getByRole('list', { name: gi.stepsLabel }).locator('[aria-current=step]')).toContainText(gi.steps.code)
+
+  await lookUp(page, code)
+  await expect(page.locator('[data-slot=dossier-container]')).toContainText(transaction.container_number.slice(0, 4))
+  await check(page, { container: transaction.container_number, seal: transaction.seal_no })
+
+  const chooser = await chooseThrough(page, photosText.capture)
+  expect(await chooser.element().getAttribute('capture')).toBe('environment')
+  await expect(photoImages(page)).toHaveCount(1)
+  await button(page, gi.photos.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(4))
+
+  const started = Date.now()
+  await button(page, gi.confirm.submit).click()
+  await expect(success(page)).toBeVisible({ timeout: G3_WITHIN_MS })
+  expect(Date.now() - started, 'G3 trong ≤ 11 giây').toBeLessThanOrEqual(G3_WITHIN_MS)
+  await expect(success(page)).toBeFocused()
+  await expect(success(page)).toContainText(fill(gi.result.title, { code }))
+  await expect(page.locator('[data-slot=block-bay]')).toHaveText(/^\S+ – bay \d+$/)
+  await expect(page.locator('[data-slot=source-chip]')).toHaveText(gi.result.source.FALLBACK)
+  await expect(page.locator('[data-slot=fallback-used]')).toHaveText(gi.result.fallbackUsed)
+  await expect(button(page, gi.result.next)).toBeVisible()
+
+  // Tải lại trang: nháp đã xác nhận nên vẫn ở G3, không quay về bước giữa chừng.
+  await page.reload()
+  await expect(success(page)).toBeVisible()
+
+  // "Lượt xe tiếp theo": về bước 1, ô mã lượt trống và nhận focus.
+  await button(page, gi.result.next).click()
+  await expect(stepHeading(page)).toHaveText(position(1))
+  await expect(codeInput(page)).toHaveValue('')
+  await expect(codeInput(page)).toBeFocused()
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Bước Ảnh (story 5.3 phần B còn nợ), API giả
+// ---------------------------------------------------------------------------------------
+
+test('Ảnh: chỉ ô chụp có capture="environment"; chụp gửi nguồn CAMERA; chụp lại thay đúng vị trí rồi xóa ảnh cũ; rời bước rồi quay lại vẫn còn ảnh', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openAtPhotos(browser)
+  const inputs = page.locator('[data-slot=photo-step] input[type=file]')
+  await expect(inputs).toHaveCount(2)
+  await expect(page.locator('[data-slot=photo-step] input[type=file][capture=environment]')).toHaveCount(1)
+  await expect(page.locator('[data-slot=photo-step] input[type=file]:not([capture])')).toHaveCount(1)
+
+  // Chưa có ảnh: "Tiếp tục" chưa mở.
+  await expect(button(page, gi.photos.continue)).toHaveAttribute('aria-disabled', 'true')
+
+  const first = await chooseThrough(page, photosText.capture)
+  expect(await first.element().getAttribute('capture')).toBe('environment')
+  await expect(photoImages(page)).toHaveCount(1)
+  await chooseThrough(page, photosText.captureMore)
+  await expect(photoImages(page)).toHaveCount(2)
+  expect(mock.uploads.map((upload) => upload.source)).toEqual(['CAMERA', 'CAMERA'])
+
+  // Chụp lại ảnh 1: ảnh mới (503) đứng vị trí 1, ảnh 2 (502) giữ chỗ, ảnh cũ (501) bị xóa.
+  await chooseThrough(page, fill(photosText.retake, { n: 1 }))
+  await expect(photoImages(page).first()).toHaveAttribute('src', /\/api\/gate\/photos\/503\/file$/)
+  await expect(photoImages(page).nth(1)).toHaveAttribute('src', /\/api\/gate\/photos\/502\/file$/)
+  await expect(photoImages(page)).toHaveCount(2)
+  await expect.poll(() => mock.deletes).toEqual([501])
+
+  // Rời bước Ảnh (về "Đối chiếu" từ step indicator) rồi quay lại: hai ảnh còn, đúng thứ tự.
+  await page
+    .getByRole('list', { name: gi.stepsLabel })
+    .getByRole('button', { name: doneStep(2), exact: true })
+    .click()
+  await expect(stepHeading(page)).toHaveText(position(2))
+  await button(page, gi.check.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(3))
+  await expect(photoImages(page)).toHaveCount(2)
+  await expect(photoImages(page).first()).toHaveAttribute('src', /\/api\/gate\/photos\/503\/file$/)
+  await expect(photoImages(page).nth(1)).toHaveAttribute('src', /\/api\/gate\/photos\/502\/file$/)
+
+  // Bước Xác nhận: "2 ảnh"; body gửi đúng id theo thứ tự.
+  await button(page, gi.photos.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(4))
+  await button(page, gi.confirm.submit).click()
+  await expect(success(page)).toBeVisible({ timeout: G3_WITHIN_MS })
+  expect(mock.confirms[0].postDataJSON()).toMatchObject({ photo_ids: [503, 502], container_number: MOCK_CONTAINER })
+  await context.close()
+})
+
+test('Ảnh: camera bị từ chối thì "Chọn ảnh từ thư viện" mở ô không có capture, gửi nguồn LIBRARY, nhãn "Từ thư viện"', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openAtPhotos(browser, {}, 'denied')
+  const banner = page.locator('[data-slot=camera-banner]')
+  await expect(banner).toContainText(photosText.camera.unavailable)
+  await expect(button(page, photosText.capture)).toHaveCount(0)
+
+  const chooser = page.waitForEvent('filechooser')
+  await banner.getByRole('button', { name: photosText.camera.library }).click()
+  const opened = await chooser
+  expect(await opened.element().getAttribute('capture')).toBeNull()
+  await opened.setFiles(photoFile())
+  await expect(photoImages(page)).toHaveCount(1)
+  expect(mock.uploads.map((upload) => upload.source)).toEqual(['LIBRARY'])
+  await expect(photoList(page).getByText(photosText.fromLibrary, { exact: true })).toBeVisible()
+  await context.close()
+})
+
+test('Ảnh: file lớn hơn gate_photo_max_bytes báo lỗi ngay, không gửi', async ({ browser }) => {
+  const { context, page, mock } = await openAtPhotos(browser, { maxBytes: 1_000 })
+  await chooseThrough(page, photosText.capture, { name: 'lon.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(5_000, 1) })
+  const error = page.locator('[data-slot=photo-error]')
+  await expect(error).toHaveAttribute('role', 'alert')
+  await expect(error).toContainText(photosText.tooLarge.split('{{')[0].trim())
+  // Kiểm cỡ chạy ngay trong lúc chọn file, trước lần gửi: lỗi đã hiện thì không có request nào đã đi, kể
+  // cả request đang bay (route giả ghi lại từng POST ngay khi nhận).
+  expect(mock.uploads).toEqual([])
+  await expect(photoList(page)).toHaveCount(0)
+  await expect(button(page, gi.photos.continue)).toHaveAttribute('aria-disabled', 'true')
+
+  // Ảnh vừa cỡ thì gửi được, lỗi biến mất.
+  await chooseThrough(page, photosText.capture)
+  await expect(photoImages(page)).toHaveCount(1)
+  await expect(error).toHaveCount(0)
+  expect(mock.uploads).toHaveLength(1)
+  await context.close()
+})
+
+test('320, 360×800, 390×844, xoay ngang: không cuộn ngang ở bước Đối chiếu, Ảnh (có ảnh) và Xác nhận', async ({ browser }) => {
+  const { context, page } = await openAtPhotos(browser, {}, 'available', FIELD_SIZES[0])
+  await chooseThrough(page, photosText.capture)
+  await chooseThrough(page, photosText.captureMore)
+  await expect(photoImages(page)).toHaveCount(2)
+  for (const size of FIELD_SIZES) {
+    await page.setViewportSize(size)
+    expect(await horizontalOverflow(page), `cuộn ngang ở bước Ảnh, ${size.width}×${size.height}`).toBe(0)
+  }
+  await button(page, gi.photos.continue).click()
+  for (const size of FIELD_SIZES) {
+    await page.setViewportSize(size)
+    expect(await horizontalOverflow(page), `cuộn ngang ở bước Xác nhận, ${size.width}×${size.height}`).toBe(0)
+  }
+  await page
+    .getByRole('list', { name: gi.stepsLabel })
+    .getByRole('button', { name: doneStep(2), exact: true })
+    .click()
+  for (const size of FIELD_SIZES) {
+    await page.setViewportSize(size)
+    expect(await horizontalOverflow(page), `cuộn ngang ở bước Đối chiếu, ${size.width}×${size.height}`).toBe(0)
+  }
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Xác nhận, API giả
+// ---------------------------------------------------------------------------------------
+
+test('NO_FEASIBLE_SLOT: dải chặn "Không còn ô hợp lệ…" (role=alert, nhận focus), ở lại bước Xác nhận, gửi lại được', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openAtPhotos(browser, {
+    status: () => statusJson({ stage: 'NO_FEASIBLE_SLOT', status: 'APPROVED' }),
+  })
+  await chooseThrough(page, photosText.capture)
+  await button(page, gi.photos.continue).click()
+  await button(page, gi.confirm.submit).click()
+
+  const blocked = page.locator('[data-slot=no-feasible-slot]')
+  await expect(blocked).toBeVisible({ timeout: G3_WITHIN_MS })
+  await expect(blocked).toHaveAttribute('role', 'alert')
+  await expect(blocked).toHaveAttribute('data-variant', 'blocked')
+  await expect(blocked).toHaveText(gi.confirm.noSlot)
+  await expect(blocked).toBeFocused()
+  await expect(stepHeading(page)).toHaveText(position(4))
+  await expect(success(page)).toHaveCount(0)
+  // Nút trở lại "Xác nhận gate-in" (lần bấm sau là một yêu cầu mới).
+  await expect(button(page, gi.confirm.submit)).not.toHaveAttribute('aria-busy', 'true')
+  expect(mock.confirms).toHaveLength(1)
+  await context.close()
+})
+
+test('lỗi mạng khi xác nhận: dải "Chưa gửi được…" kèm "Thử lại" gửi lại cùng Idempotency-Key; xong thì G3 (MIP, block–bay, RTG)', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openAtPhotos(browser, {
+    onConfirm: (route, call) => (call === 0 ? route.abort('internetdisconnected') : route.fulfill({ json: statusJson({}) })),
+  })
+  await chooseThrough(page, photosText.capture)
+  await button(page, gi.photos.continue).click()
+  await button(page, gi.confirm.submit).click()
+
+  const error = page.locator('[data-slot=confirm-error]')
+  await expect(error).toContainText(gi.confirm.networkError)
+  await expect(error).toBeFocused()
+  await error.getByRole('button', { name: gi.confirm.retry, exact: true }).click()
+
+  await expect(success(page)).toBeVisible({ timeout: G3_WITHIN_MS })
+  await expect(success(page)).toBeFocused()
+  expect(mock.confirms).toHaveLength(2)
+  const keys = mock.confirms.map((request) => request.headers()['idempotency-key'])
+  expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/)
+  expect(keys[1]).toBe(keys[0])
+  await expect(page.locator('[data-slot=block-bay]')).toHaveText(fill(gi.result.blockBay, { block: 'F5', bay: 31 }))
+  await expect(page.locator('[data-slot=rtg-line]')).toHaveText(fill(gi.result.rtg, { rtg: 'RTG-07' }))
+  await expect(page.locator('[data-slot=source-chip]')).toHaveText(gi.result.source.MIP)
+  await expect(page.locator('[data-slot=fallback-used]')).toHaveCount(0)
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Chờ kết quả, tra lượt, lỗi xác nhận, tải lại, làn OUT (API giả)
+// ---------------------------------------------------------------------------------------
+
+/** Từ bước Ảnh: chụp một ảnh rồi sang bước Xác nhận. */
+async function toConfirm(page: Page) {
+  await chooseThrough(page, photosText.capture)
+  await expect(photoImages(page)).toHaveCount(1)
+  await button(page, gi.photos.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(4))
+}
+
+const confirmButton = (page: Page) => page.locator('[data-slot=confirm-gate-in]')
+
+test('nhịp nhanh: đang chờ (WAITING_OPTIMIZER) thì hỏi lặp mỗi 1 giây (≥ 3 lần trong 3,5 giây sau khi xác nhận)', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openAtPhotos(browser, { status: () => statusJson({}) })
+  await toConfirm(page)
+  expect(mock.statusGets).toBe(0)
+  await button(page, gi.confirm.submit).click()
+  await expect(confirmButton(page)).toContainText(gi.waiting.confirming)
+  await expect.poll(() => mock.statusGets, { timeout: 3_500, intervals: [250] }).toBeGreaterThanOrEqual(3)
+  await expect(success(page)).toHaveCount(0)
+  await context.close()
+})
+
+test('chữ chờ: "Đang xác nhận…" lúc đầu, "Đang dùng luật dự phòng…" sau 5 giây', async ({ browser }) => {
+  const { context, page } = await openAtPhotos(browser, { status: () => statusJson({}) })
+  await toConfirm(page)
+  await button(page, gi.confirm.submit).click()
+  await expect(confirmButton(page)).toContainText(gi.waiting.confirming)
+  await expect(confirmButton(page)).toHaveAttribute('aria-busy', 'true')
+  await expect(confirmButton(page)).toContainText(gi.waiting.fallback, { timeout: 7_000 })
+  await expect(page.locator('[data-slot=gate-in-waiting]')).toHaveText(gi.waiting.fallback)
+  await context.close()
+})
+
+test('chữ chờ: stage FALLBACK thì "Đang dùng luật dự phòng…" ngay, không chờ 5 giây', async ({ browser }) => {
+  const { context, page } = await openAtPhotos(browser, {
+    onConfirm: (route) => route.fulfill({ json: statusJson({ stage: 'FALLBACK' }) }),
+    status: () => statusJson({ stage: 'FALLBACK' }),
+  })
+  await toConfirm(page)
+  await button(page, gi.confirm.submit).click()
+  await expect(confirmButton(page)).toContainText(gi.waiting.fallback, { timeout: 2_000 })
+  await context.close()
+})
+
+test('tra lượt: 404 thì lỗi dưới ô, giữ mã, ở bước 1; lượt lấy hàng thì một dải cảnh báo, ở bước 1', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'GATE')
+  await mockGate(page)
+  await page.route(
+    (url) => url.pathname === '/api/truck-visits/LX-404404',
+    (route) => route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: 'Không tìm thấy.', fields: {} } }),
+  )
+  const pickup = truckVisitJson()
+  await page.route(
+    (url) => url.pathname === '/api/truck-visits/LX-990002',
+    (route) =>
+      route.fulfill({
+        json: { ...pickup, code: 'LX-990002', transaction: { ...pickup.transaction, kind: 'IMPORT_PICKUP', truck_visit_code: 'LX-990002' } },
+      }),
+  )
+  await page.goto('/vao-cong')
+  await expect(stepHeading(page)).toHaveText(position(1))
+
+  await codeInput(page).fill('404404')
+  await codeInput(page).press('Enter')
+  const notFound = fill(gi.code.notFound, { code: 'LX-404404' })
+  await expect(page.getByText(notFound, { exact: true })).toBeVisible()
+  await expect(codeInput(page)).toHaveAttribute('aria-invalid', 'true')
+  await expect(codeInput(page)).toHaveValue('404404')
+  await expect(stepHeading(page)).toHaveText(position(1))
+
+  await codeInput(page).fill('990002')
+  await codeInput(page).press('Enter')
+  const problem = page.locator('[data-slot=visit-problem]')
+  await expect(problem).toHaveCount(1)
+  await expect(problem).toContainText(fill(gi.lookup.pickup, { code: 'LX-990002' }))
+  await expect(page.locator('[data-slot=visit-problem], [data-slot=confirm-error], [data-slot=no-feasible-slot]')).toHaveCount(1)
+  await expect(codeInput(page)).toHaveValue('990002')
+  await expect(stepHeading(page)).toHaveText(position(1))
+  await context.close()
+})
+
+test('409 GATE_IN_MISMATCH: dải với câu của máy chủ; về Đối chiếu thì câu của trường nằm dưới ô số container, dữ liệu giữ nguyên', async ({
+  browser,
+}) => {
+  const MISMATCH = {
+    code: 'GATE_IN_MISMATCH',
+    message: 'Số container không khớp hồ sơ giao dịch. Kiểm tra lại.',
+    fields: { container_number: ['Không khớp hồ sơ giao dịch.'] },
+  }
+  const { context, page } = await openAtPhotos(browser, {
+    onConfirm: (route) => route.fulfill({ status: 409, json: MISMATCH }),
+  })
+  await toConfirm(page)
+  await button(page, gi.confirm.submit).click()
+
+  const error = page.locator('[data-slot=confirm-error]')
+  await expect(error).toContainText(MISMATCH.message)
+  await expect(error).toBeFocused()
+  // Không gửi lại được bằng "Thử lại" (không phải lỗi mạng).
+  await expect(error.getByRole('button', { name: gi.confirm.retry, exact: true })).toHaveCount(0)
+
+  await page
+    .getByRole('list', { name: gi.stepsLabel })
+    .getByRole('button', { name: doneStep(2), exact: true })
+    .click()
+  await expect(stepHeading(page)).toHaveText(position(2))
+  await expect(page.getByText(MISMATCH.fields.container_number[0], { exact: true })).toBeVisible()
+  await expect(page.locator('#g2-container')).toHaveValue(/^TCXU\s?075954\s?3$/)
+  await expect(page.locator('#g2-bien-so')).toHaveValue('51C-123.45')
+  await expect(page.locator('#g2-tai-xe')).toHaveValue('Nguyễn Văn An')
+  await expect(page.locator('#g2-seal')).toHaveValue('VN')
+  await expect(page.locator('#g2-seal-so')).toHaveValue('88412')
+  await context.close()
+})
+
+test('tải lại trang ở bước Xác nhận (chưa xác nhận): cùng bước, tóm tắt và ảnh giữ nguyên', async ({ browser }) => {
+  const { context, page, mock } = await openAtPhotos(browser)
+  await toConfirm(page)
+  const summary = page.locator('[data-slot=summary]')
+  await expect(summary).toContainText('TCXU 075954 3')
+
+  await page.reload()
+  await expect(stepHeading(page)).toHaveText(position(4))
+  await expect(summary).toContainText(MOCK_CODE)
+  await expect(summary).toContainText('TCXU 075954 3')
+  await expect(summary).toContainText('VN 88412')
+  await expect(summary).toContainText('51C-123.45')
+  await expect(summary).toContainText('Nguyễn Văn An')
+  await expect(summary).toContainText(fill(gi.confirm.photoCount, { count: 1 }))
+  expect(mock.confirms).toHaveLength(0)
+
+  // Quay lại bước Ảnh: ảnh vẫn còn.
+  await page
+    .getByRole('list', { name: gi.stepsLabel })
+    .getByRole('button', { name: doneStep(3), exact: true })
+    .click()
+  await expect(stepHeading(page)).toHaveText(position(3))
+  await expect(photoImages(page)).toHaveCount(1)
+  await context.close()
+})
+
+test('làn OUT: /vao-cong chỉ hiện dải "Chọn làn IN…" kèm "Đổi làn", header không có mục "Vào cổng"', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'GATE')
+  await page.route(
+    (url) => url.pathname === '/api/me',
+    async (route) => {
+      const response = await route.fetch()
+      const json = (await response.json()) as Record<string, unknown>
+      return route.fulfill({ response, json: { ...json, lane: { code: 'OUT-1', direction: 'OUT', label: 'Làn OUT 1' } } })
+    },
+  )
+  await page.goto('/vao-cong')
+  await expect(heading(page)).toHaveText(screens['vao-cong'])
+  const banner = page.locator('[data-slot=wrong-lane]')
+  await expect(banner).toContainText(gi.wrongLane)
+  await expect(page.locator('[data-slot=step-indicator]')).toHaveCount(0)
+  await expect(codeInput(page)).toHaveCount(0)
+  const nav = page.getByRole('navigation', { name: common.shell.fieldMenu.nav })
+  await expect(nav.getByRole('link', { name: screens['vao-cong'], exact: true })).toHaveCount(0)
+  await expect(nav.getByRole('link').first()).toContainText(screens['cho-duyet'])
+
+  await banner.getByRole('button', { name: common.gateLane.change, exact: true }).click()
+  await expect(page).toHaveURL(/\/chon-lan$/)
+  await context.close()
+})

@@ -334,7 +334,7 @@ test('màn đầu máy tính: GATE đăng nhập ở 1280×800, không có next 
   await context.close()
 })
 
-test('màn đầu điện thoại: GATE đăng nhập ở 390×844 → /chon-lan, chọn làn → /cho-duyet; header "Chờ duyệt · Đã xử lý · Container", không có mục Import; mở /import-co-hai-quan vẫn xem được trong khung hiện trường', async ({
+test('màn đầu điện thoại: GATE đăng nhập ở 390×844 → /chon-lan, chọn làn IN → /vao-cong; header "Vào cổng · Chờ duyệt · Đã xử lý · Container", không có mục Import; mở /import-co-hai-quan vẫn xem được trong khung hiện trường', async ({
   browser,
 }) => {
   const context = await browser.newContext({ viewport: PHONE })
@@ -345,9 +345,15 @@ test('màn đầu điện thoại: GATE đăng nhập ở 390×844 → /chon-lan
   await expect(page).toHaveURL(/\/chon-lan$/)
   await page.getByRole('radio', { name: E2E_GATE_LANE.label, exact: true }).check()
   await page.getByRole('button', { name: common.gateLane.submit, exact: true }).click()
-  await expect(page).toHaveURL(/\/cho-duyet$/)
-  await expect(heading(page)).toHaveText(screens['cho-duyet'])
-  await expect(fieldNav(page).getByRole('link')).toHaveText([/^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
+  // Làn e2e là làn IN: màn đầu là G2 · Vào cổng (story 5.4 phần B).
+  await expect(page).toHaveURL(/\/vao-cong$/)
+  await expect(heading(page)).toHaveText(screens['vao-cong'])
+  await expect(fieldNav(page).getByRole('link')).toHaveText([
+    screens['vao-cong'],
+    /^Chờ duyệt/,
+    screens['da-xu-ly'],
+    screens['tra-cuu-container'],
+  ])
   await expect(page.getByRole('link', { name: screens['import-co-hai-quan'] })).toHaveCount(0)
 
   // Mở thẳng URL: không chặn, khung hiện trường (nút "Cài đặt"), vẫn không có mục Import.
@@ -356,7 +362,7 @@ test('màn đầu điện thoại: GATE đăng nhập ở 390×844 → /chon-lan
   await expect(heading(page)).toHaveText(screens['import-co-hai-quan'])
   await expect(page.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })).toBeVisible()
   await expect(mainNav(page)).toHaveCount(0)
-  await expect(fieldNav(page).getByRole('link')).toHaveCount(3)
+  await expect(fieldNav(page).getByRole('link')).toHaveCount(4)
   await expect(kindLine(page)).toContainText(fill(im.runKind, { label: im.customs.label }))
   await context.close()
 })
@@ -640,12 +646,12 @@ test('D8 loại mới: Điều độ/Quản trị nhập xong lần import "Cờ
   await context.close()
 })
 
-test('GATE vào D8: /quan-tri/import thấy X1, không gọi API import; link về màn đầu theo độ rộng (máy tính: Import cờ hải quan, điện thoại: Chờ duyệt)', async ({
+test('GATE vào D8: /quan-tri/import thấy X1, không gọi API import; link về màn đầu theo độ rộng (máy tính: Import cờ hải quan, điện thoại ở làn IN: Vào cổng)', async ({
   browser,
 }) => {
   for (const [viewport, home, label] of [
     [WIDE, G6, screens['import-co-hai-quan']],
-    [PHONE, '/cho-duyet', screens['cho-duyet']],
+    [PHONE, '/vao-cong', screens['vao-cong']],
   ] as const) {
     const { context, page } = await openAs(browser, 'GATE', viewport)
     const seen: string[] = []

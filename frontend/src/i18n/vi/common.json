@@ -91,6 +91,7 @@
       "giao-dich": "Giao dịch",
       "luot-xe": "Lượt xe",
       "import-co-hai-quan": "Import cờ hải quan",
+      "vao-cong": "Vào cổng",
       "cho-duyet": "Chờ duyệt",
       "da-xu-ly": "Đã xử lý",
       "tra-cuu-container": "Container",
@@ -183,6 +184,94 @@
     "tooLarge": "Ảnh lớn hơn {{mb}} MB. Chụp lại hoặc chọn ảnh khác.",
     "retry": "Thử lại",
     "loadError": "Không tải được ảnh đã chụp."
+  },
+  "gateIn": {
+    "stepsLabel": "Các bước gate-in",
+    "steps": {
+      "code": "Mã lượt",
+      "check": "Đối chiếu",
+      "photos": "Ảnh",
+      "confirm": "Xác nhận",
+      "position": "Bước {{n}}/{{total}}: {{label}}",
+      "done": "(đã xong)"
+    },
+    "code": {
+      "label": "Mã lượt",
+      "required": "Nhập số của mã lượt.",
+      "notFound": "Không tìm thấy mã lượt {{code}}. Đối chiếu lại với tài xế.",
+      "error": "Chưa tra được mã lượt {{code}}.",
+      "submit": "Tra mã lượt",
+      "submitting": "Đang tra mã lượt…"
+    },
+    "lookup": {
+      "pickup": "{{code}} là lượt lấy hàng, chưa gate-in ở màn này.",
+      "gatedIn": "{{code}} đã gate-in.",
+      "notApproved": "Giao dịch của {{code}} chưa được duyệt. Chưa gate-in được."
+    },
+    "check": {
+      "dossier": "Hồ sơ",
+      "dossierContainer": "Số container",
+      "dossierSeal": "Seal",
+      "noSeal": "Không có seal",
+      "plate": "Biển số xe",
+      "platePlaceholder": "Ví dụ: 51C-123.45",
+      "driver": "Tên tài xế",
+      "driverPlaceholder": "Ví dụ: Nguyễn Văn An",
+      "container": "Số container trên xe",
+      "seal": "Seal trên container",
+      "sealPrefix": "Tiền tố",
+      "sealPrefixPlaceholder": "Ví dụ: VN",
+      "sealNumber": "Số seal",
+      "sealNumberPlaceholder": "Ví dụ: 88421",
+      "sealText": "Seal trên container",
+      "match": "Khớp",
+      "required": "Bắt buộc nhập.",
+      "containerInvalid": "Số container chưa đúng. Đọc lại trên container.",
+      "blocked": "Nhập biển số, tên tài xế và số container đúng để tiếp tục.",
+      "continue": "Tiếp tục"
+    },
+    "photos": {
+      "blocked": "Chụp ít nhất một ảnh để tiếp tục.",
+      "continue": "Tiếp tục"
+    },
+    "confirm": {
+      "summary": "Kiểm lại trước khi xác nhận",
+      "code": "Mã lượt",
+      "container": "Số container",
+      "seal": "Seal",
+      "noSeal": "Không có seal",
+      "plate": "Biển số xe",
+      "driver": "Tên tài xế",
+      "photos": "Ảnh",
+      "photoCount": "{{count}} ảnh",
+      "submit": "Xác nhận gate-in",
+      "retry": "Thử lại",
+      "networkError": "Chưa gửi được xác nhận gate-in.",
+      "noSlot": "Không còn ô hợp lệ trong khu xuất. Đã báo Điều độ/Quản trị.",
+      "statusError": "Chưa đọc được kết quả gate-in.",
+      "loadingVisit": "Đang tra lại mã lượt. Chờ hồ sơ hiện ra rồi xác nhận."
+    },
+    "waiting": {
+      "confirming": "Đang xác nhận…",
+      "fallback": "Đang dùng luật dự phòng…"
+    },
+    "connectionLost": "Mất kết nối, đang thử lại",
+    "wrongLane": "Chọn làn IN để gate-in ở màn này.",
+    "result": {
+      "title": "Đã gate-in · {{code}}",
+      "blockBayLabel": "Báo tài xế chạy tới",
+      "blockBay": "{{block}} – bay {{bay}}",
+      "noSlot": "—",
+      "rtg": "Lệnh hạ bãi đã tới cabin {{rtg}}",
+      "noRtg": "Lệnh hạ bãi đã phát hành, chờ gán RTG",
+      "source": {
+        "MIP": "MIP",
+        "FALLBACK": "Dự phòng",
+        "MANUAL": "Thủ công"
+      },
+      "fallbackUsed": "Đã dùng luật dự phòng",
+      "next": "Lượt xe tiếp theo"
+    }
   },
   "audit": {
     "tableLabel": "Bảng nhật ký, mới nhất trước",

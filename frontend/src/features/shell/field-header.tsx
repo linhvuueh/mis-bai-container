@@ -61,7 +61,7 @@ export function FieldHeader({ me }: { me: Me }) {
   const pendingCount = usePendingCount(gate)
   // Header hiện trường chỉ hiện dưới 1024px, luôn là nav hẹp: không bao giờ có mục
   // `wideOnly` (G6 · Import cờ hải quan).
-  const navItems = gate ? navItemsFor(me.role, false) : []
+  const navItems = gate ? navItemsFor(me.role, false, me.lane) : []
   // Cảnh báo vừa bật: đóng menu (điều chỉnh state ngay lúc render khi giá trị đổi).
   const [warningSeen, setWarningSeen] = useState(warning)
   if (warning !== warningSeen) {

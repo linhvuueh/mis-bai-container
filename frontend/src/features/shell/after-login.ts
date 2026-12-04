@@ -42,8 +42,8 @@ export function nextScreenFor(next: unknown, role: Role): { to: ScreenPath; href
 }
 
 /** Màn sau đăng nhập: còn cờ thì bước "Đặt mật khẩu mới" (mang theo `next` để lưu xong thì
- *  về đó); GATE ở cửa sổ hẹp chưa có làn thì trang chọn làn (mang theo `next` nếu vai trò xem được và
- *  không phải màn đầu theo chiều làn); không thì `next` nếu vai trò xem được (`nextScreenFor`), còn
+ *  về đó); GATE ở cửa sổ hẹp chưa có làn thì trang chọn làn (mang theo `next` nếu vai trò xem được;
+ *  trang chọn làn bỏ nó khi đó là màn đầu của chiều vừa chọn); không thì `next` nếu vai trò xem được (`nextScreenFor`), còn
  *  lại là màn đầu của người dùng ở độ rộng cửa sổ (`wide`, mặc định đọc ngay lúc gọi: GATE ≥ 1024px
  *  vào G6, hẹp hơn vào màn theo chiều làn). Gọi đúng lúc chuyển màn, không lưu kết quả từ trước. */
 export function pathAfterLogin(me: Me, next?: unknown, wide: boolean = isWideNow()): LoginDestination {

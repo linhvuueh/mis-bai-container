@@ -330,10 +330,10 @@ test('tra cứu: header có "Container" sau "Đã xử lý"; số sai chữ số
   const fake = await mockFacts(page)
   await page.goto('/cho-duyet')
 
-  // Header điện thoại: "Chờ duyệt (n)", "Đã xử lý", "Container" (≥ 48px).
+  // Header điện thoại: "Vào cổng" (làn IN, story 5.4 phần B), "Chờ duyệt (n)", "Đã xử lý", "Container" (≥ 48px).
   const links = menuNav(page).getByRole('link')
-  await expect(links).toHaveText([/^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
-  const item = links.nth(2)
+  await expect(links).toHaveText([screens['vao-cong'], /^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
+  const item = links.nth(3)
   expect((await item.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48)
   await item.click()
   await expect(page).toHaveURL(/\/tra-cuu-container$/)
@@ -685,14 +685,16 @@ test('điện thoại 390×844: chữ ≥ 15px, vùng chạm ≥ 48px, không cu
   await expect(page.getByRole('button', { name: facts.cancel, exact: true })).toHaveAttribute('data-variant', 'exception')
   expect((await submit.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(56)
 
-  // Header: tên vai trò và nút "Cài đặt" cùng dòng đầu, các mục điều hướng ở dòng thứ hai (tối đa hai
-  // dòng ở 390px).
+  // Header: tên vai trò và nút "Cài đặt" cùng dòng đầu, các mục điều hướng từ dòng thứ hai. Từ story 5.4
+  // phần B có bốn mục ("Vào cổng" đứng đầu): ở 390px nhóm mục được xuống tối đa một dòng nữa (flex-wrap),
+  // không cuộn ngang.
   const banner = page.getByRole('banner')
   const gear = (await banner.getByRole('button', { name: common.shell.fieldMenu.open, exact: true }).boundingBox())!
   const firstLink = (await menuNav(page).getByRole('link').first().boundingBox())!
   const lastLink = (await menuNav(page).getByRole('link').last().boundingBox())!
   expect(firstLink.y).toBeGreaterThan(gear.y + gear.height - 1)
-  expect(lastLink.y).toBeCloseTo(firstLink.y, 0)
+  expect(lastLink.y).toBeGreaterThanOrEqual(firstLink.y - 1)
+  expect(lastLink.y).toBeLessThanOrEqual(firstLink.y + firstLink.height + 8)
   await context.close()
 })
 

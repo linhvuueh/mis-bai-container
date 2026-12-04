@@ -46,8 +46,9 @@ async function signedInMe(location: ParsedLocation): Promise<Me> {
 }
 
 /** GATE ở cửa sổ hẹp (< 1024px, đọc lúc vào màn) chưa có làn (`me.lane` null): chuyển về trang chọn
- *  làn, kèm `next` là đường dẫn đang mở để chọn xong quay lại đúng chỗ (bỏ `next` khi đó là màn đầu
- *  theo chiều làn, `laneRedirectNext`). GATE trên máy tính và vai trò khác đi tiếp. */
+ *  làn, kèm `next` là đường dẫn đang mở để chọn xong quay lại đúng chỗ (`laneRedirectNext`; trang chọn
+ *  làn bỏ `next` khi đó là màn đầu của chiều vừa chọn, `laneNextAfterPick`). GATE trên máy tính và vai
+ *  trò khác đi tiếp. */
 function requireLane(me: Me, location: ParsedLocation): void {
   if (!needsLane(me, isWideNow())) return
   const next = laneRedirectNext(location.pathname, location.href)

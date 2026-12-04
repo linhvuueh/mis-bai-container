@@ -256,10 +256,27 @@ test('link sâu khi chưa có làn: /tra-cuu-container → /chon-lan?next=/tra-c
   await expect(heading(page)).toHaveText(screens['tra-cuu-container'])
   expect(mock.posts).toEqual([{ lane_code: 'IN-3' }])
 
-  // Màn đầu theo chiều làn không cần next.
+  // Màn đầu của một chiều làn (/vao-cong của làn IN, story 5.4 phần B; /cho-duyet của làn OUT) cũng giữ
+  // next: hai chiều có màn đầu khác nhau. Link sâu tới G1 rồi chọn làn IN thì vẫn về G1 (không bị đưa
+  // sang /vao-cong); next đúng là màn đầu của chiều vừa chọn thì như không có next.
   mock.lane = null
   await page.goto('/cho-duyet')
-  await expect(page).toHaveURL(/\/chon-lan$/)
+  await expect(page).toHaveURL(/\/chon-lan\?/)
+  expect(new URL(page.url()).searchParams.get('next')).toBe('/cho-duyet')
+  await radio(page, 'Làn IN 2').check()
+  await submit(page).click()
+  await expect(page).toHaveURL(/\/cho-duyet$/)
+  await expect(heading(page)).toHaveText(screens['cho-duyet'])
+
+  mock.lane = null
+  await page.goto('/vao-cong')
+  await expect(page).toHaveURL(/\/chon-lan\?/)
+  expect(new URL(page.url()).searchParams.get('next')).toBe('/vao-cong')
+  await radio(page, 'Làn IN 2').check()
+  await submit(page).click()
+  await expect(page).toHaveURL(/\/vao-cong$/)
+  await expect(heading(page)).toHaveText(screens['vao-cong'])
+  expect(mock.posts).toEqual([{ lane_code: 'IN-3' }, { lane_code: 'IN-2' }, { lane_code: 'IN-2' }])
   await context.close()
 })
 
@@ -371,7 +388,7 @@ test('lỗi 422 ở lane_code: câu của máy chủ dưới nhóm, nối aria-d
   await context.close()
 })
 
-test('lỗi mạng khi gửi: alert kèm "Thử lại"; thử lại thành công thì vào /cho-duyet', async ({ browser }) => {
+test('lỗi mạng khi gửi: alert kèm "Thử lại"; thử lại thành công thì làn IN vào /vao-cong', async ({ browser }) => {
   const { context, page, mock } = await openGate(browser)
   let failures = 1
   mock.onSelect = async (route, code) => {
@@ -383,7 +400,7 @@ test('lỗi mạng khi gửi: alert kèm "Thử lại"; thử lại thành công
     return route.fulfill({ json: mock.lane })
   }
   await page.goto('/chon-lan')
-  await radio(page, 'Làn OUT 1').check()
+  await radio(page, 'Làn IN 1').check()
   await submit(page).click()
 
   const alert = page.locator('[data-slot=lane-error]')
@@ -391,9 +408,10 @@ test('lỗi mạng khi gửi: alert kèm "Thử lại"; thử lại thành công
   await expect(alert).toContainText(gl.saveError)
   await alert.getByRole('button', { name: gl.retry, exact: true }).click()
 
-  await expect(page).toHaveURL(/\/cho-duyet$/)
-  expect(mock.posts).toEqual([{ lane_code: 'OUT-1' }, { lane_code: 'OUT-1' }])
-  await expect(headerTitle(page)).toHaveText('Làn OUT 1')
+  await expect(page).toHaveURL(/\/vao-cong$/)
+  expect(mock.posts).toEqual([{ lane_code: 'IN-1' }, { lane_code: 'IN-1' }])
+  await expect(heading(page)).toHaveText(screens['vao-cong'])
+  await expect(headerTitle(page)).toHaveText('Làn IN 1')
   await context.close()
 })
 

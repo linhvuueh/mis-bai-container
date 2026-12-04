@@ -438,16 +438,16 @@ test('điện thoại 390×844: mục "Đã xử lý" trên header (đang chọn
   const { context, page } = await openAs(browser, 'GATE', PHONE)
   await mockDecided(page, byFilter)
 
-  // Từ G1, header có "Chờ duyệt", "Đã xử lý" rồi "Container" cạnh tên vai trò.
+  // Từ G1, header có "Vào cổng" (làn IN, story 5.4 phần B), "Chờ duyệt", "Đã xử lý" rồi "Container" cạnh tên vai trò.
   await page.goto('/cho-duyet')
   const links = menuNav(page).getByRole('link')
-  await expect(links).toHaveText([/^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
-  const item = links.nth(1)
+  await expect(links).toHaveText([screens['vao-cong'], /^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
+  const item = links.nth(2)
   expect((await item.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48)
   await item.click()
   await expect(page).toHaveURL(DECIDED_URL)
   await expect(heading(page)).toHaveText(screens['da-xu-ly'])
-  await expect(menuNav(page).getByRole('link').nth(1)).toHaveAttribute('aria-current', 'page')
+  await expect(menuNav(page).getByRole('link').nth(2)).toHaveAttribute('aria-current', 'page')
 
   // Thẻ, không có bảng.
   await expect(cards(page)).toHaveCount(2)

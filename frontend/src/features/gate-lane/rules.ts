@@ -13,11 +13,11 @@ import type { LaneDirection, LaneOut, Role } from '../../client/types.gen.ts'
 /** Trang chọn làn của GATE (`PAGES.gateLane` của screens.ts, route src/routes/chon-lan.tsx). */
 export const LANE_PICKER_PATH = '/chon-lan'
 
-/** Màn đầu của GATE trên điện thoại theo chiều làn đang chọn. Luật đích là làn IN mở G2 (gate-in,
- *  story 5.4), làn OUT mở G4 (gate-out, story 5.8). Hai màn đó chưa có nên cả hai chiều tạm trỏ G1 ·
- *  Chờ duyệt (người dùng quyết 04/12/2026); 5.4 và 5.8 sẽ đổi đúng dòng của mình. */
+/** Màn đầu của GATE trên điện thoại theo chiều làn đang chọn. Làn IN mở G2 · Vào cổng (gate-in, story
+ *  5.4 phần B). Làn OUT sẽ mở G4 (gate-out, story 5.8); màn đó chưa có nên tạm trỏ G1 · Chờ duyệt
+ *  (người dùng quyết 04/12/2026), 5.8 đổi đúng dòng của mình. */
 export const GATE_LANE_HOMES = {
-  IN: '/cho-duyet',
+  IN: '/vao-cong',
   OUT: '/cho-duyet',
 } as const satisfies Record<LaneDirection, string>
 
@@ -42,12 +42,31 @@ export function laneHome(direction: LaneDirection): GateLaneHome {
   return GATE_LANE_HOMES[direction]
 }
 
-/** `next` của lần chuyển hướng về trang chọn làn: đường dẫn đang mở (kèm query), trừ khi đó là màn đầu
- *  theo chiều làn (chọn xong thì tự về đó) hay chính trang chọn làn; khi đó không có `next`. */
+/** `next` của lần chuyển hướng về trang chọn làn: đường dẫn đang mở (kèm query), trừ chính trang chọn
+ *  làn. Màn đầu của một chiều làn cũng giữ: hai chiều có màn đầu khác nhau, nên chưa biết làn sắp chọn
+ *  thì chưa bỏ được (`laneNextAfterPick` bỏ lúc chọn xong). */
 export function laneRedirectNext(pathname: string, href: string): string | undefined {
   if (pathname === LANE_PICKER_PATH) return undefined
-  if ((Object.values(GATE_LANE_HOMES) as string[]).includes(pathname)) return undefined
   return href
+}
+
+/** `next` còn dùng sau khi chọn làn chiều `direction`: bỏ khi đúng là màn đầu của chiều đó (về màn đầu
+ *  như không có `next`), giữ trong mọi trường hợp khác (link sâu tới màn đầu của chiều kia vẫn mở đúng
+ *  màn đó). */
+export function laneNextAfterPick(next: string | undefined, direction: LaneDirection): string | undefined {
+  if (next === undefined) return undefined
+  return next.split(/[?#]/, 1)[0] === GATE_LANE_HOMES[direction] ? undefined : next
+}
+
+/** Màn chỉ làm được ở một chiều làn (G2 · Vào cổng chỉ ở làn IN). */
+const LANE_SCREENS: Readonly<Record<string, LaneDirection>> = { '/vao-cong': 'IN' }
+
+/** Màn `path` có làm được với làn đang chọn không: màn không gắn chiều làn thì luôn được; màn gắn chiều
+ *  thì làn phải đúng chiều đó (chưa có làn, hay GATE trên máy tính, thì không). Header hiện trường ẩn mục
+ *  của màn không làm được; G2 hiện dải "Chọn làn IN…" thay cho trình 4 bước. */
+export function laneAllowsScreen(path: string, lane: Pick<LaneOut, 'direction'> | null): boolean {
+  const direction = LANE_SCREENS[path]
+  return direction === undefined || lane?.direction === direction
 }
 
 /** Làn theo chiều, giữ thứ tự máy chủ trong mỗi chiều (IN-1…IN-4, OUT-1…OUT-4). */

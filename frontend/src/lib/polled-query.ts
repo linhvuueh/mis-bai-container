@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { pollOptions } from '@/lib/api'
 import { ApiError } from '@/lib/errors'
 import { metaQuery } from '@/lib/meta'
+import { pollDelay, POLL_INTERVAL_MS, type FastPoll } from '@/lib/poll-interval'
 import { serverNow } from '@/lib/server-clock'
 
 // Nơi duy nhất làm poll trong SPA (AD-27, UX-DR27): mọi vùng tự cập nhật (D1, sau này D2, R1,
@@ -24,6 +25,9 @@ import { serverNow } from '@/lib/server-clock'
 // - Có dữ liệu rồi thì poll mỗi `POLL_INTERVAL_MS`, gắn `X-MIS-Poll: 1` (máy chủ không tính là
 //   hoạt động, không gia hạn phiên, AD-17). Lần sau hẹn sau khi lần trước xong, nên không chồng
 //   request khi máy chủ chậm.
+// - `fastPoll` (nhịp nhanh có trần, src/lib/poll-interval.ts): poll mỗi `intervalMs` cho tới `untilMs`
+//   rồi về nhịp thường. Chỉ G2 dùng (chờ gợi ý vị trí sau gate-in: 1 giây trong 30 giây, story 5.4
+//   phần B). Không truyền thì nhịp 3 giây như cũ.
 // - Tab ẩn (`document.visibilityState`) thì dừng; hiện lại thì poll ngay một lần rồi tiếp tục
 //   nhịp cũ.
 // - Poll lỗi thì giữ dữ liệu cũ. `updatedAt` là giờ máy chủ (src/lib/server-clock.ts) lúc nhận
@@ -40,9 +44,9 @@ import { serverNow } from '@/lib/server-clock'
 // một thang giờ máy chủ ngay từ đầu. Meta lỗi `META_MAX_FAILURES` lần thì báo lỗi tải (`error`),
 // "Thử lại" (`refresh`) tải lại meta.
 
-/** Nhịp poll `[GIẢ ĐỊNH]`, epic context (EXPERIENCE.md "Hàng đợi và độ mới dữ liệu": khoảng 3
- *  giây để đạt NFR-03 ≤ 5 giây). GET /api/meta chưa trả số này. */
-export const POLL_INTERVAL_MS = 3_000
+/** Nhịp poll mặc định (3 giây; định nghĩa ở src/lib/poll-interval.ts, hàm thuần có test). */
+export { POLL_INTERVAL_MS }
+export type { FastPoll }
 
 /** Quá ngưỡng này không có lần cập nhật thành công thì dữ liệu coi như cũ `[GIẢ ĐỊNH]`, epic
  *  context (UX-DR27). GET /api/meta chưa trả số này. */
@@ -73,6 +77,10 @@ interface PolledQueryOptions<T> {
    *  lúc bấm dừng, giữ dữ liệu đang có, `stale` tắt. Lần tải đầu và lần đổi khóa vẫn chạy. Bỏ tạm dừng
    *  thì tải ngay một lần (không gắn header poll: đó là thao tác của người dùng) rồi poll tiếp. */
   paused?: boolean
+  /** Nhịp nhanh có trần (`{ intervalMs, untilMs }`, giờ máy khách như `Date.now()`): poll mỗi
+   *  `intervalMs` tới `untilMs`, rồi về `POLL_INTERVAL_MS`. Đổi giá trị không khởi động lại vòng poll:
+   *  lần hẹn kế tiếp dùng giá trị mới. Mặc định không có (nhịp thường). */
+  fastPoll?: FastPoll | null
 }
 
 export interface PolledQuery<T> {
@@ -99,11 +107,14 @@ export function usePolledQuery<T>({
   queryFn,
   enabled = true,
   paused = false,
+  fastPoll = null,
 }: PolledQueryOptions<T>): PolledQuery<T> {
   const queryClient = useQueryClient()
   const fetcher = useRef(queryFn)
+  const fast = useRef(fastPoll)
   useEffect(() => {
     fetcher.current = queryFn
+    fast.current = fastPoll
   })
   // Cùng tùy chọn với bộ theo dõi phiên (src/lib/session.ts: thử lại mãi); thường đã có sẵn. Màn
   // chỉ chờ `META_MAX_FAILURES` lần lỗi, sau đó báo lỗi tải kèm "Thử lại" thay vì skeleton mãi.
@@ -193,7 +204,7 @@ export function usePolledQuery<T>({
           if (!isCancelledError(error) && (status === null || status >= 500)) startStaleClock()
         }
       }
-      schedule(POLL_INTERVAL_MS)
+      schedule(pollDelay(Date.now(), fast.current))
     }
 
     function onVisibilityChange() {
@@ -207,7 +218,7 @@ export function usePolledQuery<T>({
     }
 
     document.addEventListener('visibilitychange', onVisibilityChange)
-    schedule(POLL_INTERVAL_MS)
+    schedule(pollDelay(Date.now(), fast.current))
     return () => {
       stopped = true
       window.clearTimeout(timer)
@@ -288,6 +299,13 @@ export function updatePolledQueryData<T>(queryClient: QueryClient, queryKey: Que
   queryClient.setQueryData<Stamped<T>>(queryKey, (previous) =>
     previous === undefined ? previous : { ...previous, value: update(previous.value) },
   )
+}
+
+/** Đặt dữ liệu đầu của một vùng tự cập nhật từ phản hồi của một thao tác (ví dụ G2: phản hồi 200 của
+ *  "Xác nhận gate-in" đã là trạng thái gate-in), để `usePolledQuery` cùng khóa poll tiếp từ đó thay vì
+ *  chờ lần tải đầu. `updatedAt` là giờ máy chủ lúc nhận phản hồi. */
+export function setPolledQueryData<T>(queryClient: QueryClient, queryKey: QueryKey, value: T) {
+  queryClient.setQueryData<Stamped<T>>(queryKey, { value, updatedAt: serverNow() })
 }
 
 async function stamp<T>(fetch: (request: PollRequest) => Promise<T>, request: PollRequest): Promise<Stamped<T>> {

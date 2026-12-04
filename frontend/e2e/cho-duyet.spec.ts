@@ -376,10 +376,10 @@ test('header GATE điện thoại: "Chờ duyệt (n)" cạnh tên vai trò, man
   await page.goto('/cho-duyet')
   await expect(heading(page)).toHaveText(screens['cho-duyet'])
 
-  // Ba mục trên header: "Chờ duyệt (n)", "Đã xử lý" (story 3.2 phần D, e2e/da-xu-ly.spec.ts) và
-  // "Container" (G5, story 3.4 phần B, e2e/tra-cuu-container.spec.ts).
-  await expect(menuNav(page).getByRole('link')).toHaveText([/^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
-  const item = menuNav(page).getByRole('link').first()
+  // Bốn mục trên header: "Vào cổng" (G2 của làn IN, story 5.4 phần B), "Chờ duyệt (n)", "Đã xử lý" (story
+  // 3.2 phần D, e2e/da-xu-ly.spec.ts) và "Container" (G5, story 3.4 phần B, e2e/tra-cuu-container.spec.ts).
+  await expect(menuNav(page).getByRole('link')).toHaveText([screens['vao-cong'], /^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
+  const item = menuNav(page).getByRole('link').nth(1)
   await expect(item).toHaveText(fill(common.shell.fieldMenu.withCount, { label: screens['cho-duyet'], count: 3 }))
   await expect(item).toHaveAttribute('aria-current', 'page')
   expect((await item.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48)

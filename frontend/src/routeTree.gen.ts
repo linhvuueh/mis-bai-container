@@ -24,6 +24,7 @@ import { Route as ImportCoHaiQuanRouteImport } from './routes/import-co-hai-quan
 import { Route as LuotXeRouteImport } from './routes/luot-xe'
 import { Route as NhatKyRouteImport } from './routes/nhat-ky'
 import { Route as TraCuuContainerRouteImport } from './routes/tra-cuu-container'
+import { Route as VaoCongRouteImport } from './routes/vao-cong'
 import { Route as BaiCodeRouteImport } from './routes/bai_.$code'
 import { Route as ChoDuyetIdRouteImport } from './routes/cho-duyet_.$id'
 import { Route as ContainerNumberRouteImport } from './routes/container_.$number'
@@ -121,6 +122,11 @@ const NhatKyRoute = NhatKyRouteImport.update({
 const TraCuuContainerRoute = TraCuuContainerRouteImport.update({
   id: '/tra-cuu-container',
   path: '/tra-cuu-container',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const VaoCongRoute = VaoCongRouteImport.update({
+  id: '/vao-cong',
+  path: '/vao-cong',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BaiCodeRoute = BaiCodeRouteImport.update({
@@ -256,6 +262,7 @@ export interface FileRoutesByFullPath {
   '/luot-xe': typeof LuotXeRoute
   '/nhat-ky': typeof NhatKyRoute
   '/tra-cuu-container': typeof TraCuuContainerRoute
+  '/vao-cong': typeof VaoCongRoute
   '/bai/$code': typeof BaiCodeRoute
   '/cho-duyet/$id': typeof ChoDuyetIdRoute
   '/container/$number': typeof ContainerNumberRoute
@@ -296,6 +303,7 @@ export interface FileRoutesByTo {
   '/luot-xe': typeof LuotXeRoute
   '/nhat-ky': typeof NhatKyRoute
   '/tra-cuu-container': typeof TraCuuContainerRoute
+  '/vao-cong': typeof VaoCongRoute
   '/bai/$code': typeof BaiCodeRoute
   '/cho-duyet/$id': typeof ChoDuyetIdRoute
   '/container/$number': typeof ContainerNumberRoute
@@ -337,6 +345,7 @@ export interface FileRoutesById {
   '/luot-xe': typeof LuotXeRoute
   '/nhat-ky': typeof NhatKyRoute
   '/tra-cuu-container': typeof TraCuuContainerRoute
+  '/vao-cong': typeof VaoCongRoute
   '/bai_/$code': typeof BaiCodeRoute
   '/cho-duyet_/$id': typeof ChoDuyetIdRoute
   '/container_/$number': typeof ContainerNumberRoute
@@ -379,6 +388,7 @@ export interface FileRouteTypes {
     | '/luot-xe'
     | '/nhat-ky'
     | '/tra-cuu-container'
+    | '/vao-cong'
     | '/bai/$code'
     | '/cho-duyet/$id'
     | '/container/$number'
@@ -419,6 +429,7 @@ export interface FileRouteTypes {
     | '/luot-xe'
     | '/nhat-ky'
     | '/tra-cuu-container'
+    | '/vao-cong'
     | '/bai/$code'
     | '/cho-duyet/$id'
     | '/container/$number'
@@ -459,6 +470,7 @@ export interface FileRouteTypes {
     | '/luot-xe'
     | '/nhat-ky'
     | '/tra-cuu-container'
+    | '/vao-cong'
     | '/bai_/$code'
     | '/cho-duyet_/$id'
     | '/container_/$number'
@@ -500,6 +512,7 @@ export interface RootRouteChildren {
   LuotXeRoute: typeof LuotXeRoute
   NhatKyRoute: typeof NhatKyRoute
   TraCuuContainerRoute: typeof TraCuuContainerRoute
+  VaoCongRoute: typeof VaoCongRoute
   BaiCodeRoute: typeof BaiCodeRoute
   ChoDuyetIdRoute: typeof ChoDuyetIdRoute
   ContainerNumberRoute: typeof ContainerNumberRoute
@@ -630,6 +643,13 @@ declare module '@tanstack/react-router' {
       path: '/tra-cuu-container'
       fullPath: '/tra-cuu-container'
       preLoaderRoute: typeof TraCuuContainerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/vao-cong': {
+      id: '/vao-cong'
+      path: '/vao-cong'
+      fullPath: '/vao-cong'
+      preLoaderRoute: typeof VaoCongRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/bai_/$code': {
@@ -812,6 +832,7 @@ const rootRouteChildren: RootRouteChildren = {
   LuotXeRoute: LuotXeRoute,
   NhatKyRoute: NhatKyRoute,
   TraCuuContainerRoute: TraCuuContainerRoute,
+  VaoCongRoute: VaoCongRoute,
   BaiCodeRoute: BaiCodeRoute,
   ChoDuyetIdRoute: ChoDuyetIdRoute,
   ContainerNumberRoute: ContainerNumberRoute,

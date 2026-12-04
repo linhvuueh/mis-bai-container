@@ -62,9 +62,10 @@ const common = JSON.parse(
   yardOverview: { map: { heading: string } }
   gateTransactions: { tableLabel: string; empty: string; approval: { listLabel: string; empty: string } }
   gateLane: { submit: string }
+  gateIn: { code: { label: string } }
 }
 
-type Screen = 'giao-dich' | 'cho-duyet' | 'cabin' | 'bai' | 'bao-cao'
+type Screen = 'giao-dich' | 'vao-cong' | 'cho-duyet' | 'cabin' | 'bai' | 'bao-cao'
 /** Màn đầu khi cửa sổ ≥ 1024px khác màn đầu hẹp: G6 của GATE (story 3.5 phần B). */
 type WideScreen = 'import-co-hai-quan'
 type RoleKey = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANAGER'
@@ -72,13 +73,13 @@ type RoleKey = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANA
 // Bảng màn đầu của spec (src/features/shell/screens.ts là bản trong code). Nhãn vai trò do
 // máy chủ soạn (mis/common/roles.py) nên ghi thẳng ở đây. `screen` là màn đầu khi cửa sổ hẹp
 // (< 1024px); `wideScreen` (nếu có) là màn đầu khi rộng: GATE trên máy tính vào G6 · Import cờ hải
-// quan, trên điện thoại vào G1 · Chờ duyệt (story 3.5 phần B).
+// quan, trên điện thoại (làn IN của e2e/gate-lane.ts) vào G2 · Vào cổng (story 3.5 phần B, 5.4 phần B).
 const ROLES: Record<
   RoleKey,
   { username: string; screen: Screen; wideScreen?: WideScreen; label: string }
 > = {
   CUSTOMER: { username: 'e2e-khach-hang', screen: 'giao-dich', label: 'Khách hàng' },
-  GATE: { username: 'e2e-vao-thang', screen: 'cho-duyet', wideScreen: 'import-co-hai-quan', label: 'Cổng' },
+  GATE: { username: 'e2e-vao-thang', screen: 'vao-cong', wideScreen: 'import-co-hai-quan', label: 'Cổng' },
   RTG_OPERATOR: { username: 'e2e-rtg', screen: 'cabin', label: 'Lái RTG' },
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', screen: 'bai', label: 'Điều độ/Quản trị' },
   // Quản lý vào D1 cho tới khi có S1 (story 2.7); "Báo cáo" là mục menu thứ hai.
@@ -94,6 +95,7 @@ function frameAt(role: RoleKey, width: number): Frame {
  *  lý (story 2.7), S1 (Báo cáo) chỉ Quản lý, G6 (màn đầu của GATE trên máy tính) chỉ GATE. */
 const SCREEN_ROLES: Record<Screen | WideScreen, readonly RoleKey[]> = {
   'giao-dich': ['CUSTOMER'],
+  'vao-cong': ['GATE'],
   'cho-duyet': ['GATE'],
   'import-co-hai-quan': ['GATE'],
   cabin: ['RTG_OPERATOR'],
@@ -116,11 +118,18 @@ function navLabels(role: RoleKey, width: number): string[] {
   const labels = [common.shell.screens[ROLES[role].screen]]
   // Khách hàng: "Giao dịch · Lượt xe" (K3, story 3.3).
   if (role === 'CUSTOMER') labels.push(common.shell.screens['luot-xe'])
-  // GATE: "Chờ duyệt · Đã xử lý · Container" (story 3.2 phần D, G5 story 3.4 phần B); trên máy tính
-  // "Import cờ hải quan" (G6, story 3.5 phần B) đứng đầu.
+  // GATE: "Chờ duyệt · Đã xử lý · Container" (story 3.2 phần D, G5 story 3.4 phần B); trên điện thoại
+  // "Vào cổng" (G2, story 5.4 phần B; chỉ khung hẹp) đứng đầu, trên máy tính "Import cờ hải quan" (G6,
+  // story 3.5 phần B).
   if (role === 'GATE') {
-    labels.push(common.shell.screens['da-xu-ly'], common.shell.screens['tra-cuu-container'])
-    if (width >= WIDE_MIN_WIDTH) labels.unshift(common.shell.screens['import-co-hai-quan'])
+    labels.splice(
+      0,
+      labels.length,
+      common.shell.screens[width >= WIDE_MIN_WIDTH ? 'import-co-hai-quan' : 'vao-cong'],
+      common.shell.screens['cho-duyet'],
+      common.shell.screens['da-xu-ly'],
+      common.shell.screens['tra-cuu-container'],
+    )
   }
   if (QUEUE_ROLES.includes(role)) labels.push(common.shell.screens['hang-doi'])
   if (CONTAINER_ROLES.includes(role)) labels.push(common.shell.screens.container)
@@ -266,6 +275,11 @@ for (const role of ROLE_KEYS) {
         .getByRole('region', { name: common.gateTransactions.tableLabel, exact: true })
         .or(page.getByText(common.gateTransactions.empty, { exact: true }))
       await expect(k1).toBeVisible()
+      await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
+    } else if (screen === 'vao-cong') {
+      // G2 (story 5.4 phần B): bước 1 "Mã lượt", ô mã lượt sau tiền tố LX-.
+      await expect(page.locator('[data-slot=step-heading]')).toBeVisible()
+      await expect(page.getByRole('textbox', { name: common.gateIn.code.label })).toBeVisible()
       await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
     } else if (screen === 'cho-duyet') {
       // G1 đã có màn thật (story 3.2 phần B): danh sách thẻ chờ duyệt, hoặc câu trống của G1.
@@ -436,7 +450,7 @@ test('X1: sai vai trò thì "không có quyền" trong khung của vai trò; lin
   browser,
 }) => {
   // GATE mở /bai: X1 không có quyền trong khung của GATE, link về màn đầu theo độ rộng (story 3.5
-  // phần B): /cho-duyet trên điện thoại, /import-co-hai-quan trên máy tính.
+  // phần B): /vao-cong trên điện thoại (làn IN, story 5.4 phần B), /import-co-hai-quan trên máy tính.
   for (const viewport of [PHONE, DESKTOP]) {
     const home = homeScreen('GATE', viewport.width)
     const gate = await openAs(browser, 'GATE', viewport)

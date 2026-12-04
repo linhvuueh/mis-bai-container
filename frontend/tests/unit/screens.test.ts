@@ -14,9 +14,9 @@ import {
 } from '../../src/features/shell/screens.ts'
 
 // Mục menu và màn đầu theo vai trò và độ rộng (UX-DR8, story 3.5 phần B): GATE trên máy tính (≥ 1024px)
-// có "Import cờ hải quan" đứng đầu nav-pill và vào G6; trên điện thoại giữ "Chờ duyệt · Đã xử lý ·
-// Container" và vào màn theo chiều làn (story 5.1 phần B: cả hai chiều tạm là G1; chưa có làn thì trang
-// chọn làn). Các vai trò khác không đổi theo độ rộng.
+// có "Import cờ hải quan" đứng đầu nav-pill và vào G6; trên điện thoại có "Vào cổng · Chờ duyệt · Đã xử
+// lý · Container" và vào màn theo chiều làn (story 5.4 phần B: làn IN vào G2 · Vào cổng, làn OUT tạm là G1;
+// chưa có làn thì trang chọn làn). Các vai trò khác không đổi theo độ rộng.
 
 const ROLES = ['CUSTOMER', 'GATE', 'RTG_OPERATOR', 'DISPATCHER_ADMIN', 'MANAGER'] as const
 
@@ -28,8 +28,8 @@ function user(role: (typeof ROLES)[number], lane: LaneOut | null = role === 'GAT
   return { role, lane }
 }
 
-function navPaths(role: (typeof ROLES)[number], wide: boolean): string[] {
-  return navItemsFor(role, wide).map((item) => item.to)
+function navPaths(role: (typeof ROLES)[number], wide: boolean, lane: LaneOut | null = user(role).lane): string[] {
+  return navItemsFor(role, wide, lane).map((item) => item.to)
 }
 
 describe('navItemsFor', () => {
@@ -38,13 +38,23 @@ describe('navItemsFor', () => {
     assert.equal(navItemsFor('GATE', true)[0].labelKey, 'shell.screens.import-co-hai-quan')
   })
 
-  test('GATE hẹp: không có mục Import, giữ Chờ duyệt · Đã xử lý · Container', () => {
-    assert.deepEqual(navPaths('GATE', false), ['/cho-duyet', '/da-xu-ly', '/tra-cuu-container'])
+  test('GATE hẹp ở làn OUT hay chưa có làn: không có mục Vào cổng (G2 chỉ ở làn IN)', () => {
+    assert.deepEqual(navPaths('GATE', false, OUT_2), ['/cho-duyet', '/da-xu-ly', '/tra-cuu-container'])
+    assert.deepEqual(navPaths('GATE', false, null), ['/cho-duyet', '/da-xu-ly', '/tra-cuu-container'])
+  })
+
+  test('GATE hẹp ở làn IN: không có mục Import; Vào cổng đứng đầu, rồi Chờ duyệt · Đã xử lý · Container', () => {
+    assert.deepEqual(navPaths('GATE', false), ['/vao-cong', '/cho-duyet', '/da-xu-ly', '/tra-cuu-container'])
+    assert.equal(navItemsFor('GATE', false, IN_3)[0].labelKey, 'shell.screens.vao-cong')
+  })
+
+  test('GATE rộng: không có mục Vào cổng (narrowOnly: máy tính không có làn)', () => {
+    assert.equal(navPaths('GATE', true).includes('/vao-cong'), false)
   })
 
   test('mục Chờ duyệt vẫn là /cho-duyet (số "Chờ duyệt (n)" gắn theo mục, không theo vị trí)', () => {
     const wide = navItemsFor('GATE', true).find((item) => item.to === '/cho-duyet')
-    const narrow = navItemsFor('GATE', false).find((item) => item.to === '/cho-duyet')
+    const narrow = navItemsFor('GATE', false, IN_3).find((item) => item.to === '/cho-duyet')
     assert.equal(wide?.labelKey, 'shell.screens.cho-duyet')
     assert.equal(narrow?.labelKey, 'shell.screens.cho-duyet')
   })
@@ -75,10 +85,11 @@ describe('navItemsFor', () => {
 })
 
 describe('homePathFor', () => {
-  test('GATE: G6 khi rộng (có làn hay không); khi hẹp theo chiều làn, cả IN lẫn OUT tạm là G1', () => {
+  test('GATE: G6 khi rộng (có làn hay không); khi hẹp theo chiều làn: IN vào G2, OUT tạm là G1', () => {
     assert.equal(homePathFor(user('GATE'), true), '/import-co-hai-quan')
     assert.equal(homePathFor(user('GATE', null), true), '/import-co-hai-quan')
-    assert.equal(homePathFor(user('GATE', IN_3), false), '/cho-duyet')
+    assert.equal(homePathFor(user('GATE', IN_3), false), '/vao-cong')
+    assert.deepEqual(homeTitle('/vao-cong'), { titleKey: 'shell.screens.vao-cong', width: 'page' })
     assert.equal(homePathFor(user('GATE', OUT_2), false), '/cho-duyet')
   })
 

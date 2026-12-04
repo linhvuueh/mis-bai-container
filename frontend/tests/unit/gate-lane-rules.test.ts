@@ -8,6 +8,8 @@ import {
   LANE_PICKER_PATH,
   laneHome,
   laneMenuLine,
+  laneAllowsScreen,
+  laneNextAfterPick,
   laneRedirectNext,
   lanesByDirection,
   needsLane,
@@ -15,7 +17,7 @@ import {
 } from '../../src/features/gate-lane/rules.ts'
 
 // Làn cổng phía giao diện (story 5.1 phần B): GATE trên điện thoại phải chọn làn trước; màn đầu theo
-// chiều làn (cả hai chiều tạm là G1 cho tới 5.4/5.8); nhóm làn trên trang chọn làn; chữ header và menu.
+// chiều làn (làn IN mở G2 · Vào cổng từ story 5.4 phần B; làn OUT tạm là G1 cho tới 5.8); nhóm làn trên trang chọn làn; chữ header và menu.
 
 function lane(code: string): LaneOut {
   const [direction, number] = code.split('-') as ['IN' | 'OUT', string]
@@ -43,9 +45,9 @@ describe('needsLane', () => {
 })
 
 describe('màn theo chiều làn', () => {
-  test('IN và OUT đều tạm là G1 · Chờ duyệt (G2/G4 ở 5.4/5.8)', () => {
-    assert.deepEqual(GATE_LANE_HOMES, { IN: '/cho-duyet', OUT: '/cho-duyet' })
-    assert.equal(laneHome('IN'), '/cho-duyet')
+  test('IN mở G2 · Vào cổng; OUT tạm là G1 · Chờ duyệt (G4 ở 5.8)', () => {
+    assert.deepEqual(GATE_LANE_HOMES, { IN: '/vao-cong', OUT: '/cho-duyet' })
+    assert.equal(laneHome('IN'), '/vao-cong')
     assert.equal(laneHome('OUT'), '/cho-duyet')
   })
 })
@@ -57,9 +59,40 @@ describe('laneRedirectNext', () => {
     assert.equal(laneRedirectNext('/cho-duyet/12', '/cho-duyet/12'), '/cho-duyet/12')
   })
 
-  test('màn đầu theo chiều làn và chính trang chọn làn: không có next', () => {
-    assert.equal(laneRedirectNext('/cho-duyet', '/cho-duyet'), undefined)
+  test('màn đầu của một chiều làn vẫn giữ (chưa biết làn sắp chọn); chính trang chọn làn: không có next', () => {
+    assert.equal(laneRedirectNext('/cho-duyet', '/cho-duyet'), '/cho-duyet')
+    assert.equal(laneRedirectNext('/vao-cong', '/vao-cong'), '/vao-cong')
     assert.equal(laneRedirectNext(LANE_PICKER_PATH, `${LANE_PICKER_PATH}?next=/da-xu-ly`), undefined)
+  })
+})
+
+describe('laneNextAfterPick', () => {
+  test('next đúng là màn đầu của chiều vừa chọn: bỏ (về màn đầu)', () => {
+    assert.equal(laneNextAfterPick('/vao-cong', 'IN'), undefined)
+    assert.equal(laneNextAfterPick('/cho-duyet', 'OUT'), undefined)
+    assert.equal(laneNextAfterPick('/cho-duyet?x=1', 'OUT'), undefined)
+  })
+
+  test('màn đầu của chiều kia, link sâu khác hay không có next: giữ nguyên', () => {
+    assert.equal(laneNextAfterPick('/cho-duyet', 'IN'), '/cho-duyet')
+    assert.equal(laneNextAfterPick('/vao-cong', 'OUT'), '/vao-cong')
+    assert.equal(laneNextAfterPick('/da-xu-ly?loc=cua-toi', 'IN'), '/da-xu-ly?loc=cua-toi')
+    assert.equal(laneNextAfterPick(undefined, 'IN'), undefined)
+  })
+})
+
+describe('laneAllowsScreen', () => {
+  test('G2 · Vào cổng chỉ ở làn IN', () => {
+    assert.equal(laneAllowsScreen('/vao-cong', lane('IN-2')), true)
+    assert.equal(laneAllowsScreen('/vao-cong', lane('OUT-1')), false)
+    assert.equal(laneAllowsScreen('/vao-cong', null), false)
+  })
+
+  test('màn không gắn chiều làn: luôn được', () => {
+    for (const current of [lane('IN-1'), lane('OUT-1'), null]) {
+      assert.equal(laneAllowsScreen('/cho-duyet', current), true)
+      assert.equal(laneAllowsScreen('/tra-cuu-container', current), true)
+    }
   })
 })
 
