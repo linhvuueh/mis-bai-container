@@ -24,6 +24,7 @@ from mis.gate.rules.facts import ResolveAlert
 from mis.gate.rules.facts import SetCustoms
 from mis.gate.rules.photos import PhotoSource  # noqa: TC001 (Ninja đọc annotation lúc chạy)
 from mis.gate.rules.transaction import NewTransaction
+from mis.gate.rules.transaction import normalize_truck_visit_code
 
 # Ninja đọc annotation của endpoint lúc chạy: schema phải import thật.
 from mis.gate.schemas import AlertIdPath
@@ -31,6 +32,9 @@ from mis.gate.schemas import AlertResolveIn
 from mis.gate.schemas import ContainerFactsOut
 from mis.gate.schemas import ContainerIdPath
 from mis.gate.schemas import CustomsStatusIn
+from mis.gate.schemas import GateInConfirmIn
+from mis.gate.schemas import GateInFingerprint
+from mis.gate.schemas import GateInStatusOut
 from mis.gate.schemas import GatePhotoListOut
 from mis.gate.schemas import GatePhotoOut
 from mis.gate.schemas import LaneListOut
@@ -48,6 +52,7 @@ from mis.gate.schemas import TruckVisitOut
 
 if TYPE_CHECKING:
     from mis.gate.services import ContainerFactsView
+    from mis.gate.services import GateInStatusView
     from mis.gate.services import GatePhotoView
     from mis.gate.services import TransactionView
 
@@ -441,3 +446,80 @@ def delete_gate_photo(request, photo_id: PhotoIdPath):
     404. Ảnh đã xác nhận làm bằng chứng gate: 409 PHOTO_CONFIRMED."""
     services.delete_photo(user_actor(request.user), photo_id)
     return Status(HTTPStatus.NO_CONTENT, None)
+
+
+# ---------------------------------------------------------------------------
+# Gate-in xe hạ hàng (FR-07, FR-09, NFR-11; story 5.4 phần A).
+# ---------------------------------------------------------------------------
+
+# Mã lượt nằm trong `request_hash` (GateInFingerprint), không trong `route`: `route`
+# của Idempotency-Key là `confirm_gate_in/0`.
+GATE_IN_TARGET = 0
+
+
+def _gate_in_body(view: GateInStatusView) -> dict[str, Any]:
+    """Body JSON của `GateInStatusOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return GateInStatusOut.model_validate(view).model_dump(mode="json")
+
+
+@router.post(
+    "/gate/truck-visits/{code}/gate-in",
+    response=GateInStatusOut,
+    operation_id="confirm_gate_in",
+    tags=["gate-in"],
+)
+def confirm_gate_in(
+    request,
+    code: str,
+    payload: GateInConfirmIn,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """GATE xác nhận gate-in xe hạ hàng (EXPORT_DROP, EMPTY_DROP) ở làn IN đang chọn:
+    lượt sang GATE_IN_PENDING, MIS tạo lệnh hạ bãi và xin ô (bộ tối ưu, hết hạn thì
+    luật dự phòng). Trả `stage` (WAITING_OPTIMIZER); G2 hỏi lặp
+    GET /api/gate/truck-visits/{code}/gate-in tới khi PLACED hoặc NO_FEASIBLE_SLOT.
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
+    không tạo lệnh thứ hai (mã lượt so theo dạng chuẩn: khác hoa thường, khoảng trắng
+    vẫn là cùng yêu cầu); cùng key, body khác: 422 IDEMPOTENCY_MISMATCH. Không có lượt:
+    404. Sai hình thức (biển số, tên tài xế, số container, seal): 422 VALIDATION_ERROR
+    kèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409 GATE_LANE_REQUIRED. Lượt không
+    phải hạ hàng hoặc không ở APPROVED: 409 TRUCK_VISIT_NOT_OPEN. Số container hoặc seal
+    lệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch). `photo_ids` rỗng hoặc
+    có ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Container đã
+    có lệnh đang hoạt động: 409 CONTAINER_HAS_ORDER. Chờ khóa quá
+    MIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ chối thì không ghi gì.
+    """
+    reply = services.confirm_gate_in.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            GateInFingerprint(code=normalize_truck_visit_code(code), body=payload),
+            target=GATE_IN_TARGET,
+            body=_gate_in_body,
+        ),
+        user_actor(request.user),
+        code,
+        services.current_lane(request.session),
+        services.GateInConfirmation(
+            container_number=payload.container_number,
+            seal_no=payload.seal_no,
+            plate_no=payload.plate_no,
+            driver_name=payload.driver_name,
+            photo_ids=list(payload.photo_ids),
+        ),
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.get(
+    "/gate/truck-visits/{code}/gate-in",
+    response=GateInStatusOut,
+    operation_id="get_gate_in_status",
+    tags=["gate-in"],
+)
+def get_gate_in_status(request, code: str):
+    """Trạng thái gate-in của lượt xe (G2 hỏi lặp): `stage` WAITING_OPTIMIZER, FALLBACK,
+    PLACED (kèm ô, nguồn, RTG, mã lệnh, giờ vào cổng) hoặc NO_FEASIBLE_SLOT. Không có
+    lượt: 404. Lượt chưa từng xác nhận gate-in: 409 GATE_IN_NOT_STARTED. Chỉ đọc."""
+    return services.gate_in_status(code)

@@ -24,25 +24,32 @@ from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_equipment
 from mis.catalog.tests.factories import create_vessel_visit
 from mis.catalog.tests.factories import schedule_with_cutoff
+from mis.common.actors import SYSTEM
 from mis.common.actors import user_actor
+from mis.common.entrypoint import entrypoint
 from mis.common.errors import ErrorCode
 from mis.common.pagination import MAX_LIMIT
 from mis.common.permissions import PERMISSIONS
 from mis.common.roles import Role
 from mis.containers.rules.eligibility import NOT_CLEARED
+from mis.containers.tests.factories import container_number
+from mis.containers.tests.factories import create_container
 from mis.identity.tests.factories import UserFactory
 from mis.operations import services
 from mis.operations.models import WorkOrder
 from mis.operations.rules.work_order import OrderKind
+from mis.operations.rules.work_order import OrderOrigin
 from mis.operations.rules.work_order import OrderStatus
 from mis.operations.rules.work_order import Reason
 from mis.operations.rules.work_order import ReasonCode
+from mis.operations.rules.work_order import TargetSource
 from mis.operations.schemas import MAX_OFFSET
 from mis.operations.schemas import RTG_FILTER_MAX_LENGTH
 from mis.operations.tests.helpers import freeze
 from mis.operations.tests.helpers import make_assignment
 from mis.operations.tests.helpers import vn
 from mis.operations.tests.orders import RELEASED
+from mis.operations.tests.orders import S
 from mis.operations.tests.orders import assert_claims_match_orders
 from mis.operations.tests.orders import create
 from mis.operations.tests.orders import move_to
@@ -345,6 +352,41 @@ def test_load_without_a_vessel_visit_ranks_by_created_time(admin, actor, rtgs):
 
     assert codes(response) == [first.code, loading.code]
     assert response.json()["items"][1]["priority_reason"] == "Tạo lúc 09:15"
+
+
+@entrypoint
+def _gated_in(order_id: int, at: datetime) -> None:
+    services.mark_gated_in_core(order_id, at)
+
+
+def test_gate_order_with_a_gated_in_truck_ranks_before_an_older_transfer(
+    admin,
+    actor,
+    rtgs,
+):
+    """Hạng 2 (story 5.4 phần A) qua đường thật: lệnh hạ bãi `origin = GATE` đã phát
+    hành, `gated_in_at` ghi qua `operations.mark_gated_in_core`, đứng trước lệnh dời
+    tạo sớm hơn, kèm câu "Xe đã gate-in HH:MM" (giờ Việt Nam)."""
+    older = transfer(actor, 1, "F5-31-1-1", "F5-33-1-1", vn(29, 7))
+    box = create_container(container_number(2), vgm_kg=20_000)
+    gate = services.create_order(
+        SYSTEM,
+        OrderKind.YARD_IN,
+        box.pk,
+        OrderOrigin.GATE,
+        S("F5-41-1-1"),
+        TargetSource.MANUAL,
+    ).order
+    assert services.release_order(SYSTEM, gate.id, gate.version).released
+    _gated_in(gate.id, vn(29, 9, 40))
+
+    response = admin.get(QUEUE)
+
+    assert codes(response) == [gate.code, older.code]
+    first, second = response.json()["items"]
+    assert first["kind"] == "YARD_IN"
+    assert first["priority_reason"] == "Xe đã gate-in 09:40"
+    assert second["priority_reason"] == "Tạo lúc 07:00"
 
 
 def test_reshuffle_keeps_its_group_when_the_served_order_is_filtered_out(

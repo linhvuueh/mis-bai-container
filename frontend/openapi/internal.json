@@ -1558,7 +1558,7 @@
         "properties": {
           "code": {
             "$ref": "#/components/schemas/ReasonCode",
-            "description": "Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8 (sự cố cabin: INCIDENT_SLOT_TAKEN, INCIDENT_WRONG_POSITION, INCIDENT_OTHER)."
+            "description": "Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8 (sự cố cabin: INCIDENT_SLOT_TAKEN, INCIDENT_WRONG_POSITION, INCIDENT_OTHER; lệnh cổng bị hủy: NO_FEASIBLE_SLOT)."
           },
           "message": {
             "description": "Câu tiếng Việt của lý do.",
@@ -1988,7 +1988,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/EventKind",
-            "description": "PLACE (đặt), MOVE (dời), REMOVE (nhấc)."
+            "description": "PLACE (đặt), MOVE (dời), REMOVE (nhấc), GATE_IN (qua cổng vào, không có ô)."
           },
           "occurred_at": {
             "description": "Thời điểm ghi sự kiện (giờ máy chủ).",
@@ -2783,7 +2783,8 @@
         "enum": [
           "PLACE",
           "MOVE",
-          "REMOVE"
+          "REMOVE",
+          "GATE_IN"
         ],
         "title": "EventKind",
         "type": "string"
@@ -2796,6 +2797,174 @@
         ],
         "title": "ExitVia",
         "type": "string"
+      },
+      "GateInConfirmIn": {
+        "description": "Xác nhận gate-in xe hạ hàng (EXPORT_DROP, EMPTY_DROP). Làn lấy từ làn GATE đang\nchọn trong phiên (phải là làn IN). Biển số, tên tài xế, seal nhập chỉ lưu trên\nlượt xe, không vào nhật ký.",
+        "properties": {
+          "container_number": {
+            "description": "Số container đọc ở cổng (nhận khoảng trắng và chữ thường). Khác số của giao dịch: 409 GATE_IN_MISMATCH, `fields.container_number`.",
+            "maxLength": 32,
+            "title": "Container Number",
+            "type": "string"
+          },
+          "driver_name": {
+            "description": "Tên tài xế: bỏ khoảng trắng thừa, 1-100 ký tự.",
+            "maxLength": 256,
+            "title": "Driver Name",
+            "type": "string"
+          },
+          "photo_ids": {
+            "description": "Id các ảnh đã tải lên của chính lượt này (ít nhất một). Rỗng hoặc có id của lượt khác: 422 PHOTO_REQUIRED. Ảnh được gắn chính thức (không còn xóa được).",
+            "items": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "title": "Photo Ids",
+            "type": "array"
+          },
+          "plate_no": {
+            "description": "Biển số xe: bỏ khoảng trắng thừa, viết hoa, 1-15 ký tự.",
+            "maxLength": 64,
+            "title": "Plate No",
+            "type": "string"
+          },
+          "seal_no": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa. Giao dịch không có seal thì để trống. Lệch: 409 GATE_IN_MISMATCH, `fields.seal_no`.",
+            "title": "Seal No"
+          }
+        },
+        "required": [
+          "container_number",
+          "plate_no",
+          "driver_name",
+          "photo_ids"
+        ],
+        "title": "GateInConfirmIn",
+        "type": "object"
+      },
+      "GateInStage": {
+        "description": "Giai đoạn gate-in của lượt cho G2 (AD-24): chờ bộ tối ưu, đang dùng luật dự\nphòng, đã có ô, không còn ô.",
+        "enum": [
+          "WAITING_OPTIMIZER",
+          "FALLBACK",
+          "PLACED",
+          "NO_FEASIBLE_SLOT"
+        ],
+        "title": "GateInStage",
+        "type": "string"
+      },
+      "GateInStatusOut": {
+        "description": "Trạng thái gate-in của lượt xe cho G2. Không có biển số, tên tài xế hay seal.",
+        "properties": {
+          "code": {
+            "description": "Mã lượt xe `LX-`.",
+            "title": "Code",
+            "type": "string"
+          },
+          "gated_in_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Giờ CSDL lúc giữ được ô (UTC); chưa vào cổng: null.",
+            "title": "Gated In At"
+          },
+          "lane_in": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã làn vào lúc xác nhận; chưa có: null.",
+            "title": "Lane In"
+          },
+          "order_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã lệnh cổng `L-` đang xin ô; không còn lệnh: null.",
+            "title": "Order Code"
+          },
+          "rtg_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã RTG của lệnh; chưa có: null.",
+            "title": "Rtg Code"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích của lệnh cổng (block, bay, row, tier); chưa có: null."
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlacementSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nguồn ô: MIP (bộ tối ưu), FALLBACK (luật dự phòng), MANUAL (gán tay); chưa có ô: null."
+          },
+          "stage": {
+            "$ref": "#/components/schemas/GateInStage",
+            "description": "WAITING_OPTIMIZER (đang chờ bộ tối ưu), FALLBACK (đang dùng luật dự phòng), PLACED (đã có ô, xe vào được), NO_FEASIBLE_SLOT (không còn ô: lệnh cổng đã hủy, lượt về APPROVED, xác nhận lại khi có chỗ)."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TruckVisitStatus",
+            "description": "Trạng thái lượt xe."
+          }
+        },
+        "required": [
+          "code",
+          "status",
+          "stage",
+          "lane_in",
+          "order_code",
+          "slot",
+          "source",
+          "rtg_code",
+          "gated_in_at"
+        ],
+        "title": "GateInStatusOut",
+        "type": "object"
       },
       "GatePhotoListOut": {
         "description": "Ảnh của một lượt xe, cũ nhất trước.",
@@ -4030,6 +4199,16 @@
         "title": "PhotoSource",
         "type": "string"
       },
+      "PlacementSource": {
+        "description": "Nguồn ô của lệnh cổng hiển thị ở G2: bộ tối ưu, luật dự phòng, gán tay.",
+        "enum": [
+          "MIP",
+          "FALLBACK",
+          "MANUAL"
+        ],
+        "title": "PlacementSource",
+        "type": "string"
+      },
       "PositionOut": {
         "description": "Sự kiện PLACE/MOVE gần nhất đưa container tới đúng ô này.",
         "properties": {
@@ -4064,7 +4243,7 @@
         "type": "object"
       },
       "ReasonCode": {
-        "description": "Mã lý do, dùng chung cho `suspend_reasons` và `blocked_reason`: container bị giữ\n(`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…), sự\ncố Lái RTG báo ở cabin (`INCIDENT_*`, story 4.7; ghi chú ở `params.note`).",
+        "description": "Mã lý do, dùng chung cho `suspend_reasons` và `blocked_reason`: container bị giữ\n(`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…), sự\ncố Lái RTG báo ở cabin (`INCIDENT_*`, story 4.7; ghi chú ở `params.note`), không\ncòn ô hợp lệ cho container (`NO_FEASIBLE_SLOT`, story 5.4 phần A: lý do MIS tự hủy\nlệnh cổng khi áp dụng job không giữ được ô).",
         "enum": [
           "HELD",
           "BURIED",
@@ -4079,7 +4258,8 @@
           "HC_8",
           "INCIDENT_SLOT_TAKEN",
           "INCIDENT_WRONG_POSITION",
-          "INCIDENT_OTHER"
+          "INCIDENT_OTHER",
+          "NO_FEASIBLE_SLOT"
         ],
         "title": "ReasonCode",
         "type": "string"
@@ -8134,6 +8314,102 @@
         "summary": "Download Gate Photo",
         "tags": [
           "gate-photos"
+        ]
+      }
+    },
+    "/api/gate/truck-visits/{code}/gate-in": {
+      "get": {
+        "description": "Trạng thái gate-in của lượt xe (G2 hỏi lặp): `stage` WAITING_OPTIMIZER, FALLBACK,\nPLACED (kèm ô, nguồn, RTG, mã lệnh, giờ vào cổng) hoặc NO_FEASIBLE_SLOT. Không có\nlượt: 404. Lượt chưa từng xác nhận gate-in: 409 GATE_IN_NOT_STARTED. Chỉ đọc.",
+        "operationId": "get_gate_in_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateInStatusOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Gate In Status",
+        "tags": [
+          "gate-in"
+        ]
+      },
+      "post": {
+        "description": "GATE xác nhận gate-in xe hạ hàng (EXPORT_DROP, EMPTY_DROP) ở làn IN đang chọn:\nlượt sang GATE_IN_PENDING, MIS tạo lệnh hạ bãi và xin ô (bộ tối ưu, hết hạn thì\nluật dự phòng). Trả `stage` (WAITING_OPTIMIZER); G2 hỏi lặp\nGET /api/gate/truck-visits/{code}/gate-in tới khi PLACED hoặc NO_FEASIBLE_SLOT.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông tạo lệnh thứ hai (mã lượt so theo dạng chuẩn: khác hoa thường, khoảng trắng\nvẫn là cùng yêu cầu); cùng key, body khác: 422 IDEMPOTENCY_MISMATCH. Không có lượt:\n404. Sai hình thức (biển số, tên tài xế, số container, seal): 422 VALIDATION_ERROR\nkèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409 GATE_LANE_REQUIRED. Lượt không\nphải hạ hàng hoặc không ở APPROVED: 409 TRUCK_VISIT_NOT_OPEN. Số container hoặc seal\nlệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch). `photo_ids` rỗng hoặc\ncó ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Container đã\ncó lệnh đang hoạt động: 409 CONTAINER_HAS_ORDER. Chờ khóa quá\nMIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ chối thì không ghi gì.",
+        "operationId": "confirm_gate_in",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GateInConfirmIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateInStatusOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Confirm Gate In",
+        "tags": [
+          "gate-in"
         ]
       }
     },

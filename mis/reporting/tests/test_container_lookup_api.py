@@ -20,8 +20,11 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.test import Client
 from django.utils import timezone
 
+from mis.audit import services as audit_services
 from mis.audit.models import OperationEvent
 from mis.audit.rules.events import EventCause
+from mis.audit.rules.events import EventKind
+from mis.audit.rules.events import EventOrder
 from mis.audit.rules.events import YardExit
 from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_vessel_visit
@@ -346,6 +349,48 @@ def test_lifecycle_place_move_remove_to_vessel():
     # Sổ không trả tác nhân hay mã lời gọi.
     assert "actor" not in str(item)
     assert "correlation" not in str(item)
+
+
+def test_gate_in_then_place_lists_the_gate_milestone_without_slots():
+    """Story 5.4 phần A: xe vào cổng (GATE_IN, mốc không ô) rồi lệnh hạ bãi đặt
+    container (PLACE); sổ trả đúng thứ tự, GATE_IN không có ô nguồn, ô đích."""
+    create_default_blocks()
+    container = visit(NUMBER, vgm_kg=20_000)
+    run(
+        lambda: audit_services.record_event(
+            SYSTEM,
+            kind=EventKind.GATE_IN,
+            cause=EventCause.ORDER,
+            container_id=container.pk,
+            container_number=container.number,
+            order=EventOrder(
+                order_id=1,
+                order_kind="YARD_IN",
+                equipment_id=None,
+                suggestion_source="FALLBACK",
+            ),
+        ),
+    )
+    run(
+        lambda: yard_services.place(
+            SYSTEM,
+            container_id=container.pk,
+            slot=Slot.parse("F5-31-1-1"),
+            cause=EventCause.SEED,
+        ),
+    )
+
+    [item] = get(f"/{NUMBER}")["visits"]
+
+    events = item["events"]
+    assert all(set(event) == EVENT_KEYS for event in events)
+    assert [event["kind"] for event in events] == ["GATE_IN", "PLACE"]
+    gate_in, place = events
+    assert (gate_in["src"], gate_in["dst"], gate_in["exit_via"]) == (None, None, None)
+    assert gate_in["cause"] == "ORDER"
+    assert gate_in["suggestion_source"] == "FALLBACK"
+    assert place["dst"]["code"] == "F5-31-1-1"
+    assert item["slot"]["code"] == "F5-31-1-1"
 
 
 def test_events_belong_to_their_own_visit():

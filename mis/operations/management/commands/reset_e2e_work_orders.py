@@ -32,6 +32,7 @@ from django.db.models import Q
 
 from mis.common.actors import SYSTEM
 from mis.common.entrypoint import entrypoint
+from mis.common.entrypoint import require_transaction
 from mis.operations import services
 from mis.operations.management.e2e import CONTAINER_PREFIXES
 from mis.operations.models import OrderDependency
@@ -52,9 +53,17 @@ def _e2e_containers() -> Q:
 @entrypoint
 def clear_e2e_work_orders() -> list[str]:
     """Hủy rồi xóa mọi lệnh của lượt container e2e; trả mã các lệnh đã xóa, sắp tăng."""
+    return delete_orders_core(_e2e_containers())
+
+
+def delete_orders_core(condition: Q) -> list[str]:
+    """Bước 1-3 của docstring module cho các lệnh khớp `condition` (mọi trạng thái;
+    hàm lõi, bên gọi mở transaction; `reset_e2e_gate_transactions` dùng cho lệnh cổng
+    của lượt xe e2e, sau khi đã khóa và xóa lượt). Trả mã các lệnh đã xóa, sắp tăng."""
+    require_transaction()
     rows = list(
         WorkOrder.objects.select_for_update(of=("self",))
-        .filter(_e2e_containers())
+        .filter(condition)
         .order_by("pk")
         .values_list("pk", "code"),
     )

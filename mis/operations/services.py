@@ -85,6 +85,12 @@ RTG bảo trì thì lệnh của nó (kể cả gán tay, bỏ pin) mất RTG ho
 trách block; RTG về hoạt động hay block đổi RTG thì lệnh đã phát hành không gán tay
 nhận RTG mới. Mỗi lệnh đổi một nhật ký `WORK_ORDER_RTG_RECOMPUTE`; lần đổi RTG cũng
 xóa `target_change`.
+
+Lệnh cổng của gate-in hạ hàng (story 5.4 phần A): `gate` gọi `create_gate_order_core`
+(lệnh `YARD_IN` `origin = GATE` kèm job GATE_ORDER), `mark_gated_in_core`
+(`WorkOrder.gated_in_at`, hạng 2 của hàng đợi), `cancel_gate_order_core` (MIS hủy với
+lý do `NO_FEASIBLE_SLOT`), `gate_order_progress` (tiến độ job cho G2) và
+`register_gate_order_applier`. Cabin "Hoàn thành" lệnh `YARD_IN` gọi `yard.place`.
 """
 
 from __future__ import annotations
@@ -140,6 +146,7 @@ from mis.operations.rules import inventory_correction as correction_rules
 from mis.operations.rules import queue as queue_rules
 from mis.operations.rules import shift_assignment as assignment_rules
 from mis.operations.rules import work_order as order_rules
+from mis.optimization import realtime
 from mis.optimization import services as optimization_services
 from mis.optimization.rules.fallback import FALLBACK_VERSION
 from mis.optimization.rules.job import JobKind
@@ -151,6 +158,7 @@ from mis.yard.rules.hc import ClaimKind
 from mis.yard.rules.hc import HcCode
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from collections.abc import Iterable
     from collections.abc import Mapping
     from collections.abc import Sequence
@@ -2060,6 +2068,7 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     action: str,
     reason: str,
     start: bool = False,
+    extra_after: Mapping[str, object] | None = None,
 ) -> OrderOutcome:
     """Chuyển trạng thái đã khóa và kiểm `version`: luật chuyển (409
     `INVALID_TRANSITION` kèm câu nêu hai trạng thái), `suspended_from`, `version` + 1,
@@ -2070,7 +2079,9 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     nhật ký; rồi tạm dừng lệnh `orphaned` với `HC_2`, và lệnh vừa kết thúc thì gỡ mọi
     mục `CASCADE` của nó ở lệnh khác. Vào `DONE`/`CANCELLED` cũng xóa `target_change`
     (story 4.8). Vào `CANCELLED` thì lệnh không còn job hiện hành (`current_job_id`
-    rỗng, story 5.2 phần B): job đang chạy của nó chỉ được đánh dấu `SUPERSEDED_JOB`."""
+    rỗng, story 5.2 phần B): job đang chạy của nó chỉ được đánh dấu `SUPERSEDED_JOB`.
+    `extra_after`: các khóa thêm vào `after` của nhật ký (vd. mã lý do khi MIS tự hủy
+    lệnh cổng, story 5.4 phần A)."""
     current = order_rules.OrderStatus(order.status)
     suspended_from = (
         None
@@ -2116,7 +2127,7 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
         object_id=order.pk,
         object_code=order.code,
         before=before,
-        after=_audit_state(order),
+        after={**_audit_state(order), **(extra_after or {})},
         reason=reason,
     )
     run = _suspend_orphaned(actor, order, orphaned)
@@ -2852,9 +2863,9 @@ def _queue_items(
     orders: Sequence[WorkOrder],
 ) -> list[queue_rules.QueueItem]:
     """Dữ kiện hàng đợi của các lệnh: cut-off của chuyến tàu của container cho lệnh
-    `LOAD` (`Container.vessel_visit`, hai câu SQL dù bao nhiêu lệnh). `gated_in_at` luôn
-    None ở Epic 4: `operations` không import `gate`, và lượt xe chưa có giờ gate-in;
-    Epic 5 cấp trường này."""
+    `LOAD` (`Container.vessel_visit`, hai câu SQL dù bao nhiêu lệnh). `gated_in_at` đọc
+    từ `WorkOrder.gated_in_at` (story 5.4 phần A: `gate` ghi qua `mark_gated_in_core`
+    khi áp dụng job GATE_ORDER giữ được ô; `operations` không import `gate`)."""
     loads = [
         order.container_id
         for order in orders
@@ -2876,7 +2887,7 @@ def _queue_items(
                 and order.container_id in visits
                 else None
             ),
-            gated_in_at=None,
+            gated_in_at=order.gated_in_at,
         )
         for order in orders
     ]
@@ -3287,12 +3298,15 @@ def complete_core(
     4. giá trị bảo vệ lệch: 409 `TARGET_CHANGED`;
     4b. ô đích đã đổi mà Lái RTG chưa bấm "Đã xem" (`target_change` còn; story 4.8):
        409 `TARGET_NOT_ACKED`;
-    5. loại lệnh khác `TRANSFER` (Epic 4): 409 `INVALID_TRANSITION` kèm câu;
-    6. `yard.move(holder_order_id=lệnh, cause=ORDER, order=EventOrder(...))`: claim
-       `RESERVED` ở ô đích thành `OCCUPIED`, đúng một OperationEvent `MOVE` (`order_id`,
-       `order_kind`, `equipment_id` là RTG, `suggestion_source` là `target_source`,
-       `fallback_version` của lệnh khi ô đích từ luật dự phòng); vi phạm HC lúc này:
-       409 `HC_VIOLATION`;
+    5. loại lệnh ngoài `COMPLETABLE_KINDS` (`TRANSFER`, `YARD_IN`): 409
+       `INVALID_TRANSITION` kèm câu;
+    6. `TRANSFER`: `yard.move(holder_order_id=lệnh, cause=ORDER,
+       order=EventOrder(...))`; `YARD_IN` (story 5.4 phần A): `yard.place(...)` cùng
+       tham số, container
+       `EXPECTED` thành `IN_YARD`. Claim `RESERVED` ở ô đích thành `OCCUPIED`, đúng một
+       OperationEvent (`MOVE` hay `PLACE`; `order_id`, `order_kind`, `equipment_id` là
+       RTG, `suggestion_source` là `target_source`, `fallback_version` của lệnh khi ô
+       đích từ luật dự phòng); vi phạm HC lúc này: 409 `HC_VIOLATION`;
     7. `DONE` qua `_apply_transition` (xóa lý do, gỡ đánh dấu lấy đi, gỡ `CASCADE`),
        nhật ký `WORK_ORDER_COMPLETE`;
     8. lệnh có claim `RESERVED` mất chỗ tựa ở ô nguồn (`orphaned` của `move`) bị tạm
@@ -3318,22 +3332,33 @@ def complete_core(
     slot = _target_slot(order)
     if slot is None or order.rtg_id is None:
         raise DomainError(ErrorCode.INVALID_TRANSITION, TARGET_MISSING)
-    placement = yard_services.move(
-        actor,
-        container_id=order.container_id,
-        target=slot,
-        cause=EventCause.ORDER,
-        holder_order_id=order.pk,
-        order=EventOrder(
-            order_id=order.pk,
-            order_kind=kind.value,
-            equipment_id=order.rtg_id,
-            suggestion_source=order.target_source,
-            fallback_version=(
-                None if order.fallback_version is None else str(order.fallback_version)
-            ),
+    event_order = EventOrder(
+        order_id=order.pk,
+        order_kind=kind.value,
+        equipment_id=order.rtg_id,
+        suggestion_source=order.target_source,
+        fallback_version=(
+            None if order.fallback_version is None else str(order.fallback_version)
         ),
     )
+    if kind is order_rules.OrderKind.YARD_IN:
+        placement = yard_services.place(
+            actor,
+            container_id=order.container_id,
+            slot=slot,
+            cause=EventCause.ORDER,
+            holder_order_id=order.pk,
+            order=event_order,
+        )
+    else:
+        placement = yard_services.move(
+            actor,
+            container_id=order.container_id,
+            target=slot,
+            cause=EventCause.ORDER,
+            holder_order_id=order.pk,
+            order=event_order,
+        )
     outcome = _apply_transition(
         actor,
         order,
@@ -4806,9 +4831,18 @@ def _record_fallback(job: JobState, result: JobApplication) -> None:
     )
 
 
-def apply_job_outcome(order_id: int, job_id: int) -> JobApplication | None:
+def apply_job_outcome(
+    order_id: int,
+    job_id: int,
+    *,
+    place: bool = True,
+) -> JobApplication | None:
     """Áp dụng kết quả của job `SINGLE` lên lệnh (hàm lõi; `apply_job` của
     `worker-realtime` và gate ở story 5.4 gọi). Trả None khi job đã áp dụng.
+
+    `place=False` (gate: lượt xe của lệnh cổng không còn `GATE_IN_PENDING`): không thử
+    ô nào, chỉ đóng job như bước 2 (`SUPERSEDED_JOB`, lệnh và claim không đổi) để
+    `worker-realtime` không nhận lại job mãi.
 
     1. Khóa dòng lệnh, rồi dòng job (`optimization.lock_for_apply`; AD-28: WorkOrder →
        job → block → Container). Job đã áp dụng: None, không ghi gì. Job không phải của
@@ -4846,7 +4880,8 @@ def apply_job_outcome(order_id: int, job_id: int) -> JobApplication | None:
         msg = f"Job {job.code} loại {job.kind}: chỉ áp dụng job SINGLE lên lệnh."
         raise ValueError(msg)
     if (
-        order is None
+        not place
+        or order is None
         or order.status != order_rules.OrderStatus.PLANNING
         or order.current_job_id != job.id
     ):
@@ -4864,3 +4899,155 @@ def apply_job(job_id: int, subject_id: int) -> JobApplication | None:
     """Vỏ `@entrypoint` của `apply_job_outcome` (`Applier.apply` của chủ thể `ORDER`,
     `subject_id` là id lệnh)."""
     return apply_job_outcome(subject_id, job_id)
+
+
+# ---------------------------------------------------------------------------
+# Lệnh cổng của gate-in hạ hàng (FR-07, FR-09, NFR-11; story 5.4 phần A). `gate` gọi
+# các hàm dưới (`operations` không import `gate`); `gate` không import `optimization`,
+# nên đăng ký applier GATE_ORDER và đọc tiến độ job cũng đi qua đây.
+# ---------------------------------------------------------------------------
+
+# Nhật ký khi MIS tự hủy lệnh cổng không còn ô (khóa thêm vào `after`).
+GATE_ORDER_CANCEL_CODE_KEY = "reason_code"
+
+
+@dataclass(frozen=True, slots=True)
+class GateOrderStart:
+    """Lệnh cổng vừa tạo kèm job GATE_ORDER của nó."""
+
+    order_id: int
+    order_code: str
+    job_id: int
+    job_code: str
+
+
+@dataclass(frozen=True, slots=True)
+class GateOrderProgress:
+    """Tiến độ của lệnh cổng cho endpoint trạng thái gate-in (chỉ đọc).
+
+    `job_gave_up`: job hiện hành đã quá hạn hoặc bộ tối ưu báo không giải được
+    (`EXPIRED`, `FAILED`); `fallback_ready`: job hiện hành đã có gợi ý dự phòng cho
+    container (cả hai False khi lệnh không còn job hiện hành); `target`, `source`,
+    `rtg_id`, `rtg_code`: ô đích, nguồn ô đích, RTG của lệnh (None khi chưa có)."""
+
+    order_id: int
+    order_code: str
+    status: order_rules.OrderStatus
+    job_gave_up: bool
+    fallback_ready: bool
+    target: Slot | None
+    source: order_rules.TargetSource | None
+    rtg_id: int | None
+    rtg_code: str | None
+
+
+def create_gate_order_core(actor: Actor, container_id: int) -> GateOrderStart:
+    """Tạo lệnh `YARD_IN` (`origin = GATE`) ở `PLANNING` cho container của lượt xe vừa
+    xác nhận gate-in, rồi job `SINGLE` chủ thể `GATE_ORDER` xin ô đích (hàm lõi; gate
+    gọi sau khi đã khóa dòng TruckVisit, đúng thứ tự khóa toàn cục).
+
+    Lỗi giữ nguyên của `create_order_core` (container đã có lệnh đang hoạt động: 409
+    `CONTAINER_HAS_ORDER`) và `create_placement_job_core`."""
+    require_transaction()
+    outcome = create_order_core(
+        actor,
+        order_rules.OrderKind.YARD_IN,
+        container_id,
+        order_rules.OrderOrigin.GATE,
+    )
+    job = create_placement_job_core(outcome.order.id, SubjectKind.GATE_ORDER)
+    return GateOrderStart(
+        order_id=outcome.order.id,
+        order_code=outcome.order.code,
+        job_id=job.id,
+        job_code=job.code,
+    )
+
+
+def _refuse_non_gate(order: WorkOrder) -> WorkOrder:
+    """Lệnh không phải lệnh cổng là ValueError (lỗi của bên gọi)."""
+    if order.origin != order_rules.OrderOrigin.GATE.value:
+        msg = f"Lệnh {order.code} không phải lệnh cổng (origin {order.origin})."
+        raise ValueError(msg)
+    return order
+
+
+def mark_gated_in_core(order_id: int, at: datetime) -> None:
+    """Ghi lúc xe của lệnh cổng qua cổng vào (`WorkOrder.gated_in_at`, hạng 2 của hàng
+    đợi). Khóa dòng lệnh (404 khi không có); lệnh không phải lệnh cổng là ValueError."""
+    require_transaction()
+    order = _refuse_non_gate(_lock_order_row(order_id))
+    order.gated_in_at = at
+    _save(order, "gated_in_at")
+
+
+def cancel_gate_order_core(order_id: int) -> WorkOrderView:
+    """MIS tự hủy lệnh cổng khi áp dụng job không giữ được ô (tác nhân SYSTEM).
+
+    Khóa như `cancel_order_core` (lệnh, block, Container); không kiểm `version` (MIS
+    hủy ngay trong lần áp dụng đang giữ khóa lệnh). `CANCELLED` qua `_apply_transition`
+    (nhả claim, xóa lý do, `current_job_id` rỗng), nhật ký `WORK_ORDER_CANCEL` với lý do
+    là câu của `NO_FEASIBLE_SLOT` và `after.reason_code = NO_FEASIBLE_SLOT`. Lệnh không
+    phải lệnh cổng là ValueError; lệnh đã kết thúc: 409 `INVALID_TRANSITION`."""
+    require_transaction()
+    order = _refuse_non_gate(_lock_order(order_id))
+    reason = order_rules.Reason(code=order_rules.ReasonCode.NO_FEASIBLE_SLOT)
+    outcome = _apply_transition(
+        SYSTEM,
+        order,
+        order_rules.OrderStatus.CANCELLED,
+        action=ACTION_WORK_ORDER_CANCEL,
+        reason=f"{queue_rules.reason_text(reason)}.",
+        extra_after={GATE_ORDER_CANCEL_CODE_KEY: reason.code.value},
+    )
+    return outcome.order
+
+
+def gate_order_progress(order_id: int) -> GateOrderProgress | None:
+    """Tiến độ của lệnh cổng (chỉ đọc, không khóa); None khi không có lệnh."""
+    order = WorkOrder.objects.filter(pk=order_id).first()
+    if order is None:
+        return None
+    job_gave_up = False
+    fallback_ready = False
+    if order.current_job_id is not None:
+        job = optimization_services.get_job(order.current_job_id)
+        job_gave_up = job.status in {JobStatus.EXPIRED, JobStatus.FAILED}
+        fallback_ready = (
+            optimization_services.find_suggestion(
+                job.id,
+                order.container_id,
+                SuggestionSource.FALLBACK,
+            )
+            is not None
+        )
+    rtg_code = None
+    if order.rtg_id is not None:
+        rtg = catalog_services.equipment_by_ids([order.rtg_id]).get(order.rtg_id)
+        rtg_code = None if rtg is None else rtg.code
+    return GateOrderProgress(
+        order_id=order.pk,
+        order_code=order.code,
+        status=order_rules.OrderStatus(order.status),
+        job_gave_up=job_gave_up,
+        fallback_ready=fallback_ready,
+        target=_target_slot(order),
+        source=(
+            None
+            if order.target_source is None
+            else order_rules.TargetSource(order.target_source)
+        ),
+        rtg_id=order.rtg_id,
+        rtg_code=rtg_code,
+    )
+
+
+def register_gate_order_applier(apply: Callable[[int, int], object]) -> None:
+    """Đăng ký cách áp dụng job chủ thể `GATE_ORDER` cho `worker-realtime` (gọi từ
+    `gate.apps.ready()`; `gate` không import được `optimization`). Container cần xếp
+    là container của lệnh cổng (`placement_containers`); `apply(job_id, order_id)` là
+    vỏ `@entrypoint` của `gate`."""
+    realtime.register(
+        SubjectKind.GATE_ORDER,
+        realtime.Applier(containers=placement_containers, apply=apply),
+    )

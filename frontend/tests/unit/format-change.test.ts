@@ -13,6 +13,10 @@ const common = JSON.parse(readFileSync(new URL('../../src/i18n/vi/common.json', 
     objectTypes: LabelMap
     fields: LabelMap
     laneFields: LabelMap
+    truckVisitFields: LabelMap
+    truckVisitStatuses: LabelMap
+    laneAttemptKinds: LabelMap
+    applyOutcomes: LabelMap
     personalFields: LabelMap
     yes: string
     no: string
@@ -20,6 +24,7 @@ const common = JSON.parse(readFileSync(new URL('../../src/i18n/vi/common.json', 
   }
   blocks: { directions: LabelMap; zones: LabelMap }
   gateLane: { directions: LabelMap }
+  queue: { source: LabelMap }
 }
 
 // Nhãn dựng như audit-screen.tsx (ngày giờ và số thay bằng hàm đơn giản: không phải điều cần kiểm ở đây).
@@ -32,6 +37,15 @@ const LABELS: ChangeLabels = {
   empty: common.audit.empty,
   byObjectType: {
     Lane: { fields: common.audit.laneFields, values: { direction: common.gateLane.directions } },
+    TruckVisit: {
+      fields: common.audit.truckVisitFields,
+      values: {
+        status: common.audit.truckVisitStatuses,
+        outcome: common.audit.applyOutcomes,
+        source: common.queue.source,
+        lane_attempt: common.audit.laneAttemptKinds,
+      },
+    },
   },
   formatDateTime: (value) => `giờ ${value}`,
   formatInteger: (value) => `số ${value}`,
@@ -71,5 +85,38 @@ describe('nhật ký làn cổng', () => {
   test('loại đối tượng không có nhãn riêng dùng nhãn chung; số qua hàm định dạng truyền vào', () => {
     const lines = changeLines({ rows: 6 }, { rows: 1800 }, LABELS, 'constructor')
     assert.deepEqual(lines, [{ key: 'rows', label: 'Số row', before: 'số 6', after: 'số 1800' }])
+  })
+})
+
+// Story 5.4 phần A: nhật ký gate-in của lượt xe (đối tượng TruckVisit, tác nhân GATE hoặc SYSTEM).
+describe('nhật ký gate-in của lượt xe', () => {
+  test('GATE_IN_COMPLETE là "Xe vào cổng (MIS phát hành lệnh cổng)", đối tượng "Lượt xe"', () => {
+    assert.equal(labelOf(common.audit.actions, 'GATE_IN_COMPLETE'), 'Xe vào cổng (MIS phát hành lệnh cổng)')
+    assert.equal(labelOf(common.audit.actions, 'GATE_IN_CONFIRM'), 'Xác nhận gate-in')
+    assert.equal(labelOf(common.audit.objectTypes, 'TruckVisit'), 'Lượt xe')
+  })
+
+  test('TruckVisit: trạng thái, kết quả, nguồn ô theo nhãn; id qua hàm định dạng', () => {
+    const lines = changeLines(
+      { status: 'GATE_IN_PENDING' },
+      { status: 'GATED_IN', order_id: 7, source: 'FALLBACK', outcome: 'PLACED', slot: 'F5-41-1-1' },
+      LABELS,
+      'TruckVisit',
+    )
+    assert.deepEqual(lines, [
+      { key: 'status', label: 'Trạng thái lượt', before: 'Chờ ô', after: 'Đã vào cổng' },
+      { key: 'order_id', label: 'Id lệnh cổng', before: '—', after: 'số 7' },
+      { key: 'source', label: 'Nguồn ô', before: '—', after: 'Dự phòng' },
+      { key: 'outcome', label: 'Kết quả', before: '—', after: common.audit.applyOutcomes.PLACED },
+      { key: 'slot', label: 'Ô đích', before: '—', after: 'F5-41-1-1' },
+    ])
+  })
+
+  test('TruckVisit: không còn ô thì "Lần thử ở làn: Không còn ô hợp lệ", làn giữ nguyên', () => {
+    const lines = changeLines(null, { lane: 'IN-1', lane_attempt: 'NO_FEASIBLE_SLOT' }, LABELS, 'TruckVisit')
+    assert.deepEqual(lines, [
+      { key: 'lane', label: 'Làn', before: '—', after: 'IN-1' },
+      { key: 'lane_attempt', label: 'Lần thử ở làn', before: '—', after: 'Không còn ô hợp lệ' },
+    ])
   })
 })

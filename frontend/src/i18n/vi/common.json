@@ -221,7 +221,10 @@
       "OPTIMIZATION_JOB_FALLBACK": "Dùng luật dự phòng",
       "GATE_PHOTO_UPLOAD": "Tải ảnh gate",
       "GATE_PHOTO_DELETE": "Xóa ảnh gate",
-      "GATE_PHOTO_VIEW_FULL": "Xem ảnh gate"
+      "GATE_PHOTO_VIEW_FULL": "Xem ảnh gate",
+      "GATE_IN_CONFIRM": "Xác nhận gate-in",
+      "GATE_IN_COMPLETE": "Xe vào cổng (MIS phát hành lệnh cổng)",
+      "GATE_IN_NO_FEASIBLE_SLOT": "Không còn ô cho xe vào cổng"
     },
     "objectTypes": {
       "User": "Tài khoản",
@@ -232,7 +235,8 @@
       "ShiftAssignment": "Phân công ca",
       "Lane": "Làn cổng",
       "OptimizationJob": "Job tối ưu",
-      "GatePhoto": "Ảnh gate"
+      "GatePhoto": "Ảnh gate",
+      "TruckVisit": "Lượt xe"
     },
     "fields": {
       "role": "Vai trò",
@@ -264,7 +268,8 @@
       "user_id": "Id tài khoản",
       "username": "Tên đăng nhập",
       "date": "Ngày",
-      "shift": "Ca"
+      "shift": "Ca",
+      "reason_code": "Mã lý do"
     },
     "laneFields": {
       "direction": "Chiều"
@@ -276,6 +281,33 @@
       "fallback_version": "Phiên bản luật dự phòng",
       "outcome": "Kết quả",
       "order_id": "Id lệnh"
+    },
+    "truckVisitFields": {
+      "status": "Trạng thái lượt",
+      "transaction_id": "Id giao dịch",
+      "container_id": "Id lượt container",
+      "lane": "Làn",
+      "photo_ids": "Id ảnh",
+      "order_id": "Id lệnh cổng",
+      "job_id": "Id job tối ưu",
+      "slot": "Ô đích",
+      "source": "Nguồn ô",
+      "rtg_id": "Id RTG",
+      "outcome": "Kết quả",
+      "lane_attempt": "Lần thử ở làn"
+    },
+    "truckVisitStatuses": {
+      "APPROVED": "Đã duyệt",
+      "GATE_IN_PENDING": "Chờ ô",
+      "GATED_IN": "Đã vào cổng",
+      "GATED_OUT": "Đã ra cổng"
+    },
+    "laneAttemptKinds": {
+      "HELD": "Bị giữ",
+      "SEAL_MISMATCH": "Lệch seal",
+      "CONTAINER_MISMATCH": "Lệch số container",
+      "NO_FEASIBLE_SLOT": "Không còn ô hợp lệ",
+      "PICKUP_NOT_DONE": "Chưa lấy xong hàng"
     },
     "fallbackReasons": {
       "EXPIRED": "Job quá hạn",
@@ -1267,6 +1299,7 @@
         "removeTRUCK": "Rời bãi lên xe",
         "remove": "Rời bãi",
         "removeCorrection": "Gỡ khỏi bãi",
+        "gateIn": "Vào cổng",
         "gateOut": "Ra cổng",
         "source": "Nguồn: {{cause}}"
       }

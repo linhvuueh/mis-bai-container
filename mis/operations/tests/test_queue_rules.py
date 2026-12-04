@@ -356,6 +356,12 @@ def test_hc_reason_without_message():
     assert reason_text(Reason(code=ReasonCode.HC_5)) == "Vi phạm HC-5"
 
 
+def test_no_feasible_slot_reason():
+    assert reason_text(Reason(code=ReasonCode.NO_FEASIBLE_SLOT)) == (
+        "Không còn ô hợp lệ cho container"
+    )
+
+
 def test_held_reason_joins_held_reasons():
     reason = Reason(
         code=ReasonCode.HELD,

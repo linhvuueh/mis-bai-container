@@ -81,6 +81,11 @@ class ErrorCode(StrEnum):
     #   ảnh ở trạng thái hiện tại (chỉ APPROVED, GATED_IN); xóa ảnh đã xác nhận làm
     #   bằng chứng gate; 409. INVALID_IMAGE, PHOTO_TOO_LARGE: file tải lên không giải mã
     #   được thành ảnh, hoặc vượt MIS_GATE_PHOTO_MAX_BYTES; 400.
+    # - GATE_IN_MISMATCH, GATE_LANE_REQUIRED, GATE_IN_NOT_STARTED (story 5.4 phần A):
+    #   số container hoặc seal nhập ở cổng khác hồ sơ giao dịch (`details.fields` nêu
+    #   trường lệch); GATE chưa chọn làn hướng vào; hỏi trạng thái gate-in của lượt chưa
+    #   từng xác nhận; 409. PHOTO_REQUIRED: xác nhận gate-in không kèm ảnh nào của chính
+    #   lượt đó, hoặc kèm ảnh không thuộc lượt đó; 422.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
     TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
@@ -102,6 +107,10 @@ class ErrorCode(StrEnum):
     PHOTO_CONFIRMED = "PHOTO_CONFIRMED"
     INVALID_IMAGE = "INVALID_IMAGE"
     PHOTO_TOO_LARGE = "PHOTO_TOO_LARGE"
+    GATE_IN_MISMATCH = "GATE_IN_MISMATCH"
+    PHOTO_REQUIRED = "PHOTO_REQUIRED"
+    GATE_LANE_REQUIRED = "GATE_LANE_REQUIRED"
+    GATE_IN_NOT_STARTED = "GATE_IN_NOT_STARTED"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -171,6 +180,14 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.PHOTO_CONFIRMED: "Ảnh đã được xác nhận làm bằng chứng, không xóa được.",
     ErrorCode.INVALID_IMAGE: "File không phải ảnh đọc được. Chọn ảnh khác.",
     ErrorCode.PHOTO_TOO_LARGE: "Ảnh vượt dung lượng cho phép.",
+    ErrorCode.GATE_IN_MISMATCH: (
+        "Số container hoặc seal không khớp hồ sơ giao dịch. Kiểm tra lại."
+    ),
+    ErrorCode.PHOTO_REQUIRED: (
+        "Thiếu ảnh của lượt xe, hoặc có ảnh không thuộc lượt xe này."
+    ),
+    ErrorCode.GATE_LANE_REQUIRED: "Chọn một làn hướng vào trước khi xác nhận gate-in.",
+    ErrorCode.GATE_IN_NOT_STARTED: "Lượt xe này chưa được xác nhận gate-in.",
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -220,6 +237,10 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.PHOTO_CONFIRMED: HTTPStatus.CONFLICT,
     ErrorCode.INVALID_IMAGE: HTTPStatus.BAD_REQUEST,
     ErrorCode.PHOTO_TOO_LARGE: HTTPStatus.BAD_REQUEST,
+    ErrorCode.GATE_IN_MISMATCH: HTTPStatus.CONFLICT,
+    ErrorCode.PHOTO_REQUIRED: HTTPStatus.UNPROCESSABLE_ENTITY,
+    ErrorCode.GATE_LANE_REQUIRED: HTTPStatus.CONFLICT,
+    ErrorCode.GATE_IN_NOT_STARTED: HTTPStatus.CONFLICT,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 

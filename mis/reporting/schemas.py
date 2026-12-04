@@ -516,7 +516,12 @@ class ContainerEventOut(Schema):
     """Một sự kiện vị trí của lượt. Không có tác nhân hay dữ liệu cá nhân."""
 
     id: int = Field(description="Id sự kiện (thứ tự ghi).")
-    kind: EventKind = Field(description="PLACE (đặt), MOVE (dời), REMOVE (nhấc).")
+    kind: EventKind = Field(
+        description=(
+            "PLACE (đặt), MOVE (dời), REMOVE (nhấc), GATE_IN (qua cổng vào, không "
+            "có ô)."
+        ),
+    )
     cause: EventCause = Field(
         description="Nguồn thao tác: SEED, IMPORT, ORDER, CORRECTION, UNDO.",
     )

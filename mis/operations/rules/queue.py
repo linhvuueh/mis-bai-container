@@ -266,6 +266,14 @@ INCIDENT_TEXTS: Mapping[ReasonCode, str] = {
 }
 INCIDENT_OTHER_TEXT = "Khác: {note}"
 INCIDENT_OTHER_EMPTY = "Khác"
+# MIS tự hủy lệnh cổng vì không còn ô hợp lệ (story 5.4 phần A).
+NO_FEASIBLE_SLOT_TEXT = "Không còn ô hợp lệ cho container"
+# Mã có câu cố định, không phụ thuộc `params`.
+FIXED_TEXTS: Mapping[ReasonCode, str] = {
+    **INCIDENT_TEXTS,
+    ReasonCode.BURIED: BURIED_TEXT,
+    ReasonCode.NO_FEASIBLE_SLOT: NO_FEASIBLE_SLOT_TEXT,
+}
 # Mục "Cần xử lý" của lệnh đã phát hành chưa có RTG.
 NO_RTG_TEXT = "Lệnh chưa có RTG."
 
@@ -278,16 +286,15 @@ def reason_text(reason: Reason) -> str:
     - `CASCADE`: "Chờ lệnh {root_code}";
     - `INCIDENT_SLOT_TAKEN`: "Ô đích đã có container"; `INCIDENT_WRONG_POSITION`:
       "Container không đúng vị trí"; `INCIDENT_OTHER`: "Khác: {note}" (không có ghi
-      chú thì "Khác")."""
+      chú thì "Khác");
+    - `NO_FEASIBLE_SLOT`: "Không còn ô hợp lệ cho container"."""
     params = reason.params
     code = ReasonCode(reason.code)
-    if code in INCIDENT_TEXTS:
-        return INCIDENT_TEXTS[code]
+    if code in FIXED_TEXTS:
+        return FIXED_TEXTS[code]
     if code is ReasonCode.INCIDENT_OTHER:
         note = str(params.get("note") or "").strip()
         return INCIDENT_OTHER_TEXT.format(note=note) if note else INCIDENT_OTHER_EMPTY
-    if code is ReasonCode.BURIED:
-        return BURIED_TEXT
     if code is ReasonCode.CASCADE:
         root_code = str(params.get("root_code") or "")
         return CASCADE_TEXT.format(code=root_code) if root_code else CASCADE_UNKNOWN

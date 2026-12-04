@@ -23,6 +23,7 @@ from mis.containers.tests.factories import create_container
 from mis.gate import models
 from mis.gate.models import GateTransaction
 from mis.gate.models import TruckVisit
+from mis.gate.rules import gate_in as gate_in_rules
 from mis.gate.rules import photos as photo_rules
 from mis.gate.rules import transaction as rules
 from mis.identity.tests.factories import UserFactory
@@ -49,6 +50,17 @@ def test_model_literals_match_the_rules():
     assert visit_rules.MAX_TEMPERATURE_C == models.MAX_TEMPERATURE_C
     assert tuple(photo_rules.PhotoSource) == models.PHOTO_SOURCES
     assert photo_rules.STORAGE_NAME_MAX_LENGTH == models.PHOTO_STORAGE_NAME_MAX_LENGTH
+    # Gate-in (story 5.4 phần A).
+    assert tuple(sorted(models.GATED_STATUSES)) == (
+        rules.TruckVisitStatus.GATED_IN,
+        rules.TruckVisitStatus.GATED_OUT,
+    )
+    assert gate_in_rules.LANE_CODE_MAX_LENGTH == models.LANE_CODE_MAX_LENGTH
+    assert gate_in_rules.PLATE_NO_MAX_LENGTH == models.PLATE_NO_MAX_LENGTH
+    assert gate_in_rules.DRIVER_NAME_MAX_LENGTH == models.DRIVER_NAME_MAX_LENGTH
+    assert gate_in_rules.SEAL_OBSERVED_MAX_LENGTH == models.SEAL_NO_MAX_LENGTH
+    assert tuple(gate_in_rules.LaneAttemptKind) == models.LANE_ATTEMPT_KINDS
+    assert tuple(gate_in_rules.LaneAttemptStatus) == models.LANE_ATTEMPT_STATUSES
 
 
 def create_row(**values: Any) -> GateTransaction:

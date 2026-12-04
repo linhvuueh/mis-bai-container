@@ -159,6 +159,8 @@ def test_reason_codes():
         "INCIDENT_SLOT_TAKEN",
         "INCIDENT_WRONG_POSITION",
         "INCIDENT_OTHER",
+        # MIS tự hủy lệnh cổng (story 5.4 phần A).
+        "NO_FEASIBLE_SLOT",
     }
     assert hc_reason_code("HC-5") is ReasonCode.HC_5
 
@@ -283,15 +285,15 @@ def test_complete_only_from_in_progress():
 
 
 @pytest.mark.parametrize("kind", list(OrderKind), ids=str)
-def test_only_transfer_completes_at_the_cabin_in_epic_4(kind):
+def test_only_transfer_and_yard_in_complete_at_the_cabin(kind):
     error = complete_kind_error(kind)
 
-    if kind is OrderKind.TRANSFER:
+    if kind in {OrderKind.TRANSFER, OrderKind.YARD_IN}:
         assert error is None
     else:
         assert error == (
             f"Lệnh {kind.label} chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh "
-            "Dời container."
+            "Dời container và Hạ bãi."
         )
 
 

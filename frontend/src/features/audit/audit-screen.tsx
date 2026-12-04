@@ -217,6 +217,17 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
           outcome: t('audit.applyOutcomes', { returnObjects: true }) as LabelMap,
         },
       },
+      // Nhật ký gate-in của lượt xe (story 5.4 phần A): trạng thái lượt, kết quả áp dụng job, nguồn ô
+      // và loại lần thử ở làn là mã; id, làn, ô giữ nguyên.
+      TruckVisit: {
+        fields: t('audit.truckVisitFields', { returnObjects: true }) as LabelMap,
+        values: {
+          status: t('audit.truckVisitStatuses', { returnObjects: true }) as LabelMap,
+          outcome: t('audit.applyOutcomes', { returnObjects: true }) as LabelMap,
+          source: t('queue.source', { returnObjects: true }) as LabelMap,
+          lane_attempt: t('audit.laneAttemptKinds', { returnObjects: true }) as LabelMap,
+        },
+      },
     },
     formatDateTime,
     formatInteger,

@@ -685,7 +685,8 @@ class CabinReasonOut(Schema):
     code: ReasonCode = Field(
         description=(
             "Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8 (sự cố cabin: "
-            "INCIDENT_SLOT_TAKEN, INCIDENT_WRONG_POSITION, INCIDENT_OTHER)."
+            "INCIDENT_SLOT_TAKEN, INCIDENT_WRONG_POSITION, INCIDENT_OTHER; lệnh cổng "
+            "bị hủy: NO_FEASIBLE_SLOT)."
         ),
     )
     message: str = Field(description="Câu tiếng Việt của lý do.")

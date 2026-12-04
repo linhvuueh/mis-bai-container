@@ -32,8 +32,8 @@ export interface Milestone {
 }
 
 /** Dòng thời gian của một lượt, cũ trước: "Tạo lượt", rồi mỗi sự kiện vị trí theo thứ tự ghi
- *  (PLACE "Vào bãi tại …", MOVE "Dời … → …", REMOVE "Rời bãi lên tàu/xe", REMOVE do sửa tồn bãi "Gỡ khỏi
- *  bãi"), và với lượt đã rời qua GATE thì mốc cuối "Ra cổng" (máy chủ chưa ghi giờ ra cổng). Lượt có sự
+ *  (GATE_IN "Vào cổng" (story 5.4 phần A), PLACE "Vào bãi tại …", MOVE "Dời … → …", REMOVE "Rời bãi lên
+ *  tàu/xe", REMOVE do sửa tồn bãi "Gỡ khỏi bãi"), và với lượt đã rời qua GATE thì mốc cuối "Ra cổng" (máy chủ chưa ghi giờ ra cổng). Lượt có sự
  *  kiện REMOVE cuối mang nguồn CORRECTION (gỡ khỏi bãi do sửa tồn bãi; máy chủ vẫn ghi lượt rời qua cổng,
  *  story 4.9 phần A) không có mốc "Ra cổng": container không thật sự qua cổng. */
 export function timelineOf(t: TFunction, visit: ContainerVisitOut): Milestone[] {
@@ -74,5 +74,7 @@ function eventLabel(t: TFunction, event: ContainerEventOut): string {
       if (event.exit_via === 'VESSEL') return t('containers.detail.timeline.removeVESSEL')
       if (event.exit_via === 'TRUCK') return t('containers.detail.timeline.removeTRUCK')
       return t('containers.detail.timeline.remove')
+    case 'GATE_IN':
+      return t('containers.detail.timeline.gateIn')
   }
 }

@@ -8,7 +8,11 @@ ghi (ValueError, lỗi lập trình) khi danh sách không rỗng, trước INSE
 
 Hình dạng theo `kind` (CSDL giữ lại cùng luật):
 - PLACE: chỉ ô đích; MOVE: ô nguồn và ô đích; REMOVE: chỉ ô nguồn, có `exit_via`.
-- `cause = ORDER`: có `order_id`, `order_kind`, `equipment_id`.
+- Mốc cổng (`MILESTONE_KINDS`, story 5.4 phần A): GATE_IN (sau này GATE_OUT) ghi lúc
+  container qua cổng, không đổi vị trí: không có ô nào, không có `exit_via`. Gộp sự
+  kiện ra claim (`yard.rules.replay.occupancy`) bỏ qua các loại này.
+- `cause = ORDER`: có `order_id`, `order_kind`, và `equipment_id` (trừ mốc cổng: lệnh
+  cổng có thể chưa có RTG).
 - `cause = UNDO` khi và chỉ khi có `reverses_id` (sự kiện bị hoàn tác).
 
 Sổ không chứa dữ liệu cá nhân: không có cột chữ tự do. `order_kind`,
@@ -35,6 +39,14 @@ class EventKind(StrEnum):
     PLACE = "PLACE"
     MOVE = "MOVE"
     REMOVE = "REMOVE"
+    GATE_IN = "GATE_IN"
+
+
+# Loại đổi vị trí (gộp ra claim) và loại mốc cổng (không có ô; story 5.4 phần A).
+POSITION_KINDS: frozenset[EventKind] = frozenset(
+    {EventKind.PLACE, EventKind.MOVE, EventKind.REMOVE},
+)
+MILESTONE_KINDS: frozenset[EventKind] = frozenset({EventKind.GATE_IN})
 
 
 class EventCause(StrEnum):
@@ -75,15 +87,15 @@ class EventSlot:
 class EventOrder:
     """Lệnh gây ra thao tác (bắt buộc khi `cause = ORDER`; Epic 4 truyền vào).
 
-    - `order_kind`: loại lệnh dạng mã (vd. `GATE_IN`, `VESSEL_LOAD`).
-    - `equipment_id`: thiết bị thực hiện (id trơn).
+    - `order_kind`: loại lệnh dạng mã (vd. `YARD_IN`, `VESSEL_LOAD`).
+    - `equipment_id`: thiết bị thực hiện (id trơn); chỉ mốc cổng được để None.
     - `suggestion_source`: nguồn gợi ý ô (vd. `OPTIMIZER`, `FALLBACK`, `MANUAL`).
     - `fallback_version`: phiên bản luật dự phòng đã gợi ý ô (vd. `1`).
     """
 
     order_id: int
     order_kind: str
-    equipment_id: int
+    equipment_id: int | None
     suggestion_source: str | None = None
     fallback_version: str | None = None
 
@@ -130,7 +142,11 @@ def _token_problems(name: str, value: str | None) -> list[str]:
     return []
 
 
-def _order_problems(cause: EventCause, order: EventOrder | None) -> list[str]:
+def _order_problems(
+    kind: EventKind,
+    cause: EventCause,
+    order: EventOrder | None,
+) -> list[str]:
     if order is None:
         if cause == EventCause.ORDER:
             return ["cause ORDER phải có order (order_id, order_kind, equipment_id)."]
@@ -138,6 +154,8 @@ def _order_problems(cause: EventCause, order: EventOrder | None) -> list[str]:
     problems = _token_problems("order_kind", order.order_kind)
     if not order.order_kind:
         problems.append("order_kind không được rỗng.")
+    if order.equipment_id is None and kind not in MILESTONE_KINDS:
+        problems.append(f"{kind} có lệnh phải có equipment_id.")
     problems.extend(_token_problems("suggestion_source", order.suggestion_source))
     problems.extend(_token_problems("fallback_version", order.fallback_version))
     return problems
@@ -170,7 +188,7 @@ def check_event(  # noqa: PLR0913 (đủ các phần của một sự kiện, g�
         problems.append(
             f"Số container '{container_number}' phải liền, viết hoa, 11 ký tự.",
         )
-    problems.extend(_order_problems(cause, order))
+    problems.extend(_order_problems(kind, cause, order))
     if (cause == EventCause.UNDO) != (reverses_id is not None):
         problems.append(
             "cause UNDO phải có reverses_id (sự kiện bị hoàn tác), và chỉ UNDO có "

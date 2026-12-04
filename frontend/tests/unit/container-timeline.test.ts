@@ -127,6 +127,22 @@ describe('timelineOf', () => {
     const inYard = timelineOf(t, visit([PLACED], { stage: 'IN_YARD', exit_via: null, slot: slot('F5-31-2-3') }))
     assert.deepEqual(inYard.map((item) => item.key), ['created', 'event-1'])
   })
+
+  test('xe vào cổng (GATE_IN, story 5.4) rồi vào bãi: mốc "Vào cổng" không ô, rồi "Vào bãi tại …"', () => {
+    const milestones = timelineOf(
+      t,
+      visit(
+        [event(1, { kind: 'GATE_IN', cause: 'ORDER' }), event(2, { kind: 'PLACE', cause: 'ORDER', dst: slot('F5-41-1-1') })],
+        { stage: 'IN_YARD', exit_via: null, slot: slot('F5-41-1-1') },
+      ),
+    )
+    assert.deepEqual(
+      milestones.map((item) => item.label),
+      [words.created, 'Vào cổng', 'Vào bãi tại F5-41-1-1'],
+    )
+    assert.equal(words.gateIn, 'Vào cổng')
+    assert.equal(milestones[1].source, causes.ORDER)
+  })
 })
 
 describe('removedByCorrection', () => {

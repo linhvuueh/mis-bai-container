@@ -64,6 +64,19 @@ sau commit (`transaction.on_commit`):
 Gắn ảnh chính thức lúc xác nhận gate-in thuộc story 5.4. Nhật ký chỉ có `photo_id`,
 `truck_visit` (mã `LX-`), `source`: không biển số, tên tài xế hay đường dẫn file.
 
+Gate-in xe hạ hàng (story 5.4 phần A; AD-24):
+- `confirm_gate_in` (lõi `confirm_gate_in_core`, GATE): dưới `SET LOCAL lock_timeout`,
+  kiểm làn IN, lượt `APPROVED` hạ hàng, số container và seal khớp, ảnh của lượt; gắn
+  ảnh chính thức, tạo lệnh `YARD_IN` kèm job `GATE_ORDER` (qua `operations`), lượt
+  `GATE_IN_PENDING`. Biển số, tên tài xế, seal nhập chỉ lưu trên TruckVisit.
+- `complete_gate_in` (lõi `complete_gate_in_core`): applier `GATE_ORDER` của
+  `worker-realtime` (đăng ký ở `GateConfig.ready()` qua
+  `operations.register_gate_order_applier`); khóa lượt rồi gọi
+  `operations.apply_job_outcome`: giữ được ô thì lượt `GATED_IN` + OperationEvent
+  `GATE_IN`; không còn ô thì MIS hủy lệnh, lượt về `APPROVED`, mở LaneAttempt
+  `NO_FEASIBLE_SLOT`.
+- `gate_in_status` (GATE, Điều độ/Quản trị): `stage` cho G2 hỏi lặp.
+
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
 """
@@ -72,6 +85,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import field
 from datetime import timedelta
@@ -83,9 +97,11 @@ from typing import assert_never
 from uuid import uuid4
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 from django.db import IntegrityError
+from django.db import connection
 from django.db import transaction
 from django.db.models import DateTimeField
 from django.db.models import ExpressionWrapper
@@ -95,9 +111,13 @@ from django.db.models.functions import Now
 from django.utils import timezone
 
 from mis.audit import services as audit_services
+from mis.audit.rules.events import EventCause
+from mis.audit.rules.events import EventKind
+from mis.audit.rules.events import EventOrder
 from mis.catalog import services as catalog_services
 from mis.catalog.rules import lane as lane_rules
 from mis.catalog.rules.vessel_visit import visit_code
+from mis.common.actors import SYSTEM
 from mis.common.codes import CodePrefix
 from mis.common.codes import next_code
 from mis.common.entrypoint import entrypoint
@@ -117,12 +137,18 @@ from mis.containers.rules.visit import VisitPurpose
 from mis.gate.models import OPEN_TRANSACTION_UNIQUE
 from mis.gate.models import GatePhoto
 from mis.gate.models import GateTransaction
+from mis.gate.models import LaneAttempt
 from mis.gate.models import TruckVisit
 from mis.gate.rules import facts as facts_rules
+from mis.gate.rules import gate_in as gate_in_rules
 from mis.gate.rules import photos as photo_rules
 from mis.gate.rules import transaction as rules
 from mis.gate.rules.facts import ResolveAlert
 from mis.gate.rules.facts import SetCustoms
+from mis.gate.rules.gate_in import GateInStage
+from mis.gate.rules.gate_in import LaneAttemptKind
+from mis.gate.rules.gate_in import LaneAttemptStatus
+from mis.gate.rules.gate_in import PlacementSource
 from mis.gate.rules.photos import PhotoSource
 from mis.gate.rules.transaction import TransactionKind
 from mis.gate.rules.transaction import TransactionOrdering
@@ -130,9 +156,12 @@ from mis.gate.rules.transaction import TransactionStatus
 from mis.gate.rules.transaction import TruckVisitStatus
 from mis.identity import services as identity_services
 from mis.operations import services as operations_services
+from mis.operations.rules.work_order import OrderKind
+from mis.operations.rules.work_order import TargetSource
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from collections.abc import Iterator
     from datetime import date
     from datetime import datetime
     from decimal import Decimal
@@ -145,6 +174,7 @@ if TYPE_CHECKING:
     from mis.common.actors import Actor
     from mis.common.idempotency import Idempotency
     from mis.common.idempotency import Reply
+    from mis.common.rules.slot import Slot
     from mis.containers.models import Container
     from mis.containers.rules.eligibility import HoldReason
     from mis.gate.rules.facts import FactChange
@@ -1420,3 +1450,448 @@ def purge_unconfirmed_photos() -> int:
     for _, storage_name in expired:
         _remove_file_on_commit(storage_name)
     return len(expired)
+
+
+# ---------------------------------------------------------------------------
+# Gate-in xe hạ hàng (FR-07, FR-09, NFR-11, AD-24; story 5.4 phần A).
+# ---------------------------------------------------------------------------
+
+ACTION_GATE_IN_CONFIRM = "GATE_IN_CONFIRM"
+ACTION_GATE_IN_COMPLETE = "GATE_IN_COMPLETE"
+ACTION_GATE_IN_NO_FEASIBLE_SLOT = "GATE_IN_NO_FEASIBLE_SLOT"
+AUDIT_OBJECT_TRUCK_VISIT = "TruckVisit"
+# Nguồn ô đích của lệnh (`operations`) → nguồn hiển thị ở G2.
+PLACEMENT_SOURCES: dict[TargetSource, PlacementSource] = {
+    TargetSource.SUGGESTION: PlacementSource.MIP,
+    TargetSource.FALLBACK: PlacementSource.FALLBACK,
+    TargetSource.MANUAL: PlacementSource.MANUAL,
+}
+MISMATCH_FIELD_MESSAGE = "Không khớp hồ sơ giao dịch."
+
+
+@dataclass(frozen=True, slots=True)
+class GateInConfirmation:
+    """Dữ liệu GATE gửi lúc xác nhận gate-in (chưa làm sạch)."""
+
+    container_number: str
+    seal_no: str | None
+    plate_no: str
+    driver_name: str
+    photo_ids: list[int]
+
+
+@dataclass(frozen=True, slots=True)
+class GateInStatusView:
+    """Trạng thái gate-in của lượt cho G2 (không biển số, tên tài xế hay seal nhập).
+
+    `order_code`: lệnh cổng hiện có (None khi không có: chưa xác nhận lại sau
+    `NO_FEASIBLE_SLOT`). `slot`, `source`, `rtg_code`: ô, nguồn ô, RTG của lệnh khi có
+    (đủ khi `stage = PLACED`). `gated_in_at`: giờ CSDL lúc giữ được ô."""
+
+    code: str
+    status: TruckVisitStatus
+    stage: GateInStage
+    lane_in: str | None
+    order_code: str | None
+    slot: Slot | None
+    source: PlacementSource | None
+    rtg_code: str | None
+    gated_in_at: datetime | None
+
+
+def _db_now() -> datetime:
+    """Giờ CSDL lúc câu lệnh chạy (`statement_timestamp()`), gọi khi đã giữ khóa."""
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT statement_timestamp()")
+        (now,) = cursor.fetchone()
+    return now
+
+
+@contextmanager
+def _snapshot() -> Iterator[None]:
+    """Các câu đọc trong một transaction REPEATABLE READ READ ONLY (cùng ảnh chụp: lượt,
+    lệnh, job, lần thử khớp nhau). Đã ở trong transaction của bên gọi (vd. test) thì
+    dùng luôn transaction đó: `SET TRANSACTION` chỉ hợp lệ ở câu đầu tiên."""
+    if connection.in_atomic_block:
+        yield
+        return
+    with transaction.atomic():
+        with connection.cursor() as cursor:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        yield
+
+
+def gate_in_lock_timeout_ms() -> int:
+    """`MIS_GATE_IN_LOCK_TIMEOUT_MS` đã kiểm (`gate.apps.ready()` gọi lúc khởi động và
+    mỗi lần xác nhận). Không phải số nguyên dương (0 tắt hẳn lock_timeout, số âm
+    PostgreSQL báo lỗi): `ImproperlyConfigured`."""
+    timeout = settings.MIS_GATE_IN_LOCK_TIMEOUT_MS
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+        msg = (
+            "MIS_GATE_IN_LOCK_TIMEOUT_MS phải là số nguyên dương (mili giây), "
+            f"đang là {timeout!r}."
+        )
+        raise ImproperlyConfigured(msg)
+    return timeout
+
+
+def _set_gate_in_lock_timeout() -> None:
+    """`SET LOCAL lock_timeout` cho phần còn lại của transaction: chờ khóa quá
+    `MIS_GATE_IN_LOCK_TIMEOUT_MS` thì PostgreSQL báo 55P03, `@entrypoint` thử lại một
+    lần rồi trả 409 `CONFLICT_RETRY`. Setting sai: `ImproperlyConfigured` (chưa ghi
+    gì)."""
+    timeout = gate_in_lock_timeout_ms()
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT set_config('lock_timeout', %s, true)",
+            [f"{timeout}ms"],
+        )
+
+
+def _open_attempts(visit: TruckVisit) -> QuerySet[LaneAttempt]:
+    return LaneAttempt.objects.filter(
+        truck_visit=visit,
+        status=LaneAttemptStatus.OPEN.value,
+    )
+
+
+def _resolve_open_attempts(visit: TruckVisit) -> None:
+    """Đóng mọi lần thử `OPEN` của lượt thành `RESOLVED` (không có thì thôi)."""
+    _open_attempts(visit).update(
+        status=LaneAttemptStatus.RESOLVED.value,
+        closed_at=Now(),
+    )
+
+
+def _status_view(visit: TruckVisit) -> GateInStatusView:
+    """Trạng thái gate-in của lượt (đọc lệnh cổng qua `operations`). Lượt chưa từng xác
+    nhận gate-in: 409 `GATE_IN_NOT_STARTED`."""
+    status = TruckVisitStatus(visit.status)
+    progress = (
+        None
+        if visit.gate_order_id is None
+        else operations_services.gate_order_progress(visit.gate_order_id)
+    )
+    stage = gate_in_rules.gate_in_stage(
+        status,
+        job_gave_up=progress is not None and progress.job_gave_up,
+        fallback_ready=progress is not None and progress.fallback_ready,
+        open_no_feasible_slot=_open_attempts(visit)
+        .filter(kind=LaneAttemptKind.NO_FEASIBLE_SLOT.value)
+        .exists(),
+    )
+    if stage is None:
+        raise DomainError(ErrorCode.GATE_IN_NOT_STARTED)
+    return GateInStatusView(
+        code=visit.code,
+        status=status,
+        stage=stage,
+        lane_in=visit.lane_in or None,
+        order_code=None if progress is None else progress.order_code,
+        slot=None if progress is None else progress.target,
+        source=(
+            None
+            if progress is None or progress.source is None
+            else PLACEMENT_SOURCES[progress.source]
+        ),
+        rtg_code=None if progress is None else progress.rtg_code,
+        gated_in_at=visit.gated_in_at,
+    )
+
+
+def _lock_confirmed_photos(visit: TruckVisit, photo_ids: list[int]) -> list[int]:
+    """Khóa các ảnh của lần xác nhận (ngay sau dòng TruckVisit) và gắn chính thức
+    (`confirmed_at`, ảnh đã gắn thì giữ giờ cũ). `photo_ids` rỗng hoặc có id không phải
+    ảnh của lượt: 422 `PHOTO_REQUIRED`."""
+    wanted = list(dict.fromkeys(photo_ids))
+    own = set(
+        GatePhoto.objects.select_for_update()
+        .filter(truck_visit=visit, pk__in=wanted)
+        .order_by("pk")
+        .values_list("pk", flat=True),
+    )
+    if gate_in_rules.photos_problem(wanted, own):
+        raise DomainError(ErrorCode.PHOTO_REQUIRED)
+    GatePhoto.objects.filter(pk__in=wanted, confirmed_at__isnull=True).update(
+        confirmed_at=Now(),
+    )
+    return wanted
+
+
+def confirm_gate_in_core(
+    actor: Actor,
+    code: str,
+    lane: catalog_services.LaneView | None,
+    confirmation: GateInConfirmation,
+) -> GateInStatusView:
+    """GATE xác nhận gate-in xe hạ hàng (POST /api/gate/truck-visits/{code}/gate-in).
+
+    Chạy dưới `SET LOCAL lock_timeout` (`MIS_GATE_IN_LOCK_TIMEOUT_MS`). Thứ tự:
+    1. `lane` (làn đang chọn của phiên) không phải làn hướng vào: 409
+       `GATE_LANE_REQUIRED`;
+    2. khóa dòng TruckVisit (404 khi không có); lượt không `APPROVED` hoặc giao dịch
+       không phải hạ hàng: 409 `TRUCK_VISIT_NOT_OPEN`;
+    3. làm sạch biển số, tên tài xế, số container, seal (422 `VALIDATION_ERROR`);
+    4. số container hoặc seal lệch hồ sơ giao dịch: 409 `GATE_IN_MISMATCH`, `fields`
+       nêu trường lệch;
+    5. khóa ảnh trong `photo_ids` (rỗng hoặc có ảnh không thuộc lượt: 422
+       `PHOTO_REQUIRED`), gắn chính thức (`confirmed_at`);
+    6. đóng mọi `LaneAttempt` `OPEN` cũ của lượt (`RESOLVED`);
+    7. tạo lệnh `YARD_IN` `origin = GATE` kèm job `SINGLE` `GATE_ORDER`
+       (`operations.create_gate_order_core`; container đã có lệnh đang hoạt động: 409
+       `CONTAINER_HAS_ORDER`);
+    8. lượt `GATE_IN_PENDING`, lưu `gate_order`, `lane_in`, biển số, tên tài xế, seal
+       nhập; nhật ký `GATE_IN_CONFIRM` (chỉ id và mã, không dữ liệu cá nhân).
+    Bị từ chối ở bước nào cũng không ghi gì.
+    """
+    require_transaction()
+    _set_gate_in_lock_timeout()
+    if lane is None or lane.direction is not lane_rules.LaneDirection.IN:
+        raise DomainError(ErrorCode.GATE_LANE_REQUIRED)
+    visit = _lock_truck_visit(code)
+    row = GateTransaction.objects.select_related("container").get(
+        pk=visit.transaction_id,
+    )
+    if problem := gate_in_rules.confirm_problem(
+        visit.code,
+        TransactionKind(row.kind),
+        TruckVisitStatus(visit.status),
+    ):
+        raise DomainError(ErrorCode.TRUCK_VISIT_NOT_OPEN, problem)
+    entry, errors = gate_in_rules.clean_entry(
+        container_number=confirmation.container_number,
+        seal_no=confirmation.seal_no,
+        plate_no=confirmation.plate_no,
+        driver_name=confirmation.driver_name,
+    )
+    if entry is None:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    if mismatched := gate_in_rules.mismatched_fields(
+        entry,
+        container_number=row.container.number,
+        seal_no=row.seal_no,
+    ):
+        raise DomainError(
+            ErrorCode.GATE_IN_MISMATCH,
+            gate_in_rules.mismatch_message(mismatched),
+            fields={name: [MISMATCH_FIELD_MESSAGE] for name in mismatched},
+        )
+    photo_ids = _lock_confirmed_photos(visit, confirmation.photo_ids)
+    _resolve_open_attempts(visit)
+    start = operations_services.create_gate_order_core(actor, row.container_id)
+    visit.status = TruckVisitStatus.GATE_IN_PENDING.value
+    visit.gate_order_id = start.order_id
+    visit.lane_in = lane.code
+    visit.plate_no = entry.plate_no
+    visit.driver_name = entry.driver_name
+    visit.seal_observed = entry.seal_observed
+    visit.updated_at = timezone.now()
+    visit.save(
+        update_fields=[
+            "status",
+            "gate_order",
+            "lane_in",
+            "plate_no",
+            "driver_name",
+            "seal_observed",
+            "updated_at",
+        ],
+    )
+    audit_services.record(
+        actor,
+        action=ACTION_GATE_IN_CONFIRM,
+        object_type=AUDIT_OBJECT_TRUCK_VISIT,
+        object_id=visit.pk,
+        object_code=visit.code,
+        before={"status": TruckVisitStatus.APPROVED.value},
+        after=gate_in_rules.confirm_audit(
+            transaction_id=row.pk,
+            container_id=row.container_id,
+            lane=lane.code,
+            photo_ids=photo_ids,
+            order_id=start.order_id,
+            job_id=start.job_id,
+        ),
+    )
+    return _status_view(visit)
+
+
+@entrypoint
+def confirm_gate_in(
+    actor: Actor,
+    code: str,
+    lane: catalog_services.LaneView | None,
+    confirmation: GateInConfirmation,
+) -> GateInStatusView:
+    """Vỏ `@entrypoint` của `confirm_gate_in_core`."""
+    return confirm_gate_in_core(actor, code, lane, confirmation)
+
+
+def _record_visit(
+    visit: TruckVisit,
+    *,
+    action: str,
+    before: dict[str, Any],
+    after: dict[str, Any],
+) -> None:
+    audit_services.record(
+        SYSTEM,
+        action=action,
+        object_type=AUDIT_OBJECT_TRUCK_VISIT,
+        object_id=visit.pk,
+        object_code=visit.code,
+        before=before,
+        after=after,
+    )
+
+
+def _gated_in(
+    visit: TruckVisit,
+    order_id: int,
+    application: operations_services.JobApplication,
+) -> None:
+    """Áp dụng giữ được ô: lượt `GATED_IN` với giờ CSDL, `WorkOrder.gated_in_at`, đóng
+    lần thử `OPEN`, OperationEvent `GATE_IN` (không ô) và nhật ký SYSTEM."""
+    now = _db_now()
+    visit.status = TruckVisitStatus.GATED_IN.value
+    visit.gated_in_at = now
+    visit.updated_at = now
+    visit.save(update_fields=["status", "gated_in_at", "updated_at"])
+    operations_services.mark_gated_in_core(order_id, now)
+    _resolve_open_attempts(visit)
+    progress = operations_services.gate_order_progress(order_id)
+    assert progress is not None
+    container = containers_services.lock_container(visit.transaction.container_id)
+    audit_services.record_event(
+        SYSTEM,
+        kind=EventKind.GATE_IN,
+        cause=EventCause.ORDER,
+        container_id=container.pk,
+        container_number=container.number,
+        order=EventOrder(
+            order_id=order_id,
+            order_kind=OrderKind.YARD_IN.value,
+            equipment_id=progress.rtg_id,
+            suggestion_source=(
+                None if progress.source is None else progress.source.value
+            ),
+            fallback_version=(
+                None
+                if application.fallback_version is None
+                or progress.source is not TargetSource.FALLBACK
+                else str(application.fallback_version)
+            ),
+        ),
+    )
+    _record_visit(
+        visit,
+        action=ACTION_GATE_IN_COMPLETE,
+        before={"status": TruckVisitStatus.GATE_IN_PENDING.value},
+        after={
+            "status": TruckVisitStatus.GATED_IN.value,
+            "order_id": order_id,
+            "container_id": container.pk,
+            "slot": None if progress.target is None else str(progress.target),
+            "source": None if progress.source is None else progress.source.value,
+            "rtg_id": progress.rtg_id,
+            "outcome": application.outcome.value,
+        },
+    )
+
+
+def _no_feasible_slot(
+    visit: TruckVisit,
+    order_id: int,
+    application: operations_services.JobApplication,
+) -> None:
+    """Áp dụng không giữ được ô (`NO_FEASIBLE_SLOT`, hoặc `BLOCKED`): MIS hủy lệnh cổng
+    (`operations.cancel_gate_order_core`), lượt về `APPROVED` không còn `gate_order`,
+    mở `LaneAttempt` `NO_FEASIBLE_SLOT` ở làn vào (đã có dòng `OPEN` thì giữ), nhật ký
+    SYSTEM."""
+    operations_services.cancel_gate_order_core(order_id)
+    visit.status = TruckVisitStatus.APPROVED.value
+    visit.gate_order_id = None
+    visit.updated_at = timezone.now()
+    visit.save(update_fields=["status", "gate_order", "updated_at"])
+    kind = LaneAttemptKind.NO_FEASIBLE_SLOT
+    if not _open_attempts(visit).filter(kind=kind.value).exists():
+        LaneAttempt.objects.create(
+            truck_visit=visit,
+            lane=visit.lane_in,
+            kind=kind.value,
+            status=LaneAttemptStatus.OPEN.value,
+        )
+    _record_visit(
+        visit,
+        action=ACTION_GATE_IN_NO_FEASIBLE_SLOT,
+        before={"status": TruckVisitStatus.GATE_IN_PENDING.value},
+        after={
+            "status": TruckVisitStatus.APPROVED.value,
+            "order_id": order_id,
+            "outcome": application.outcome.value,
+            "lane": visit.lane_in,
+            "lane_attempt": kind.value,
+        },
+    )
+
+
+def complete_gate_in_core(
+    job_id: int,
+    order_id: int,
+) -> operations_services.JobApplication | None:
+    """Áp dụng job `GATE_ORDER` lên lượt xe (`Applier.apply` của `worker-realtime`,
+    đăng ký qua `operations.register_gate_order_applier`).
+
+    Khóa dòng TruckVisit có `gate_order = order_id` trước (bước `gate` của thứ tự khóa
+    toàn cục), rồi luôn gọi `operations.apply_job_outcome` (khóa lệnh, rồi job; đánh
+    dấu job đã áp dụng). Không có lượt `GATE_IN_PENDING` của lệnh: gọi với
+    `place=False`, chỉ đóng job (`SUPERSEDED_JOB`), không giữ ô, không phát hành lệnh,
+    lượt không đổi. Còn lại theo kết quả:
+    - None (job đã áp dụng) hoặc `SUPERSEDED_JOB`: lượt không đổi;
+    - `PLACED`: `_gated_in`;
+    - `NO_FEASIBLE_SLOT`, `BLOCKED`: `_no_feasible_slot`.
+    """
+    require_transaction()
+    visit = (
+        TruckVisit.objects.select_for_update().filter(gate_order_id=order_id).first()
+    )
+    pending = (
+        visit is not None and visit.status == TruckVisitStatus.GATE_IN_PENDING.value
+    )
+    application = operations_services.apply_job_outcome(
+        order_id,
+        job_id,
+        place=pending,
+    )
+    if application is None or visit is None or not pending:
+        return application
+    outcome = application.outcome
+    if outcome is operations_services.ApplyOutcome.PLACED:
+        _gated_in(visit, order_id, application)
+    elif outcome in {
+        operations_services.ApplyOutcome.NO_FEASIBLE_SLOT,
+        operations_services.ApplyOutcome.BLOCKED,
+    }:
+        _no_feasible_slot(visit, order_id, application)
+    return application
+
+
+@entrypoint
+def complete_gate_in(
+    job_id: int,
+    order_id: int,
+) -> operations_services.JobApplication | None:
+    """Vỏ `@entrypoint` của `complete_gate_in_core`."""
+    return complete_gate_in_core(job_id, order_id)
+
+
+def gate_in_status(code: str) -> GateInStatusView:
+    """Trạng thái gate-in của lượt (GET /api/gate/truck-visits/{code}/gate-in; G2 hỏi
+    lặp). Chỉ đọc, trong một snapshot. Không có lượt: 404; lượt chưa từng xác nhận
+    gate-in: 409 `GATE_IN_NOT_STARTED`."""
+    wanted = rules.normalize_truck_visit_code(code)
+    with _snapshot():
+        visit = TruckVisit.objects.filter(code=wanted).first()
+        if visit is None:
+            raise DomainError(ErrorCode.NOT_FOUND)
+        return _status_view(visit)

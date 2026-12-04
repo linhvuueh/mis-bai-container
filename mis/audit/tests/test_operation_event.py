@@ -157,6 +157,83 @@ def test_cause_order_needs_order_kind_and_equipment(missing):
     assert OperationEvent.objects.count() == 1
 
 
+# ---------------------------------------------------------------------------
+# Mốc cổng GATE_IN (story 5.4 phần A): không có ô, lệnh cổng có thể chưa có RTG.
+# ---------------------------------------------------------------------------
+
+GATE_ORDER = {"order_id": 11, "order_kind": "YARD_IN"}
+
+
+@pytest.mark.parametrize("equipment_id", [None, 5])
+def test_database_accepts_gate_in_without_slots_with_or_without_equipment(
+    equipment_id,
+):
+    raw("GATE_IN", cause="ORDER", **GATE_ORDER, equipment_id=equipment_id)
+
+    assert OperationEvent.objects.get().kind == "GATE_IN"
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        target(),
+        source(),
+        {"exit_via": "TRUCK"},
+        {"order_id": None},
+        {"order_kind": ""},
+    ],
+    ids=["target", "source", "exit-via", "no-order", "no-order-kind"],
+)
+def test_database_refuses_gate_in_with_a_slot_or_without_its_order(values):
+    with pytest.raises(IntegrityError), transaction.atomic():
+        raw("GATE_IN", cause="ORDER", **{**GATE_ORDER, **values})
+
+    assert not OperationEvent.objects.exists()
+
+
+def test_record_event_writes_a_gate_in_milestone():
+    order = EventOrder(
+        order_id=11,
+        order_kind="YARD_IN",
+        equipment_id=None,
+        suggestion_source="FALLBACK",
+        fallback_version="1",
+    )
+
+    record(kind=EventKind.GATE_IN, cause=EventCause.ORDER, target=None, order=order)
+
+    event = OperationEvent.objects.get()
+    assert (event.kind, event.dst_block_code) == ("GATE_IN", "")
+    assert event.equipment_id is None
+    assert (event.order_id, event.suggestion_source) == (11, "FALLBACK")
+
+
+@pytest.mark.parametrize(
+    ("values", "match"),
+    [
+        ({"target": F1}, "không có ô đích"),
+        ({"target": None, "source": F1}, "không có ô nguồn"),
+        ({"target": None, "exit_via": YardExit.TRUCK}, "exit_via"),
+    ],
+)
+def test_record_event_refuses_gate_in_with_a_slot(values, match):
+    order = EventOrder(order_id=11, order_kind="YARD_IN", equipment_id=None)
+
+    with pytest.raises(ValueError, match=match):
+        record(kind=EventKind.GATE_IN, cause=EventCause.ORDER, order=order, **values)
+
+    assert not OperationEvent.objects.exists()
+
+
+def test_position_event_with_an_order_still_needs_equipment():
+    order = EventOrder(order_id=11, order_kind="YARD_IN", equipment_id=None)
+
+    with pytest.raises(ValueError, match="equipment_id"):
+        record(cause=EventCause.ORDER, order=order)
+
+    assert not OperationEvent.objects.exists()
+
+
 @pytest.mark.parametrize("cause", ["IMPORT", "CORRECTION", "SEED"])
 def test_other_causes_need_no_order(cause):
     raw("PLACE", cause=cause, **target())
@@ -405,6 +482,10 @@ def test_orm_update_save_and_delete_are_refused_too():
 
 def test_model_constants_match_the_rules():
     assert tuple(EventKind) == models.EVENT_KINDS
+    assert tuple(sorted(events.MILESTONE_KINDS)) == models.MILESTONE_KINDS
+    every_kind = set(EventKind)
+    assert every_kind == events.POSITION_KINDS | events.MILESTONE_KINDS
+    assert not events.POSITION_KINDS & events.MILESTONE_KINDS
     assert tuple(EventCause) == models.EVENT_CAUSES
     assert tuple(YardExit) == models.YARD_EXITS
     assert models.CONTAINER_NUMBER_LENGTH == events.CONTAINER_NUMBER_LENGTH

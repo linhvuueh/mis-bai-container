@@ -776,7 +776,7 @@ def test_complete_of_an_order_not_in_progress_is_invalid_transition(operator, ac
     assert written() == before
 
 
-def test_only_transfer_completes_in_epic_4(operator, actor):
+def test_reshuffle_does_not_complete_at_the_cabin_yet(operator, actor):
     client, _ = operator
     order = move_to(
         actor,
@@ -790,7 +790,7 @@ def test_only_transfer_completes_in_epic_4(operator, actor):
 
     assert body["message"] == (
         "Lệnh Đảo chuyển chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời "
-        "container."
+        "container và Hạ bãi."
     )
     assert written() == before
 

@@ -60,6 +60,17 @@ def test_place_move_remove_chain():
     assert occupancy(events) == {11: S("F2-10-1-1"), 12: S("F1-31-2-1")}
 
 
+def test_gate_milestones_do_not_move_anything():
+    """GATE_IN (story 5.4 phần A) ghi trước PLACE của cùng container, không có ô."""
+    events = [
+        event(1, EventKind.GATE_IN, 10),
+        event(2, PLACE, 10, target="F1-31-2-1"),
+        event(3, EventKind.GATE_IN, 11),
+    ]
+
+    assert occupancy(events) == {10: S("F1-31-2-1")}
+
+
 def test_order_is_id_not_input_order():
     events = [
         event(3, REMOVE, 10, source="F1-2-1-1", minutes=0),

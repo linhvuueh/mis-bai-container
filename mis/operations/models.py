@@ -266,6 +266,10 @@ class WorkOrder(Model):
         blank=True,
     )
     current_job_id = BigIntegerField("Job hiện hành (id)", null=True, blank=True)
+    # Lúc xe của lệnh cổng qua cổng vào (story 5.4 phần A; giờ CSDL lúc áp dụng job
+    # GATE_ORDER giữ được ô): hạng 2 của hàng đợi tác nghiệp xếp theo trường này. Null
+    # với lệnh không đến từ cổng. Chỉ `operations.services.mark_gated_in_core` ghi.
+    gated_in_at = DateTimeField("Thời điểm vào cổng", null=True, blank=True)
 
     class Meta:
         verbose_name = "Lệnh tác nghiệp"

@@ -23,10 +23,14 @@ from pydantic_core import PydanticCustomError
 from mis.catalog.rules.lane import LaneDirection
 from mis.common.pagination import DEFAULT_LIMIT
 from mis.common.pagination import MAX_LIMIT
+from mis.common.schemas import SlotSchema
 from mis.containers.rules.eligibility import HoldCode
 from mis.containers.rules.facts import CargoKind
 from mis.containers.rules.visit import AlertKind
 from mis.containers.rules.visit import CustomsStatus
+from mis.gate.rules import gate_in as gate_in_rules
+from mis.gate.rules.gate_in import GateInStage
+from mis.gate.rules.gate_in import PlacementSource
 from mis.gate.rules.photos import PhotoSource
 from mis.gate.rules.transaction import DOCUMENT_MAX_LENGTH
 from mis.gate.rules.transaction import TransactionKind
@@ -462,3 +466,95 @@ class PhotoUploadFingerprint(Schema):
     code: str
     source: PhotoSource
     sha256: str
+
+
+# ---------------------------------------------------------------------------
+# Gate-in xe hạ hàng (story 5.4 phần A): /api/gate/truck-visits/{code}/gate-in.
+# ---------------------------------------------------------------------------
+
+# Số ảnh tối đa trong một lần xác nhận (chặn body quá lớn; G3 chụp vài ảnh).
+MAX_GATE_IN_PHOTOS = 20
+PhotoId = Annotated[StrictInt, Field(ge=1, le=MAX_ID)]
+
+
+class GateInConfirmIn(Schema):
+    """Xác nhận gate-in xe hạ hàng (EXPORT_DROP, EMPTY_DROP). Làn lấy từ làn GATE đang
+    chọn trong phiên (phải là làn IN). Biển số, tên tài xế, seal nhập chỉ lưu trên
+    lượt xe, không vào nhật ký."""
+
+    container_number: str = Field(
+        max_length=32,
+        description=(
+            "Số container đọc ở cổng (nhận khoảng trắng và chữ thường). Khác số của "
+            "giao dịch: 409 GATE_IN_MISMATCH, `fields.container_number`."
+        ),
+    )
+    seal_no: str | None = Field(
+        None,
+        max_length=64,
+        description=(
+            "Seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa. Giao dịch không "
+            "có seal thì để trống. Lệch: 409 GATE_IN_MISMATCH, `fields.seal_no`."
+        ),
+    )
+    plate_no: str = Field(
+        max_length=64,
+        description=(
+            "Biển số xe: bỏ khoảng trắng thừa, viết hoa, 1-"
+            f"{gate_in_rules.PLATE_NO_MAX_LENGTH} ký tự."
+        ),
+    )
+    driver_name: str = Field(
+        max_length=256,
+        description=(
+            "Tên tài xế: bỏ khoảng trắng thừa, 1-"
+            f"{gate_in_rules.DRIVER_NAME_MAX_LENGTH} ký tự."
+        ),
+    )
+    photo_ids: list[PhotoId] = Field(
+        max_length=MAX_GATE_IN_PHOTOS,
+        description=(
+            "Id các ảnh đã tải lên của chính lượt này (ít nhất một). Rỗng hoặc có id "
+            "của lượt khác: 422 PHOTO_REQUIRED. Ảnh được gắn chính thức (không còn "
+            "xóa được)."
+        ),
+    )
+
+
+class GateInFingerprint(Schema):
+    """Không phải body của endpoint: phần của yêu cầu xác nhận gate-in đi vào
+    `request_hash` của Idempotency-Key (mã lượt và body)."""
+
+    code: str
+    body: GateInConfirmIn
+
+
+class GateInStatusOut(Schema):
+    """Trạng thái gate-in của lượt xe cho G2. Không có biển số, tên tài xế hay seal."""
+
+    code: str = Field(description="Mã lượt xe `LX-`.")
+    status: TruckVisitStatus = Field(description="Trạng thái lượt xe.")
+    stage: GateInStage = Field(
+        description=(
+            "WAITING_OPTIMIZER (đang chờ bộ tối ưu), FALLBACK (đang dùng luật dự "
+            "phòng), PLACED (đã có ô, xe vào được), NO_FEASIBLE_SLOT (không còn ô: "
+            "lệnh cổng đã hủy, lượt về APPROVED, xác nhận lại khi có chỗ)."
+        ),
+    )
+    lane_in: str | None = Field(description="Mã làn vào lúc xác nhận; chưa có: null.")
+    order_code: str | None = Field(
+        description="Mã lệnh cổng `L-` đang xin ô; không còn lệnh: null.",
+    )
+    slot: SlotSchema | None = Field(
+        description="Ô đích của lệnh cổng (block, bay, row, tier); chưa có: null.",
+    )
+    source: PlacementSource | None = Field(
+        description=(
+            "Nguồn ô: MIP (bộ tối ưu), FALLBACK (luật dự phòng), MANUAL (gán tay); "
+            "chưa có ô: null."
+        ),
+    )
+    rtg_code: str | None = Field(description="Mã RTG của lệnh; chưa có: null.")
+    gated_in_at: datetime | None = Field(
+        description="Giờ CSDL lúc giữ được ô (UTC); chưa vào cổng: null.",
+    )

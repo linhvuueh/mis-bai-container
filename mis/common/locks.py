@@ -11,6 +11,14 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    theo lô (`common.imports.pipeline._commit_batch`, story 2.11 phần B): lệnh đầu tiên
    của transaction mỗi lô, trước khóa block. Chỉ `_commit_batch` và `commit_import` khóa
    dòng này, và cả hai không giữ khóa nào khác khi khóa nó;
+1b'. khóa dòng TruckVisit của `gate` (`select_for_update`; story 5.4 phần A): trước
+   khóa dòng WorkOrder. Xác nhận gate-in (`gate.services.confirm_gate_in_core`) khóa
+   lượt rồi khóa các ảnh GatePhoto của lượt, rồi mới tạo lệnh cổng; áp dụng job
+   GATE_ORDER (`gate.services.complete_gate_in_core`) khóa lượt theo `gate_order_id`
+   rồi mới gọi `operations.services.apply_job_outcome` (khóa WorkOrder, rồi job, rồi
+   block của ô thử) và sau cùng khóa dòng Container để ghi sự kiện GATE_IN. Chuỗi đầy
+   đủ: TruckVisit → GatePhoto → WorkOrder → OptimizationJob → block → Container →
+   `catalog`;
 1c. khóa dòng WorkOrder (`select_for_update`), nhiều dòng thì theo id tăng dần
    (`operations.services`, story 4.2 phần A; AD-28): trước khóa block. Lệnh mới tạo
    (chưa transaction nào khác thấy) không cần khóa. Lệnh có id chỉ biết sau khi kiểm

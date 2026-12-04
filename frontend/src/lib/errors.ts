@@ -73,6 +73,13 @@ export const ErrorCode = {
   PHOTO_CONFIRMED: 'PHOTO_CONFIRMED',
   INVALID_IMAGE: 'INVALID_IMAGE',
   PHOTO_TOO_LARGE: 'PHOTO_TOO_LARGE',
+  // Gate-in hạ hàng (story 5.4 phần A): số container hoặc seal lệch hồ sơ (`fields` nêu trường lệch),
+  // GATE chưa chọn làn hướng vào, hỏi trạng thái của lượt chưa từng xác nhận (409); xác nhận không kèm
+  // ảnh nào của chính lượt (422).
+  GATE_IN_MISMATCH: 'GATE_IN_MISMATCH',
+  PHOTO_REQUIRED: 'PHOTO_REQUIRED',
+  GATE_LANE_REQUIRED: 'GATE_LANE_REQUIRED',
+  GATE_IN_NOT_STARTED: 'GATE_IN_NOT_STARTED',
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',

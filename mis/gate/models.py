@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db.models import PROTECT
+from django.db.models import SET_NULL
 from django.db.models import BooleanField
 from django.db.models import CharField
 from django.db.models import CheckConstraint
@@ -37,6 +38,19 @@ IMDG_CLASS_MAX_LENGTH = 3
 SEAL_NO_MAX_LENGTH = 20
 LINE_MAX_LENGTH = 60
 REJECT_REASON_MAX_LENGTH = 500
+# Gate-in (story 5.4 phần A), chép từ `gate/rules/gate_in.py` và `catalog` (mã làn).
+GATED_STATUSES = ("GATED_IN", "GATED_OUT")
+LANE_CODE_MAX_LENGTH = 8
+PLATE_NO_MAX_LENGTH = 15
+DRIVER_NAME_MAX_LENGTH = 100
+LANE_ATTEMPT_KINDS = (
+    "HELD",
+    "SEAL_MISMATCH",
+    "CONTAINER_MISMATCH",
+    "NO_FEASIBLE_SLOT",
+    "PICKUP_NOT_DONE",
+)
+LANE_ATTEMPT_STATUSES = ("OPEN", "RESOLVED", "DISMISSED")
 MIN_TEMPERATURE_C = Decimal("-40.0")
 MAX_TEMPERATURE_C = Decimal("30.0")
 
@@ -268,8 +282,16 @@ class TruckVisit(Model):
     (`common.codes`) để tài xế đọc ở cổng (FR-04).
 
     Chỉ `gate.services` ghi. Mỗi giao dịch đã duyệt có đúng một lượt xe. Trạng thái
-    `APPROVED → GATE_IN_PENDING → GATED_IN → GATED_OUT` (enum đủ theo spine); story 3.2
-    chỉ tạo `APPROVED`, các bước sau và trường làn, biển số, tài xế ở Epic 5.
+    `APPROVED → GATE_IN_PENDING → GATED_IN → GATED_OUT` (enum đủ theo spine; luật chuyển
+    ở `gate/rules/gate_in.py`); story 3.2 chỉ tạo `APPROVED`.
+
+    Gate-in hạ hàng (story 5.4 phần A): `gate_order` là lệnh `YARD_IN` của lượt (mỗi
+    lệnh của tối đa một lượt; lượt `GATE_IN_PENDING` luôn có; MIS gỡ khi hủy lệnh vì
+    không còn ô). Khóa ngoại SET_NULL, nhưng lệnh chỉ bị xóa bởi lệnh dọn e2e, sau khi
+    đã xóa lượt; lượt `GATE_IN_PENDING` mà lệnh bị xóa thì CheckConstraint chặn;
+    `lane_in` mã làn vào lúc xác nhận; `gated_in_at` giờ CSDL lúc giữ được ô. Biển số,
+    tên tài xế, seal nhập (dữ liệu cá nhân, NFR-17) chỉ lưu ở đây, không vào nhật ký
+    hay sổ sự kiện. Chuỗi trống ("") là không có giá trị.
     """
 
     code = CharField("Mã lượt xe", max_length=CODE_MAX_LENGTH, unique=True)
@@ -287,6 +309,39 @@ class TruckVisit(Model):
     )
     created_at = DateTimeField("Thời điểm tạo", db_default=_now())
     updated_at = DateTimeField("Thời điểm cập nhật", db_default=_now())
+    gate_order = ForeignKey(
+        "operations.WorkOrder",
+        verbose_name="Lệnh cổng",
+        on_delete=SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    lane_in = CharField(
+        "Làn vào",
+        max_length=LANE_CODE_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    gated_in_at = DateTimeField("Thời điểm vào cổng", null=True, blank=True)
+    plate_no = CharField(
+        "Biển số xe",
+        max_length=PLATE_NO_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    driver_name = CharField(
+        "Tên tài xế",
+        max_length=DRIVER_NAME_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    seal_observed = CharField(
+        "Seal ghi nhận ở cổng",
+        max_length=SEAL_NO_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
 
     class Meta:
         verbose_name = "Lượt xe"
@@ -295,6 +350,23 @@ class TruckVisit(Model):
             CheckConstraint(
                 condition=Q(status__in=TRUCK_VISIT_STATUSES),
                 name="gate_truckvisit_status_valid",
+            ),
+            # Lượt đã vào cổng thì có giờ vào cổng và làn vào.
+            CheckConstraint(
+                condition=~Q(status__in=GATED_STATUSES)
+                | (Q(gated_in_at__isnull=False) & ~Q(lane_in="")),
+                name="gate_truckvisit_gated_in_has_time",
+            ),
+            # Lượt chờ ô luôn trỏ tới lệnh cổng đang xin ô cho nó.
+            CheckConstraint(
+                condition=~Q(status="GATE_IN_PENDING") | Q(gate_order__isnull=False),
+                name="gate_truckvisit_pending_has_order",
+            ),
+            # Một lệnh cổng thuộc tối đa một lượt xe.
+            UniqueConstraint(
+                fields=["gate_order"],
+                condition=Q(gate_order__isnull=False),
+                name="gate_truckvisit_one_visit_per_gate_order",
             ),
         ]
 
@@ -372,3 +444,62 @@ class GatePhoto(Model):
 
     def __str__(self) -> str:
         return f"Ảnh #{self.pk} ({self.source})"
+
+
+class LaneAttempt(Model):
+    """Một lần thử ở làn chưa xong của lượt xe (AD-24, "Xe đang chờ"; story 5.4 phần A).
+
+    Chỉ `gate.services` ghi. Trạng thái `OPEN → RESOLVED | DISMISSED`; mỗi lượt có tối
+    đa một dòng `OPEN` cho mỗi loại (unique một phần). Story 5.4 phần A chỉ tạo
+    `NO_FEASIBLE_SLOT` (MIS hủy lệnh cổng vì không còn ô); xác nhận gate-in lại đóng
+    dòng `OPEN` cũ, giữ được ô thì `RESOLVED`. Không chứa dữ liệu cá nhân.
+    """
+
+    truck_visit = ForeignKey(
+        TruckVisit,
+        verbose_name="Lượt xe",
+        on_delete=PROTECT,
+        related_name="lane_attempts",
+    )
+    lane = CharField("Mã làn", max_length=LANE_CODE_MAX_LENGTH)
+    kind = CharField(
+        "Loại",
+        max_length=20,
+        choices=[(value, value) for value in LANE_ATTEMPT_KINDS],
+    )
+    status = CharField(
+        "Trạng thái",
+        max_length=12,
+        choices=[(value, value) for value in LANE_ATTEMPT_STATUSES],
+        default="OPEN",
+    )
+    created_at = DateTimeField("Thời điểm tạo", db_default=_now())
+    closed_at = DateTimeField("Thời điểm đóng", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "Lần thử ở làn"
+        verbose_name_plural = "Lần thử ở làn"
+        constraints = [
+            CheckConstraint(
+                condition=Q(kind__in=LANE_ATTEMPT_KINDS),
+                name="gate_laneattempt_kind_valid",
+            ),
+            CheckConstraint(
+                condition=Q(status__in=LANE_ATTEMPT_STATUSES),
+                name="gate_laneattempt_status_valid",
+            ),
+            # Dòng OPEN chưa đóng; dòng đã đóng có giờ đóng.
+            CheckConstraint(
+                condition=Q(status="OPEN", closed_at__isnull=True)
+                | (~Q(status="OPEN") & Q(closed_at__isnull=False)),
+                name="gate_laneattempt_closed_at_by_status",
+            ),
+            UniqueConstraint(
+                fields=["truck_visit", "kind"],
+                condition=Q(status="OPEN"),
+                name="gate_laneattempt_one_open_per_kind",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind} ({self.status})"

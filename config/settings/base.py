@@ -429,6 +429,12 @@ MIS_EXPECTED_WORKERS = ("worker-tasks", "worker-realtime")
 # thử lại khi hết hạn. Số không dương thì worker dừng lúc khởi động.
 MIS_REALTIME_POLL_SECONDS = 1
 MIS_JOB_APPLY_LEASE_SECONDS = 30
+# Xác nhận gate-in (story 5.4 phần A; mis/gate/services.py `confirm_gate_in_core`) chạy
+# dưới `SET LOCAL lock_timeout` chừng này mili giây: chờ khóa lâu hơn thì PostgreSQL bỏ
+# câu lệnh (55P03), `@entrypoint` thử lại một lần rồi trả 409 CONFLICT_RETRY. GATE thấy
+# lỗi ngay thay vì treo màn hình khi một tiến trình khác giữ khóa lâu. Phải là số nguyên
+# dương: 0 hay số âm thì xác nhận gate-in báo ImproperlyConfigured.
+MIS_GATE_IN_LOCK_TIMEOUT_MS = 2000
 # Pipeline import chung (AD-20, story 2.10 phần B; mis/common/imports/): file tải lên
 # tối đa MIS_IMPORT_MAX_BYTES và MIS_IMPORT_MAX_ROWS dòng dữ liệu (không tính dòng tiêu
 # đề và dòng trống), quá thì 422 IMPORT_TOO_LARGE. Màn D8 đọc hai số qua GET /api/meta.

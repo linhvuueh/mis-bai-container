@@ -35,6 +35,7 @@ from mis.common.models import BackgroundTask
 from mis.common.models import WorkerHeartbeat
 from mis.containers.tests.factories import container_number
 from mis.containers.tests.factories import create_container
+from mis.gate import services as gate_services
 from mis.operations import services as operations_services
 from mis.operations.models import WorkOrder
 from mis.operations.rules.work_order import OrderKind
@@ -102,8 +103,20 @@ def test_operations_registers_the_order_applier():
     assert applier is not None
     assert applier.apply is operations_services.apply_job
     assert applier.containers is operations_services.placement_containers
-    assert realtime.registered_kinds() == (ORDER,)
-    assert realtime.applier_for(SubjectKind.GATE_ORDER) is None
+    assert realtime.registered_kinds() == (SubjectKind.GATE_ORDER, ORDER)
+
+
+def test_gate_registers_the_gate_order_applier_through_operations():
+    """Story 5.4 phần A: `gate.apps.ready()` gọi
+    `operations.register_gate_order_applier(complete_gate_in)`."""
+    applier = realtime.applier_for(SubjectKind.GATE_ORDER)
+
+    assert applier is not None
+    assert applier.apply is gate_services.complete_gate_in
+    assert applier.containers is operations_services.placement_containers
+    # Gọi lại (Django có thể gọi `ready()` hai lần) thì bỏ qua.
+    operations_services.register_gate_order_applier(gate_services.complete_gate_in)
+    assert realtime.applier_for(SubjectKind.GATE_ORDER) == applier
 
 
 def test_registering_another_applier_for_a_subject_kind_is_refused():

@@ -1044,7 +1044,7 @@ export type CabinOutcome = 'STARTED' | 'SUSPENDED' | 'DONE';
  */
 export type CabinReasonOut = {
     /**
-     * Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8 (sự cố cabin: INCIDENT_SLOT_TAKEN, INCIDENT_WRONG_POSITION, INCIDENT_OTHER).
+     * Mã lý do: HELD, BURIED, CASCADE, HC_1…HC_8 (sự cố cabin: INCIDENT_SLOT_TAKEN, INCIDENT_WRONG_POSITION, INCIDENT_OTHER; lệnh cổng bị hủy: NO_FEASIBLE_SLOT).
      */
     code: ReasonCode;
     /**
@@ -1348,7 +1348,7 @@ export type ContainerEventOut = {
      */
     id: number;
     /**
-     * PLACE (đặt), MOVE (dời), REMOVE (nhấc).
+     * PLACE (đặt), MOVE (dời), REMOVE (nhấc), GATE_IN (qua cổng vào, không có ô).
      */
     kind: EventKind;
     /**
@@ -1913,7 +1913,7 @@ export type EventCause = 'ORDER' | 'IMPORT' | 'CORRECTION' | 'UNDO' | 'SEED';
  *
  * Loại thao tác vị trí.
  */
-export type EventKind = 'PLACE' | 'MOVE' | 'REMOVE';
+export type EventKind = 'PLACE' | 'MOVE' | 'REMOVE' | 'GATE_IN';
 
 /**
  * ExitVia
@@ -1921,6 +1921,108 @@ export type EventKind = 'PLACE' | 'MOVE' | 'REMOVE';
  * Nơi container rời cảng (chỉ có khi DEPARTED).
  */
 export type ExitVia = 'VESSEL' | 'GATE';
+
+/**
+ * GateInConfirmIn
+ *
+ * Xác nhận gate-in xe hạ hàng (EXPORT_DROP, EMPTY_DROP). Làn lấy từ làn GATE đang
+ * chọn trong phiên (phải là làn IN). Biển số, tên tài xế, seal nhập chỉ lưu trên
+ * lượt xe, không vào nhật ký.
+ */
+export type GateInConfirmIn = {
+    /**
+     * Container Number
+     *
+     * Số container đọc ở cổng (nhận khoảng trắng và chữ thường). Khác số của giao dịch: 409 GATE_IN_MISMATCH, `fields.container_number`.
+     */
+    container_number: string;
+    /**
+     * Driver Name
+     *
+     * Tên tài xế: bỏ khoảng trắng thừa, 1-100 ký tự.
+     */
+    driver_name: string;
+    /**
+     * Photo Ids
+     *
+     * Id các ảnh đã tải lên của chính lượt này (ít nhất một). Rỗng hoặc có id của lượt khác: 422 PHOTO_REQUIRED. Ảnh được gắn chính thức (không còn xóa được).
+     */
+    photo_ids: Array<number>;
+    /**
+     * Plate No
+     *
+     * Biển số xe: bỏ khoảng trắng thừa, viết hoa, 1-15 ký tự.
+     */
+    plate_no: string;
+    /**
+     * Seal No
+     *
+     * Seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa. Giao dịch không có seal thì để trống. Lệch: 409 GATE_IN_MISMATCH, `fields.seal_no`.
+     */
+    seal_no?: string | null;
+};
+
+/**
+ * GateInStage
+ *
+ * Giai đoạn gate-in của lượt cho G2 (AD-24): chờ bộ tối ưu, đang dùng luật dự
+ * phòng, đã có ô, không còn ô.
+ */
+export type GateInStage = 'WAITING_OPTIMIZER' | 'FALLBACK' | 'PLACED' | 'NO_FEASIBLE_SLOT';
+
+/**
+ * GateInStatusOut
+ *
+ * Trạng thái gate-in của lượt xe cho G2. Không có biển số, tên tài xế hay seal.
+ */
+export type GateInStatusOut = {
+    /**
+     * Code
+     *
+     * Mã lượt xe `LX-`.
+     */
+    code: string;
+    /**
+     * Gated In At
+     *
+     * Giờ CSDL lúc giữ được ô (UTC); chưa vào cổng: null.
+     */
+    gated_in_at: string | null;
+    /**
+     * Lane In
+     *
+     * Mã làn vào lúc xác nhận; chưa có: null.
+     */
+    lane_in: string | null;
+    /**
+     * Order Code
+     *
+     * Mã lệnh cổng `L-` đang xin ô; không còn lệnh: null.
+     */
+    order_code: string | null;
+    /**
+     * Rtg Code
+     *
+     * Mã RTG của lệnh; chưa có: null.
+     */
+    rtg_code: string | null;
+    /**
+     * Ô đích của lệnh cổng (block, bay, row, tier); chưa có: null.
+     */
+    slot: SlotSchema | null;
+    /**
+     * Nguồn ô: MIP (bộ tối ưu), FALLBACK (luật dự phòng), MANUAL (gán tay); chưa có ô: null.
+     */
+    source: PlacementSource | null;
+    /**
+     * WAITING_OPTIMIZER (đang chờ bộ tối ưu), FALLBACK (đang dùng luật dự phòng), PLACED (đã có ô, xe vào được), NO_FEASIBLE_SLOT (không còn ô: lệnh cổng đã hủy, lượt về APPROVED, xác nhận lại khi có chỗ).
+     */
+    stage: GateInStage;
+    /**
+     * Trạng thái lượt xe.
+     */
+    status: TruckVisitStatus;
+};
 
 /**
  * GatePhotoListOut
@@ -2802,6 +2904,13 @@ export type OverviewOptionsOut = {
 export type PhotoSource = 'CAMERA' | 'LIBRARY';
 
 /**
+ * PlacementSource
+ *
+ * Nguồn ô của lệnh cổng hiển thị ở G2: bộ tối ưu, luật dự phòng, gán tay.
+ */
+export type PlacementSource = 'MIP' | 'FALLBACK' | 'MANUAL';
+
+/**
  * PositionOut
  *
  * Sự kiện PLACE/MOVE gần nhất đưa container tới đúng ô này.
@@ -2828,9 +2937,11 @@ export type PositionOut = {
  *
  * Mã lý do, dùng chung cho `suspend_reasons` và `blocked_reason`: container bị giữ
  * (`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…), sự
- * cố Lái RTG báo ở cabin (`INCIDENT_*`, story 4.7; ghi chú ở `params.note`).
+ * cố Lái RTG báo ở cabin (`INCIDENT_*`, story 4.7; ghi chú ở `params.note`), không
+ * còn ô hợp lệ cho container (`NO_FEASIBLE_SLOT`, story 5.4 phần A: lý do MIS tự hủy
+ * lệnh cổng khi áp dụng job không giữ được ô).
  */
-export type ReasonCode = 'HELD' | 'BURIED' | 'CASCADE' | 'HC_1' | 'HC_2' | 'HC_3' | 'HC_4' | 'HC_5' | 'HC_6' | 'HC_7' | 'HC_8' | 'INCIDENT_SLOT_TAKEN' | 'INCIDENT_WRONG_POSITION' | 'INCIDENT_OTHER';
+export type ReasonCode = 'HELD' | 'BURIED' | 'CASCADE' | 'HC_1' | 'HC_2' | 'HC_3' | 'HC_4' | 'HC_5' | 'HC_6' | 'HC_7' | 'HC_8' | 'INCIDENT_SLOT_TAKEN' | 'INCIDENT_WRONG_POSITION' | 'INCIDENT_OTHER' | 'NO_FEASIBLE_SLOT';
 
 /**
  * ReassignIn
@@ -5255,6 +5366,56 @@ export type DownloadGatePhotoResponses = {
 };
 
 export type DownloadGatePhotoResponse = DownloadGatePhotoResponses[keyof DownloadGatePhotoResponses];
+
+export type GetGateInStatusData = {
+    body?: never;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/gate/truck-visits/{code}/gate-in';
+};
+
+export type GetGateInStatusResponses = {
+    /**
+     * OK
+     */
+    200: GateInStatusOut;
+};
+
+export type GetGateInStatusResponse = GetGateInStatusResponses[keyof GetGateInStatusResponses];
+
+export type ConfirmGateInData = {
+    body: GateInConfirmIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/gate/truck-visits/{code}/gate-in';
+};
+
+export type ConfirmGateInResponses = {
+    /**
+     * OK
+     */
+    200: GateInStatusOut;
+};
+
+export type ConfirmGateInResponse = ConfirmGateInResponses[keyof ConfirmGateInResponses];
 
 export type ListGatePhotosData = {
     body?: never;

@@ -268,7 +268,9 @@ def suspended_from_after(
 class ReasonCode(StrEnum):
     """Mã lý do, dùng chung cho `suspend_reasons` và `blocked_reason`: container bị giữ
     (`HELD`), bị đè (`BURIED`), lan từ lệnh gốc (`CASCADE`), vi phạm HC (`HC_1`…), sự
-    cố Lái RTG báo ở cabin (`INCIDENT_*`, story 4.7; ghi chú ở `params.note`)."""
+    cố Lái RTG báo ở cabin (`INCIDENT_*`, story 4.7; ghi chú ở `params.note`), không
+    còn ô hợp lệ cho container (`NO_FEASIBLE_SLOT`, story 5.4 phần A: lý do MIS tự hủy
+    lệnh cổng khi áp dụng job không giữ được ô)."""
 
     HELD = "HELD"
     BURIED = "BURIED"
@@ -284,6 +286,7 @@ class ReasonCode(StrEnum):
     INCIDENT_SLOT_TAKEN = "INCIDENT_SLOT_TAKEN"
     INCIDENT_WRONG_POSITION = "INCIDENT_WRONG_POSITION"
     INCIDENT_OTHER = "INCIDENT_OTHER"
+    NO_FEASIBLE_SLOT = "NO_FEASIBLE_SLOT"
 
 
 def hc_reason_code(hc_code: str) -> ReasonCode:
@@ -498,12 +501,16 @@ def direct_transition_error(
 ORDER_WAITING_MESSAGE = "Chờ lệnh {code} hoàn thành trước."
 # 409 `INVALID_TRANSITION`: RTG đang làm một lệnh khác (mỗi RTG một lệnh Đang làm).
 RTG_BUSY_MESSAGE = "{rtg} đang làm lệnh {code}. Hoàn thành lệnh đó trước."
-# 409 `INVALID_TRANSITION`: Epic 4 chỉ hoàn thành được lệnh dời container.
+# 409 `INVALID_TRANSITION`: loại lệnh chưa hoàn thành được ở cabin.
 COMPLETE_KIND_UNSUPPORTED = (
-    "Lệnh {kind} chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời container."
+    "Lệnh {kind} chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời container và "
+    "Hạ bãi."
 )
-# Loại lệnh hoàn thành được ở cabin trong Epic 4 (Epic 5-6 thêm loại khác).
-COMPLETABLE_KINDS: frozenset[OrderKind] = frozenset({OrderKind.TRANSFER})
+# Loại lệnh hoàn thành được ở cabin: dời container (Epic 4), hạ bãi từ cổng (story 5.4
+# phần A). Epic 5-6 thêm loại khác.
+COMPLETABLE_KINDS: frozenset[OrderKind] = frozenset(
+    {OrderKind.TRANSFER, OrderKind.YARD_IN},
+)
 # Trạng thái của lệnh hiện ở cabin (R1).
 CABIN_STATUSES: frozenset[OrderStatus] = frozenset(
     {OrderStatus.RELEASED, OrderStatus.IN_PROGRESS, OrderStatus.SUSPENDED},
@@ -558,8 +565,8 @@ def complete_error(current: OrderStatus) -> str | None:
 
 
 def complete_kind_error(kind: OrderKind) -> str | None:
-    """Loại lệnh chưa hoàn thành được ở cabin (mọi loại trừ `TRANSFER` ở Epic 4): câu
-    409 `INVALID_TRANSITION`; None khi được."""
+    """Loại lệnh chưa hoàn thành được ở cabin (ngoài `COMPLETABLE_KINDS`): câu 409
+    `INVALID_TRANSITION`; None khi được."""
     kind = OrderKind(kind)
     if kind in COMPLETABLE_KINDS:
         return None
@@ -688,7 +695,11 @@ ATTENTION_RANK: Mapping[AttentionKind, int] = MappingProxyType(
 # Lý do riêng gỡ được bằng "Chọn ô mới" (ô đích có vấn đề); lý do còn lại cần xem trên
 # sơ đồ bãi (container, không phải ô đích). Hai tập phủ mọi mã trừ `CASCADE`.
 CHOOSE_SLOT_CODES: frozenset[ReasonCode] = frozenset(
-    {ReasonCode.INCIDENT_SLOT_TAKEN, ReasonCode.INCIDENT_OTHER}
+    {
+        ReasonCode.INCIDENT_SLOT_TAKEN,
+        ReasonCode.INCIDENT_OTHER,
+        ReasonCode.NO_FEASIBLE_SLOT,
+    }
     | {code for code in ReasonCode if code.value.startswith("HC_")},
 )
 OPEN_MAP_CODES: frozenset[ReasonCode] = frozenset(

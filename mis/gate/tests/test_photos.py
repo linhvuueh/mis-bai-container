@@ -39,6 +39,7 @@ from mis.gate.tests.test_approve_reject import import_pickup
 from mis.gate.tests.test_photo_rules import camera_jpeg
 from mis.gate.tests.test_truck_visits import approved_code
 from mis.identity.tests.factories import UserFactory
+from mis.operations.models import WorkOrder
 
 if TYPE_CHECKING:
     from django.test import Client
@@ -85,7 +86,26 @@ def visit_code(serial: int = 1) -> str:
 
 
 def set_status(code: str, status: str) -> None:
-    TruckVisit.objects.filter(code=code).update(status=status)
+    """Đổi thẳng trạng thái lượt; lượt đã vào cổng thì kèm giờ vào cổng và làn vào,
+    lượt chờ ô thì kèm một lệnh cổng ghi thẳng bằng ORM (ràng buộc CSDL của story 5.4
+    phần A)."""
+    gated = status in {"GATED_IN", "GATED_OUT"}
+    visit = TruckVisit.objects.select_related("transaction").get(code=code)
+    gate_order = None
+    if status == "GATE_IN_PENDING":
+        gate_order = WorkOrder.objects.create(
+            code=f"L-T{visit.pk}",
+            kind="YARD_IN",
+            container_id=visit.transaction.container_id,
+            status="PLANNING",
+            origin="GATE",
+        )
+    TruckVisit.objects.filter(pk=visit.pk).update(
+        status=status,
+        gated_in_at=timezone.now() if gated else None,
+        lane_in="IN-1" if gated else "",
+        gate_order=gate_order,
+    )
 
 
 def gate_client() -> Client:

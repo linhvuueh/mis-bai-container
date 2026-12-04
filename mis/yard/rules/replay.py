@@ -6,7 +6,8 @@ thao tác của `yard.services` một sự kiện, cùng transaction với claim
 tập claim `OCCUPIED` hiện có.
 
 Chuỗi sự kiện mâu thuẫn là ValueError (không lặng lẽ bỏ qua): đặt container đang ở
-trong bãi, dời hay nhấc container từ ô nó không nằm, hai container cùng một ô.
+trong bãi, dời hay nhấc container từ ô nó không nằm, hai container cùng một ô. Mốc cổng
+(GATE_IN, story 5.4 phần A) không đổi vị trí nên bị bỏ qua.
 
 Thứ tự là `id` (thứ tự INSERT), không phải `occurred_at`: `occurred_at` là `now()` lúc
 transaction bắt đầu, nên transaction bắt đầu sớm mà lấy khóa block muộn có
@@ -22,6 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from mis.audit.rules.events import POSITION_KINDS
 from mis.audit.rules.events import EventKind
 
 if TYPE_CHECKING:
@@ -50,6 +52,8 @@ def occupancy(events: Iterable[PositionEvent]) -> dict[int, Slot]:
     by_container: dict[int, Slot] = {}
     by_slot: dict[Slot, int] = {}
     for event in sorted(events, key=lambda event: event.id):
+        if event.kind not in POSITION_KINDS:
+            continue
         container_id = event.container_id
         current = by_container.get(container_id)
         if event.kind != EventKind.PLACE:
