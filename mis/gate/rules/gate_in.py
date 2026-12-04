@@ -9,6 +9,10 @@
 - `LaneAttempt` (lần thử ở làn chưa xong): loại theo AD-24 và trạng thái
   `OPEN → RESOLVED | DISMISSED`.
 - Endpoint trạng thái: `gate_in_stage`.
+- Lỗi ở làn cổng (story 5.5 phần A): `clean_compared` (số container, seal của "Cho xe
+  chờ"), `hold_problem`, `mismatch_kind` (sai số container ưu tiên hơn sai seal),
+  `lane_alert_detail`, `lane_alert_data` (Alert MIS mở ở làn), `waiting_since` (đầu ca
+  của "Xe đang chờ"), nhật ký `lane_attempt_audit`.
 
 Biển số, tên tài xế, seal nhập là dữ liệu cá nhân hoặc gần như vậy: chỉ lưu trên
 TruckVisit, không đưa vào nhật ký, sổ sự kiện hay log (`confirm_audit` chỉ có id và
@@ -22,13 +26,22 @@ from __future__ import annotations
 import unicodedata
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import TYPE_CHECKING
 from typing import Any
 
 from mis.catalog.rules import lane as lane_rules
+from mis.common.rules.shifts import current_shift
+from mis.common.rules.shifts import shift_start
 from mis.containers.rules.iso6346 import normalize_number
+from mis.containers.rules.visit import AlertKind
 from mis.gate.rules.transaction import DROP_KINDS
 from mis.gate.rules.transaction import TransactionKind
 from mis.gate.rules.transaction import TruckVisitStatus
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from mis.common.rules.shifts import ShiftClock
 
 type FieldErrors = dict[str, list[str]]
 
@@ -54,6 +67,26 @@ NOT_OPEN = (
 )
 MISMATCH = "{fields} không khớp hồ sơ giao dịch. Kiểm tra lại."
 FIELD_LABELS = {CONTAINER_NUMBER: "Số container", SEAL_NO: "Seal"}
+# "Cho xe chờ" (story 5.5 phần A).
+SEAL_OVERRIDE_REASON = "seal_override_reason"
+HOLD_NOT_OPEN = (
+    "Lượt xe {code} không cho chờ ở làn được: chỉ lượt hạ hàng đã duyệt, chưa vào cổng "
+    "mới cho chờ được."
+)
+NO_MISMATCH = (
+    "Số container và seal khớp hồ sơ giao dịch, không có gì để cho xe chờ. Xác nhận "
+    "gate-in như thường."
+)
+LANE_ATTEMPT_CLOSED = (
+    "Lần thử ở làn này đã đóng (đã vào cổng hoặc đã bỏ khỏi danh sách)."
+)
+# Alert MIS mở ở làn cổng: `data.source` (lệnh dọn e2e lọc theo giá trị này).
+LANE_ALERT_SOURCE = "LANE"
+LANE_ALERT_DETAIL = "{what} ở {lane} ({code})"
+LANE_ALERT_WHAT = {
+    AlertKind.CONTAINER_MISMATCH: "Sai số container",
+    AlertKind.SEAL_MISMATCH: "Sai seal",
+}
 
 
 class GateInStage(StrEnum):
@@ -92,6 +125,12 @@ class LaneAttemptStatus(StrEnum):
     OPEN = "OPEN"
     RESOLVED = "RESOLVED"
     DISMISSED = "DISMISSED"
+
+
+class HoldOutcome(StrEnum):
+    """Kết quả "Cho xe chờ" (story 5.5 phần A): xe chờ ở làn, lượt vẫn `APPROVED`."""
+
+    HELD_AT_LANE = "HELD_AT_LANE"
 
 
 _TRANSITIONS: dict[TruckVisitStatus, frozenset[TruckVisitStatus]] = {
@@ -181,6 +220,42 @@ def _text_problem(text: str, limit: int) -> str | None:
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class ComparedEntry:
+    """Số container và seal GATE đọc ở cổng, đã làm sạch ("Cho xe chờ", story 5.5)."""
+
+    container_number: str
+    seal_observed: str
+
+
+def _clean_compared(
+    container_number: str,
+    seal_no: str | None,
+    errors: FieldErrors,
+) -> tuple[str, str]:
+    number = normalize_number(container_number or "")
+    if not number:
+        errors[CONTAINER_NUMBER] = [REQUIRED]
+    seal = normalize_seal(seal_no)
+    if seal and (problem := _text_problem(seal, SEAL_OBSERVED_MAX_LENGTH)):
+        errors[SEAL_NO] = [problem]
+    return number, seal
+
+
+def clean_compared(
+    *,
+    container_number: str,
+    seal_no: str | None,
+) -> tuple[ComparedEntry | None, FieldErrors]:
+    """(số container và seal đã làm sạch, lỗi theo trường), như phần tương ứng của
+    `clean_entry`. Có lỗi thì dữ liệu là None."""
+    errors: FieldErrors = {}
+    number, seal = _clean_compared(container_number, seal_no, errors)
+    if errors:
+        return None, errors
+    return ComparedEntry(container_number=number, seal_observed=seal), {}
+
+
 def clean_entry(
     *,
     container_number: str,
@@ -192,12 +267,7 @@ def clean_entry(
     xế 1-100 ký tự; số container chuẩn hóa như `iso6346.normalize_number`; seal như
     `normalize_seal` (tối đa 20 ký tự, trống được). Có lỗi thì dữ liệu là None."""
     errors: FieldErrors = {}
-    number = normalize_number(container_number or "")
-    if not number:
-        errors[CONTAINER_NUMBER] = [REQUIRED]
-    seal = normalize_seal(seal_no)
-    if seal and (problem := _text_problem(seal, SEAL_OBSERVED_MAX_LENGTH)):
-        errors[SEAL_NO] = [problem]
+    number, seal = _clean_compared(container_number, seal_no, errors)
     plate = _clean_text(plate_no).upper()
     if problem := _text_problem(plate, PLATE_NO_MAX_LENGTH):
         errors[PLATE_NO] = [problem]
@@ -218,7 +288,7 @@ def clean_entry(
 
 
 def mismatched_fields(
-    entry: GateInEntry,
+    entry: GateInEntry | ComparedEntry,
     *,
     container_number: str,
     seal_no: str | None,
@@ -289,3 +359,87 @@ def confirm_audit(  # noqa: PLR0913 (đủ các phần của một bản ghi, g�
         "order_id": order_id,
         "job_id": job_id,
     }
+
+
+# ---------------------------------------------------------------------------
+# Lỗi ở làn cổng và "Xe đang chờ" (story 5.5 phần A).
+# ---------------------------------------------------------------------------
+
+
+def hold_problem(
+    code: str,
+    kind: TransactionKind,
+    status: TruckVisitStatus,
+) -> str | None:
+    """Câu 409 `TRUCK_VISIT_NOT_OPEN` khi lượt không cho chờ ở làn được (như
+    `confirm_problem`: chỉ lượt hạ hàng `APPROVED`); None khi được."""
+    if confirm_problem(code, kind, status) is None:
+        return None
+    return HOLD_NOT_OPEN.format(code=code)
+
+
+def mismatch_kind(fields: list[str]) -> LaneAttemptKind | None:
+    """Loại lần thử ở làn theo các trường lệch (`mismatched_fields`): lệch số container
+    là `CONTAINER_MISMATCH` (kể cả khi seal cũng lệch), chỉ lệch seal là
+    `SEAL_MISMATCH`; không lệch là None."""
+    if CONTAINER_NUMBER in fields:
+        return LaneAttemptKind.CONTAINER_MISMATCH
+    if SEAL_NO in fields:
+        return LaneAttemptKind.SEAL_MISMATCH
+    return None
+
+
+def lane_alert_kind(kind: LaneAttemptKind) -> AlertKind:
+    """Loại Alert MIS mở cùng lần thử sai số container / sai seal (cùng tên)."""
+    return AlertKind(LaneAttemptKind(kind).value)
+
+
+def lane_alert_detail(kind: AlertKind, lane_code: str, truck_visit_code: str) -> str:
+    """Câu của Alert MIS mở ở làn: "Sai số container ở làn IN 3 (LX-000457)" hoặc "Sai
+    seal ở làn IN 3 (LX-000457)". Không có biển số, tên tài xế, số container hay seal
+    xe mang."""
+    label = lane_rules.lane_label(lane_code)
+    return LANE_ALERT_DETAIL.format(
+        what=LANE_ALERT_WHAT[AlertKind(kind)],
+        lane=label[:1].lower() + label[1:],
+        code=truck_visit_code,
+    )
+
+
+def lane_alert_data(truck_visit_code: str, lane_code: str) -> dict[str, Any]:
+    """`data` của Alert MIS mở ở làn: mã lượt, mã làn, `source = "LANE"`."""
+    return {
+        "truck_visit": truck_visit_code,
+        "lane": lane_code,
+        "source": LANE_ALERT_SOURCE,
+    }
+
+
+def lane_alert_match(truck_visit_code: str) -> dict[str, Any]:
+    """Phần `data` nhận ra Alert ở làn của một lượt (bất kể làn nào đã mở)."""
+    return {"truck_visit": truck_visit_code, "source": LANE_ALERT_SOURCE}
+
+
+def waiting_since(now: datetime, clock: ShiftClock) -> datetime:
+    """Đầu ca hiện tại: "Xe đang chờ" chỉ gồm lần thử mở từ lúc này."""
+    key = current_shift(now, clock)
+    return shift_start(key.date, key.shift, clock)
+
+
+def lane_attempt_audit(
+    *,
+    lane_attempt_id: int,
+    kind: LaneAttemptKind,
+    lane: str,
+    alert_id: int | None = None,
+) -> dict[str, Any]:
+    """`after` của nhật ký `LANE_ATTEMPT_OPEN` (kèm `alert_id`) và
+    `LANE_ATTEMPT_DISMISS`: chỉ id, loại, mã làn (NFR-17)."""
+    after: dict[str, Any] = {
+        "lane_attempt_id": lane_attempt_id,
+        "kind": LaneAttemptKind(kind).value,
+        "lane": lane,
+    }
+    if alert_id is not None:
+        after["alert_id"] = alert_id
+    return after

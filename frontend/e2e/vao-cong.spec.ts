@@ -290,6 +290,8 @@ function truckVisitJson(): TruckVisitOut {
       decided_by: null,
       created_at: '2026-12-05T00:00:00Z',
     },
+    gated_in_at: null,
+    lane_in: null,
   } as TruckVisitOut
 }
 

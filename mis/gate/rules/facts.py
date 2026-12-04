@@ -1,10 +1,12 @@
 """Luật đổi dữ kiện container qua điểm vào `gate.services.update_container_facts` (AD-4,
 FR-05, FR-06; story 3.4 phần A).
 
-- `SetCustoms`, `ResolveAlert`: các thay đổi điểm vào nhận (`FactChange`). Epic sau thêm
-  loại mới (VGM, reefer, IMDG) vào `FactChange` mà không đổi chữ ký điểm vào.
+- `SetCustoms`, `ResolveAlert`, `OpenAlert`: các thay đổi điểm vào nhận (`FactChange`).
+  Epic sau thêm loại mới (VGM, reefer, IMDG) vào `FactChange` mà không đổi chữ ký điểm
+  vào. `OpenAlert` (story 5.5 phần A) là cảnh báo MIS tự mở (sai số container, sai seal
+  ở làn cổng), không cần lý do người dùng.
 - `customs_problem`: cờ hải quan chỉ đổi khi lượt còn mở (EXPECTED, IN_YARD).
-- Nhật ký: `customs_audit`, `alert_resolve_audit`.
+- Nhật ký: `customs_audit`, `alert_resolve_audit`, `alert_open_audit`.
 - Import cờ hải quan (story 3.5): `import_reason` là lý do hệ thống tự sinh cho mỗi
   container; `SetCustoms.import_id` gắn nhật ký với lần import (`after.import_id`).
 
@@ -54,7 +56,19 @@ class ResolveAlert:
     alert_id: int
 
 
-type FactChange = SetCustoms | ResolveAlert
+@dataclass(frozen=True, slots=True)
+class OpenAlert:
+    """Mở một cảnh báo cho lượt (story 5.5 phần A: "Cho xe chờ", gỡ sai seal ở làn).
+    `detail` và `data` do MIS sinh (`gate.rules.gate_in.lane_alert_detail`,
+    `lane_alert_data`), không phải chữ người dùng gõ, nên điểm vào không đòi lý do. Đã
+    có Alert OPEN cùng `kind` và cùng `data` thì không mở thêm."""
+
+    kind: AlertKind
+    detail: str
+    data: dict[str, Any]
+
+
+type FactChange = SetCustoms | ResolveAlert | OpenAlert
 
 
 def customs_problem(number: str, stage: Stage) -> str | None:
@@ -104,4 +118,10 @@ def import_reason(file_name: str, import_id: int) -> str:
 def alert_resolve_audit(alert_id: int, kind: AlertKind, detail: str) -> dict[str, Any]:
     """`after` của nhật ký `ALERT_RESOLVE`: id, loại và câu của cảnh báo đã gỡ (lý do ở
     `AuditEntry.reason`)."""
+    return {"alert_id": alert_id, "kind": AlertKind(kind).value, "detail": detail}
+
+
+def alert_open_audit(alert_id: int, kind: AlertKind, detail: str) -> dict[str, Any]:
+    """`after` của nhật ký `ALERT_OPEN`: id, loại và câu của cảnh báo vừa mở (không có
+    lý do: MIS tự mở)."""
     return {"alert_id": alert_id, "kind": AlertKind(kind).value, "detail": detail}

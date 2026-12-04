@@ -11,7 +11,9 @@ module chủ (AD-4), không đọc ORM của module khác:
 - `get_yard_block`, `get_yard_bay` (story 2.8): dải bay và mặt cắt một bay cho màn D2
   (`catalog`, `yard`, `containers`, `audit`);
 - `list_containers`, `get_container` (story 2.9): danh sách container có lọc và tra
-  cứu một số container kèm vòng đời cho màn D7 (`containers`, `yard`, `audit`).
+  cứu một số container kèm vòng đời cho màn D7 (`containers`, `yard`, `audit`);
+- `list_lane_and_alert_attention` (story 5.5 phần A): lần thử ở làn còn mở và cảnh báo
+  mở cho "Cần xử lý" của D1 (`gate`, `containers`).
 """
 
 from __future__ import annotations
@@ -34,6 +36,9 @@ from mis.common.roles import Role
 from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
 from mis.containers.rules import iso6346
+from mis.containers.rules.visit import ALERT_KIND_LABELS
+from mis.containers.rules.visit import USER_RESOLVABLE_ALERT_KINDS
+from mis.containers.rules.visit import AlertKind
 from mis.containers.rules.visit import VisitOrdering
 from mis.gate import services as gate_services
 from mis.identity import services as identity_services
@@ -634,5 +639,61 @@ def get_container(number: str) -> ContainerLookup:
                 events=events.get(visit.id, []),
             )
             for visit in visits
+        ],
+    )
+
+
+# ---------------------------------------------------------------------------
+# "Cần xử lý" của D1: lần thử ở làn và cảnh báo mở (FR-07; story 5.5 phần A).
+# `operations` không được đọc lần thử ở làn (import-linter), nên mục này gộp ở đây,
+# tách khỏi `operations.services.list_attention` (mục theo lệnh).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class AlertAttentionItem:
+    """Một cảnh báo đang mở cho D1. `resolvable`: người dùng gỡ được (HC_VIOLATION
+    thì không: hệ thống tự gỡ khi vi phạm hết)."""
+
+    id: int
+    container_id: int
+    container_number: str
+    container_number_display: str
+    kind: AlertKind
+    kind_label: str
+    detail: str
+    opened_at: datetime
+    resolvable: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LaneAndAlertAttention:
+    lane_items: list[gate_services.LaneAttemptView]
+    alert_items: list[AlertAttentionItem]
+
+
+def list_lane_and_alert_attention() -> LaneAndAlertAttention:
+    """Mục "Cần xử lý" của D1 ngoài lệnh (GET /api/attention/lane-and-alerts): mọi lần
+    thử ở làn còn mở (`gate.services.list_open_lane_attempts`, mọi làn, không lọc ca)
+    và mọi cảnh báo mở (`containers.services.list_open_alerts`), mỗi nhóm cũ nhất
+    trước. Chỉ đọc, trong một snapshot."""
+    with _snapshot():
+        lanes = gate_services.list_open_lane_attempts()
+        alerts = containers_services.list_open_alerts()
+    return LaneAndAlertAttention(
+        lane_items=lanes,
+        alert_items=[
+            AlertAttentionItem(
+                id=alert.id,
+                container_id=alert.container_id,
+                container_number=alert.container_number,
+                container_number_display=alert.container_number_display,
+                kind=alert.kind,
+                kind_label=ALERT_KIND_LABELS[alert.kind],
+                detail=alert.detail,
+                opened_at=alert.opened_at,
+                resolvable=alert.kind in USER_RESOLVABLE_ALERT_KINDS,
+            )
+            for alert in alerts
         ],
     )

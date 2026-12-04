@@ -218,7 +218,8 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
         },
       },
       // Nhật ký gate-in của lượt xe (story 5.4 phần A): trạng thái lượt, kết quả áp dụng job, nguồn ô
-      // và loại lần thử ở làn là mã; id, làn, ô giữ nguyên.
+      // và loại lần thử ở làn là mã; id, làn, ô giữ nguyên. "Cho xe chờ", "Bỏ khỏi danh sách"
+      // (story 5.5 phần A) ghi loại lần thử ở `kind`.
       TruckVisit: {
         fields: t('audit.truckVisitFields', { returnObjects: true }) as LabelMap,
         values: {
@@ -226,7 +227,15 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
           outcome: t('audit.applyOutcomes', { returnObjects: true }) as LabelMap,
           source: t('queue.source', { returnObjects: true }) as LabelMap,
           lane_attempt: t('audit.laneAttemptKinds', { returnObjects: true }) as LabelMap,
+          kind: t('audit.laneAttemptKinds', { returnObjects: true }) as LabelMap,
         },
+      },
+      // Cảnh báo của container (story 5.5 phần A): `ALERT_OPEN`, `ALERT_RESOLVE` ghi id, loại cảnh báo
+      // và câu. `kind` cũng là loại hàng ở nhật ký import container: nhãn trường trung tính ("Loại"), mã
+      // không phải loại cảnh báo giữ nguyên.
+      Container: {
+        fields: t('audit.containerFields', { returnObjects: true }) as LabelMap,
+        values: { kind: t('yardBlock.alertKinds', { returnObjects: true }) as LabelMap },
       },
     },
     formatDateTime,

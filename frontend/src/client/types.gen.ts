@@ -274,6 +274,63 @@ export type AccountUpdateIn = {
 export type ActorKind = 'USER' | 'API_KEY' | 'SYSTEM';
 
 /**
+ * AlertAttentionItemOut
+ *
+ * Một cảnh báo đang mở của container.
+ */
+export type AlertAttentionItemOut = {
+    /**
+     * Container Id
+     *
+     * Id lượt container (để gỡ cảnh báo).
+     */
+    container_id: number;
+    /**
+     * Container Number
+     *
+     * Số container.
+     */
+    container_number: string;
+    /**
+     * Container Number Display
+     *
+     * Số container dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    container_number_display: string;
+    /**
+     * Detail
+     *
+     * Câu tiếng Việt cho người đọc.
+     */
+    detail: string;
+    /**
+     * Id
+     *
+     * Id cảnh báo; dùng để gỡ.
+     */
+    id: number;
+    kind: AlertKind;
+    /**
+     * Kind Label
+     *
+     * Nhãn loại, vd. "Sai seal".
+     */
+    kind_label: string;
+    /**
+     * Opened At
+     *
+     * Thời điểm mở (UTC).
+     */
+    opened_at: string;
+    /**
+     * Resolvable
+     *
+     * Người dùng gỡ được (kèm lý do). false với HC_VIOLATION: hệ thống tự gỡ khi vi phạm hết.
+     */
+    resolvable: boolean;
+};
+
+/**
  * AlertKind
  *
  * Loại cảnh báo của container.
@@ -1960,6 +2017,12 @@ export type GateInConfirmIn = {
      * Seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa. Giao dịch không có seal thì để trống. Lệch: 409 GATE_IN_MISMATCH, `fields.seal_no`.
      */
     seal_no?: string | null;
+    /**
+     * Seal Override Reason
+     *
+     * Lý do gỡ cảnh báo sai seal (chấp nhận seal xe mang). Chỉ có tác dụng khi chỉ seal lệch hồ sơ: MIS mở rồi gỡ cảnh báo SEAL_MISMATCH của lượt kèm lý do này, rồi gate-in tiếp. Seal khớp: bỏ qua. Số container lệch: vẫn 409 GATE_IN_MISMATCH. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự: 422 VALIDATION_ERROR (cả hai ở `seal_override_reason`). Null: không gỡ.
+     */
+    seal_override_reason?: string | null;
 };
 
 /**
@@ -2120,6 +2183,13 @@ export type HealthOut = {
  * Mã lý do không đủ điều kiện.
  */
 export type HoldCode = 'NOT_CLEARED' | 'VGM_MISSING' | 'VGM_EXCEEDED' | 'IMDG_MISSING' | 'OPEN_ALERT' | 'ATTRIBUTE_MISMATCH';
+
+/**
+ * HoldOutcome
+ *
+ * Kết quả "Cho xe chờ" (story 5.5 phần A): xe chờ ở làn, lượt vẫn `APPROVED`.
+ */
+export type HoldOutcome = 'HELD_AT_LANE';
 
 /**
  * HoldReasonOut
@@ -2594,11 +2664,227 @@ export type InventoryCorrectionOut = {
 };
 
 /**
+ * LaneAndAlertAttentionOut
+ *
+ * Mục "Cần xử lý" của D1 ngoài lệnh: hai nhóm riêng, mỗi nhóm cũ nhất trước.
+ */
+export type LaneAndAlertAttentionOut = {
+    /**
+     * Alert Items
+     *
+     * Mọi cảnh báo đang mở.
+     */
+    alert_items: Array<AlertAttentionItemOut>;
+    /**
+     * Lane Items
+     *
+     * Mọi lần thử ở làn còn mở (mọi làn, không lọc ca).
+     */
+    lane_items: Array<LaneAttentionItemOut>;
+};
+
+/**
+ * LaneAttemptKind
+ *
+ * Loại lần thử ở làn chưa xong (AD-24, "Xe đang chờ"). Story 5.4 phần A chỉ tạo
+ * `NO_FEASIBLE_SLOT`; các loại khác ở story 5.5, 5.7, 5.8.
+ */
+export type LaneAttemptKind = 'HELD' | 'SEAL_MISMATCH' | 'CONTAINER_MISMATCH' | 'NO_FEASIBLE_SLOT' | 'PICKUP_NOT_DONE';
+
+/**
+ * LaneAttemptListOut
+ *
+ * Danh sách "Xe đang chờ" của làn đang chọn trong ca hiện tại, cũ nhất trước.
+ */
+export type LaneAttemptListOut = {
+    /**
+     * Items
+     */
+    items: Array<LaneAttemptOut>;
+};
+
+/**
+ * LaneAttemptOut
+ *
+ * Một lần thử ở làn (đang mở, hoặc đã đóng như phản hồi của "Bỏ khỏi danh sách").
+ * Không có biển số, tên tài xế hay seal xe mang.
+ */
+export type LaneAttemptOut = {
+    /**
+     * Closed At
+     *
+     * Thời điểm đóng (UTC); null khi còn OPEN.
+     */
+    closed_at: string | null;
+    /**
+     * Container Number
+     *
+     * Số container của giao dịch.
+     */
+    container_number: string;
+    /**
+     * Container Number Display
+     *
+     * Số container dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    container_number_display: string;
+    /**
+     * Created At
+     *
+     * Thời điểm mở (UTC).
+     */
+    created_at: string;
+    /**
+     * Id
+     *
+     * Id lần thử; dùng để bỏ khỏi danh sách.
+     */
+    id: number;
+    /**
+     * Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô). HELD và PICKUP_NOT_DONE có trong enum cho xe lấy hàng (story sau).
+     */
+    kind: LaneAttemptKind;
+    /**
+     * Lane
+     *
+     * Mã làn, vd. `IN-3`.
+     */
+    lane: string;
+    /**
+     * Lane Label
+     *
+     * Tên làn, vd. "Làn IN 3".
+     */
+    lane_label: string;
+    /**
+     * OPEN (đang chờ), RESOLVED (đã vào cổng), DISMISSED (đã bỏ).
+     */
+    status: LaneAttemptStatus;
+    /**
+     * Truck Visit Code
+     *
+     * Mã lượt xe `LX-`.
+     */
+    truck_visit_code: string;
+};
+
+/**
+ * LaneAttemptStatus
+ *
+ * Trạng thái lần thử: `OPEN → RESOLVED` (gate-in/gate-out xong) `| DISMISSED`
+ * (GATE bỏ khỏi danh sách, story 5.5).
+ */
+export type LaneAttemptStatus = 'OPEN' | 'RESOLVED' | 'DISMISSED';
+
+/**
+ * LaneAttentionItemOut
+ *
+ * Một lần thử ở làn còn mở (xe chờ ở cổng). Không có biển số, tên tài xế, seal.
+ */
+export type LaneAttentionItemOut = {
+    /**
+     * Container Number
+     *
+     * Số container của giao dịch.
+     */
+    container_number: string;
+    /**
+     * Container Number Display
+     *
+     * Số container dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    container_number_display: string;
+    /**
+     * Created At
+     *
+     * Thời điểm mở (UTC).
+     */
+    created_at: string;
+    /**
+     * Id
+     *
+     * Id lần thử ở làn.
+     */
+    id: number;
+    /**
+     * Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô). HELD và PICKUP_NOT_DONE có trong enum cho xe lấy hàng (story sau).
+     */
+    kind: LaneAttemptKind;
+    /**
+     * Lane
+     *
+     * Mã làn, vd. `IN-3`.
+     */
+    lane: string;
+    /**
+     * Lane Label
+     *
+     * Tên làn, vd. "Làn IN 3".
+     */
+    lane_label: string;
+    /**
+     * Truck Visit Code
+     *
+     * Mã lượt xe `LX-`.
+     */
+    truck_visit_code: string;
+};
+
+/**
  * LaneDirection
  *
  * Chiều của làn: IN là làn vào, OUT là làn ra.
  */
 export type LaneDirection = 'IN' | 'OUT';
+
+/**
+ * LaneHoldIn
+ *
+ * Body của "Cho xe chờ": số container và seal đọc ở cổng (như phần đối chiếu của
+ * xác nhận gate-in). Làn lấy từ làn GATE đang chọn trong phiên (phải là làn IN).
+ */
+export type LaneHoldIn = {
+    /**
+     * Container Number
+     *
+     * Số container đọc ở cổng (nhận khoảng trắng và chữ thường).
+     */
+    container_number: string;
+    /**
+     * Seal No
+     *
+     * Seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa.
+     */
+    seal_no?: string | null;
+};
+
+/**
+ * LaneHoldOut
+ *
+ * Kết quả "Cho xe chờ": lượt vẫn APPROVED, xe vào "Xe đang chờ" của làn.
+ */
+export type LaneHoldOut = {
+    /**
+     * Alert Id
+     *
+     * Id cảnh báo đang mở trên container.
+     */
+    alert_id: number;
+    /**
+     * CONTAINER_MISMATCH (số container lệch, kể cả khi seal cũng lệch) hoặc SEAL_MISMATCH (chỉ seal lệch).
+     */
+    kind: LaneAttemptKind;
+    /**
+     * Lane Attempt Id
+     *
+     * Id lần thử ở làn đang mở.
+     */
+    lane_attempt_id: number;
+    /**
+     * HELD_AT_LANE: xe chờ ở làn, lượt vẫn APPROVED.
+     */
+    outcome: HoldOutcome;
+};
 
 /**
  * LaneListOut
@@ -2629,6 +2915,26 @@ export type LaneOut = {
      * Chiều của làn: IN (làn vào), OUT (làn ra).
      */
     direction: LaneDirection;
+    /**
+     * Label
+     *
+     * Tên hiển thị, vd. "Làn IN 3".
+     */
+    label: string;
+};
+
+/**
+ * LaneRefOut
+ *
+ * Một làn cổng: mã và tên hiển thị.
+ */
+export type LaneRefOut = {
+    /**
+     * Code
+     *
+     * Mã làn, vd. `IN-3`.
+     */
+    code: string;
     /**
      * Label
      *
@@ -3842,6 +4148,16 @@ export type TruckVisitOut = {
      */
     created_at: string;
     /**
+     * Gated In At
+     *
+     * Giờ xe vào cổng (UTC, giờ CSDL lúc giữ được ô); chưa vào: null.
+     */
+    gated_in_at: string | null;
+    /**
+     * Làn vào lúc xác nhận gate-in; chưa xác nhận: null.
+     */
+    lane_in: LaneRefOut | null;
+    /**
      * APPROVED (đã duyệt, chờ xe tới); GATE_IN_PENDING, GATED_IN, GATED_OUT do Epic 5 thêm.
      */
     status: TruckVisitStatus;
@@ -4744,6 +5060,22 @@ export type UnlockAccountResponses = {
 
 export type UnlockAccountResponse = UnlockAccountResponses[keyof UnlockAccountResponses];
 
+export type ListLaneAndAlertAttentionData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/attention/lane-and-alerts';
+};
+
+export type ListLaneAndAlertAttentionResponses = {
+    /**
+     * OK
+     */
+    200: LaneAndAlertAttentionOut;
+};
+
+export type ListLaneAndAlertAttentionResponse = ListLaneAndAlertAttentionResponses[keyof ListLaneAndAlertAttentionResponses];
+
 export type ListAuditEntriesData = {
     body?: never;
     path?: never;
@@ -5309,6 +5641,51 @@ export type SelectGateLaneResponses = {
 
 export type SelectGateLaneResponse = SelectGateLaneResponses[keyof SelectGateLaneResponses];
 
+export type ListWaitingLaneAttemptsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/gate/lane-attempts/waiting';
+};
+
+export type ListWaitingLaneAttemptsResponses = {
+    /**
+     * OK
+     */
+    200: LaneAttemptListOut;
+};
+
+export type ListWaitingLaneAttemptsResponse = ListWaitingLaneAttemptsResponses[keyof ListWaitingLaneAttemptsResponses];
+
+export type DismissLaneAttemptData = {
+    body?: never;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Attempt Id
+         */
+        attempt_id: number;
+    };
+    query?: never;
+    url: '/api/gate/lane-attempts/{attempt_id}/dismiss';
+};
+
+export type DismissLaneAttemptResponses = {
+    /**
+     * OK
+     */
+    200: LaneAttemptOut;
+};
+
+export type DismissLaneAttemptResponse = DismissLaneAttemptResponses[keyof DismissLaneAttemptResponses];
+
 export type ListGateLanesData = {
     body?: never;
     path?: never;
@@ -5416,6 +5793,35 @@ export type ConfirmGateInResponses = {
 };
 
 export type ConfirmGateInResponse = ConfirmGateInResponses[keyof ConfirmGateInResponses];
+
+export type HoldAtLaneData = {
+    body: LaneHoldIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/gate/truck-visits/{code}/hold';
+};
+
+export type HoldAtLaneResponses = {
+    /**
+     * OK
+     */
+    200: LaneHoldOut;
+};
+
+export type HoldAtLaneResponse = HoldAtLaneResponses[keyof HoldAtLaneResponses];
 
 export type ListGatePhotosData = {
     body?: never;

@@ -30,6 +30,8 @@ from mis.containers.rules.visit import AlertKind
 from mis.containers.rules.visit import CustomsStatus
 from mis.gate.rules import gate_in as gate_in_rules
 from mis.gate.rules.gate_in import GateInStage
+from mis.gate.rules.gate_in import LaneAttemptKind
+from mis.gate.rules.gate_in import LaneAttemptStatus
 from mis.gate.rules.gate_in import PlacementSource
 from mis.gate.rules.photos import PhotoSource
 from mis.gate.rules.transaction import DOCUMENT_MAX_LENGTH
@@ -296,6 +298,13 @@ class TransactionOut(Schema):
     created_at: datetime = Field(description="Thời điểm đăng ký (UTC).")
 
 
+class LaneRefOut(Schema):
+    """Một làn cổng: mã và tên hiển thị."""
+
+    code: str = Field(description="Mã làn, vd. `IN-3`.")
+    label: str = Field(description='Tên hiển thị, vd. "Làn IN 3".')
+
+
 class TruckVisitOut(Schema):
     """Một lượt xe (story 3.3): tạo khi GATE duyệt giao dịch; tài xế đọc mã ở cổng."""
 
@@ -308,6 +317,12 @@ class TruckVisitOut(Schema):
     )
     created_at: datetime = Field(description="Thời điểm cấp mã lượt (UTC).")
     transaction: TransactionOut = Field(description="Giao dịch của lượt xe.")
+    gated_in_at: datetime | None = Field(
+        description="Giờ xe vào cổng (UTC, giờ CSDL lúc giữ được ô); chưa vào: null.",
+    )
+    lane_in: LaneRefOut | None = Field(
+        description="Làn vào lúc xác nhận gate-in; chưa xác nhận: null.",
+    )
 
 
 class TransactionPageOut(Schema):
@@ -519,6 +534,16 @@ class GateInConfirmIn(Schema):
             "xóa được)."
         ),
     )
+    seal_override_reason: str | None = Field(
+        None,
+        description=(
+            "Lý do gỡ cảnh báo sai seal (chấp nhận seal xe mang). Chỉ có tác dụng khi "
+            "chỉ seal lệch hồ sơ: MIS mở rồi gỡ cảnh báo SEAL_MISMATCH của lượt kèm lý "
+            "do này, rồi gate-in tiếp. Seal khớp: bỏ qua. Số container lệch: vẫn 409 "
+            "GATE_IN_MISMATCH. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự: 422 "
+            "VALIDATION_ERROR (cả hai ở `seal_override_reason`). Null: không gỡ."
+        ),
+    )
 
 
 class GateInFingerprint(Schema):
@@ -558,3 +583,83 @@ class GateInStatusOut(Schema):
     gated_in_at: datetime | None = Field(
         description="Giờ CSDL lúc giữ được ô (UTC); chưa vào cổng: null.",
     )
+
+
+# ---------------------------------------------------------------------------
+# Lỗi ở làn cổng và "Xe đang chờ" (story 5.5 phần A).
+# ---------------------------------------------------------------------------
+
+LaneAttemptIdPath = PathEx[int, P(ge=1, le=MAX_ID)]
+
+
+class LaneHoldIn(Schema):
+    """Body của "Cho xe chờ": số container và seal đọc ở cổng (như phần đối chiếu của
+    xác nhận gate-in). Làn lấy từ làn GATE đang chọn trong phiên (phải là làn IN)."""
+
+    container_number: str = Field(
+        max_length=32,
+        description="Số container đọc ở cổng (nhận khoảng trắng và chữ thường).",
+    )
+    seal_no: str | None = Field(
+        None,
+        max_length=64,
+        description="Seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa.",
+    )
+
+
+class LaneHoldFingerprint(Schema):
+    """Không phải body của endpoint: phần của yêu cầu "Cho xe chờ" đi vào
+    `request_hash` của Idempotency-Key (mã lượt và body)."""
+
+    code: str
+    body: LaneHoldIn
+
+
+class LaneHoldOut(Schema):
+    """Kết quả "Cho xe chờ": lượt vẫn APPROVED, xe vào "Xe đang chờ" của làn."""
+
+    outcome: gate_in_rules.HoldOutcome = Field(
+        description="HELD_AT_LANE: xe chờ ở làn, lượt vẫn APPROVED.",
+    )
+    kind: LaneAttemptKind = Field(
+        description=(
+            "CONTAINER_MISMATCH (số container lệch, kể cả khi seal cũng lệch) hoặc "
+            "SEAL_MISMATCH (chỉ seal lệch)."
+        ),
+    )
+    lane_attempt_id: int = Field(description="Id lần thử ở làn đang mở.")
+    alert_id: int = Field(description="Id cảnh báo đang mở trên container.")
+
+
+class LaneAttemptOut(Schema):
+    """Một lần thử ở làn (đang mở, hoặc đã đóng như phản hồi của "Bỏ khỏi danh sách").
+    Không có biển số, tên tài xế hay seal xe mang."""
+
+    id: int = Field(description="Id lần thử; dùng để bỏ khỏi danh sách.")
+    kind: LaneAttemptKind = Field(
+        description=(
+            "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số "
+            "container), NO_FEASIBLE_SLOT (không còn ô). HELD và PICKUP_NOT_DONE có "
+            "trong enum cho xe lấy hàng (story sau)."
+        ),
+    )
+    lane: str = Field(description="Mã làn, vd. `IN-3`.")
+    lane_label: str = Field(description='Tên làn, vd. "Làn IN 3".')
+    status: LaneAttemptStatus = Field(
+        description="OPEN (đang chờ), RESOLVED (đã vào cổng), DISMISSED (đã bỏ).",
+    )
+    created_at: datetime = Field(description="Thời điểm mở (UTC).")
+    closed_at: datetime | None = Field(
+        description="Thời điểm đóng (UTC); null khi còn OPEN.",
+    )
+    truck_visit_code: str = Field(description="Mã lượt xe `LX-`.")
+    container_number: str = Field(description="Số container của giao dịch.")
+    container_number_display: str = Field(
+        description="Số container dạng hiển thị, vd. `TCXU 075954 3`.",
+    )
+
+
+class LaneAttemptListOut(Schema):
+    """Danh sách "Xe đang chờ" của làn đang chọn trong ca hiện tại, cũ nhất trước."""
+
+    items: list[LaneAttemptOut]

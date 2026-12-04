@@ -213,6 +213,12 @@ def test_current_rows():
         "download_gate_photo": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
         "confirm_gate_in": frozenset({Role.GATE}),
         "get_gate_in_status": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
+        "hold_at_lane": frozenset({Role.GATE}),
+        "list_waiting_lane_attempts": frozenset({Role.GATE}),
+        "dismiss_lane_attempt": frozenset({Role.GATE}),
+        "list_lane_and_alert_attention": frozenset(
+            {Role.DISPATCHER_ADMIN, Role.MANAGER},
+        ),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -863,6 +869,33 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "/api/gate/truck-visits/LX-999999/gate-in",
         None,
         HTTPStatus.NOT_FOUND,
+    ),
+    # Lỗi ở làn cổng (story 5.5 phần A). "Cho xe chờ", "Bỏ khỏi danh sách" thiếu
+    # Idempotency-Key (và mọi trường): 422, không ghi gì. "Xe đang chờ" khi phiên chưa
+    # chọn làn: 409 (chỉ đọc). Mục làn và cảnh báo của D1: 200 (chỉ đọc).
+    "hold_at_lane": (
+        "post",
+        "/api/gate/truck-visits/LX-999999/hold",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "list_waiting_lane_attempts": (
+        "get",
+        "/api/gate/lane-attempts/waiting",
+        None,
+        HTTPStatus.CONFLICT,
+    ),
+    "dismiss_lane_attempt": (
+        "post",
+        "/api/gate/lane-attempts/999999999/dismiss",
+        None,
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "list_lane_and_alert_attention": (
+        "get",
+        "/api/attention/lane-and-alerts",
+        None,
+        HTTPStatus.OK,
     ),
 }
 

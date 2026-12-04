@@ -10,6 +10,7 @@ from mis.reporting import services
 from mis.reporting.schemas import ContainerListQuery
 from mis.reporting.schemas import ContainerLookupOut
 from mis.reporting.schemas import ContainerPageOut
+from mis.reporting.schemas import LaneAndAlertAttentionOut
 from mis.reporting.schemas import MeOut
 from mis.reporting.schemas import YardBayOut
 from mis.reporting.schemas import YardBlockOut
@@ -118,3 +119,17 @@ def get_container(request, number: str):
     kiểm tra: 422 VALIDATION_ERROR ở `number`; chưa từng có lượt nào: 404 NOT_FOUND.
     """
     return services.get_container(number)
+
+
+@router.get(
+    "/attention/lane-and-alerts",
+    response=LaneAndAlertAttentionOut,
+    operation_id="list_lane_and_alert_attention",
+    tags=["attention"],
+)
+def list_lane_and_alert_attention(request):
+    """Mục "Cần xử lý" của D1 ngoài lệnh: mọi lần thử ở làn cổng còn mở (xe chờ ở cổng,
+    mọi làn) và mọi cảnh báo đang mở của container, mỗi nhóm cũ nhất trước. Cảnh báo
+    HC_VIOLATION có `resolvable=false`. Chỉ đọc; poll (`X-MIS-Poll: 1`) không gia hạn
+    phiên."""
+    return services.list_lane_and_alert_attention()

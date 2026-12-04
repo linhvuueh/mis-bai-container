@@ -80,6 +80,10 @@ export const ErrorCode = {
   PHOTO_REQUIRED: 'PHOTO_REQUIRED',
   GATE_LANE_REQUIRED: 'GATE_LANE_REQUIRED',
   GATE_IN_NOT_STARTED: 'GATE_IN_NOT_STARTED',
+  // Lỗi ở làn cổng (story 5.5 phần A, 409): "Cho xe chờ" khi số container và seal đều khớp hồ sơ;
+  // bỏ khỏi "Xe đang chờ" một lần thử đã đóng (đã vào cổng hoặc đã bỏ).
+  NO_MISMATCH: 'NO_MISMATCH',
+  LANE_ATTEMPT_CLOSED: 'LANE_ATTEMPT_CLOSED',
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',

@@ -18,7 +18,12 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    rồi mới gọi `operations.services.apply_job_outcome` (khóa WorkOrder, rồi job, rồi
    block của ô thử) và sau cùng khóa dòng Container để ghi sự kiện GATE_IN. Chuỗi đầy
    đủ: TruckVisit → GatePhoto → WorkOrder → OptimizationJob → block → Container →
-   `catalog`;
+   `catalog`. Story 5.5 phần A: "Cho xe chờ" (`gate.services.hold_at_lane_core`) khóa
+   lượt, thêm dòng LaneAttempt mới, rồi mở Alert qua `update_container_facts_core`
+   (block rồi Container); gỡ sai seal lúc xác nhận gate-in mở/gỡ Alert theo cùng cách
+   sau khi đã tạo lệnh cổng (TruckVisit → GatePhoto → WorkOrder → OptimizationJob →
+   block → Container; khóa lại block và dòng Container đã giữ thì không chờ).
+   "Bỏ khỏi danh sách" (`dismiss_lane_attempt_core`) khóa lượt rồi dòng LaneAttempt;
 1c. khóa dòng WorkOrder (`select_for_update`), nhiều dòng thì theo id tăng dần
    (`operations.services`, story 4.2 phần A; AD-28): trước khóa block. Lệnh mới tạo
    (chưa transaction nào khác thấy) không cần khóa. Lệnh có id chỉ biết sau khi kiểm

@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AckTargetChangeData, AckTargetChangeResponses, ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, AssignShiftData, AssignShiftResponses, CancelWorkOrderData, CancelWorkOrderResponses, CheckTargetSlotData, CheckTargetSlotResponses, CheckTransferSlotData, CheckTransferSlotResponses, CommitImportData, CommitImportResponses, CompleteWorkOrderData, CompleteWorkOrderResponses, ConfirmGateInData, ConfirmGateInResponses, CorrectInventoryData, CorrectInventoryResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateTransferData, CreateTransferResponses, CreateVesselVisitData, CreateVesselVisitResponses, DeleteGatePhotoData, DeleteGatePhotoResponses, DownloadGatePhotoData, DownloadGatePhotoResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetEquipmentData, GetEquipmentResponses, GetGateInStatusData, GetGateInStatusResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, ListAccountsData, ListAccountsResponses, ListAttentionData, ListAttentionResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListCabinOrdersData, ListCabinOrdersResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateLanesData, ListGateLanesResponses, ListGatePhotosData, ListGatePhotosResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListShiftAssignmentsData, ListShiftAssignmentsResponses, ListTargetSlotsData, ListTargetSlotsResponses, ListTransferSlotsData, ListTransferSlotsResponses, ListVesselVisitsData, ListVesselVisitsResponses, ListWorkOrderQueueData, ListWorkOrderQueueResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ReassignWorkOrderData, ReassignWorkOrderResponses, RejectGateTransactionData, RejectGateTransactionResponses, RemoveShiftAssignmentData, RemoveShiftAssignmentResponses, ReportIncidentData, ReportIncidentResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, RetargetWorkOrderData, RetargetWorkOrderResponses, SelectGateLaneData, SelectGateLaneResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, StartWorkOrderData, StartWorkOrderResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses, UploadGatePhotoData, UploadGatePhotoResponses } from './types.gen';
+import type { AckTargetChangeData, AckTargetChangeResponses, ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, AssignShiftData, AssignShiftResponses, CancelWorkOrderData, CancelWorkOrderResponses, CheckTargetSlotData, CheckTargetSlotResponses, CheckTransferSlotData, CheckTransferSlotResponses, CommitImportData, CommitImportResponses, CompleteWorkOrderData, CompleteWorkOrderResponses, ConfirmGateInData, ConfirmGateInResponses, CorrectInventoryData, CorrectInventoryResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateTransferData, CreateTransferResponses, CreateVesselVisitData, CreateVesselVisitResponses, DeleteGatePhotoData, DeleteGatePhotoResponses, DismissLaneAttemptData, DismissLaneAttemptResponses, DownloadGatePhotoData, DownloadGatePhotoResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetEquipmentData, GetEquipmentResponses, GetGateInStatusData, GetGateInStatusResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, HoldAtLaneData, HoldAtLaneResponses, ListAccountsData, ListAccountsResponses, ListAttentionData, ListAttentionResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListCabinOrdersData, ListCabinOrdersResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateLanesData, ListGateLanesResponses, ListGatePhotosData, ListGatePhotosResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListLaneAndAlertAttentionData, ListLaneAndAlertAttentionResponses, ListShiftAssignmentsData, ListShiftAssignmentsResponses, ListTargetSlotsData, ListTargetSlotsResponses, ListTransferSlotsData, ListTransferSlotsResponses, ListVesselVisitsData, ListVesselVisitsResponses, ListWaitingLaneAttemptsData, ListWaitingLaneAttemptsResponses, ListWorkOrderQueueData, ListWorkOrderQueueResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ReassignWorkOrderData, ReassignWorkOrderResponses, RejectGateTransactionData, RejectGateTransactionResponses, RemoveShiftAssignmentData, RemoveShiftAssignmentResponses, ReportIncidentData, ReportIncidentResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, RetargetWorkOrderData, RetargetWorkOrderResponses, SelectGateLaneData, SelectGateLaneResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, StartWorkOrderData, StartWorkOrderResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses, UploadGatePhotoData, UploadGatePhotoResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -153,6 +153,24 @@ export const unlockAccount = <ThrowOnError extends boolean = false>(options: Opt
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * List Lane And Alert Attention
+ *
+ * Mục "Cần xử lý" của D1 ngoài lệnh: mọi lần thử ở làn cổng còn mở (xe chờ ở cổng,
+ * mọi làn) và mọi cảnh báo đang mở của container, mỗi nhóm cũ nhất trước. Cảnh báo
+ * HC_VIOLATION có `resolvable=false`. Chỉ đọc; poll (`X-MIS-Poll: 1`) không gia hạn
+ * phiên.
+ */
+export const listLaneAndAlertAttention = <ThrowOnError extends boolean = false>(options?: Options<ListLaneAndAlertAttentionData, ThrowOnError>): RequestResult<ListLaneAndAlertAttentionResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListLaneAndAlertAttentionResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/attention/lane-and-alerts',
+    ...options
 });
 
 /**
@@ -611,6 +629,39 @@ export const selectGateLane = <ThrowOnError extends boolean = false>(options: Op
 });
 
 /**
+ * List Waiting Lane Attempts
+ *
+ * Danh sách "Xe đang chờ" của làn GATE đang chọn: lần thử ở làn còn mở, mở trong
+ * ca hiện tại, cũ nhất trước. Chưa chọn làn: 409 GATE_LANE_REQUIRED. Chỉ đọc.
+ */
+export const listWaitingLaneAttempts = <ThrowOnError extends boolean = false>(options?: Options<ListWaitingLaneAttemptsData, ThrowOnError>): RequestResult<ListWaitingLaneAttemptsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListWaitingLaneAttemptsResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/gate/lane-attempts/waiting',
+    ...options
+});
+
+/**
+ * Dismiss Lane Attempt
+ *
+ * GATE bỏ một lần thử khỏi "Xe đang chờ" (DISMISSED). Cảnh báo trên container giữ
+ * nguyên. Bắt buộc header `Idempotency-Key`. Không có lần thử: 404. Lần thử đã đóng
+ * (đã vào cổng hoặc đã bỏ): 409 LANE_ATTEMPT_CLOSED.
+ */
+export const dismissLaneAttempt = <ThrowOnError extends boolean = false>(options: Options<DismissLaneAttemptData, ThrowOnError>): RequestResult<DismissLaneAttemptResponses, unknown, ThrowOnError> => (options.client ?? client).post<DismissLaneAttemptResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/gate/lane-attempts/{attempt_id}/dismiss',
+    ...options
+});
+
+/**
  * List Gate Lanes
  *
  * Mọi làn cổng GATE chọn được, cho trang chọn làn: IN-1…IN-4 rồi OUT-1…OUT-4 (IN
@@ -694,7 +745,9 @@ export const getGateInStatus = <ThrowOnError extends boolean = false>(options: O
  * 404. Sai hình thức (biển số, tên tài xế, số container, seal): 422 VALIDATION_ERROR
  * kèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409 GATE_LANE_REQUIRED. Lượt không
  * phải hạ hàng hoặc không ở APPROVED: 409 TRUCK_VISIT_NOT_OPEN. Số container hoặc seal
- * lệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch). `photo_ids` rỗng hoặc
+ * lệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch); riêng khi chỉ seal
+ * lệch, gửi `seal_override_reason` thì MIS gỡ cảnh báo sai seal kèm lý do đó và
+ * gate-in tiếp (lý do rỗng: 422 REASON_REQUIRED). `photo_ids` rỗng hoặc
  * có ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Container đã
  * có lệnh đang hoạt động: 409 CONTAINER_HAS_ORDER. Chờ khóa quá
  * MIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ chối thì không ghi gì.
@@ -706,6 +759,35 @@ export const confirmGateIn = <ThrowOnError extends boolean = false>(options: Opt
             type: 'apiKey'
         }],
     url: '/api/gate/truck-visits/{code}/gate-in',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Hold At Lane
+ *
+ * GATE bấm "Cho xe chờ" ở làn IN đang chọn khi số container hoặc seal xe mang
+ * lệch hồ sơ giao dịch: MIS mở lần thử ở làn (vào "Xe đang chờ") và cảnh báo cùng
+ * loại trên container (CONTAINER_MISMATCH khi số container lệch, kể cả khi seal cũng
+ * lệch; SEAL_MISMATCH khi chỉ seal lệch). Lượt vẫn APPROVED. Gọi lại khi lần thử và
+ * cảnh báo cùng loại đang mở thì giữ chúng, không mở thêm.
+ *
+ * Bắt buộc header `Idempotency-Key`. Không có lượt: 404. Sai hình thức: 422
+ * VALIDATION_ERROR kèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409
+ * GATE_LANE_REQUIRED. Lượt không phải hạ hàng hoặc không ở APPROVED: 409
+ * TRUCK_VISIT_NOT_OPEN. Số container và seal đều khớp: 409 NO_MISMATCH. Bị từ chối
+ * thì không ghi gì.
+ */
+export const holdAtLane = <ThrowOnError extends boolean = false>(options: Options<HoldAtLaneData, ThrowOnError>): RequestResult<HoldAtLaneResponses, unknown, ThrowOnError> => (options.client ?? client).post<HoldAtLaneResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/gate/truck-visits/{code}/hold',
     ...options,
     headers: {
         'Content-Type': 'application/json',

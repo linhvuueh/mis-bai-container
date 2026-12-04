@@ -77,6 +77,19 @@ Gate-in xe hạ hàng (story 5.4 phần A; AD-24):
   `NO_FEASIBLE_SLOT`.
 - `gate_in_status` (GATE, Điều độ/Quản trị): `stage` cho G2 hỏi lặp.
 
+Lỗi ở làn cổng và "Xe đang chờ" (story 5.5 phần A; AD-24):
+- `hold_at_lane` (lõi `hold_at_lane_core`, GATE): "Cho xe chờ" khi số container hoặc
+  seal lệch hồ sơ: mở LaneAttempt `CONTAINER_MISMATCH`/`SEAL_MISMATCH` và Alert cùng
+  loại trên container (qua `update_container_facts_core`, `OpenAlert`); lượt vẫn
+  `APPROVED`.
+- `confirm_gate_in` nhận `seal_override_reason`: chỉ seal lệch thì MIS mở rồi gỡ Alert
+  `SEAL_MISMATCH` của lượt kèm lý do, rồi gate-in tiếp.
+- `list_waiting_attempts` (GATE): LaneAttempt `OPEN` của làn đang chọn trong ca hiện
+  tại; `dismiss_lane_attempt` (lõi `dismiss_lane_attempt_core`, GATE): bỏ khỏi danh
+  sách (`DISMISSED`), không đụng Alert.
+- `list_open_lane_attempts`: mọi LaneAttempt `OPEN`, `reporting` gộp vào "Cần xử lý" của
+  D1.
+
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
 """
@@ -125,7 +138,9 @@ from mis.common.entrypoint import require_transaction
 from mis.common.entrypoint import sqlstate
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
+from mis.common.rules.reason import REASON as REASON_FIELD
 from mis.common.services import clean_reason
+from mis.common.services import shift_clock
 from mis.containers import services as containers_services
 from mis.containers.rules.facts import CargoKind
 from mis.containers.rules.iso6346 import format_number_display
@@ -143,6 +158,7 @@ from mis.gate.rules import facts as facts_rules
 from mis.gate.rules import gate_in as gate_in_rules
 from mis.gate.rules import photos as photo_rules
 from mis.gate.rules import transaction as rules
+from mis.gate.rules.facts import OpenAlert
 from mis.gate.rules.facts import ResolveAlert
 from mis.gate.rules.facts import SetCustoms
 from mis.gate.rules.gate_in import GateInStage
@@ -267,14 +283,33 @@ class TransactionView:
 
 
 @dataclass(frozen=True, slots=True)
+class LaneRef:
+    """Một làn cổng cho API: mã và tên hiển thị ("Làn IN 3", tính từ mã)."""
+
+    code: str
+    label: str
+
+
+def _lane_ref(code: str) -> LaneRef | None:
+    """Làn theo mã đã lưu ("" là chưa có: None). Tên tính từ mã, không đọc `catalog`."""
+    if not code:
+        return None
+    return LaneRef(code=code, label=lane_rules.lane_label(code))
+
+
+@dataclass(frozen=True, slots=True)
 class TruckVisitView:
     """Một lượt xe cho API (story 3.3): mã `LX-`, trạng thái, thời điểm tạo và giao
-    dịch của lượt (cùng dạng với danh sách giao dịch, gồm điều kiện container)."""
+    dịch của lượt (cùng dạng với danh sách giao dịch, gồm điều kiện container). Story
+    5.5 phần A thêm `gated_in_at` (giờ vào cổng) và `lane_in` (làn vào), None khi chưa
+    có."""
 
     code: str
     status: TruckVisitStatus
     created_at: datetime
     transaction: TransactionView
+    gated_in_at: datetime | None
+    lane_in: LaneRef | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -482,6 +517,8 @@ def get_truck_visit(actor: Actor, code: str) -> TruckVisitView:
         status=TruckVisitStatus(visit.status),
         created_at=visit.created_at,
         transaction=_views([row], show_decider=not scope.customer)[0],
+        gated_in_at=visit.gated_in_at,
+        lane_in=_lane_ref(visit.lane_in),
     )
 
 
@@ -856,6 +893,7 @@ def reject_transaction(
 
 ACTION_CONTAINER_CUSTOMS_UPDATE = "CONTAINER_CUSTOMS_UPDATE"
 ACTION_ALERT_RESOLVE = "ALERT_RESOLVE"
+ACTION_ALERT_OPEN = "ALERT_OPEN"
 
 
 @dataclass(frozen=True, slots=True)
@@ -970,6 +1008,25 @@ def _resolve_alert(
     )
 
 
+def _open_alert(container_id: int, change: OpenAlert) -> _Written | None:
+    """MIS mở một Alert cho lượt đã khóa (`containers.services.open_alert`); đã có
+    Alert OPEN cùng loại và cùng `data` thì None (không ghi gì)."""
+    kind = AlertKind(change.kind)
+    alert = containers_services.open_alert(
+        container_id,
+        kind,
+        detail=change.detail,
+        data=change.data,
+    )
+    if alert is None:
+        return None
+    return _Written(
+        action=ACTION_ALERT_OPEN,
+        before=None,
+        after=facts_rules.alert_open_audit(alert.pk, kind, alert.detail),
+    )
+
+
 def update_container_facts_core(
     actor: Actor,
     container_id: int,
@@ -979,12 +1036,14 @@ def update_container_facts_core(
 ) -> ContainerFactsView:
     """Đổi một dữ kiện của lượt container (AD-4): điểm vào cho thao tác của người dùng
     đổi dữ kiện ảnh hưởng điều kiện xếp/giao hoặc HC (ngoại lệ: import container, xem
-    docstring module). `change` là `SetCustoms` hoặc `ResolveAlert`; Epic sau thêm loại
-    (VGM, reefer, IMDG) mà không đổi chữ ký.
+    docstring module). `change` là `SetCustoms`, `ResolveAlert` hoặc `OpenAlert`; Epic
+    sau thêm loại (VGM, reefer, IMDG) mà không đổi chữ ký.
 
     Trình tự, trong transaction của vỏ:
     0. lý do bắt buộc (`common.services.clean_reason`), kiểm trước khi khóa: thiếu hay
-       rỗng thì 422 `REASON_REQUIRED`, sai thì 422 `VALIDATION_ERROR` ở `reason`;
+       rỗng thì 422 `REASON_REQUIRED`, sai thì 422 `VALIDATION_ERROR` ở `reason`.
+       Riêng `OpenAlert` (MIS tự mở, story 5.5 phần A) không cần lý do: `reason` bị bỏ
+       qua, nhật ký không có lý do;
     1. khóa block của claim `OCCUPIED` (nếu có) qua `operations`, rồi dòng Container
        (thứ tự khóa ở `common/locks.py`); lượt không có: 404;
     2. ghi `containers`:
@@ -993,16 +1052,18 @@ def update_container_facts_core(
        - `ResolveAlert` (mọi giai đoạn lượt): Alert không thuộc lượt thì 404, không còn
          OPEN thì 409 `INVALID_TRANSITION`; HC_VIOLATION mà claim vẫn vi phạm thì 409
          `INVALID_TRANSITION` "Vi phạm HC vẫn còn…";
+       - `OpenAlert` (mọi giai đoạn lượt): đã có Alert OPEN cùng loại, cùng `data` thì
+         trả dữ kiện như cũ, không gọi bước 3-5, không nhật ký;
     3. `operations.services.on_facts_changed` (kiểm lại claim `OCCUPIED`: mở, thay hoặc
        tự gỡ Alert HC_VIOLATION; đọc điều kiện sau đó);
     4. `complete_pickup` (Epic 5);
-    5. nhật ký `CONTAINER_CUSTOMS_UPDATE` hoặc `ALERT_RESOLVE` (`object_code` là số
-       container, lý do ở `AuditEntry.reason`; Alert hệ thống vừa mở / tự gỡ ở bước 3
-       ghi ở `after.alerts_opened` / `after.alerts_resolved`).
+    5. nhật ký `CONTAINER_CUSTOMS_UPDATE`, `ALERT_RESOLVE` hoặc `ALERT_OPEN`
+       (`object_code` là số container, lý do ở `AuditEntry.reason`; Alert hệ thống vừa
+       mở / tự gỡ ở bước 3 ghi ở `after.alerts_opened` / `after.alerts_resolved`).
     Trả dữ kiện của lượt đọc ở bước 3 (`complete_pickup` không đổi dữ kiện lượt).
     """
     require_transaction()
-    reason = clean_reason(reason)
+    reason = "" if isinstance(change, OpenAlert) else clean_reason(reason)
     operations_services.lock_container_facts(container_id)
     container = containers_services.lock_container(container_id)
     match change:
@@ -1010,6 +1071,8 @@ def update_container_facts_core(
             written = _set_customs(container, change)
         case ResolveAlert(alert_id=alert_id):
             written = _resolve_alert(actor, container_id, alert_id, reason)
+        case OpenAlert():
+            written = _open_alert(container_id, change)
         case _:
             assert_never(change)
     if written is None:
@@ -1478,6 +1541,8 @@ class GateInConfirmation:
     plate_no: str
     driver_name: str
     photo_ids: list[int]
+    # Lý do gỡ cảnh báo sai seal (story 5.5 phần A); None là không gỡ.
+    seal_override_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1618,6 +1683,101 @@ def _lock_confirmed_photos(visit: TruckVisit, photo_ids: list[int]) -> list[int]
     return wanted
 
 
+def _mismatch_error(mismatched: list[str]) -> DomainError:
+    """409 `GATE_IN_MISMATCH`, `fields` nêu trường lệch."""
+    return DomainError(
+        ErrorCode.GATE_IN_MISMATCH,
+        gate_in_rules.mismatch_message(mismatched),
+        fields={name: [MISMATCH_FIELD_MESSAGE] for name in mismatched},
+    )
+
+
+def _seal_override_reason(mismatched: list[str], raw: str | None) -> str | None:
+    """Lý do gỡ cảnh báo sai seal đã làm sạch, chỉ khi đúng một trường lệch là seal và
+    có gửi lý do; còn lại None (khớp hết thì bỏ qua lý do; lệch số container thì lý do
+    không có tác dụng). Lý do rỗng hay sai: 422 `REASON_REQUIRED` / `VALIDATION_ERROR`
+    ở `seal_override_reason`."""
+    if raw is None or mismatched != [gate_in_rules.SEAL_NO]:
+        return None
+    try:
+        return clean_reason(raw)
+    except DomainError as error:
+        raise DomainError(
+            error.code,
+            fields={
+                gate_in_rules.SEAL_OVERRIDE_REASON: error.fields.get(
+                    REASON_FIELD,
+                    [error.message],
+                ),
+            },
+        ) from None
+
+
+def _lane_alert(
+    actor: Actor,
+    visit: TruckVisit,
+    container_id: int,
+    lane_code: str,
+    kind: LaneAttemptKind,
+) -> int:
+    """Id Alert OPEN sai số container / sai seal ở làn của lượt (đã khóa dòng lượt):
+    đã có (mở ở bất kỳ làn nào) thì dùng lại; chưa có thì mở qua
+    `update_container_facts_core` (`OpenAlert`, nhật ký `ALERT_OPEN`). Không có biển
+    số, tên tài xế, số container hay seal xe mang trong Alert."""
+    alert_kind = gate_in_rules.lane_alert_kind(kind)
+    match = gate_in_rules.lane_alert_match(visit.code)
+    existing = containers_services.find_open_alert(
+        container_id,
+        alert_kind,
+        data_contains=match,
+    )
+    if existing is not None:
+        return existing
+    detail = gate_in_rules.lane_alert_detail(alert_kind, lane_code, visit.code)
+    facts = update_container_facts_core(
+        actor,
+        container_id,
+        OpenAlert(
+            kind=alert_kind,
+            detail=detail,
+            data=gate_in_rules.lane_alert_data(visit.code, lane_code),
+        ),
+        reason=None,
+    )
+    # Câu nêu mã lượt, và lượt chưa có Alert ở làn loại này: Alert vừa mở là duy nhất.
+    for alert in facts.open_alerts:
+        if alert.kind is alert_kind and alert.detail == detail:
+            return alert.id
+    msg = f"Không thấy Alert {alert_kind.value} vừa mở cho lượt {visit.code}."
+    raise RuntimeError(msg)
+
+
+def _override_seal_alert(
+    actor: Actor,
+    visit: TruckVisit,
+    container_id: int,
+    lane: catalog_services.LaneView,
+    reason: str,
+) -> None:
+    """GATE gỡ cảnh báo sai seal lúc xác nhận gate-in (story 5.5 phần A): lấy Alert
+    `SEAL_MISMATCH` OPEN của lượt (chưa có thì mở, như "Cho xe chờ"), rồi gỡ qua
+    `update_container_facts_core` (`resolved_by` là GATE, lý do; nhật ký
+    `ALERT_RESOLVE`)."""
+    alert_id = _lane_alert(
+        actor,
+        visit,
+        container_id,
+        lane.code,
+        LaneAttemptKind.SEAL_MISMATCH,
+    )
+    update_container_facts_core(
+        actor,
+        container_id,
+        ResolveAlert(alert_id=alert_id),
+        reason=reason,
+    )
+
+
 def confirm_gate_in_core(
     actor: Actor,
     code: str,
@@ -1633,13 +1793,18 @@ def confirm_gate_in_core(
        không phải hạ hàng: 409 `TRUCK_VISIT_NOT_OPEN`;
     3. làm sạch biển số, tên tài xế, số container, seal (422 `VALIDATION_ERROR`);
     4. số container hoặc seal lệch hồ sơ giao dịch: 409 `GATE_IN_MISMATCH`, `fields`
-       nêu trường lệch;
+       nêu trường lệch. Ngoại lệ (story 5.5 phần A): chỉ seal lệch và có
+       `seal_override_reason` (qua `clean_reason`; sai thì 422 ở
+       `seal_override_reason`) thì đi tiếp; lệch số container thì lý do không giúp gì;
     5. khóa ảnh trong `photo_ids` (rỗng hoặc có ảnh không thuộc lượt: 422
        `PHOTO_REQUIRED`), gắn chính thức (`confirmed_at`);
     6. đóng mọi `LaneAttempt` `OPEN` cũ của lượt (`RESOLVED`);
     7. tạo lệnh `YARD_IN` `origin = GATE` kèm job `SINGLE` `GATE_ORDER`
        (`operations.create_gate_order_core`; container đã có lệnh đang hoạt động: 409
        `CONTAINER_HAS_ORDER`);
+    7b. gỡ cảnh báo sai seal khi có lý do ở bước 4 (`_override_seal_alert`: mở rồi gỡ
+       Alert `SEAL_MISMATCH` của lượt qua `update_container_facts_core`, khóa block
+       rồi Container sau lệnh cổng, đúng thứ tự khóa toàn cục);
     8. lượt `GATE_IN_PENDING`, lưu `gate_order`, `lane_in`, biển số, tên tài xế, seal
        nhập; nhật ký `GATE_IN_CONFIRM` (chỉ id và mã, không dữ liệu cá nhân).
     Bị từ chối ở bước nào cũng không ghi gì.
@@ -1666,19 +1831,20 @@ def confirm_gate_in_core(
     )
     if entry is None:
         raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
-    if mismatched := gate_in_rules.mismatched_fields(
+    mismatched = gate_in_rules.mismatched_fields(
         entry,
         container_number=row.container.number,
         seal_no=row.seal_no,
-    ):
-        raise DomainError(
-            ErrorCode.GATE_IN_MISMATCH,
-            gate_in_rules.mismatch_message(mismatched),
-            fields={name: [MISMATCH_FIELD_MESSAGE] for name in mismatched},
-        )
+    )
+    override = _seal_override_reason(mismatched, confirmation.seal_override_reason)
+    if mismatched and override is None:
+        raise _mismatch_error(mismatched)
     photo_ids = _lock_confirmed_photos(visit, confirmation.photo_ids)
     _resolve_open_attempts(visit)
     start = operations_services.create_gate_order_core(actor, row.container_id)
+    if override is not None:
+        # Sau khi tạo lệnh cổng: giữ thứ tự khóa WorkOrder → block → Container.
+        _override_seal_alert(actor, visit, row.container_id, lane, override)
     visit.status = TruckVisitStatus.GATE_IN_PENDING.value
     visit.gate_order_id = start.order_id
     visit.lane_in = lane.code
@@ -1895,3 +2061,245 @@ def gate_in_status(code: str) -> GateInStatusView:
         if visit is None:
             raise DomainError(ErrorCode.NOT_FOUND)
         return _status_view(visit)
+
+
+# ---------------------------------------------------------------------------
+# Lỗi ở làn cổng và "Xe đang chờ" (FR-07, AD-24; story 5.5 phần A).
+# ---------------------------------------------------------------------------
+
+ACTION_LANE_ATTEMPT_OPEN = "LANE_ATTEMPT_OPEN"
+ACTION_LANE_ATTEMPT_DISMISS = "LANE_ATTEMPT_DISMISS"
+WAITING_LANE_REQUIRED = "Chọn làn trước khi xem danh sách xe đang chờ."
+
+
+@dataclass(frozen=True, slots=True)
+class LaneComparison:
+    """Số container và seal GATE đọc ở cổng lúc bấm "Cho xe chờ" (chưa làm sạch)."""
+
+    container_number: str
+    seal_no: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class LaneHoldView:
+    """Kết quả "Cho xe chờ": lần thử ở làn và Alert đang mở của lượt."""
+
+    outcome: gate_in_rules.HoldOutcome
+    kind: LaneAttemptKind
+    lane_attempt_id: int
+    alert_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class LaneAttemptView:
+    """Một lần thử ở làn cho API (không biển số, tên tài xế, seal xe mang): số container
+    là số của giao dịch."""
+
+    id: int
+    kind: LaneAttemptKind
+    lane: str
+    lane_label: str
+    status: LaneAttemptStatus
+    created_at: datetime
+    closed_at: datetime | None
+    truck_visit_code: str
+    container_number: str
+    container_number_display: str
+
+
+def _lane_attempt_view(attempt: LaneAttempt) -> LaneAttemptView:
+    """`attempt` đã nạp `truck_visit__transaction__container` (select_related)."""
+    number = attempt.truck_visit.transaction.container.number
+    return LaneAttemptView(
+        id=attempt.pk,
+        kind=LaneAttemptKind(attempt.kind),
+        lane=attempt.lane,
+        lane_label=lane_rules.lane_label(attempt.lane),
+        status=LaneAttemptStatus(attempt.status),
+        created_at=attempt.created_at,
+        closed_at=attempt.closed_at,
+        truck_visit_code=attempt.truck_visit.code,
+        container_number=number,
+        container_number_display=format_number_display(number),
+    )
+
+
+def _attempts_with_visit() -> QuerySet[LaneAttempt]:
+    return LaneAttempt.objects.select_related("truck_visit__transaction__container")
+
+
+def hold_at_lane_core(
+    actor: Actor,
+    code: str,
+    lane: catalog_services.LaneView | None,
+    comparison: LaneComparison,
+) -> LaneHoldView:
+    """GATE bấm "Cho xe chờ" khi số container hoặc seal lệch hồ sơ
+    (POST /api/gate/truck-visits/{code}/hold).
+
+    Thứ tự (bị từ chối ở bước nào cũng không ghi gì):
+    1. `lane` không phải làn hướng vào: 409 `GATE_LANE_REQUIRED`;
+    2. khóa dòng TruckVisit (404 khi không có; bước `gate` của thứ tự khóa toàn cục);
+       lượt không `APPROVED` hoặc không phải hạ hàng: 409 `TRUCK_VISIT_NOT_OPEN`;
+    3. làm sạch số container, seal (422 `VALIDATION_ERROR`); khớp cả hai: 409
+       `NO_MISMATCH`. Lệch số container là `CONTAINER_MISMATCH` (kể cả khi seal cũng
+       lệch), chỉ lệch seal là `SEAL_MISMATCH`;
+    4. mở `LaneAttempt` loại đó ở làn đang chọn (đã có dòng `OPEN` cùng loại thì giữ);
+    5. mở Alert cùng loại trên container (`_lane_alert`: qua
+       `update_container_facts_core`, khóa block rồi Container; đã có Alert OPEN của
+       lượt cùng loại thì giữ);
+    6. lần thử vừa mở: nhật ký `LANE_ATTEMPT_OPEN` (TruckVisit; loại, làn, id).
+    Lượt vẫn `APPROVED`. Chạy dưới `SET LOCAL lock_timeout` như xác nhận gate-in: chờ
+    khóa quá `MIS_GATE_IN_LOCK_TIMEOUT_MS` thì 409 `CONFLICT_RETRY`.
+    """
+    require_transaction()
+    _set_gate_in_lock_timeout()
+    if lane is None or lane.direction is not lane_rules.LaneDirection.IN:
+        raise DomainError(ErrorCode.GATE_LANE_REQUIRED)
+    visit = _lock_truck_visit(code)
+    row = GateTransaction.objects.select_related("container").get(
+        pk=visit.transaction_id,
+    )
+    if problem := gate_in_rules.hold_problem(
+        visit.code,
+        TransactionKind(row.kind),
+        TruckVisitStatus(visit.status),
+    ):
+        raise DomainError(ErrorCode.TRUCK_VISIT_NOT_OPEN, problem)
+    entry, errors = gate_in_rules.clean_compared(
+        container_number=comparison.container_number,
+        seal_no=comparison.seal_no,
+    )
+    if entry is None:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    kind = gate_in_rules.mismatch_kind(
+        gate_in_rules.mismatched_fields(
+            entry,
+            container_number=row.container.number,
+            seal_no=row.seal_no,
+        ),
+    )
+    if kind is None:
+        raise DomainError(ErrorCode.NO_MISMATCH, gate_in_rules.NO_MISMATCH)
+    attempt = _open_attempts(visit).filter(kind=kind.value).first()
+    created = attempt is None
+    if attempt is None:
+        attempt = LaneAttempt.objects.create(
+            truck_visit=visit,
+            lane=lane.code,
+            kind=kind.value,
+            status=LaneAttemptStatus.OPEN.value,
+        )
+    alert_id = _lane_alert(actor, visit, row.container_id, lane.code, kind)
+    if created:
+        audit_services.record(
+            actor,
+            action=ACTION_LANE_ATTEMPT_OPEN,
+            object_type=AUDIT_OBJECT_TRUCK_VISIT,
+            object_id=visit.pk,
+            object_code=visit.code,
+            after=gate_in_rules.lane_attempt_audit(
+                lane_attempt_id=attempt.pk,
+                kind=kind,
+                lane=lane.code,
+                alert_id=alert_id,
+            ),
+        )
+    return LaneHoldView(
+        outcome=gate_in_rules.HoldOutcome.HELD_AT_LANE,
+        kind=kind,
+        lane_attempt_id=attempt.pk,
+        alert_id=alert_id,
+    )
+
+
+@entrypoint
+def hold_at_lane(
+    actor: Actor,
+    code: str,
+    lane: catalog_services.LaneView | None,
+    comparison: LaneComparison,
+) -> LaneHoldView:
+    """Vỏ `@entrypoint` của `hold_at_lane_core`."""
+    return hold_at_lane_core(actor, code, lane, comparison)
+
+
+def list_waiting_attempts(
+    lane: catalog_services.LaneView | None,
+) -> list[LaneAttemptView]:
+    """Danh sách "Xe đang chờ" của làn đang chọn (GET /api/gate/lane-attempts/waiting):
+    lần thử `OPEN` ở làn đó, mở từ đầu ca hiện tại (`common.services.shift_clock`),
+    cũ nhất trước. Chưa chọn làn: 409 `GATE_LANE_REQUIRED`. Chỉ đọc."""
+    if lane is None:
+        raise DomainError(ErrorCode.GATE_LANE_REQUIRED, WAITING_LANE_REQUIRED)
+    since = gate_in_rules.waiting_since(timezone.now(), shift_clock())
+    rows = _attempts_with_visit().filter(
+        status=LaneAttemptStatus.OPEN.value,
+        lane=lane.code,
+        created_at__gte=since,
+    )
+    return [_lane_attempt_view(row) for row in rows.order_by("created_at", "pk")]
+
+
+def list_open_lane_attempts() -> list[LaneAttemptView]:
+    """Mọi lần thử ở làn `OPEN` (mọi làn, không lọc ca), cũ nhất trước. Chỉ đọc;
+    `reporting` gộp vào mục "Cần xử lý" của D1."""
+    rows = _attempts_with_visit().filter(status=LaneAttemptStatus.OPEN.value)
+    return [_lane_attempt_view(row) for row in rows.order_by("created_at", "pk")]
+
+
+def dismiss_lane_attempt_core(actor: Actor, attempt_id: int) -> LaneAttemptView:
+    """GATE bỏ một lần thử khỏi "Xe đang chờ"
+    (POST /api/gate/lane-attempts/{id}/dismiss).
+
+    Khóa dòng lượt xe của lần thử rồi chính lần thử (cùng thứ tự với xác nhận gate-in);
+    không có: 404. Không còn `OPEN`: 409 `LANE_ATTEMPT_CLOSED`. `OPEN → DISMISSED` kèm
+    `closed_at`; nhật ký `LANE_ATTEMPT_DISMISS` (TruckVisit). Không đụng Alert.
+    """
+    require_transaction()
+    visit_id = (
+        LaneAttempt.objects.filter(pk=attempt_id)
+        .values_list("truck_visit_id", flat=True)
+        .first()
+    )
+    if visit_id is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    visit = TruckVisit.objects.select_for_update().filter(pk=visit_id).first()
+    attempt = (
+        _attempts_with_visit()
+        .select_for_update(of=("self",))
+        .filter(pk=attempt_id, truck_visit_id=visit_id)
+        .first()
+    )
+    if visit is None or attempt is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if not gate_in_rules.lane_attempt_transition_allowed(
+        LaneAttemptStatus(attempt.status),
+        LaneAttemptStatus.DISMISSED,
+    ):
+        raise DomainError(
+            ErrorCode.LANE_ATTEMPT_CLOSED,
+            gate_in_rules.LANE_ATTEMPT_CLOSED,
+        )
+    attempt.status = LaneAttemptStatus.DISMISSED.value
+    attempt.closed_at = timezone.now()
+    attempt.save(update_fields=["status", "closed_at"])
+    audit_services.record(
+        actor,
+        action=ACTION_LANE_ATTEMPT_DISMISS,
+        object_type=AUDIT_OBJECT_TRUCK_VISIT,
+        object_id=visit.pk,
+        object_code=visit.code,
+        after=gate_in_rules.lane_attempt_audit(
+            lane_attempt_id=attempt.pk,
+            kind=LaneAttemptKind(attempt.kind),
+            lane=attempt.lane,
+        ),
+    )
+    return _lane_attempt_view(attempt)
+
+
+@entrypoint
+def dismiss_lane_attempt(actor: Actor, attempt_id: int) -> LaneAttemptView:
+    """Vỏ `@entrypoint` của `dismiss_lane_attempt_core`."""
+    return dismiss_lane_attempt_core(actor, attempt_id)

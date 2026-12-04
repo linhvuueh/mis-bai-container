@@ -31,6 +31,7 @@ from mis.containers.rules.visit import CustomsStatus
 from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
 from mis.containers.rules.visit import VisitOrdering
+from mis.gate.rules.gate_in import LaneAttemptKind
 from mis.gate.schemas import LaneOut
 from mis.yard.rules.hc import ClaimKind
 
@@ -596,4 +597,62 @@ class ContainerLookupOut(Schema):
     number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
     visits: list[ContainerVisitOut] = Field(
         description="Mọi lượt của số container, mới nhất trước.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# "Cần xử lý" của D1: lần thử ở làn và cảnh báo mở (story 5.5 phần A).
+# ---------------------------------------------------------------------------
+
+
+class LaneAttentionItemOut(Schema):
+    """Một lần thử ở làn còn mở (xe chờ ở cổng). Không có biển số, tên tài xế, seal."""
+
+    id: int = Field(description="Id lần thử ở làn.")
+    kind: LaneAttemptKind = Field(
+        description=(
+            "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số "
+            "container), NO_FEASIBLE_SLOT (không còn ô). HELD và PICKUP_NOT_DONE có "
+            "trong enum cho xe lấy hàng (story sau)."
+        ),
+    )
+    lane: str = Field(description="Mã làn, vd. `IN-3`.")
+    lane_label: str = Field(description='Tên làn, vd. "Làn IN 3".')
+    created_at: datetime = Field(description="Thời điểm mở (UTC).")
+    truck_visit_code: str = Field(description="Mã lượt xe `LX-`.")
+    container_number: str = Field(description="Số container của giao dịch.")
+    container_number_display: str = Field(
+        description="Số container dạng hiển thị, vd. `TCXU 075954 3`.",
+    )
+
+
+class AlertAttentionItemOut(Schema):
+    """Một cảnh báo đang mở của container."""
+
+    id: int = Field(description="Id cảnh báo; dùng để gỡ.")
+    container_id: int = Field(description="Id lượt container (để gỡ cảnh báo).")
+    container_number: str = Field(description="Số container.")
+    container_number_display: str = Field(
+        description="Số container dạng hiển thị, vd. `TCXU 075954 3`.",
+    )
+    kind: AlertKind
+    kind_label: str = Field(description='Nhãn loại, vd. "Sai seal".')
+    detail: str = Field(description="Câu tiếng Việt cho người đọc.")
+    opened_at: datetime = Field(description="Thời điểm mở (UTC).")
+    resolvable: bool = Field(
+        description=(
+            "Người dùng gỡ được (kèm lý do). false với HC_VIOLATION: hệ thống tự gỡ "
+            "khi vi phạm hết."
+        ),
+    )
+
+
+class LaneAndAlertAttentionOut(Schema):
+    """Mục "Cần xử lý" của D1 ngoài lệnh: hai nhóm riêng, mỗi nhóm cũ nhất trước."""
+
+    lane_items: list[LaneAttentionItemOut] = Field(
+        description="Mọi lần thử ở làn còn mở (mọi làn, không lọc ca).",
+    )
+    alert_items: list[AlertAttentionItemOut] = Field(
+        description="Mọi cảnh báo đang mở.",
     )

@@ -350,6 +350,63 @@ def open_alert(
     )
 
 
+def find_open_alert(
+    container_id: int,
+    kind: AlertKind,
+    *,
+    data_contains: dict[str, Any],
+) -> int | None:
+    """Id của Alert OPEN loại `kind` của lượt mà `data` chứa mọi cặp khóa-giá trị của
+    `data_contains` (cũ nhất trước); None khi không có. Chỉ đọc, không khóa: bên gọi
+    giữ khóa làm cho kết quả không đổi (story 5.5: `gate` giữ khóa dòng lượt xe)."""
+    return (
+        Alert.objects.filter(
+            container_id=container_id,
+            kind=AlertKind(kind).value,
+            status=AlertStatus.OPEN.value,
+            data__contains=data_contains,
+        )
+        .order_by("pk")
+        .values_list("pk", flat=True)
+        .first()
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class OpenAlertItem:
+    """Một Alert đang mở cho mục "Cần xử lý" của D1 (story 5.5 phần A)."""
+
+    id: int
+    container_id: int
+    container_number: str
+    container_number_display: str
+    kind: AlertKind
+    detail: str
+    opened_at: datetime
+
+
+def list_open_alerts() -> list[OpenAlertItem]:
+    """Mọi Alert OPEN (mọi lượt), cũ nhất trước (`opened_at`, rồi id). Một câu SQL.
+    Chỉ đọc; `reporting` gộp vào mục "Cần xử lý" của D1."""
+    alerts = (
+        Alert.objects.filter(status=AlertStatus.OPEN.value)
+        .select_related("container")
+        .order_by("opened_at", "pk")
+    )
+    return [
+        OpenAlertItem(
+            id=alert.pk,
+            container_id=alert.container_id,
+            container_number=alert.container.number,
+            container_number_display=format_number_display(alert.container.number),
+            kind=AlertKind(alert.kind),
+            detail=alert.detail,
+            opened_at=alert.opened_at,
+        )
+        for alert in alerts
+    ]
+
+
 def lock_open_alert(alert_id: int, container_id: int) -> Alert:
     """Alert OPEN `alert_id` của lượt `container_id` (hàm lõi, story 3.4): khóa dòng
     Container rồi dòng Alert (`FOR UPDATE`) rồi mới kiểm. Lượt không tồn tại, hay Alert

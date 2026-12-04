@@ -14,7 +14,10 @@ lệnh này đầu tiên (trước `reset_e2e_accounts`) và ở bước dọn s
    `decided_by` là PROTECT, nên giao dịch (kể cả của Milu) mà e2e đã quyết sẽ chặn
    `reset_e2e_accounts` xóa tài khoản. Với lượt xe (TruckVisit) của các giao dịch đó:
    xóa ảnh gate (story 5.3; GatePhoto trỏ tới lượt và người tải lên bằng PROTECT; file
-   trong kho riêng xóa sau commit) và lần thử ở làn (LaneAttempt, story 5.4); xóa
+   trong kho riêng xóa sau commit), lần thử ở làn (LaneAttempt, story 5.4) và cảnh
+   báo MIS mở ở làn cho các lượt đó (Alert có `data.source = "LANE"` và
+   `data.truck_visit` là mã lượt, story 5.5; cả đã gỡ: `resolved_by` PROTECT tới GATE
+   e2e, và lượt container có thể được giữ lại ở bước 2); xóa
    TruckVisit (story 3.2; trỏ tới giao dịch bằng PROTECT); rồi dọn lệnh cổng của các
    lượt đó ở mọi trạng thái (`PLANNING`, `RELEASED`, `IN_PROGRESS`, `DONE`, `CANCELLED`)
    đúng như `reset_e2e_work_orders` (`delete_orders_core`: khóa dòng lệnh, đọc lại
@@ -52,11 +55,13 @@ from django.db.models import Q
 
 from mis.audit.models import OperationEvent
 from mis.common.entrypoint import entrypoint
+from mis.containers.models import Alert
 from mis.containers.models import Container
 from mis.gate.models import GatePhoto
 from mis.gate.models import GateTransaction
 from mis.gate.models import LaneAttempt
 from mis.gate.models import TruckVisit
+from mis.gate.rules.gate_in import LANE_ALERT_SOURCE
 from mis.identity.management.commands.reset_e2e_accounts import E2E_ACCOUNTS
 from mis.operations.management.commands.reset_e2e_work_orders import delete_orders_core
 
@@ -105,17 +110,22 @@ def _clear_truck_visits(transaction_ids: list[int], container_ids: set[int]) -> 
         TruckVisit.objects.select_for_update()
         .filter(transaction_id__in=transaction_ids)
         .order_by("pk")
-        .values_list("pk", "gate_order_id"),
+        .values_list("pk", "gate_order_id", "code"),
     )
-    visit_ids = [pk for pk, _ in visits]
+    visit_ids = [pk for pk, _, _ in visits]
     photos = GatePhoto.objects.filter(truck_visit_id__in=visit_ids)
     names = list(photos.values_list("storage_name", flat=True))
     photos.delete()
     for name in names:
         _remove_file_on_commit(name)
     LaneAttempt.objects.filter(truck_visit_id__in=visit_ids).delete()
+    Alert.objects.filter(
+        container_id__in=container_ids,
+        data__source=LANE_ALERT_SOURCE,
+        data__truck_visit__in=[code for _, _, code in visits],
+    ).delete()
     TruckVisit.objects.filter(pk__in=visit_ids).delete()
-    order_ids = sorted({order for _, order in visits if order is not None})
+    order_ids = sorted({order for _, order, _ in visits if order is not None})
     if order_ids or container_ids:
         delete_orders_core(
             Q(pk__in=order_ids) | Q(origin="GATE", container_id__in=container_ids),

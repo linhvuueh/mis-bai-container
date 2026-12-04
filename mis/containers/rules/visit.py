@@ -131,6 +131,9 @@ ALERT_KIND_LABELS: dict[AlertKind, str] = {
     AlertKind.CONTAINER_MISMATCH: "Sai số container",
     AlertKind.HC_VIOLATION: "Vi phạm ràng buộc cứng",
 }
+# Loại Alert người dùng gỡ được (kèm lý do). HC_VIOLATION thì không: hệ thống tự gỡ khi
+# vi phạm hết (story 3.4), nên mục "Cần xử lý" của D1 không mời gỡ (story 5.5 phần A).
+USER_RESOLVABLE_ALERT_KINDS = frozenset(AlertKind) - {AlertKind.HC_VIOLATION}
 
 # Tên trường của dữ liệu vào.
 NUMBER = "number"

@@ -14,6 +14,7 @@ const common = JSON.parse(readFileSync(new URL('../../src/i18n/vi/common.json', 
     fields: LabelMap
     laneFields: LabelMap
     truckVisitFields: LabelMap
+    containerFields: LabelMap
     truckVisitStatuses: LabelMap
     laneAttemptKinds: LabelMap
     applyOutcomes: LabelMap
@@ -25,6 +26,7 @@ const common = JSON.parse(readFileSync(new URL('../../src/i18n/vi/common.json', 
   blocks: { directions: LabelMap; zones: LabelMap }
   gateLane: { directions: LabelMap }
   queue: { source: LabelMap }
+  yardBlock: { alertKinds: LabelMap }
 }
 
 // Nhãn dựng như audit-screen.tsx (ngày giờ và số thay bằng hàm đơn giản: không phải điều cần kiểm ở đây).
@@ -44,8 +46,10 @@ const LABELS: ChangeLabels = {
         outcome: common.audit.applyOutcomes,
         source: common.queue.source,
         lane_attempt: common.audit.laneAttemptKinds,
+        kind: common.audit.laneAttemptKinds,
       },
     },
+    Container: { fields: common.audit.containerFields, values: { kind: common.yardBlock.alertKinds } },
   },
   formatDateTime: (value) => `giờ ${value}`,
   formatInteger: (value) => `số ${value}`,
@@ -117,6 +121,50 @@ describe('nhật ký gate-in của lượt xe', () => {
     assert.deepEqual(lines, [
       { key: 'lane', label: 'Làn', before: '—', after: 'IN-1' },
       { key: 'lane_attempt', label: 'Lần thử ở làn', before: '—', after: 'Không còn ô hợp lệ' },
+    ])
+  })
+})
+
+// Story 5.5 phần A: "Cho xe chờ", "Bỏ khỏi danh sách" (TruckVisit) và cảnh báo MIS mở/gỡ (Container).
+describe('nhật ký lỗi ở làn cổng', () => {
+  test('nhãn của bốn hành động mới', () => {
+    assert.equal(labelOf(common.audit.actions, 'LANE_ATTEMPT_OPEN'), 'Cho xe chờ ở làn')
+    assert.equal(labelOf(common.audit.actions, 'LANE_ATTEMPT_DISMISS'), 'Bỏ xe khỏi danh sách chờ')
+    assert.equal(labelOf(common.audit.actions, 'ALERT_OPEN'), 'Mở cảnh báo')
+    assert.equal(labelOf(common.audit.actions, 'ALERT_RESOLVE'), 'Gỡ cảnh báo')
+  })
+
+  test('LANE_ATTEMPT_OPEN: "Loại lần thử: Sai seal", id qua hàm định dạng, làn giữ nguyên', () => {
+    const lines = changeLines(
+      null,
+      { lane_attempt_id: 5, kind: 'SEAL_MISMATCH', lane: 'IN-1', alert_id: 9 },
+      LABELS,
+      'TruckVisit',
+    )
+    assert.deepEqual(lines, [
+      { key: 'lane_attempt_id', label: 'Id lần thử ở làn', before: '—', after: 'số 5' },
+      { key: 'kind', label: 'Loại lần thử', before: '—', after: 'Sai seal' },
+      { key: 'lane', label: 'Làn', before: '—', after: 'IN-1' },
+      { key: 'alert_id', label: 'Id cảnh báo', before: '—', after: 'số 9' },
+    ])
+  })
+
+  test('ALERT_OPEN của Container: loại cảnh báo theo nhãn, câu giữ nguyên', () => {
+    const lines = changeLines(
+      null,
+      { alert_id: 9, kind: 'CONTAINER_MISMATCH', detail: 'Sai số container ở làn IN 3 (LX-000457)' },
+      LABELS,
+      'Container',
+    )
+    assert.deepEqual(lines, [
+      { key: 'alert_id', label: 'Id cảnh báo', before: '—', after: 'số 9' },
+      { key: 'kind', label: 'Loại', before: '—', after: 'Sai số container' },
+      {
+        key: 'detail',
+        label: 'Nội dung cảnh báo',
+        before: '—',
+        after: 'Sai số container ở làn IN 3 (LX-000457)',
+      },
     ])
   })
 })

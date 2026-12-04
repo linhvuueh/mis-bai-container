@@ -47,6 +47,7 @@ def test_lane_attempt_closes_once():
     assert rules.lane_attempt_transition_allowed(open_, dismissed)
     assert not rules.lane_attempt_transition_allowed(resolved, open_)
     assert not rules.lane_attempt_transition_allowed(dismissed, resolved)
+    assert not rules.lane_attempt_transition_allowed(resolved, dismissed)
 
 
 def test_lane_attempt_kinds_follow_ad_24():

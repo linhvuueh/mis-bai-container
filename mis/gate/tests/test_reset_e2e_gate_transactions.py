@@ -477,3 +477,57 @@ def test_clears_a_gated_in_visit_whatever_its_gate_order_became(
     assert f"Giữ lại 1 lượt container do giao dịch e2e tạo: {EZG_1} (" in output
     assert "đã có OperationEvent" in output
     assert "Đã xóa 1 giao dịch e2e." in output
+
+
+def test_clears_lane_alerts_of_e2e_visits_on_a_kept_container(
+    settings,
+    monkeypatch,
+    e2e_customer,
+    other_customer,
+    private_files_root,
+):
+    """Story 5.5: "Cho xe chờ" mở Alert trên container (`data.source = "LANE"`), gỡ
+    sai seal lúc xác nhận để lại Alert đã gỡ có `resolved_by` (PROTECT tới GATE e2e).
+    Container được giữ lại (còn giao dịch khác) thì lệnh vẫn xóa các Alert ở làn của
+    lượt e2e, giữ Alert khác; rồi `reset_e2e_accounts` chạy được."""
+    settings.DEBUG = True
+    gate_user = _e2e_users(monkeypatch, e2e_customer)
+    Lane.objects.bulk_create(
+        Lane(code=spec.code, direction=spec.direction.value) for spec in STANDARD_LANES
+    )
+    gate = user_actor(gate_user)
+    lane = gate_services.select_lane({}, "IN-1")
+    transaction_id = _register_empty_drop(e2e_customer, EZG_1)
+    gate_services.approve_transaction(gate, transaction_id)
+    visit = TruckVisit.objects.get(transaction_id=transaction_id)
+    container = Container.objects.get(number=EZG_1)
+    gate_services.hold_at_lane(
+        gate,
+        visit.code,
+        lane,
+        gate_services.LaneComparison(container_number=EZG_1, seal_no="X-1"),
+    )
+    gate_services.confirm_gate_in(
+        gate,
+        visit.code,
+        lane,
+        gate_services.GateInConfirmation(
+            container_number=EZG_1,
+            seal_no="X-1",
+            plate_no="51C-12345",
+            driver_name="Tài",
+            photo_ids=[_photo(visit, gate_user, private_files_root, "a.jpg").pk],
+            seal_override_reason="Đã kiểm seal",
+        ),
+    )
+    resolved = Alert.objects.get(container=container, data__source="LANE")
+    assert (resolved.status, resolved.resolved_by_id) == ("RESOLVED", gate_user.pk)
+    other = create_alert(container, "VGM_EXCEEDED")
+    _transaction(other_customer, container, kind="EMPTY_PICKUP")
+
+    _run()
+    call_command("reset_e2e_accounts", stdout=StringIO())
+
+    assert not TruckVisit.objects.exists()
+    assert list(Alert.objects.values_list("pk", flat=True)) == [other.pk]
+    assert Container.objects.filter(pk=container.pk).exists()

@@ -37,6 +37,12 @@ from mis.gate.schemas import GateInFingerprint
 from mis.gate.schemas import GateInStatusOut
 from mis.gate.schemas import GatePhotoListOut
 from mis.gate.schemas import GatePhotoOut
+from mis.gate.schemas import LaneAttemptIdPath
+from mis.gate.schemas import LaneAttemptListOut
+from mis.gate.schemas import LaneAttemptOut
+from mis.gate.schemas import LaneHoldFingerprint
+from mis.gate.schemas import LaneHoldIn
+from mis.gate.schemas import LaneHoldOut
 from mis.gate.schemas import LaneListOut
 from mis.gate.schemas import LaneOut
 from mis.gate.schemas import LaneSelectIn
@@ -54,6 +60,8 @@ if TYPE_CHECKING:
     from mis.gate.services import ContainerFactsView
     from mis.gate.services import GateInStatusView
     from mis.gate.services import GatePhotoView
+    from mis.gate.services import LaneAttemptView
+    from mis.gate.services import LaneHoldView
     from mis.gate.services import TransactionView
 
 router = Router(tags=["gate-transactions"])
@@ -485,7 +493,9 @@ def confirm_gate_in(
     404. Sai hình thức (biển số, tên tài xế, số container, seal): 422 VALIDATION_ERROR
     kèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409 GATE_LANE_REQUIRED. Lượt không
     phải hạ hàng hoặc không ở APPROVED: 409 TRUCK_VISIT_NOT_OPEN. Số container hoặc seal
-    lệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch). `photo_ids` rỗng hoặc
+    lệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch); riêng khi chỉ seal
+    lệch, gửi `seal_override_reason` thì MIS gỡ cảnh báo sai seal kèm lý do đó và
+    gate-in tiếp (lý do rỗng: 422 REASON_REQUIRED). `photo_ids` rỗng hoặc
     có ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Container đã
     có lệnh đang hoạt động: 409 CONTAINER_HAS_ORDER. Chờ khóa quá
     MIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ chối thì không ghi gì.
@@ -507,6 +517,7 @@ def confirm_gate_in(
             plate_no=payload.plate_no,
             driver_name=payload.driver_name,
             photo_ids=list(payload.photo_ids),
+            seal_override_reason=payload.seal_override_reason,
         ),
     )
     return Status(reply.status, reply.body)
@@ -523,3 +534,105 @@ def get_gate_in_status(request, code: str):
     PLACED (kèm ô, nguồn, RTG, mã lệnh, giờ vào cổng) hoặc NO_FEASIBLE_SLOT. Không có
     lượt: 404. Lượt chưa từng xác nhận gate-in: 409 GATE_IN_NOT_STARTED. Chỉ đọc."""
     return services.gate_in_status(code)
+
+
+# ---------------------------------------------------------------------------
+# Lỗi ở làn cổng và "Xe đang chờ" (FR-07, AD-24; story 5.5 phần A).
+# ---------------------------------------------------------------------------
+
+# Mã lượt nằm trong `request_hash` (LaneHoldFingerprint): `route` là `hold_at_lane/0`.
+HOLD_TARGET = 0
+
+
+def _hold_body(view: LaneHoldView) -> dict[str, Any]:
+    """Body JSON của `LaneHoldOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return LaneHoldOut.model_validate(view).model_dump(mode="json")
+
+
+def _lane_attempt_body(view: LaneAttemptView) -> dict[str, Any]:
+    """Body JSON của `LaneAttemptOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return LaneAttemptOut.model_validate(view).model_dump(mode="json")
+
+
+@router.post(
+    "/gate/truck-visits/{code}/hold",
+    response=LaneHoldOut,
+    operation_id="hold_at_lane",
+    tags=["gate-lane-attempts"],
+)
+def hold_at_lane(
+    request,
+    code: str,
+    payload: LaneHoldIn,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """GATE bấm "Cho xe chờ" ở làn IN đang chọn khi số container hoặc seal xe mang
+    lệch hồ sơ giao dịch: MIS mở lần thử ở làn (vào "Xe đang chờ") và cảnh báo cùng
+    loại trên container (CONTAINER_MISMATCH khi số container lệch, kể cả khi seal cũng
+    lệch; SEAL_MISMATCH khi chỉ seal lệch). Lượt vẫn APPROVED. Gọi lại khi lần thử và
+    cảnh báo cùng loại đang mở thì giữ chúng, không mở thêm.
+
+    Bắt buộc header `Idempotency-Key`. Không có lượt: 404. Sai hình thức: 422
+    VALIDATION_ERROR kèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409
+    GATE_LANE_REQUIRED. Lượt không phải hạ hàng hoặc không ở APPROVED: 409
+    TRUCK_VISIT_NOT_OPEN. Số container và seal đều khớp: 409 NO_MISMATCH. Bị từ chối
+    thì không ghi gì.
+    """
+    reply = services.hold_at_lane.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            LaneHoldFingerprint(code=normalize_truck_visit_code(code), body=payload),
+            target=HOLD_TARGET,
+            body=_hold_body,
+        ),
+        user_actor(request.user),
+        code,
+        services.current_lane(request.session),
+        services.LaneComparison(
+            container_number=payload.container_number,
+            seal_no=payload.seal_no,
+        ),
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.get(
+    "/gate/lane-attempts/waiting",
+    response=LaneAttemptListOut,
+    operation_id="list_waiting_lane_attempts",
+    tags=["gate-lane-attempts"],
+)
+def list_waiting_lane_attempts(request):
+    """Danh sách "Xe đang chờ" của làn GATE đang chọn: lần thử ở làn còn mở, mở trong
+    ca hiện tại, cũ nhất trước. Chưa chọn làn: 409 GATE_LANE_REQUIRED. Chỉ đọc."""
+    lane = services.current_lane(request.session)
+    return {"items": services.list_waiting_attempts(lane)}
+
+
+@router.post(
+    "/gate/lane-attempts/{attempt_id}/dismiss",
+    response=LaneAttemptOut,
+    operation_id="dismiss_lane_attempt",
+    tags=["gate-lane-attempts"],
+)
+def dismiss_lane_attempt(
+    request,
+    attempt_id: LaneAttemptIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """GATE bỏ một lần thử khỏi "Xe đang chờ" (DISMISSED). Cảnh báo trên container giữ
+    nguyên. Bắt buộc header `Idempotency-Key`. Không có lần thử: 404. Lần thử đã đóng
+    (đã vào cổng hoặc đã bỏ): 409 LANE_ATTEMPT_CLOSED."""
+    reply = services.dismiss_lane_attempt.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            None,
+            target=attempt_id,
+            body=_lane_attempt_body,
+        ),
+        user_actor(request.user),
+        attempt_id,
+    )
+    return Status(reply.status, reply.body)

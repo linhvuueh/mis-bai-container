@@ -313,7 +313,11 @@
       "GATE_PHOTO_VIEW_FULL": "Xem ảnh gate",
       "GATE_IN_CONFIRM": "Xác nhận gate-in",
       "GATE_IN_COMPLETE": "Xe vào cổng (MIS phát hành lệnh cổng)",
-      "GATE_IN_NO_FEASIBLE_SLOT": "Không còn ô cho xe vào cổng"
+      "GATE_IN_NO_FEASIBLE_SLOT": "Không còn ô cho xe vào cổng",
+      "LANE_ATTEMPT_OPEN": "Cho xe chờ ở làn",
+      "LANE_ATTEMPT_DISMISS": "Bỏ xe khỏi danh sách chờ",
+      "ALERT_OPEN": "Mở cảnh báo",
+      "ALERT_RESOLVE": "Gỡ cảnh báo"
     },
     "objectTypes": {
       "User": "Tài khoản",
@@ -383,7 +387,15 @@
       "source": "Nguồn ô",
       "rtg_id": "Id RTG",
       "outcome": "Kết quả",
-      "lane_attempt": "Lần thử ở làn"
+      "lane_attempt": "Lần thử ở làn",
+      "lane_attempt_id": "Id lần thử ở làn",
+      "kind": "Loại lần thử",
+      "alert_id": "Id cảnh báo"
+    },
+    "containerFields": {
+      "alert_id": "Id cảnh báo",
+      "kind": "Loại",
+      "detail": "Nội dung cảnh báo"
     },
     "truckVisitStatuses": {
       "APPROVED": "Đã duyệt",
@@ -393,8 +405,8 @@
     },
     "laneAttemptKinds": {
       "HELD": "Bị giữ",
-      "SEAL_MISMATCH": "Lệch seal",
-      "CONTAINER_MISMATCH": "Lệch số container",
+      "SEAL_MISMATCH": "Sai seal",
+      "CONTAINER_MISMATCH": "Sai số container",
       "NO_FEASIBLE_SLOT": "Không còn ô hợp lệ",
       "PICKUP_NOT_DONE": "Chưa lấy xong hàng"
     },

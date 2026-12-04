@@ -31,7 +31,14 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.django_db
 
 VISIT_URL = "/api/truck-visits"
-VISIT_FIELDS = {"code", "status", "created_at", "transaction"}
+VISIT_FIELDS = {
+    "code",
+    "status",
+    "created_at",
+    "transaction",
+    "gated_in_at",
+    "lane_in",
+}
 STAFF_READERS = (Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER)
 
 
@@ -69,6 +76,9 @@ def test_customer_reads_its_own_truck_visit_with_the_transaction():
     assert body["code"] == a_code
     assert body["status"] == "APPROVED"
     assert body["created_at"]
+    # Chưa xác nhận gate-in (story 5.5 phần A): chưa có giờ vào cổng, làn vào.
+    assert body["gated_in_at"] is None
+    assert body["lane_in"] is None
     assert set(body["transaction"]) == ITEM_FIELDS
     assert body["transaction"]["id"] == a_id
     assert body["transaction"]["status"] == "APPROVED"

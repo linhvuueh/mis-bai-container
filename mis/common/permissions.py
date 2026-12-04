@@ -205,6 +205,15 @@ PERMISSIONS: dict[str, Rule] = {
     # lý, Khách hàng, Lái RTG không có quyền.
     "confirm_gate_in": frozenset({Role.GATE}),
     "get_gate_in_status": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
+    # FR-07 (PRD §6; story 5.5 phần A): lỗi ở làn cổng. "Cho xe chờ", danh sách "Xe
+    # đang chờ" của làn đang chọn và "Bỏ khỏi danh sách" chỉ GATE. Mục lần thử ở làn và
+    # cảnh báo mở của "Cần xử lý" (D1): Điều độ/Quản trị, Quản lý, như `list_attention`.
+    "hold_at_lane": frozenset({Role.GATE}),
+    "list_waiting_lane_attempts": frozenset({Role.GATE}),
+    "dismiss_lane_attempt": frozenset({Role.GATE}),
+    "list_lane_and_alert_attention": frozenset(
+        {Role.DISPATCHER_ADMIN, Role.MANAGER},
+    ),
 }
 
 
