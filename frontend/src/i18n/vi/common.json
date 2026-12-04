@@ -205,8 +205,71 @@
     },
     "lookup": {
       "pickup": "{{code}} là lượt lấy hàng, chưa gate-in ở màn này.",
-      "gatedIn": "{{code}} đã gate-in.",
-      "notApproved": "Giao dịch của {{code}} chưa được duyệt. Chưa gate-in được."
+      "notApproved": "Giao dịch của {{code}} chưa được duyệt. Chưa gate-in được.",
+      "rejected": "Giao dịch của {{code}} đã bị từ chối: {{reason}}",
+      "rejectedNoReason": "Giao dịch của {{code}} đã bị từ chối.",
+      "gatedInAtLane": "{{code}} đã gate-in lúc {{time}} ở {{lane}}. Xe ra ở làn OUT.",
+      "gatedInAt": "{{code}} đã gate-in lúc {{time}}. Xe ra ở làn OUT.",
+      "gatedInLane": "{{code}} đã gate-in ở {{lane}}. Xe ra ở làn OUT.",
+      "gatedIn": "{{code}} đã gate-in. Xe ra ở làn OUT.",
+      "gatedOut": "{{code}} đã gate-out.",
+      "blocked": "Sửa mã lượt để tra lại.",
+      "actions": {
+        "openPending": "Mở Chờ duyệt",
+        "viewVisit": "Xem lượt",
+        "next": "Lượt xe tiếp theo"
+      }
+    },
+    "visitSummary": {
+      "heading": "Lượt {{code}}",
+      "code": "Mã lượt",
+      "status": "Trạng thái lượt",
+      "kind": "Loại giao dịch",
+      "container": "Số container",
+      "gatedInAt": "Giờ gate-in",
+      "laneIn": "Làn vào",
+      "none": "—",
+      "close": "Đóng"
+    },
+    "mismatch": {
+      "container": "Chưa gate-in được: container trên xe không khớp hồ sơ (hồ sơ ghi {{container}}).",
+      "seal": "Chưa gate-in được: hồ sơ ghi {{seal}}.",
+      "sealNone": "Chưa gate-in được: hồ sơ không ghi seal.",
+      "containerChip": "Sai số container",
+      "sealChip": "Sai seal",
+      "blocked": "Sửa ô, cho xe chờ hoặc gỡ cảnh báo.",
+      "blockedContainer": "Sửa ô hoặc cho xe chờ.",
+      "hold": "Cho xe chờ",
+      "holding": "Đang cho xe chờ…",
+      "holdNetworkError": "Chưa cho xe chờ được.",
+      "retry": "Thử lại",
+      "override": "Gỡ cảnh báo",
+      "overrideFormLabel": "Gỡ cảnh báo sai seal",
+      "overridePlaceholder": "Ví dụ: Seal thay ở cảng xếp hàng, có biên bản của hãng tàu",
+      "overrideConfirm": "Xác nhận gỡ cảnh báo",
+      "overrideCancel": "Hủy",
+      "overridden": "Đã gỡ cảnh báo sai seal, lý do sẽ ghi khi xác nhận gate-in.",
+      "held": "Đã cho {{code}} chờ. Xe ở danh sách Xe đang chờ."
+    },
+    "waitingList": {
+      "heading": "Xe đang chờ ({{count}})",
+      "listLabel": "Xe đang chờ",
+      "empty": "Không có xe đang chờ.",
+      "loading": "Đang tải danh sách xe đang chờ…",
+      "error": "Không tải được danh sách xe đang chờ.",
+      "openedAt": "Mở lúc {{time}}",
+      "open": "Mở lượt",
+      "dismiss": "Bỏ khỏi danh sách",
+      "dismissing": "Đang bỏ…",
+      "retry": "Thử lại",
+      "announce": "Xe đang chờ: {{count}} xe."
+    },
+    "attemptKinds": {
+      "SEAL_MISMATCH": "Sai seal",
+      "CONTAINER_MISMATCH": "Sai số container",
+      "NO_FEASIBLE_SLOT": "Không còn ô",
+      "HELD": "Bị giữ",
+      "PICKUP_NOT_DONE": "Lệnh lấy ra chưa xong"
     },
     "check": {
       "dossier": "Hồ sơ",
@@ -249,7 +312,8 @@
       "networkError": "Chưa gửi được xác nhận gate-in.",
       "noSlot": "Không còn ô hợp lệ trong khu xuất. Đã báo Điều độ/Quản trị.",
       "statusError": "Chưa đọc được kết quả gate-in.",
-      "loadingVisit": "Đang tra lại mã lượt. Chờ hồ sơ hiện ra rồi xác nhận."
+      "loadingVisit": "Đang tra lại mã lượt. Chờ hồ sơ hiện ra rồi xác nhận.",
+      "sealOverride": "Gỡ cảnh báo sai seal: {{reason}}"
     },
     "waiting": {
       "confirming": "Đang xác nhận…",
@@ -1056,7 +1120,14 @@
         "pendingUpdate": "Có thay đổi đang chờ"
       },
       "pause": "Tạm dừng cập nhật",
-      "resume": "Tiếp tục"
+      "resume": "Tiếp tục",
+      "laneGroup": "Ở làn cổng",
+      "alertGroup": "Cảnh báo mở",
+      "laneListLabel": "Xe ở làn cổng",
+      "alertListLabel": "Cảnh báo mở",
+      "openedAt": "Mở lúc",
+      "openContainer": "Mở container",
+      "laneError": "Không tải được mục ở làn cổng và cảnh báo mở."
     }
   },
   "yardBlock": {

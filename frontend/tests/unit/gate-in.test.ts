@@ -45,16 +45,35 @@ import {
   visitCodeOf,
   visitDigits,
   visitOutcome,
-  VISIT_PROBLEM_KEYS,
   waitingKey,
   type VisitFacts,
 } from '../../src/features/gate-in/rules.ts'
+import {
+  attemptKindChip,
+  checkMismatch,
+  lanePhrase,
+  LOOKUP_ACTION_KEYS,
+  lookupBanner,
+  lookupBlocked,
+  mismatchBanner,
+  mismatchBlocks,
+  sameIds,
+  sealOverridden,
+  sealOverrideToSend,
+  stableWaitingOrder,
+  visitStatusChip,
+  type LookupFacts,
+} from '../../src/features/gate-in/lane-errors.ts'
 import { pollDelay, POLL_INTERVAL_MS } from '../../src/lib/poll-interval.ts'
 
 // Story 5.4 phần B: luật thuần của G2 (mã lượt, lượt hợp lệ, đối chiếu container/seal, bước, ánh xạ
 // stage, nhịp hỏi lặp, chữ chờ), G3 (block–bay, dòng RTG, chip nguồn) và nháp form; nhịp nhanh có trần
 // của `usePolledQuery` (src/lib/poll-interval.ts). Mỗi dòng của I/O Matrix trong
 // spec-5-4b-giao-dien-g2-g3-gate-in.md tách được ra luật thuần có ít nhất một test.
+//
+// Story 5.5 phần B (lane-errors.ts): câu, dải và hành động khi tra lượt (UX-DR47), lệch hồ sơ ở bước Đối
+// chiếu ("Cho xe chờ", "Gỡ cảnh báo"), chip lần thử và thứ tự ổn định của "Xe đang chờ"; mỗi dòng I/O
+// Matrix của spec-5-5b-giao-dien-loi-lan-cong-va-xe-dang-cho.md tách được ra luật thuần.
 
 const common = JSON.parse(readFileSync(new URL('../../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
   gateIn: {
@@ -117,30 +136,25 @@ describe('visitOutcome (lượt hợp lệ cho G2)', () => {
     }
   })
 
-  test('đã gate-in hoặc đã ra: gatedIn', () => {
+  test('đã gate-in: gatedIn; đã ra: gatedOut', () => {
     assert.deepEqual(visitOutcome(visit({ visitStatus: 'GATED_IN' })), { kind: 'problem', problem: 'gatedIn' })
-    assert.deepEqual(visitOutcome(visit({ visitStatus: 'GATED_OUT' })), { kind: 'problem', problem: 'gatedIn' })
+    assert.deepEqual(visitOutcome(visit({ visitStatus: 'GATED_OUT' })), { kind: 'problem', problem: 'gatedOut' })
   })
 
-  test('giao dịch chưa duyệt hoặc bị từ chối: notApproved', () => {
-    for (const status of ['PENDING', 'REJECTED'] as const) {
-      const facts: VisitFacts = { status: 'APPROVED', transaction: { kind: 'EXPORT_DROP', status } }
-      assert.deepEqual(visitOutcome(facts), { kind: 'problem', problem: 'notApproved' }, status)
-    }
+  test('giao dịch chưa duyệt: notApproved; bị từ chối: rejected', () => {
+    const pending: VisitFacts = { status: 'APPROVED', transaction: { kind: 'EXPORT_DROP', status: 'PENDING' } }
+    const rejected: VisitFacts = { status: 'APPROVED', transaction: { kind: 'EXPORT_DROP', status: 'REJECTED' } }
+    assert.deepEqual(visitOutcome(pending), { kind: 'problem', problem: 'notApproved' })
+    assert.deepEqual(visitOutcome(rejected), { kind: 'problem', problem: 'rejected' })
+  })
+
+  test('lượt lấy hàng đứng trước mọi lý do khác (câu của 5.4B)', () => {
+    const facts: VisitFacts = { status: 'GATED_IN', transaction: { kind: 'IMPORT_PICKUP', status: 'REJECTED' } }
+    assert.deepEqual(visitOutcome(facts), { kind: 'problem', problem: 'pickup' })
   })
 
   test('đang chờ ô (GATE_IN_PENDING): vào thẳng trạng thái chờ', () => {
     assert.deepEqual(visitOutcome(visit({ visitStatus: 'GATE_IN_PENDING' })), { kind: 'pending' })
-  })
-
-  test('câu của dải cảnh báo đúng chữ của spec', () => {
-    const code = 'LX-000457'
-    assert.equal(fill(text(VISIT_PROBLEM_KEYS.pickup), { code }), 'LX-000457 là lượt lấy hàng, chưa gate-in ở màn này.')
-    assert.equal(fill(text(VISIT_PROBLEM_KEYS.gatedIn), { code }), 'LX-000457 đã gate-in.')
-    assert.equal(
-      fill(text(VISIT_PROBLEM_KEYS.notApproved), { code }),
-      'Giao dịch của LX-000457 chưa được duyệt. Chưa gate-in được.',
-    )
   })
 })
 
@@ -345,6 +359,7 @@ describe('nháp form G2', () => {
     sealText: '',
     confirmed: true,
     confirmedAt: 1_000_000,
+    sealOverrideReason: 'Seal thay ở cảng xếp hàng',
   }
 
   test('khóa theo người dùng và route', () => {
@@ -361,6 +376,7 @@ describe('nháp form G2', () => {
       'driver',
       'plate',
       'sealNumber',
+      'sealOverrideReason',
       'sealPrefix',
       'sealText',
       'step',
@@ -393,7 +409,15 @@ describe('nháp form G2', () => {
       step: 0,
       confirmed: false,
       confirmedAt: null,
+      sealOverrideReason: null,
     })
+  })
+
+  test('lý do gỡ cảnh báo sai seal: chuỗi có chữ thì giữ; trống, chỉ khoảng trắng hay sai kiểu thì null', () => {
+    assert.equal(parseGateInDraft(JSON.stringify({ ...full, sealOverrideReason: '  ' }))?.sealOverrideReason, null)
+    assert.equal(parseGateInDraft(JSON.stringify({ ...full, sealOverrideReason: 5 }))?.sealOverrideReason, null)
+    assert.equal(parseGateInDraft(JSON.stringify({ ...full, sealOverrideReason: 'Có biên bản' }))?.sealOverrideReason, 'Có biên bản')
+    assert.equal(EMPTY_GATE_IN_DRAFT.sealOverrideReason, null)
   })
 
   test('nháp trống không đáng giữ', () => {
@@ -429,5 +453,208 @@ describe('nháp form G2', () => {
       writeGateInDraft('gate', full)
       clearGateInDraft('gate')
     })
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------
+// Story 5.5 phần B: lỗi ở làn cổng (lane-errors.ts)
+// ---------------------------------------------------------------------------------------------------
+
+/** "HH:MM" giả: lấy giờ phút UTC của chuỗi ISO (màn dùng formatTime theo giờ Việt Nam). */
+const hhmm = (iso: string) => iso.slice(11, 16)
+
+function lookupFacts(extra: Partial<LookupFacts> = {}): LookupFacts {
+  return { code: 'LX-000457', gated_in_at: null, lane_in: null, transaction: { reject_reason: null }, ...extra }
+}
+
+/** Câu của dải tra lượt, đã điền tham số. */
+function lookupText(banner: ReturnType<typeof lookupBanner>): string {
+  return fill(text(banner.key), banner.params)
+}
+
+describe('dải tra lượt (UX-DR47)', () => {
+  test('chưa duyệt: banner-warning đúng câu, "Mở Chờ duyệt" và "Lượt xe tiếp theo"', () => {
+    const banner = lookupBanner('notApproved', lookupFacts(), hhmm)
+    assert.equal(banner.variant, 'warning')
+    assert.equal(lookupText(banner), 'Giao dịch của LX-000457 chưa được duyệt. Chưa gate-in được.')
+    assert.deepEqual(banner.actions, ['openPending', 'nextVisit'])
+  })
+
+  test('bị từ chối: banner-blocked kèm lý do (một dấu chấm cuối); không có lý do thì câu ngắn', () => {
+    const banner = lookupBanner('rejected', lookupFacts({ transaction: { reject_reason: 'Booking không khớp chuyến' } }), hhmm)
+    assert.equal(banner.variant, 'blocked')
+    assert.equal(lookupText(banner), 'Giao dịch của LX-000457 đã bị từ chối: Booking không khớp chuyến.')
+    assert.deepEqual(banner.actions, ['nextVisit'])
+    const dotted = lookupBanner('rejected', lookupFacts({ transaction: { reject_reason: 'Sai số seal.' } }), hhmm)
+    assert.equal(lookupText(dotted), 'Giao dịch của LX-000457 đã bị từ chối: Sai số seal.')
+    const none = lookupBanner('rejected', lookupFacts({ transaction: { reject_reason: '  ' } }), hhmm)
+    assert.equal(lookupText(none), 'Giao dịch của LX-000457 đã bị từ chối.')
+    assert.equal(none.variant, 'blocked')
+  })
+
+  test('đã gate-in: giờ và làn vào ("Làn IN 3" → "làn IN 3"), kèm "Xem lượt" và "Lượt xe tiếp theo"', () => {
+    const banner = lookupBanner('gatedIn', lookupFacts({ gated_in_at: '2026-12-05T10:38:00Z', lane_in: { label: 'Làn IN 3' } }), hhmm)
+    assert.equal(banner.variant, 'warning')
+    assert.equal(lookupText(banner), 'LX-000457 đã gate-in lúc 10:38 ở làn IN 3. Xe ra ở làn OUT.')
+    assert.deepEqual(banner.actions, ['viewVisit', 'nextVisit'])
+  })
+
+  test('đã gate-in mà thiếu giờ hay làn: bỏ phần thiếu', () => {
+    const at = '2026-12-05T10:38:00Z'
+    assert.equal(lookupText(lookupBanner('gatedIn', lookupFacts({ gated_in_at: at }), hhmm)), 'LX-000457 đã gate-in lúc 10:38. Xe ra ở làn OUT.')
+    assert.equal(
+      lookupText(lookupBanner('gatedIn', lookupFacts({ lane_in: { label: 'Làn IN 3' } }), hhmm)),
+      'LX-000457 đã gate-in ở làn IN 3. Xe ra ở làn OUT.',
+    )
+    assert.equal(lookupText(lookupBanner('gatedIn', lookupFacts(), hhmm)), 'LX-000457 đã gate-in. Xe ra ở làn OUT.')
+  })
+
+  test('đã gate-out: "… đã gate-out." kèm "Xem lượt" (chưa có giờ gate-out)', () => {
+    const banner = lookupBanner('gatedOut', lookupFacts({ gated_in_at: '2026-12-05T10:38:00Z' }), hhmm)
+    assert.equal(lookupText(banner), 'LX-000457 đã gate-out.')
+    assert.deepEqual(banner.actions, ['viewVisit', 'nextVisit'])
+  })
+
+  test('lượt lấy hàng: giữ câu của 5.4B', () => {
+    assert.equal(lookupText(lookupBanner('pickup', lookupFacts(), hhmm)), 'LX-000457 là lượt lấy hàng, chưa gate-in ở màn này.')
+  })
+
+  test('chữ các hành động và câu chặn nút "Tra mã lượt"', () => {
+    assert.deepEqual(
+      (['openPending', 'viewVisit', 'nextVisit'] as const).map((action) => text(LOOKUP_ACTION_KEYS[action])),
+      ['Mở Chờ duyệt', 'Xem lượt', 'Lượt xe tiếp theo'],
+    )
+    assert.equal(text('gateIn.lookup.blocked'), 'Sửa mã lượt để tra lại.')
+  })
+
+  test('"Tra mã lượt" chờ khi có dải lượt không hợp lệ hay mã không có; lỗi mạng và ô trống thì không', () => {
+    assert.equal(lookupBlocked({ problem: true, lookupError: null }), true)
+    assert.equal(lookupBlocked({ problem: false, lookupError: 'notFound' }), true)
+    assert.equal(lookupBlocked({ problem: false, lookupError: 'error' }), false)
+    assert.equal(lookupBlocked({ problem: false, lookupError: 'required' }), false)
+    assert.equal(lookupBlocked({ problem: false, lookupError: null }), false)
+  })
+
+  test('cụm làn: chỉ viết thường chữ đầu', () => {
+    assert.equal(lanePhrase('Làn IN 3'), 'làn IN 3')
+    assert.equal(lanePhrase(' Làn OUT 1 '), 'làn OUT 1')
+    assert.equal(lanePhrase(''), '')
+  })
+
+  test('"Xem lượt": chip trạng thái lượt có chữ trong file dịch', () => {
+    assert.equal(visitStatusChip('GATED_IN').variant, 'in-progress')
+    assert.equal(visitStatusChip('GATED_OUT').variant, 'released')
+    assert.deepEqual(
+      (['APPROVED', 'GATE_IN_PENDING', 'GATED_IN', 'GATED_OUT'] as const).map((status) => text(visitStatusChip(status).labelKey)),
+      ['Đã duyệt', 'Chờ ô', 'Đã vào cổng', 'Đã ra cổng'],
+    )
+  })
+})
+
+describe('lệch hồ sơ ở bước Đối chiếu', () => {
+  const dossier = { container_number: 'TCXU0759543', container_number_display: 'TCXU 075954 3', seal_no: 'VN 88421' }
+  /** Một số container hợp lệ khác hồ sơ. */
+  const other = 'MSCU1234566'
+
+  test('sai container (hợp lệ, khác hồ sơ): ưu tiên cả khi seal cũng lệch', () => {
+    assert.equal(checkMismatch({ container: other, seal: 'VN 88421' }, dossier), 'container')
+    assert.equal(checkMismatch({ container: other, seal: 'XX 1' }, dossier), 'container')
+  })
+
+  test('container chưa đủ 11 ký tự hay sai chữ số kiểm tra: không tính lệch container', () => {
+    assert.equal(checkMismatch({ container: 'MSCU123', seal: 'VN 88421' }, dossier), null)
+    assert.equal(checkMismatch({ container: 'MSCU1234565', seal: 'VN 88421' }, dossier), null)
+  })
+
+  test('chỉ seal lệch: seal; khớp cả hai: null; hồ sơ không có seal thì ô trống là khớp', () => {
+    assert.equal(checkMismatch({ container: 'TCXU0759543', seal: 'VN 88422' }, dossier), 'seal')
+    assert.equal(checkMismatch({ container: 'TCXU0759543', seal: 'vn88421' }, dossier), null)
+    assert.equal(checkMismatch({ container: 'TCXU0759543', seal: '' }, { ...dossier, seal_no: null }), null)
+    assert.equal(checkMismatch({ container: 'TCXU0759543', seal: 'VN 1' }, { ...dossier, seal_no: null }), 'seal')
+  })
+
+  test('dải sai container: câu nêu số hồ sơ, chip "Sai số container", chỉ "Cho xe chờ"', () => {
+    const banner = mismatchBanner('container', dossier)
+    assert.equal(
+      fill(text(banner.key), banner.params),
+      'Chưa gate-in được: container trên xe không khớp hồ sơ (hồ sơ ghi TCXU 075954 3).',
+    )
+    assert.equal(text(banner.chipKey), 'Sai số container')
+    assert.deepEqual(banner.actions, ['hold'])
+    assert.equal(text(banner.blockedKey), 'Sửa ô hoặc cho xe chờ.')
+  })
+
+  test('dải sai seal: "hồ sơ ghi …", chip "Sai seal", "Cho xe chờ" và "Gỡ cảnh báo"; hồ sơ không có seal', () => {
+    const banner = mismatchBanner('seal', dossier)
+    assert.equal(fill(text(banner.key), banner.params), 'Chưa gate-in được: hồ sơ ghi VN 88421.')
+    assert.equal(text(banner.chipKey), 'Sai seal')
+    assert.deepEqual(banner.actions, ['hold', 'override'])
+    assert.equal(text(banner.blockedKey), 'Sửa ô, cho xe chờ hoặc gỡ cảnh báo.')
+    const none = mismatchBanner('seal', { ...dossier, seal_no: null })
+    assert.equal(fill(text(none.key), none.params), 'Chưa gate-in được: hồ sơ không ghi seal.')
+  })
+
+  test('"Tiếp tục" bị chặn khi lệch, trừ sai seal đã gỡ cảnh báo có lý do', () => {
+    assert.equal(mismatchBlocks(null, null), false)
+    assert.equal(mismatchBlocks('container', null), true)
+    assert.equal(mismatchBlocks('container', 'Có biên bản'), true)
+    assert.equal(mismatchBlocks('seal', null), true)
+    assert.equal(mismatchBlocks('seal', '   '), true)
+    assert.equal(mismatchBlocks('seal', 'Có biên bản'), false)
+    assert.equal(sealOverridden('seal', 'Có biên bản'), true)
+    assert.equal(sealOverridden('container', 'Có biên bản'), false)
+  })
+
+  test('xác nhận gửi `seal_override_reason` (đã cắt) chỉ khi chỉ seal lệch và có lý do', () => {
+    assert.equal(sealOverrideToSend('seal', '  Có biên bản  '), 'Có biên bản')
+    assert.equal(sealOverrideToSend(null, 'Có biên bản'), null)
+    assert.equal(sealOverrideToSend('container', 'Có biên bản'), null)
+    assert.equal(sealOverrideToSend('seal', null), null)
+  })
+
+  test('chữ của dải đã gỡ, dòng ở bước Xác nhận, dải "Cho xe chờ" xong', () => {
+    assert.equal(text('gateIn.mismatch.overridden'), 'Đã gỡ cảnh báo sai seal, lý do sẽ ghi khi xác nhận gate-in.')
+    assert.equal(fill(text('gateIn.confirm.sealOverride'), { reason: 'Có biên bản' }), 'Gỡ cảnh báo sai seal: Có biên bản')
+    assert.equal(fill(text('gateIn.mismatch.held'), { code: 'LX-000457' }), 'Đã cho LX-000457 chờ. Xe ở danh sách Xe đang chờ.')
+  })
+})
+
+describe('Xe đang chờ', () => {
+  test('chip lý do theo loại lần thử', () => {
+    assert.deepEqual(
+      (['SEAL_MISMATCH', 'CONTAINER_MISMATCH', 'NO_FEASIBLE_SLOT', 'HELD', 'PICKUP_NOT_DONE'] as const).map((kind) =>
+        text(attemptKindChip(kind).labelKey),
+      ),
+      ['Sai seal', 'Sai số container', 'Không còn ô', 'Bị giữ', 'Lệnh lấy ra chưa xong'],
+    )
+    assert.equal(attemptKindChip('SEAL_MISMATCH').variant, 'warning')
+    assert.equal(attemptKindChip('NO_FEASIBLE_SLOT').variant, 'blocked')
+  })
+
+  test('tiêu đề, trống, câu aria-live', () => {
+    assert.equal(fill(text('gateIn.waitingList.heading'), { count: 2 }), 'Xe đang chờ (2)')
+    assert.equal(text('gateIn.waitingList.empty'), 'Không có xe đang chờ.')
+    assert.equal(fill(text('gateIn.waitingList.announce'), { count: 3 }), 'Xe đang chờ: 3 xe.')
+  })
+
+  const row = (id: number) => ({ id })
+  const idsOf = (rows: { id: number }[]) => rows.map((item) => item.id)
+
+  test('không focus: đúng thứ tự máy chủ', () => {
+    assert.deepEqual(idsOf(stableWaitingOrder([1, 2], [row(3), row(2), row(1)], false)), [3, 2, 1])
+  })
+
+  test('focus ở dòng 2, poll có dòng mới: thứ tự cũ giữ nguyên, dòng mới ở cuối', () => {
+    assert.deepEqual(idsOf(stableWaitingOrder([1, 2], [row(3), row(2), row(1)], true)), [1, 2, 3])
+  })
+
+  test('focus trong danh sách, dòng đã đi bị bỏ, dòng còn lại không đổi chỗ', () => {
+    assert.deepEqual(idsOf(stableWaitingOrder([1, 2, 3], [row(3), row(1), row(4)], true)), [1, 3, 4])
+  })
+
+  test('cùng các id theo cùng thứ tự', () => {
+    assert.equal(sameIds([1, 2], [1, 2]), true)
+    assert.equal(sameIds([1, 2], [2, 1]), false)
+    assert.equal(sameIds([1], [1, 2]), false)
   })
 })

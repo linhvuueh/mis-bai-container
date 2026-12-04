@@ -5,7 +5,8 @@ import { clampStep, EMPTY_CHECK_ENTRY, GATE_IN_PATH, LAST_STEP, visitDigits, typ
 // `mis-nhap:<tên đăng nhập>:/vao-cong`, mọi lần đọc, ghi bọc try/catch, storage đọc qua `globalThis`. Giữ
 // mã lượt (phần chữ số), bước đang làm, các ô của bước Đối chiếu và cờ đã xác nhận (kèm giờ xác nhận để
 // nhịp nhanh 30 giây tính tiếp sau khi tải lại). Tải lại trang thì khôi phục; đã xác nhận thì hỏi lặp
-// trạng thái tiếp. Ảnh có nháp riêng (src/features/gate-photos/draft.ts, khóa có đuôi `:anh:<mã lượt>`).
+// trạng thái tiếp. Lý do "Gỡ cảnh báo" sai seal (story 5.5 phần B) cũng nằm trong nháp, chỉ gửi đi khi
+// xác nhận gate-in. Ảnh có nháp riêng (src/features/gate-photos/draft.ts, khóa có đuôi `:anh:<mã lượt>`).
 // "Lượt xe tiếp theo" xóa cả hai.
 //
 // Biển số và tên tài xế là dữ liệu cá nhân: chỉ nằm trong sessionStorage của tab (mất khi đóng tab), như
@@ -20,6 +21,9 @@ export interface GateInDraft extends CheckEntry {
   confirmed: boolean
   /** Giờ máy khách (ms) lúc xác nhận; null khi chưa xác nhận hoặc không rõ. */
   confirmedAt: number | null
+  /** Lý do "Gỡ cảnh báo" sai seal đã xác nhận ở bước Đối chiếu (chưa gửi); null khi chưa gỡ. Sửa ô seal
+   *  thì bỏ. */
+  sealOverrideReason: string | null
 }
 
 export const EMPTY_GATE_IN_DRAFT: GateInDraft = {
@@ -28,6 +32,7 @@ export const EMPTY_GATE_IN_DRAFT: GateInDraft = {
   step: 0,
   confirmed: false,
   confirmedAt: null,
+  sealOverrideReason: null,
 }
 
 const TEXT_FIELDS = ['plate', 'driver', 'container', 'sealPrefix', 'sealNumber', 'sealText'] as const
@@ -62,6 +67,8 @@ export function parseGateInDraft(raw: string | null): GateInDraft | null {
   draft.step = draft.confirmed ? LAST_STEP : clampStep(record.step)
   const at = record.confirmedAt
   draft.confirmedAt = draft.confirmed && typeof at === 'number' && Number.isFinite(at) ? at : null
+  const reason = record.sealOverrideReason
+  draft.sealOverrideReason = typeof reason === 'string' && reason.trim() !== '' ? reason : null
   return draft
 }
 
@@ -84,6 +91,7 @@ export function serializeGateInDraft(draft: GateInDraft): string {
     ...pickText(draft),
     confirmed: draft.confirmed,
     confirmedAt: draft.confirmedAt,
+    sealOverrideReason: draft.sealOverrideReason,
   })
 }
 

@@ -5,10 +5,12 @@ import { useTranslation } from 'react-i18next'
 
 import type { GateInStatusOut, TruckVisitOut } from '@/client'
 import { Banner, BannerButton } from '@/components/ui/banner'
+import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { ContainerNumberInput } from '@/components/ui/container-number-input'
-import { FieldActions, FieldPrimaryButton } from '@/components/ui/field-actions'
+import { FieldActions, FieldExceptionButton, FieldPrimaryButton } from '@/components/ui/field-actions'
 import { InputField } from '@/components/ui/input-field'
+import { hasReason, ReasonField, ReasonMissingNote } from '@/components/ui/reason-field'
 import { StepIndicator } from '@/components/ui/step-indicator'
 import {
   clearGateInDraft,
@@ -18,7 +20,27 @@ import {
   writeGateInDraft,
   type GateInDraft,
 } from '@/features/gate-in/draft'
-import { confirmCall, fetchTruckVisit, gateInKeys, gateInStatusFn, type ConfirmVars } from '@/features/gate-in/queries'
+import {
+  checkMismatch,
+  lookupBanner,
+  lookupBlocked,
+  LOOKUP_ACTION_KEYS,
+  mismatchBanner,
+  mismatchBlocks,
+  sealOverridden,
+  sealOverrideToSend,
+  type CheckMismatch,
+  type LookupAction,
+} from '@/features/gate-in/lane-errors'
+import {
+  confirmCall,
+  fetchTruckVisit,
+  gateInKeys,
+  gateInStatusFn,
+  holdCall,
+  type ConfirmVars,
+  type HoldVars,
+} from '@/features/gate-in/queries'
 import {
   canLeaveCheck,
   canLeavePhotos,
@@ -41,8 +63,8 @@ import {
   stagePhase,
   STEP_KEYS,
   visitCodeOf,
+  visitDigits,
   visitOutcome,
-  VISIT_PROBLEM_KEYS,
   waitingKey,
   type CheckEntry,
   type CheckField,
@@ -51,6 +73,8 @@ import {
 } from '@/features/gate-in/rules'
 import { SuccessView } from '@/features/gate-in/success-view'
 import { VisitCodeField } from '@/features/gate-in/visit-code-field'
+import { VisitSummary } from '@/features/gate-in/visit-summary'
+import { WaitingList } from '@/features/gate-in/waiting-list'
 import { LANE_PICKER_PATH, laneAllowsScreen } from '@/features/gate-lane/rules'
 import { clearPhotoDraft, readPhotoDraft, writePhotoDraft } from '@/features/gate-photos/draft'
 import { PhotoStep } from '@/features/gate-photos/photo-step'
@@ -62,6 +86,7 @@ import { useAction } from '@/lib/actions'
 import { useConnection } from '@/lib/connection'
 import { formatContainerNumber } from '@/lib/container-number'
 import { ErrorCode, toApiError } from '@/lib/errors'
+import { formatTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { setPolledQueryData, usePolledQuery } from '@/lib/polled-query'
 import { loginTarget } from '@/lib/session'
@@ -92,6 +117,20 @@ import { cn } from '@/lib/utils'
 // - Nháp (draft.ts): mã lượt, bước, các ô Đối chiếu, cờ đã xác nhận. Tải lại trang thì khôi phục (tra lại
 //   lượt để có hồ sơ); đã xác nhận thì hỏi lặp tiếp. "Lượt xe tiếp theo" ở G3 xóa nháp form và nháp ảnh,
 //   về bước 1, focus ô mã lượt.
+//
+// Lỗi ở làn cổng (story 5.5 phần B; UX-DR47, UX-DR28; luật thuần ở lane-errors.ts):
+// - Mã lượt: lượt không gate-in được thì một dải theo bảng "Lỗi ở làn cổng" (chưa duyệt: cảnh báo kèm
+//   "Mở Chờ duyệt"; bị từ chối: dải chặn kèm lý do; đã gate-in: giờ và làn vào, kèm "Xem lượt"; đã
+//   gate-out: kèm "Xem lượt"), luôn có "Lượt xe tiếp theo". "Xem lượt" mở khối chỉ đọc ngay trên màn
+//   (visit-summary.tsx). Có lỗi tra lượt (dải trên, hoặc mã không có) thì "Tra mã lượt" `aria-disabled`
+//   kèm "Sửa mã lượt để tra lại." tới khi mã đổi.
+// - Mã lượt còn có vùng "Xe đang chờ" (waiting-list.tsx, poll 3 giây): "Mở lượt" điền mã và tra luôn.
+// - Đối chiếu: bấm "Tiếp tục" mà container (hợp lệ) hoặc seal khác hồ sơ thì không đi tiếp: dải cảnh báo
+//   kèm chip "Sai số container"/"Sai seal" cạnh ô; "Tiếp tục" `aria-disabled` kèm lý do. Lối ra: sửa ô
+//   (dải tính lại ngay), "Cho xe chờ" (nút ngoại lệ, POST …/hold qua `useAction`; xong thì xóa nháp, về
+//   Mã lượt, dải info "Đã cho … chờ", danh sách tải lại), "Gỡ cảnh báo" (chỉ khi chỉ seal lệch: ô lý do
+//   ngay dưới dải; xác nhận thì lý do vào nháp, dải thành info gọn, "Tiếp tục" đi được; bước Xác nhận ghi
+//   "Gỡ cảnh báo sai seal: …" và gửi `seal_override_reason`; sửa ô seal thì bỏ lý do).
 //
 // Chỉ làm được ở làn IN (`laneAllowsScreen`): làn OUT, chưa có làn, hay GATE trên máy tính (không có làn)
 // mở /vao-cong bằng URL thì chỉ thấy một `banner-warning` "Chọn làn IN để gate-in ở màn này." kèm "Đổi
@@ -151,7 +190,16 @@ function GateInWizard({ me }: { me: Me }) {
   )
   const [lookingUp, setLookingUp] = useState(restoreNeeded)
   const [lookupError, setLookupError] = useState<LookupError | null>(null)
-  const [problem, setProblem] = useState<{ problem: VisitProblem; code: string } | null>(null)
+  const [problem, setProblem] = useState<{ problem: VisitProblem; visit: TruckVisitOut } | null>(null)
+  /** Khối "Xem lượt" của dải tra lượt đang mở. */
+  const [viewing, setViewing] = useState(false)
+  /** Đã bấm "Tiếp tục" khi lệch hồ sơ: dải lệch và chip hiện (tính lại theo ô). */
+  const [mismatchShown, setMismatchShown] = useState(false)
+  /** Khối lý do "Gỡ cảnh báo" đang mở, và chữ đang gõ (chưa xác nhận). */
+  const [overrideOpen, setOverrideOpen] = useState(false)
+  const [overrideText, setOverrideText] = useState('')
+  /** Mã lượt vừa "Cho xe chờ": dải info ở bước Mã lượt. */
+  const [heldCode, setHeldCode] = useState<string | null>(null)
   const [serverErrors, setServerErrors] = useState<Partial<Record<CheckField, string>>>({})
   const [showCheckErrors, setShowCheckErrors] = useState(false)
   const [noSlot, setNoSlot] = useState(false)
@@ -168,6 +216,10 @@ function GateInWizard({ me }: { me: Me }) {
   const stepHeadingRef = useRef<HTMLHeadingElement>(null)
   const codeInputRef = useRef<HTMLInputElement>(null)
   const focusCodeInput = useRef(false)
+  /** Dải lệch (hoặc dải "đã gỡ cảnh báo") vừa hiện do người dùng bấm: focus dải sau lần render. */
+  const focusCheckBanner = useRef(false)
+  const viewButtonRef = useRef<HTMLButtonElement>(null)
+  const focusViewButton = useRef(false)
   const lastStep = useRef(draft.step)
   useEffect(() => {
     draftRef.current = draft
@@ -254,6 +306,22 @@ function GateInWizard({ me }: { me: Me }) {
   })
   const confirmError = confirm.error && confirm.error.status !== 401 ? confirm.error : null
 
+  // --- Cho xe chờ ------------------------------------------------------------------------------------
+  const hold = useAction((vars: HoldVars, options) => holdCall(vars, options), {
+    locked: lost,
+    onSuccess: (_reply, vars) => {
+      resetWizard(vars.code)
+      setHeldCode(vars.code)
+      // Nút "Cho xe chờ" vừa biến mất: focus về ô mã lượt.
+      focusCodeInput.current = true
+      void queryClient.invalidateQueries({ queryKey: gateInKeys.waitingAll })
+    },
+    onError: (error) => {
+      if (error.status === 401) void navigate(loginTarget(router.state.location))
+    },
+  })
+  const holdError = hold.error && hold.error.status !== 401 ? hold.error : null
+
   // --- Tra lượt ----------------------------------------------------------------------------------------
   async function resolveVisit(visitCode: string, restore: boolean) {
     try {
@@ -289,7 +357,8 @@ function GateInWizard({ me }: { me: Me }) {
         return
       }
       setVisit(null)
-      setProblem({ problem: outcome.problem, code: found.code })
+      setProblem({ problem: outcome.problem, visit: found })
+      setViewing(false)
       setDraft((draftNow) => ({ ...draftNow, step: 0, confirmed: false, confirmedAt: null }))
       return
     }
@@ -299,11 +368,15 @@ function GateInWizard({ me }: { me: Me }) {
     setLookupError(null)
     if (!same) {
       setPhotoIds(readPhotoDraft(username, GATE_IN_PATH, found.code))
+      setMismatchShown(false)
+      setOverrideOpen(false)
+      setOverrideText('')
       if (!restore) {
         setServerErrors({})
         setShowCheckErrors(false)
         setNoSlot(false)
         confirm.reset()
+        hold.reset()
       }
     }
     if (outcome.kind === 'pending') {
@@ -359,25 +432,73 @@ function GateInWizard({ me }: { me: Me }) {
   useEffect(() => {
     if (bannerKey) bannerRef.current?.focus()
   }, [bannerKey])
+  // Dải lệch vừa hiện (bấm "Tiếp tục"), dải "đã gỡ cảnh báo" vừa thay, hay lỗi "Cho xe chờ": focus dải.
+  // Không theo dõi đổi chữ của dải trong lúc gõ (dải tính lại theo ô, không được cướp focus khỏi ô).
+  useEffect(() => {
+    if (!focusCheckBanner.current) return
+    focusCheckBanner.current = false
+    bannerRef.current?.focus()
+  })
+  const holdErrorKey = holdError ? `${holdError.code}:${holdError.message}` : null
+  useEffect(() => {
+    if (holdErrorKey) bannerRef.current?.focus()
+  }, [holdErrorKey])
+  // Đóng "Xem lượt": focus về nút "Xem lượt".
+  useEffect(() => {
+    if (!focusViewButton.current || viewing) return
+    focusViewButton.current = false
+    viewButtonRef.current?.focus()
+  })
 
   // --- Thao tác --------------------------------------------------------------------------------------
   function changeDigits(digits: string) {
     setDraft((current) => ({ ...current, digits }))
     setLookupError(null)
     setProblem(null)
+    setViewing(false)
+    setHeldCode(null)
+  }
+
+  const lookupIsBlocked = lookupBlocked({ problem: problem !== null, lookupError: lookupError?.kind ?? null })
+
+  function startLookup(digits: string) {
+    setLookingUp(true)
+    setLookupError(null)
+    setProblem(null)
+    setViewing(false)
+    setHeldCode(null)
+    void resolveVisit(visitCodeOf(digits), false)
   }
 
   function submitLookup(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (lookingUp || lost) return
+    if (lookingUp || lost || lookupIsBlocked) return
     if (draft.digits === '') {
       setLookupError({ kind: 'required' })
       return
     }
-    setLookingUp(true)
-    setLookupError(null)
-    setProblem(null)
-    void resolveVisit(visitCodeOf(draft.digits), false)
+    startLookup(draft.digits)
+  }
+
+  /** "Mở lượt" của "Xe đang chờ": điền mã vào ô và tra luôn. */
+  function openFromList(visitCode: string) {
+    if (lookingUp || lost || waiting || confirm.pending) return
+    const digits = visitDigits(visitCode)
+    setDraft((current) => ({ ...current, digits }))
+    startLookup(digits)
+  }
+
+  function runLookupAction(action: LookupAction) {
+    if (action === 'openPending') void navigate({ to: '/cho-duyet' })
+    else if (action === 'viewVisit') {
+      if (viewing) focusViewButton.current = true
+      setViewing((open) => !open)
+    } else nextVisit()
+  }
+
+  function closeVisitSummary() {
+    focusViewButton.current = true
+    setViewing(false)
   }
 
   function selectStep(index: number) {
@@ -386,7 +507,16 @@ function GateInWizard({ me }: { me: Me }) {
   }
 
   function changeEntry(key: keyof CheckEntry, value: string, fieldName: CheckField) {
-    setDraft((current) => ({ ...current, [key]: value }))
+    // Sửa ô seal sau khi đã gỡ cảnh báo sai seal: lý do đã lưu không còn đúng với seal mới.
+    setDraft((current) => ({ ...current, [key]: value, ...(fieldName === 'seal_no' ? { sealOverrideReason: null } : {}) }))
+    // Lý do đã gỡ (kể cả khôi phục từ nháp, chưa bấm "Tiếp tục") vừa bị bỏ: dải lệch hiện lại ngay.
+    if (fieldName === 'seal_no' && draft.sealOverrideReason !== null) setMismatchShown(true)
+    // Sửa ô container khi khối "Gỡ cảnh báo" đang mở: đóng khối (lệch có thể đổi loại, khối không được
+    // gắn lại và cướp focus khỏi ô đang gõ).
+    if (fieldName === 'container_number' && overrideOpen) {
+      setOverrideOpen(false)
+      setOverrideText('')
+    }
     setServerErrors((errors) => {
       if (!(fieldName in errors)) return errors
       const next = { ...errors }
@@ -395,10 +525,12 @@ function GateInWizard({ me }: { me: Me }) {
     })
     // Sửa dữ liệu sau lỗi mạng: lần gửi sau là một yêu cầu mới.
     if (confirm.retryable) confirm.reset()
+    // Sửa ô sau lỗi "Cho xe chờ": lần bấm sau là một yêu cầu mới, câu lỗi cũ bỏ.
+    if (hold.error) hold.reset()
   }
 
   function continueCheck() {
-    if (waiting || confirm.pending) return
+    if (waiting || confirm.pending || hold.pending) return
     const problems = checkProblems(draft)
     const first = CHECK_FIELDS.find((name) => problems[name] !== undefined)
     if (first) {
@@ -407,7 +539,43 @@ function GateInWizard({ me }: { me: Me }) {
       return
     }
     setShowCheckErrors(false)
+    if (mismatchBlocked) {
+      // Lệch hồ sơ: không đi tiếp; dải lệch, chip cạnh ô, lối ra (sửa ô, cho xe chờ, gỡ cảnh báo).
+      setMismatchShown(true)
+      focusCheckBanner.current = true
+      return
+    }
     setDraft((current) => ({ ...current, step: 2 }))
+  }
+
+  function openOverride() {
+    if (hold.pending) return
+    setOverrideText('')
+    setOverrideOpen((open) => !open)
+  }
+
+  function cancelOverride() {
+    setOverrideOpen(false)
+    setOverrideText('')
+    focusCheckBanner.current = true
+  }
+
+  function confirmOverride() {
+    if (!hasReason(overrideText)) return
+    const reason = overrideText.trim()
+    setDraft((current) => ({ ...current, sealOverrideReason: reason }))
+    setOverrideOpen(false)
+    setOverrideText('')
+    focusCheckBanner.current = true
+  }
+
+  function submitHold() {
+    if (hold.pending || confirm.pending || waiting || lost || visit === null || mismatch === null) return
+    if (hold.retryable) {
+      hold.retry()
+      return
+    }
+    hold.run({ code, body: { container_number: draft.container, seal_no: seal === '' ? null : seal } })
   }
 
   function continuePhotos() {
@@ -424,11 +592,21 @@ function GateInWizard({ me }: { me: Me }) {
 
   const mode: SealMode = visit ? sealMode(visit.transaction.seal_no) : draft.sealText !== '' ? 'single' : 'split'
   const seal = composeSeal(draft, mode)
+  const mismatch: CheckMismatch | null = visit ? checkMismatch({ container: draft.container, seal }, visit.transaction) : null
+  const overridden = sealOverridden(mismatch, draft.sealOverrideReason)
+  const mismatchBlocked = mismatchBlocks(mismatch, draft.sealOverrideReason)
 
   function submitConfirm() {
     // Chưa có hồ sơ (tải lại trang, đang tra lại hoặc tra lại lỗi): chưa biết dạng seal, lượt có thể đã
     // không còn hợp lệ.
     if (confirm.pending || waiting || lost || visit === null || lookingUp) return
+    if (mismatchBlocked) {
+      // Nháp đã lệch hồ sơ (vd. sửa tay): về bước Đối chiếu với dải lệch, không gửi.
+      setMismatchShown(true)
+      focusCheckBanner.current = true
+      setDraft((current) => ({ ...current, step: 1 }))
+      return
+    }
     setNoSlot(false)
     if (confirm.retryable) {
       confirm.retry()
@@ -443,12 +621,13 @@ function GateInWizard({ me }: { me: Me }) {
         plate_no: draft.plate.trim(),
         driver_name: draft.driver.trim(),
         photo_ids: photoIds,
+        seal_override_reason: sealOverrideToSend(mismatch, draft.sealOverrideReason),
       },
     })
   }
 
-  function nextVisit() {
-    const finished = result?.code ?? code
+  /** Bỏ lượt đang làm: xóa nháp form và nháp ảnh của lượt, về bước Mã lượt trống. */
+  function resetWizard(finished: string) {
     clearGateInDraft(username)
     clearPhotoDraft(username, GATE_IN_PATH, finished)
     queryClient.removeQueries({ queryKey: gateInKeys.all })
@@ -460,14 +639,27 @@ function GateInWizard({ me }: { me: Me }) {
     setHandled(null)
     setNoSlot(false)
     setProblem(null)
+    setViewing(false)
     setLookupError(null)
     setServerErrors({})
     setShowCheckErrors(false)
+    setMismatchShown(false)
+    setOverrideOpen(false)
+    setOverrideText('')
+    setHeldCode(null)
+  }
+
+  function nextVisit() {
+    resetWizard(result?.code ?? code)
+    hold.reset()
     focusCodeInput.current = true
   }
 
   // --- Trình bày ---------------------------------------------------------------------------------------
   const heading = t(SCREENS['/vao-cong'].titleKey)
+  // Câu có tham số chọn theo luật (lane-errors.ts trả khóa và tham số dạng chuỗi); khóa vẫn nằm trong
+  // file dịch, test đơn vị kiểm từng khóa.
+  const translate = t as unknown as (key: string, options?: Record<string, string>) => string
   const frame = { inline: !field, className: field ? undefined : 'rounded-xl bg-panel p-4 sm:p-6' }
 
   if (result) {
@@ -482,15 +674,84 @@ function GateInWizard({ me }: { me: Me }) {
   const positionLabel = (index: number) =>
     t('gateIn.steps.position', { n: index + 1, total: GATE_IN_STEPS.length, label: stepLabels[index] })
   const step = draft.step
-  const locked = waiting || confirm.pending
+  const locked = waiting || confirm.pending || hold.pending
+  // Dải lệch ở bước Đối chiếu: sau khi bấm "Tiếp tục" khi lệch, hoặc khi đã gỡ cảnh báo sai seal (kể cả
+  // sau khi tải lại trang).
+  const showMismatch = step === 1 && visit !== null && mismatch !== null && (mismatchShown || overridden)
+  const mismatchInfo = showMismatch && visit && mismatch ? mismatchBanner(mismatch, visit.transaction) : null
+  const mismatchHoldsContinue = showMismatch && mismatchBlocked
 
   // Một dải mỗi trạng thái, theo thứ tự ưu tiên.
   let banner: ReactNode = null
   if (lost) {
     banner = <Banner variant="warning" data-slot="connection-lost" title={t('gateIn.connectionLost')} />
   } else if (step === 0 && problem) {
+    const info = lookupBanner(problem.problem, problem.visit, formatTime)
+    const actions = info.actions.map((action) => (
+      <BannerButton
+        key={action}
+        ref={action === 'viewVisit' ? viewButtonRef : undefined}
+        className="h-12 whitespace-normal"
+        data-action={action}
+        aria-expanded={action === 'viewVisit' ? viewing : undefined}
+        onClick={() => runLookupAction(action)}
+      >
+        {t(LOOKUP_ACTION_KEYS[action])}
+      </BannerButton>
+    ))
+    banner =
+      info.variant === 'blocked' ? (
+        <Banner variant="blocked" data-slot="visit-problem" title={translate(info.key, info.params)} actions={actions} />
+      ) : (
+        <Banner variant="warning" data-slot="visit-problem" title={translate(info.key, info.params)} actions={actions} />
+      )
+  } else if (step === 0 && heldCode) {
     banner = (
-      <Banner variant="warning" data-slot="visit-problem" title={t(VISIT_PROBLEM_KEYS[problem.problem], { code: problem.code })} />
+      <Banner variant="info" compact field={field} data-slot="held-at-lane">
+        {t('gateIn.mismatch.held', { code: heldCode })}
+      </Banner>
+    )
+  } else if (showMismatch && mismatchInfo) {
+    banner = overridden ? (
+      <Banner
+        ref={bannerRef}
+        tabIndex={-1}
+        variant="info"
+        compact
+        field={field}
+        data-slot="seal-overridden"
+        className="focus-visible:outline-offset-4"
+      >
+        {t('gateIn.mismatch.overridden')}
+      </Banner>
+    ) : (
+      <Banner
+        ref={bannerRef}
+        tabIndex={-1}
+        variant="warning"
+        data-slot="check-mismatch"
+        data-mismatch={mismatch ?? undefined}
+        className="focus-visible:outline-offset-4"
+        title={translate(mismatchInfo.key, mismatchInfo.params)}
+        actions={
+          hold.retryable || mismatchInfo.actions.includes('override') ? (
+            <>
+              {hold.retryable && (
+                <BannerButton className="h-12" aria-disabled={hold.pending || lost || undefined} onClick={submitHold}>
+                  {t('gateIn.mismatch.retry')}
+                </BannerButton>
+              )}
+              {mismatchInfo.actions.includes('override') && (
+                <BannerButton className="h-12" data-action="override" aria-expanded={overrideOpen} onClick={openOverride}>
+                  {t('gateIn.mismatch.override')}
+                </BannerButton>
+              )}
+            </>
+          ) : undefined
+        }
+      >
+        {holdError ? (hold.retryable ? `${t('gateIn.mismatch.holdNetworkError')} ${holdError.message}` : holdError.message) : undefined}
+      </Banner>
     )
   } else if (confirmError) {
     banner = (
@@ -545,8 +806,12 @@ function GateInWizard({ me }: { me: Me }) {
   // Bước Xác nhận sau khi tải lại trang: chưa tra lại xong hồ sơ thì chưa gửi được.
   const confirmBlocked = !waiting && (visit === null || lookingUp)
   const note =
-    step === 1 && checkBlocked ? (
+    step === 0 && lookupIsBlocked ? (
+      <BlockedNote>{t('gateIn.lookup.blocked')}</BlockedNote>
+    ) : step === 1 && checkBlocked ? (
       <BlockedNote>{t('gateIn.check.blocked')}</BlockedNote>
+    ) : step === 1 && mismatchHoldsContinue && mismatchInfo ? (
+      <BlockedNote>{t(mismatchInfo.blockedKey)}</BlockedNote>
     ) : step === 2 && photosBlocked ? (
       <BlockedNote>{t('gateIn.photos.blocked')}</BlockedNote>
     ) : step === LAST_STEP && confirmBlocked ? (
@@ -557,16 +822,24 @@ function GateInWizard({ me }: { me: Me }) {
   let primary: ReactNode
   if (step === 0) {
     primary = (
-      <FieldPrimaryButton type="submit" form={CODE_FORM_ID} pending={lookingUp} aria-disabled={lost || undefined} className={primaryClass}>
+      <FieldPrimaryButton
+        type="submit"
+        form={CODE_FORM_ID}
+        pending={lookingUp}
+        aria-disabled={lost || lookupIsBlocked || undefined}
+        aria-describedby={lookupIsBlocked ? BLOCKED_NOTE_ID : undefined}
+        className={primaryClass}
+      >
         {lookingUp ? t('gateIn.code.submitting') : t('gateIn.code.submit')}
       </FieldPrimaryButton>
     )
   } else if (step === 1) {
+    const continueBlocked = checkBlocked || mismatchHoldsContinue
     primary = (
       <FieldPrimaryButton
         type="button"
-        aria-disabled={checkBlocked || undefined}
-        aria-describedby={checkBlocked ? BLOCKED_NOTE_ID : undefined}
+        aria-disabled={continueBlocked || hold.pending || undefined}
+        aria-describedby={continueBlocked ? BLOCKED_NOTE_ID : undefined}
         onClick={continueCheck}
         className={primaryClass}
       >
@@ -602,9 +875,24 @@ function GateInWizard({ me }: { me: Me }) {
     )
   }
 
+  // "Cho xe chờ": nút ngoại lệ khi dải lệch đang chặn (cả sai container và sai seal).
+  const exception =
+    mismatchHoldsContinue && mismatchInfo?.actions.includes('hold') ? (
+      <FieldExceptionButton
+        type="button"
+        data-slot="hold-at-lane"
+        pending={hold.pending}
+        aria-disabled={lost || undefined}
+        onClick={submitHold}
+        className={field ? undefined : 'w-auto'}
+      >
+        {hold.pending ? t('gateIn.mismatch.holding') : t('gateIn.mismatch.hold')}
+      </FieldExceptionButton>
+    ) : undefined
+
   return (
     <AppShell me={me} heading={heading} width={screenWidth('/vao-cong')}>
-      <FieldActions {...frame} note={note} primary={primary}>
+      <FieldActions {...frame} note={note} primary={primary} exception={exception}>
         <StepIndicator
           steps={stepLabels}
           current={step}
@@ -615,6 +903,16 @@ function GateInWizard({ me }: { me: Me }) {
           onSelect={selectStep}
         />
         {banner}
+        {step === 0 && problem && viewing && <VisitSummary visit={problem.visit} onClose={closeVisitSummary} />}
+        {showMismatch && !overridden && mismatch === 'seal' && overrideOpen && (
+          <OverrideForm
+            value={overrideText}
+            onChange={setOverrideText}
+            onConfirm={confirmOverride}
+            onCancel={cancelOverride}
+            field={field}
+          />
+        )}
         {/* Chữ chờ đọc qua một vùng riêng (nhãn nút đổi không được đọc lại). */}
         <p aria-live="polite" data-slot="gate-in-waiting" className="sr-only">
           {waiting ? waitingText : ''}
@@ -636,6 +934,7 @@ function GateInWizard({ me }: { me: Me }) {
             />
           </form>
         )}
+        {step === 0 && <WaitingList lane={me.lane?.code ?? ''} onOpen={openFromList} busy={lookingUp || lost} />}
 
         {step === 1 &&
           (visit ? (
@@ -646,6 +945,7 @@ function GateInWizard({ me }: { me: Me }) {
               errors={checkErrors(draft, serverErrors, showCheckErrors)}
               readOnly={locked}
               onChange={changeEntry}
+              mismatchChip={showMismatch && mismatchInfo ? { field: mismatch === 'container' ? 'container' : 'seal', label: t(mismatchInfo.chipKey) } : null}
             />
           ) : (
             <div aria-hidden="true" data-slot="check-skeleton" className="flex flex-col gap-3">
@@ -665,7 +965,15 @@ function GateInWizard({ me }: { me: Me }) {
               <div className="h-12 rounded-md bg-mist" />
             </div>
           ) : (
-            <Summary code={code} container={draft.container} seal={seal} plate={draft.plate} driver={draft.driver} photos={photoIds.length} />
+            <Summary
+              code={code}
+              container={draft.container}
+              seal={seal}
+              plate={draft.plate}
+              driver={draft.driver}
+              photos={photoIds.length}
+              sealOverride={sealOverrideToSend(mismatch, draft.sealOverrideReason)}
+            />
           ))}
       </FieldActions>
     </AppShell>
@@ -710,10 +1018,12 @@ interface CheckStepProps {
   errors: Partial<Record<CheckField, string>>
   readOnly: boolean
   onChange: (key: keyof CheckEntry, value: string, field: CheckField) => void
+  /** Chip cảnh báo cạnh ô lệch hồ sơ ("Sai số container"/"Sai seal"), khi dải lệch đang hiện. */
+  mismatchChip: { field: 'container' | 'seal'; label: string } | null
 }
 
 /** Bước Đối chiếu: hồ sơ (loại, số container, seal) rồi các ô GATE đọc trên xe. */
-function CheckStep({ visit, draft, mode, errors, readOnly, onChange }: CheckStepProps) {
+function CheckStep({ visit, draft, mode, errors, readOnly, onChange, mismatchChip }: CheckStepProps) {
   const { t } = useTranslation()
   const transaction = visit.transaction
   const containerOk = containerMatches(draft.container, transaction.container_number)
@@ -788,6 +1098,7 @@ function CheckStep({ visit, draft, mode, errors, readOnly, onChange }: CheckStep
           error={errors.container_number}
         />
         {containerOk && <MatchChip slot="match-container" />}
+        {mismatchChip?.field === 'container' && <MismatchChip slot="mismatch-container" label={mismatchChip.label} />}
       </div>
 
       {mode === 'split' ? (
@@ -827,6 +1138,7 @@ function CheckStep({ visit, draft, mode, errors, readOnly, onChange }: CheckStep
           </div>
           {errors.seal_no && <SealError id={sealErrorId} message={errors.seal_no} />}
           {sealOk && <MatchChip slot="match-seal" />}
+          {mismatchChip?.field === 'seal' && <MismatchChip slot="mismatch-seal" label={mismatchChip.label} />}
         </fieldset>
       ) : (
         <div className="flex flex-col items-start gap-2">
@@ -847,6 +1159,7 @@ function CheckStep({ visit, draft, mode, errors, readOnly, onChange }: CheckStep
             inputClassName="body-field font-mono"
           />
           {sealOk && <MatchChip slot="match-seal" />}
+          {mismatchChip?.field === 'seal' && <MismatchChip slot="mismatch-seal" label={mismatchChip.label} />}
         </div>
       )}
     </div>
@@ -859,6 +1172,71 @@ function MatchChip({ slot }: { slot: string }) {
     <Chip variant="success" size="field" data-slot={slot}>
       {t('gateIn.check.match')}
     </Chip>
+  )
+}
+
+function MismatchChip({ slot, label }: { slot: string; label: string }) {
+  return (
+    <Chip variant="warning" size="field" data-slot={slot}>
+      {label}
+    </Chip>
+  )
+}
+
+interface OverrideFormProps {
+  value: string
+  onChange: (value: string) => void
+  onConfirm: () => void
+  onCancel: () => void
+  field: boolean
+}
+
+/** Khối lý do của "Gỡ cảnh báo" sai seal, ngay dưới dải lệch: lý do bắt buộc; xác nhận thì lý do vào nháp
+ *  (gửi khi xác nhận gate-in). Chưa có lý do: nút `aria-disabled` kèm "Cần lý do để lưu". Enter trong ô
+ *  cũng xác nhận. */
+function OverrideForm({ value, onChange, onConfirm, onCancel, field }: OverrideFormProps) {
+  const { t } = useTranslation()
+  const missingId = 'g2-go-canh-bao-thieu'
+  const missing = !hasReason(value)
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!missing) onConfirm()
+  }
+
+  return (
+    <form
+      noValidate
+      onSubmit={submit}
+      aria-label={t('gateIn.mismatch.overrideFormLabel')}
+      data-slot="seal-override-form"
+      className="flex flex-col gap-3 rounded-lg border border-line p-3"
+    >
+      <ReasonField
+        name="reason"
+        size="field"
+        value={value}
+        onChange={onChange}
+        placeholder={t('gateIn.mismatch.overridePlaceholder')}
+        focusOnMount
+      />
+      {missing && <ReasonMissingNote id={missingId} size="field" />}
+      <div className={cn('flex gap-2', field ? 'flex-col' : 'flex-wrap')}>
+        <Button
+          type="submit"
+          variant="secondary"
+          data-slot="seal-override-confirm"
+          className={cn('h-auto min-h-12 whitespace-normal', field && 'w-full')}
+          aria-disabled={missing || undefined}
+          aria-describedby={missing ? missingId : undefined}
+        >
+          {t('gateIn.mismatch.overrideConfirm')}
+        </Button>
+        <Button type="button" variant="secondary" className={cn('h-auto min-h-12 whitespace-normal', field && 'w-full')} onClick={onCancel}>
+          {t('gateIn.mismatch.overrideCancel')}
+        </Button>
+      </div>
+    </form>
   )
 }
 
@@ -877,10 +1255,12 @@ interface SummaryProps {
   plate: string
   driver: string
   photos: number
+  /** Lý do gỡ cảnh báo sai seal sẽ gửi kèm (null: không gỡ). */
+  sealOverride: string | null
 }
 
 /** Bước Xác nhận: tóm tắt những gì sẽ gửi. */
-function Summary({ code, container, seal, plate, driver, photos }: SummaryProps) {
+function Summary({ code, container, seal, plate, driver, photos, sealOverride }: SummaryProps) {
   const { t } = useTranslation()
   const dash = '—'
   const rows: { key: string; label: string; value: string; mono?: boolean }[] = [
@@ -909,6 +1289,11 @@ function Summary({ code, container, seal, plate, driver, photos }: SummaryProps)
           </div>
         ))}
       </dl>
+      {sealOverride && (
+        <p data-slot="seal-override-line" className="body-field text-pretty break-words text-ink">
+          {t('gateIn.confirm.sealOverride', { reason: sealOverride })}
+        </p>
+      )}
     </section>
   )
 }

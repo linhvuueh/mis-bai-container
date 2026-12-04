@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type FileChooser, type Page, type Request, type Route } from '@playwright/test'
 
-import type { GateInStatusOut, GatePhotoOut, TruckVisitOut } from '../src/client/types.gen.ts'
+import type { GateInStatusOut, GatePhotoOut, LaneAttemptOut, TruckVisitOut } from '../src/client/types.gen.ts'
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
 
@@ -22,6 +22,11 @@ import { selectGateLane } from './gate-lane.ts'
 // - Camera: Chromium headless không có camera; `getUserMedia` được thay bằng bản giả (mở được, hoặc bị
 //   từ chối) trước khi trang chạy.
 //
+// Story 5.5 phần B (cuối file, API giả): dải tra lượt theo bảng "Lỗi ở làn cổng" (chưa duyệt, bị từ
+// chối, đã gate-in kèm "Xem lượt", đã gate-out), lệch hồ sơ ở bước Đối chiếu (chip, "Cho xe chờ", "Gỡ cảnh
+// báo" gửi `seal_override_reason`), "Xe đang chờ" (Mở lượt, Bỏ khỏi danh sách). `mockGate` giả luôn danh
+// sách "Xe đang chờ" (mặc định rỗng), "Cho xe chờ" và "Bỏ khỏi danh sách".
+//
 // Các test chạy nối tiếp; mỗi vai trò đăng nhập một lần (`sessionOf`). Chữ giao diện đọc từ file dịch.
 test.describe.configure({ mode: 'serial' })
 
@@ -32,6 +37,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   login: { username: string; password: string; submit: string }
   shell: { screens: LabelMap; fieldMenu: { nav: string } }
   gateLane: { change: string }
+  reasonField: { missing: string }
+  audit: { truckVisitStatuses: LabelMap }
   gatePhotos: {
     capture: string
     captureMore: string
@@ -45,12 +52,16 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     stepsLabel: string
     steps: LabelMap & { position: string }
     code: { label: string; submit: string; notFound: string }
-    lookup: { pickup: string }
+    lookup: LabelMap & { actions: LabelMap }
+    visitSummary: LabelMap
+    mismatch: LabelMap
+    waitingList: LabelMap
+    attemptKinds: LabelMap
     waiting: { confirming: string; fallback: string }
     wrongLane: string
     check: { continue: string; match: string }
     photos: { continue: string }
-    confirm: { submit: string; retry: string; networkError: string; noSlot: string; photoCount: string }
+    confirm: { submit: string; retry: string; networkError: string; noSlot: string; photoCount: string; sealOverride: string }
     result: { title: string; blockBay: string; rtg: string; next: string; source: LabelMap; fallbackUsed: string }
   }
 }
@@ -310,6 +321,22 @@ function statusJson(extra: Partial<GateInStatusOut>): GateInStatusOut {
   }
 }
 
+/** Một dòng "Xe đang chờ" (cùng dạng LaneAttemptOut). */
+function attemptJson(id: number, kind: LaneAttemptOut['kind'], code = MOCK_CODE): LaneAttemptOut {
+  return {
+    id,
+    kind,
+    status: 'OPEN',
+    lane: 'IN-1',
+    lane_label: 'Làn IN 1',
+    created_at: '2026-12-05T03:38:00Z',
+    closed_at: null,
+    truck_visit_code: code,
+    container_number: MOCK_CONTAINER,
+    container_number_display: 'TCXU 075954 3',
+  }
+}
+
 const PLACED_MIP = statusJson({
   stage: 'PLACED',
   status: 'GATED_IN',
@@ -334,6 +361,14 @@ interface GateMock {
   status: () => GateInStatusOut
   /** Sửa `gate_photo_max_bytes` của GET /api/meta (null: giữ của máy chủ). */
   maxBytes: number | null
+  /** Danh sách "Xe đang chờ" trả cho GET …/lane-attempts/waiting. */
+  waiting: LaneAttemptOut[]
+  /** Các lần POST "Cho xe chờ" và cách trả lời (theo thứ tự lần gọi). */
+  holds: Request[]
+  onHold: (route: Route, call: number) => Promise<void>
+  /** Các lần POST "Bỏ khỏi danh sách" (id lần thử) và cách trả lời. */
+  dismisses: number[]
+  onDismiss: (route: Route, id: number) => Promise<void>
 }
 
 /** Trường `source` của một body multipart (latin1: tên trường và giá trị là ASCII). */
@@ -353,8 +388,36 @@ async function mockGate(page: Page, init: Partial<GateMock> = {}): Promise<GateM
     onConfirm: (route) => route.fulfill({ json: statusJson({}) }),
     status: () => PLACED_MIP,
     maxBytes: null,
+    waiting: [],
+    holds: [],
+    onHold: (route) => route.fulfill({ json: { outcome: 'HELD_AT_LANE', kind: 'SEAL_MISMATCH', lane_attempt_id: 801, alert_id: 901 } }),
+    dismisses: [],
+    onDismiss: (route, id) => {
+      mock.waiting = mock.waiting.filter((attempt) => attempt.id !== id)
+      return route.fulfill({ json: { ...attemptJson(id, 'SEAL_MISMATCH'), status: 'DISMISSED', closed_at: new Date().toISOString() } })
+    },
     ...init,
   }
+
+  await page.route(
+    (url) => url.pathname === '/api/gate/lane-attempts/waiting',
+    (route) => route.fulfill({ json: { items: mock.waiting } }),
+  )
+  await page.route(
+    (url) => /^\/api\/gate\/lane-attempts\/\d+\/dismiss$/.test(url.pathname),
+    (route) => {
+      const id = Number(new URL(route.request().url()).pathname.split('/')[4])
+      mock.dismisses.push(id)
+      return mock.onDismiss(route, id)
+    },
+  )
+  await page.route(
+    (url) => url.pathname === `/api/gate/truck-visits/${MOCK_CODE}/hold`,
+    (route) => {
+      mock.holds.push(route.request())
+      return mock.onHold(route, mock.holds.length - 1)
+    },
+  )
 
   await page.route(
     (url) => url.pathname === '/api/meta',
@@ -733,6 +796,9 @@ test('tra lượt: 404 thì lỗi dưới ô, giữ mã, ở bước 1; lượt 
   await expect(codeInput(page)).toHaveAttribute('aria-invalid', 'true')
   await expect(codeInput(page)).toHaveValue('404404')
   await expect(stepHeading(page)).toHaveText(position(1))
+  // Mã không có: "Tra mã lượt" chờ tới khi mã đổi, kèm lý do.
+  await expect(button(page, gi.code.submit)).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.locator('[data-slot=step-blocked]')).toHaveText(gi.lookup.blocked)
 
   await codeInput(page).fill('990002')
   await codeInput(page).press('Enter')
@@ -827,5 +893,307 @@ test('làn OUT: /vao-cong chỉ hiện dải "Chọn làn IN…" kèm "Đổi l�
 
   await banner.getByRole('button', { name: common.gateLane.change, exact: true }).click()
   await expect(page).toHaveURL(/\/chon-lan$/)
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Story 5.5 phần B: lỗi ở làn cổng, "Xe đang chờ" (API giả)
+// ---------------------------------------------------------------------------------------
+
+/** Một lượt khác của API giả: `LX-99000n` với giao dịch/lượt sửa theo `patch`. */
+async function mockVisit(page: Page, code: string, patch: { status?: TruckVisitOut['status']; transaction?: Partial<TruckVisitOut['transaction']> } & Partial<Pick<TruckVisitOut, 'gated_in_at' | 'lane_in'>>) {
+  const base = truckVisitJson()
+  const json: TruckVisitOut = {
+    ...base,
+    ...patch,
+    code,
+    status: patch.status ?? base.status,
+    transaction: { ...base.transaction, truck_visit_code: code, ...patch.transaction },
+  }
+  await page.route(
+    (url) => url.pathname === `/api/truck-visits/${code}`,
+    (route) => route.fulfill({ json }),
+  )
+}
+
+/** Gõ mã rồi Enter, ở lại bước 1 (lượt không gate-in được). */
+async function lookUpProblem(page: Page, code: string) {
+  await codeInput(page).fill(code.replace(/^LX-/, ''))
+  await codeInput(page).press('Enter')
+  await expect(page.locator('[data-slot=visit-problem]')).toHaveCount(1)
+  await expect(stepHeading(page)).toHaveText(position(1))
+}
+
+const lookupButton = (page: Page) => button(page, gi.code.submit)
+const problemBanner = (page: Page) => page.locator('[data-slot=visit-problem]')
+const mismatchBanner = (page: Page) => page.locator('[data-slot=check-mismatch]')
+
+async function openG2(browser: Browser, init: Partial<GateMock> = {}, viewport = PHONE) {
+  const opened = await openAs(browser, 'GATE', { viewport })
+  const mock = await mockGate(opened.page, init)
+  await opened.page.goto('/vao-cong')
+  await expect(stepHeading(opened.page)).toHaveText(position(1))
+  return { ...opened, mock }
+}
+
+/** Bước 2 với số container và seal tùy ý (biển số, tài xế đúng), rồi bấm "Tiếp tục". */
+async function checkWith(page: Page, entry: { container: string; prefix: string; digits: string }) {
+  await page.locator('#g2-bien-so').fill('51C-123.45')
+  await page.locator('#g2-tai-xe').fill('Nguyễn Văn An')
+  await page.locator('#g2-container').fill(entry.container)
+  await page.locator('#g2-seal').fill(entry.prefix)
+  await page.locator('#g2-seal-so').fill(entry.digits)
+  await button(page, gi.check.continue).click()
+}
+
+/** Số container hợp lệ khác hồ sơ của LX-990001. */
+const OTHER_CONTAINER = 'MSCU1234566'
+
+test('tra lượt chưa duyệt: banner-warning đúng câu, "Mở Chờ duyệt"; "Tra mã lượt" aria-disabled kèm lý do tới khi mã đổi', async ({ browser }) => {
+  const { context, page } = await openG2(browser)
+  await mockVisit(page, 'LX-990011', { transaction: { status: 'PENDING' } })
+  await lookUpProblem(page, 'LX-990011')
+  await expect(problemBanner(page)).toHaveAttribute('data-variant', 'warning')
+  await expect(problemBanner(page)).toContainText(fill(gi.lookup.notApproved, { code: 'LX-990011' }))
+  await expect(lookupButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.locator('[data-slot=step-blocked]')).toHaveText(gi.lookup.blocked)
+  await expect(codeInput(page)).toHaveValue('990011')
+
+  // Enter khi đang chặn: không tra lại (dải giữ nguyên).
+  await codeInput(page).press('Enter')
+  await expect(problemBanner(page)).toHaveCount(1)
+  // Đổi mã: hết chặn, dải bỏ.
+  await codeInput(page).fill('99001')
+  await expect(lookupButton(page)).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(problemBanner(page)).toHaveCount(0)
+
+  await codeInput(page).fill('990011')
+  await codeInput(page).press('Enter')
+  await problemBanner(page).getByRole('button', { name: gi.lookup.actions.openPending, exact: true }).click()
+  await expect(page).toHaveURL(/\/cho-duyet$/)
+  await context.close()
+})
+
+test('tra lượt bị từ chối: banner-blocked "… đã bị từ chối: Booking không khớp chuyến."', async ({ browser }) => {
+  const { context, page } = await openG2(browser)
+  await mockVisit(page, 'LX-990012', { transaction: { status: 'REJECTED', reject_reason: 'Booking không khớp chuyến' } })
+  await lookUpProblem(page, 'LX-990012')
+  await expect(problemBanner(page)).toHaveAttribute('data-variant', 'blocked')
+  await expect(problemBanner(page)).toHaveAttribute('role', 'alert')
+  await expect(problemBanner(page)).toContainText(fill(gi.lookup.rejected, { code: 'LX-990012', reason: 'Booking không khớp chuyến.' }))
+  await expect(problemBanner(page).getByRole('button', { name: gi.lookup.actions.openPending, exact: true })).toHaveCount(0)
+  await context.close()
+})
+
+test('tra lượt đã gate-in: "… lúc 10:38 ở làn IN 3. Xe ra ở làn OUT."; "Xem lượt" mở khối chỉ đọc, "Đóng" đóng', async ({ browser }) => {
+  const { context, page } = await openG2(browser)
+  await mockVisit(page, 'LX-990013', {
+    status: 'GATED_IN',
+    gated_in_at: '2026-12-05T03:38:00Z',
+    lane_in: { code: 'IN-3', label: 'Làn IN 3' },
+  })
+  await lookUpProblem(page, 'LX-990013')
+  await expect(problemBanner(page)).toContainText(fill(gi.lookup.gatedInAtLane, { code: 'LX-990013', time: '10:38', lane: 'làn IN 3' }))
+
+  const view = problemBanner(page).getByRole('button', { name: gi.lookup.actions.viewVisit, exact: true })
+  await view.click()
+  const summary = page.locator('[data-slot=visit-summary]')
+  await expect(summary).toBeVisible()
+  await expect(summary).toContainText('LX-990013')
+  await expect(summary.locator('[data-slot=visit-status-chip]')).toHaveText(common.audit.truckVisitStatuses.GATED_IN)
+  await expect(summary).toContainText('TCXU 075954 3')
+  await expect(summary).toContainText('10:38')
+  await expect(summary).toContainText('Làn IN 3')
+  await summary.getByRole('button', { name: gi.visitSummary.close, exact: true }).click()
+  await expect(summary).toHaveCount(0)
+  await expect(view).toBeFocused()
+  await context.close()
+})
+
+test('tra lượt đã gate-out: "… đã gate-out." kèm "Xem lượt"; "Lượt xe tiếp theo" xóa mã, bỏ dải, focus ô mã', async ({ browser }) => {
+  const { context, page } = await openG2(browser)
+  await mockVisit(page, 'LX-990014', { status: 'GATED_OUT', gated_in_at: '2026-12-05T03:38:00Z' })
+  await lookUpProblem(page, 'LX-990014')
+  await expect(problemBanner(page)).toContainText(fill(gi.lookup.gatedOut, { code: 'LX-990014' }))
+  await expect(problemBanner(page).getByRole('button', { name: gi.lookup.actions.viewVisit, exact: true })).toBeVisible()
+  await problemBanner(page).getByRole('button', { name: gi.lookup.actions.next, exact: true }).click()
+  await expect(problemBanner(page)).toHaveCount(0)
+  await expect(codeInput(page)).toHaveValue('')
+  await expect(codeInput(page)).toBeFocused()
+  await context.close()
+})
+
+test('sai container: dải + chip "Sai số container"; "Tiếp tục" aria-disabled; có "Cho xe chờ", không có "Gỡ cảnh báo"; sửa ô thì dải tính lại', async ({
+  browser,
+}) => {
+  const { context, page } = await openG2(browser)
+  await lookUp(page, MOCK_CODE)
+  await checkWith(page, { container: OTHER_CONTAINER, prefix: 'VN', digits: '88412' })
+  await expect(stepHeading(page)).toHaveText(position(2))
+  await expect(mismatchBanner(page)).toContainText(fill(gi.mismatch.container, { container: 'TCXU 075954 3' }))
+  await expect(mismatchBanner(page)).toBeFocused()
+  await expect(page.locator('[data-slot=mismatch-container]')).toHaveText(gi.mismatch.containerChip)
+  await expect(button(page, gi.check.continue)).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.locator('[data-slot=step-blocked]')).toHaveText(gi.mismatch.blockedContainer)
+  await expect(page.locator('[data-slot=hold-at-lane]')).toHaveText(gi.mismatch.hold)
+  await expect(mismatchBanner(page).getByRole('button', { name: gi.mismatch.override, exact: true })).toHaveCount(0)
+
+  // Sửa ô container đúng hồ sơ: dải và chip bỏ ngay, "Tiếp tục" đi được.
+  await page.locator('#g2-container').fill(MOCK_CONTAINER)
+  await expect(mismatchBanner(page)).toHaveCount(0)
+  await expect(page.locator('[data-slot=mismatch-container]')).toHaveCount(0)
+  await button(page, gi.check.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(3))
+  await context.close()
+})
+
+test('sai seal: "hồ sơ ghi …" + chip "Sai seal"; "Gỡ cảnh báo" cần lý do, xác nhận thì dải info, đi tiếp; xác nhận gửi seal_override_reason', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openG2(browser, { onConfirm: (route) => route.fulfill({ json: PLACED_MIP }) })
+  await lookUp(page, MOCK_CODE)
+  await checkWith(page, { container: MOCK_CONTAINER, prefix: 'VN', digits: '99999' })
+  await expect(mismatchBanner(page)).toContainText(fill(gi.mismatch.seal, { seal: MOCK_SEAL }))
+  await expect(page.locator('[data-slot=mismatch-seal]')).toHaveText(gi.mismatch.sealChip)
+  await expect(page.locator('[data-slot=hold-at-lane]')).toBeVisible()
+
+  await mismatchBanner(page).getByRole('button', { name: gi.mismatch.override, exact: true }).click()
+  const form = page.locator('[data-slot=seal-override-form]')
+  const confirmOverride = form.getByRole('button', { name: gi.mismatch.overrideConfirm, exact: true })
+  // Lý do trống: nút chờ, báo thiếu lý do; bấm không làm gì.
+  await expect(confirmOverride).toHaveAttribute('aria-disabled', 'true')
+  await expect(form).toContainText(common.reasonField.missing)
+  await confirmOverride.click()
+  await expect(form).toBeVisible()
+
+  await form.getByRole('textbox').fill('Seal thay ở cảng xếp hàng')
+  await confirmOverride.click()
+  await expect(form).toHaveCount(0)
+  await expect(page.locator('[data-slot=seal-overridden]')).toHaveText(gi.mismatch.overridden)
+  await expect(button(page, gi.check.continue)).not.toHaveAttribute('aria-disabled', 'true')
+  await button(page, gi.check.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(3))
+
+  await toConfirm(page)
+  await expect(page.locator('[data-slot=seal-override-line]')).toHaveText(fill(gi.confirm.sealOverride, { reason: 'Seal thay ở cảng xếp hàng' }))
+  await button(page, gi.confirm.submit).click()
+  await expect(success(page)).toBeVisible({ timeout: G3_WITHIN_MS })
+  expect(mock.confirms).toHaveLength(1)
+  const body = mock.confirms[0].postDataJSON() as Record<string, unknown>
+  expect(body.seal_no).toBe('VN 99999')
+  expect(body.seal_override_reason).toBe('Seal thay ở cảng xếp hàng')
+  await context.close()
+})
+
+test('sai seal đã gỡ cảnh báo rồi sửa ô seal: bỏ lý do đã lưu, dải cảnh báo hiện lại', async ({ browser }) => {
+  const { context, page } = await openG2(browser)
+  await lookUp(page, MOCK_CODE)
+  await checkWith(page, { container: MOCK_CONTAINER, prefix: 'VN', digits: '99999' })
+  await mismatchBanner(page).getByRole('button', { name: gi.mismatch.override, exact: true }).click()
+  await page.locator('[data-slot=seal-override-form]').getByRole('textbox').fill('Có biên bản')
+  await button(page, gi.mismatch.overrideConfirm).click()
+  await expect(page.locator('[data-slot=seal-overridden]')).toBeVisible()
+
+  await page.locator('#g2-seal-so').fill('99998')
+  await expect(page.locator('[data-slot=seal-overridden]')).toHaveCount(0)
+  await expect(mismatchBanner(page)).toContainText(fill(gi.mismatch.seal, { seal: MOCK_SEAL }))
+  await expect(button(page, gi.check.continue)).toHaveAttribute('aria-disabled', 'true')
+  await context.close()
+})
+
+test('"Cho xe chờ": gửi số container và seal; về bước 1, dải info, danh sách có xe; lỗi mạng có "Thử lại" (cùng khóa); 409 hiện câu máy chủ', async ({
+  browser,
+}) => {
+  const NO_MISMATCH = { code: 'NO_MISMATCH', message: 'Số container và seal đã khớp hồ sơ. Không cần cho xe chờ.', fields: {} }
+  const { context, page, mock } = await openG2(browser, {
+    onHold: (route, call) => {
+      if (call === 0) return route.fulfill({ status: 409, json: NO_MISMATCH })
+      if (call === 1) return route.abort('internetdisconnected')
+      mock.waiting = [attemptJson(801, 'SEAL_MISMATCH')]
+      return route.fulfill({ json: { outcome: 'HELD_AT_LANE', kind: 'SEAL_MISMATCH', lane_attempt_id: 801, alert_id: 901 } })
+    },
+  })
+  await expect(page.locator('[data-slot=waiting-empty]')).toHaveText(gi.waitingList.empty)
+  await lookUp(page, MOCK_CODE)
+  await checkWith(page, { container: MOCK_CONTAINER, prefix: 'VN', digits: '99999' })
+  const hold = page.locator('[data-slot=hold-at-lane]')
+
+  // 409: câu của máy chủ trong dải, ở lại bước 2.
+  await hold.click()
+  await expect(mismatchBanner(page)).toContainText(NO_MISMATCH.message)
+  await expect(stepHeading(page)).toHaveText(position(2))
+
+  // Lỗi mạng: "Thử lại" gửi lại cùng Idempotency-Key.
+  await hold.click()
+  await expect(mismatchBanner(page)).toContainText(gi.mismatch.holdNetworkError)
+  await mismatchBanner(page).getByRole('button', { name: gi.mismatch.retry, exact: true }).click()
+
+  await expect(stepHeading(page)).toHaveText(position(1))
+  await expect(page.locator('[data-slot=held-at-lane]')).toHaveText(fill(gi.mismatch.held, { code: MOCK_CODE }))
+  await expect(codeInput(page)).toHaveValue('')
+  await expect(page.locator('[data-slot=waiting-row]')).toHaveCount(1)
+  expect(mock.holds).toHaveLength(3)
+  const keys = mock.holds.map((request) => request.headers()['idempotency-key'])
+  expect(keys[2]).toBe(keys[1])
+  expect(keys[1]).not.toBe(keys[0])
+  expect(mock.holds[2].postDataJSON()).toEqual({ container_number: MOCK_CONTAINER, seal_no: 'VN 99999' })
+  await context.close()
+})
+
+test('"Xe đang chờ": 2 dòng có chip, giờ; "Mở lượt" tra mã; "Bỏ khỏi danh sách" bỏ dòng; lỗi thì câu ở dòng', async ({ browser }) => {
+  const CLOSED = { code: 'LANE_ATTEMPT_CLOSED', message: 'Lần thử này đã đóng.', fields: {} }
+  const { context, page, mock } = await openG2(browser, {
+    waiting: [attemptJson(801, 'SEAL_MISMATCH'), attemptJson(802, 'CONTAINER_MISMATCH', 'LX-990021')],
+  })
+  mock.onDismiss = (route, id) => {
+    if (id === 802) return route.fulfill({ status: 409, json: CLOSED })
+    mock.waiting = mock.waiting.filter((attempt) => attempt.id !== id)
+    return route.fulfill({ json: { ...attemptJson(id, 'SEAL_MISMATCH'), status: 'DISMISSED', closed_at: new Date().toISOString() } })
+  }
+  const list = page.locator('[data-slot=waiting-list]')
+  await expect(list.locator('[data-slot=waiting-heading]')).toHaveText(fill(gi.waitingList.heading, { count: 2 }))
+  const rows = list.locator('[data-slot=waiting-row]')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.locator('[data-slot=waiting-kind]')).toHaveText([gi.attemptKinds.SEAL_MISMATCH, gi.attemptKinds.CONTAINER_MISMATCH])
+  await expect(rows.first().locator('[data-slot=waiting-time]')).toHaveText(fill(gi.waitingList.openedAt, { time: '10:38' }))
+
+  // Bỏ dòng 802: máy chủ báo đã đóng, câu ở dòng.
+  const second = list.locator('[data-slot=waiting-row][data-code="LX-990021"]')
+  await second.getByRole('button', { name: gi.waitingList.dismiss, exact: true }).click()
+  await expect(second.locator('[data-slot=waiting-error]')).toHaveText(CLOSED.message)
+
+  // Bỏ dòng 801: dòng biến mất.
+  const first = list.locator(`[data-slot=waiting-row][data-code="${MOCK_CODE}"]`)
+  await first.getByRole('button', { name: gi.waitingList.dismiss, exact: true }).click()
+  await expect(first).toHaveCount(0, { timeout: 1_000 })
+  expect(mock.dismisses).toEqual([802, 801])
+
+  // "Mở lượt": điền mã và tra luôn.
+  mock.waiting = [attemptJson(803, 'SEAL_MISMATCH')]
+  await expect(list.locator(`[data-slot=waiting-row][data-code="${MOCK_CODE}"]`)).toHaveCount(1, { timeout: 5_000 })
+  await list.getByRole('button', { name: gi.waitingList.open, exact: true }).first().click()
+  await expect(stepHeading(page)).toHaveText(position(2))
+  await expect(page.locator('[data-slot=dossier-container]')).toHaveText('TCXU 075954 3')
+  await context.close()
+})
+
+test('320, 360×800, 390×844, xoay ngang: không cuộn ngang khi có dải lệch và khi có danh sách "Xe đang chờ"', async ({ browser }) => {
+  const { context, page } = await openG2(
+    browser,
+    { waiting: [attemptJson(801, 'PICKUP_NOT_DONE'), attemptJson(802, 'NO_FEASIBLE_SLOT', 'LX-990021')] },
+    FIELD_SIZES[0],
+  )
+  await expect(page.locator('[data-slot=waiting-row]')).toHaveCount(2)
+  for (const size of FIELD_SIZES) {
+    await page.setViewportSize(size)
+    expect(await horizontalOverflow(page), `cuộn ngang ở "Xe đang chờ", ${size.width}×${size.height}`).toBe(0)
+  }
+  await lookUp(page, MOCK_CODE)
+  await checkWith(page, { container: MOCK_CONTAINER, prefix: 'VN', digits: '99999' })
+  await mismatchBanner(page).getByRole('button', { name: gi.mismatch.override, exact: true }).click()
+  for (const size of FIELD_SIZES) {
+    await page.setViewportSize(size)
+    expect(await horizontalOverflow(page), `cuộn ngang ở dải lệch, ${size.width}×${size.height}`).toBe(0)
+  }
   await context.close()
 })

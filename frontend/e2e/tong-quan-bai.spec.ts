@@ -6,7 +6,8 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 import { selectGateLane } from './gate-lane.ts'
 
 // I/O Matrix story 2.7 phần B: D1 · Tổng quan bãi (/bai) và khung trang block (/bai/<mã>); story 4.7
-// phần C: cột "Cần xử lý" (GET /api/work-orders/attention giả, cuối file).
+// phần C: cột "Cần xử lý" (GET /api/work-orders/attention giả, cuối file); story 5.5 phần B: hai nhóm
+// "Ở làn cổng" và "Cảnh báo mở" của cột (GET /api/attention/lane-and-alerts giả, cuối file).
 // Repo chưa có unit test frontend, nên luật bậc màu, tên đọc, lọc trong URL và vòng poll
 // (src/lib/polled-query.ts) được phủ ở đây.
 //
@@ -14,9 +15,10 @@ import { selectGateLane } from './gate-lane.ts'
 //   GET /api/yard/overview giả (page.route) với số liệu cố định. Poll lỗi kéo dài và tab ẩn dùng
 //   page.clock để không phải chờ thật.
 // - Một test đi tới API thật, không giả: 24 block và tên đọc khớp số liệu máy chủ trả.
-// - Cột "Cần xử lý" mặc định nhận danh sách rỗng giả (`openAs`), để số nút, link và dòng độ mới của các
-//   test cũ không phụ thuộc lệnh đang có trong CSDL; test của cột tự giả danh sách riêng. Cột có dòng độ
-//   mới và nút "Làm mới" riêng, nên các test của tổng quan đọc chúng trong vùng sơ đồ (`mapSection`).
+// - Cột "Cần xử lý" mặc định nhận danh sách rỗng giả (`openAs`, cả lệnh lẫn mục ở làn/cảnh báo mở), để
+//   số nút, link và dòng độ mới của các test cũ không phụ thuộc dữ liệu đang có trong CSDL; test của cột
+//   tự giả danh sách riêng. Cột có dòng độ mới và nút "Làm mới" riêng, nên các test của tổng quan đọc
+//   chúng trong vùng sơ đồ (`mapSection`).
 //
 // Các test trong file chạy nối tiếp. Mỗi vai trò đăng nhập một lần, ở test đầu tiên cần tới vai
 // trò đó (`sessionOf`), các test sau dùng lại phiên. Chữ giao diện đọc từ file dịch.
@@ -79,8 +81,14 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       announce: LabelMap
       pause: string
       resume: string
+      laneGroup: string
+      alertGroup: string
+      openContainer: string
+      laneError: string
     }
   }
+  gateIn: { attemptKinds: LabelMap }
+  containerFacts: { alert: { open: string; submit: string; done: string } }
   loadError: { retry: string }
   yardBlock: { heading: string; breadcrumb: { label: string; yard: string }; summary: { label: string } }
 }
@@ -101,6 +109,7 @@ const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DESKTOP = { width: 1440, height: 900 }
 const OVERVIEW_PATH = '/api/yard/overview'
 const ATTENTION_PATH = '/api/work-orders/attention'
+const LANE_ALERT_PATH = '/api/attention/lane-and-alerts'
 
 const cookies = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageState']>>['cookies']>()
 
@@ -220,6 +229,21 @@ async function mockAttention(page: Page, respond: (request: Request) => Answer |
 
 const EMPTY_ATTENTION = { count: 0, items: [] }
 
+/** GET /api/attention/lane-and-alerts giả (hai nhóm "Ở làn cổng", "Cảnh báo mở"). Route đăng ký sau
+ *  thắng route trước, như `mockAttention`. */
+async function mockLaneAlerts(page: Page, respond: (request: Request) => Answer | Promise<Answer>) {
+  await page.route(
+    (url) => url.pathname === LANE_ALERT_PATH,
+    async (route) => {
+      const answer = await respond(route.request())
+      if (answer.abort) return route.abort()
+      return route.fulfill({ status: answer.status ?? 200, json: answer.json })
+    },
+  )
+}
+
+const EMPTY_LANE_ALERTS = { lane_items: [], alert_items: [] }
+
 /** Ghi lại mọi request GET /api/yard/overview của trang. */
 function recordOverviewRequests(page: Page): Request[] {
   const requests: Request[] = []
@@ -304,6 +328,7 @@ async function openAs(browser: Browser, role: RoleKey, viewport = DESKTOP) {
   const context = await browser.newContext({ viewport, storageState: { cookies: saved, origins: [] } })
   const page = await context.newPage()
   await mockAttention(page, () => ({ json: EMPTY_ATTENTION }))
+  await mockLaneAlerts(page, () => ({ json: EMPTY_LANE_ALERTS }))
   return { context, page }
 }
 
@@ -1234,6 +1259,7 @@ const attentionList = (items: ReturnType<typeof attentionItem>[]) => ({ count: i
 const attentionItems = (page: Page) => attentionPanel(page).locator('[data-slot="attention-item"]')
 const attentionCard = (page: Page, code: string) => attentionPanel(page).locator(`[data-slot="attention-item"][data-order="${code}"]`)
 const isAttention = (request: Request) => new URL(request.url()).pathname === ATTENTION_PATH
+const isLaneAlerts = (request: Request) => new URL(request.url()).pathname === LANE_ALERT_PATH
 
 /** Ba mục của I/O Matrix: Tạm dừng (Chọn ô mới, 1 lệnh phụ thuộc), Bị chặn, Chưa có RTG. */
 const THREE = [
@@ -1359,8 +1385,10 @@ test('Cần xử lý: "Tạm dừng cập nhật" thì không poll, nút thành 
   await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
   await mockAttention(page, () => ({ json: attentionList(THREE) }))
   const requests: Request[] = []
+  const laneRequests: Request[] = []
   page.on('request', (request) => {
     if (isAttention(request)) requests.push(request)
+    if (isLaneAlerts(request)) laneRequests.push(request)
   })
   await page.goto('/bai')
   await expect(attentionItems(page)).toHaveCount(3)
@@ -1372,13 +1400,18 @@ test('Cần xử lý: "Tạm dừng cập nhật" thì không poll, nút thành 
   await expect(resume).toHaveAttribute('aria-pressed', 'true')
   await expect(attentionPanel(page).locator('[data-slot="freshness-paused"]')).toBeVisible()
   const before = requests.length
-  // Hơn một nhịp poll (3 giây): không request nào của cột.
+  const laneBefore = laneRequests.length
+  // Hơn một nhịp poll (3 giây): không request nào của cột, kể cả hai nhóm ở làn/cảnh báo.
   await page.waitForTimeout(4000)
   expect(requests.length).toBe(before)
+  expect(laneRequests.length).toBe(laneBefore)
 
   const reloaded = page.waitForRequest(isAttention)
+  const laneReloaded = page.waitForRequest(isLaneAlerts)
   await resume.click()
   await reloaded
+  await laneReloaded
+  expect(laneRequests.length).toBeGreaterThan(laneBefore)
   await expect(attentionPanel(page).getByRole('button', { name: yo.attention.pause, exact: true })).toHaveAttribute('aria-pressed', 'false')
   await context.close()
 })
@@ -1401,6 +1434,135 @@ test('Cần xử lý: lần đầu lỗi thì "Không tải được mục cần
   server.failing = false
   await alert.getByRole('button', { name: common.loadError.retry, exact: true }).click()
   await expect(attentionItems(page)).toHaveCount(3)
+  await expect(alert).toHaveCount(0)
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Story 5.5 phần B: nhóm "Ở làn cổng" và "Cảnh báo mở" (GET /api/attention/lane-and-alerts giả)
+// ---------------------------------------------------------------------------------------
+
+function laneAttentionJson(id: number, kind: string) {
+  return {
+    id,
+    kind,
+    lane: 'IN-3',
+    lane_label: 'Làn IN 3',
+    created_at: '2026-12-05T03:38:00Z',
+    truck_visit_code: 'LX-000457',
+    container_number: 'TCXU0759543',
+    container_number_display: 'TCXU 075954 3',
+  }
+}
+
+function alertAttentionJson(id: number, kind: 'SEAL_MISMATCH' | 'HC_VIOLATION') {
+  return {
+    id,
+    kind,
+    kind_label: kind === 'SEAL_MISMATCH' ? 'Sai seal' : 'Vi phạm ràng buộc cứng',
+    container_id: 70 + id,
+    container_number: kind === 'SEAL_MISMATCH' ? 'TCXU0759543' : 'MSCU1234566',
+    container_number_display: kind === 'SEAL_MISMATCH' ? 'TCXU 075954 3' : 'MSCU 123456 6',
+    detail: kind === 'SEAL_MISMATCH' ? 'Sai seal ở làn IN 3 (LX-000457)' : 'Ô vi phạm HC-5.',
+    opened_at: '2026-12-05T03:40:00Z',
+    resolvable: kind !== 'HC_VIOLATION',
+  }
+}
+
+const laneCards = (page: Page) => attentionPanel(page).locator('[data-slot="attention-lane-item"]')
+const alertCards = (page: Page) => attentionPanel(page).locator('[data-slot="attention-alert-item"]')
+
+test('Cần xử lý (Điều độ): nhóm "Ở làn cổng" (NO_FEASIBLE_SLOT, "Mở container") và "Cảnh báo mở" (SEAL_MISMATCH gỡ được, HC_VIOLATION "Mở container"); gỡ xong thì nhóm tải lại', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  const server = {
+    lane_items: [laneAttentionJson(931, 'NO_FEASIBLE_SLOT')],
+    alert_items: [alertAttentionJson(931, 'SEAL_MISMATCH'), alertAttentionJson(932, 'HC_VIOLATION')],
+  }
+  await mockLaneAlerts(page, () => ({ json: server }))
+  const resolves: Request[] = []
+  await page.route(
+    (url) => /^\/api\/containers\/\d+\/alerts\/\d+\/resolve$/.test(url.pathname),
+    (route) => {
+      resolves.push(route.request())
+      server.alert_items = server.alert_items.filter((alert) => alert.id !== 931)
+      return route.fulfill({ json: {} })
+    },
+  )
+  await page.goto('/bai')
+
+  // Cột không còn "trống" khi chỉ có hai nhóm mới.
+  await expect(attentionPanel(page).getByText(yo.attention.empty, { exact: true })).toHaveCount(0)
+  await expect(attentionPanel(page).getByRole('heading', { name: yo.attention.laneGroup, exact: true })).toBeVisible()
+  await expect(laneCards(page)).toHaveCount(1)
+  const lane = laneCards(page).first()
+  await expect(lane).toHaveAttribute('data-key', 'lane-931')
+  await expect(lane.locator('[data-slot="attention-lane-kind"]')).toHaveText(common.gateIn.attemptKinds.NO_FEASIBLE_SLOT)
+  await expect(lane.locator('[data-slot="attention-lane-title"]')).toHaveText('LX-000457 · Làn IN 3')
+  await expect(lane.locator('[data-slot="attention-lane-container"]')).toHaveText('TCXU 075954 3')
+  await expect(lane.getByRole('link')).toHaveCount(1)
+  await expect(lane.getByRole('link', { name: yo.attention.openContainer })).toHaveAttribute('href', '/container/TCXU0759543')
+
+  await expect(attentionPanel(page).getByRole('heading', { name: yo.attention.alertGroup, exact: true })).toBeVisible()
+  await expect(alertCards(page)).toHaveCount(2)
+  const seal = attentionPanel(page).locator('[data-key="alert-931"]')
+  const hc = attentionPanel(page).locator('[data-key="alert-932"]')
+  await expect(seal.locator('[data-slot="attention-alert-kind"]')).toHaveText('Sai seal')
+  await expect(seal.locator('[data-slot="attention-alert-detail"]')).toHaveText('Sai seal ở làn IN 3 (LX-000457)')
+  await expect(seal.getByRole('link')).toHaveCount(0)
+  await expect(hc.getByRole('button')).toHaveCount(0)
+  await expect(hc.getByRole('link', { name: yo.attention.openContainer })).toHaveAttribute('href', '/container/MSCU1234566')
+
+  await seal.getByRole('button', { name: common.containerFacts.alert.open, exact: true }).click()
+  await seal.getByRole('textbox').fill('Đã kiểm lại seal tại cổng, khớp biên bản.')
+  await seal.getByRole('button', { name: common.containerFacts.alert.submit, exact: true }).click()
+  await expect(page.locator('[data-slot="facts-notice"]')).toHaveText(fill(common.containerFacts.alert.done, { kind: 'Sai seal' }))
+  await expect(alertCards(page)).toHaveCount(1, { timeout: 1_000 })
+  expect(resolves).toHaveLength(1)
+  expect(new URL(resolves[0].url()).pathname).toBe('/api/containers/1001/alerts/931/resolve')
+  await context.close()
+})
+
+test('Cần xử lý (Quản lý): hai nhóm hiện như Điều độ, nhưng mọi mục cảnh báo chỉ có "Mở container"; nhóm trống thì ẩn', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'MANAGER')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await mockLaneAlerts(page, () => ({
+    json: { lane_items: [], alert_items: [alertAttentionJson(931, 'SEAL_MISMATCH'), alertAttentionJson(932, 'HC_VIOLATION')] },
+  }))
+  await page.goto('/bai')
+  await expect(alertCards(page)).toHaveCount(2)
+  await expect(attentionPanel(page).getByRole('heading', { name: yo.attention.laneGroup, exact: true })).toHaveCount(0)
+  for (const key of ['alert-931', 'alert-932']) {
+    const card = attentionPanel(page).locator(`[data-key="${key}"]`)
+    await expect(card.getByRole('button')).toHaveCount(0)
+    await expect(card.getByRole('link', { name: yo.attention.openContainer })).toHaveCount(1)
+  }
+  await context.close()
+})
+
+test('Cần xử lý: hai nhóm ở làn/cảnh báo lần đầu lỗi thì "Không tải được mục ở làn cổng…" kèm "Thử lại", không hiện câu trống; thử lại được thì hiện nhóm', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  const server = { failing: true }
+  await mockLaneAlerts(page, () =>
+    server.failing
+      ? { status: 500, json: { code: 'INTERNAL_ERROR', message: 'Máy chủ gặp lỗi.', fields: {} } }
+      : { json: { lane_items: [laneAttentionJson(931, 'NO_FEASIBLE_SLOT')], alert_items: [] } },
+  )
+  await page.goto('/bai')
+  const alert = attentionPanel(page).getByRole('alert').filter({ hasText: yo.attention.laneError })
+  await expect(alert).toBeVisible()
+  await expect(alert.getByRole('button', { name: common.loadError.retry, exact: true })).toBeVisible()
+  await expect(attentionPanel(page).getByText(yo.attention.empty, { exact: true })).toHaveCount(0)
+
+  server.failing = false
+  await alert.getByRole('button', { name: common.loadError.retry, exact: true }).click()
+  await expect(laneCards(page)).toHaveCount(1)
+  await expect(attentionPanel(page).getByRole('heading', { name: yo.attention.laneGroup, exact: true })).toBeVisible()
   await expect(alert).toHaveCount(0)
   await context.close()
 })

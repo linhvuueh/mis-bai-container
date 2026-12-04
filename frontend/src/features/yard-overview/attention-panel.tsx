@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, ListPlus, Map as MapIcon, Pause, Play, Plus, RefreshCw, Rows3 } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type FocusEvent } from 'react'
+import { ArrowRight, Box, ListPlus, Map as MapIcon, Pause, Play, Plus, RefreshCw, Rows3 } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AttentionListOut } from '@/client'
@@ -8,23 +8,33 @@ import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { Freshness } from '@/components/ui/freshness'
 import { LoadError } from '@/components/ui/load-error'
+import { AlertResolveAction, FactsNoticeBanner } from '@/features/containers/container-facts-actions'
+import { useFactsBlocks, type FactsBlockControl } from '@/features/containers/use-facts-blocks'
 import {
   ATTENTION_VIEW_KEY,
+  alertAction,
+  alertAttentionRows,
+  alertChipVariant,
   attentionAnnouncement,
+  attentionEmpty,
   attentionLink,
   attentionRows,
   kindChip,
+  laneAttentionRows,
+  laneKindChip,
   orderRoute,
   orderTitle,
   pendingLabel,
   RETARGET_WORK_ORDER,
+  type AlertAttentionRow,
   type AttentionLink,
   type AttentionRow,
+  type LaneAttentionRow,
   type Translate,
 } from '@/features/yard-overview/attention'
-import { useAttention } from '@/features/yard-overview/queries'
+import { useAttention, useLaneAndAlertAttention } from '@/features/yard-overview/queries'
 import { pendingButton, receiveQueue, releaseQueue, type QueueView } from '@/features/work-orders/queue'
-import { formatInteger } from '@/lib/format'
+import { formatInteger, formatTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { cn } from '@/lib/utils'
 
@@ -44,6 +54,14 @@ import { cn } from '@/lib/utils'
 //   Nút "Tạm dừng cập nhật"/"Tiếp tục" (`aria-pressed`) và dòng độ mới (`paused`).
 // - Trạng thái: lần đầu là skeleton; lỗi trước lần dữ liệu đầu là LoadError kèm "Thử lại"; poll lỗi
 //   thì giữ danh sách cũ (dòng độ mới báo cũ); trống là "Không có mục cần xử lý.".
+// - Story 5.5 phần B: sau các nhóm lệnh là hai nhóm từ GET /api/attention/lane-and-alerts (poll 3 giây,
+//   cùng nút tạm dừng), nhóm trống thì ẩn, mỗi mục đúng một hành động:
+//   - "Ở làn cổng": chip loại lần thử, mã lượt · làn, container, giờ mở; "Mở container" (D7). Story 5.10
+//     đổi hành động này thành "Xem lượt xe".
+//   - "Cảnh báo mở": chip theo `kind_label`, container, nội dung, giờ mở; "Gỡ cảnh báo" (khối lý do ngay
+//     trong thẻ, dùng lại `AlertResolveAction`; gỡ xong thì dải trên nhóm và nhóm tải lại) khi gỡ được và
+//     có quyền, còn lại "Mở container".
+//   Cột chỉ "trống" khi cả ba nhóm đều không có mục.
 
 /** Nền nổi của mục mới: mist nhạt dần 2 giây; giảm chuyển động thì giữ mist 2 giây rồi tắt. */
 const NEW_ITEM_CLASS = 'motion-safe:animate-row-arrive motion-reduce:animate-row-arrive-static'
@@ -56,6 +74,22 @@ export function AttentionPanel({ me }: { me: Me }) {
   const [paused, setPaused] = useState(false)
   const attention = useAttention(paused)
   const canRetarget = me.permissions.includes(RETARGET_WORK_ORDER)
+  const laneAlert = useLaneAndAlertAttention(paused)
+  const laneRows = laneAttentionRows(laneAlert.data?.lane_items ?? [])
+  const alertRows = alertAttentionRows(laneAlert.data?.alert_items ?? [])
+  const blocks = useFactsBlocks()
+
+  /** Điều khiển khối "Gỡ cảnh báo" của một thẻ: gỡ xong (hay người khác vừa gỡ) thì tải lại hai nhóm. */
+  function alertControl(key: string): FactsBlockControl {
+    const control = blocks.control(key)
+    return {
+      ...control,
+      onNotice: (text, tone) => {
+        control.onNotice(text, tone)
+        if (text !== null) laneAlert.refresh()
+      },
+    }
+  }
 
   // Người dùng đang thao tác trong vùng danh sách: focus (focusin/focusout có relatedTarget) hoặc con trỏ.
   const [focusInside, setFocusInside] = useState(false)
@@ -102,7 +136,7 @@ export function AttentionPanel({ me }: { me: Me }) {
       }
     }
     setFocusInside(false)
-  }, [focusInside, view, attention.error])
+  }, [focusInside, view, attention.error, laneAlert.data])
 
   function applyPending() {
     // Nút sắp biến mất: đưa focus về danh sách (vẫn trong vùng, nên các thay đổi sau lại chờ ở nút).
@@ -187,26 +221,53 @@ export function AttentionPanel({ me }: { me: Me }) {
               {pendingLabel(button, translate, formatInteger)}
             </Button>
           )}
+          <FactsNoticeBanner notice={blocks.notice} />
           {view === null ? (
             <AttentionSkeleton />
-          ) : rows.length === 0 ? (
+          ) : laneAlert.data !== undefined && attentionEmpty(rows.length, laneRows.length, alertRows.length) ? (
             // Nhận focus (tabIndex -1) khi danh sách đang có focus thành câu trống.
             <p ref={emptyRef} tabIndex={-1} className="body-sm text-pretty text-slate">
               {t('yardOverview.attention.empty')}
             </p>
           ) : (
-            <ul
-              ref={listRef}
-              tabIndex={-1}
-              aria-label={t('yardOverview.attention.listLabel')}
-              data-slot="attention-list"
-              className="flex flex-col divide-y divide-line rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
-            >
-              {rows.map((row) => (
-                <AttentionCard key={row.id} row={row} isNew={view.newIds.includes(row.id)} canRetarget={canRetarget} />
-              ))}
-            </ul>
+            <>
+              {rows.length > 0 && (
+                <ul
+                  ref={listRef}
+                  tabIndex={-1}
+                  aria-label={t('yardOverview.attention.listLabel')}
+                  data-slot="attention-list"
+                  className="flex flex-col divide-y divide-line rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+                >
+                  {rows.map((row) => (
+                    <AttentionCard key={row.id} row={row} isNew={view.newIds.includes(row.id)} canRetarget={canRetarget} />
+                  ))}
+                </ul>
+              )}
+              {laneRows.length > 0 && (
+                <AttentionGroup slot="attention-lane-group" heading={t('yardOverview.attention.laneGroup')} listLabel={t('yardOverview.attention.laneListLabel')}>
+                  {laneRows.map((row) => (
+                    <LaneCard key={row.key} row={row} />
+                  ))}
+                </AttentionGroup>
+              )}
+              {alertRows.length > 0 && (
+                <AttentionGroup slot="attention-alert-group" heading={t('yardOverview.attention.alertGroup')} listLabel={t('yardOverview.attention.alertListLabel')}>
+                  {alertRows.map((row) => (
+                    <AlertCard key={row.key} row={row} permissions={me.permissions} control={alertControl(row.key)} />
+                  ))}
+                </AttentionGroup>
+              )}
+            </>
           )}
+          {laneAlert.error ? (
+            <LoadError
+              message={t('yardOverview.attention.laneError')}
+              error={laneAlert.error}
+              retrying={laneAlert.refreshing}
+              onRetry={laneAlert.refresh}
+            />
+          ) : null}
         </div>
       )}
     </section>
@@ -273,12 +334,109 @@ function AttentionCard({ row, isNew, canRetarget }: { row: AttentionRow; isNew: 
   )
 }
 
+/** Link chữ của hành động trong thẻ (cao ≥ 44px). */
+const TEXT_LINK =
+  'body-sm inline-flex min-h-11 items-center gap-1.5 self-start rounded-sm font-medium text-ink underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2'
+
+/** Một nhóm thêm của cột (sau các nhóm lệnh): tiêu đề nhóm và danh sách thẻ. */
+function AttentionGroup({ slot, heading, listLabel, children }: { slot: string; heading: string; listLabel: string; children: ReactNode }) {
+  const headingId = useId()
+  return (
+    <section aria-labelledby={headingId} data-slot={slot} className="flex min-w-0 flex-col gap-1 border-t border-line pt-3">
+      <h3 id={headingId} className="label font-semibold text-slate">
+        {heading}
+      </h3>
+      <ul aria-label={listLabel} className="flex flex-col divide-y divide-line">
+        {children}
+      </ul>
+    </section>
+  )
+}
+
+/** Link "Mở container" (D7 của số container). */
+function OpenContainerLink({ number }: { number: string }) {
+  const { t } = useTranslation()
+  return (
+    <Link to="/container/$number" params={{ number }} data-slot="attention-action" className={TEXT_LINK}>
+      <Box aria-hidden="true" className="size-4" />
+      {t('yardOverview.attention.openContainer')}
+    </Link>
+  )
+}
+
+/** Thẻ "Ở làn cổng": chip loại lần thử, mã lượt · làn, container, giờ mở, "Mở container". */
+function LaneCard({ row }: { row: LaneAttentionRow }) {
+  const { t } = useTranslation()
+  const chip = laneKindChip(row)
+  return (
+    <li data-slot="attention-lane-item" data-key={row.key} data-visit={row.truck_visit_code} className="flex min-w-0 flex-col gap-2 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Chip variant={chip.variant} data-slot="attention-lane-kind">
+          {t(chip.labelKey)}
+        </Chip>
+      </div>
+      <h4 data-slot="attention-lane-title" className="body font-semibold text-ink [overflow-wrap:anywhere]">
+        <span className="mono-id">{row.truck_visit_code}</span> · {row.lane_label}
+      </h4>
+      <dl className="body-sm grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+        <dt className="text-slate">{t('yardOverview.attention.container')}</dt>
+        <dd data-slot="attention-lane-container" className="mono-id">
+          {row.container_number_display}
+        </dd>
+        <dt className="text-slate">{t('yardOverview.attention.openedAt')}</dt>
+        <dd data-slot="attention-lane-time" className="tabular-nums">
+          {formatTime(row.created_at)}
+        </dd>
+      </dl>
+      <OpenContainerLink number={row.container_number} />
+    </li>
+  )
+}
+
+/** Thẻ "Cảnh báo mở": chip theo `kind_label`, container, nội dung, giờ mở, một hành động. */
+function AlertCard({ row, permissions, control }: { row: AlertAttentionRow; permissions: readonly string[]; control: FactsBlockControl }) {
+  const { t } = useTranslation()
+  const action = alertAction(row, permissions)
+  return (
+    <li data-slot="attention-alert-item" data-key={row.key} data-alert-kind={row.kind} className="flex min-w-0 flex-col gap-2 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Chip variant={alertChipVariant(row.kind)} data-slot="attention-alert-kind">
+          {row.kind_label}
+        </Chip>
+      </div>
+      <dl className="body-sm grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+        <dt className="text-slate">{t('yardOverview.attention.container')}</dt>
+        <dd data-slot="attention-alert-container" className="mono-id">
+          {row.container_number_display}
+        </dd>
+        <dt className="text-slate">{t('yardOverview.attention.openedAt')}</dt>
+        <dd data-slot="attention-alert-time" className="tabular-nums">
+          {formatTime(row.opened_at)}
+        </dd>
+      </dl>
+      <p data-slot="attention-alert-detail" className="body-sm text-pretty break-words text-ink">
+        {row.detail}
+      </p>
+      {action === 'resolve' ? (
+        <AlertResolveAction
+          containerId={row.container_id}
+          alert={{ id: row.id, kind: row.kind }}
+          kindLabel={row.kind_label}
+          field={false}
+          control={control}
+        />
+      ) : (
+        <OpenContainerLink number={row.container_number} />
+      )}
+    </li>
+  )
+}
+
 /** Hành động duy nhất của thẻ. "Chọn ô mới" là nút chính (link mở trang riêng); hai hành động còn lại
  *  là link chữ. */
 function ActionLink({ link }: { link: AttentionLink }) {
   const { t } = useTranslation()
-  const textLink =
-    'body-sm inline-flex min-h-11 items-center gap-1.5 self-start rounded-sm font-medium text-ink underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2'
+  const textLink = TEXT_LINK
 
   switch (link.kind) {
     case 'choose':

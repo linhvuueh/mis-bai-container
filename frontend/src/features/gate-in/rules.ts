@@ -55,8 +55,8 @@ export function isDropKind(kind: TransactionKind): boolean {
   return DROP_KINDS.includes(kind)
 }
 
-/** Lý do lượt không gate-in được ở G2. */
-export type VisitProblem = 'pickup' | 'notApproved' | 'gatedIn'
+/** Lý do lượt không gate-in được ở G2 (câu, dải và hành động: lane-errors.ts `lookupBanner`). */
+export type VisitProblem = 'pickup' | 'notApproved' | 'rejected' | 'gatedIn' | 'gatedOut'
 
 export type VisitOutcome =
   | { kind: 'ok' }
@@ -70,22 +70,18 @@ export interface VisitFacts {
   transaction: { kind: TransactionKind; status: TransactionStatus }
 }
 
-/** Lượt tra được có gate-in ở G2 được không: lấy hàng → `pickup`; giao dịch chưa duyệt hay bị từ chối →
- *  `notApproved`; đã gate-in hay đã ra → `gatedIn`; đang chờ ô → `pending`; còn lại hợp lệ. */
+/** Lượt tra được có gate-in ở G2 được không: lấy hàng → `pickup`; giao dịch chưa duyệt → `notApproved`;
+ *  bị từ chối → `rejected`; đã gate-in → `gatedIn`; đã ra → `gatedOut`; đang chờ ô → `pending`; còn lại
+ *  hợp lệ. */
 export function visitOutcome(visit: VisitFacts): VisitOutcome {
   if (!isDropKind(visit.transaction.kind)) return { kind: 'problem', problem: 'pickup' }
-  if (visit.transaction.status !== 'APPROVED') return { kind: 'problem', problem: 'notApproved' }
-  if (visit.status === 'GATED_IN' || visit.status === 'GATED_OUT') return { kind: 'problem', problem: 'gatedIn' }
+  if (visit.transaction.status === 'PENDING') return { kind: 'problem', problem: 'notApproved' }
+  if (visit.transaction.status === 'REJECTED') return { kind: 'problem', problem: 'rejected' }
+  if (visit.status === 'GATED_IN') return { kind: 'problem', problem: 'gatedIn' }
+  if (visit.status === 'GATED_OUT') return { kind: 'problem', problem: 'gatedOut' }
   if (visit.status === 'GATE_IN_PENDING') return { kind: 'pending' }
   return { kind: 'ok' }
 }
-
-/** Câu của dải cảnh báo theo lý do (tham số `code` là mã lượt). */
-export const VISIT_PROBLEM_KEYS = {
-  pickup: 'gateIn.lookup.pickup',
-  notApproved: 'gateIn.lookup.notApproved',
-  gatedIn: 'gateIn.lookup.gatedIn',
-} as const satisfies Record<VisitProblem, `gateIn.lookup.${string}`>
 
 // --- Đối chiếu ----------------------------------------------------------------------------------
 

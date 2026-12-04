@@ -2,12 +2,27 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 
-import type { AttentionAction, AttentionItemOut, AttentionKind, SlotSchema } from '../../src/client/types.gen.ts'
+import type {
+  AlertAttentionItemOut,
+  AlertKind,
+  AttentionAction,
+  AttentionItemOut,
+  AttentionKind,
+  LaneAttemptKind,
+  LaneAttentionItemOut,
+  SlotSchema,
+} from '../../src/client/types.gen.ts'
 import {
+  alertAction,
+  alertAttentionRows,
+  alertChipVariant,
   attentionAnnouncement,
+  attentionEmpty,
   attentionLink,
   attentionRows,
   kindChip,
+  laneAttentionRows,
+  laneKindChip,
   orderRoute,
   orderTitle,
   pendingLabel,
@@ -16,7 +31,8 @@ import {
 import { pendingButton, receiveQueue, type QueueSnapshot } from '../../src/features/work-orders/queue.ts'
 
 // Story 4.7 phần C: cột "Cần xử lý" của D1: hành động → link, dòng xem của thẻ, chip loại, câu thông báo
-// và nút của danh sách chờ (luật cập nhật trực tiếp dùng lại của D5).
+// và nút của danh sách chờ (luật cập nhật trực tiếp dùng lại của D5). Story 5.5 phần B: hai nhóm "Ở làn
+// cổng" và "Cảnh báo mở" (khóa dòng có tiền tố, chip, hành động theo quyền).
 
 const common = JSON.parse(readFileSync(new URL('../../src/i18n/vi/common.json', import.meta.url), 'utf8')) as Record<
   string,
@@ -142,5 +158,87 @@ describe('cập nhật trực tiếp', () => {
     const first = receiveQueue(null, '', snap([a, b]), false)
     const held = receiveQueue(first, '', snap([b, a]), true)
     assert.equal(pendingLabel(pendingButton(held)!, t), 'Cập nhật danh sách')
+  })
+})
+
+function laneItem(id: number, kind: LaneAttemptKind = 'NO_FEASIBLE_SLOT'): LaneAttentionItemOut {
+  return {
+    id,
+    kind,
+    lane: 'IN-3',
+    lane_label: 'Làn IN 3',
+    created_at: '2026-12-05T03:38:00Z',
+    truck_visit_code: 'LX-000457',
+    container_number: 'TCXU0759543',
+    container_number_display: 'TCXU 075954 3',
+  }
+}
+
+function alertItem(id: number, kind: AlertKind, resolvable = kind !== 'HC_VIOLATION'): AlertAttentionItemOut {
+  return {
+    id,
+    kind,
+    kind_label: kind === 'HC_VIOLATION' ? 'Vi phạm ràng buộc cứng' : 'Sai seal',
+    container_id: 70 + id,
+    container_number: 'TCXU0759543',
+    container_number_display: 'TCXU 075954 3',
+    detail: 'Sai seal ở làn IN 3 (LX-000457)',
+    opened_at: '2026-12-05T03:40:00Z',
+    resolvable,
+  }
+}
+
+describe('Ở làn cổng, Cảnh báo mở (story 5.5 phần B)', () => {
+  test('khóa dòng có tiền tố lane-/alert-, không trùng id lệnh; giữ thứ tự máy chủ', () => {
+    const lanes = laneAttentionRows([laneItem(931), laneItem(5)])
+    const alerts = alertAttentionRows([alertItem(931, 'SEAL_MISMATCH'), alertItem(2, 'HC_VIOLATION')])
+    assert.deepEqual(
+      lanes.map((row) => row.key),
+      ['lane-931', 'lane-5'],
+    )
+    assert.deepEqual(
+      alerts.map((row) => row.key),
+      ['alert-931', 'alert-2'],
+    )
+    const orderIds = attentionRows([item(931, 'SUSPENDED', 'CHOOSE_SLOT')]).map((row) => String(row.id))
+    const keys = new Set([...orderIds, ...lanes.map((row) => row.key), ...alerts.map((row) => row.key)])
+    assert.equal(keys.size, 5)
+  })
+
+  test('chip của mục ở làn: nhãn như "Xe đang chờ" của G2', () => {
+    const chip = laneKindChip(laneItem(1, 'NO_FEASIBLE_SLOT'))
+    assert.equal(t(chip.labelKey), 'Không còn ô')
+    assert.equal(chip.variant, 'blocked')
+    assert.equal(t(laneKindChip(laneItem(2, 'SEAL_MISMATCH')).labelKey), 'Sai seal')
+  })
+
+  test('chip cảnh báo: vi phạm ràng buộc cứng là chặn, còn lại cảnh báo', () => {
+    assert.equal(alertChipVariant('HC_VIOLATION'), 'blocked')
+    assert.equal(alertChipVariant('SEAL_MISMATCH'), 'warning')
+  })
+
+  test('Điều độ: SEAL_MISMATCH gỡ được thì "Gỡ cảnh báo"; HC_VIOLATION thì "Mở container"', () => {
+    const dispatcher = ['list_lane_and_alert_attention', 'resolve_container_alert']
+    assert.equal(alertAction(alertItem(1, 'SEAL_MISMATCH'), dispatcher), 'resolve')
+    assert.equal(alertAction(alertItem(2, 'HC_VIOLATION'), dispatcher), 'open')
+    // Máy chủ báo không gỡ được: không có nút gỡ dù có quyền.
+    assert.equal(alertAction(alertItem(3, 'SEAL_MISMATCH', false), dispatcher), 'open')
+  })
+
+  test('Quản lý (không có quyền gỡ): cả hai "Mở container"', () => {
+    const manager = ['list_lane_and_alert_attention']
+    assert.equal(alertAction(alertItem(1, 'SEAL_MISMATCH'), manager), 'open')
+    assert.equal(alertAction(alertItem(2, 'HC_VIOLATION'), manager), 'open')
+  })
+
+  test('cột trống chỉ khi cả ba nhóm không có mục; chữ nhóm và hành động trong file dịch', () => {
+    assert.equal(attentionEmpty(0, 0, 0), true)
+    assert.equal(attentionEmpty(0, 1, 0), false)
+    assert.equal(attentionEmpty(0, 0, 1), false)
+    assert.equal(attentionEmpty(2, 0, 0), false)
+    assert.deepEqual(
+      ['laneGroup', 'alertGroup', 'openContainer'].map((key) => t(`yardOverview.attention.${key}`)),
+      ['Ở làn cổng', 'Cảnh báo mở', 'Mở container'],
+    )
   })
 })
