@@ -163,6 +163,27 @@
     "menuNone": "Chưa chọn",
     "change": "Đổi làn"
   },
+  "gatePhotos": {
+    "hint": "Chụp ít nhất một ảnh của lượt xe.",
+    "listLabel": "Ảnh đã chụp",
+    "alt": "Ảnh {{n}} · {{code}} · {{time}}",
+    "retake": "Chụp lại ảnh {{n}}",
+    "capture": "Chụp ảnh",
+    "captureMore": "Chụp thêm ảnh",
+    "uploading": "Đang tải ảnh lên…",
+    "added": "Đã thêm ảnh {{n}}",
+    "retaken": "Đã chụp lại ảnh {{n}}",
+    "fromLibrary": "Từ thư viện",
+    "camera": {
+      "unavailable": "Chưa mở được camera. Cho phép camera trong cài đặt trình duyệt rồi bấm Thử lại.",
+      "retry": "Thử lại",
+      "library": "Chọn ảnh từ thư viện"
+    },
+    "uploadError": "Chưa tải được ảnh lên.",
+    "tooLarge": "Ảnh lớn hơn {{mb}} MB. Chụp lại hoặc chọn ảnh khác.",
+    "retry": "Thử lại",
+    "loadError": "Không tải được ảnh đã chụp."
+  },
   "audit": {
     "tableLabel": "Bảng nhật ký, mới nhất trước",
     "columns": {
