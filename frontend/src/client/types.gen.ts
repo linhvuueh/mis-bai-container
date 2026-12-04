@@ -1923,6 +1923,73 @@ export type EventKind = 'PLACE' | 'MOVE' | 'REMOVE';
 export type ExitVia = 'VESSEL' | 'GATE';
 
 /**
+ * GatePhotoListOut
+ *
+ * Ảnh của một lượt xe, cũ nhất trước.
+ */
+export type GatePhotoListOut = {
+    /**
+     * Items
+     */
+    items: Array<GatePhotoOut>;
+};
+
+/**
+ * GatePhotoOut
+ *
+ * Một ảnh gate của lượt xe. Không có đường dẫn file: nội dung chỉ tải qua
+ * GET /api/gate/photos/{id}/file (có kiểm quyền).
+ */
+export type GatePhotoOut = {
+    /**
+     * Captured At
+     *
+     * Giờ máy chủ lúc nhận ảnh (UTC), không lấy từ điện thoại.
+     */
+    captured_at: string;
+    /**
+     * Confirmed
+     *
+     * Đã xác nhận làm bằng chứng gate (gắn lúc xác nhận gate-in). Chưa xác nhận thì xóa được và tự xóa sau MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS giờ.
+     */
+    confirmed: boolean;
+    /**
+     * Height
+     *
+     * Chiều cao sau khi mã hóa lại (px).
+     */
+    height: number;
+    /**
+     * Id
+     *
+     * Id ảnh; dùng để tải file hoặc xóa ảnh nháp.
+     */
+    id: number;
+    /**
+     * Size Bytes
+     *
+     * Dung lượng file JPEG đã lưu (byte).
+     */
+    size_bytes: number;
+    /**
+     * CAMERA (chụp bằng camera), LIBRARY (chọn từ thư viện ảnh).
+     */
+    source: PhotoSource;
+    /**
+     * Truck Visit Code
+     *
+     * Mã lượt xe `LX-` của ảnh.
+     */
+    truck_visit_code: string;
+    /**
+     * Width
+     *
+     * Chiều rộng sau khi mã hóa lại (px).
+     */
+    width: number;
+};
+
+/**
  * HealthOut
  *
  * Sức khỏe của các tiến trình worker (AD-12). HTTP 200 khi `status` là OK, 503
@@ -2576,6 +2643,12 @@ export type MetaOut = {
      */
     cutoff_warning_hours: number;
     /**
+     * Gate Photo Max Bytes
+     *
+     * Dung lượng tối đa của một ảnh gate tải lên, byte (setting MIS_GATE_PHOTO_MAX_BYTES); quá thì 400 PHOTO_TOO_LARGE.
+     */
+    gate_photo_max_bytes: number;
+    /**
      * Import Max Bytes
      *
      * Dung lượng tối đa của một file import, byte (setting MIS_IMPORT_MAX_BYTES); quá thì 422 IMPORT_TOO_LARGE.
@@ -2720,6 +2793,13 @@ export type OverviewOptionsOut = {
      */
     vessel_visits: Array<VesselVisitOptionOut>;
 };
+
+/**
+ * PhotoSource
+ *
+ * Nguồn của ảnh: camera của điện thoại hay thư viện ảnh.
+ */
+export type PhotoSource = 'CAMERA' | 'LIBRARY';
 
 /**
  * PositionOut
@@ -5133,6 +5213,112 @@ export type ListGateLanesResponses = {
 };
 
 export type ListGateLanesResponse = ListGateLanesResponses[keyof ListGateLanesResponses];
+
+export type DeleteGatePhotoData = {
+    body?: never;
+    path: {
+        /**
+         * Photo Id
+         */
+        photo_id: number;
+    };
+    query?: never;
+    url: '/api/gate/photos/{photo_id}';
+};
+
+export type DeleteGatePhotoResponses = {
+    /**
+     * No Content
+     */
+    204: void;
+};
+
+export type DeleteGatePhotoResponse = DeleteGatePhotoResponses[keyof DeleteGatePhotoResponses];
+
+export type DownloadGatePhotoData = {
+    body?: never;
+    path: {
+        /**
+         * Photo Id
+         */
+        photo_id: number;
+    };
+    query?: never;
+    url: '/api/gate/photos/{photo_id}/file';
+};
+
+export type DownloadGatePhotoResponses = {
+    /**
+     * File JPEG đã mã hóa lại (không EXIF/GPS); Cache-Control: private, no-store.
+     */
+    200: Blob | File;
+};
+
+export type DownloadGatePhotoResponse = DownloadGatePhotoResponses[keyof DownloadGatePhotoResponses];
+
+export type ListGatePhotosData = {
+    body?: never;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/gate/truck-visits/{code}/photos';
+};
+
+export type ListGatePhotosResponses = {
+    /**
+     * OK
+     */
+    200: GatePhotoListOut;
+};
+
+export type ListGatePhotosResponse = ListGatePhotosResponses[keyof ListGatePhotosResponses];
+
+export type UploadGatePhotoData = {
+    /**
+     * MultiPartBodyParams
+     */
+    body: {
+        /**
+         * File
+         */
+        file: Blob | File;
+        /**
+         * PhotoSource
+         *
+         * Nguồn của ảnh: camera của điện thoại hay thư viện ảnh.
+         */
+        source: 'CAMERA' | 'LIBRARY';
+    };
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/gate/truck-visits/{code}/photos';
+};
+
+export type UploadGatePhotoResponses = {
+    /**
+     * Created
+     */
+    201: GatePhotoOut;
+};
+
+export type UploadGatePhotoResponse = UploadGatePhotoResponses[keyof UploadGatePhotoResponses];
 
 export type GetHealthData = {
     body?: never;

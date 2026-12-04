@@ -179,28 +179,31 @@ Test e2e không dùng tài khoản gốc (bước đặt mật khẩu mới sẽ
 
 ## Sao lưu và khôi phục
 
-Hai script dựa trên lệnh bảo trì PostgreSQL của starter (`compose/production/postgres/maintenance/`: `backup`, `backups`, `restore`, `rmbackup`), chạy trong container `postgres`. Bản sao lưu nằm trong volume `mis_local_postgres_data_backups`, gắn ở `/backups` trong container. Chạy từ gốc repo (Windows: Git Bash) khi stack đang chạy (`dc up -d`). Chỉ sao lưu CSDL local: file đính kèm (`private_files`) thêm ở Epic 5, sao lưu production ở Epic 10.
+Hai script dựa trên lệnh bảo trì PostgreSQL của starter (`compose/production/postgres/maintenance/`: `backup`, `backups`, `restore`, `rmbackup`), chạy trong container `postgres`. Bản sao lưu nằm trong volume `mis_local_postgres_data_backups`, gắn ở `/backups` trong container. Chạy từ gốc repo (Windows: Git Bash) khi stack đang chạy (`dc up -d`). Từ story 5.3, mỗi lần sao lưu gồm cả kho file riêng (volume `mis_local_private_files`, gắn ở `/private_files` trong `django`, `worker-tasks`, `worker-realtime`; ảnh gate): file `backup_<mốc>.private_files.tar.gz` nằm cạnh file CSDL `backup_<mốc>.sql.gz` trong `/backups`, cùng mốc thời gian, và khôi phục cùng lần. Script đọc, ghi volume bằng một container tạm của dịch vụ `django` (`dc run --rm --no-deps`). Chỉ sao lưu local; sao lưu production ở Epic 10.
 
-1. Sao lưu: `bash scripts/backup.sh`. Script chạy `backup` của starter (`pg_dump` nén gzip), lấy tên file từ dòng starter in ra (dạng `backup_<năm>_<tháng>_<ngày>T<giờ>_<phút>_<giây>.sql.gz`, giờ UTC), kiểm file bằng `gzip -t`, rồi in tên file và số tài khoản, số bản ghi nhật ký của CSDL:
+1. Sao lưu: `bash scripts/backup.sh`. Script chạy `backup` của starter (`pg_dump` nén gzip), lấy tên file từ dòng starter in ra (dạng `backup_<năm>_<tháng>_<ngày>T<giờ>_<phút>_<giây>.sql.gz`, giờ UTC), kiểm file bằng `gzip -t`. Ngay sau đó script nén `/private_files` thành `<cùng tên, bỏ .sql.gz>.private_files.tar.gz` trong `/backups`, kiểm bằng `gzip -t` và `tar -t`. CSDL sao lưu trước, kho file sau, nên hai bản lệch nhau đúng khoảng thời gian giữa `pg_dump` và bước nén: ảnh tải lên trong khoảng đó để lại file thừa (không có dòng nào trỏ tới), còn ảnh bị xóa trong khoảng đó (GATE xóa ảnh nháp, `worker-tasks` dọn ảnh nháp quá hạn) có thể để lại dòng trong bản CSDL mà thiếu file trong bản kho. Vì vậy nên sao lưu lúc vắng (không có xe qua cổng). Xong thì in hai tên file, số file của kho, số tài khoản và số bản ghi nhật ký của CSDL:
 
    ```text
-   Bản sao lưu: backup_2026_11_23T09_22_16.sql.gz
+   Bản sao lưu: backup_2026_12_05T09_22_16.sql.gz
+   Bản sao lưu kho file: backup_2026_12_05T09_22_16.private_files.tar.gz (3 file)
    CSDL 'mis': 179 tài khoản, 323 bản ghi nhật ký kiểm toán.
    ```
 
-2. Xem các bản sao lưu: `dc exec postgres backups`. Xóa một bản: `dc exec postgres rmbackup <tên file>`. Chép một bản ra máy: `docker cp mis_local_postgres:/backups/<tên file> .`. `dc down -v` xóa cả volume sao lưu, nên chép ra ngoài những bản cần giữ trước khi chạy lệnh đó.
+2. Xem các bản sao lưu: `dc exec postgres backups`. Xóa một bản: `dc exec postgres rmbackup <tên file>` (xóa cả file `.private_files.tar.gz` cùng mốc: `dc exec postgres rm /backups/<tên file kho>`). Chép một bản ra máy: `docker cp mis_local_postgres:/backups/<tên file> .`. `dc down -v` xóa cả volume sao lưu, nên chép ra ngoài những bản cần giữ trước khi chạy lệnh đó.
 
-3. Khôi phục thử vào một CSDL tạm, không đụng CSDL đang dùng: `bash scripts/restore.sh <tên file> --db mis_restore_check`. Script tạo CSDL tạm nếu chưa có, chạy `restore` của starter vào đó (xóa, tạo lại, nạp bản sao lưu), rồi in số tài khoản và số bản ghi nhật ký của CSDL tạm và của CSDL đang dùng. Xong thì xóa CSDL tạm (kết nối như các script):
+3. Khôi phục thử vào một CSDL tạm, không đụng CSDL đang dùng: `bash scripts/restore.sh <tên file> --db mis_restore_check`. Script tạo CSDL tạm nếu chưa có, chạy `restore` của starter vào đó (xóa, tạo lại, nạp bản sao lưu), rồi in số tài khoản và số bản ghi nhật ký của CSDL tạm và của CSDL đang dùng. Kho file chỉ có một volume dùng chung, nên chế độ này chỉ kiểm bản kho file cùng mốc (`gzip -t`, `tar -t`, in số file), không ghi đè `/private_files`. Xong thì xóa CSDL tạm (kết nối như các script):
 
    ```bash
    dc exec postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" dropdb --host="$POSTGRES_HOST" --port="$POSTGRES_PORT" --username="$POSTGRES_USER" mis_restore_check'
    ```
 
-4. Khôi phục CSDL đang dùng: `bash scripts/restore.sh <tên file>`. Toàn bộ dữ liệu hiện tại bị thay bằng bản sao lưu. Trước đó script tự sao lưu an toàn CSDL đang dùng và in `Bản sao an toàn: <tên file> (hoàn tác: bash scripts/restore.sh <tên file>)`. Rồi script tạm dừng `django` và `worker-tasks` nếu đang chạy (`dropdb` lỗi khi còn kết nối), chạy `restore` của starter, và bật lại đúng các dịch vụ đó (`/start` của `django` chạy `migrate`, `ensure_root_admin`).
+4. Khôi phục CSDL đang dùng: `bash scripts/restore.sh <tên file>`. Toàn bộ dữ liệu hiện tại (CSDL và kho file) bị thay bằng bản sao lưu cùng mốc. Trước đó script tự sao lưu an toàn cả hai và in `Bản sao an toàn: <tên file> và <tên file kho> (hoàn tác: bash scripts/restore.sh <tên file>)`. Rồi script tạm dừng `django`, `worker-tasks`, `worker-realtime` nếu đang chạy (`dropdb` lỗi khi còn kết nối), chạy `restore` của starter, thay nội dung `/private_files` bằng bản kho file (giải nén vào thư mục tạm trong volume trước; lỗi giải nén thì nội dung cũ còn nguyên), và bật lại đúng các dịch vụ đó (`/start` của `django` chạy `migrate`, `ensure_root_admin`). Cuối cùng script in số file của bản kho file và của `/private_files`.
 
-Trước khi đổi gì, script kiểm: tên file chỉ là tên trong `/backups` và file có thật; file nén đọc được (`gzip -t`, vì `restore` của starter xóa CSDL rồi mới giải nén); tên CSDL đúng dạng, không rỗng (`--db=` hay `--db ""` là lỗi cách dùng, không rơi về CSDL đang dùng), không phải CSDL hệ thống (`postgres`, `template0`, `template1`). Sai thì báo lỗi và không đổi gì.
+Trước khi đổi gì, script kiểm: tên file chỉ là tên trong `/backups` và file có thật; file nén đọc được (`gzip -t`, vì `restore` của starter xóa CSDL rồi mới giải nén); bản kho file cùng mốc có thật và đọc được (`gzip -t`, `tar -t`). Bản sao lưu tạo trước story 5.3 không có bản kho file: khôi phục CSDL đang dùng từ bản đó bị từ chối, còn chế độ `--db` (không đụng `/private_files`) chỉ cảnh báo rồi vẫn khôi phục CSDL tạm, nên các bản 23/11 ở dưới vẫn khôi phục thử được; tên CSDL đúng dạng, không rỗng (`--db=` hay `--db ""` là lỗi cách dùng, không rơi về CSDL đang dùng), không phải CSDL hệ thống (`postgres`, `template0`, `template1`). Sai thì báo lỗi và không đổi gì.
 
 Bước nạp dừng ở lỗi SQL đầu tiên và trả mã khác 0 (script đưa cho `psql` của starter một file `PSQLRC` có `\set ON_ERROR_STOP on`). Khi đó script in CSDL đích đang ở đâu: chưa bị đổi (lỗi trước bước xóa), đã xóa mà chưa tạo lại, hoặc đã tạo lại nhưng nạp dở (dữ liệu không đầy đủ). Với CSDL đang dùng, script còn in lệnh lấy lại dữ liệu từ bản sao an toàn và lệnh bật lại các dịch vụ đã dừng. Lỗi của lệnh starter hiện nguyên.
+
+**Khôi phục thử có ảnh (story 5.3, chờ chạy):** _chưa chạy. Cần: stack dựng lại sau story 5.3 (`dc up -d` để `django` và hai worker có volume `/private_files`, đã migrate `gate 0003`), có ít nhất một ảnh gate; chạy `bash scripts/backup.sh`, rồi `bash scripts/restore.sh <tên file> --db mis_restore_check` và (nếu muốn thử cả kho file) `bash scripts/restore.sh <tên file>`; ghi lại tên hai file, số file của kho, số tài khoản và bản ghi nhật ký, và ảnh vẫn mở được qua `GET /api/gate/photos/{id}/file`._
 
 **Kết quả khôi phục thử, 23/11/2026** (CSDL local đang dùng sau các lần chạy e2e):
 

@@ -69,6 +69,12 @@ class MetaOut(Schema):
             "(setting MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS)."
         ),
     )
+    gate_photo_max_bytes: int = Field(
+        description=(
+            "Dung lượng tối đa của một ảnh gate tải lên, byte (setting "
+            "MIS_GATE_PHOTO_MAX_BYTES); quá thì 400 PHOTO_TOO_LARGE."
+        ),
+    )
 
 
 class WorkerHealthOut(Schema):

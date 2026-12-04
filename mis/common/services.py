@@ -72,6 +72,8 @@ class Meta:
     job_deadline_single_seconds: int
     job_deadline_reshuffle_seconds: int
     job_deadline_vessel_batch_seconds: int
+    # Dung lượng tối đa của một ảnh gate tải lên (story 5.3 phần A).
+    gate_photo_max_bytes: int
 
 
 def get_meta() -> Meta:
@@ -90,6 +92,7 @@ def get_meta() -> Meta:
         job_deadline_single_seconds=settings.MIS_JOB_DEADLINE_SINGLE_SECONDS,
         job_deadline_reshuffle_seconds=settings.MIS_JOB_DEADLINE_RESHUFFLE_SECONDS,
         job_deadline_vessel_batch_seconds=settings.MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS,
+        gate_photo_max_bytes=settings.MIS_GATE_PHOTO_MAX_BYTES,
     )
 
 

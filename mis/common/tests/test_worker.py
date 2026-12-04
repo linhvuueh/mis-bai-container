@@ -569,7 +569,7 @@ def test_purge_deletes_idempotency_records_older_than_24_hours():
 
     purged = worker.purge_expired()
 
-    assert purged == worker.Purged(idempotency_records=1, heartbeats=1)
+    assert (purged.idempotency_records, purged.heartbeats) == (1, 1)
     assert list(IdempotencyRecord.objects.values_list("route", flat=True)) == [
         "lock_account/2",
     ]

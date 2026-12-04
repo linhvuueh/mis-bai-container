@@ -197,7 +197,10 @@
       "SHIFT_ASSIGNMENT_CREATE": "Gán RTG theo ca",
       "SHIFT_ASSIGNMENT_DELETE": "Bỏ gán RTG theo ca",
       "LANE_CREATE": "Tạo làn cổng",
-      "OPTIMIZATION_JOB_FALLBACK": "Dùng luật dự phòng"
+      "OPTIMIZATION_JOB_FALLBACK": "Dùng luật dự phòng",
+      "GATE_PHOTO_UPLOAD": "Tải ảnh gate",
+      "GATE_PHOTO_DELETE": "Xóa ảnh gate",
+      "GATE_PHOTO_VIEW_FULL": "Xem ảnh gate"
     },
     "objectTypes": {
       "User": "Tài khoản",
@@ -207,7 +210,8 @@
       "Container": "Container",
       "ShiftAssignment": "Phân công ca",
       "Lane": "Làn cổng",
-      "OptimizationJob": "Job tối ưu"
+      "OptimizationJob": "Job tối ưu",
+      "GatePhoto": "Ảnh gate"
     },
     "fields": {
       "role": "Vai trò",

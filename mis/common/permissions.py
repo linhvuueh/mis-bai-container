@@ -192,6 +192,14 @@ PERMISSIONS: dict[str, Rule] = {
     "select_gate_lane": frozenset({Role.GATE}),
     # Danh sách làn cho trang chọn làn (story 5.1 phần A); chỉ GATE.
     "list_gate_lanes": frozenset({Role.GATE}),
+    # FR-07, NFR-17 (PRD §6; story 5.3 phần A): ảnh gate. Tải lên và xóa ảnh nháp chỉ
+    # GATE; liệt kê ảnh của lượt và tải file ảnh: GATE, Điều độ/Quản trị (tải file ghi
+    # nhật ký "xem đầy đủ"). Quản lý không thấy ảnh [GIẢ ĐỊNH]; Khách hàng, Lái RTG
+    # không có quyền.
+    "upload_gate_photo": frozenset({Role.GATE}),
+    "delete_gate_photo": frozenset({Role.GATE}),
+    "list_gate_photos": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
+    "download_gate_photo": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
 }
 
 

@@ -23,6 +23,7 @@ from mis.containers.tests.factories import create_container
 from mis.gate import models
 from mis.gate.models import GateTransaction
 from mis.gate.models import TruckVisit
+from mis.gate.rules import photos as photo_rules
 from mis.gate.rules import transaction as rules
 from mis.identity.tests.factories import UserFactory
 
@@ -46,6 +47,8 @@ def test_model_literals_match_the_rules():
     assert max(map(len, visit_rules.IMDG_CLASSES)) == models.IMDG_CLASS_MAX_LENGTH
     assert visit_rules.MIN_TEMPERATURE_C == models.MIN_TEMPERATURE_C
     assert visit_rules.MAX_TEMPERATURE_C == models.MAX_TEMPERATURE_C
+    assert tuple(photo_rules.PhotoSource) == models.PHOTO_SOURCES
+    assert photo_rules.STORAGE_NAME_MAX_LENGTH == models.PHOTO_STORAGE_NAME_MAX_LENGTH
 
 
 def create_row(**values: Any) -> GateTransaction:

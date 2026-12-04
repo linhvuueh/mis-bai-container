@@ -11,11 +11,13 @@ PyYAML khai báo trong nhóm `dev` của pyproject.toml.
 from __future__ import annotations
 
 from pathlib import Path
+from pathlib import PurePosixPath
 
 import pytest
 import yaml
 
 COMPOSE_FILE = Path(__file__).resolve().parent.parent / "docker-compose.local.yml"
+PRODUCTION_COMPOSE_FILE = COMPOSE_FILE.with_name("docker-compose.production.yml")
 DJANGO_ENV = "./.envs/.local/.django"
 POSTGRES_ENV = "./.envs/.local/.postgres"
 
@@ -56,3 +58,66 @@ def test_every_env_file_is_required():
     ]
 
     assert optional == [], f"env_file không được để required: false -> {optional}"
+
+
+# Story 5.3 phần A: kho file riêng (STORAGES["private"]) trên một volume tên, mount cùng
+# đường dẫn vào mọi dịch vụ chạy code Django (máy chủ và hai worker), ngoài MEDIA_ROOT
+# (mis/media) và ngoài cây repo (/app).
+PRIVATE_FILES_VOLUME = "mis_local_private_files"
+PRIVATE_FILES_PATH = "/private_files"
+DJANGO_SERVICES = ("django", "worker-tasks", "worker-realtime")
+
+
+def _named_volume_targets(service: dict) -> dict[str, str]:
+    """Volume tên -> đường dẫn mount, từ cú pháp ngắn `nguồn:đích[:tùy chọn]`."""
+    targets = {}
+    for entry in service.get("volumes", []):
+        if isinstance(entry, dict):
+            targets[entry["source"]] = entry["target"]
+            continue
+        source, target = entry.split(":")[:2]
+        targets[source] = target
+    return targets
+
+
+def test_private_files_volume_is_declared():
+    compose = yaml.safe_load(COMPOSE_FILE.read_text(encoding="utf-8"))
+
+    assert PRIVATE_FILES_VOLUME in compose["volumes"]
+
+
+@pytest.mark.parametrize("service_name", DJANGO_SERVICES)
+def test_django_services_mount_private_files_at_the_same_path(service_name):
+    targets = _named_volume_targets(_services()[service_name])
+
+    assert targets.get(PRIVATE_FILES_VOLUME) == PRIVATE_FILES_PATH
+
+
+def test_private_files_path_is_outside_media_root_and_the_repo():
+    """Repo bind mount ở /app (MEDIA_ROOT là /app/mis/media trong container)."""
+    path = PurePosixPath(PRIVATE_FILES_PATH)
+    repo = PurePosixPath(_repo_mount_target(_services()["django"]))
+
+    assert not path.is_relative_to(repo)
+    assert not path.is_relative_to(repo / "mis" / "media")
+
+
+def _repo_mount_target(service: dict) -> str:
+    """Đích của bind mount cây repo (`.:/app:z`)."""
+    for entry in service.get("volumes", []):
+        if isinstance(entry, str) and entry.startswith(".:"):
+            return entry.split(":")[1]
+    msg = "Dịch vụ không bind mount cây repo."
+    raise AssertionError(msg)
+
+
+def test_production_django_mounts_a_named_volume_at_private_files():
+    compose = yaml.safe_load(PRODUCTION_COMPOSE_FILE.read_text(encoding="utf-8"))
+    targets = _named_volume_targets(compose["services"]["django"])
+
+    named = {
+        source
+        for source, target in targets.items()
+        if target == PRIVATE_FILES_PATH and source in compose["volumes"]
+    }
+    assert named, "django production phải mount một volume tên tại /private_files"

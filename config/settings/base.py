@@ -186,6 +186,28 @@ MEDIA_ROOT = str(APPS_DIR / "media")
 # https://docs.djangoproject.com/en/dev/ref/settings/#media-url
 MEDIA_URL = "/media/"
 
+# STORAGES
+# ------------------------------------------------------------------------------
+# https://docs.djangoproject.com/en/dev/ref/settings/#storages
+# `private` (story 5.3 phần A): kho file riêng (ảnh gate, FR-07, NFR-17) trên volume
+# `private_files`, mount vào `django`, `worker-tasks`, `worker-realtime` ở cùng đường dẫn
+# (mặc định /private_files). Nằm ngoài MEDIA_ROOT, STATIC_ROOT và cây repo, không có URL
+# công khai (`base_url` rỗng): file chỉ ra ngoài qua API có kiểm quyền
+# (GET /api/gate/photos/{id}/file). Không dùng FileField/ImageField gắn kho mặc định.
+MIS_PRIVATE_FILES_ROOT = env("MIS_PRIVATE_FILES_ROOT", default="/private_files")
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+    "private": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+        "OPTIONS": {"location": MIS_PRIVATE_FILES_ROOT, "base_url": ""},
+    },
+}
+
 # TEMPLATES
 # ------------------------------------------------------------------------------
 # https://docs.djangoproject.com/en/dev/ref/settings/#templates
@@ -419,3 +441,12 @@ MIS_IMPORT_COMMIT_BATCH = 200
 # File tải lên nhỏ hơn số này nằm trong bộ nhớ, không ghi ra file tạm trên đĩa: file
 # import hợp lệ không bao giờ chạm đĩa (mặc định của Django là 2,5 MB).
 FILE_UPLOAD_MAX_MEMORY_SIZE = MIS_IMPORT_MAX_BYTES + 64 * 1024
+# Ảnh gate (story 5.3 phần A, FR-07; mis/gate/rules/photos.py): file tải lên tối đa
+# MIS_GATE_PHOTO_MAX_BYTES, quá thì 400 PHOTO_TOO_LARGE (SPA đọc qua GET /api/meta,
+# `gate_photo_max_bytes`). Máy chủ luôn mã hóa lại thành JPEG không EXIF/GPS, cạnh dài
+# tối đa MIS_GATE_PHOTO_MAX_EDGE_PX. Ảnh chưa xác nhận (chưa gắn vào gate-in) tạo quá
+# MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS giờ thì `worker-tasks` xóa cả dòng lẫn file
+# (`purge_expired`, theo giờ CSDL) [GIẢ ĐỊNH].
+MIS_GATE_PHOTO_MAX_BYTES = 10 * 1024 * 1024
+MIS_GATE_PHOTO_MAX_EDGE_PX = 1600
+MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS = 24

@@ -46,21 +46,52 @@ Làn cổng đang chọn (story 5.1 phần A), GATE:
   None). `reporting.services.get_me` gọi cho vai trò GATE.
 Đăng xuất xóa phiên nên xóa luôn làn đang chọn.
 
+Ảnh gate (story 5.3 phần A). File nằm trong kho riêng `STORAGES["private"]` (volume
+`private_files`, không URL công khai), chỉ ra ngoài qua `open_photo_file`. Ghi file
+không chạy lại được nên luôn nằm ngoài transaction của `@entrypoint`; xóa file chỉ chạy
+sau commit (`transaction.on_commit`):
+- `read_photo_upload`: đọc file tải lên, quá `MIS_GATE_PHOTO_MAX_BYTES` thì 400
+  `PHOTO_TOO_LARGE`; trả byte và sha256 (cho `request_hash` của Idempotency-Key).
+- `upload_photo` (GATE): mã hóa lại ảnh (`gate/rules/photos.py`), ghi file, rồi gọi vỏ
+  `create_photo` (lõi `create_photo_core`) kèm Idempotency-Key; lỗi hoặc gửi lại cùng
+  key thì xóa file vừa ghi. Lượt phải `APPROVED` hoặc `GATED_IN`.
+- `list_photos` (GATE, Điều độ/Quản trị): ảnh của một lượt, không ghi nhật ký.
+- `open_photo_file` (lõi `open_photo_file_core`; GATE, Điều độ/Quản trị): nội dung
+  JPEG; ghi nhật ký "xem đầy đủ" trừ khi người tải lên xem ảnh nháp của mình.
+- `delete_photo` (lõi `delete_photo_core`, GATE): xóa ảnh chưa xác nhận.
+- `purge_unconfirmed_photos` (hàm lõi): `worker-tasks` xóa ảnh chưa xác nhận quá
+  `MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS` giờ (đăng ký qua `common.purges`).
+Gắn ảnh chính thức lúc xác nhận gate-in thuộc story 5.4. Nhật ký chỉ có `photo_id`,
+`truck_visit` (mã `LX-`), `source`: không biển số, tên tài xế hay đường dẫn file.
+
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
 """
 
 from __future__ import annotations
 
+import hashlib
+import logging
 from dataclasses import dataclass
+from dataclasses import field
+from datetime import timedelta
+from functools import partial
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Protocol
 from typing import assert_never
+from uuid import uuid4
 
 from django.conf import settings
+from django.core.files.base import ContentFile
+from django.core.files.storage import storages
 from django.db import IntegrityError
 from django.db import transaction
+from django.db.models import DateTimeField
+from django.db.models import ExpressionWrapper
 from django.db.models import F
+from django.db.models import Value
+from django.db.models.functions import Now
 from django.utils import timezone
 
 from mis.audit import services as audit_services
@@ -84,12 +115,15 @@ from mis.containers.rules.visit import CustomsStatus
 from mis.containers.rules.visit import Stage
 from mis.containers.rules.visit import VisitPurpose
 from mis.gate.models import OPEN_TRANSACTION_UNIQUE
+from mis.gate.models import GatePhoto
 from mis.gate.models import GateTransaction
 from mis.gate.models import TruckVisit
 from mis.gate.rules import facts as facts_rules
+from mis.gate.rules import photos as photo_rules
 from mis.gate.rules import transaction as rules
 from mis.gate.rules.facts import ResolveAlert
 from mis.gate.rules.facts import SetCustoms
+from mis.gate.rules.photos import PhotoSource
 from mis.gate.rules.transaction import TransactionKind
 from mis.gate.rules.transaction import TransactionOrdering
 from mis.gate.rules.transaction import TransactionStatus
@@ -104,13 +138,18 @@ if TYPE_CHECKING:
     from decimal import Decimal
 
     from django.contrib.sessions.backends.base import SessionBase
+    from django.core.files.storage import Storage
     from django.db.models import OrderBy
     from django.db.models import QuerySet
 
     from mis.common.actors import Actor
+    from mis.common.idempotency import Idempotency
+    from mis.common.idempotency import Reply
     from mis.containers.models import Container
     from mis.containers.rules.eligibility import HoldReason
     from mis.gate.rules.facts import FactChange
+
+logger = logging.getLogger(__name__)
 
 ACTION_GATE_TRANSACTION_CREATE = "GATE_TRANSACTION_CREATE"
 ACTION_GATE_TRANSACTION_APPROVE = "GATE_TRANSACTION_APPROVE"
@@ -1023,3 +1062,361 @@ def current_lane(session: SessionBase) -> catalog_services.LaneView | None:
     if not isinstance(code, str):
         return None
     return catalog_services.find_lane(code)
+
+
+# ---------------------------------------------------------------------------
+# Ảnh gate và kho file riêng (FR-07, NFR-17; story 5.3 phần A). File nằm trong
+# `STORAGES["private"]`, chỉ ra ngoài qua `open_photo_file` (API có kiểm quyền).
+# ---------------------------------------------------------------------------
+
+ACTION_GATE_PHOTO_UPLOAD = "GATE_PHOTO_UPLOAD"
+ACTION_GATE_PHOTO_DELETE = "GATE_PHOTO_DELETE"
+ACTION_GATE_PHOTO_VIEW_FULL = "GATE_PHOTO_VIEW_FULL"
+AUDIT_OBJECT_GATE_PHOTO = "GatePhoto"
+PRIVATE_STORAGE = "private"
+PHOTO_CONTENT_TYPE = "image/jpeg"
+
+
+class PhotoUploadFile(Protocol):
+    """File ảnh tải lên (`UploadedFile` của Django)."""
+
+    @property
+    def size(self) -> int | None: ...
+
+    def read(self) -> bytes: ...
+
+
+@dataclass(frozen=True, slots=True)
+class PhotoUpload:
+    """Byte ảnh người dùng gửi (đã qua kiểm dung lượng) và sha256 của chúng, dùng cho
+    `request_hash` của Idempotency-Key. Byte này không bao giờ được lưu nguyên."""
+
+    data: bytes = field(repr=False)
+    sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class StoredPhoto:
+    """File đã mã hóa lại và ghi vào kho riêng, chờ ghi dòng GatePhoto."""
+
+    storage_name: str
+    width: int
+    height: int
+    size_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class GatePhotoView:
+    """Một ảnh gate cho API: không có tên file trong kho, không có người tải lên."""
+
+    id: int
+    truck_visit_code: str
+    source: PhotoSource
+    captured_at: datetime
+    confirmed: bool
+    width: int
+    height: int
+    size_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
+class PhotoFile:
+    """Nội dung file JPEG của một ảnh, cho endpoint tải file."""
+
+    content: bytes = field(repr=False)
+    file_name: str
+    content_type: str = PHOTO_CONTENT_TYPE
+
+
+def _private_storage() -> Storage:
+    return storages[PRIVATE_STORAGE]
+
+
+def _remove_file(storage_name: str) -> None:
+    """Xóa một file của kho riêng; file không còn thì thôi. Lỗi chỉ ghi log (không kèm
+    đường dẫn file, NFR-17), không ném: dọn file không được che lỗi gốc hay làm hỏng
+    commit đã xong."""
+    try:
+        _private_storage().delete(storage_name)
+    except OSError:
+        logger.exception("Không xóa được một file ảnh trong kho riêng.")
+
+
+def _remove_file_on_commit(storage_name: str) -> None:
+    """Xóa file sau khi transaction hiện tại commit (rollback thì file còn nguyên)."""
+    transaction.on_commit(partial(_remove_file, storage_name), robust=True)
+
+
+def _photo_view(photo: GatePhoto, truck_visit_code: str) -> GatePhotoView:
+    return GatePhotoView(
+        id=photo.pk,
+        truck_visit_code=truck_visit_code,
+        source=PhotoSource(photo.source),
+        captured_at=photo.captured_at,
+        confirmed=photo.confirmed_at is not None,
+        width=photo.width,
+        height=photo.height,
+        size_bytes=photo.size_bytes,
+    )
+
+
+def _photo_ref(photo: GatePhoto, truck_visit_code: str) -> photo_rules.PhotoRef:
+    return photo_rules.PhotoRef(
+        photo_id=photo.pk,
+        truck_visit=truck_visit_code,
+        source=PhotoSource(photo.source),
+    )
+
+
+def _record_photo(
+    actor: Actor,
+    photo: GatePhoto,
+    truck_visit_code: str,
+    *,
+    action: str,
+    before: bool = False,
+) -> None:
+    """Nhật ký ảnh: `object_code` là mã lượt `LX-`; `after` (hoặc `before` khi xóa)
+    chỉ có `photo_id`, `truck_visit`, `source`."""
+    state = photo_rules.photo_audit(_photo_ref(photo, truck_visit_code))
+    audit_services.record(
+        actor,
+        action=action,
+        object_type=AUDIT_OBJECT_GATE_PHOTO,
+        object_id=photo.pk,
+        object_code=truck_visit_code,
+        before=state if before else None,
+        after=None if before else state,
+    )
+
+
+def read_photo_upload(upload: PhotoUploadFile) -> PhotoUpload:
+    """Đọc file ảnh tải lên. Quá `MIS_GATE_PHOTO_MAX_BYTES` thì 400 `PHOTO_TOO_LARGE`
+    (kiểm dung lượng khai báo trước khi đọc vào bộ nhớ, rồi kiểm lại số byte đọc
+    được). Không ghi gì."""
+    max_bytes = settings.MIS_GATE_PHOTO_MAX_BYTES
+    too_large = DomainError(
+        ErrorCode.PHOTO_TOO_LARGE,
+        photo_rules.too_large_message(max_bytes),
+    )
+    if photo_rules.is_too_large(upload.size, max_bytes):
+        raise too_large
+    data = upload.read()
+    if photo_rules.is_too_large(len(data), max_bytes):
+        raise too_large
+    return PhotoUpload(data=data, sha256=hashlib.sha256(data).hexdigest())
+
+
+def _lock_truck_visit(code: str) -> TruckVisit:
+    """Khóa dòng lượt xe theo mã `LX-` (bỏ khoảng trắng, không phân biệt hoa thường;
+    bước `gate` của thứ tự khóa toàn cục): không có thì 404 `NOT_FOUND`."""
+    wanted = rules.normalize_truck_visit_code(code)
+    visit = TruckVisit.objects.select_for_update().filter(code=wanted).first()
+    if visit is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return visit
+
+
+def create_photo_core(
+    actor: Actor,
+    code: str,
+    source: PhotoSource,
+    stored: StoredPhoto,
+) -> GatePhotoView:
+    """Ghi dòng GatePhoto chưa xác nhận cho file đã nằm trong kho riêng (`stored`).
+
+    Khóa lượt xe (không có: 404); lượt không ở `APPROVED`/`GATED_IN` thì 409
+    `TRUCK_VISIT_NOT_OPEN`. `captured_at` là giờ máy chủ lúc nhận. Ghi nhật ký
+    `GATE_PHOTO_UPLOAD`. Không đụng file: `upload_photo` ghi file trước và dọn file
+    khi lời gọi này lỗi.
+    """
+    require_transaction()
+    if actor.id is None:
+        raise DomainError(ErrorCode.PERMISSION_DENIED)
+    visit = _lock_truck_visit(code)
+    if not photo_rules.accepts_photos(TruckVisitStatus(visit.status)):
+        raise DomainError(ErrorCode.TRUCK_VISIT_NOT_OPEN, photo_rules.NOT_OPEN_MESSAGE)
+    photo = GatePhoto.objects.create(
+        truck_visit=visit,
+        storage_name=stored.storage_name,
+        source=PhotoSource(source).value,
+        captured_at=timezone.now(),
+        uploaded_by_id=actor.id,
+        width=stored.width,
+        height=stored.height,
+        size_bytes=stored.size_bytes,
+    )
+    _record_photo(actor, photo, visit.code, action=ACTION_GATE_PHOTO_UPLOAD)
+    return _photo_view(photo, visit.code)
+
+
+@entrypoint
+def create_photo(
+    actor: Actor,
+    code: str,
+    source: PhotoSource,
+    stored: StoredPhoto,
+) -> GatePhotoView:
+    """Vỏ `@entrypoint` của `create_photo_core`; chỉ `upload_photo` gọi."""
+    return create_photo_core(actor, code, source, stored)
+
+
+def upload_photo(
+    idempotency: Idempotency[GatePhotoView],
+    actor: Actor,
+    code: str,
+    source: PhotoSource,
+    upload: PhotoUpload,
+) -> Reply:
+    """GATE tải một ảnh cho lượt xe (POST /api/gate/truck-visits/{code}/photos).
+
+    Ngoài transaction (ghi file không chạy lại được, nên không nằm trong `@entrypoint`):
+    1. mã hóa lại ảnh (`photo_rules.reencode`: xoay theo EXIF, RGB, cạnh dài tối đa
+       `MIS_GATE_PHOTO_MAX_EDGE_PX`, JPEG không EXIF/GPS/ICC); không phải ảnh đọc được
+       thì 400 `INVALID_IMAGE`, chưa ghi gì;
+    2. ghi file vào kho riêng, tên `gate-photos/<yyyy>/<mm>/<uuid4>.jpg`;
+    3. gọi `create_photo` kèm Idempotency-Key (`create_photo.idempotent`).
+    Bước 3 ném lỗi (lỗi nghiệp vụ, lỗi CSDL) thì xóa file vừa ghi rồi ném tiếp. Bước 3
+    là lần gửi lại cùng key (`Reply.replayed`: trả ảnh đã tạo lần trước) thì cũng xóa
+    file vừa ghi. Bảo đảm: mọi lỗi ném ra trong tiến trình và mọi lần gửi lại đều dọn
+    file ngay trong tiến trình. Không bảo đảm: tiến trình bị giết hẳn (SIGKILL, mất
+    điện) giữa lúc ghi file và lúc commit, hoặc lệnh xóa file lỗi (`_remove_file` chỉ
+    ghi log), vẫn để lại file mồ côi không có dòng GatePhoto nào trỏ tới.
+    """
+    try:
+        encoded = photo_rules.reencode(
+            upload.data,
+            settings.MIS_GATE_PHOTO_MAX_EDGE_PX,
+        )
+    except photo_rules.InvalidImage:
+        raise DomainError(
+            ErrorCode.INVALID_IMAGE,
+            photo_rules.INVALID_IMAGE_MESSAGE,
+        ) from None
+    storage_name = _private_storage().save(
+        photo_rules.storage_name(timezone.now(), uuid4()),
+        ContentFile(encoded.data),
+    )
+    stored = StoredPhoto(
+        storage_name=storage_name,
+        width=encoded.width,
+        height=encoded.height,
+        size_bytes=len(encoded.data),
+    )
+    try:
+        reply = create_photo.idempotent(idempotency, actor, code, source, stored)
+    except BaseException:
+        _remove_file(storage_name)
+        raise
+    if reply.replayed:
+        _remove_file(storage_name)
+    return reply
+
+
+def list_photos(actor: Actor, code: str) -> list[GatePhotoView]:
+    """Mọi ảnh của lượt xe (đã và chưa xác nhận), cũ nhất trước. Lượt không có: 404
+    `NOT_FOUND`. Chỉ đọc, không ghi nhật ký (danh sách không phải "xem đầy đủ")."""
+    wanted = rules.normalize_truck_visit_code(code)
+    visit = TruckVisit.objects.filter(code=wanted).first()
+    if visit is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    photos = GatePhoto.objects.filter(truck_visit=visit).order_by("captured_at", "id")
+    return [_photo_view(photo, visit.code) for photo in photos]
+
+
+def open_photo_file_core(actor: Actor, photo_id: int) -> PhotoFile:
+    """Đọc file JPEG của một ảnh. Ảnh không có (hoặc file không còn trong kho): 404
+    `NOT_FOUND`.
+
+    Ghi nhật ký `GATE_PHOTO_VIEW_FULL` ("xem đầy đủ"), trừ khi chính người tải lên
+    xem ảnh chưa xác nhận của mình (bước Ảnh hiện ảnh vừa chụp). Đọc file không có tác
+    dụng phụ nên chạy được trong `@entrypoint`.
+    """
+    require_transaction()
+    photo = GatePhoto.objects.select_related("truck_visit").filter(pk=photo_id).first()
+    if photo is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    try:
+        with _private_storage().open(photo.storage_name, "rb") as handle:
+            content = handle.read()
+    except FileNotFoundError:
+        raise DomainError(ErrorCode.NOT_FOUND) from None
+    own_draft = photo.confirmed_at is None and photo.uploaded_by_id == actor.id
+    if not own_draft:
+        _record_photo(
+            actor,
+            photo,
+            photo.truck_visit.code,
+            action=ACTION_GATE_PHOTO_VIEW_FULL,
+        )
+    return PhotoFile(content=content, file_name=f"anh-gate-{photo.pk}.jpg")
+
+
+@entrypoint
+def open_photo_file(actor: Actor, photo_id: int) -> PhotoFile:
+    """Vỏ `@entrypoint` của `open_photo_file_core` (GET /api/gate/photos/{id}/file)."""
+    return open_photo_file_core(actor, photo_id)
+
+
+def delete_photo_core(actor: Actor, photo_id: int) -> None:
+    """GATE xóa một ảnh chưa xác nhận: khóa dòng ảnh (không có: 404), đã xác nhận thì
+    409 `PHOTO_CONFIRMED`. Dòng mất ngay, file mất sau commit (`on_commit`; rollback
+    thì file còn nguyên). Ghi nhật ký `GATE_PHOTO_DELETE`."""
+    require_transaction()
+    photo = (
+        GatePhoto.objects.select_for_update(of=("self",))
+        .select_related("truck_visit")
+        .filter(pk=photo_id)
+        .first()
+    )
+    if photo is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if photo.confirmed_at is not None:
+        raise DomainError(ErrorCode.PHOTO_CONFIRMED, photo_rules.CONFIRMED_MESSAGE)
+    truck_visit_code = photo.truck_visit.code
+    storage_name = photo.storage_name
+    _record_photo(
+        actor,
+        photo,
+        truck_visit_code,
+        action=ACTION_GATE_PHOTO_DELETE,
+        before=True,
+    )
+    photo.delete()
+    _remove_file_on_commit(storage_name)
+
+
+@entrypoint
+def delete_photo(actor: Actor, photo_id: int) -> None:
+    """Vỏ `@entrypoint` của `delete_photo_core` (DELETE /api/gate/photos/{id})."""
+    delete_photo_core(actor, photo_id)
+
+
+def purge_unconfirmed_photos() -> int:
+    """Xóa ảnh chưa xác nhận tạo cách đây hơn `MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS`
+    giờ (theo giờ CSDL): dòng xóa trong transaction của người gọi, file xóa sau commit.
+    Trả số ảnh đã xóa.
+
+    Hàm lõi: `worker-tasks` gọi trong `common.worker.purge_expired` (đăng ký ở
+    `GateConfig.ready()` qua `common.purges`). Bỏ qua dòng đang bị khóa (`SKIP
+    LOCKED`, vd. đang được xác nhận ở gate-in): lần dọn sau xét lại.
+    """
+    require_transaction()
+    ttl = timedelta(hours=settings.MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS)
+    expired = list(
+        GatePhoto.objects.select_for_update(skip_locked=True)
+        .filter(
+            confirmed_at__isnull=True,
+            created_at__lt=ExpressionWrapper(
+                Now() - Value(ttl),
+                output_field=DateTimeField(),
+            ),
+        )
+        .values_list("pk", "storage_name"),
+    )
+    if not expired:
+        return 0
+    GatePhoto.objects.filter(pk__in=[pk for pk, _ in expired]).delete()
+    for _, storage_name in expired:
+        _remove_file_on_commit(storage_name)
+    return len(expired)

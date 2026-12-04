@@ -77,6 +77,10 @@ class ErrorCode(StrEnum):
     #   không đổi gì.
     # - TARGET_NOT_ACKED (story 4.8 phần A): Lái RTG bấm "Hoàn thành" khi ô đích của
     #   lệnh đã đổi mà chưa bấm "Đã xem" (`target_change` còn); 409, không đổi gì.
+    # - TRUCK_VISIT_NOT_OPEN, PHOTO_CONFIRMED (story 5.3 phần A): lượt xe không nhận
+    #   ảnh ở trạng thái hiện tại (chỉ APPROVED, GATED_IN); xóa ảnh đã xác nhận làm
+    #   bằng chứng gate; 409. INVALID_IMAGE, PHOTO_TOO_LARGE: file tải lên không giải mã
+    #   được thành ảnh, hoặc vượt MIS_GATE_PHOTO_MAX_BYTES; 400.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
     TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
@@ -94,6 +98,10 @@ class ErrorCode(StrEnum):
     ORDER_BLOCKED = "ORDER_BLOCKED"
     ORDER_WAITING = "ORDER_WAITING"
     TARGET_NOT_ACKED = "TARGET_NOT_ACKED"
+    TRUCK_VISIT_NOT_OPEN = "TRUCK_VISIT_NOT_OPEN"
+    PHOTO_CONFIRMED = "PHOTO_CONFIRMED"
+    INVALID_IMAGE = "INVALID_IMAGE"
+    PHOTO_TOO_LARGE = "PHOTO_TOO_LARGE"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -157,6 +165,12 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ),
     ErrorCode.ORDER_WAITING: "Lệnh còn chờ một lệnh khác hoàn thành trước.",
     ErrorCode.TARGET_NOT_ACKED: 'Ô đích đã đổi. Bấm "Đã xem" trước khi hoàn thành.',
+    ErrorCode.TRUCK_VISIT_NOT_OPEN: (
+        "Lượt xe này không nhận ảnh ở trạng thái hiện tại."
+    ),
+    ErrorCode.PHOTO_CONFIRMED: "Ảnh đã được xác nhận làm bằng chứng, không xóa được.",
+    ErrorCode.INVALID_IMAGE: "File không phải ảnh đọc được. Chọn ảnh khác.",
+    ErrorCode.PHOTO_TOO_LARGE: "Ảnh vượt dung lượng cho phép.",
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -202,6 +216,10 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.ORDER_BLOCKED: HTTPStatus.CONFLICT,
     ErrorCode.ORDER_WAITING: HTTPStatus.CONFLICT,
     ErrorCode.TARGET_NOT_ACKED: HTTPStatus.CONFLICT,
+    ErrorCode.TRUCK_VISIT_NOT_OPEN: HTTPStatus.CONFLICT,
+    ErrorCode.PHOTO_CONFIRMED: HTTPStatus.CONFLICT,
+    ErrorCode.INVALID_IMAGE: HTTPStatus.BAD_REQUEST,
+    ErrorCode.PHOTO_TOO_LARGE: HTTPStatus.BAD_REQUEST,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 

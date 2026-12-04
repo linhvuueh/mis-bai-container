@@ -67,6 +67,12 @@ export const ErrorCode = {
   // Cabin (story 4.8 phần A, 409): Lái RTG bấm "Hoàn thành" khi ô đích đã đổi mà chưa bấm "Đã xem";
   // câu của máy chủ: 'Ô đích đã đổi. Bấm "Đã xem" trước khi hoàn thành.', lệnh không đổi.
   TARGET_NOT_ACKED: 'TARGET_NOT_ACKED',
+  // Ảnh gate (story 5.3 phần A): lượt xe không nhận ảnh ở trạng thái hiện tại, xóa ảnh đã xác
+  // nhận (409); file không phải ảnh đọc được, ảnh vượt `gate_photo_max_bytes` (400).
+  TRUCK_VISIT_NOT_OPEN: 'TRUCK_VISIT_NOT_OPEN',
+  PHOTO_CONFIRMED: 'PHOTO_CONFIRMED',
+  INVALID_IMAGE: 'INVALID_IMAGE',
+  PHOTO_TOO_LARGE: 'PHOTO_TOO_LARGE',
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',

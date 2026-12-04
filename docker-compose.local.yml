@@ -3,6 +3,10 @@ volumes:
   mis_local_postgres_data_backups: {}
   mis_local_frontend_node_modules: {}
   mis_local_npm_cache: {}
+  # Kho file riêng (ảnh gate, story 5.3 phần A): STORAGES["private"] ở /private_files,
+  # ngoài cây repo và MEDIA_ROOT. Sao lưu, khôi phục cùng CSDL (scripts/backup.sh,
+  # scripts/restore.sh).
+  mis_local_private_files: {}
 
 
 # Thiếu .envs/.local/.django hoặc .envs/.local/.postgres thì compose dừng ngay
@@ -18,6 +22,7 @@ services:
       - postgres
     volumes:
       - .:/app:z
+      - mis_local_private_files:/private_files
     env_file:
       - ./.envs/.local/.django
       - ./.envs/.local/.postgres
@@ -42,6 +47,7 @@ services:
       - django
     volumes:
       - .:/app:z
+      - mis_local_private_files:/private_files
     env_file:
       - ./.envs/.local/.django
       - ./.envs/.local/.postgres
@@ -67,6 +73,7 @@ services:
       - django
     volumes:
       - .:/app:z
+      - mis_local_private_files:/private_files
     env_file:
       - ./.envs/.local/.django
       - ./.envs/.local/.postgres

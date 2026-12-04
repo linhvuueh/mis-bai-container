@@ -66,6 +66,10 @@ COPY --from=python-build-stage --chown=django:django ${APP_HOME} ${APP_HOME}
 # explicitly create the media folder and make django its owner (nginx serves it, django writes uploads)
 RUN mkdir -p ${APP_HOME}/mis/media \
   && chown django:django ${APP_HOME}/mis/media
+# private file store (story 5.3, STORAGES["private"]): a named volume mounted here copies
+# this owner on first use, so the non-root django user can write gate photos
+RUN mkdir -p /private_files \
+  && chown django:django /private_files
 
 # make django owner of the WORKDIR directory as well.
 RUN chown django:django ${APP_HOME}

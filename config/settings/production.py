@@ -2,6 +2,7 @@
 from .base import *  # noqa: F403
 from .base import DATABASES
 from .base import INSTALLED_APPS
+from .base import MIS_PRIVATE_FILES_ROOT
 from .base import env
 
 # GENERAL
@@ -55,6 +56,12 @@ STORAGES = {
     },
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+    # Kho file riêng (story 5.3 phần A): volume `production_private_files`, không URL
+    # công khai; xem config/settings/base.py.
+    "private": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+        "OPTIONS": {"location": MIS_PRIVATE_FILES_ROOT, "base_url": ""},
     },
 }
 

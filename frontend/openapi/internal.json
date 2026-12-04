@@ -2797,6 +2797,80 @@
         "title": "ExitVia",
         "type": "string"
       },
+      "GatePhotoListOut": {
+        "description": "Ảnh của một lượt xe, cũ nhất trước.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GatePhotoOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "GatePhotoListOut",
+        "type": "object"
+      },
+      "GatePhotoOut": {
+        "description": "Một ảnh gate của lượt xe. Không có đường dẫn file: nội dung chỉ tải qua\nGET /api/gate/photos/{id}/file (có kiểm quyền).",
+        "properties": {
+          "captured_at": {
+            "description": "Giờ máy chủ lúc nhận ảnh (UTC), không lấy từ điện thoại.",
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "confirmed": {
+            "description": "Đã xác nhận làm bằng chứng gate (gắn lúc xác nhận gate-in). Chưa xác nhận thì xóa được và tự xóa sau MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS giờ.",
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "height": {
+            "description": "Chiều cao sau khi mã hóa lại (px).",
+            "title": "Height",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Id ảnh; dùng để tải file hoặc xóa ảnh nháp.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "size_bytes": {
+            "description": "Dung lượng file JPEG đã lưu (byte).",
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PhotoSource",
+            "description": "CAMERA (chụp bằng camera), LIBRARY (chọn từ thư viện ảnh)."
+          },
+          "truck_visit_code": {
+            "description": "Mã lượt xe `LX-` của ảnh.",
+            "title": "Truck Visit Code",
+            "type": "string"
+          },
+          "width": {
+            "description": "Chiều rộng sau khi mã hóa lại (px).",
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "truck_visit_code",
+          "source",
+          "captured_at",
+          "confirmed",
+          "width",
+          "height",
+          "size_bytes"
+        ],
+        "title": "GatePhotoOut",
+        "type": "object"
+      },
       "HealthOut": {
         "description": "Sức khỏe của các tiến trình worker (AD-12). HTTP 200 khi `status` là OK, 503\n(cùng body) khi STALE.",
         "properties": {
@@ -3745,6 +3819,11 @@
             "title": "Cutoff Warning Hours",
             "type": "integer"
           },
+          "gate_photo_max_bytes": {
+            "description": "Dung lượng tối đa của một ảnh gate tải lên, byte (setting MIS_GATE_PHOTO_MAX_BYTES); quá thì 400 PHOTO_TOO_LARGE.",
+            "title": "Gate Photo Max Bytes",
+            "type": "integer"
+          },
           "import_max_bytes": {
             "description": "Dung lượng tối đa của một file import, byte (setting MIS_IMPORT_MAX_BYTES); quá thì 422 IMPORT_TOO_LARGE.",
             "title": "Import Max Bytes",
@@ -3815,7 +3894,8 @@
           "transaction_max_days_ahead",
           "job_deadline_single_seconds",
           "job_deadline_reshuffle_seconds",
-          "job_deadline_vessel_batch_seconds"
+          "job_deadline_vessel_batch_seconds",
+          "gate_photo_max_bytes"
         ],
         "title": "MetaOut",
         "type": "object"
@@ -3940,6 +4020,15 @@
         ],
         "title": "OverviewOptionsOut",
         "type": "object"
+      },
+      "PhotoSource": {
+        "description": "Nguồn của ảnh: camera của điện thoại hay thư viện ảnh.",
+        "enum": [
+          "CAMERA",
+          "LIBRARY"
+        ],
+        "title": "PhotoSource",
+        "type": "string"
       },
       "PositionOut": {
         "description": "Sự kiện PLACE/MOVE gần nhất đưa container tới đúng ô này.",
@@ -7971,6 +8060,197 @@
         "summary": "List Gate Lanes",
         "tags": [
           "gate-lanes"
+        ]
+      }
+    },
+    "/api/gate/photos/{photo_id}": {
+      "delete": {
+        "description": "GATE xóa một ảnh chưa xác nhận (chụp lại, chọn nhầm); trả 204. Không có ảnh:\n404. Ảnh đã xác nhận làm bằng chứng gate: 409 PHOTO_CONFIRMED.",
+        "operationId": "delete_gate_photo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "photo_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Photo Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Delete Gate Photo",
+        "tags": [
+          "gate-photos"
+        ]
+      }
+    },
+    "/api/gate/photos/{photo_id}/file": {
+      "get": {
+        "description": "Nội dung JPEG của một ảnh (`Cache-Control: private, no-store`). Ghi nhật ký\n\"xem đầy đủ\" (GATE_PHOTO_VIEW_FULL), trừ khi chính người tải lên xem ảnh chưa xác\nnhận của mình. Không có ảnh: 404.",
+        "operationId": "download_gate_photo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "photo_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Photo Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "File JPEG đã mã hóa lại (không EXIF/GPS); Cache-Control: private, no-store."
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Download Gate Photo",
+        "tags": [
+          "gate-photos"
+        ]
+      }
+    },
+    "/api/gate/truck-visits/{code}/photos": {
+      "get": {
+        "description": "Mọi ảnh của lượt xe (đã và chưa xác nhận), cũ nhất trước. Không có lượt: 404.\nChỉ đọc, không ghi nhật ký.",
+        "operationId": "list_gate_photos",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatePhotoListOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Gate Photos",
+        "tags": [
+          "gate-photos"
+        ]
+      },
+      "post": {
+        "description": "GATE tải một ảnh cho lượt xe (multipart: `source`, `file`); trả 201 kèm ảnh ở\ndạng chưa xác nhận. Máy chủ mã hóa lại ảnh thành JPEG (xoay theo EXIF, cạnh dài tối\nđa MIS_GATE_PHOTO_MAX_EDGE_PX, bỏ EXIF/GPS); không lưu nguyên file gửi lên.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key, cùng file thì nhận lại đúng\nảnh đã tạo, không tạo ảnh thứ hai. Không có lượt: 404. Lượt không ở trạng thái\nnhận ảnh (chỉ APPROVED, GATED_IN): 409 TRUCK_VISIT_NOT_OPEN. File không phải ảnh\nđọc được (JPEG, PNG, WebP): 400 INVALID_IMAGE. Quá MIS_GATE_PHOTO_MAX_BYTES\n(GET /api/meta, `gate_photo_max_bytes`): 400 PHOTO_TOO_LARGE.",
+        "operationId": "upload_gate_photo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "title": "File",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "Nguồn của ảnh: camera của điện thoại hay thư viện ảnh.",
+                    "enum": [
+                      "CAMERA",
+                      "LIBRARY"
+                    ],
+                    "title": "PhotoSource",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "source",
+                  "file"
+                ],
+                "title": "MultiPartBodyParams",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatePhotoOut"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Upload Gate Photo",
+        "tags": [
+          "gate-photos"
         ]
       }
     },

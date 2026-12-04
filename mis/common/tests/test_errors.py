@@ -139,15 +139,21 @@ ADDED_AFTER_SPINE = [
     "ORDER_BLOCKED",  # story 4.3 phần A
     "ORDER_WAITING",  # story 4.5 phần A
     "TARGET_NOT_ACKED",  # story 4.8 phần A
+    "TRUCK_VISIT_NOT_OPEN",  # story 5.3 phần A
+    "PHOTO_CONFIRMED",  # story 5.3 phần A
+    "INVALID_IMAGE",  # story 5.3 phần A
+    "PHOTO_TOO_LARGE",  # story 5.3 phần A
 ]
-# Spine, dòng "Dạng lỗi": chỉ dùng các mã HTTP này.
-ALLOWED_STATUSES = {401, 403, 404, 409, 422, 429}
+# Spine, dòng "Dạng lỗi": chỉ dùng các mã HTTP này. Thêm 400 (story 5.3 phần A, theo
+# spec): file tải lên không phải ảnh đọc được hoặc quá dung lượng (INVALID_IMAGE,
+# PHOTO_TOO_LARGE).
+ALLOWED_STATUSES = {400, 401, 403, 404, 409, 422, 429}
 
 
 def test_error_code_enum_is_exactly_the_spine_catalogue():
     assert [code.value for code in ErrorCode] == SPINE_CODES + ADDED_AFTER_SPINE
     assert len(SPINE_CODES) == 24  # noqa: PLR2004
-    assert len(ErrorCode) == 41  # noqa: PLR2004
+    assert len(ErrorCode) == 45  # noqa: PLR2004
 
 
 @pytest.mark.parametrize("code", list(ErrorCode), ids=str)
@@ -181,6 +187,10 @@ def test_status_of_codes_this_story_uses():
     assert ERROR_STATUS[ErrorCode.ORDER_BLOCKED] == HTTPStatus.CONFLICT
     assert ERROR_STATUS[ErrorCode.ORDER_WAITING] == HTTPStatus.CONFLICT
     assert ERROR_STATUS[ErrorCode.TARGET_NOT_ACKED] == HTTPStatus.CONFLICT
+    assert ERROR_STATUS[ErrorCode.TRUCK_VISIT_NOT_OPEN] == HTTPStatus.CONFLICT
+    assert ERROR_STATUS[ErrorCode.PHOTO_CONFIRMED] == HTTPStatus.CONFLICT
+    assert ERROR_STATUS[ErrorCode.INVALID_IMAGE] == HTTPStatus.BAD_REQUEST
+    assert ERROR_STATUS[ErrorCode.PHOTO_TOO_LARGE] == HTTPStatus.BAD_REQUEST
 
 
 class EchoIn(Schema):

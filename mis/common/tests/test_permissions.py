@@ -207,6 +207,10 @@ def test_current_rows():
         "correct_inventory": frozenset({Role.DISPATCHER_ADMIN}),
         "select_gate_lane": frozenset({Role.GATE}),
         "list_gate_lanes": frozenset({Role.GATE}),
+        "upload_gate_photo": frozenset({Role.GATE}),
+        "delete_gate_photo": frozenset({Role.GATE}),
+        "list_gate_photos": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
+        "download_gate_photo": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -817,6 +821,32 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "/api/gate/lane",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Ảnh gate (story 5.3 phần A). Tải lên thiếu file, `source`, Idempotency-Key: 422,
+    # không ghi gì. Liệt kê, tải file, xóa với lượt/ảnh không có: 404.
+    "upload_gate_photo": (
+        "post",
+        "/api/gate/truck-visits/LX-999999/photos",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "list_gate_photos": (
+        "get",
+        "/api/gate/truck-visits/LX-999999/photos",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    "download_gate_photo": (
+        "get",
+        "/api/gate/photos/999999999/file",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    "delete_gate_photo": (
+        "delete",
+        "/api/gate/photos/999999999",
+        None,
+        HTTPStatus.NOT_FOUND,
     ),
 }
 

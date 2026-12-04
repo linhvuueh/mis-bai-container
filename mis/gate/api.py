@@ -4,12 +4,17 @@ Không chứa luật nghiệp vụ, không mở transaction, không truy vấn O
 Khách hàng (chỉ giao dịch của doanh nghiệp mình) lọc ở services, không ở đây.
 """
 
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 from typing import Any
 
+from django.http import HttpResponse
+from ninja import File
+from ninja import Form
 from ninja import Query
 from ninja import Router
 from ninja import Status
+from ninja import UploadedFile
 
 from mis.common.actors import user_actor
 from mis.common.api import IdempotencyKeyHeader
@@ -17,6 +22,7 @@ from mis.common.api import idempotency
 from mis.gate import services
 from mis.gate.rules.facts import ResolveAlert
 from mis.gate.rules.facts import SetCustoms
+from mis.gate.rules.photos import PhotoSource  # noqa: TC001 (Ninja đọc annotation lúc chạy)
 from mis.gate.rules.transaction import NewTransaction
 
 # Ninja đọc annotation của endpoint lúc chạy: schema phải import thật.
@@ -25,9 +31,13 @@ from mis.gate.schemas import AlertResolveIn
 from mis.gate.schemas import ContainerFactsOut
 from mis.gate.schemas import ContainerIdPath
 from mis.gate.schemas import CustomsStatusIn
+from mis.gate.schemas import GatePhotoListOut
+from mis.gate.schemas import GatePhotoOut
 from mis.gate.schemas import LaneListOut
 from mis.gate.schemas import LaneOut
 from mis.gate.schemas import LaneSelectIn
+from mis.gate.schemas import PhotoIdPath
+from mis.gate.schemas import PhotoUploadFingerprint
 from mis.gate.schemas import TransactionCreateIn
 from mis.gate.schemas import TransactionIdPath
 from mis.gate.schemas import TransactionListQuery
@@ -38,6 +48,7 @@ from mis.gate.schemas import TruckVisitOut
 
 if TYPE_CHECKING:
     from mis.gate.services import ContainerFactsView
+    from mis.gate.services import GatePhotoView
     from mis.gate.services import TransactionView
 
 router = Router(tags=["gate-transactions"])
@@ -314,3 +325,119 @@ def select_gate_lane(request, payload: LaneSelectIn):
     giữ nguyên.
     """
     return services.select_lane(request.session, payload.lane_code)
+
+
+# ---------------------------------------------------------------------------
+# Ảnh gate (FR-07, NFR-17; story 5.3 phần A). Tải lên, xóa: GATE. Liệt kê, tải file:
+# GATE và Điều độ/Quản trị (ma trận quyền). File chỉ ra ngoài qua endpoint tải file.
+# ---------------------------------------------------------------------------
+
+# Tải ảnh không có id đối tượng số trên đường dẫn (mã lượt là chuỗi, đã nằm trong
+# `request_hash`): `route` của Idempotency-Key là `upload_gate_photo/0`.
+NEW_PHOTO_TARGET = 0
+
+# OpenAPI của endpoint tải file: thân là JPEG.
+PHOTO_FILE_RESPONSE: dict[str, Any] = {
+    "responses": {
+        HTTPStatus.OK: {
+            "description": (
+                "File JPEG đã mã hóa lại (không EXIF/GPS); Cache-Control: private, "
+                "no-store."
+            ),
+            "content": {
+                services.PHOTO_CONTENT_TYPE: {
+                    "schema": {"type": "string", "format": "binary"},
+                },
+            },
+        },
+    },
+}
+
+
+def _photo_body(view: GatePhotoView) -> dict[str, Any]:
+    """Body JSON của `GatePhotoOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return GatePhotoOut.model_validate(view).model_dump(mode="json")
+
+
+@router.post(
+    "/gate/truck-visits/{code}/photos",
+    response={HTTPStatus.CREATED: GatePhotoOut},
+    operation_id="upload_gate_photo",
+    tags=["gate-photos"],
+)
+def upload_gate_photo(
+    request,
+    code: str,
+    idempotency_key: IdempotencyKeyHeader,
+    source: Form[PhotoSource],
+    file: File[UploadedFile],
+):
+    """GATE tải một ảnh cho lượt xe (multipart: `source`, `file`); trả 201 kèm ảnh ở
+    dạng chưa xác nhận. Máy chủ mã hóa lại ảnh thành JPEG (xoay theo EXIF, cạnh dài tối
+    đa MIS_GATE_PHOTO_MAX_EDGE_PX, bỏ EXIF/GPS); không lưu nguyên file gửi lên.
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key, cùng file thì nhận lại đúng
+    ảnh đã tạo, không tạo ảnh thứ hai. Không có lượt: 404. Lượt không ở trạng thái
+    nhận ảnh (chỉ APPROVED, GATED_IN): 409 TRUCK_VISIT_NOT_OPEN. File không phải ảnh
+    đọc được (JPEG, PNG, WebP): 400 INVALID_IMAGE. Quá MIS_GATE_PHOTO_MAX_BYTES
+    (GET /api/meta, `gate_photo_max_bytes`): 400 PHOTO_TOO_LARGE.
+    """
+    upload = services.read_photo_upload(file)
+    reply = services.upload_photo(
+        idempotency(
+            request,
+            idempotency_key,
+            PhotoUploadFingerprint(code=code, source=source, sha256=upload.sha256),
+            target=NEW_PHOTO_TARGET,
+            body=_photo_body,
+            status=HTTPStatus.CREATED,
+        ),
+        user_actor(request.user),
+        code,
+        source,
+        upload,
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.get(
+    "/gate/truck-visits/{code}/photos",
+    response=GatePhotoListOut,
+    operation_id="list_gate_photos",
+    tags=["gate-photos"],
+)
+def list_gate_photos(request, code: str):
+    """Mọi ảnh của lượt xe (đã và chưa xác nhận), cũ nhất trước. Không có lượt: 404.
+    Chỉ đọc, không ghi nhật ký."""
+    return {"items": services.list_photos(user_actor(request.user), code)}
+
+
+@router.get(
+    "/gate/photos/{photo_id}/file",
+    operation_id="download_gate_photo",
+    tags=["gate-photos"],
+    openapi_extra=PHOTO_FILE_RESPONSE,
+)
+def download_gate_photo(request, photo_id: PhotoIdPath):
+    """Nội dung JPEG của một ảnh (`Cache-Control: private, no-store`). Ghi nhật ký
+    "xem đầy đủ" (GATE_PHOTO_VIEW_FULL), trừ khi chính người tải lên xem ảnh chưa xác
+    nhận của mình. Không có ảnh: 404."""
+    photo = services.open_photo_file(user_actor(request.user), photo_id)
+    response = HttpResponse(photo.content, content_type=photo.content_type)
+    response["Content-Disposition"] = f'inline; filename="{photo.file_name}"'
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@router.delete(
+    "/gate/photos/{photo_id}",
+    response={HTTPStatus.NO_CONTENT: None},
+    operation_id="delete_gate_photo",
+    tags=["gate-photos"],
+)
+def delete_gate_photo(request, photo_id: PhotoIdPath):
+    """GATE xóa một ảnh chưa xác nhận (chụp lại, chọn nhầm); trả 204. Không có ảnh:
+    404. Ảnh đã xác nhận làm bằng chứng gate: 409 PHOTO_CONFIRMED."""
+    services.delete_photo(user_actor(request.user), photo_id)
+    return Status(HTTPStatus.NO_CONTENT, None)

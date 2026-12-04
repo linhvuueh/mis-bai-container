@@ -2,7 +2,8 @@
 
 Lệnh `manage.py worker_tasks` gọi `run()`. Mỗi vòng:
 1. dọn dữ liệu hết hạn nếu đã tới hạn (`purge_expired`: lúc khởi động và mỗi
-   `MIS_PURGE_INTERVAL_SECONDS`);
+   `MIS_PURGE_INTERVAL_SECONDS`), gồm việc dọn module khác đăng ký qua
+   `common.purges` (vd. ảnh gate chưa xác nhận quá hạn, story 5.3 phần A);
 2. xử lý task `RUNNING` hết lease (`reap_expired`): lần đầu xếp lại, lần sau `FAILED`;
 3. lấy task `QUEUED` cũ nhất (`claim_next`): transaction ngắn, `FOR UPDATE SKIP LOCKED`,
    đặt `RUNNING`, `lease_until`, `worker_id`, rồi commit (không giữ khóa dòng khi chạy);
@@ -26,6 +27,7 @@ import socket
 import threading
 import time
 from dataclasses import dataclass
+from dataclasses import field
 from datetime import timedelta
 from typing import TYPE_CHECKING
 from typing import Any
@@ -37,6 +39,7 @@ from django.db import connection
 from django.db import models
 from django.db.models.functions import Now
 
+from mis.common import purges
 from mis.common import tasks
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import in_transaction
@@ -238,19 +241,27 @@ def beat(name: str, instance: str) -> None:
 class Purged:
     idempotency_records: int
     heartbeats: int
+    # Việc dọn module khác đăng ký qua `common.purges` (story 5.3 phần A, vd.
+    # "gate_photos": ảnh gate chưa xác nhận quá hạn): tên -> số dòng đã xóa.
+    registered: dict[str, int] = field(default_factory=dict)
 
 
 @entrypoint
 def purge_expired() -> Purged:
     """Xóa IdempotencyRecord có `created_at` cũ hơn `RECORD_TTL` (24 giờ, NFR-17: bản
-    sao phản hồi có dữ liệu cá nhân) và heartbeat cũ hơn `HEARTBEAT_RETENTION`."""
+    sao phản hồi có dữ liệu cá nhân), heartbeat cũ hơn `HEARTBEAT_RETENTION`, rồi chạy
+    các việc dọn đã đăng ký (`common.purges`) trong cùng transaction."""
     records, _ = IdempotencyRecord.objects.filter(
         created_at__lt=_db_now_plus(-RECORD_TTL),
     ).delete()
     heartbeats, _ = WorkerHeartbeat.objects.filter(
         beat_at__lt=_db_now_plus(-rules.HEARTBEAT_RETENTION),
     ).delete()
-    return Purged(idempotency_records=records, heartbeats=heartbeats)
+    return Purged(
+        idempotency_records=records,
+        heartbeats=heartbeats,
+        registered=purges.run_registered(),
+    )
 
 
 # ------------------------------------------------------------------------------------
@@ -407,6 +418,8 @@ def run(
                     purged.idempotency_records,
                     purged.heartbeats,
                 )
+                for purge_name, count in purged.registered.items():
+                    logger.info("Việc dọn %s: đã xóa %s dòng.", purge_name, count)
                 next_purge = time.monotonic() + settings.MIS_PURGE_INTERVAL_SECONDS
             reap_expired()
             claimed = claim_next(instance)

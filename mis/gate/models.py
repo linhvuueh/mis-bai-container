@@ -300,3 +300,75 @@ class TruckVisit(Model):
 
     def __str__(self) -> str:
         return f"{self.code} ({self.status})"
+
+
+# Giá trị chép từ `gate/rules/photos.py` (`PhotoSource`, `STORAGE_NAME_MAX_LENGTH`);
+# `gate/tests/test_models.py` giữ hai bên khớp nhau.
+PHOTO_SOURCES = ("CAMERA", "LIBRARY")
+PHOTO_STORAGE_NAME_MAX_LENGTH = 255
+
+
+class GatePhoto(Model):
+    """Một ảnh gate của lượt xe (FR-07, NFR-17; story 5.3 phần A).
+
+    Chỉ `gate.services` ghi. File nằm trong kho riêng (`STORAGES["private"]`) dưới tên
+    `storage_name`; không FileField, không URL công khai, file chỉ ra ngoài qua API có
+    kiểm quyền. Ảnh tải lên ở dạng chưa xác nhận (`confirmed_at` null); xác nhận gate-in
+    (story 5.4) mới gắn chính thức. Ảnh chưa xác nhận quá hạn bị `worker-tasks` xóa
+    (index một phần theo `created_at`).
+    """
+
+    truck_visit = ForeignKey(
+        TruckVisit,
+        verbose_name="Lượt xe",
+        on_delete=PROTECT,
+        related_name="photos",
+    )
+    # Đường dẫn tương đối trong kho riêng, vd. `gate-photos/2026/12/<uuid4>.jpg`.
+    storage_name = CharField(
+        "Tên file trong kho riêng",
+        max_length=PHOTO_STORAGE_NAME_MAX_LENGTH,
+        unique=True,
+    )
+    source = CharField(
+        "Nguồn ảnh",
+        max_length=8,
+        choices=[(value, value) for value in PHOTO_SOURCES],
+    )
+    # Giờ máy chủ lúc nhận ảnh (không tin giờ của điện thoại hay EXIF).
+    captured_at = DateTimeField("Thời điểm nhận ảnh")
+    uploaded_by = ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="Người tải lên",
+        on_delete=PROTECT,
+        related_name="+",
+    )
+    confirmed_at = DateTimeField("Thời điểm xác nhận", null=True, blank=True)
+    width = PositiveIntegerField("Chiều rộng (px)")
+    height = PositiveIntegerField("Chiều cao (px)")
+    size_bytes = PositiveIntegerField("Dung lượng (byte)")
+    created_at = DateTimeField("Thời điểm tạo", db_default=_now())
+
+    class Meta:
+        verbose_name = "Ảnh gate"
+        verbose_name_plural = "Ảnh gate"
+        indexes = [
+            Index(
+                fields=["created_at"],
+                condition=Q(confirmed_at__isnull=True),
+                name="gate_photo_unconfirmed_idx",
+            ),
+        ]
+        constraints = [
+            CheckConstraint(
+                condition=Q(source__in=PHOTO_SOURCES),
+                name="gate_gatephoto_source_valid",
+            ),
+            CheckConstraint(
+                condition=Q(width__gt=0, height__gt=0, size_bytes__gt=0),
+                name="gate_gatephoto_dimensions_positive",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Ảnh #{self.pk} ({self.source})"

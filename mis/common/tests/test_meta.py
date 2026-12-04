@@ -37,6 +37,7 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
         "job_deadline_single_seconds",
         "job_deadline_reshuffle_seconds",
         "job_deadline_vessel_batch_seconds",
+        "gate_photo_max_bytes",
     }
     assert body["session_idle_timeout_seconds"] == 1800  # noqa: PLR2004
     assert body["session_expiry_warning_seconds"] == 120  # noqa: PLR2004
@@ -54,6 +55,8 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
     assert body["job_deadline_single_seconds"] == 5  # noqa: PLR2004
     assert body["job_deadline_reshuffle_seconds"] == 5  # noqa: PLR2004
     assert body["job_deadline_vessel_batch_seconds"] == 120  # noqa: PLR2004
+    # Story 5.3 phần A: ảnh gate tối đa 10 MB.
+    assert body["gate_photo_max_bytes"] == 10 * 1024 * 1024
 
     server_now = datetime.fromisoformat(body["server_now"])
     assert server_now.tzinfo is not None
@@ -80,6 +83,7 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     settings.MIS_JOB_DEADLINE_SINGLE_SECONDS = 8
     settings.MIS_JOB_DEADLINE_RESHUFFLE_SECONDS = 9
     settings.MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS = 300
+    settings.MIS_GATE_PHOTO_MAX_BYTES = 4096
 
     body = client.get(META_URL).json()
 
@@ -95,6 +99,7 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     assert body["job_deadline_single_seconds"] == 8  # noqa: PLR2004
     assert body["job_deadline_reshuffle_seconds"] == 9  # noqa: PLR2004
     assert body["job_deadline_vessel_batch_seconds"] == 300  # noqa: PLR2004
+    assert body["gate_photo_max_bytes"] == 4096  # noqa: PLR2004
 
 
 def test_password_validators_are_only_the_min_length_shown_on_screen(settings):

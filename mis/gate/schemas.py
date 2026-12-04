@@ -27,6 +27,7 @@ from mis.containers.rules.eligibility import HoldCode
 from mis.containers.rules.facts import CargoKind
 from mis.containers.rules.visit import AlertKind
 from mis.containers.rules.visit import CustomsStatus
+from mis.gate.rules.photos import PhotoSource
 from mis.gate.rules.transaction import DOCUMENT_MAX_LENGTH
 from mis.gate.rules.transaction import TransactionKind
 from mis.gate.rules.transaction import TransactionOrdering
@@ -415,3 +416,49 @@ class LaneListOut(Schema):
     theo số)."""
 
     items: list[LaneOut]
+
+
+# ---------------------------------------------------------------------------
+# Ảnh gate (story 5.3 phần A): /api/gate/truck-visits/{code}/photos,
+# /api/gate/photos/{photo_id}.
+# ---------------------------------------------------------------------------
+
+PhotoIdPath = PathEx[int, P(ge=1, le=MAX_ID)]
+
+
+class GatePhotoOut(Schema):
+    """Một ảnh gate của lượt xe. Không có đường dẫn file: nội dung chỉ tải qua
+    GET /api/gate/photos/{id}/file (có kiểm quyền)."""
+
+    id: int = Field(description="Id ảnh; dùng để tải file hoặc xóa ảnh nháp.")
+    truck_visit_code: str = Field(description="Mã lượt xe `LX-` của ảnh.")
+    source: PhotoSource = Field(
+        description="CAMERA (chụp bằng camera), LIBRARY (chọn từ thư viện ảnh).",
+    )
+    captured_at: datetime = Field(
+        description="Giờ máy chủ lúc nhận ảnh (UTC), không lấy từ điện thoại.",
+    )
+    confirmed: bool = Field(
+        description=(
+            "Đã xác nhận làm bằng chứng gate (gắn lúc xác nhận gate-in). Chưa xác "
+            "nhận thì xóa được và tự xóa sau MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS giờ."
+        ),
+    )
+    width: int = Field(description="Chiều rộng sau khi mã hóa lại (px).")
+    height: int = Field(description="Chiều cao sau khi mã hóa lại (px).")
+    size_bytes: int = Field(description="Dung lượng file JPEG đã lưu (byte).")
+
+
+class GatePhotoListOut(Schema):
+    """Ảnh của một lượt xe, cũ nhất trước."""
+
+    items: list[GatePhotoOut]
+
+
+class PhotoUploadFingerprint(Schema):
+    """Không phải body của endpoint: phần của yêu cầu tải ảnh đi vào `request_hash` của
+    Idempotency-Key (mã lượt, nguồn, sha256 của byte gốc)."""
+
+    code: str
+    source: PhotoSource
+    sha256: str

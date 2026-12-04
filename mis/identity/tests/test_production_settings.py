@@ -1,4 +1,5 @@
-"""Settings production giữ cookie CSRF mà SPA đọc được (AD-17), và phiên lưu ở CSDL.
+"""Settings production giữ cookie CSRF mà SPA đọc được (AD-17), phiên lưu ở CSDL, và
+kho file riêng không có URL công khai (story 5.3 phần A).
 
 Nạp `config.settings.production` trong tiến trình con: settings test đang chạy không bị
 đổi, và production chỉ cần đủ biến môi trường bắt buộc (giá trị giả).
@@ -22,6 +23,8 @@ print(json.dumps({
     "csrf_cookie_httponly": p.CSRF_COOKIE_HTTPONLY,
     "trusted_proxy_count": p.ALLAUTH_TRUSTED_PROXY_COUNT,
     "session_engine": getattr(p, "SESSION_ENGINE", g.SESSION_ENGINE),
+    "private_storage": p.STORAGES["private"],
+    "private_files_root": p.MIS_PRIVATE_FILES_ROOT,
 }))
 """
 
@@ -54,3 +57,9 @@ def test_production_csrf_cookie_is_readable_by_the_spa():
     # (`end_user_sessions`); engine có cache sẽ còn giữ phiên đã xóa, mở khóa làm phiên
     # cũ sống lại.
     assert values["session_engine"] == "django.contrib.sessions.backends.db"
+    # Kho file riêng (story 5.3 phần A): FileSystemStorage trên volume private_files,
+    # không URL công khai.
+    private = values["private_storage"]
+    assert private["BACKEND"] == "django.core.files.storage.FileSystemStorage"
+    assert private["OPTIONS"]["location"] == values["private_files_root"]
+    assert private["OPTIONS"]["base_url"] == ""
