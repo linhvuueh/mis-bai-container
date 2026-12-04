@@ -1,4 +1,4 @@
-import { Link, useRouterState } from '@tanstack/react-router'
+import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
 import { OctagonX, Settings, X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
 import { useState } from 'react'
@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { useCabinHeaderTitle } from '@/features/cabin/queries'
+import { LANE_PICKER_PATH, laneMenuLine } from '@/features/gate-lane/rules'
 import { usePendingCount } from '@/features/gate-transactions/pending-count'
 import { isUnder, navItemsFor, type NavItem } from '@/features/shell/screens'
 import { SessionWarningBanner } from '@/features/shell/session-warning'
@@ -18,7 +19,12 @@ import { useSessionWarning } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
 // Header hiện trường cho GATE và Lái RTG dưới 1024px (UX-DR8, use-frame.ts; trên máy tính hai vai trò
-// dùng top bar: GATE story 3.2 phần C, Lái RTG R1 máy tính ngày 01/12/2026): tên vai trò, các mục điều hướng và nút "Cài đặt".
+// dùng top bar: GATE story 3.2 phần C, Lái RTG R1 máy tính ngày 01/12/2026): dòng đầu (tên làn, RTG và
+// ca, hay tên vai trò), các mục điều hướng và nút "Cài đặt".
+//
+// - GATE (story 5.1 phần B; AD-18, UX-DR8): dòng đầu là tên làn đang chọn (`me.lane.label`, "Làn IN
+//   3"); chưa có làn thì tên vai trò ("Cổng"). Trên điện thoại GATE chưa có làn không tới được màn nào
+//   khác trang chọn làn (guard.ts), nên dòng "Cổng" chỉ còn thấy ở chính trang đó.
 //
 // - Lái RTG (story 4.1 phần B, UX-DR51): dòng đầu là RTG, block và ca của phân công hiện tại ("RTG-07
 //   · F5–F6 · Ca ngày", RTG chưa phụ trách block thì "RTG-07 · Ca ngày"); chưa được gán ca này thì
@@ -31,11 +37,13 @@ import { cn } from '@/lib/utils'
 //   `wideOnly` chỉ có ở top bar máy tính, header này luôn lấy mục của độ rộng hẹp; mở URL thì vẫn xem
 //   được). Mục của màn đang mở mang `aria-current="page"`, kể cả trang con. Dưới 640px cả nhóm nằm ở dòng thứ hai, rộng hết dòng; dòng
 //   đầu là tên vai trò và nút "Cài đặt" (căn phải), nên header tối đa hai dòng ở 390px. Từ 640px nhóm
-//   nằm giữa tên vai trò và nút trên một dòng. Lái RTG chưa có mục nào (chỉ có cabin R1). Mục "Làn
-//   cổng" do Epic 5 thêm.
+//   nằm giữa tên vai trò và nút trên một dòng. Lái RTG chưa có mục nào (chỉ có cabin R1). Điều
+//   hướng vẫn ở header, không chuyển vào menu (story 5.1 phần B giữ quyết định 28/11).
 // - Nút "Cài đặt" (biểu tượng bánh răng, tên đọc "Cài đặt") mở menu toàn màn (dialog `aria-modal`,
-//   một tầng): dòng tài khoản, Sáng/Tối, "Đăng xuất". Esc hoặc nút "Đóng" đóng dialog và trả focus
-//   về nút (Radix Dialog).
+//   một tầng). Với GATE, trên cùng là dòng "Làn cổng · Làn IN 3" (chưa có làn: "Làn cổng · Chưa chọn")
+//   và nút phụ "Đổi làn" (cao 48px, rộng hết dòng; đóng menu rồi mở trang chọn làn); vai trò khác
+//   không có hai mục này. Rồi dòng tài khoản, Sáng/Tối, "Đăng xuất". Esc hoặc nút "Đóng" đóng dialog và
+//   trả focus về nút (Radix Dialog).
 //
 // Vùng chạm 48px (spacing.touch-field). Sắp hết phiên (story 1.5) thì `banner-warning` hiện ngay
 // dưới dòng này, vẫn trong header dính trên cùng; menu đang mở thì tự đóng (nó che kín màn và ẩn
@@ -44,6 +52,7 @@ import { cn } from '@/lib/utils'
 export function FieldHeader({ me }: { me: Me }) {
   const { t } = useTranslation()
   const signOut = useSignOut()
+  const navigate = useNavigate()
   const { warning } = useSessionWarning()
   const [menuOpen, setMenuOpen] = useState(false)
   const title = useCabinHeaderTitle(me)
@@ -103,6 +112,24 @@ export function FieldHeader({ me }: { me: Me }) {
               </div>
 
               <div className="flex flex-col gap-6 px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+                {gate && (
+                  <div data-slot="field-menu-lane" className="flex flex-col gap-3 border-b border-line pb-6">
+                    <p className="body-field text-center break-words">
+                      {laneMenuLine(me.lane, { title: t('gateLane.menuTitle'), none: t('gateLane.menuNone') })}
+                    </p>
+                    <Button
+                      variant="secondary"
+                      className="h-12 w-full"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        void navigate({ to: LANE_PICKER_PATH })
+                      }}
+                    >
+                      {t('gateLane.change')}
+                    </Button>
+                  </div>
+                )}
+
                 {/* Dòng tài khoản và Sáng/Tối căn giữa; nhóm Sáng/Tối không có nhãn hiện trên màn,
                     dùng nhãn ẩn "Giao diện" của ThemeToggle (người dùng chọn 28/11/2026). */}
                 <p className="body-field text-center break-words">

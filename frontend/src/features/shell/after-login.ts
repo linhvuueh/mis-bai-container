@@ -1,4 +1,5 @@
 import type { Role } from '@/client'
+import { LANE_PICKER_PATH, laneRedirectNext } from '@/features/gate-lane/rules'
 import {
   canView,
   groupOfPath,
@@ -16,9 +17,11 @@ import { internalNextPath } from '@/lib/session'
 // `window.location`) và độ rộng cửa sổ lúc chuyển.
 
 /** Nơi đến sau đăng nhập, dùng được cho cả `navigate()` lẫn `redirect()`. Về `next`: router
- *  đi theo `href` (giữ cả query), `to` là màn của nó (kiểu của router đòi có `to`). */
+ *  đi theo `href` (giữ cả query), `to` là màn của nó (kiểu của router đòi có `to`). GATE trên điện
+ *  thoại chưa có làn thì về trang chọn làn, mang theo `next` (story 5.1 phần B). */
 export type LoginDestination =
   | { to: typeof INITIAL_PASSWORD_PATH; search: { next?: string }; replace: true }
+  | { to: typeof LANE_PICKER_PATH; search: { next?: string }; replace: true }
   | { to: ScreenPath; href?: string; replace: true }
 
 /** `next` (story 1.5, quay lại đúng chỗ sau khi hết phiên) dùng được cho vai trò này: đường
@@ -39,13 +42,20 @@ export function nextScreenFor(next: unknown, role: Role): { to: ScreenPath; href
 }
 
 /** Màn sau đăng nhập: còn cờ thì bước "Đặt mật khẩu mới" (mang theo `next` để lưu xong thì
- *  về đó); không thì `next` nếu vai trò xem được (`nextScreenFor`), còn lại là màn đầu của
- *  vai trò ở độ rộng cửa sổ (`wide`, mặc định đọc ngay lúc gọi: GATE ≥ 1024px vào G6, hẹp hơn vào
- *  G1). Gọi đúng lúc chuyển màn, không lưu kết quả từ trước. */
+ *  về đó); GATE ở cửa sổ hẹp chưa có làn thì trang chọn làn (mang theo `next` nếu vai trò xem được và
+ *  không phải màn đầu theo chiều làn); không thì `next` nếu vai trò xem được (`nextScreenFor`), còn
+ *  lại là màn đầu của người dùng ở độ rộng cửa sổ (`wide`, mặc định đọc ngay lúc gọi: GATE ≥ 1024px
+ *  vào G6, hẹp hơn vào màn theo chiều làn). Gọi đúng lúc chuyển màn, không lưu kết quả từ trước. */
 export function pathAfterLogin(me: Me, next?: unknown, wide: boolean = isWideNow()): LoginDestination {
   if (me.must_change_password) {
     return { to: INITIAL_PASSWORD_PATH, search: { next: internalNextPath(next) ?? undefined }, replace: true }
   }
   const screen = nextScreenFor(next, me.role)
-  return screen ? { ...screen, replace: true } : { to: homePathFor(me.role, wide), replace: true }
+  // Màn đầu là trang chọn làn đúng khi GATE ở cửa sổ hẹp chưa có làn (`needsLane`).
+  const home = homePathFor(me, wide)
+  if (home === LANE_PICKER_PATH) {
+    const kept = screen ? laneRedirectNext(screen.href.split(/[?#]/, 1)[0], screen.href) : undefined
+    return { to: LANE_PICKER_PATH, search: { next: kept }, replace: true }
+  }
+  return screen ? { ...screen, replace: true } : { to: home, replace: true }
 }

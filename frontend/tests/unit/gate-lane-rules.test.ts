@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+
+import type { LaneOut } from '../../src/client/types.gen.ts'
+import {
+  GATE_LANE_HOMES,
+  gateHeaderTitle,
+  LANE_PICKER_PATH,
+  laneHome,
+  laneMenuLine,
+  laneRedirectNext,
+  lanesByDirection,
+  needsLane,
+  preselectedLane,
+} from '../../src/features/gate-lane/rules.ts'
+
+// Làn cổng phía giao diện (story 5.1 phần B): GATE trên điện thoại phải chọn làn trước; màn đầu theo
+// chiều làn (cả hai chiều tạm là G1 cho tới 5.4/5.8); nhóm làn trên trang chọn làn; chữ header và menu.
+
+function lane(code: string): LaneOut {
+  const [direction, number] = code.split('-') as ['IN' | 'OUT', string]
+  return { code, direction, label: `Làn ${direction} ${number}` }
+}
+
+const LANES = ['IN-1', 'IN-2', 'IN-3', 'IN-4', 'OUT-1', 'OUT-2', 'OUT-3', 'OUT-4'].map(lane)
+const ROLES = ['CUSTOMER', 'GATE', 'RTG_OPERATOR', 'DISPATCHER_ADMIN', 'MANAGER'] as const
+
+describe('needsLane', () => {
+  test('GATE ở cửa sổ hẹp chưa có làn: cần chọn', () => {
+    assert.equal(needsLane({ role: 'GATE', lane: null }, false), true)
+  })
+
+  test('GATE đã có làn, hoặc GATE trên máy tính: không cần', () => {
+    assert.equal(needsLane({ role: 'GATE', lane: lane('IN-3') }, false), false)
+    assert.equal(needsLane({ role: 'GATE', lane: null }, true), false)
+  })
+
+  test('vai trò khác không bao giờ cần làn', () => {
+    for (const role of ROLES.filter((role) => role !== 'GATE')) {
+      for (const wide of [true, false]) assert.equal(needsLane({ role, lane: null }, wide), false, `${role} ${wide}`)
+    }
+  })
+})
+
+describe('màn theo chiều làn', () => {
+  test('IN và OUT đều tạm là G1 · Chờ duyệt (G2/G4 ở 5.4/5.8)', () => {
+    assert.deepEqual(GATE_LANE_HOMES, { IN: '/cho-duyet', OUT: '/cho-duyet' })
+    assert.equal(laneHome('IN'), '/cho-duyet')
+    assert.equal(laneHome('OUT'), '/cho-duyet')
+  })
+})
+
+describe('laneRedirectNext', () => {
+  test('link sâu giữ cả query', () => {
+    assert.equal(laneRedirectNext('/tra-cuu-container', '/tra-cuu-container'), '/tra-cuu-container')
+    assert.equal(laneRedirectNext('/da-xu-ly', '/da-xu-ly?loc=cua-toi'), '/da-xu-ly?loc=cua-toi')
+    assert.equal(laneRedirectNext('/cho-duyet/12', '/cho-duyet/12'), '/cho-duyet/12')
+  })
+
+  test('màn đầu theo chiều làn và chính trang chọn làn: không có next', () => {
+    assert.equal(laneRedirectNext('/cho-duyet', '/cho-duyet'), undefined)
+    assert.equal(laneRedirectNext(LANE_PICKER_PATH, `${LANE_PICKER_PATH}?next=/da-xu-ly`), undefined)
+  })
+})
+
+describe('lanesByDirection', () => {
+  test('hai nhóm theo chiều, giữ thứ tự máy chủ', () => {
+    const groups = lanesByDirection(LANES)
+    assert.deepEqual(groups.IN.map((item) => item.code), ['IN-1', 'IN-2', 'IN-3', 'IN-4'])
+    assert.deepEqual(groups.OUT.map((item) => item.code), ['OUT-1', 'OUT-2', 'OUT-3', 'OUT-4'])
+  })
+
+  test('danh sách rỗng: hai nhóm rỗng', () => {
+    assert.deepEqual(lanesByDirection([]), { IN: [], OUT: [] })
+  })
+})
+
+describe('preselectedLane', () => {
+  test('làn đang chọn có trong danh sách thì chọn sẵn', () => {
+    assert.equal(preselectedLane(LANES, lane('IN-3')), 'IN-3')
+  })
+
+  test('chưa có làn, hoặc làn không còn trong danh sách: chưa chọn', () => {
+    assert.equal(preselectedLane(LANES, null), '')
+    assert.equal(preselectedLane(LANES.slice(0, 2), lane('OUT-2')), '')
+  })
+})
+
+describe('chữ header và menu', () => {
+  test('header: tên làn; chưa có làn thì tên vai trò', () => {
+    assert.equal(gateHeaderTitle(lane('IN-3'), 'Cổng'), 'Làn IN 3')
+    assert.equal(gateHeaderTitle(null, 'Cổng'), 'Cổng')
+  })
+
+  test('menu: "Làn cổng · Làn IN 3", chưa có làn thì "Làn cổng · Chưa chọn"', () => {
+    const labels = { title: 'Làn cổng', none: 'Chưa chọn' }
+    assert.equal(laneMenuLine(lane('IN-3'), labels), 'Làn cổng · Làn IN 3')
+    assert.equal(laneMenuLine(null, labels), 'Làn cổng · Chưa chọn')
+  })
+})

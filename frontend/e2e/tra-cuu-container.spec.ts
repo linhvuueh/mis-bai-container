@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Page, type Request, type Route } from '@playwright/test'
 
+import { selectGateLane } from './gate-lane.ts'
+
 // I/O Matrix story 3.4 phần B: G5 · Container của GATE (/tra-cuu-container, /tra-cuu-container/<số>),
 // khối "Cập nhật cờ hải quan" và "Gỡ cảnh báo" dùng chung (src/features/containers/
 // container-facts-actions.tsx). Phần D7 (Điều độ/Quản trị có nút, Quản lý không) ở e2e/container.spec.ts.
@@ -232,6 +234,8 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
   await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
+  if (role === 'GATE') await selectGateLane(context)
   const state = (await context.storageState()).cookies
   cookies.set(role, state)
   await context.close()

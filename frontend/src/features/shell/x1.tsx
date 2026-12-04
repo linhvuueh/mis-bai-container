@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { AppShell, BareFrame } from '@/features/shell/app-shell'
 import { frameFor } from '@/features/shell/frame'
-import { homePathFor, SCREENS, screenWidth, type HomePath } from '@/features/shell/screens'
+import { homePathFor, homeTitle, type HomePath } from '@/features/shell/screens'
 import { useWide } from '@/features/shell/use-frame'
 import { getMe, INITIAL_PASSWORD_PATH, type Me } from '@/lib/me'
 import { cn } from '@/lib/utils'
@@ -24,15 +24,17 @@ export function X1({ kind, me }: { kind: X1Kind; me: Me | null }) {
   const wide = useWide()
 
   if (me && !me.must_change_password) {
-    // Màn đầu theo độ rộng cửa sổ (GATE ≥ 1024px: G6, hẹp hơn: G1).
-    const home = homePathFor(me.role, wide)
+    // Màn đầu theo độ rộng cửa sổ (GATE ≥ 1024px: G6; hẹp hơn: màn theo chiều làn, chưa có làn thì
+    // trang chọn làn).
+    const home = homePathFor(me, wide)
+    const { titleKey, width } = homeTitle(home)
     // Cùng độ rộng với màn đầu của vai trò, để nội dung không nhảy dưới cùng một top bar.
     return (
-      <AppShell me={me} heading={heading} width={screenWidth(home)}>
+      <AppShell me={me} heading={heading} width={width}>
         <X1Body
           hint={hint}
           to={home}
-          label={t('x1.backTo', { page: t(SCREENS[home].titleKey) })}
+          label={t('x1.backTo', { page: t(titleKey) })}
           field={frameFor(me.role, wide) === 'field'}
         />
       </AppShell>

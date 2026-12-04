@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Page, type Request, type Route } from '@playwright/test'
 
 import { containerCheckDigit } from '../src/lib/container-number.ts'
+import { selectGateLane } from './gate-lane.ts'
 
 // I/O Matrix story 3.2 phần B: G1 · Chờ duyệt (/cho-duyet) và hồ sơ (/cho-duyet/<id>) của GATE trên
 // điện thoại (390×844), mục "Chờ duyệt (n)" của menu toàn màn, component hiện trường dùng chung. Story
@@ -67,7 +68,9 @@ const HOUR = 3_600_000
 type RoleKey = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR'
 const SESSIONS: Record<RoleKey, { username: string; home: string; viewport: { width: number; height: number } }> = {
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich', viewport: DESKTOP },
-  GATE: { username: 'e2e-vao-thang', home: '/cho-duyet', viewport: PHONE },
+  // GATE đăng nhập ở điện thoại vào trang chọn làn trước (story 5.1 phần B); sessionOf chọn làn qua API
+  // (e2e/gate-lane.ts) nên phiên đã lưu vào thẳng G1.
+  GATE: { username: 'e2e-vao-thang', home: '/chon-lan', viewport: PHONE },
   RTG_OPERATOR: { username: 'e2e-rtg', home: '/cabin', viewport: PHONE },
 }
 
@@ -100,6 +103,8 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
   await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
+  if (role === 'GATE') await selectGateLane(context)
   const state = (await context.storageState()).cookies
   cookies.set(role, state)
   await context.close()

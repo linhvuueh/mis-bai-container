@@ -15,7 +15,7 @@ import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS, screenWidth } from '@/features/shell/screens'
 import { unwrap } from '@/lib/api'
 import { toApiError, type ApiError } from '@/lib/errors'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, formatInteger } from '@/lib/format'
 import type { Me } from '@/lib/me'
 
 // S3 · Nhật ký kiểm toán (FR-24). Bề mặt: Vận hành, máy tính · Núm 2/2/7 · Theme: theo nút
@@ -202,6 +202,16 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
     yes: t('audit.yes'),
     no: t('audit.no'),
     empty: t('audit.empty'),
+    byObjectType: {
+      // Nhật ký làn cổng (story 5.1 phần B): `direction` là chiều làn ("Chiều: Làn vào"), không phải
+      // hướng hàng của block.
+      Lane: {
+        fields: t('audit.laneFields', { returnObjects: true }) as LabelMap,
+        values: { direction: t('gateLane.directions', { returnObjects: true }) as LabelMap },
+      },
+    },
+    formatDateTime,
+    formatInteger,
   }
   const empty = <span className="text-muted-foreground">{t('audit.empty')}</span>
 
@@ -268,7 +278,7 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
       header: t('audit.columns.change'),
       className: 'max-lg:min-w-48 w-[22%]',
       cell: (entry) => {
-        const lines = changeLines(entry.before, entry.after, changeLabels)
+        const lines = changeLines(entry.before, entry.after, changeLabels, entry.object_type)
         if (lines.length === 0) return empty
         return (
           <ul className="flex flex-col gap-0.5">

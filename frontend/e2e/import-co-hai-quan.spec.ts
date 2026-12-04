@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
+import { E2E_GATE_LANE, selectGateLane } from './gate-lane.ts'
+
 // I/O Matrix story 3.5 phần B: G6 · Import cờ hải quan của GATE (/import-co-hai-quan), màn đầu và nav
 // của GATE theo độ rộng, loại "Cờ hải quan" ở D8.
 //
@@ -10,8 +12,8 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 //   /api/imports/{id}/errors. Không có lần import nào tới máy chủ. Nhưng file này vẫn ghi vào CSDL
 //   dev: mỗi lần đăng nhập thật (GATE hai lần; Điều độ/Quản trị, Quản lý, Khách hàng mỗi vai trò một
 //   lần) tạo phiên và cập nhật lần đăng nhập cuối của tài khoản e2e.
-// - GATE đăng nhập thật ở 1280×800 (máy tính: vào G6) và ở 390×844 (điện thoại: vào G1). Điều
-//   độ/Quản trị (D8), Quản lý và Khách hàng đăng nhập thật để kiểm quyền.
+// - GATE đăng nhập thật ở 1280×800 (máy tính: vào G6) và ở 390×844 (điện thoại: chọn làn rồi vào G1,
+//   story 5.1 phần B). Điều độ/Quản trị (D8), Quản lý và Khách hàng đăng nhập thật để kiểm quyền.
 //
 // Các test chạy nối tiếp; mỗi vai trò đăng nhập một lần (`sessionOf`), trừ hai test màn đầu của GATE.
 // Chữ giao diện đọc từ file dịch; câu của máy chủ (mis/gate/imports.py, mis/common/imports) ghi thẳng ở
@@ -26,6 +28,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   login: { username: string; password: string; submit: string }
   shell: { screens: LabelMap; mainNav: string; fieldMenu: { nav: string; open: string; withCount: string } }
   x1: { forbidden: { heading: string }; backTo: string }
+  gateLane: { submit: string }
   imports: {
     kind: string
     runKind: string
@@ -101,6 +104,8 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   const page = await context.newPage()
   await signIn(page, role)
   await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
+  if (role === 'GATE') await selectGateLane(context)
   const state = (await context.storageState()).cookies
   cookies.set(role, state)
   await context.close()
@@ -323,17 +328,23 @@ test('màn đầu máy tính: GATE đăng nhập ở 1280×800, không có next 
   // Trang gốc cũng vào G6 ở cỡ này.
   await page.goto('/')
   await expect(page).toHaveURL(new RegExp(`${G6}$`))
+  // Máy tính không đòi làn; phiên lưu lại vẫn chọn làn để test sau mở ở điện thoại vào thẳng màn.
+  await selectGateLane(context)
   cookies.set('GATE', (await context.storageState()).cookies)
   await context.close()
 })
 
-test('màn đầu điện thoại: GATE đăng nhập ở 390×844 → /cho-duyet; header "Chờ duyệt · Đã xử lý · Container", không có mục Import; mở /import-co-hai-quan vẫn xem được trong khung hiện trường', async ({
+test('màn đầu điện thoại: GATE đăng nhập ở 390×844 → /chon-lan, chọn làn → /cho-duyet; header "Chờ duyệt · Đã xử lý · Container", không có mục Import; mở /import-co-hai-quan vẫn xem được trong khung hiện trường', async ({
   browser,
 }) => {
   const context = await browser.newContext({ viewport: PHONE })
   const page = await context.newPage()
   await signIn(page, 'GATE')
 
+  // Chưa có làn: trang chọn làn trước (story 5.1 phần B).
+  await expect(page).toHaveURL(/\/chon-lan$/)
+  await page.getByRole('radio', { name: E2E_GATE_LANE.label, exact: true }).check()
+  await page.getByRole('button', { name: common.gateLane.submit, exact: true }).click()
   await expect(page).toHaveURL(/\/cho-duyet$/)
   await expect(heading(page)).toHaveText(screens['cho-duyet'])
   await expect(fieldNav(page).getByRole('link')).toHaveText([/^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])

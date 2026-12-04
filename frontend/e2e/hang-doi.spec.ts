@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Page, type Request, type Response } from '@playwright/test'
 
 import { containerCheckDigit } from '../src/lib/container-number.ts'
+import { selectGateLane } from './gate-lane.ts'
 
 // I/O Matrix story 4.4 phần B: D5 · Hàng đợi (/hang-doi) của Điều độ/Quản trị và Quản lý.
 //
@@ -282,6 +283,8 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
   await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
+  if (role === 'GATE') await selectGateLane(context)
   const state = (await context.storageState()).cookies
   cookies.set(role, state)
   await context.close()

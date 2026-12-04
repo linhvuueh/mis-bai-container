@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
 
+import { selectGateLane } from './gate-lane.ts'
+
 // I/O Matrix story 1.6 phần B: màn S3 · Nhật ký (/nhat-ky). Dữ liệu nhật ký của CSDL local
 // và CI khác nhau, nên các trạng thái của S3 kiểm bằng GET /api/audit-entries giả
 // (page.route); đường thật chỉ kiểm 200 và 403 qua page.request. Trình duyệt e2e ở múi UTC
@@ -262,6 +264,8 @@ test.beforeAll(async ({ browser }) => {
     await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
     await page.getByRole('button', { name: common.login.submit, exact: true }).click()
     await expect(page, role).toHaveURL(new RegExp(`${ACCOUNTS[role].home}$`))
+    // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
+    if (role === 'GATE') await selectGateLane(context)
     // Nhãn vai trò dùng chung (`roles`, cột "Trước → sau" của S3, D11) phải khớp nhãn của
     // máy chủ (mis/common/roles.py, trả qua GET /api/me).
     const me = (await (await page.request.get('/api/me')).json()) as { role: string; role_label: string }

@@ -1,5 +1,6 @@
 import { getMe as requestMe, listCabinOrders, type CabinOrdersOut, type MeOut } from '@/client'
 import { cabinHeaderTitle } from '@/features/cabin/shift-label'
+import { gateHeaderTitle } from '@/features/gate-lane/rules'
 import { unwrap } from '@/lib/api'
 import type { Me } from '@/lib/me'
 import { usePolledQuery, usePolledQueryData } from '@/lib/polled-query'
@@ -38,9 +39,11 @@ export function useCabinOrders(enabled = true) {
 }
 
 /** Dòng đầu của header hiện trường. Lái RTG: "RTG-07 · F5–F6 · Ca ngày" theo ca hiện tại, chưa được
- *  gán thì "Lái RTG"; vai trò khác: tên vai trò. */
+ *  gán thì "Lái RTG"; GATE: tên làn đang chọn ("Làn IN 3", story 5.1 phần B; đọc `me` của route guard,
+ *  mỗi lần vào màn hỏi lại máy chủ), chưa có làn thì tên vai trò ("Cổng"); vai trò khác: tên vai trò. */
 export function useCabinHeaderTitle(me: Me): string {
   const polled = usePolledQueryData<MeOut>(cabinKeys.me)
+  if (me.role === 'GATE') return gateHeaderTitle(me.lane, me.role_label)
   if (me.role !== 'RTG_OPERATOR') return me.role_label
   const shift = polled !== undefined ? polled.shift : me.shift
   return cabinHeaderTitle(shift, me.role_label)

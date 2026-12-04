@@ -1,7 +1,8 @@
 // Đường dẫn tương đối, chỉ nhập kiểu: test đơn vị (tests/unit/screens.test.ts, tsconfig.node.json không
 // có alias `@/`) import file này. Giữ file thuần: màn sau đăng nhập (`pathAfterLogin`, cần
 // src/lib/session.ts) ở src/features/shell/after-login.ts.
-import type { Role } from '../../client/types.gen.ts'
+import type { LaneOut, Role } from '../../client/types.gen.ts'
+import { GATE_LANE_HOMES, LANE_PICKER_PATH } from '../gate-lane/rules.ts'
 
 // Nguồn sự thật duy nhất cho các màn theo vai trò (UX-DR8, story 1.4): đường dẫn, h1, khung
 // và mục menu. Đây là cấu hình giao diện, không phải bản chép ma trận quyền: màn đầu chưa
@@ -12,6 +13,10 @@ import type { Role } from '../../client/types.gen.ts'
 // Khung của màn (top bar hay header hiện trường) theo vai trò và độ rộng: src/features/shell/frame.ts
 // (luật) và use-frame.ts (hook). Mục menu (`navItemsFor`) và màn đầu (`homePathFor`) cũng theo độ
 // rộng: `wide` là cửa sổ ≥ 1024px (`WIDE_QUERY` của frame.ts).
+//
+// Làn cổng (story 5.1 phần B): GATE trên điện thoại phải chọn làn trước (`/chon-lan`, `PAGES.gateLane`);
+// màn đầu khi đã có làn theo chiều làn (`GATE_LANE_HOMES` của src/features/gate-lane/rules.ts). Chuyển
+// hướng khi chưa có làn: src/features/shell/guard.ts và after-login.ts.
 
 /** Nhóm nhiều màn dưới một mục menu, có subnav riêng (UX-DR7, UX-DR8). */
 export const NAV_GROUPS = {
@@ -55,7 +60,8 @@ export const SCREENS = {
   // (màn của họ là D8); máy chủ chỉ cho GATE loại cờ hải quan. Mục menu chỉ có trên top bar
   // (`wideOnly`), không có ở header hiện trường; GATE mở URL này trên điện thoại vẫn xem được.
   '/import-co-hai-quan': { titleKey: 'shell.screens.import-co-hai-quan', roles: ['GATE'], width: 'page', wideOnly: true },
-  // G1 · Chờ duyệt (story 3.2 phần B), màn đầu của GATE dưới 1024px cho tới Epic 5: cùng vai trò
+  // G1 · Chờ duyệt (story 3.2 phần B), màn đầu của GATE dưới 1024px sau khi chọn làn, ở cả hai chiều
+  // làn cho tới khi có G2 (5.4) và G4 (5.8) (`GATE_LANE_HOMES`): cùng vai trò
   // với các dòng `approve_gate_transaction`, `reject_gate_transaction` của ma trận quyền. Hồ sơ
   // /cho-duyet/<id> là trang con (`nested`). Mục "Chờ duyệt (n)" ở header hiện trường
   // (src/features/shell/field-header.tsx) và ở nav-pill của top bar khi GATE dùng máy tính (story 3.2
@@ -162,6 +168,10 @@ export const PAGES = {
   // Cùng vai trò với dòng `retarget_work_order` của ma trận quyền (Điều độ/Quản trị); Quản lý và vai trò
   // khác thấy X1.
   retarget: { titleKey: 'shell.screens.chon-o', roles: ['DISPATCHER_ADMIN'], width: 'full' },
+  // Chọn làn trực (story 5.1 phần B): /chon-lan, chỉ GATE (cùng vai trò với dòng `list_gate_lanes`,
+  // `select_gate_lane` của ma trận quyền); vai trò khác thấy X1. GATE trên điện thoại chưa có làn bị
+  // chuyển về đây (guard.ts), mở lại từ nút "Đổi làn" của menu toàn màn. Không có mục menu.
+  gateLane: { titleKey: 'shell.screens.chon-lan', roles: ['GATE'], width: 'page' },
 } as const satisfies Record<string, Screen>
 
 export type PageName = keyof typeof PAGES
@@ -177,8 +187,10 @@ function isPageName(target: string): target is PageName {
 }
 
 /** Màn đầu của từng vai trò (K1, màn đầu GATE, R1, D1, S1) khi cửa sổ hẹp (< 1024px) và khi rộng
- *  (≥ 1024px). Chỉ GATE khác nhau: điện thoại ở làn vào G1 · Chờ duyệt, máy tính ở nhà điều hành vào
- *  G6 · Import cờ hải quan (story 3.5 phần B). */
+ *  (≥ 1024px). Chỉ GATE khác nhau: máy tính ở nhà điều hành vào G6 · Import cờ hải quan (story 3.5 phần
+ *  B); điện thoại ở làn thì `homePathFor` đi theo làn đang chọn (`GATE_LANE_HOMES`, chưa có làn thì
+ *  `/chon-lan`), không đọc ô `narrow` của GATE ở đây (giữ cho đủ kiểu, cùng giá trị hai chiều làn hiện
+ *  trỏ tới). */
 export const ROLE_HOMES = {
   CUSTOMER: { narrow: '/giao-dich', wide: '/giao-dich' },
   GATE: { narrow: '/cho-duyet', wide: '/import-co-hai-quan' },
@@ -188,12 +200,27 @@ export const ROLE_HOMES = {
   MANAGER: { narrow: '/bai', wide: '/bai' },
 } as const satisfies Record<Role, { narrow: ScreenPath; wide: ScreenPath }>
 
-export type HomePath = (typeof ROLE_HOMES)[Role]['narrow' | 'wide']
+/** Màn đầu có mục menu (`ScreenPath`). */
+export type HomeScreen = (typeof ROLE_HOMES)[Role]['narrow' | 'wide'] | (typeof GATE_LANE_HOMES)[keyof typeof GATE_LANE_HOMES]
 
-/** Màn đầu của vai trò ở độ rộng `wide` (cửa sổ ≥ 1024px). Ngoài React, độ rộng đọc lúc chuyển màn
- *  (`isWideNow`, src/features/shell/use-frame.ts); trong React đọc qua `useWide`. */
-export function homePathFor(role: Role, wide: boolean): HomePath {
-  return ROLE_HOMES[role][wide ? 'wide' : 'narrow']
+/** Màn đầu, hoặc trang chọn làn khi GATE trên điện thoại chưa có làn. */
+export type HomePath = HomeScreen | typeof LANE_PICKER_PATH
+
+/** Màn đầu của người dùng ở độ rộng `wide` (cửa sổ ≥ 1024px). GATE ở cửa sổ hẹp: màn theo chiều làn
+ *  đang chọn (`me.lane`, `GATE_LANE_HOMES`), chưa có làn thì trang chọn làn. Ngoài React, độ rộng đọc
+ *  lúc chuyển màn (`isWideNow`, src/features/shell/use-frame.ts); trong React đọc qua `useWide`. */
+export function homePathFor(user: { role: Role; lane: LaneOut | null }, wide: boolean): HomePath {
+  if (user.role === 'GATE' && !wide) return user.lane ? GATE_LANE_HOMES[user.lane.direction] : LANE_PICKER_PATH
+  return ROLE_HOMES[user.role][wide ? 'wide' : 'narrow']
+}
+
+/** h1 (khóa i18n) và độ rộng của màn đầu (X1 dùng cho link "Về …" và khung). */
+export function homeTitle(home: HomePath): {
+  titleKey: (typeof SCREENS)[ScreenPath]['titleKey'] | (typeof PAGES)['gateLane']['titleKey']
+  width: 'page' | 'full'
+} {
+  if (home === LANE_PICKER_PATH) return { titleKey: PAGES.gateLane.titleKey, width: PAGES.gateLane.width }
+  return { titleKey: SCREENS[home].titleKey, width: screenWidth(home) }
 }
 
 /** Nhóm có đường dẫn đúng bằng `pathname` (trang chuyển hướng của nhóm, vd. `/quan-tri`); không

@@ -1,7 +1,9 @@
-import { formatDateTime, formatInteger } from '@/lib/format'
+// Không import gì: test đơn vị (tests/unit/format-change.test.ts, tsconfig.node.json không có alias
+// `@/`) import file này.
 
 // Chữ của một bản ghi nhật ký (S3): nhãn hành động, loại đối tượng, dòng "trước → sau".
-// Hàm thuần; nhãn lấy từ file dịch (nhóm `audit.*`) và được truyền vào.
+// Hàm thuần; nhãn lấy từ file dịch (nhóm `audit.*`) và cách định dạng ngày giờ, số (src/lib/format.ts)
+// được truyền vào.
 
 /** Bảng mã → nhãn, ví dụ `audit.actions` của file dịch. */
 export type LabelMap = Readonly<Record<string, string>>
@@ -26,6 +28,19 @@ export interface ChangeLabels {
   no: string
   /** Giá trị thiếu, null hoặc rỗng. */
   empty: string
+  /** Nhãn khóa và nhãn giá trị riêng của một loại đối tượng (`object_type`), đè lên `fields`,
+   *  `values` chung. Ví dụ làn cổng (`Lane`, story 5.1 phần B): khóa `direction` là "Chiều" với giá
+   *  trị "Làn vào"/"Làn ra", còn block giữ "Hướng hàng". */
+  byObjectType: Readonly<Record<string, ObjectTypeLabels>>
+  /** Thời điểm ISO-8601 theo giờ Việt Nam (`formatDateTime` của src/lib/format.ts). */
+  formatDateTime: (value: string) => string
+  /** Số nguyên vi-VN, dấu chấm ngăn hàng nghìn (`formatInteger` của src/lib/format.ts). */
+  formatInteger: (value: number) => string
+}
+
+export interface ObjectTypeLabels {
+  fields?: LabelMap
+  values?: Readonly<Record<string, LabelMap>>
 }
 
 export interface ChangeLine {
@@ -49,8 +64,15 @@ export const DATE_TIME_KEYS: ReadonlySet<string> = new Set(['eta', 'etb', 'etd',
 
 /** Mỗi khóa của `before` ∪ `after` một dòng (khóa của `before` trước, rồi khóa chỉ có ở
  *  `after`), dạng "Nhãn: trước → sau". Khóa lạ hiện tên khóa. Riêng danh sách trường cá
- *  nhân đã đổi là "Nhãn: tên trường, tên trường" (nhãn tiếng Việt, nối bằng dấu phẩy). */
-export function changeLines(before: Snapshot, after: Snapshot, labels: ChangeLabels): ChangeLine[] {
+ *  nhân đã đổi là "Nhãn: tên trường, tên trường" (nhãn tiếng Việt, nối bằng dấu phẩy). Nhãn theo
+ *  loại đối tượng `objectType` (`byObjectType`) đè lên nhãn chung. */
+export function changeLines(
+  before: Snapshot,
+  after: Snapshot,
+  common: ChangeLabels,
+  objectType: string,
+): ChangeLine[] {
+  const labels = labelsFor(common, objectType)
   const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])]
   return keys.map((key) => {
     const label = labelOf(labels.fields, key)
@@ -65,6 +87,17 @@ export function changeLines(before: Snapshot, after: Snapshot, labels: ChangeLab
       after: formatValue(key, valueAt(after, key), labels),
     }
   })
+}
+
+/** Nhãn chung, đè bằng nhãn riêng của loại đối tượng nếu có. */
+function labelsFor(common: ChangeLabels, objectType: string): ChangeLabels {
+  if (!Object.hasOwn(common.byObjectType, objectType)) return common
+  const own = common.byObjectType[objectType]
+  return {
+    ...common,
+    fields: { ...common.fields, ...own.fields },
+    values: { ...common.values, ...own.values },
+  }
 }
 
 /** Tên trường theo nhãn tiếng Việt (tên lạ giữ nguyên), nối bằng dấu phẩy; rỗng là "—". */
@@ -88,11 +121,11 @@ function formatValue(key: string, value: unknown, labels: ChangeLabels): string 
   if (typeof value === 'boolean') return value ? labels.yes : labels.no
   // Thời điểm không đọc được (bản ghi lạ) thì giữ nguyên chuỗi.
   if (typeof value === 'string' && DATE_TIME_KEYS.has(key) && Number.isFinite(Date.parse(value))) {
-    return formatDateTime(value)
+    return labels.formatDateTime(value)
   }
   if (typeof value === 'string') return stringValue(key, value, labels)
   // Số nguyên theo vi-VN như trên màn (1.800), cùng cách hiện với D9.
-  if (typeof value === 'number') return Number.isInteger(value) ? formatInteger(value) : String(value)
+  if (typeof value === 'number') return Number.isInteger(value) ? labels.formatInteger(value) : String(value)
   if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
     return value.length === 0 ? labels.empty : value.map((item: string) => stringValue(key, item, labels)).join(', ')
   }

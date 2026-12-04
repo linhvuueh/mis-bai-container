@@ -1,13 +1,32 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { canOpen, canView, homePathFor, navItemsFor, screenForPath } from '../../src/features/shell/screens.ts'
+import type { LaneOut } from '../../src/client/types.gen.ts'
+import {
+  canOpen,
+  canView,
+  homePathFor,
+  homeTitle,
+  navItemsFor,
+  screenForPath,
+  type HomePath,
+  type ScreenPath,
+} from '../../src/features/shell/screens.ts'
 
 // Mục menu và màn đầu theo vai trò và độ rộng (UX-DR8, story 3.5 phần B): GATE trên máy tính (≥ 1024px)
 // có "Import cờ hải quan" đứng đầu nav-pill và vào G6; trên điện thoại giữ "Chờ duyệt · Đã xử lý ·
-// Container" và vào G1. Các vai trò khác không đổi theo độ rộng.
+// Container" và vào màn theo chiều làn (story 5.1 phần B: cả hai chiều tạm là G1; chưa có làn thì trang
+// chọn làn). Các vai trò khác không đổi theo độ rộng.
 
 const ROLES = ['CUSTOMER', 'GATE', 'RTG_OPERATOR', 'DISPATCHER_ADMIN', 'MANAGER'] as const
+
+const IN_3: LaneOut = { code: 'IN-3', direction: 'IN', label: 'Làn IN 3' }
+const OUT_2: LaneOut = { code: 'OUT-2', direction: 'OUT', label: 'Làn OUT 2' }
+
+/** Người dùng của vai trò, GATE đã chọn làn IN 3 (trừ khi truyền `lane`). */
+function user(role: (typeof ROLES)[number], lane: LaneOut | null = role === 'GATE' ? IN_3 : null) {
+  return { role, lane }
+}
 
 function navPaths(role: (typeof ROLES)[number], wide: boolean): string[] {
   return navItemsFor(role, wide).map((item) => item.to)
@@ -56,23 +75,42 @@ describe('navItemsFor', () => {
 })
 
 describe('homePathFor', () => {
-  test('GATE: G6 khi rộng, G1 khi hẹp', () => {
-    assert.equal(homePathFor('GATE', true), '/import-co-hai-quan')
-    assert.equal(homePathFor('GATE', false), '/cho-duyet')
+  test('GATE: G6 khi rộng (có làn hay không); khi hẹp theo chiều làn, cả IN lẫn OUT tạm là G1', () => {
+    assert.equal(homePathFor(user('GATE'), true), '/import-co-hai-quan')
+    assert.equal(homePathFor(user('GATE', null), true), '/import-co-hai-quan')
+    assert.equal(homePathFor(user('GATE', IN_3), false), '/cho-duyet')
+    assert.equal(homePathFor(user('GATE', OUT_2), false), '/cho-duyet')
+  })
+
+  test('GATE hẹp chưa có làn: trang chọn làn', () => {
+    assert.equal(homePathFor(user('GATE', null), false), '/chon-lan')
+    assert.deepEqual(homeTitle('/chon-lan'), { titleKey: 'shell.screens.chon-lan', width: 'page' })
   })
 
   test('vai trò khác: cùng màn đầu ở mọi độ rộng', () => {
     const expected = { CUSTOMER: '/giao-dich', RTG_OPERATOR: '/cabin', DISPATCHER_ADMIN: '/bai', MANAGER: '/bai' }
     for (const [role, home] of Object.entries(expected) as [keyof typeof expected, string][]) {
-      assert.equal(homePathFor(role, true), home, role)
-      assert.equal(homePathFor(role, false), home, role)
+      assert.equal(homePathFor(user(role), true), home, role)
+      assert.equal(homePathFor(user(role), false), home, role)
     }
   })
 
-  test('màn đầu là màn vai trò xem được', () => {
+  test('màn đầu (đã có làn) là màn vai trò xem được', () => {
     for (const role of ROLES) {
-      for (const wide of [true, false]) assert.equal(canView(homePathFor(role, wide), role), true, `${role} ${wide}`)
+      for (const wide of [true, false]) {
+        const home: HomePath = homePathFor(user(role), wide)
+        assert.notEqual(home, '/chon-lan', `${role} ${wide}`)
+        assert.equal(canView(home as ScreenPath, role), true, `${role} ${wide}`)
+      }
     }
+  })
+})
+
+describe('trang riêng "Chọn làn trực" (story 5.1 phần B)', () => {
+  test('chỉ GATE mở được; không thành mục menu, không là màn của đường dẫn nào', () => {
+    for (const role of ROLES) assert.equal(canOpen('gateLane', role), role === 'GATE', role)
+    assert.equal(screenForPath('/chon-lan'), null)
+    for (const wide of [true, false]) assert.equal(navPaths('GATE', wide).includes('/chon-lan' as ScreenPath), false)
   })
 })
 
@@ -98,7 +136,7 @@ describe('D5 /hang-doi', () => {
 
   test('không phải màn đầu của vai trò nào, không có trang con', () => {
     for (const role of ROLES) {
-      for (const wide of [true, false]) assert.notEqual(homePathFor(role, wide), '/hang-doi', `${role} ${wide}`)
+      for (const wide of [true, false]) assert.notEqual(homePathFor(user(role), wide), '/hang-doi', `${role} ${wide}`)
     }
     assert.equal(screenForPath('/hang-doi'), '/hang-doi')
     assert.equal(screenForPath('/hang-doi/1'), null)

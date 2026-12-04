@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
 import { containerCheckDigit } from '../src/lib/container-number.ts'
+import { selectGateLane } from './gate-lane.ts'
 
 // I/O Matrix story 3.1 phần B: K1 · Giao dịch (/giao-dich) và K2 · Đăng ký giao dịch
 // (/giao-dich/dang-ky) của Khách hàng.
@@ -69,7 +70,9 @@ const FORM_URL = /\/giao-dich\/dang-ky$/
 type RoleKey = 'CUSTOMER' | 'GATE'
 const SESSIONS: Record<RoleKey, { username: string; home: string; viewport: { width: number; height: number } }> = {
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich', viewport: DESKTOP },
-  GATE: { username: 'e2e-vao-thang', home: '/cho-duyet', viewport: PHONE },
+  // GATE đăng nhập ở điện thoại vào trang chọn làn trước (story 5.1 phần B); sessionOf chọn làn qua API
+  // (e2e/gate-lane.ts) nên phiên đã lưu vào thẳng G1.
+  GATE: { username: 'e2e-vao-thang', home: '/chon-lan', viewport: PHONE },
 }
 
 /** "Bây giờ" của máy chủ trong các test dùng API giả: 10:00 26/11/2026 giờ Việt Nam. */
@@ -257,6 +260,8 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   const page = await context.newPage()
   await login(page, SESSIONS[role].username, PASSWORD)
   await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
+  if (role === 'GATE') await selectGateLane(context)
   const state = (await context.storageState()).cookies
   cookies.set(role, state)
   await context.close()

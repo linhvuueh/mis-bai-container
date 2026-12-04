@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 
 import { WIDE_MIN_WIDTH } from '../src/features/shell/frame.ts'
+import { LANE_PICKER_PATH, selectGateLane } from './gate-lane.ts'
 import {
   LOGIN_FAILURE_WAIT_TIMEOUT_MS,
   recordRunEnd,
@@ -27,7 +28,7 @@ const common = JSON.parse(
     entry: Record<'noi-bo' | 'khach-hang', { heading: string; group: string }>
   }
   shell: {
-    screens: { 'cho-duyet': string }
+    screens: { 'cho-duyet': string; 'chon-lan': string }
     fieldMenu: { open: string }
     account: { logout: string }
   }
@@ -38,12 +39,14 @@ const common = JSON.parse(
 // Tài khoản e2e không mang cờ phải đổi mật khẩu, tạo lại trước mỗi lần chạy bằng
 // manage.py reset_e2e_accounts với mật khẩu MIS_E2E_PASSWORD (.envs/.local/.django).
 // Không dùng tài khoản gốc: nó mang cờ, đăng nhập là sang bước đặt mật khẩu mới.
-// Vai trò GATE: màn đầu dưới 1024px là /cho-duyet (G1 · Chờ duyệt), từ 1024px là /import-co-hai-quan
-// (G6, story 3.5 phần B). Dưới 1024px header hiện trường có nút "Menu" (menu toàn màn); từ 1024px là top
-// bar (story 3.2 phần C), nên test đăng xuất từ menu toàn màn chạy ở cỡ điện thoại (PHONE).
+// Vai trò GATE: màn đầu dưới 1024px là /cho-duyet (G1 · Chờ duyệt) sau khi chọn làn (vừa đăng nhập thì
+// /chon-lan trước, story 5.1 phần B), từ 1024px là /import-co-hai-quan (G6, story 3.5 phần B). Dưới
+// 1024px header hiện trường có nút "Menu" (menu toàn màn); từ 1024px là top bar (story 3.2 phần C), nên
+// test đăng xuất từ menu toàn màn chạy ở cỡ điện thoại (PHONE).
 const DIRECT_USERNAME = 'e2e-vao-thang'
 const PHONE = { width: 390, height: 844 }
 const DIRECT_HOME = /\/cho-duyet$/
+const DIRECT_LANE_PICKER = new RegExp(`${LANE_PICKER_PATH}$`)
 const DIRECT_WIDE_HOME = /\/import-co-hai-quan$/
 const E2E_PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DIRECT_ROLE_LABEL = 'Cổng'
@@ -88,10 +91,16 @@ function directHome(page: Page): RegExp {
   return (page.viewportSize()?.width ?? 0) >= WIDE_MIN_WIDTH ? DIRECT_WIDE_HOME : DIRECT_HOME
 }
 
-/** Đăng nhập tài khoản e2e-vao-thang từ C2 và chờ tới màn đầu của GATE (theo độ rộng của trang). */
+/** Đăng nhập tài khoản e2e-vao-thang từ C2 và chờ tới màn đầu của GATE (theo độ rộng của trang). Dưới
+ *  1024px: trang chọn làn trước; chọn làn qua API (e2e/gate-lane.ts) rồi mở lại trang gốc. */
 async function loginDirect(page: Page) {
   await page.goto('/dang-nhap')
   await submitLogin(page, DIRECT_USERNAME, E2E_PASSWORD)
+  if ((page.viewportSize()?.width ?? 0) < WIDE_MIN_WIDTH) {
+    await expect(page).toHaveURL(DIRECT_LANE_PICKER)
+    await selectGateLane(page.context())
+    await page.goto('/')
+  }
   await expect(page).toHaveURL(directHome(page))
 }
 
@@ -126,9 +135,12 @@ test('đăng nhập tài khoản không có cờ, đăng xuất từ menu toàn 
   await page.goto('/dang-nhap')
   await submitLogin(page, DIRECT_USERNAME, E2E_PASSWORD)
 
-  await expect(page).toHaveURL(DIRECT_HOME)
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens['cho-duyet'])
+  // Chưa chọn làn: trang chọn làn trước (story 5.1 phần B); header còn ghi tên vai trò. Chọn làn qua API
+  // rồi đi tiếp như trước.
+  await expect(page).toHaveURL(DIRECT_LANE_PICKER)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens['chon-lan'])
   await expect(page.getByRole('banner').getByText(DIRECT_ROLE_LABEL, { exact: true })).toBeVisible()
+  await selectGateLane(page.context())
 
   const cookies = await page.context().cookies()
   expect(cookies.find((c) => c.name === 'sessionid')?.httpOnly).toBe(true)

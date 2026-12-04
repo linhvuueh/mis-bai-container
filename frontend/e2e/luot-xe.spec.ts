@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
 
 import { containerCheckDigit } from '../src/lib/container-number.ts'
+import { selectGateLane } from './gate-lane.ts'
 
 // I/O Matrix story 3.3: K3 · Lượt xe của Khách hàng (danh sách /luot-xe, một lượt /luot-xe/<mã LX>),
 // mã lượt kèm "Sao chép mã lượt" trên K1 và K3, "Đăng ký lại" mở K2 điền sẵn.
@@ -63,7 +64,9 @@ const DRAFT_KEY = 'mis-nhap:e2e-khach-hang:/giao-dich/dang-ky'
 type RoleKey = 'CUSTOMER' | 'GATE'
 const SESSIONS: Record<RoleKey, { username: string; home: string; viewport: { width: number; height: number } }> = {
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich', viewport: DESKTOP },
-  GATE: { username: 'e2e-vao-thang', home: '/cho-duyet', viewport: PHONE },
+  // GATE đăng nhập ở điện thoại vào trang chọn làn trước (story 5.1 phần B); sessionOf chọn làn qua API
+  // (e2e/gate-lane.ts) nên phiên đã lưu vào thẳng G1.
+  GATE: { username: 'e2e-vao-thang', home: '/chon-lan', viewport: PHONE },
 }
 
 const cookies = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageState']>>['cookies']>()
@@ -86,6 +89,8 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
   await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
+  if (role === 'GATE') await selectGateLane(context)
   const state = (await context.storageState()).cookies
   cookies.set(role, state)
   await context.close()

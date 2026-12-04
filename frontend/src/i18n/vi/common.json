@@ -108,7 +108,8 @@
       "tai-khoan": "Tài khoản",
       "dang-ky-giao-dich": "Đăng ký giao dịch",
       "luot-xe-chi-tiet": "Theo dõi lượt xe",
-      "chon-o": "Chọn ô mới"
+      "chon-o": "Chọn ô mới",
+      "chon-lan": "Chọn làn trực"
     },
     "groups": {
       "quan-tri": "Quản trị"
@@ -142,6 +143,26 @@
       "extending": "Đang gia hạn…"
     }
   },
+  "gateLane": {
+    "groups": {
+      "IN": "Làn vào",
+      "OUT": "Làn ra"
+    },
+    "directions": {
+      "IN": "Làn vào",
+      "OUT": "Làn ra"
+    },
+    "submit": "Bắt đầu trực",
+    "submitting": "Đang lưu…",
+    "pickFirst": "Chọn một làn trước.",
+    "empty": "Chưa có làn nào. Liên hệ Quản trị để tạo làn.",
+    "loadError": "Không tải được danh sách làn.",
+    "saveError": "Chưa lưu được làn đã chọn.",
+    "retry": "Thử lại",
+    "menuTitle": "Làn cổng",
+    "menuNone": "Chưa chọn",
+    "change": "Đổi làn"
+  },
   "audit": {
     "tableLabel": "Bảng nhật ký, mới nhất trước",
     "columns": {
@@ -174,7 +195,8 @@
       "VESSEL_VISIT_CREATE": "Thêm chuyến",
       "VESSEL_VISIT_UPDATE": "Sửa chuyến",
       "SHIFT_ASSIGNMENT_CREATE": "Gán RTG theo ca",
-      "SHIFT_ASSIGNMENT_DELETE": "Bỏ gán RTG theo ca"
+      "SHIFT_ASSIGNMENT_DELETE": "Bỏ gán RTG theo ca",
+      "LANE_CREATE": "Tạo làn cổng"
     },
     "objectTypes": {
       "User": "Tài khoản",
@@ -182,7 +204,8 @@
       "Equipment": "Thiết bị",
       "VesselVisit": "Tàu/chuyến",
       "Container": "Container",
-      "ShiftAssignment": "Phân công ca"
+      "ShiftAssignment": "Phân công ca",
+      "Lane": "Làn cổng"
     },
     "fields": {
       "role": "Vai trò",
@@ -215,6 +238,9 @@
       "username": "Tên đăng nhập",
       "date": "Ngày",
       "shift": "Ca"
+    },
+    "laneFields": {
+      "direction": "Chiều"
     },
     "personalFields": {
       "name": "Họ tên",

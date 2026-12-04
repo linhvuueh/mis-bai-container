@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test'
 
 import { frameFor, WIDE_MIN_WIDTH, type Frame } from '../src/features/shell/frame.ts'
+import { E2E_GATE_LANE, LANE_PICKER_PATH } from './gate-lane.ts'
 
 // I/O Matrix story 1.4 phần B: khung giao diện, menu và màn đầu theo vai trò, theme Sáng/Tối,
 // X1, nền tiếp cận, không cuộn ngang (dòng CSRF kiểm bằng pytest). Đăng xuất từ menu toàn
@@ -33,7 +34,15 @@ const common = JSON.parse(
     demoEnvironment: string
     mainNav: string
     screens: Record<
-      Screen | WideScreen | 'nhat-ky' | 'container' | 'hang-doi' | 'luot-xe' | 'da-xu-ly' | 'tra-cuu-container',
+      | Screen
+      | WideScreen
+      | 'nhat-ky'
+      | 'container'
+      | 'hang-doi'
+      | 'luot-xe'
+      | 'da-xu-ly'
+      | 'tra-cuu-container'
+      | 'chon-lan',
       string
     >
     search: { label: string }
@@ -52,6 +61,7 @@ const common = JSON.parse(
   errors: { network: string }
   yardOverview: { map: { heading: string } }
   gateTransactions: { tableLabel: string; empty: string; approval: { listLabel: string; empty: string } }
+  gateLane: { submit: string }
 }
 
 type Screen = 'giao-dich' | 'cho-duyet' | 'cabin' | 'bai' | 'bao-cao'
@@ -231,6 +241,16 @@ for (const role of ROLE_KEYS) {
     await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
     await page.getByRole('button', { name: common.login.submit, exact: true }).click()
 
+    if (role === 'GATE' && viewport.width < WIDE_MIN_WIDTH) {
+      // GATE trên điện thoại vừa đăng nhập: trang chọn làn trước (story 5.1 phần B). Chọn làn e2e
+      // (e2e/gate-lane.ts) thì vào màn đầu; phiên lưu lại mang sẵn làn cho các test sau.
+      await expect(page, role).toHaveURL(new RegExp(`${LANE_PICKER_PATH}$`))
+      await expect(heading(page)).toHaveText(common.shell.screens['chon-lan'])
+      await expect(heading(page)).toBeFocused()
+      await page.getByRole('radio', { name: E2E_GATE_LANE.label, exact: true }).check()
+      await page.getByRole('button', { name: common.gateLane.submit, exact: true }).click()
+    }
+
     await expect(page, role).toHaveURL(homeUrl(role, viewport.width))
     await expect(heading(page)).toHaveText(common.shell.screens[screen])
     await expect(heading(page)).toBeFocused()
@@ -383,7 +403,9 @@ test('header hiện trường: tên vai trò, nút "Menu"; dialog có Sáng/Tố
         const headerTitle = banner.locator('[data-slot=field-header-title]')
         await expect(headerTitle).toHaveText(new RegExp(`^${label}$|${RTG_HEADER_ASSIGNED.source}`))
       } else {
-        await expect(banner.getByText(label, { exact: true })).toBeVisible()
+        // GATE (story 5.1 phần B): dòng đầu là tên làn đang chọn (phiên đã chọn làn e2e).
+        const titleText = role === 'GATE' ? E2E_GATE_LANE.label : label
+        await expect(banner.locator('[data-slot=field-header-title]')).toHaveText(titleText)
       }
       await expect(page.getByRole('navigation', { name: common.shell.mainNav })).toHaveCount(0)
 

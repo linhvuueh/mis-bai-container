@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
+import { selectGateLane } from './gate-lane.ts'
+
 // I/O Matrix story 1.7 phần B: trang Quản trị và màn D11 · Tài khoản (/quan-tri/tai-khoan,
 // trang tạo /quan-tri/tai-khoan/tao, trang sửa /quan-tri/tai-khoan/<id>), chip, dải mật khẩu
 // tạm, toast, nhãn S3 của nhật ký tài khoản. Luồng tạo và sửa đi tới máy chủ thật; các ca 409,
@@ -351,6 +353,8 @@ test.beforeAll(async ({ browser }) => {
     const page = await context.newPage()
     await login(page, SESSIONS[role].username, PASSWORD)
     await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+    // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
+    if (role === 'GATE') await selectGateLane(context)
     cookies.set(role, (await context.storageState()).cookies)
     await context.close()
   }

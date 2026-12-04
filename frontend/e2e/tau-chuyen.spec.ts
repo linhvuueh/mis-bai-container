@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
+import { selectGateLane } from './gate-lane.ts'
+
 // I/O Matrix story 2.3 phần B: D4 · Tàu/chuyến (/quan-tri/tau-chuyen), trang thêm
 // (/quan-tri/tau-chuyen/them), trang sửa (/quan-tri/tau-chuyen/<id>), đếm ngược cut-off theo giờ
 // máy chủ, nhãn S3 của nhật ký tàu/chuyến. Repo chưa có unit test frontend, nên luật ở máy khách
@@ -293,6 +295,8 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   const page = await context.newPage()
   await login(page, SESSIONS[role].username, PASSWORD)
   await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
+  if (role === 'GATE') await selectGateLane(context)
   const state = (await context.storageState()).cookies
   cookies.set(role, state)
   await context.close()

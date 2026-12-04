@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
+import { selectGateLane } from './gate-lane.ts'
 import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK } from './locks.ts'
 
 // I/O Matrix story 2.8 phần B: D2 · Block → bay → mặt cắt (/bai/<mã>, /bai/<mã>/<bay>) và panel ô.
@@ -422,6 +423,8 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   const page = await context.newPage()
   await login(page, SESSIONS[role].username)
   await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
+  if (role === 'GATE') await selectGateLane(context)
   const state = (await context.storageState()).cookies
   cookies.set(role, state)
   await context.close()
