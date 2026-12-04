@@ -1,5 +1,5 @@
-"""Bảng Block (story 2.1), Equipment (story 2.2) và VesselVisit (story 2.3): ràng buộc
-CSDL giữ dữ liệu đúng cả khi ghi không qua service.
+"""Bảng Block (story 2.1), Equipment (story 2.2), VesselVisit (story 2.3) và Lane
+(story 5.1): ràng buộc CSDL giữ dữ liệu đúng cả khi ghi không qua service.
 
 Giá trị chép trong `catalog/models.py` (models không import rules, AD-2) phải khớp luật.
 """
@@ -18,8 +18,10 @@ from django.db.models import ProtectedError
 from mis.catalog import models
 from mis.catalog.models import Block
 from mis.catalog.models import Equipment
+from mis.catalog.models import Lane
 from mis.catalog.models import VesselVisit
 from mis.catalog.rules import equipment as equipment_rules
+from mis.catalog.rules import lane as lane_rules
 from mis.catalog.rules import layout as rules
 from mis.catalog.rules import vessel_visit as visit_rules
 from mis.catalog.tests.factories import SAMPLE_SCHEDULE
@@ -326,3 +328,70 @@ def test_a_cleaned_vietnamese_vessel_name_passes_the_database_checks():
 
     visit.refresh_from_db()
     assert visit.vessel_name == "TÂN CẢNG 68"
+
+
+# ---------------------------------------------------------------------------
+# Lane (story 5.1 phần A).
+# ---------------------------------------------------------------------------
+
+
+def test_lane_literals_match_the_rules():
+    assert tuple(lane_rules.LaneDirection) == models.LANE_DIRECTIONS
+    assert lane_rules.LANE_CODES == models.LANE_CODES
+    assert models.LANE_CODE_MAX_LENGTH == lane_rules.CODE_MAX_LENGTH
+    code_field = Lane._meta.get_field("code")  # noqa: SLF001
+    assert code_field.max_length == lane_rules.CODE_MAX_LENGTH
+    assert all(len(code) <= lane_rules.CODE_MAX_LENGTH for code in models.LANE_CODES)
+
+
+def test_every_standard_lane_passes_the_database_checks():
+    for spec in lane_rules.STANDARD_LANES:
+        Lane.objects.create(code=spec.code, direction=spec.direction.value)
+
+    assert sorted(Lane.objects.values_list("code", flat=True)) == sorted(
+        lane_rules.LANE_CODES,
+    )
+    assert str(Lane.objects.get(code="IN-3")) == "IN-3"
+
+
+@pytest.mark.parametrize(
+    ("values", "constraint"),
+    [
+        ({"code": "IN-5"}, "catalog_lane_code_valid"),
+        ({"code": "in-1"}, "catalog_lane_code_valid"),
+        ({"code": "IN-0"}, "catalog_lane_code_valid"),
+        ({"code": ""}, "catalog_lane_code_valid"),
+        ({"code": "IN-1 "}, "catalog_lane_code_valid"),
+        ({"code": "OUT-1"}, "catalog_lane_direction_matches_code"),
+        ({"direction": "OUT"}, "catalog_lane_direction_matches_code"),
+    ],
+)
+def test_lane_database_checks(values, constraint):
+    with (
+        pytest.raises(IntegrityError, match=violates(constraint)),
+        transaction.atomic(),
+    ):
+        Lane.objects.create(**{"code": "IN-1", "direction": "IN", **values})
+
+
+def test_lane_direction_outside_the_enum_is_refused():
+    """Chiều lạ phạm cả `catalog_lane_direction_valid` lẫn ràng buộc khớp mã;
+    PostgreSQL chỉ nêu một trong hai."""
+    with (
+        pytest.raises(
+            IntegrityError,
+            match=r'constraint "catalog_lane_direction_(valid|matches_code)"',
+        ),
+        transaction.atomic(),
+    ):
+        Lane.objects.create(code="IN-1", direction="BOTH")
+
+
+def test_lane_code_is_unique():
+    Lane.objects.create(code="IN-1", direction="IN")
+
+    with (
+        pytest.raises(IntegrityError, match=violates("catalog_lane_code_unique")),
+        transaction.atomic(),
+    ):
+        Lane.objects.create(code="IN-1", direction="IN")

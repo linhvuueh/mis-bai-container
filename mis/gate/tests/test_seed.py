@@ -28,7 +28,9 @@ from mis.gate.rules import transaction as rules
 from mis.identity import services as identity_services
 from mis.identity.models import User
 from mis.identity.seed import ACCOUNTS
+from mis.identity.seed import DEMO_ACCOUNTS
 from mis.identity.tests.factories import UserFactory
+from mis.operations.seed import DEMO_YARD
 
 pytestmark = pytest.mark.django_db
 
@@ -60,10 +62,11 @@ def _gate_client() -> Client:
     return client
 
 
-def test_gate_part_is_the_last_seed_part(settings):
+def test_gate_part_runs_after_the_accounts_and_the_yard(settings):
     parts = [import_string(path) for path in settings.MIS_SEED_PARTS]
 
-    assert parts[-1] is seed.DEMO_GATE
+    assert parts.index(seed.DEMO_GATE) > parts.index(DEMO_ACCOUNTS)
+    assert parts.index(seed.DEMO_GATE) > parts.index(DEMO_YARD)
     assert seed.CUSTOMER_USERNAME in {new.username for new in ACCOUNTS}
 
 

@@ -31,6 +31,7 @@ from mis.containers.rules.visit import CustomsStatus
 from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
 from mis.containers.rules.visit import VisitOrdering
+from mis.gate.schemas import LaneOut
 from mis.yard.rules.hc import ClaimKind
 
 
@@ -77,6 +78,13 @@ class MeOut(Schema):
         description=(
             "Lái RTG: phân công RTG của ca hiện tại; null khi chưa được gán (và luôn "
             "null với vai trò khác)."
+        ),
+    )
+    lane: LaneOut | None = Field(
+        description=(
+            "GATE: làn cổng đang chọn trong phiên đăng nhập (POST /api/gate/lane); "
+            "null khi chưa chọn trong phiên đăng nhập hiện tại (vd. vừa đăng nhập "
+            "lại), khi làn không còn, và luôn null với vai trò khác."
         ),
     )
 

@@ -19,8 +19,9 @@ from django.db.models.functions import Upper
 
 # Giá trị chép từ `catalog/rules/layout.py` (`BLOCK_CODES`, `BlockDirection`,
 # `SpecialZone`), `catalog/rules/equipment.py` (`EquipmentType`, `EquipmentStatus`,
-# `CODE_PATTERN`) và `catalog/rules/vessel_visit.py` (độ dài, `VOYAGE_NO_PATTERN`,
-# `BERTHS`): models là lớp dưới cùng nên không import rules (AD-2).
+# `CODE_PATTERN`), `catalog/rules/vessel_visit.py` (độ dài, `VOYAGE_NO_PATTERN`,
+# `BERTHS`) và `catalog/rules/lane.py` (`LaneDirection`, `LANE_CODES`,
+# `CODE_MAX_LENGTH`): models là lớp dưới cùng nên không import rules (AD-2).
 # `catalog/tests/test_models.py` giữ hai bên khớp nhau.
 BLOCK_CODES = tuple(f"{side}{number}" for side in ("F", "H") for number in range(1, 13))
 DIRECTIONS = ("EXPORT", "IMPORT", "EMPTY")
@@ -39,6 +40,11 @@ VOYAGE_NO_REGEX = r"^(?=.*[A-Z0-9])[A-Z0-9/-]{1,20}$"
 SPACES_NOT_CLEANED_REGEX = r"^\s|\s$|\s\s"
 BLANK_REGEX = r"^\s*$"
 BERTHS = (1, 2)
+LANE_DIRECTIONS = ("IN", "OUT")
+LANE_CODES = tuple(
+    f"{direction}-{number}" for direction in LANE_DIRECTIONS for number in range(1, 5)
+)
+LANE_CODE_MAX_LENGTH = 8
 
 
 class Equipment(Model):
@@ -282,3 +288,51 @@ class VesselVisit(Model):
 
     def __str__(self) -> str:
         return f"{self.vessel_name} / {self.voyage_no}"
+
+
+class Lane(Model):
+    """Một làn cổng (AD-18, AD-24; story 5.1 phần A): 4 làn vào `IN-1`…`IN-4` và 4 làn
+    ra `OUT-1`…`OUT-4` `[GIẢ ĐỊNH]`.
+
+    v1 không có API sửa làn: lệnh `seed_demo` (phần `catalog.seed.DEMO_LANES`) và lệnh
+    `seed_lanes` tạo làn qua `catalog.services.create_lanes_core` (nhật ký
+    `LANE_CREATE`). GATE chọn làn mình trực; làn đang chọn lưu trong phiên phía máy chủ
+    (`gate.services`), không lưu theo người dùng trong CSDL. Epic 5 sau này ghi làn vào
+    TruckVisit (5.4, 5.8).
+
+    Luật ở `catalog/rules/lane.py` (tên hiển thị "Làn IN 3" tính từ mã, không lưu).
+    CSDL giữ phần không được sai dù ghi không qua service: mã thuộc 8 mã và duy nhất,
+    chiều trong enum và khớp phần đầu của mã.
+    """
+
+    code = CharField("Mã làn", max_length=LANE_CODE_MAX_LENGTH)
+    direction = CharField(
+        "Chiều",
+        max_length=4,
+        choices=[(value, value) for value in LANE_DIRECTIONS],
+    )
+
+    class Meta:
+        verbose_name = "Làn cổng"
+        verbose_name_plural = "Làn cổng"
+        constraints = [
+            # Tên ràng buộc được services đọc khi hai lần tạo làn chạy đồng thời (lần
+            # ghi sau bỏ qua làn đã có, không 500).
+            UniqueConstraint(fields=["code"], name="catalog_lane_code_unique"),
+            CheckConstraint(
+                condition=Q(code__in=LANE_CODES),
+                name="catalog_lane_code_valid",
+            ),
+            CheckConstraint(
+                condition=Q(direction__in=LANE_DIRECTIONS),
+                name="catalog_lane_direction_valid",
+            ),
+            CheckConstraint(
+                condition=Q(direction="IN", code__startswith="IN-")
+                | Q(direction="OUT", code__startswith="OUT-"),
+                name="catalog_lane_direction_matches_code",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.code

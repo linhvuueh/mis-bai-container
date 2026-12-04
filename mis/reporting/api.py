@@ -21,8 +21,9 @@ router = Router(tags=["me"])
 
 @router.get("/me", response=MeOut, operation_id="get_me")
 def get_me(request):
-    """Người dùng đang đăng nhập: tên, vai trò, cờ phải đặt mật khẩu mới, quyền."""
-    return services.get_me(request.user)
+    """Người dùng đang đăng nhập: tên, vai trò, cờ phải đặt mật khẩu mới, quyền, phân
+    công ca (Lái RTG) và làn cổng đang chọn trong phiên (GATE)."""
+    return services.get_me(request.user, request.session)
 
 
 @router.get(

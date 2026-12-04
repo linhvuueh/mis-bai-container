@@ -187,6 +187,11 @@ PERMISSIONS: dict[str, Rule] = {
     "ack_target_change": frozenset({Role.RTG_OPERATOR}),
     # FR-15 (PRD §6; story 4.9 phần A): sửa tồn bãi chỉ Điều độ/Quản trị.
     "correct_inventory": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-07 (PRD §6; story 5.1 phần A): chọn làn cổng đầu ca, lưu trong phiên; chỉ
+    # GATE. Làn đang chọn đọc qua `get_me`.
+    "select_gate_lane": frozenset({Role.GATE}),
+    # Danh sách làn cho trang chọn làn (story 5.1 phần A); chỉ GATE.
+    "list_gate_lanes": frozenset({Role.GATE}),
 }
 
 

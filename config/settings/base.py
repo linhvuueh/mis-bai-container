@@ -361,10 +361,12 @@ MIS_NIGHT_SHIFT_START = "18:00"
 # Các phần dữ liệu mẫu của lệnh `manage.py seed_demo` (story 1.9), ghi theo đúng thứ tự
 # này trong một transaction. Mỗi mục là đường dẫn tới một `SeedPart`
 # (mis/common/services.py) nằm trong module sở hữu dữ liệu đó. Epic sau thêm phần của
-# module mình vào cuối danh sách, không sửa phần đã có.
+# module mình vào cuối danh sách, không sửa phần đã có. Riêng làn cổng (story 5.1) là
+# dữ liệu nền nên đứng trước giao dịch cổng: lượt xe mẫu (5.4, 5.8) cần làn có trước.
 MIS_SEED_PARTS = (
     "mis.identity.seed.DEMO_ACCOUNTS",
     "mis.operations.seed.DEMO_YARD",
+    "mis.catalog.seed.DEMO_LANES",
     "mis.gate.seed.DEMO_GATE",
 )
 # Quy mô của bãi mẫu (mis/operations/seed.py, story 2.6): 1.0 là khoảng 1.000 container

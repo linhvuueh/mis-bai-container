@@ -205,6 +205,8 @@ def test_current_rows():
         "cancel_work_order": frozenset({Role.DISPATCHER_ADMIN}),
         "ack_target_change": frozenset({Role.RTG_OPERATOR}),
         "correct_inventory": frozenset({Role.DISPATCHER_ADMIN}),
+        "select_gate_lane": frozenset({Role.GATE}),
+        "list_gate_lanes": frozenset({Role.GATE}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -804,6 +806,15 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "correct_inventory": (
         "post",
         "/api/inventory-corrections",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Danh sách làn cổng (story 5.1 phần A): CSDL test chưa có làn, rỗng, 200 (chỉ đọc).
+    "list_gate_lanes": ("get", "/api/gate/lanes", None, HTTPStatus.OK),
+    # Chọn làn cổng (story 5.1 phần A). Thiếu `lane_code`: 422, phiên không đổi.
+    "select_gate_lane": (
+        "post",
+        "/api/gate/lane",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),

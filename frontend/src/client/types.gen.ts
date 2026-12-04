@@ -2425,6 +2425,64 @@ export type InventoryCorrectionOut = {
 };
 
 /**
+ * LaneDirection
+ *
+ * Chiều của làn: IN là làn vào, OUT là làn ra.
+ */
+export type LaneDirection = 'IN' | 'OUT';
+
+/**
+ * LaneListOut
+ *
+ * Mọi làn cổng GATE chọn được: IN-1…IN-4 rồi OUT-1…OUT-4 (IN trước OUT, mỗi chiều
+ * theo số).
+ */
+export type LaneListOut = {
+    /**
+     * Items
+     */
+    items: Array<LaneOut>;
+};
+
+/**
+ * LaneOut
+ *
+ * Một làn cổng: mã, chiều, tên hiển thị.
+ */
+export type LaneOut = {
+    /**
+     * Code
+     *
+     * Mã làn, vd. `IN-3`.
+     */
+    code: string;
+    /**
+     * Chiều của làn: IN (làn vào), OUT (làn ra).
+     */
+    direction: LaneDirection;
+    /**
+     * Label
+     *
+     * Tên hiển thị, vd. "Làn IN 3".
+     */
+    label: string;
+};
+
+/**
+ * LaneSelectIn
+ *
+ * Body của chọn làn cổng.
+ */
+export type LaneSelectIn = {
+    /**
+     * Lane Code
+     *
+     * Mã làn, vd. `IN-3`, `OUT-1`. Bỏ khoảng trắng đầu/cuối, không phân biệt hoa thường (`in-3` như `IN-3`). Rỗng hoặc không có làn này: 422 VALIDATION_ERROR ở `lane_code`, làn đang chọn giữ nguyên.
+     */
+    lane_code: string;
+};
+
+/**
  * MeOut
  */
 export type MeOut = {
@@ -2432,6 +2490,10 @@ export type MeOut = {
      * Display Name
      */
     display_name: string;
+    /**
+     * GATE: làn cổng đang chọn trong phiên đăng nhập (POST /api/gate/lane); null khi chưa chọn trong phiên đăng nhập hiện tại (vd. vừa đăng nhập lại), khi làn không còn, và luôn null với vai trò khác.
+     */
+    lane: LaneOut | null;
     /**
      * Must Change Password
      */
@@ -5021,6 +5083,38 @@ export type RejectGateTransactionResponses = {
 };
 
 export type RejectGateTransactionResponse = RejectGateTransactionResponses[keyof RejectGateTransactionResponses];
+
+export type SelectGateLaneData = {
+    body: LaneSelectIn;
+    path?: never;
+    query?: never;
+    url: '/api/gate/lane';
+};
+
+export type SelectGateLaneResponses = {
+    /**
+     * OK
+     */
+    200: LaneOut;
+};
+
+export type SelectGateLaneResponse = SelectGateLaneResponses[keyof SelectGateLaneResponses];
+
+export type ListGateLanesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/gate/lanes';
+};
+
+export type ListGateLanesResponses = {
+    /**
+     * OK
+     */
+    200: LaneListOut;
+};
+
+export type ListGateLanesResponse = ListGateLanesResponses[keyof ListGateLanesResponses];
 
 export type GetHealthData = {
     body?: never;

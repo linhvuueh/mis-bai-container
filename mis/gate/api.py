@@ -25,6 +25,9 @@ from mis.gate.schemas import AlertResolveIn
 from mis.gate.schemas import ContainerFactsOut
 from mis.gate.schemas import ContainerIdPath
 from mis.gate.schemas import CustomsStatusIn
+from mis.gate.schemas import LaneListOut
+from mis.gate.schemas import LaneOut
+from mis.gate.schemas import LaneSelectIn
 from mis.gate.schemas import TransactionCreateIn
 from mis.gate.schemas import TransactionIdPath
 from mis.gate.schemas import TransactionListQuery
@@ -274,3 +277,40 @@ def resolve_container_alert(
         reason=None if payload is None else payload.reason,
     )
     return Status(reply.status, reply.body)
+
+
+# Làn cổng (story 5.1 phần A).
+@router.get(
+    "/gate/lanes",
+    response=LaneListOut,
+    operation_id="list_gate_lanes",
+    tags=["gate-lanes"],
+)
+def list_gate_lanes(request):
+    """Mọi làn cổng GATE chọn được, cho trang chọn làn: IN-1…IN-4 rồi OUT-1…OUT-4 (IN
+    trước OUT, mỗi chiều theo số), mỗi làn kèm tên hiển thị. Chỉ đọc, không đổi làn
+    đang chọn.
+
+    `items` rỗng là trạng thái thật: CSDL chưa chạy `seed_demo` lẫn `seed_lanes`;
+    tạo làn bằng `manage.py seed_lanes`."""
+    return {"items": services.list_lanes()}
+
+
+# Chọn làn không ghi CSDL nên không có Idempotency-Key: chọn lại
+# cùng làn cho cùng kết quả. Middleware không bao giờ coi request này là poll
+# (mis/common/middleware.py), nên phiên vừa ghi làn luôn được lưu.
+@router.post(
+    "/gate/lane",
+    response=LaneOut,
+    operation_id="select_gate_lane",
+    tags=["gate-lanes"],
+)
+def select_gate_lane(request, payload: LaneSelectIn):
+    """GATE chọn làn mình trực (đầu ca hoặc đổi làn). Làn đang chọn lưu trong phiên
+    đăng nhập phía máy chủ; `GET /api/me` trả lại trong `lane`. Đăng xuất là bỏ làn.
+    Nhiều GATE chọn được cùng một làn. Trả làn vừa chọn.
+
+    Mã rỗng hoặc không có làn này: 422 VALIDATION_ERROR ở `lane_code`, làn đang chọn
+    giữ nguyên.
+    """
+    return services.select_lane(request.session, payload.lane_code)

@@ -5,7 +5,7 @@ Transaction, khóa, nạp dữ liệu, gọi rules, ghi ORM.
 `reporting` chỉ đọc và gộp dữ liệu của nhiều module, qua hàm truy vấn công khai của
 module chủ (AD-4), không đọc ORM của module khác:
 - `get_me`: người dùng đang đăng nhập (`identity`, ma trận quyền của `common`, phân
-  công ca của `operations`);
+  công ca của `operations`, làn cổng đang chọn của `gate`);
 - `get_yard_overview` (story 2.7): tổng quan bãi cho màn D1 (`catalog`, `yard`,
   `containers`);
 - `get_yard_block`, `get_yard_bay` (story 2.8): dải bay và mặt cắt một bay cho màn D2
@@ -35,6 +35,7 @@ from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
 from mis.containers.rules import iso6346
 from mis.containers.rules.visit import VisitOrdering
+from mis.gate import services as gate_services
 from mis.identity import services as identity_services
 from mis.operations import services as operations_services
 from mis.reporting.rules import overview as overview_rules
@@ -46,6 +47,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from datetime import datetime
     from decimal import Decimal
+
+    from django.contrib.sessions.backends.base import SessionBase
 
     from mis.catalog.rules.layout import BlockDirection
     from mis.catalog.rules.layout import SpecialZone
@@ -63,7 +66,7 @@ class Me:
 
     `reporting` gộp dữ liệu của nhiều module; hiện có phần của `identity` và
     `permissions` sinh từ ma trận quyền của `common`; phân công ca của Lái RTG
-    (`operations`, story 4.1). Epic 5 thêm làn đang chọn.
+    (`operations`, story 4.1); làn cổng đang chọn của GATE (`gate`, story 5.1).
     """
 
     username: str
@@ -75,19 +78,26 @@ class Me:
     permissions: list[str]
     # Phân công RTG của ca hiện tại (Lái RTG, story 4.1); None khi không có.
     shift: operations_services.CurrentShift | None
+    # Làn cổng GATE đang chọn trong phiên (story 5.1); None khi chưa chọn.
+    lane: catalog_services.LaneView | None
 
 
-def get_me(user: User) -> Me:
-    """Chỉ đọc, qua hàm truy vấn công khai của `identity` và `operations` (AD-4).
+def get_me(user: User, session: SessionBase) -> Me:
+    """Chỉ đọc, qua hàm truy vấn công khai của `identity`, `operations` và `gate`
+    (AD-4).
 
-    `shift`: phân công đang hiệu lực (ca hiện tại) của Lái RTG; vai trò khác không có
-    phân công nên luôn None (không truy vấn)."""
+    - `shift`: phân công đang hiệu lực (ca hiện tại) của Lái RTG; vai trò khác không có
+      phân công nên luôn None (không truy vấn).
+    - `lane`: làn GATE đang chọn trong phiên `session` (`gate.services.current_lane`);
+      None khi chưa chọn hoặc làn không còn. Vai trò khác luôn None (không truy vấn).
+    """
     account = identity_services.account_summary(user)
     shift = (
         operations_services.current_assignment(user.pk)
         if account.role is Role.RTG_OPERATOR
         else None
     )
+    lane = gate_services.current_lane(session) if account.role is Role.GATE else None
     return Me(
         username=account.username,
         display_name=account.display_name,
@@ -96,6 +106,7 @@ def get_me(user: User) -> Me:
         must_change_password=account.must_change_password,
         permissions=permissions_for(account.role),
         shift=shift,
+        lane=lane,
     )
 
 

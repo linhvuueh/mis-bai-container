@@ -94,6 +94,8 @@ Từ story 2.6 lệnh tạo thêm **bãi mẫu** (`mis/operations/seed.py`, kế
 - Lịch sử 2.700 lượt đã rời cảng (đặt, dời, nhấc; hàng xuất lên tàu, hàng nhập và rỗng ra cổng), một phần số container có nhiều lượt: 9.100 sự kiện vị trí + 2.700 lượt DEPARTED. Mọi bản ghi mang thời điểm lúc chạy lệnh.
 - Bãi đã có block, thiết bị, chuyến hay container thì lệnh từ chối như phần tài khoản. Quy mô đặt ở `MIS_SEED_YARD_SCALE` (1.0; settings test đặt 0.01).
 
+Từ story 5.1 lệnh tạo thêm **8 làn cổng** `IN-1`…`IN-4` (làn vào) và `OUT-1`…`OUT-4` (làn ra) `[GIẢ ĐỊNH]` (`mis/catalog/seed.py`), mỗi làn một nhật ký `LANE_CREATE` (tác nhân "Hệ thống"), sau bãi mẫu và trước giao dịch cổng mẫu. v1 không có API sửa làn. Làn là dữ liệu nền, không phải dữ liệu mẫu: CSDL đã có làn (do `seed_lanes` hay e2e tạo) không làm `seed_demo` từ chối, lệnh chỉ tạo làn còn thiếu và in `Đã tạo Làn cổng: 8 làn (IN-1, …, OUT-4).` (đã đủ thì `0 làn (đã có đủ 8 làn)`). CSDL không chạy `seed_demo` (CSDL dev, e2e) thì tạo làn bằng `dc exec django python manage.py seed_lanes`.
+
 Bãi mẫu chưa có: claim `RESERVED`, lệnh, Alert; giai đoạn container chỉ có `IN_YARD` và `DEPARTED`. Bản ghi lịch sử mang thời điểm lúc chạy lệnh, nên thời gian lưu bãi của lượt lịch sử là 0 và hàng xuất lịch sử trỏ tới chuyến đã đi. Ở quy mô 1.0 lệnh chạy khoảng 75 giây và không in gì cho tới khi xong.
 
 Dựng một CSDL demo mới. Các bước này xóa CSDL local đang dùng, nên sao lưu trước; muốn quay lại dữ liệu cũ thì `bash scripts/restore.sh <tên file vừa sao lưu>`:
@@ -146,6 +148,7 @@ dc exec django python manage.py reset_e2e_equipment # xóa thiết bị E2E-… 
 dc exec django python manage.py reset_e2e_vessel_visits # xóa chuyến có tên tàu "E2E …" do e2e để lại (API không xóa được chuyến), chạy trước và sau mỗi lần e2e, chỉ khi DEBUG=True
 dc exec django python manage.py reset_e2e_created_accounts # xóa tài khoản (nhân viên, Khách hàng kèm doanh nghiệp) do tài khoản e2e cố định tạo, theo nhật ký USER_CREATE; chạy trước và sau mỗi lần e2e, chỉ khi DEBUG=True
 dc exec django python manage.py seed_e2e_containers # đặt container e2e EZEU 000001 6 (hai lượt) và EZEU 000002 1 (bị giữ) nếu chưa có, cho test API thật của D2 và D7; không xóa gì, chỉ khi DEBUG=True
+dc exec django python manage.py seed_lanes        # tạo làn cổng còn thiếu trong 8 làn IN-1…IN-4, OUT-1…OUT-4 (v1 không có API sửa làn); làn đã có thì bỏ qua, chạy lại được
 dc run --rm e2e                                   # test e2e Playwright (cần stack đang chạy: dc up -d)
 dc exec django python manage.py seed_demo         # 5 tài khoản demo, chỉ trên CSDL mới, chỉ khi DEBUG=True (mục "Dữ liệu demo")
 dc exec django python manage.py emergency_reset_password <tên>  # mục "Đặt lại mật khẩu khẩn cấp"
@@ -244,7 +247,7 @@ Script dừng ở lỗi đầu tiên; mọi bước qua thì in `XONG` và trả
 | | `git diff` route tree | `frontend/src/routeTree.gen.ts` đúng như bản plugin TanStack Router vừa sinh khi build |
 | | tự kiểm ESLint | ESLint phải chặn `three` ở vài file giả ngoài landing (import tĩnh, đường dẫn con, `import()`, file `.jsx`) và cho phép trong `src/features/landing/`, để luật không bị tắt hay thu hẹp mà không ai biết |
 | `client` | export schema, `gen:client`, `git diff` | `frontend/openapi/` và `frontend/src/client/` đúng như bản sinh lại từ backend |
-| `e2e` | chờ migrate, `reset_e2e_accounts`, `reset_e2e_equipment`, `reset_e2e_vessel_visits`, `reset_e2e_containers`, `reset_e2e_created_accounts`, `seed_e2e_containers`, `dc run --rm e2e`, `reset_e2e_equipment`, `reset_e2e_containers`, `reset_e2e_vessel_visits`, `reset_e2e_created_accounts` | Tạo lại tài khoản e2e, xóa thiết bị `E2E-…` và chuyến `E2E …` còn sót, đặt container e2e `EZEU 000001 6` và `EZEU 000002 1` nếu chưa có, rồi chạy luồng chính qua Playwright; trên CI (biến `CI` được chuyển vào container) `test.only` bị cấm. Sau Playwright (kể cả khi test fail) xóa lại thiết bị `E2E-…` mà test của D10, chuyến `E2E …` mà test của D4 và tài khoản mà test của màn Tài khoản vừa thêm, để CSDL dev không giữ dữ liệu rác |
+| `e2e` | chờ migrate, `reset_e2e_accounts`, `reset_e2e_equipment`, `reset_e2e_vessel_visits`, `reset_e2e_containers`, `reset_e2e_created_accounts`, `seed_e2e_containers`, `seed_lanes`, `dc run --rm e2e`, `reset_e2e_equipment`, `reset_e2e_containers`, `reset_e2e_vessel_visits`, `reset_e2e_created_accounts` | Tạo lại tài khoản e2e, xóa thiết bị `E2E-…` và chuyến `E2E …` còn sót, đặt container e2e `EZEU 000001 6` và `EZEU 000002 1` nếu chưa có, tạo 8 làn cổng còn thiếu, rồi chạy luồng chính qua Playwright; trên CI (biến `CI` được chuyển vào container) `test.only` bị cấm. Sau Playwright (kể cả khi test fail) xóa lại thiết bị `E2E-…` mà test của D10, chuyến `E2E …` mà test của D4 và tài khoản mà test của màn Tài khoản vừa thêm, để CSDL dev không giữ dữ liệu rác |
 
 import-linter chỉ thấy chiều import. Phần còn lại của AD-4 ("chỉ gọi hàm `services` hoặc hàm truy vấn công khai của module kia, không đọc ORM của module khác") không kiểm tự động, để code review.
 

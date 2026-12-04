@@ -33,14 +33,17 @@ POLL_HEADER = "X-MIS-Poll"
 POLL_HEADER_VALUE = "1"
 SESSION_STATUS_PATH = "/api/session"
 SESSION_EXTEND_PATH = "/api/session/extend"
+# Request ghi vào phiên: không bao giờ là poll, kể cả khi mang `X-MIS-Poll: 1`, để
+# thay đổi phiên luôn được lưu. Chọn làn cổng (story 5.1) ghi làn vào phiên.
+NEVER_POLL_PATHS = frozenset({SESSION_EXTEND_PATH, "/api/gate/lane"})
 
 
 def is_poll_request(request: HttpRequest) -> bool:
     """Request không gia hạn phiên: có `X-MIS-Poll: 1`, hoặc là GET /api/session (xem
-    hạn phiên không bao giờ tự gia hạn). POST /api/session/extend không bao giờ là
-    poll."""
+    hạn phiên không bao giờ tự gia hạn). POST /api/session/extend và POST
+    /api/gate/lane (`NEVER_POLL_PATHS`) không bao giờ là poll."""
     path = request.path_info
-    if path == SESSION_EXTEND_PATH:
+    if path in NEVER_POLL_PATHS:
         return False
     if path == SESSION_STATUS_PATH and request.method == "GET":
         return True

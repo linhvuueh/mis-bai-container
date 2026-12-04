@@ -36,6 +36,16 @@ Không chặn duyệt theo điều kiện container (FR-04: GATE tự đánh gi�
   import cờ hải quan (story 3.5, `gate/imports.py`) thì gọi hàm lõi cho mỗi dòng, lý
   do tự sinh, `after.import_id` gắn nhật ký với lần import.
 
+Làn cổng đang chọn (story 5.1 phần A), GATE:
+- `select_lane`: chuẩn hóa mã, kiểm làn có trong `catalog`, ghi mã vào phiên Django
+  (khóa `SESSION_LANE_KEY`). Không ghi CSDL nên không cần transaction, Idempotency-Key
+  hay nhật ký: chọn lại cùng làn cho cùng kết quả. Nhiều GATE chọn được cùng một làn.
+- `list_lanes`: mọi làn GATE chọn được (IN trước OUT, mỗi chiều theo số), đọc từ
+  `catalog`.
+- `current_lane`: làn đang chọn của phiên, đọc lại từ `catalog` (làn đã bị xóa thì
+  None). `reporting.services.get_me` gọi cho vai trò GATE.
+Đăng xuất xóa phiên nên xóa luôn làn đang chọn.
+
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
 """
@@ -55,6 +65,7 @@ from django.utils import timezone
 
 from mis.audit import services as audit_services
 from mis.catalog import services as catalog_services
+from mis.catalog.rules import lane as lane_rules
 from mis.catalog.rules.vessel_visit import visit_code
 from mis.common.codes import CodePrefix
 from mis.common.codes import next_code
@@ -92,6 +103,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from decimal import Decimal
 
+    from django.contrib.sessions.backends.base import SessionBase
     from django.db.models import OrderBy
     from django.db.models import QuerySet
 
@@ -969,3 +981,45 @@ def update_container_facts(
     (POST /api/containers/{container_id}/customs-status,
     POST /api/containers/{container_id}/alerts/{alert_id}/resolve)."""
     return update_container_facts_core(actor, container_id, change, reason=reason)
+
+
+# ---------------------------------------------------------------------------
+# Làn cổng đang chọn (AD-18, AD-24; story 5.1 phần A).
+# ---------------------------------------------------------------------------
+
+# Khóa trong phiên Django: mã làn GATE đang chọn (chuỗi, vd. "IN-3").
+SESSION_LANE_KEY = "_mis_gate_lane"
+
+
+def list_lanes() -> list[catalog_services.LaneView]:
+    """Mọi làn GATE chọn được: IN-1…IN-4 rồi OUT-1…OUT-4 (IN trước OUT, mỗi chiều theo
+    số). Chỉ đọc, không đụng phiên."""
+    return catalog_services.list_lanes()
+
+
+def select_lane(session: SessionBase, lane_code: str) -> catalog_services.LaneView:
+    """GATE chọn làn mình trực: bỏ khoảng trắng đầu/cuối, viết hoa (`in-3` như `IN-3`),
+    kiểm làn có trong `catalog`, rồi ghi mã vào phiên (SessionMiddleware lưu phiên ở
+    cuối request). Trả làn vừa chọn.
+
+    Mã rỗng hoặc không có làn: DomainError 422 `VALIDATION_ERROR` ở `lane_code`, phiên
+    giữ nguyên làn cũ. Không ghi CSDL nên không mở transaction, không nhật ký.
+    """
+    code = lane_rules.clean_code(lane_code)
+    lane = catalog_services.find_lane(code) if code else None
+    if lane is None:
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={lane_rules.LANE_CODE: lane_rules.check_choice(code, exists=False)},
+        )
+    session[SESSION_LANE_KEY] = lane.code
+    return lane
+
+
+def current_lane(session: SessionBase) -> catalog_services.LaneView | None:
+    """Làn đang chọn của phiên; None khi chưa chọn, hoặc mã trong phiên không còn là
+    một làn của `catalog` (vd. làn đã bị xóa). Chỉ đọc, không sửa phiên."""
+    code = session.get(SESSION_LANE_KEY)
+    if not isinstance(code, str):
+        return None
+    return catalog_services.find_lane(code)

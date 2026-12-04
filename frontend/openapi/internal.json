@@ -3549,11 +3549,90 @@
         "title": "InventoryCorrectionOut",
         "type": "object"
       },
+      "LaneDirection": {
+        "description": "Chiều của làn: IN là làn vào, OUT là làn ra.",
+        "enum": [
+          "IN",
+          "OUT"
+        ],
+        "title": "LaneDirection",
+        "type": "string"
+      },
+      "LaneListOut": {
+        "description": "Mọi làn cổng GATE chọn được: IN-1…IN-4 rồi OUT-1…OUT-4 (IN trước OUT, mỗi chiều\ntheo số).",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LaneOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "LaneListOut",
+        "type": "object"
+      },
+      "LaneOut": {
+        "description": "Một làn cổng: mã, chiều, tên hiển thị.",
+        "properties": {
+          "code": {
+            "description": "Mã làn, vd. `IN-3`.",
+            "title": "Code",
+            "type": "string"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/LaneDirection",
+            "description": "Chiều của làn: IN (làn vào), OUT (làn ra)."
+          },
+          "label": {
+            "description": "Tên hiển thị, vd. \"Làn IN 3\".",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "direction",
+          "label"
+        ],
+        "title": "LaneOut",
+        "type": "object"
+      },
+      "LaneSelectIn": {
+        "description": "Body của chọn làn cổng.",
+        "properties": {
+          "lane_code": {
+            "description": "Mã làn, vd. `IN-3`, `OUT-1`. Bỏ khoảng trắng đầu/cuối, không phân biệt hoa thường (`in-3` như `IN-3`). Rỗng hoặc không có làn này: 422 VALIDATION_ERROR ở `lane_code`, làn đang chọn giữ nguyên.",
+            "maxLength": 20,
+            "title": "Lane Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane_code"
+        ],
+        "title": "LaneSelectIn",
+        "type": "object"
+      },
       "MeOut": {
         "properties": {
           "display_name": {
             "title": "Display Name",
             "type": "string"
+          },
+          "lane": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LaneOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "GATE: làn cổng đang chọn trong phiên đăng nhập (POST /api/gate/lane); null khi chưa chọn trong phiên đăng nhập hiện tại (vd. vừa đăng nhập lại), khi làn không còn, và luôn null với vai trò khác."
           },
           "must_change_password": {
             "title": "Must Change Password",
@@ -3596,7 +3675,8 @@
           "role_label",
           "must_change_password",
           "permissions",
-          "shift"
+          "shift",
+          "lane"
         ],
         "title": "MeOut",
         "type": "object"
@@ -7810,6 +7890,72 @@
         ]
       }
     },
+    "/api/gate/lane": {
+      "post": {
+        "description": "GATE chọn làn mình trực (đầu ca hoặc đổi làn). Làn đang chọn lưu trong phiên\nđăng nhập phía máy chủ; `GET /api/me` trả lại trong `lane`. Đăng xuất là bỏ làn.\nNhiều GATE chọn được cùng một làn. Trả làn vừa chọn.\n\nMã rỗng hoặc không có làn này: 422 VALIDATION_ERROR ở `lane_code`, làn đang chọn\ngiữ nguyên.",
+        "operationId": "select_gate_lane",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LaneSelectIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaneOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Select Gate Lane",
+        "tags": [
+          "gate-lanes"
+        ]
+      }
+    },
+    "/api/gate/lanes": {
+      "get": {
+        "description": "Mọi làn cổng GATE chọn được, cho trang chọn làn: IN-1…IN-4 rồi OUT-1…OUT-4 (IN\ntrước OUT, mỗi chiều theo số), mỗi làn kèm tên hiển thị. Chỉ đọc, không đổi làn\nđang chọn.\n\n`items` rỗng là trạng thái thật: CSDL chưa chạy `seed_demo` lẫn `seed_lanes`;\ntạo làn bằng `manage.py seed_lanes`.",
+        "operationId": "list_gate_lanes",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaneListOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Gate Lanes",
+        "tags": [
+          "gate-lanes"
+        ]
+      }
+    },
     "/api/health": {
       "get": {
         "description": "Tuổi heartbeat của mỗi worker (AD-12). 200 khi mọi worker còn tươi; 503 (cùng\nbody) khi có worker chưa từng ghi heartbeat hoặc heartbeat cũ hơn\nMIS_WORKER_STALE_SECONDS.",
@@ -8155,7 +8301,7 @@
     },
     "/api/me": {
       "get": {
-        "description": "Người dùng đang đăng nhập: tên, vai trò, cờ phải đặt mật khẩu mới, quyền.",
+        "description": "Người dùng đang đăng nhập: tên, vai trò, cờ phải đặt mật khẩu mới, quyền, phân\ncông ca (Lái RTG) và làn cổng đang chọn trong phiên (GATE).",
         "operationId": "get_me",
         "parameters": [],
         "responses": {

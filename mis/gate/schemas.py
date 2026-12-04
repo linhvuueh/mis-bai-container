@@ -20,6 +20,7 @@ from pydantic import ValidatorFunctionWrapHandler
 from pydantic import field_validator
 from pydantic_core import PydanticCustomError
 
+from mis.catalog.rules.lane import LaneDirection
 from mis.common.pagination import DEFAULT_LIMIT
 from mis.common.pagination import MAX_LIMIT
 from mis.containers.rules.eligibility import HoldCode
@@ -375,3 +376,42 @@ class ContainerFactsOut(Schema):
     open_alerts: list[ContainerFactsAlertOut] = Field(
         description="Cảnh báo đang mở, theo thứ tự mở.",
     )
+
+
+# ---------------------------------------------------------------------------
+# Làn cổng đang chọn (story 5.1 phần A): POST /api/gate/lane; `lane` của GET /api/me.
+# ---------------------------------------------------------------------------
+
+# Cận độ dài của mã làn gửi lên (mã thật dài nhất 5 ký tự), để câu lỗi không lớn theo
+# thân yêu cầu.
+LANE_CODE_INPUT_MAX_LENGTH = 20
+
+
+class LaneSelectIn(Schema):
+    """Body của chọn làn cổng."""
+
+    lane_code: str = Field(
+        max_length=LANE_CODE_INPUT_MAX_LENGTH,
+        description=(
+            "Mã làn, vd. `IN-3`, `OUT-1`. Bỏ khoảng trắng đầu/cuối, không phân biệt "
+            "hoa thường (`in-3` như `IN-3`). Rỗng hoặc không có làn này: 422 "
+            "VALIDATION_ERROR ở `lane_code`, làn đang chọn giữ nguyên."
+        ),
+    )
+
+
+class LaneOut(Schema):
+    """Một làn cổng: mã, chiều, tên hiển thị."""
+
+    code: str = Field(description="Mã làn, vd. `IN-3`.")
+    direction: LaneDirection = Field(
+        description="Chiều của làn: IN (làn vào), OUT (làn ra).",
+    )
+    label: str = Field(description='Tên hiển thị, vd. "Làn IN 3".')
+
+
+class LaneListOut(Schema):
+    """Mọi làn cổng GATE chọn được: IN-1…IN-4 rồi OUT-1…OUT-4 (IN trước OUT, mỗi chiều
+    theo số)."""
+
+    items: list[LaneOut]

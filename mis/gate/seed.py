@@ -15,7 +15,9 @@ có lượt mở.
 
 `existing_data()` báo CSDL đã có giao dịch cổng: có thì lệnh không ghi gì.
 
-`MIS_SEED_PARTS` trong `config/settings/base.py` trỏ tới `DEMO_GATE` (cuối danh sách).
+`MIS_SEED_PARTS` trong `config/settings/base.py` trỏ tới `DEMO_GATE` (sau tài khoản và
+bãi mẫu). Phần làn cổng `catalog.seed.DEMO_LANES` chạy ngay trước phần này, để lượt xe
+mẫu (story 5.4, 5.8) có làn.
 """
 
 from __future__ import annotations

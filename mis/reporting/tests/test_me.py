@@ -62,6 +62,7 @@ def test_me_with_the_flag(client):
         "must_change_password": True,
         "permissions": expected_permissions(Role.DISPATCHER_ADMIN),
         "shift": None,
+        "lane": None,
     }
 
 
@@ -85,6 +86,7 @@ def test_me_without_the_flag(client):
         "must_change_password": False,
         "permissions": expected_permissions(Role.GATE),
         "shift": None,
+        "lane": None,
     }
 
 

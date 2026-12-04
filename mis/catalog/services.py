@@ -42,6 +42,14 @@ Tàu/chuyến (story 2.3):
   - thêm: `create_vessel_visit_core`;
   - sửa: `lock_vessel_visit_row` rồi `write_vessel_visit_core`.
   Mỗi lần ghi có nhật ký kiểm toán (`VESSEL_VISIT_CREATE`, `VESSEL_VISIT_UPDATE`).
+
+Làn cổng (story 5.1 phần A):
+- Đọc: `find_lane` (theo mã), `list_lanes` (IN trước OUT, mỗi chiều theo số), không
+  cần transaction. `gate.services` đọc làn GATE chọn.
+- Ghi: v1 không có API sửa làn. `create_lanes_core` (hàm lõi, `require_transaction`)
+  tạo làn còn thiếu, bỏ qua làn đã có, mỗi làn mới một nhật ký `LANE_CREATE`; phần
+  dữ liệu mẫu `catalog.seed.DEMO_LANES` gọi trong transaction của `seed_demo`; lệnh
+  `seed_lanes` gọi vỏ `@entrypoint` `ensure_standard_lanes`, tác nhân SYSTEM.
 """
 
 from __future__ import annotations
@@ -61,10 +69,13 @@ from django.db import transaction
 from mis.audit import services as audit_services
 from mis.catalog.models import Block
 from mis.catalog.models import Equipment
+from mis.catalog.models import Lane
 from mis.catalog.models import VesselVisit
 from mis.catalog.rules import equipment as equipment_rules
+from mis.catalog.rules import lane as lane_rules
 from mis.catalog.rules import layout as layout_rules
 from mis.catalog.rules import vessel_visit as visit_rules
+from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
 from mis.common.entrypoint import sqlstate
 from mis.common.errors import DomainError
@@ -111,6 +122,12 @@ VESSEL_VISIT_UNIQUE_CONSTRAINT = "catalog_vesselvisit_vessel_voyage_unique"
 AUDIT_OBJECT_VESSEL_VISIT = "VesselVisit"
 ACTION_VESSEL_VISIT_CREATE = "VESSEL_VISIT_CREATE"
 ACTION_VESSEL_VISIT_UPDATE = "VESSEL_VISIT_UPDATE"
+
+# Nhật ký kiểm toán của làn cổng (AD-10): `object_type` là Lane, `object_code` là mã
+# làn; `after` là mã và chiều.
+AUDIT_OBJECT_LANE = "Lane"
+ACTION_LANE_CREATE = "LANE_CREATE"
+LANE_CODE_UNIQUE_CONSTRAINT = "catalog_lane_code_unique"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1130,3 +1147,98 @@ def write_vessel_visit_core(
         before=before,
         after=after,
     )
+
+
+# ---------------------------------------------------------------------------
+# Làn cổng (AD-18, AD-24; story 5.1 phần A).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class LaneView:
+    """Một làn cổng: mã, chiều, tên hiển thị ("Làn IN 3", tính từ mã)."""
+
+    code: str
+    direction: lane_rules.LaneDirection
+    label: str
+
+
+def _lane_view(code: str, direction: str) -> LaneView:
+    return LaneView(
+        code=code,
+        direction=lane_rules.LaneDirection(direction),
+        label=lane_rules.lane_label(code),
+    )
+
+
+def find_lane(code: str) -> LaneView | None:
+    """Làn mang đúng mã `code` (đã chuẩn hóa: chữ hoa, không khoảng trắng); None nếu
+    không có. Chỉ đọc.
+
+    Mã sai định dạng thì None ngay, không truy vấn (chuỗi có ký tự NUL không tới CSDL).
+    """
+    if not lane_rules.is_code(code):
+        return None
+    row = Lane.objects.filter(code=code).values_list("code", "direction").first()
+    return None if row is None else _lane_view(*row)
+
+
+def list_lanes() -> list[LaneView]:
+    """Mọi làn: IN trước OUT, trong mỗi chiều theo số. Chỉ đọc."""
+    rows = Lane.objects.values_list("code", "direction")
+    return sorted(
+        (_lane_view(code, direction) for code, direction in rows),
+        key=lambda lane: lane_rules.list_order(lane.code),
+    )
+
+
+def _existing_lane_codes() -> set[str]:
+    """Mã mọi làn đã có. Chỉ đọc."""
+    return set(Lane.objects.values_list("code", flat=True))
+
+
+def create_lanes_core(
+    actor: Actor,
+    lanes: Sequence[lane_rules.LaneSpec],
+) -> list[str]:
+    """Tạo các làn còn thiếu trong `lanes`, theo thứ tự; làn đã có (theo mã) thì bỏ
+    qua, không sửa. Mỗi làn mới một nhật ký `LANE_CREATE`. Trả mã các làn vừa tạo.
+
+    Hàm lõi: gọi trong transaction của nơi gọi (phần dữ liệu mẫu, lệnh `seed_lanes`).
+    Hai lần chạy đồng thời cùng tạo một mã thì lần ghi sau gặp ràng buộc duy nhất trong
+    savepoint và bỏ qua làn đó, không 500.
+    """
+    require_transaction()
+    existing = _existing_lane_codes()
+    created: list[str] = []
+    for spec in lanes:
+        if spec.code in existing:
+            continue
+        try:
+            with transaction.atomic():
+                lane = Lane.objects.create(
+                    code=spec.code,
+                    direction=spec.direction.value,
+                )
+        except IntegrityError as error:
+            if not _violates_unique(error, LANE_CODE_UNIQUE_CONSTRAINT):
+                raise
+            continue
+        audit_services.record(
+            actor,
+            action=ACTION_LANE_CREATE,
+            object_type=AUDIT_OBJECT_LANE,
+            object_id=lane.pk,
+            object_code=lane.code,
+            after=lane_rules.creation_audit(spec),
+        )
+        existing.add(spec.code)
+        created.append(spec.code)
+    return created
+
+
+@entrypoint
+def ensure_standard_lanes(actor: Actor) -> list[str]:
+    """Vỏ `@entrypoint` (lệnh `seed_lanes`): tạo các làn chuẩn còn thiếu
+    (`lane_rules.STANDARD_LANES`), trả mã các làn vừa tạo (rỗng là đã đủ)."""
+    return create_lanes_core(actor, lane_rules.STANDARD_LANES)

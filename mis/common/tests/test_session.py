@@ -382,6 +382,7 @@ def test_regular_request_on_a_session_without_mark_records_it(
         ("get", ALLAUTH_SESSION, POLL, True),
         ("get", "/api/session", {}, True),
         ("post", "/api/session/extend", POLL, False),
+        ("post", "/api/gate/lane", POLL, False),
     ],
 )
 def test_is_poll_request(method, path, headers, poll):

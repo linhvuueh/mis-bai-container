@@ -12,7 +12,8 @@
 #                                    container import, chuyến và tài khoản do e2e tạo
 #                                    (reset_e2e_equipment, reset_e2e_containers,
 #                                    reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt
-#                                    container e2e (seed_e2e_containers), khởi động lại
+#                                    container e2e (seed_e2e_containers), tạo làn cổng
+#                                    (seed_lanes), khởi động lại
 #                                    worker-tasks (luồng import thật), Playwright, dọn lại
 #                                    các dữ liệu e2e đó
 #   bash scripts/check.sh all        cả bốn, theo thứ tự trên
@@ -174,7 +175,7 @@ check_client() {
 check_e2e() {
   ensure_node_modules
 
-  step "E2E 1/3: bật django, chờ /start chạy xong, dọn lệnh tác nghiệp e2e (reset_e2e_work_orders), dọn giao dịch cổng e2e (reset_e2e_gate_transactions), tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị, container import, chuyến và tài khoản do e2e tạo (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt container e2e (seed_e2e_containers), khởi động lại worker-tasks"
+  step "E2E 1/3: bật django, chờ /start chạy xong, dọn lệnh tác nghiệp e2e (reset_e2e_work_orders), dọn giao dịch cổng e2e (reset_e2e_gate_transactions), tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị, container import, chuyến và tài khoản do e2e tạo (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt container e2e (seed_e2e_containers), tạo làn cổng (seed_lanes), khởi động lại worker-tasks"
   # Bước đặt mật khẩu mới đổi trạng thái tài khoản e2e-doi-mat-khau, nên mỗi lần chạy
   # xóa rồi tạo lại các tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
   # đổi (để có MIS_E2E_PASSWORD). Script /start chạy migrate, createcachetable,
@@ -221,6 +222,10 @@ check_e2e() {
   # lệnh chỉ tạo phần còn thiếu, không xóa gì, và không cần dọn sau Playwright.
   dc exec -T django python manage.py seed_e2e_containers ||
     fail "Không đặt được container e2e (manage.py seed_e2e_containers, xem lỗi ở trên)."
+  # 8 làn cổng IN-1…IN-4, OUT-1…OUT-4 (story 5.1): v1 không có API sửa làn và CSDL e2e (cả
+  # CI) không chạy seed_demo. Lệnh chỉ tạo làn còn thiếu, không xóa gì.
+  dc exec -T django python manage.py seed_lanes ||
+    fail "Không tạo được làn cổng (manage.py seed_lanes, xem lỗi ở trên)."
   # Luồng import thật của D8 (e2e/import.spec.ts) cần worker-tasks chạy các task kiểm và ghi.
   # Worker nạp code một lần lúc khởi động (không tự nạp lại như máy chủ dev), nên khởi động lại để
   # chạy đúng code đang kiểm; CSDL đã migrate xong (django vừa trả lời /api/meta). Chờ /api/health
