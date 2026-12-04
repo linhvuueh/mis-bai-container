@@ -32,18 +32,19 @@ Repo code của MIS: backend Django + Django Ninja (sinh từ cookiecutter-djang
    docker compose -f docker-compose.local.yml up --build
    ```
 
-   Lệnh này dựng bốn dịch vụ:
+   Lệnh này dựng năm dịch vụ:
 
    | Dịch vụ | Địa chỉ | Ghi chú |
    |---|---|---|
    | `frontend` | <http://localhost:5173> | Vite dev server; proxy `/api` tới `django` |
    | `django` | <http://localhost:8000> | API nội bộ tại `/api/`, admin tại `/admin/` |
    | `worker-tasks` | (không mở cổng) | Việc nền (import, xuất file), heartbeat cho `GET /api/health`, dọn dữ liệu hết hạn |
+   | `worker-realtime` | (không mở cổng) | Mỗi giây: đánh dấu job tối ưu quá hạn, tính sẵn gợi ý dự phòng, áp dụng job đã xong; heartbeat cho `GET /api/health` |
    | `postgres` | (chỉ trong mạng compose) | PostgreSQL 18 |
 
    `frontend` chỉ chạy `npm ci` khi `package-lock.json` khác lần cài thành công trước (lần đầu mất khoảng một phút); các lần sau khởi động Vite ngay. `django` tự chạy `migrate`, `createcachetable` và `ensure_root_admin` mỗi lần khởi động.
 
-   `worker-tasks` (`python manage.py worker_tasks`, cùng image với `django`) chờ `django` migrate xong rồi mới chạy, không tự migrate. Nó nạp code một lần lúc khởi động: sửa handler việc nền thì chạy `docker compose -f docker-compose.local.yml restart worker-tasks`. `GET /api/health` (công khai) báo tuổi heartbeat của từng worker: 200 khi mọi worker còn ghi heartbeat trong 60 giây gần nhất, 503 (`stale: true`) khi chưa. `django` và `worker-tasks` tự bật lại khi tiến trình chết (`restart: unless-stopped`); `docker compose stop worker-tasks` thì worker chờ việc đang chạy tối đa 1 phút rồi mới dừng; việc dài hơn bị buộc dừng và được xếp lại khi lease hết hạn.
+   `worker-tasks` (`python manage.py worker_tasks`, cùng image với `django`) chờ `django` migrate xong rồi mới chạy, không tự migrate. Nó nạp code một lần lúc khởi động: sửa handler việc nền thì chạy `docker compose -f docker-compose.local.yml restart worker-tasks`. `GET /api/health` (công khai) báo tuổi heartbeat của từng worker: 200 khi mọi worker còn ghi heartbeat trong 60 giây gần nhất, 503 (`stale: true`) khi chưa. `django`, `worker-tasks` và `worker-realtime` tự bật lại khi tiến trình chết (`restart: unless-stopped`); `docker compose stop worker-tasks` thì worker chờ việc đang chạy tối đa 1 phút rồi mới dừng; việc dài hơn bị buộc dừng và được xếp lại khi lease hết hạn; `docker compose stop worker-realtime` thì worker chạy xong vòng đang chạy (tối đa 1 phút) rồi mới dừng, job đang áp dụng dở bị buộc dừng thì rollback và được áp dụng lại khi quyền áp dụng hết hạn. `worker-realtime` (`python manage.py worker_realtime`, story 5.2 phần B) chờ migrate như vậy, chạy script qua đường dẫn mount (không cần dựng lại image), cũng nạp code một lần: sửa code áp dụng job thì `dc restart worker-realtime`.
 
 3. Mở <http://localhost:5173>: trang gốc chuyển tới màn đăng nhập (`/dang-nhap`). Đăng nhập lần đầu bằng tài khoản gốc thì sang bước "Đặt mật khẩu mới" (`/dang-nhap/mat-khau-moi`); lưu xong thì vào màn đầu của vai trò (tài khoản gốc là Điều độ/Quản trị: `/bai`, top bar có nút Sáng/Tối và menu tài khoản có "Đăng xuất").
 

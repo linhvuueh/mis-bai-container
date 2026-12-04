@@ -4,6 +4,10 @@ từng ghi heartbeat hoặc heartbeat cũ hơn `MIS_WORKER_STALE_SECONDS`.
 
 Công khai; quyền và cờ bắt đổi mật khẩu được phủ ở `test_permissions.py` và
 `test_password_change_middleware.py`.
+
+Các test cơ chế dùng một worker (`worker-tasks`); test có nhiều worker tự đặt
+`MIS_EXPECTED_WORKERS`. Danh sách mặc định (gồm `worker-realtime`, story 5.2 phần B)
+kiểm ở `test_tasks.py`.
 """
 
 from __future__ import annotations
@@ -25,6 +29,11 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.django_db
 
 URL = "/api/health"
+
+
+@pytest.fixture(autouse=True)
+def _one_worker(settings):
+    settings.MIS_EXPECTED_WORKERS = ("worker-tasks",)
 
 
 def beat(instance: str, age: timedelta, name: str = "worker-tasks") -> None:

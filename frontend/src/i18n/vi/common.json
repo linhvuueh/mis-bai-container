@@ -196,7 +196,8 @@
       "VESSEL_VISIT_UPDATE": "Sửa chuyến",
       "SHIFT_ASSIGNMENT_CREATE": "Gán RTG theo ca",
       "SHIFT_ASSIGNMENT_DELETE": "Bỏ gán RTG theo ca",
-      "LANE_CREATE": "Tạo làn cổng"
+      "LANE_CREATE": "Tạo làn cổng",
+      "OPTIMIZATION_JOB_FALLBACK": "Dùng luật dự phòng"
     },
     "objectTypes": {
       "User": "Tài khoản",
@@ -205,7 +206,8 @@
       "VesselVisit": "Tàu/chuyến",
       "Container": "Container",
       "ShiftAssignment": "Phân công ca",
-      "Lane": "Làn cổng"
+      "Lane": "Làn cổng",
+      "OptimizationJob": "Job tối ưu"
     },
     "fields": {
       "role": "Vai trò",
@@ -241,6 +243,26 @@
     },
     "laneFields": {
       "direction": "Chiều"
+    },
+    "optimizationJobFields": {
+      "reason": "Lý do dùng luật dự phòng",
+      "recomputed": "Đã tính lại ô",
+      "slot": "Ô đích",
+      "fallback_version": "Phiên bản luật dự phòng",
+      "outcome": "Kết quả",
+      "order_id": "Id lệnh"
+    },
+    "fallbackReasons": {
+      "EXPIRED": "Job quá hạn",
+      "FAILED": "Bộ tối ưu không giải được",
+      "NO_MIP_RESULT": "Bộ tối ưu không trả ô",
+      "MIP_REJECTED": "Ô của bộ tối ưu không còn hợp lệ"
+    },
+    "applyOutcomes": {
+      "PLACED": "Đã xếp ô và phát hành",
+      "BLOCKED": "Có ô nhưng phát hành bị chặn",
+      "NO_FEASIBLE_SLOT": "Không còn ô hợp lệ",
+      "SUPERSEDED_JOB": "Job không còn hiện hành"
     },
     "personalFields": {
       "name": "Họ tên",

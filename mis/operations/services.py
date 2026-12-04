@@ -92,6 +92,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from dataclasses import replace
 from datetime import datetime
+from enum import StrEnum
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -139,6 +140,12 @@ from mis.operations.rules import inventory_correction as correction_rules
 from mis.operations.rules import queue as queue_rules
 from mis.operations.rules import shift_assignment as assignment_rules
 from mis.operations.rules import work_order as order_rules
+from mis.optimization import services as optimization_services
+from mis.optimization.rules.fallback import FALLBACK_VERSION
+from mis.optimization.rules.job import JobKind
+from mis.optimization.rules.job import JobStatus
+from mis.optimization.rules.job import SubjectKind
+from mis.optimization.rules.job import SuggestionSource
 from mis.yard import services as yard_services
 from mis.yard.rules.hc import ClaimKind
 from mis.yard.rules.hc import HcCode
@@ -151,6 +158,8 @@ if TYPE_CHECKING:
 
     from mis.common.actors import Actor
     from mis.containers.rules.visit import AlertKind
+    from mis.optimization.services import JobState
+    from mis.optimization.services import Suggestion
     from mis.yard.rules.hc import Claim
 
 # Key duy nhất của khóa `(RTG_ASSIGNMENT, key)`: mọi lần gán block chạy lần lượt.
@@ -1328,17 +1337,94 @@ def _replace_stack_edges(order: WorkOrder, rests_on: Iterable[int]) -> None:
     )
 
 
+# Nguồn ô đích ứng với nguồn của gợi ý vị trí (story 5.2 phần B): gợi ý `MIP` của bộ tối
+# ưu là `SUGGESTION`, gợi ý của luật dự phòng là `FALLBACK`. Gợi ý `MANUAL` không áp
+# dụng qua `_set_target`.
+SUGGESTION_TARGET_SOURCES: Mapping[SuggestionSource, order_rules.TargetSource] = {
+    SuggestionSource.MIP: order_rules.TargetSource.SUGGESTION,
+    SuggestionSource.FALLBACK: order_rules.TargetSource.FALLBACK,
+}
+
+
+def _suggestion_problem(
+    order: WorkOrder,
+    slot: Slot | None,
+    source: order_rules.TargetSource | None,
+    suggestion: Suggestion,
+) -> str | None:
+    """Câu lỗi khi gợi ý không khớp lần ghi ô đích (khác container, khác ô, nguồn không
+    tương ứng); None khi khớp."""
+    if suggestion.container_id != order.container_id:
+        return (
+            f"Gợi ý {suggestion.id} của container {suggestion.container_id}, "
+            f"không phải của lệnh {order.code}."
+        )
+    if slot is None or suggestion.slot != slot:
+        return f"Gợi ý {suggestion.id} chỉ ô {suggestion.slot}, không phải ô {slot}."
+    if SUGGESTION_TARGET_SOURCES.get(suggestion.source) is not source:
+        return (
+            f"Gợi ý {suggestion.id} nguồn {suggestion.source} không đi với nguồn ô "
+            f"đích {source}."
+        )
+    return None
+
+
+# Các trường gắn với job của WorkOrder mà `_set_target` ghi (tên thuộc tính).
+JOB_FIELDS = ("applied_suggestion_id", "fallback_version", "current_job_id")
+
+
+def _job_fields(
+    order: WorkOrder,
+    slot: Slot | None,
+    source: order_rules.TargetSource | None,
+    suggestion: Suggestion | None,
+    *,
+    changed: bool,
+) -> dict[str, int | None]:
+    """Giá trị mới của các trường gắn với job theo một lần ghi ô đích (luật ở
+    `_set_target`; `source` là nguồn sau khi ghi, `changed`: ô đổi). Rỗng khi giữ
+    nguyên. Gợi ý không khớp, hay nguồn `FALLBACK` không có gợi ý: ValueError."""
+    if suggestion is not None:
+        if problem := _suggestion_problem(order, slot, source, suggestion):
+            raise ValueError(problem)
+        return {
+            "applied_suggestion_id": suggestion.id,
+            "fallback_version": suggestion.fallback_version,
+        }
+    old = (
+        None
+        if order.target_source is None
+        else order_rules.TargetSource(order.target_source)
+    )
+    if not changed and source is old:
+        return {}
+    if source is order_rules.TargetSource.FALLBACK:
+        msg = "Ô đích nguồn FALLBACK phải đi kèm gợi ý của luật dự phòng."
+        raise ValueError(msg)
+    return dict.fromkeys(JOB_FIELDS)
+
+
 def _set_target(
     order: WorkOrder,
     slot: Slot | None,
     source: order_rules.TargetSource | None,
+    suggestion: Suggestion | None = None,
 ) -> tuple[int, ...]:
     """Nơi duy nhất ghi ô đích của lệnh (`target_block` + `target`, `target_source`,
-    `target_version`; AD-9). Hàm lõi: bên gọi đã khóa dòng WorkOrder, block (gồm block
-    của `slot`) và dòng Container.
+    `target_version`; AD-9) và các trường gắn với job (`applied_suggestion`,
+    `fallback_version`, `current_job_id`; story 5.2 phần B). Hàm lõi: bên gọi đã khóa
+    dòng WorkOrder, block (gồm block của `slot`) và dòng Container.
 
     - Ô đổi thì ghi ô mới, `target_version` + 1; `target_source` là `source` (None khi
       không có ô).
+    - Có `suggestion` (áp dụng job): gợi ý phải cùng container, cùng ô, nguồn khớp
+      (`MIP` ↔ `SUGGESTION`, `FALLBACK` ↔ `FALLBACK`), sai là ValueError; ghi
+      `applied_suggestion` và `fallback_version` của gợi ý.
+    - Không có `suggestion` mà ô hoặc nguồn đổi (gán tay thay job, mất ô đích): xóa
+      `applied_suggestion`, `fallback_version`, `current_job_id`. Nguồn `FALLBACK` không
+      có gợi ý là ValueError.
+    - Không có `suggestion`, cùng ô, cùng nguồn (lời gọi đồng bộ claim khi đổi trạng
+      thái): các trường gắn với job giữ nguyên.
     - Đồng bộ claim theo cặp (trạng thái, ô đích) hiện tại của `order`: trạng thái
       thuộc `HOLDS_TARGET` và có ô thì `yard.reserve` (giữ, dời hoặc giữ nguyên claim
       `RESERVED`); ngược lại `yard.release_reservation`. Ô đã bị giữ thì 409
@@ -1347,9 +1433,14 @@ def _set_target(
     - Thay các cạnh `STACK` của lệnh bằng `rests_on` mới; ô đổi hoặc claim bị nhả thì
       xóa cạnh `STACK` của các lệnh đang tựa lên lệnh này.
     Trả id các lệnh có claim `RESERVED` vừa mất chỗ tựa (`orphaned`); bên gọi tạm dừng
-    chúng (`_suspend` với `HC_2`) trong cùng transaction.
+    chúng (`_suspend` với `HC_2`) trong cùng transaction. ValueError thì chưa ghi gì.
     """
     require_transaction()
+    new_source = (
+        None if slot is None or source is None else order_rules.TargetSource(source)
+    )
+    changed = slot != _target_slot(order)
+    job_fields = _job_fields(order, slot, new_source, suggestion, changed=changed)
     block_id = None
     if slot is not None:
         block_id = catalog_services.find_block_id(slot.block_code)
@@ -1359,16 +1450,16 @@ def _set_target(
                 fields={TARGET_FIELD: [f"Block {slot.block_code} không có trong bãi."]},
             )
     fields = ["target_block", *ORDER_TARGET.columns, "target_source"]
-    changed = slot != _target_slot(order)
     if changed:
         order.target_block_id = block_id
         for column, value in ORDER_TARGET.values(slot).items():
             setattr(order, column, value)
         order.target_version += 1
         fields.append("target_version")
-    order.target_source = (
-        None if slot is None or source is None else order_rules.TargetSource(source)
-    )
+    order.target_source = new_source
+    for name, value in job_fields.items():
+        setattr(order, name, value)
+    fields += list(job_fields)
     status = order_rules.OrderStatus(order.status)
     rests_on: tuple[int, ...] = ()
     holds = status in order_rules.HOLDS_TARGET and slot is not None
@@ -1978,7 +2069,8 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     `CANCELLED` thì gỡ đánh dấu lấy đi (`yard.clear_leaving`) và xóa lý do của lệnh;
     nhật ký; rồi tạm dừng lệnh `orphaned` với `HC_2`, và lệnh vừa kết thúc thì gỡ mọi
     mục `CASCADE` của nó ở lệnh khác. Vào `DONE`/`CANCELLED` cũng xóa `target_change`
-    (story 4.8)."""
+    (story 4.8). Vào `CANCELLED` thì lệnh không còn job hiện hành (`current_job_id`
+    rỗng, story 5.2 phần B): job đang chạy của nó chỉ được đánh dấu `SUPERSEDED_JOB`."""
     current = order_rules.OrderStatus(order.status)
     suspended_from = (
         None
@@ -2006,6 +2098,9 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     if ended:
         _end_suspension(order)
         _clear_target_change(order)
+    if to is order_rules.OrderStatus.CANCELLED and order.current_job_id is not None:
+        order.current_job_id = None
+        _save(order, "current_job_id")
     source = (
         None
         if order.target_source is None
@@ -3195,8 +3290,9 @@ def complete_core(
     5. loại lệnh khác `TRANSFER` (Epic 4): 409 `INVALID_TRANSITION` kèm câu;
     6. `yard.move(holder_order_id=lệnh, cause=ORDER, order=EventOrder(...))`: claim
        `RESERVED` ở ô đích thành `OCCUPIED`, đúng một OperationEvent `MOVE` (`order_id`,
-       `order_kind`, `equipment_id` là RTG, `suggestion_source` là `target_source`); vi
-       phạm HC lúc này: 409 `HC_VIOLATION`;
+       `order_kind`, `equipment_id` là RTG, `suggestion_source` là `target_source`,
+       `fallback_version` của lệnh khi ô đích từ luật dự phòng); vi phạm HC lúc này:
+       409 `HC_VIOLATION`;
     7. `DONE` qua `_apply_transition` (xóa lý do, gỡ đánh dấu lấy đi, gỡ `CASCADE`),
        nhật ký `WORK_ORDER_COMPLETE`;
     8. lệnh có claim `RESERVED` mất chỗ tựa ở ô nguồn (`orphaned` của `move`) bị tạm
@@ -3233,6 +3329,9 @@ def complete_core(
             order_kind=kind.value,
             equipment_id=order.rtg_id,
             suggestion_source=order.target_source,
+            fallback_version=(
+                None if order.fallback_version is None else str(order.fallback_version)
+            ),
         ),
     )
     outcome = _apply_transition(
@@ -4439,3 +4538,329 @@ def correct_inventory(  # noqa: PLR0913 (các trường của body, gọi bằng
         expected_slot=expected_slot,
         reason=reason,
     )
+
+
+# ---------------------------------------------------------------------------
+# Job tối ưu của lệnh (FR-10, FR-24, NFR-11, AD-12, AD-13; story 5.2 phần B): tạo job
+# đặt chỗ cho lệnh, áp dụng kết quả của job lên lệnh. `worker-realtime` gọi `apply_job`
+# qua bảng điều phối `optimization.realtime` (đăng ký ở `operations/apps.py`); gate gọi
+# thẳng `apply_job_outcome` (story 5.4).
+# ---------------------------------------------------------------------------
+
+AUDIT_OBJECT_OPTIMIZATION_JOB = "OptimizationJob"
+# MIS tự dùng luật dự phòng cho một job (tác nhân SYSTEM).
+ACTION_OPTIMIZATION_JOB_FALLBACK = "OPTIMIZATION_JOB_FALLBACK"
+PLACEMENT_JOB_NOT_PLANNING = (
+    "Lệnh {code} đang ở trạng thái {status}; chỉ lệnh Đang lập mới xin gợi ý vị trí."
+)
+
+
+class ApplyOutcome(StrEnum):
+    """Kết quả áp dụng một job lên lệnh (`apply_result.outcome`)."""
+
+    # Lệnh đã phát hành, giữ ô đích theo gợi ý.
+    PLACED = "PLACED"
+    # Lệnh có ô đích nhưng phát hành bị chặn vì lý do không phải HC (`blocked_reason`).
+    BLOCKED = "BLOCKED"
+    # Hết ứng viên: lệnh vẫn `PLANNING`, không đổi gì.
+    NO_FEASIBLE_SLOT = "NO_FEASIBLE_SLOT"
+    # Job không còn là job hiện hành của lệnh (đã gán tay, đã hủy, có job mới): lệnh
+    # không đổi gì.
+    SUPERSEDED_JOB = "SUPERSEDED_JOB"
+
+
+class FallbackReason(StrEnum):
+    """Vì sao MIS dùng luật dự phòng cho job."""
+
+    # Job quá hạn trước khi có kết quả của bộ tối ưu.
+    EXPIRED = "EXPIRED"
+    # Bộ tối ưu báo không giải được.
+    FAILED = "FAILED"
+    # Job `SUCCEEDED` nhưng không có gợi ý `MIP` cho container.
+    NO_MIP_RESULT = "NO_MIP_RESULT"
+    # Gợi ý `MIP` bị từ chối khi kiểm lại HC trong khóa.
+    MIP_REJECTED = "MIP_REJECTED"
+
+
+# Loại chủ thể mà id là id lệnh: `apply_job_outcome` chỉ áp dụng job của các loại này.
+ORDER_SUBJECT_KINDS = frozenset({SubjectKind.ORDER, SubjectKind.GATE_ORDER})
+
+_STATUS_FALLBACK_REASONS: Mapping[JobStatus, FallbackReason] = {
+    JobStatus.EXPIRED: FallbackReason.EXPIRED,
+    JobStatus.FAILED: FallbackReason.FAILED,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class JobApplication:
+    """Kết quả áp dụng một job lên lệnh. `to_json()` là `apply_result` của job.
+
+    `suggestion_id`, `source`, `slot`: gợi ý được dùng cho ô đích (None khi không có ô).
+    `fallback_reason`: có dùng luật dự phòng thì vì sao (None khi không dùng).
+    `recomputed`: gợi ý dự phòng bị từ chối và được tính lại. `fallback_version`: phiên
+    bản luật dự phòng của lần tìm ô (chỉ có khi dùng luật dự phòng; ghi ở nhật ký, không
+    thuộc `apply_result`)."""
+
+    outcome: ApplyOutcome
+    order_id: int
+    suggestion_id: int | None = None
+    source: SuggestionSource | None = None
+    slot: Slot | None = None
+    fallback_reason: FallbackReason | None = None
+    recomputed: bool = False
+    fallback_version: int | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "outcome": self.outcome.value,
+            "order_id": self.order_id,
+            "suggestion_id": self.suggestion_id,
+            "source": None if self.source is None else self.source.value,
+            "slot": None if self.slot is None else str(self.slot),
+            "fallback_reason": (
+                None if self.fallback_reason is None else self.fallback_reason.value
+            ),
+            "recomputed": self.recomputed,
+        }
+
+
+def create_placement_job_core(
+    order_id: int,
+    subject_kind: SubjectKind = SubjectKind.ORDER,
+) -> JobState:
+    """Tạo job `SINGLE` xin ô đích cho container của lệnh (hàm lõi).
+
+    Khóa dòng lệnh (`_lock_order_row`; không có lệnh: 404). Loại lệnh không có ô đích
+    trong bãi (ngoài `NEEDS_TARGET`) là ValueError (lỗi của bên gọi); lệnh không ở
+    `PLANNING` thì 409 `INVALID_TRANSITION`. Tạo job (`optimization.create_job_core`,
+    chủ thể `subject_kind` với id của lệnh) rồi đặt `current_job_id` = job mới: job cũ
+    (nếu có) không còn hiện hành, lúc áp dụng chỉ được đánh dấu `SUPERSEDED_JOB`."""
+    require_transaction()
+    order = _lock_order_row(order_id)
+    kind = order_rules.OrderKind(order.kind)
+    if kind not in order_rules.NEEDS_TARGET:
+        msg = f"Lệnh {order.code} loại {kind} không có ô đích trong bãi."
+        raise ValueError(msg)
+    status = order_rules.OrderStatus(order.status)
+    if status is not order_rules.OrderStatus.PLANNING:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            PLACEMENT_JOB_NOT_PLANNING.format(code=order.code, status=status.label),
+        )
+    job = optimization_services.create_job_core(
+        JobKind.SINGLE,
+        subject_kind,
+        order.pk,
+        [order.container_id],
+    )
+    order.current_job_id = job.id
+    _save(order, "current_job_id")
+    return job
+
+
+@entrypoint
+def create_placement_job(
+    order_id: int,
+    subject_kind: SubjectKind = SubjectKind.ORDER,
+) -> JobState:
+    """Vỏ `@entrypoint` của `create_placement_job_core`."""
+    return create_placement_job_core(order_id, subject_kind)
+
+
+def placement_containers(order_id: int) -> list[int]:
+    """Container cần xếp của lệnh (`Applier.containers` của chủ thể `ORDER`): container
+    của lệnh; rỗng khi không có lệnh. Chỉ đọc, không khóa."""
+    container_id = (
+        WorkOrder.objects.filter(pk=order_id)
+        .values_list("container_id", flat=True)
+        .first()
+    )
+    return [] if container_id is None else [container_id]
+
+
+class _Rejected(Exception):  # noqa: N818 (tín hiệu nội bộ, không phải lỗi)
+    """Ứng viên bị chặn vì HC lúc phát hành: rollback savepoint, thử ứng viên sau."""
+
+
+def _try_suggestion(order_id: int, suggestion: Suggestion) -> OrderOutcome | None:
+    """Thử giữ ô của một gợi ý cho lệnh trong một savepoint: khóa block của ô và dòng
+    Container, `_set_target(ô, nguồn, gợi ý)`, rồi `release_core(SYSTEM)` (kiểm lại HC
+    trong khóa, chọn RTG, `yard.reserve`, nhật ký `WORK_ORDER_RELEASE`).
+
+    Phát hành bị chặn mà ô vi phạm HC (`_hc_blocker`; kiểm cả khi `blocked_reason` là
+    `CASCADE`, vì kiểm phát hành dừng ở mục không đạt đầu tiên, trước HC), hoặc
+    `SLOT_TAKEN` / `HC_VIOLATION`: rollback savepoint, trả None. Còn lại trả kết quả
+    phát hành (đạt, hoặc bị chặn vì lý do khác, giữ ô đích và `blocked_reason` như khi
+    phát hành tay)."""
+    source = SUGGESTION_TARGET_SOURCES[suggestion.source]
+    try:
+        with transaction.atomic():
+            # Đọc lại dòng lệnh: lần thử trước đã rollback (dòng đã khóa từ đầu lần áp
+            # dụng, không chờ).
+            order = _lock_order_row(order_id)
+            yard_services.lock_container_claim_blocks(
+                order.container_id,
+                [suggestion.slot],
+            )
+            _set_target(order, suggestion.slot, source, suggestion)
+            outcome = release_core(SYSTEM, order.pk, order.version)
+            if not outcome.released and _hc_blocker(order) is not None:
+                raise _Rejected  # noqa: TRY301 (rollback savepoint)
+    except _Rejected:
+        return None
+    except DomainError as error:
+        if error.code in {ErrorCode.SLOT_TAKEN, ErrorCode.HC_VIOLATION}:
+            return None
+        raise
+    return outcome
+
+
+def _applied(
+    order_id: int,
+    outcome: OrderOutcome,
+    suggestion: Suggestion,
+    *,
+    reason: FallbackReason | None = None,
+    recomputed: bool = False,
+) -> JobApplication:
+    return JobApplication(
+        outcome=ApplyOutcome.PLACED if outcome.released else ApplyOutcome.BLOCKED,
+        order_id=order_id,
+        suggestion_id=suggestion.id,
+        source=suggestion.source,
+        slot=suggestion.slot,
+        fallback_reason=reason,
+        recomputed=recomputed,
+        fallback_version=suggestion.fallback_version,
+    )
+
+
+def _place_from_job(order: WorkOrder, job: JobState) -> JobApplication:
+    """Bước 3-5 của `apply_job_outcome`: thử lần lượt gợi ý `MIP` (job `SUCCEEDED`),
+    gợi ý `FALLBACK` tính sẵn (chưa có thì tính ngay), rồi tính lại dự phòng một lần
+    nếu gợi ý dự phòng bị từ chối."""
+    container_id = order.container_id
+    if job.status is JobStatus.SUCCEEDED:
+        mip = optimization_services.find_suggestion(
+            job.id,
+            container_id,
+            SuggestionSource.MIP,
+        )
+        if mip is None:
+            reason = FallbackReason.NO_MIP_RESULT
+        else:
+            if (placed := _try_suggestion(order.pk, mip)) is not None:
+                return _applied(order.pk, placed, mip)
+            reason = FallbackReason.MIP_REJECTED
+    else:
+        reason = _STATUS_FALLBACK_REASONS[job.status]
+    suggestion = optimization_services.find_suggestion(
+        job.id,
+        container_id,
+        SuggestionSource.FALLBACK,
+    ) or optimization_services.suggest_fallback_core(container_id, job_id=job.id)
+    recomputed = False
+    while suggestion is not None:
+        if (placed := _try_suggestion(order.pk, suggestion)) is not None:
+            return _applied(
+                order.pk,
+                placed,
+                suggestion,
+                reason=reason,
+                recomputed=recomputed,
+            )
+        if recomputed:
+            break
+        recomputed = True
+        suggestion = optimization_services.suggest_fallback_core(
+            container_id,
+            job_id=job.id,
+        )
+    return JobApplication(
+        outcome=ApplyOutcome.NO_FEASIBLE_SLOT,
+        order_id=order.pk,
+        fallback_reason=reason,
+        recomputed=recomputed,
+        fallback_version=FALLBACK_VERSION,
+    )
+
+
+def _record_fallback(job: JobState, result: JobApplication) -> None:
+    """Nhật ký `OPTIMIZATION_JOB_FALLBACK` (tác nhân SYSTEM) khi lần áp dụng dùng luật
+    dự phòng: lý do, có tính lại không, ô (null khi hết ô), phiên bản luật."""
+    assert result.fallback_reason is not None
+    audit_services.record(
+        SYSTEM,
+        action=ACTION_OPTIMIZATION_JOB_FALLBACK,
+        object_type=AUDIT_OBJECT_OPTIMIZATION_JOB,
+        object_id=job.id,
+        object_code=job.code,
+        after={
+            "reason": result.fallback_reason.value,
+            "recomputed": result.recomputed,
+            "slot": None if result.slot is None else str(result.slot),
+            "fallback_version": result.fallback_version,
+            "outcome": result.outcome.value,
+            "order_id": result.order_id,
+        },
+    )
+
+
+def apply_job_outcome(order_id: int, job_id: int) -> JobApplication | None:
+    """Áp dụng kết quả của job `SINGLE` lên lệnh (hàm lõi; `apply_job` của
+    `worker-realtime` và gate ở story 5.4 gọi). Trả None khi job đã áp dụng.
+
+    1. Khóa dòng lệnh, rồi dòng job (`optimization.lock_for_apply`; AD-28: WorkOrder →
+       job → block → Container). Job đã áp dụng: None, không ghi gì. Job không phải của
+       lệnh (`subject_id` khác `order_id`, hoặc chủ thể không phải `ORDER`/`GATE_ORDER`)
+       hay khác loại `SINGLE`: ValueError (lỗi của bên gọi).
+    2. Lệnh không có, không ở `PLANNING`, hoặc `current_job_id` khác job: chỉ đánh dấu
+       job đã áp dụng với `SUPERSEDED_JOB`, lệnh và claim không đổi.
+    3. Ứng viên lần lượt: gợi ý `MIP` của job cho container (chỉ khi job `SUCCEEDED`);
+       gợi ý `FALLBACK` tính sẵn của job, chưa có thì tính ngay
+       (`optimization.suggest_fallback_core`); gợi ý dự phòng bị từ chối thì tính lại
+       một lần.
+    4. Mỗi ứng viên thử trong một savepoint (`_try_suggestion`); bị chặn vì HC thì
+       rollback và sang ứng viên sau.
+    5. Kết quả `PLACED` (đã phát hành), `BLOCKED` (bị chặn vì lý do không phải HC, giữ
+       ô đích và `blocked_reason`), `NO_FEASIBLE_SLOT` (lệnh vẫn `PLANNING`).
+    6. Có dùng luật dự phòng thì nhật ký `OPTIMIZATION_JOB_FALLBACK` (SYSTEM).
+    7. `optimization.mark_applied` trong cùng transaction, `apply_result` =
+       `JobApplication.to_json()`.
+    Ứng viên ở block khác lấy khóa block muộn (có thể id nhỏ hơn): gặp deadlock thì
+    `@entrypoint` chạy lại cả lần áp dụng, như `yard.lock_container_claim_blocks`.
+    `current_job_id` giữ nguyên sau khi áp dụng (story 5.4 đọc trạng thái job qua nó).
+    """
+    require_transaction()
+    order = WorkOrder.objects.select_for_update().filter(pk=order_id).first()
+    job = optimization_services.lock_for_apply(job_id)
+    if job is None:
+        return None
+    if job.subject_id != order_id or job.subject_kind not in ORDER_SUBJECT_KINDS:
+        msg = (
+            f"Job {job.code} thuộc {job.subject_kind} {job.subject_id}, "
+            f"không phải lệnh {order_id}."
+        )
+        raise ValueError(msg)
+    if job.kind is not JobKind.SINGLE:
+        msg = f"Job {job.code} loại {job.kind}: chỉ áp dụng job SINGLE lên lệnh."
+        raise ValueError(msg)
+    if (
+        order is None
+        or order.status != order_rules.OrderStatus.PLANNING
+        or order.current_job_id != job.id
+    ):
+        result = JobApplication(outcome=ApplyOutcome.SUPERSEDED_JOB, order_id=order_id)
+    else:
+        result = _place_from_job(order, job)
+        if result.fallback_reason is not None:
+            _record_fallback(job, result)
+    optimization_services.mark_applied(job.id, result.to_json())
+    return result
+
+
+@entrypoint
+def apply_job(job_id: int, subject_id: int) -> JobApplication | None:
+    """Vỏ `@entrypoint` của `apply_job_outcome` (`Applier.apply` của chủ thể `ORDER`,
+    `subject_id` là id lệnh)."""
+    return apply_job_outcome(subject_id, job_id)

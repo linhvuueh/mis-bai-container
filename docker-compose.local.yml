@@ -51,6 +51,32 @@ services:
     stop_grace_period: 1m
     command: /start-worker-tasks
 
+  # Vòng job tối ưu (AD-12, AD-13; story 5.2 phần B): mỗi giây đánh dấu job quá hạn, tính
+  # sẵn gợi ý dự phòng, áp dụng job đã xong, ghi heartbeat cho /api/health. Không nhận
+  # việc nền. Cùng image với `django`; script chạy qua đường dẫn mount nên không cần build
+  # lại image. Chờ `django` migrate xong rồi mới chạy, không tự migrate. Code nạp một lần
+  # lúc khởi động: sửa code áp dụng job thì `dc restart worker-realtime`.
+  worker-realtime:
+    build:
+      context: .
+      dockerfile: ./compose/local/django/Dockerfile
+    image: mis_local_django
+    container_name: mis_local_worker_realtime
+    depends_on:
+      - postgres
+      - django
+    volumes:
+      - .:/app:z
+    env_file:
+      - ./.envs/.local/.django
+      - ./.envs/.local/.postgres
+    restart: unless-stopped
+    # SIGTERM: worker chạy xong vòng đang chạy rồi thoát 0. Vòng nhiều việc có thể dài
+    # hơn 10 giây mặc định của docker, nên chờ tới 1 phút (như worker-tasks) rồi mới buộc
+    # dừng; job áp dụng dở khi bị buộc dừng thì rollback, vòng sau áp dụng lại.
+    stop_grace_period: 1m
+    command: bash /app/compose/local/django/start-worker-realtime
+
   postgres:
     build:
       context: .

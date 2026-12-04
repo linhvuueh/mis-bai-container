@@ -13,6 +13,7 @@ import time
 from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
+from typing import TYPE_CHECKING
 from unittest import mock
 from uuid import uuid4
 
@@ -40,6 +41,9 @@ from mis.optimization.rules.job import JobStatus
 from mis.optimization.rules.job import SubjectKind
 from mis.optimization.rules.job import SuggestionSource
 from mis.yard.tests.factories import create_claim
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.django_db
 
@@ -586,3 +590,237 @@ def test_record_suggestion_rules(drop):
             job_id=job.id,
         )
     assert PlacementSuggestion.objects.count() == 2  # noqa: PLR2004
+
+
+# ---------------------------------------------------------------------------
+# Áp dụng job (story 5.2 phần B): quyền áp dụng, khóa áp dụng, đánh dấu đã áp dụng,
+# truy vấn của vòng `worker-realtime`.
+# ---------------------------------------------------------------------------
+
+APPLY_RESULT = {"outcome": "PLACED", "order_id": 7}
+
+
+@entrypoint
+def run[R](call: Callable[[], R]) -> R:
+    return call()
+
+
+def _expired(container) -> int:
+    job = _create(container)
+    _overdue(job.id)
+    services.expire_overdue_jobs()
+    return job.id
+
+
+def _lease_left_seconds(job_id: int) -> float:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT EXTRACT(EPOCH FROM apply_lease_until - statement_timestamp()) "
+            "FROM optimization_optimizationjob WHERE id = %s",
+            [job_id],
+        )
+        return float(cursor.fetchone()[0])
+
+
+def test_lease_takes_finished_unapplied_jobs_of_the_given_subjects(drop):
+    open_job = _create(drop)
+    expired = _expired(drop)
+    failed = _create(drop)
+    services.fail_job(failed.id, services.claim_job(failed.id).claim_token)
+    applied = _expired(drop)
+    OptimizationJob.objects.filter(pk=applied).update(applied_at=Now())
+    other_subject = services.create_job(SINGLE, SubjectKind.ORDER, 9, [drop.pk])
+    _overdue(other_subject.id)
+    services.expire_overdue_jobs()
+
+    leased = services.lease_for_apply([GATE_ORDER], 20)
+
+    assert [job.id for job in leased] == [expired, failed.id]
+    assert {job.status for job in leased} == {JobStatus.EXPIRED, JobStatus.FAILED}
+    for job_id in (expired, failed.id):
+        assert 25 < _lease_left_seconds(job_id) <= 30  # noqa: PLR2004
+    for job_id in (open_job.id, applied, other_subject.id):
+        assert OptimizationJob.objects.get(pk=job_id).apply_lease_until is None
+
+
+def test_lease_is_not_taken_twice_until_it_runs_out(drop):
+    job_id = _expired(drop)
+
+    assert [job.id for job in services.lease_for_apply([GATE_ORDER], 20)] == [job_id]
+    assert services.lease_for_apply([GATE_ORDER], 20) == []
+
+    OptimizationJob.objects.filter(pk=job_id).update(
+        apply_lease_until=Now() - timedelta(seconds=1),
+    )
+    assert [job.id for job in services.lease_for_apply([GATE_ORDER], 20)] == [job_id]
+
+
+def test_lease_respects_the_batch_size_and_id_order(drop, settings):
+    settings.MIS_JOB_APPLY_LEASE_SECONDS = 90
+    ids = [_expired(drop) for _ in range(3)]
+
+    first = services.lease_for_apply([GATE_ORDER], 2)
+    second = services.lease_for_apply([GATE_ORDER], 2)
+
+    assert [job.id for job in first] == ids[:2]
+    assert [job.id for job in second] == ids[2:]
+    assert _lease_left_seconds(ids[0]) > 60  # noqa: PLR2004
+    assert services.lease_for_apply([], 20) == []
+
+
+@pytest.mark.django_db(transaction=True)
+def test_lease_skips_a_job_locked_elsewhere_without_waiting(drop):
+    locked = _expired(drop)
+    free = _expired(drop)
+    holder = hold_job_lock(locked, seconds=3)
+
+    started = time.monotonic()
+    leased = services.lease_for_apply([GATE_ORDER], 20)
+    elapsed = time.monotonic() - started
+    holder.join(timeout=10)
+
+    assert elapsed < 2  # noqa: PLR2004
+    assert [job.id for job in leased] == [free]
+    assert OptimizationJob.objects.get(pk=locked).apply_lease_until is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_concurrent_leases_never_take_the_same_job(drop):
+    ids = [_expired(drop) for _ in range(6)]
+    barrier = threading.Barrier(2)
+    taken: list[list[int]] = []
+
+    def lease() -> None:
+        try:
+            barrier.wait(timeout=10)
+            taken.append([job.id for job in services.lease_for_apply([GATE_ORDER], 4)])
+        finally:
+            connections.close_all()
+
+    threads = [threading.Thread(target=lease) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=20)
+
+    assert len(taken) == 2  # noqa: PLR2004
+    first, second = taken
+    assert not set(first) & set(second)
+    assert sorted(first + second) == ids
+
+
+def test_lock_for_apply_returns_the_finished_job(drop):
+    job_id = _expired(drop)
+
+    state = run(lambda: services.lock_for_apply(job_id))
+
+    assert state is not None
+    assert state.id == job_id
+    assert state.status is JobStatus.EXPIRED
+
+
+def test_lock_for_apply_on_an_applied_job_is_none(drop):
+    job_id = _expired(drop)
+    OptimizationJob.objects.filter(pk=job_id).update(applied_at=Now())
+
+    assert run(lambda: services.lock_for_apply(job_id)) is None
+
+
+def test_lock_for_apply_refuses_an_open_job(drop):
+    job = _create(drop)
+
+    with pytest.raises(ValueError, match="chưa áp dụng được"):
+        run(lambda: services.lock_for_apply(job.id))
+    _refused(ErrorCode.NOT_FOUND, run, lambda: services.lock_for_apply(999_999))
+
+
+def test_lock_for_apply_and_mark_applied_need_a_transaction(drop):
+    job_id = _expired(drop)
+
+    with pytest.raises(AssertionError, match="transaction"):
+        services.lock_for_apply(job_id)
+    with pytest.raises(AssertionError, match="transaction"):
+        services.mark_applied(job_id, APPLY_RESULT)
+
+
+def test_mark_applied_records_the_result_and_drops_the_lease(drop):
+    job_id = _expired(drop)
+    services.lease_for_apply([GATE_ORDER], 20)
+
+    with mock.patch("django.utils.timezone.now", return_value=FAR_PAST):
+        run(lambda: services.mark_applied(job_id, APPLY_RESULT))
+
+    row = OptimizationJob.objects.get(pk=job_id)
+    assert row.apply_result == APPLY_RESULT
+    assert row.apply_lease_until is None
+    # Giờ CSDL, không phải đồng hồ Python.
+    assert abs(row.applied_at - _db_now()) < timedelta(minutes=1)
+    assert services.lease_for_apply([GATE_ORDER], 20) == []
+
+
+def test_mark_applied_twice_is_refused_and_keeps_the_first_result(drop):
+    job_id = _expired(drop)
+    run(lambda: services.mark_applied(job_id, APPLY_RESULT))
+
+    with pytest.raises(ValueError, match="đã áp dụng"):
+        run(lambda: services.mark_applied(job_id, {"outcome": "KHAC"}))
+    assert OptimizationJob.objects.get(pk=job_id).apply_result == APPLY_RESULT
+
+
+def test_mark_applied_refuses_an_open_job(drop):
+    job = _create(drop)
+
+    with pytest.raises(ValueError, match="chưa áp dụng được"):
+        run(lambda: services.mark_applied(job.id, APPLY_RESULT))
+    assert OptimizationJob.objects.get(pk=job.id).applied_at is None
+
+
+def test_find_suggestion_returns_the_newest_of_the_source(drop):
+    job = _create(drop)
+    other = _create(drop)
+    older = services.suggest_fallback(drop.pk, job_id=job.id)
+    services.record_suggestion(
+        drop.pk,
+        Slot.parse("F4-2-1-1"),
+        SuggestionSource.MIP,
+        job_id=job.id,
+    )
+    newer = services.record_suggestion(
+        drop.pk,
+        Slot.parse("F5-3-1-1"),
+        SuggestionSource.FALLBACK,
+        job_id=job.id,
+    )
+
+    found = services.find_suggestion(job.id, drop.pk, SuggestionSource.FALLBACK)
+
+    assert older is not None
+    assert found == newer
+    mip = services.find_suggestion(job.id, drop.pk, SuggestionSource.MIP)
+    assert mip is not None
+    assert mip.slot == Slot.parse("F4-2-1-1")
+    assert mip.fallback_version is None
+    assert services.find_suggestion(other.id, drop.pk, SuggestionSource.MIP) is None
+
+
+def test_jobs_needing_fallback_are_open_single_jobs_without_one(drop):
+    waiting = _create(drop)
+    claimed = _create(drop)
+    services.claim_job(claimed.id)
+    has_fallback = _create(drop)
+    services.suggest_fallback(drop.pk, job_id=has_fallback.id)
+    has_mip_only = _create(drop)
+    services.record_suggestion(
+        drop.pk,
+        Slot.parse("F4-2-1-1"),
+        SuggestionSource.MIP,
+        job_id=has_mip_only.id,
+    )
+    _expired(drop)
+    _create(drop, JobKind.RESHUFFLE, SubjectKind.ORDER)
+    services.create_job(SINGLE, SubjectKind.ORDER, 9, [drop.pk])
+
+    pending = services.jobs_needing_fallback([GATE_ORDER])
+
+    assert [job.id for job in pending] == [waiting.id, claimed.id, has_mip_only.id]
+    assert services.jobs_needing_fallback([]) == []

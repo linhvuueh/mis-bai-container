@@ -1,0 +1,297 @@
+"""Vòng của tiến trình `worker-realtime` (AD-12, AD-13; FR-10, FR-24, NFR-11; story 5.2
+phần B).
+
+Lệnh `manage.py worker_realtime` gọi `run()`. Mỗi `MIS_REALTIME_POLL_SECONDS` giây một
+vòng, mỗi bước một transaction ngắn riêng (vỏ `@entrypoint`):
+1. đánh dấu job quá hạn thành `EXPIRED` (`services.expire_overdue_jobs`);
+2. tính sẵn gợi ý dự phòng: job `SINGLE` còn mở, chủ thể đã đăng ký, chưa có gợi ý
+   `FALLBACK` thì gọi `services.suggest_fallback(container, job_id=…)` cho từng
+   container của `Applier.containers`. Mỗi tiến trình chỉ thử mỗi job một lần (tập id
+   trong bộ nhớ, bỏ id của job không còn cần tính), nên job không còn ô không bị tính
+   lại mỗi giây;
+3. nhận quyền áp dụng một lô job đã ở trạng thái cuối (`services.lease_for_apply`,
+   `SKIP LOCKED`);
+4. áp dụng từng job qua `Applier.apply` của loại chủ thể (vỏ `@entrypoint` của module
+   chủ thể, một transaction mỗi job);
+5. ghi heartbeat `worker-realtime` (`common.worker.beat`) ít nhất mỗi
+   `MIS_WORKER_HEARTBEAT_SECONDS`, ngay trong vòng (không có thread nhịp): vòng treo thì
+   heartbeat cũ đi và `/api/health` báo `STALE`.
+Một bước hay một job lỗi thì ghi log (`logger.exception`), bỏ kết nối có thể đã hỏng,
+rồi đi tiếp; vòng không chết. Job áp dụng lỗi đã rollback (`applied_at` vẫn rỗng): vòng
+sau nhận lại khi quyền áp dụng hết hạn.
+
+`worker-realtime` không bao giờ nhận BackgroundTask (việc của `worker-tasks`).
+
+Bảng điều phối theo `subject_kind`: module chủ thể đăng ký một `Applier` lúc khởi động
+(`register`, trong `AppConfig.ready()`): `operations` đăng ký `ORDER`; `GATE_ORDER`
+(story 5.4) và `VESSEL_PLAN` (story 6.2) gắn sau. `optimization` không import
+`operations` hay `gate` (AD-4): chiều gọi đi qua bảng này.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+from dataclasses import field
+from typing import TYPE_CHECKING
+
+from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
+from django.db import connection
+
+from mis.common import worker
+from mis.optimization import services
+from mis.optimization.rules.job import SubjectKind
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from collections.abc import Sequence
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_NAME = "worker-realtime"
+# Số job tối đa mỗi vòng ở bước tính sẵn và bước nhận quyền áp dụng.
+BATCH_SIZE = 20
+# Setting thời gian của vòng; số không dương thì worker dừng lúc khởi động.
+TIMING_SETTINGS = (
+    "MIS_REALTIME_POLL_SECONDS",
+    "MIS_JOB_APPLY_LEASE_SECONDS",
+    "MIS_WORKER_HEARTBEAT_SECONDS",
+)
+
+
+# ------------------------------------------------------------------------------------
+# Bảng điều phối theo `subject_kind`.
+# ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Applier:
+    """Cách áp dụng job của một loại chủ thể.
+
+    - `containers(subject_id)`: id các container cần xếp của chủ thể (đọc, không khóa;
+      rỗng khi chủ thể không có), cho bước tính sẵn gợi ý dự phòng.
+    - `apply(job_id, subject_id)`: vỏ `@entrypoint` áp dụng kết quả của job lên chủ thể
+      trong transaction riêng (khóa chủ thể, `services.lock_for_apply`, ghi, rồi
+      `services.mark_applied`).
+    """
+
+    containers: Callable[[int], Sequence[int]]
+    apply: Callable[[int, int], object]
+
+
+_APPLIERS: dict[SubjectKind, Applier] = {}
+
+
+def register(subject_kind: SubjectKind, applier: Applier) -> None:
+    """Đăng ký cách áp dụng job cho một loại chủ thể (gọi trong `AppConfig.ready()`).
+    Đăng ký lại đúng cách cũ (Django có thể gọi `ready()` hai lần) thì bỏ qua; loại đã
+    có cách áp dụng khác là ValueError."""
+    kind = SubjectKind(subject_kind)
+    existing = _APPLIERS.get(kind)
+    if existing == applier:
+        return
+    if existing is not None:
+        msg = f"Loại chủ thể {kind} đã có cách áp dụng job khác."
+        raise ValueError(msg)
+    _APPLIERS[kind] = applier
+
+
+def applier_for(subject_kind: SubjectKind) -> Applier | None:
+    """Cách áp dụng của loại chủ thể; None khi chưa đăng ký."""
+    return _APPLIERS.get(SubjectKind(subject_kind))
+
+
+def registered_kinds() -> tuple[SubjectKind, ...]:
+    """Các loại chủ thể đã đăng ký: vòng chỉ tính sẵn, áp dụng job của các loại này."""
+    return tuple(sorted(_APPLIERS))
+
+
+# ------------------------------------------------------------------------------------
+# Vòng worker.
+# ------------------------------------------------------------------------------------
+
+
+def check_settings() -> None:
+    """Dừng worker khi một setting thời gian của vòng không dương."""
+    problems = [
+        f"{name} phải dương (đang là {getattr(settings, name)!r})."
+        for name in TIMING_SETTINGS
+        if not getattr(settings, name) > 0
+    ]
+    if problems:
+        raise ImproperlyConfigured(" ".join(problems))
+
+
+def _drop_connection() -> None:
+    """Bỏ kết nối CSDL có thể đã hỏng sau một lỗi; câu lệnh sau mở kết nối mới.
+
+    Đang trong một atomic (chỉ xảy ra khi test bọc cả vòng trong transaction của
+    pytest-django) thì giữ kết nối: đóng giữa transaction làm mất cả transaction đó."""
+    if not connection.in_atomic_block:
+        connection.close()
+
+
+@dataclass(slots=True)
+class Cycle:
+    """Việc của một vòng: id job vừa `EXPIRED`, vừa được ghi gợi ý dự phòng tính sẵn,
+    vừa áp dụng xong (kể cả lần gọi không phải ghi gì vì job đã áp dụng), áp dụng lỗi;
+    vòng có ghi heartbeat không; số bước lỗi."""
+
+    expired: list[int] = field(default_factory=list)
+    precomputed: list[int] = field(default_factory=list)
+    applied: list[int] = field(default_factory=list)
+    failed: list[int] = field(default_factory=list)
+    beat: bool = False
+    step_errors: int = 0
+
+
+@dataclass(slots=True)
+class Totals:
+    """Cộng dồn qua các vòng của một lần `run()`."""
+
+    cycles: int = 0
+    expired: int = 0
+    precomputed: int = 0
+    applied: int = 0
+    failed: int = 0
+
+    def add(self, cycle: Cycle) -> None:
+        self.cycles += 1
+        self.expired += len(cycle.expired)
+        self.precomputed += len(cycle.precomputed)
+        self.applied += len(cycle.applied)
+        self.failed += len(cycle.failed)
+
+
+class Loop:
+    """Trạng thái trong bộ nhớ của một tiến trình `worker-realtime`: tên heartbeat, các
+    job đã thử tính sẵn, lần ghi heartbeat gần nhất (đồng hồ đơn điệu)."""
+
+    def __init__(self, name: str, instance: str) -> None:
+        self.name = name
+        self.instance = instance
+        self.attempted: set[int] = set()
+        self.last_beat: float | None = None
+
+    def cycle(self) -> Cycle:
+        """Một vòng (docstring module), các bước theo thứ tự; bước lỗi không chặn bước
+        sau."""
+        cycle = Cycle()
+        self._step(cycle, "đánh dấu job quá hạn", lambda: self._expire(cycle))
+        self._step(cycle, "tính sẵn gợi ý dự phòng", lambda: self._precompute(cycle))
+        self._step(cycle, "áp dụng job", lambda: self._apply(cycle))
+        self._step(cycle, "ghi heartbeat", lambda: self._beat(cycle))
+        return cycle
+
+    def _step(self, cycle: Cycle, label: str, body: Callable[[], None]) -> None:
+        try:
+            body()
+        except Exception:
+            cycle.step_errors += 1
+            logger.exception("%s: bước %s gặp lỗi, đi tiếp.", self.instance, label)
+            _drop_connection()
+
+    def _expire(self, cycle: Cycle) -> None:
+        cycle.expired = [job.id for job in services.expire_overdue_jobs()]
+
+    def _precompute(self, cycle: Cycle) -> None:
+        kinds = registered_kinds()
+        if not kinds:
+            return
+        pending = services.jobs_needing_fallback(kinds)
+        # Job không còn cần tính (đã xong, đã có gợi ý) thì bỏ khỏi tập đã thử.
+        self.attempted &= {job.id for job in pending}
+        todo = [job for job in pending if job.id not in self.attempted][:BATCH_SIZE]
+        for job in todo:
+            self.attempted.add(job.id)
+            applier = applier_for(job.subject_kind)
+            if applier is None:
+                continue
+            try:
+                written = [
+                    services.suggest_fallback(container_id, job_id=job.id)
+                    for container_id in applier.containers(job.subject_id)
+                ]
+            except Exception:
+                logger.exception(
+                    "%s: không tính sẵn được gợi ý dự phòng cho job %s.",
+                    self.instance,
+                    job.code,
+                )
+                _drop_connection()
+                continue
+            # Không còn ô (None): không ghi gì, job không được thử lại ở tiến trình này.
+            if any(suggestion is not None for suggestion in written):
+                cycle.precomputed.append(job.id)
+
+    def _apply(self, cycle: Cycle) -> None:
+        kinds = registered_kinds()
+        if not kinds:
+            return
+        for job in services.lease_for_apply(kinds, BATCH_SIZE):
+            applier = applier_for(job.subject_kind)
+            if applier is None:
+                continue
+            try:
+                applier.apply(job.id, job.subject_id)
+            except Exception:
+                logger.exception(
+                    "%s: áp dụng job %s (%s %s) lỗi, thử lại khi hết quyền áp dụng.",
+                    self.instance,
+                    job.code,
+                    job.subject_kind,
+                    job.subject_id,
+                )
+                _drop_connection()
+                cycle.failed.append(job.id)
+                continue
+            cycle.applied.append(job.id)
+
+    def _beat(self, cycle: Cycle) -> None:
+        now = time.monotonic()
+        due = (
+            self.last_beat is None
+            or now - self.last_beat >= settings.MIS_WORKER_HEARTBEAT_SECONDS
+        )
+        if not due:
+            return
+        worker.beat(self.name, self.instance)
+        self.last_beat = now
+        cycle.beat = True
+
+
+def run(
+    name: str = DEFAULT_NAME,
+    *,
+    once: bool = False,
+    stop: worker.StopFlag | None = None,
+) -> Totals:
+    """Vòng `worker-realtime` (docstring module); trả số vòng và số job đã xử lý.
+
+    `once`: chạy một vòng rồi dừng. `stop`: đặt cờ thì dừng sau vòng đang chạy (lệnh
+    đặt cờ khi nhận SIGTERM/SIGINT). Setting thời gian không dương:
+    `ImproperlyConfigured`.
+    """
+    check_settings()
+    stop = stop or worker.StopFlag()
+    loop = Loop(name, worker.instance_name(name))
+    totals = Totals()
+    logger.info("%s bắt đầu.", loop.instance)
+    try:
+        while not stop.is_set():
+            started = time.monotonic()
+            totals.add(loop.cycle())
+            if once:
+                break
+            elapsed = time.monotonic() - started
+            stop.wait(max(0.0, settings.MIS_REALTIME_POLL_SECONDS - elapsed))
+    finally:
+        logger.info(
+            "%s dừng sau %s vòng, áp dụng %s job.",
+            loop.instance,
+            totals.cycles,
+            totals.applied,
+        )
+    return totals

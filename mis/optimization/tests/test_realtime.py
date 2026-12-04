@@ -1,0 +1,548 @@
+"""Vòng `worker-realtime` (story 5.2 phần B, `mis/optimization/realtime.py`), bảng điều
+phối theo `subject_kind` và lệnh `manage.py worker_realtime`.
+
+Phủ: một vòng `--once` làm đủ bốn việc (đánh dấu `EXPIRED`, ghi gợi ý tính sẵn, áp dụng,
+heartbeat có trên `/api/health`); bước lỗi hay job lỗi không chặn bước sau và vòng sau;
+mỗi tiến trình chỉ tính sẵn mỗi job một lần; heartbeat theo nhịp; setting không dương;
+SIGTERM; không nhận BackgroundTask.
+
+Ca dùng bảng điều phối thật dùng `operations.services.apply_job` (chủ thể `ORDER`, đăng
+ký ở `operations/apps.py`). Ca kiểm cơ chế của vòng thay bảng điều phối bằng `Applier`
+giả (`fake_registry`).
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import signal
+from datetime import timedelta
+from http import HTTPStatus
+from io import StringIO
+from typing import TYPE_CHECKING
+
+import pytest
+from django.core.exceptions import ImproperlyConfigured
+from django.core.management import CommandError
+from django.core.management import call_command
+from django.db import connection
+from django.db.models.functions import Now
+
+from mis.audit.models import AuditEntry
+from mis.catalog.tests.factories import create_default_blocks
+from mis.common.actors import SYSTEM
+from mis.common.models import BackgroundTask
+from mis.common.models import WorkerHeartbeat
+from mis.containers.tests.factories import container_number
+from mis.containers.tests.factories import create_container
+from mis.operations import services as operations_services
+from mis.operations.models import WorkOrder
+from mis.operations.rules.work_order import OrderKind
+from mis.operations.rules.work_order import OrderOrigin
+from mis.optimization import realtime
+from mis.optimization import services
+from mis.optimization.models import OptimizationJob
+from mis.optimization.models import PlacementSuggestion
+from mis.optimization.rules.job import JobKind
+from mis.optimization.rules.job import SubjectKind
+from mis.optimization.rules.job import SuggestionSource
+
+if TYPE_CHECKING:
+    from django.test import Client
+
+pytestmark = pytest.mark.django_db
+
+ORDER = SubjectKind.ORDER
+LOGGER = "mis.optimization.realtime"
+
+
+@pytest.fixture
+def blocks(db, settings):
+    settings.MIS_MAX_VGM_KG = 30_480
+    return create_default_blocks()
+
+
+def _overdue(job_id: int) -> None:
+    OptimizationJob.objects.filter(pk=job_id).update(
+        deadline_at=Now() - timedelta(seconds=1),
+    )
+
+
+def _far_deadline(job_id: int) -> None:
+    OptimizationJob.objects.filter(pk=job_id).update(
+        deadline_at=Now() + timedelta(minutes=10),
+    )
+
+
+def _job(job_id: int) -> OptimizationJob:
+    return OptimizationJob.objects.get(pk=job_id)
+
+
+def yard_in_with_job(serial: int, **values: object) -> tuple[int, int]:
+    """Lệnh YARD_IN `PLANNING` chưa có ô đích và job đặt chỗ của nó: (lệnh, job)."""
+    box = create_container(container_number(serial), **{"vgm_kg": 20_000, **values})
+    order = operations_services.create_order(
+        SYSTEM,
+        OrderKind.YARD_IN,
+        box.pk,
+        OrderOrigin.GATE,
+    ).order
+    job = operations_services.create_placement_job(order.id)
+    return order.id, job.id
+
+
+# ---------------------------------------------------------------------------
+# Bảng điều phối.
+# ---------------------------------------------------------------------------
+
+
+def test_operations_registers_the_order_applier():
+    applier = realtime.applier_for(ORDER)
+
+    assert applier is not None
+    assert applier.apply is operations_services.apply_job
+    assert applier.containers is operations_services.placement_containers
+    assert realtime.registered_kinds() == (ORDER,)
+    assert realtime.applier_for(SubjectKind.GATE_ORDER) is None
+
+
+def test_registering_another_applier_for_a_subject_kind_is_refused():
+    applier = realtime.Applier(containers=lambda _: [], apply=lambda *_: None)
+
+    with pytest.raises(ValueError, match="ORDER"):
+        realtime.register(ORDER, applier)
+    assert realtime.applier_for(ORDER) is not applier
+
+
+def test_registering_the_same_applier_again_is_accepted():
+    """`AppConfig.ready()` chạy lần nữa đăng ký lại đúng cách cũ: không lỗi."""
+    existing = realtime.applier_for(ORDER)
+    same = realtime.Applier(
+        containers=operations_services.placement_containers,
+        apply=operations_services.apply_job,
+    )
+
+    realtime.register(ORDER, same)
+
+    assert realtime.applier_for(ORDER) is existing
+
+
+@pytest.fixture
+def fake_registry(monkeypatch):
+    """Bảng điều phối chỉ có `ORDER` với `Applier` giả: `containers` trả container ghi
+    trong `subjects`, `apply` ghi lời gọi vào `calls` rồi chạy `on_apply` (nếu có)."""
+
+    class Fake:
+        def __init__(self) -> None:
+            self.subjects: dict[int, list[int]] = {}
+            self.calls: list[tuple[int, int]] = []
+            self.on_apply = None
+
+        def containers(self, subject_id: int) -> list[int]:
+            return self.subjects.get(subject_id, [])
+
+        def apply(self, job_id: int, subject_id: int) -> None:
+            self.calls.append((job_id, subject_id))
+            if self.on_apply is not None:
+                self.on_apply(job_id, subject_id)
+
+    fake = Fake()
+    monkeypatch.setattr(realtime, "_APPLIERS", {})
+    realtime.register(
+        ORDER,
+        realtime.Applier(containers=fake.containers, apply=fake.apply),
+    )
+    return fake
+
+
+def _finished_job(container_id: int, subject_id: int) -> int:
+    job = services.create_job(JobKind.SINGLE, ORDER, subject_id, [container_id])
+    _overdue(job.id)
+    services.expire_overdue_jobs()
+    return job.id
+
+
+def _loop() -> realtime.Loop:
+    return realtime.Loop("worker-realtime", "worker-realtime@test:1:abc")
+
+
+# ---------------------------------------------------------------------------
+# Một vòng đủ bốn việc (tiêu chí nghiệm thu 1), qua lệnh `--once` và bảng thật.
+# ---------------------------------------------------------------------------
+
+
+def test_command_once_runs_one_cycle_with_all_four_steps(blocks, client: Client):
+    overdue_order, overdue_job = yard_in_with_job(1)
+    _overdue(overdue_job)
+    new_order, new_job = yard_in_with_job(2)
+    _far_deadline(new_job)
+    done_order, done_job = yard_in_with_job(3)
+    services.fail_job(done_job, services.claim_job(done_job).claim_token)
+    out = StringIO()
+
+    call_command("worker_realtime", "--once", stdout=out)
+
+    # 1. Job quá hạn thành EXPIRED (rồi được áp dụng ở bước 3-4).
+    assert _job(overdue_job).status == "EXPIRED"
+    # 2. Job mới có gợi ý dự phòng tính sẵn, chưa áp dụng; lệnh chưa đổi.
+    new = _job(new_job)
+    assert new.status == "NEW"
+    assert new.applied_at is None
+    assert PlacementSuggestion.objects.filter(job=new_job, source="FALLBACK").exists()
+    assert WorkOrder.objects.get(pk=new_order).status == "PLANNING"
+    # 3-4. Job quá hạn và job đã xong được áp dụng: lệnh phát hành theo dự phòng.
+    for order_id, job_id, reason in (
+        (overdue_order, overdue_job, "EXPIRED"),
+        (done_order, done_job, "FAILED"),
+    ):
+        job = _job(job_id)
+        assert job.applied_at is not None
+        assert job.apply_result["outcome"] == "PLACED"
+        assert job.apply_result["fallback_reason"] == reason
+        order = WorkOrder.objects.get(pk=order_id)
+        assert order.status == "RELEASED"
+        assert order.target_source == "FALLBACK"
+    assert (
+        AuditEntry.objects.filter(
+            action="OPTIMIZATION_JOB_FALLBACK",
+            actor_kind="SYSTEM",
+        ).count()
+        == 2  # noqa: PLR2004
+    )
+    # 5. Heartbeat `worker-realtime`, có trên /api/health.
+    heartbeat = WorkerHeartbeat.objects.get(name="worker-realtime")
+    assert heartbeat.instance.startswith("worker-realtime@")
+    response = client.get("/api/health")
+    entries = {entry["name"]: entry for entry in response.json()["workers"]}
+    assert entries["worker-realtime"]["stale"] is False
+    assert "chạy một vòng" in out.getvalue()
+    assert "đã chạy 1 vòng, áp dụng 2 job" in out.getvalue()
+
+
+def test_health_is_ok_once_both_workers_beat(blocks, client: Client):
+    call_command("worker_tasks", "--once", stdout=StringIO())
+    call_command("worker_realtime", "--once", stdout=StringIO())
+
+    response = client.get("/api/health")
+
+    assert response.status_code == HTTPStatus.OK
+    assert [entry["name"] for entry in response.json()["workers"]] == [
+        "worker-tasks",
+        "worker-realtime",
+    ]
+
+
+def test_worker_realtime_never_claims_background_tasks(blocks):
+    task = BackgroundTask.objects.create(kind="TEST_KHONG_CO", payload={})
+
+    call_command("worker_realtime", "--once", stdout=StringIO())
+
+    task.refresh_from_db()
+    assert task.status == "QUEUED"
+    assert task.worker_id == ""
+
+
+# ---------------------------------------------------------------------------
+# Lỗi không làm chết vòng (tiêu chí nghiệm thu 3).
+# ---------------------------------------------------------------------------
+
+
+def test_a_failing_step_does_not_stop_later_steps_or_the_next_cycle(
+    blocks,
+    fake_registry,
+    monkeypatch,
+    caplog,
+):
+    box = create_container(container_number(4))
+    job_id = _finished_job(box.pk, 41)
+
+    def broken() -> list:
+        msg = "CSDL tạm mất kết nối"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(services, "expire_overdue_jobs", broken)
+    loop = _loop()
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        first = loop.cycle()
+        second = loop.cycle()
+
+    assert first.step_errors == 1
+    assert first.applied == [job_id]
+    assert first.beat is True
+    assert fake_registry.calls == [(job_id, 41)]
+    # Vòng sau vẫn chạy (job đang giữ quyền áp dụng nên không áp dụng lại).
+    assert second.step_errors == 1
+    assert second.applied == []
+    assert "đánh dấu job quá hạn" in caplog.text
+    assert "CSDL tạm mất kết nối" in caplog.text
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_step_that_kills_the_db_session_does_not_break_later_steps(
+    fake_registry,
+    monkeypatch,
+):
+    """Bước lỗi làm hỏng phiên CSDL (kết nối bị đóng dưới chân Django): vòng bỏ kết
+    nối đó, các bước sau mở kết nối mới (cần transaction thật: trong atomic của test,
+    vòng giữ kết nối)."""
+
+    def kill_session() -> list:
+        connection.ensure_connection()
+        connection.connection.close()
+        msg = "phiên CSDL bị ngắt"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(services, "expire_overdue_jobs", kill_session)
+
+    cycle = _loop().cycle()
+
+    assert cycle.step_errors == 1
+    assert cycle.beat is True
+    assert WorkerHeartbeat.objects.filter(name="worker-realtime").exists()
+
+
+def test_a_failing_job_is_logged_and_retried_after_its_lease(
+    blocks,
+    fake_registry,
+    caplog,
+):
+    box = create_container(container_number(5))
+    failing = _finished_job(box.pk, 51)
+    working = _finished_job(box.pk, 52)
+
+    def apply(job_id: int, subject_id: int) -> None:
+        if job_id == failing:
+            msg = "áp dụng hỏng"
+            raise RuntimeError(msg)
+
+    fake_registry.on_apply = apply
+    loop = _loop()
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        first = loop.cycle()
+
+    assert first.failed == [failing]
+    assert first.applied == [working]
+    assert first.step_errors == 0
+    assert _job(failing).applied_at is None
+    assert _job(failing).code in caplog.text
+    # Còn quyền áp dụng: vòng sau không thử lại.
+    assert loop.cycle().failed == []
+    # Hết hạn quyền áp dụng: thử lại.
+    OptimizationJob.objects.filter(pk__in=[failing, working]).update(
+        apply_lease_until=Now() - timedelta(seconds=1),
+    )
+    retried = loop.cycle()
+    assert retried.failed == [failing]
+    assert {call[0] for call in fake_registry.calls} == {failing, working}
+
+
+def test_a_failing_precompute_is_logged_and_the_cycle_goes_on(
+    blocks,
+    fake_registry,
+    caplog,
+):
+    open_job = services.create_job(
+        JobKind.SINGLE,
+        ORDER,
+        61,
+        [create_container(container_number(6)).pk],
+    )
+    _far_deadline(open_job.id)
+    fake_registry.subjects[61] = [999_999]
+    box = create_container(container_number(7))
+    finished = _finished_job(box.pk, 62)
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        cycle = _loop().cycle()
+
+    assert cycle.precomputed == []
+    assert cycle.applied == [finished]
+    assert open_job.code in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Tính sẵn gợi ý dự phòng.
+# ---------------------------------------------------------------------------
+
+
+def test_precompute_writes_a_fallback_suggestion_for_each_open_job(
+    blocks,
+    fake_registry,
+):
+    boxes = [create_container(container_number(serial)) for serial in (8, 9)]
+    jobs = []
+    for subject_id, box in enumerate(boxes, start=81):
+        job = services.create_job(JobKind.SINGLE, ORDER, subject_id, [box.pk])
+        _far_deadline(job.id)
+        fake_registry.subjects[subject_id] = [box.pk]
+        jobs.append(job.id)
+
+    cycle = _loop().cycle()
+
+    assert cycle.precomputed == jobs
+    for job_id, box in zip(jobs, boxes, strict=True):
+        suggestion = services.find_suggestion(job_id, box.pk, SuggestionSource.FALLBACK)
+        assert suggestion is not None
+    assert fake_registry.calls == []
+
+
+def test_each_process_tries_a_job_without_a_slot_only_once(
+    blocks,
+    fake_registry,
+    monkeypatch,
+):
+    # VGM vượt HC-8: không còn ô, không ghi gì.
+    box = create_container(container_number(10), vgm_kg=40_000)
+    job = services.create_job(JobKind.SINGLE, ORDER, 101, [box.pk])
+    _far_deadline(job.id)
+    fake_registry.subjects[101] = [box.pk]
+    calls: list[int] = []
+    original = services.suggest_fallback
+
+    def counted(container_id: int, *, job_id: int | None = None):
+        calls.append(container_id)
+        return original(container_id, job_id=job_id)
+
+    monkeypatch.setattr(services, "suggest_fallback", counted)
+    loop = _loop()
+
+    assert loop.cycle().precomputed == []
+    assert loop.cycle().precomputed == []
+    assert calls == [box.pk]
+    assert loop.attempted == {job.id}
+    # Tiến trình mới (khởi động lại) thử lại một lần.
+    _loop().cycle()
+    assert calls == [box.pk, box.pk]
+    # Job không còn mở thì bỏ khỏi tập đã thử.
+    _overdue(job.id)
+    loop.cycle()
+    assert loop.attempted == set()
+
+
+def test_precompute_skips_already_tried_jobs_before_taking_the_batch(
+    blocks,
+    fake_registry,
+    monkeypatch,
+):
+    """Lô một job: job không còn ô (tạo trước) đã thử ở vòng 1 không chiếm chỗ của job
+    sau ở vòng 2."""
+    monkeypatch.setattr(realtime, "BATCH_SIZE", 1)
+    jobs = []
+    for subject_id, (serial, vgm_kg) in enumerate(
+        ((13, 40_000), (14, 20_000)),
+        start=131,
+    ):
+        box = create_container(container_number(serial), vgm_kg=vgm_kg)
+        job = services.create_job(JobKind.SINGLE, ORDER, subject_id, [box.pk])
+        _far_deadline(job.id)
+        fake_registry.subjects[subject_id] = [box.pk]
+        jobs.append(job.id)
+    loop = _loop()
+
+    assert loop.cycle().precomputed == []
+    assert loop.cycle().precomputed == [jobs[1]]
+
+
+def test_nothing_is_precomputed_or_applied_without_a_registered_subject(
+    blocks,
+    monkeypatch,
+):
+    monkeypatch.setattr(realtime, "_APPLIERS", {})
+    box = create_container(container_number(11))
+    open_job = services.create_job(JobKind.SINGLE, ORDER, 111, [box.pk])
+    _far_deadline(open_job.id)
+    overdue = services.create_job(JobKind.SINGLE, ORDER, 112, [box.pk])
+    _overdue(overdue.id)
+
+    cycle = _loop().cycle()
+
+    assert cycle.expired == [overdue.id]
+    assert cycle.precomputed == []
+    assert cycle.applied == []
+    assert _job(overdue.id).apply_lease_until is None
+    assert not PlacementSuggestion.objects.exists()
+
+
+# ---------------------------------------------------------------------------
+# Heartbeat, setting, tín hiệu dừng.
+# ---------------------------------------------------------------------------
+
+
+def test_heartbeat_is_written_in_the_loop_every_heartbeat_interval(
+    blocks,
+    fake_registry,
+    settings,
+):
+    settings.MIS_WORKER_HEARTBEAT_SECONDS = 10
+    loop = _loop()
+
+    assert loop.cycle().beat is True
+    assert loop.cycle().beat is False
+    assert WorkerHeartbeat.objects.filter(name="worker-realtime").count() == 1
+    assert loop.last_beat is not None
+    loop.last_beat -= 10
+    assert loop.cycle().beat is True
+
+
+def test_run_refuses_non_positive_settings(settings):
+    settings.MIS_REALTIME_POLL_SECONDS = 0
+    settings.MIS_JOB_APPLY_LEASE_SECONDS = -1
+
+    with pytest.raises(ImproperlyConfigured) as caught:
+        realtime.run(once=True)
+
+    assert "MIS_REALTIME_POLL_SECONDS" in str(caught.value)
+    assert "MIS_JOB_APPLY_LEASE_SECONDS" in str(caught.value)
+    assert not WorkerHeartbeat.objects.exists()
+
+
+def test_command_reports_non_positive_settings(settings):
+    settings.MIS_REALTIME_POLL_SECONDS = 0
+
+    with pytest.raises(CommandError, match="MIS_REALTIME_POLL_SECONDS"):
+        call_command("worker_realtime", "--once")
+
+
+def test_command_rejects_blank_name():
+    with pytest.raises(CommandError, match="--name"):
+        call_command("worker_realtime", "--once", "--name", " ")
+
+
+def test_command_name_is_the_heartbeat_name(blocks):
+    out = StringIO()
+
+    call_command("worker_realtime", "--once", "--name", "worker-thu", stdout=out)
+
+    assert WorkerHeartbeat.objects.get().name == "worker-thu"
+    assert out.getvalue().startswith("worker-thu dừng")
+
+
+def test_sigterm_finishes_the_running_cycle_then_stops(
+    blocks,
+    fake_registry,
+    settings,
+):
+    """SIGTERM giữa vòng (lúc áp dụng job đầu): vòng chạy xong (cả job sau và
+    heartbeat), không có vòng sau, lệnh trả về bình thường (mã thoát 0)."""
+    settings.MIS_REALTIME_POLL_SECONDS = 0.05
+    box = create_container(container_number(12))
+    first = _finished_job(box.pk, 121)
+    second = _finished_job(box.pk, 122)
+
+    def apply(job_id: int, subject_id: int) -> None:
+        if job_id == first:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    fake_registry.on_apply = apply
+    out = StringIO()
+    before = signal.getsignal(signal.SIGTERM)
+
+    call_command("worker_realtime", stdout=out)
+
+    assert [call[0] for call in fake_registry.calls] == [first, second]
+    assert WorkerHeartbeat.objects.filter(name="worker-realtime").exists()
+    assert "nhận tín hiệu dừng" in out.getvalue()
+    assert "đã chạy 1 vòng, áp dụng 2 job" in out.getvalue()
+    assert signal.getsignal(signal.SIGTERM) == before

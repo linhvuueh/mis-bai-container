@@ -396,9 +396,17 @@ MIS_TASK_POLL_SECONDS = 1
 # Worker dọn dữ liệu hết hạn (IdempotencyRecord quá 24 giờ theo NFR-17, heartbeat cũ hơn
 # một ngày) lúc khởi động và sau mỗi chừng này giây.
 MIS_PURGE_INTERVAL_SECONDS = 3600
-# Tên các worker phải đang chạy: /api/health báo mỗi tên một mục. Epic 5 thêm
-# "worker-realtime".
-MIS_EXPECTED_WORKERS = ("worker-tasks",)
+# Tên các worker phải đang chạy: /api/health báo mỗi tên một mục. "worker-realtime"
+# (story 5.2 phần B) là vòng áp dụng job tối ưu.
+MIS_EXPECTED_WORKERS = ("worker-tasks", "worker-realtime")
+# Tiến trình `worker-realtime` (AD-12, AD-13; story 5.2 phần B; mis/optimization/
+# realtime.py): mỗi MIS_REALTIME_POLL_SECONDS giây một vòng (đánh dấu job quá hạn, tính
+# sẵn gợi ý dự phòng, áp dụng job đã xong, ghi heartbeat mỗi
+# MIS_WORKER_HEARTBEAT_SECONDS). Nhận áp dụng một job thì giữ quyền đó
+# MIS_JOB_APPLY_LEASE_SECONDS giây theo giờ CSDL: lần áp dụng lỗi (rollback) thì vòng sau
+# thử lại khi hết hạn. Số không dương thì worker dừng lúc khởi động.
+MIS_REALTIME_POLL_SECONDS = 1
+MIS_JOB_APPLY_LEASE_SECONDS = 30
 # Pipeline import chung (AD-20, story 2.10 phần B; mis/common/imports/): file tải lên
 # tối đa MIS_IMPORT_MAX_BYTES và MIS_IMPORT_MAX_ROWS dòng dữ liệu (không tính dòng tiêu
 # đề và dòng trống), quá thì 422 IMPORT_TOO_LARGE. Màn D8 đọc hai số qua GET /api/meta.

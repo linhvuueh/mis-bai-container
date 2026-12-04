@@ -14,8 +14,8 @@
 #                                    reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt
 #                                    container e2e (seed_e2e_containers), tạo làn cổng
 #                                    (seed_lanes), khởi động lại
-#                                    worker-tasks (luồng import thật), Playwright, dọn lại
-#                                    các dữ liệu e2e đó
+#                                    worker-tasks (luồng import thật) và worker-realtime,
+#                                    Playwright, dọn lại các dữ liệu e2e đó
 #   bash scripts/check.sh all        cả bốn, theo thứ tự trên
 #
 # Mọi lệnh Python/Node chạy qua docker compose, không cần cài trên máy. Dừng ở lỗi đầu tiên.
@@ -175,7 +175,7 @@ check_client() {
 check_e2e() {
   ensure_node_modules
 
-  step "E2E 1/3: bật django, chờ /start chạy xong, dọn lệnh tác nghiệp e2e (reset_e2e_work_orders), dọn giao dịch cổng e2e (reset_e2e_gate_transactions), tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị, container import, chuyến và tài khoản do e2e tạo (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt container e2e (seed_e2e_containers), tạo làn cổng (seed_lanes), khởi động lại worker-tasks"
+  step "E2E 1/3: bật django, chờ /start chạy xong, dọn lệnh tác nghiệp e2e (reset_e2e_work_orders), dọn giao dịch cổng e2e (reset_e2e_gate_transactions), tạo lại tài khoản e2e (reset_e2e_accounts), dọn thiết bị, container import, chuyến và tài khoản do e2e tạo (reset_e2e_equipment, reset_e2e_containers, reset_e2e_vessel_visits, reset_e2e_created_accounts), đặt container e2e (seed_e2e_containers), tạo làn cổng (seed_lanes), khởi động lại worker-tasks và worker-realtime"
   # Bước đặt mật khẩu mới đổi trạng thái tài khoản e2e-doi-mat-khau, nên mỗi lần chạy
   # xóa rồi tạo lại các tài khoản e2e. `up -d` dựng lại container nếu .envs/.local/.django
   # đổi (để có MIS_E2E_PASSWORD). Script /start chạy migrate, createcachetable,
@@ -226,16 +226,17 @@ check_e2e() {
   # CI) không chạy seed_demo. Lệnh chỉ tạo làn còn thiếu, không xóa gì.
   dc exec -T django python manage.py seed_lanes ||
     fail "Không tạo được làn cổng (manage.py seed_lanes, xem lỗi ở trên)."
-  # Luồng import thật của D8 (e2e/import.spec.ts) cần worker-tasks chạy các task kiểm và ghi.
-  # Worker nạp code một lần lúc khởi động (không tự nạp lại như máy chủ dev), nên khởi động lại để
-  # chạy đúng code đang kiểm; CSDL đã migrate xong (django vừa trả lời /api/meta). Chờ /api/health
-  # 200 (heartbeat của worker còn tươi) trước Playwright.
-  dc up -d worker-tasks
-  dc restart worker-tasks
+  # Luồng import thật của D8 (e2e/import.spec.ts) cần worker-tasks chạy các task kiểm và ghi;
+  # worker-realtime (story 5.2 phần B) áp dụng job tối ưu, và /api/health chỉ trả 200 khi cả hai
+  # còn ghi heartbeat. Worker nạp code một lần lúc khởi động (không tự nạp lại như máy chủ dev),
+  # nên khởi động lại để chạy đúng code đang kiểm; CSDL đã migrate xong (django vừa trả lời
+  # /api/meta). Chờ /api/health 200 (heartbeat của hai worker còn tươi) trước Playwright.
+  dc up -d worker-tasks worker-realtime
+  dc restart worker-tasks worker-realtime
   deadline=$((SECONDS + 120))
   until dc exec -T django python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)" >/dev/null 2>&1; do
     if ((SECONDS >= deadline)); then
-      fail "worker-tasks chưa ghi heartbeat sau 120 giây (/api/health chưa trả 200; xem dc logs worker-tasks)."
+      fail "worker-tasks hoặc worker-realtime chưa ghi heartbeat sau 120 giây (/api/health chưa trả 200; xem dc logs worker-tasks worker-realtime)."
     fi
     sleep 2
   done

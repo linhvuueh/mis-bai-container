@@ -99,7 +99,7 @@ def test_default_timing_settings_are_consistent():
         )
         == []
     )
-    assert settings.MIS_EXPECTED_WORKERS == ("worker-tasks",)
+    assert settings.MIS_EXPECTED_WORKERS == ("worker-tasks", "worker-realtime")
 
 
 def test_timing_requires_positive_values():

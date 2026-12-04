@@ -12,8 +12,8 @@
 # - Bước nạp dừng ở lỗi SQL đầu tiên và trả mã khác 0 (psql của starter đọc PSQLRC có
 #   ON_ERROR_STOP). Lỗi thì script in CSDL đích đang ở trạng thái nào.
 # - CSDL đang dùng (POSTGRES_DB): tự sao lưu an toàn trước (in tên file để hoàn tác), tạm
-#   dừng các dịch vụ đang nối CSDL (django, worker-tasks; dropdb lỗi khi còn kết nối),
-#   khôi phục, rồi bật lại.
+#   dừng các dịch vụ đang nối CSDL (django, worker-tasks, worker-realtime; dropdb lỗi khi
+#   còn kết nối), khôi phục, rồi bật lại.
 # - CSDL khác: chưa có thì tạo trước (restore của starter chạy dropdb trước createdb);
 #   django vẫn chạy.
 # Xong thì in số tài khoản và số bản ghi nhật ký của CSDL vừa khôi phục (và của CSDL đang
@@ -115,9 +115,10 @@ if [[ "$target" == "$main_db" ]]; then
   printf 'Bản sao an toàn: %s (hoàn tác: bash scripts/restore.sh %s)\n' "$safety_file" "$safety_file"
 
   # Dịch vụ nối CSDL đang chạy; dừng hết trước khi xóa CSDL, bật lại đúng các dịch vụ này.
-  # worker-tasks (story 2.10) chờ việc đang chạy tối đa 1 phút rồi mới dừng.
+  # worker-tasks (story 2.10) chờ việc đang chạy tối đa 1 phút rồi mới dừng; worker-realtime
+  # (story 5.2 phần B) chạy xong vòng đang chạy rồi dừng.
   stopped=()
-  for service in django worker-tasks; do
+  for service in django worker-tasks worker-realtime; do
     if [[ -n "$(dc ps -q --status running "$service")" ]]; then
       stopped+=("$service")
     fi

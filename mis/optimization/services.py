@@ -29,6 +29,17 @@ Gợi ý vị trí (`PlacementSuggestion`):
   còn ô thì None, không ghi gì. Gợi ý không giữ ô: giữ ô (`yard.reserve`, phần B) kiểm
   lại HC trong khóa block.
 
+Áp dụng job (story 5.2 phần B; vòng `worker-realtime` ở `realtime.py`, service điều
+phối theo `subject_kind` gọi các hàm khóa và ghi):
+- `lease_for_apply_core`: nhận quyền áp dụng (`apply_lease_until`) cho một lô job đã ở
+  trạng thái cuối, chưa áp dụng (`FOR UPDATE SKIP LOCKED`, theo id tăng).
+- `lock_for_apply`: khóa dòng job trong transaction áp dụng; None khi job đã áp dụng.
+- `mark_applied`: ghi `applied_at` (giờ CSDL), `apply_result`, xóa `apply_lease_until`
+  trong chính transaction áp dụng. Lần áp dụng lỗi thì rollback cả hai; job được áp
+  dụng lại khi quyền áp dụng hết hạn.
+- `find_suggestion`, `jobs_needing_fallback`: truy vấn đọc cho áp dụng và cho bước tính
+  sẵn gợi ý dự phòng.
+
 Thứ tự khóa (`common/locks.py`, bước 1d): dòng OptimizationJob sau dòng WorkOrder,
 trước khóa block. Các hàm ở đây chỉ khóa dòng job, không khóa block.
 """
@@ -38,13 +49,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
+from typing import Any
 from uuid import UUID
 from uuid import uuid4
 
 from django.conf import settings
 from django.db import connection
 from django.db.models import DateTimeField
+from django.db.models import Exists
 from django.db.models import Func
+from django.db.models import OuterRef
+from django.db.models import Q
 
 from mis.catalog import services as catalog_services
 from mis.common.codes import CodePrefix
@@ -68,6 +83,8 @@ from mis.optimization.rules.job import SuggestionSource
 from mis.yard import services as yard_services
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from collections.abc import Mapping
     from collections.abc import Sequence
     from datetime import datetime
 
@@ -111,6 +128,11 @@ def _db_now() -> datetime:
         cursor.execute("SELECT statement_timestamp()")
         (now,) = cursor.fetchone()
     return now
+
+
+def _statement_now() -> Func:
+    """`statement_timestamp()` trong một bộ lọc: cùng đồng hồ với `_db_now()`."""
+    return Func(function="statement_timestamp", output_field=DateTimeField())
 
 
 def _state(job: OptimizationJob, *, late: bool = False) -> JobState:
@@ -353,10 +375,7 @@ def expire_overdue_jobs_core() -> list[JobState]:
         .filter(
             status__in=[status.value for status in job_rules.OPEN_STATUSES],
             # Cùng đồng hồ với `_db_now()` dùng để quyết định bên dưới.
-            deadline_at__lt=Func(
-                function="statement_timestamp",
-                output_field=DateTimeField(),
-            ),
+            deadline_at__lt=_statement_now(),
         )
         .order_by("id"),
     )
@@ -499,3 +518,151 @@ def suggest_fallback(
     job_id: int | None = None,
 ) -> Suggestion | None:
     return suggest_fallback_core(container_id, job_id=job_id)
+
+
+def _suggestion(row: PlacementSuggestion) -> Suggestion:
+    block = catalog_services.block_snapshots([row.block_id])[row.block_id]
+    slot = SUGGESTION_SLOT.to_slot(row, block.code)
+    assert slot is not None
+    return Suggestion(
+        id=row.pk,
+        container_id=row.container_id,
+        slot=slot,
+        source=SuggestionSource(row.source),
+        fallback_version=row.fallback_version,
+        job_id=row.job_id,
+    )
+
+
+def find_suggestion(
+    job_id: int,
+    container_id: int,
+    source: SuggestionSource,
+) -> Suggestion | None:
+    """Gợi ý mới nhất của job cho container theo nguồn; None khi chưa có. Chỉ đọc."""
+    row = (
+        PlacementSuggestion.objects.filter(
+            job_id=job_id,
+            container_id=container_id,
+            source=SuggestionSource(source).value,
+        )
+        .order_by("-pk")
+        .first()
+    )
+    return None if row is None else _suggestion(row)
+
+
+# ---------------------------------------------------------------------------
+# Áp dụng job (story 5.2 phần B): truy vấn của vòng `worker-realtime`, quyền áp dụng,
+# khóa áp dụng, đánh dấu đã áp dụng.
+# ---------------------------------------------------------------------------
+
+
+def _kind_values(subject_kinds: Iterable[SubjectKind]) -> list[str]:
+    return sorted({SubjectKind(kind).value for kind in subject_kinds})
+
+
+def jobs_needing_fallback(subject_kinds: Iterable[SubjectKind]) -> list[JobState]:
+    """Job `SINGLE` còn mở (`NEW`/`CLAIMED`) của các loại chủ thể `subject_kinds`, chưa
+    có gợi ý `FALLBACK` nào, theo id tăng: bước tính sẵn của vòng `worker-realtime`.
+    Chỉ đọc, không khóa."""
+    kinds = _kind_values(subject_kinds)
+    if not kinds:
+        return []
+    has_fallback = PlacementSuggestion.objects.filter(
+        job=OuterRef("pk"),
+        source=SuggestionSource.FALLBACK.value,
+    )
+    jobs = (
+        OptimizationJob.objects.filter(
+            kind=JobKind.SINGLE.value,
+            status__in=[status.value for status in job_rules.OPEN_STATUSES],
+            subject_kind__in=kinds,
+        )
+        .exclude(Exists(has_fallback))
+        .defer("payload")
+        .order_by("id")
+    )
+    return [_state(job) for job in jobs]
+
+
+def lease_for_apply_core(
+    subject_kinds: Sequence[SubjectKind],
+    limit: int,
+) -> list[JobState]:
+    """Nhận quyền áp dụng tối đa `limit` job (hàm lõi; vòng `worker-realtime`).
+
+    Job được nhận: ở trạng thái cuối, `applied_at` rỗng, chủ thể thuộc `subject_kinds`,
+    `apply_lease_until` rỗng hoặc đã qua theo giờ CSDL. Theo id tăng; job đang bị
+    transaction khác khóa thì để lần sau (`SKIP LOCKED`, không chờ). Đặt
+    `apply_lease_until` = giờ CSDL + `MIS_JOB_APPLY_LEASE_SECONDS`, nên tiến trình khác
+    không nhận lại job đó tới khi hết hạn (lần áp dụng lỗi thì được thử lại sau đó).
+    Quyền áp dụng không thay khóa: lần áp dụng vẫn khóa job (`lock_for_apply`) và kiểm
+    lại `applied_at` trong khóa."""
+    require_transaction()
+    kinds = _kind_values(subject_kinds)
+    if not kinds or limit <= 0:
+        return []
+    rows = list(
+        OptimizationJob.objects.select_for_update(skip_locked=True)
+        .filter(
+            status__in=[status.value for status in job_rules.TERMINAL_STATUSES],
+            applied_at__isnull=True,
+            subject_kind__in=kinds,
+        )
+        .filter(
+            Q(apply_lease_until__isnull=True)
+            | Q(apply_lease_until__lt=_statement_now()),
+        )
+        .defer("payload")
+        .order_by("id")[:limit],
+    )
+    if not rows:
+        return []
+    until = _db_now() + timedelta(seconds=settings.MIS_JOB_APPLY_LEASE_SECONDS)
+    OptimizationJob.objects.filter(pk__in=[row.pk for row in rows]).update(
+        apply_lease_until=until,
+    )
+    return [_state(row) for row in rows]
+
+
+@entrypoint
+def lease_for_apply(
+    subject_kinds: Sequence[SubjectKind],
+    limit: int,
+) -> list[JobState]:
+    return lease_for_apply_core(subject_kinds, limit)
+
+
+def lock_for_apply(job_id: int) -> JobState | None:
+    """Khóa dòng job `FOR UPDATE` cho lần áp dụng (hàm lõi; service áp dụng gọi sau khi
+    khóa dòng chủ thể). Job đã áp dụng (`applied_at` có) thì None: bên gọi dừng, không
+    ghi gì. Job chưa ở trạng thái cuối là ValueError (lỗi của bên gọi). Job không có:
+    `NOT_FOUND`."""
+    require_transaction()
+    job = _lock_job(job_id)
+    if job.applied_at is not None:
+        return None
+    if JobStatus(job.status) not in job_rules.TERMINAL_STATUSES:
+        msg = f"Job {job.code} đang {job.status}, chưa áp dụng được."
+        raise ValueError(msg)
+    return _state(job)
+
+
+def mark_applied(job_id: int, result: Mapping[str, Any]) -> None:
+    """Đánh dấu job đã áp dụng (hàm lõi, không có vỏ: chỉ chạy trong transaction áp
+    dụng, cùng commit hoặc cùng rollback với thay đổi của lần áp dụng). Kiểm lại trong
+    khóa: job đã áp dụng hoặc chưa ở trạng thái cuối là ValueError. Ghi `applied_at`
+    (giờ CSDL), `apply_result` = `result`, xóa `apply_lease_until`."""
+    require_transaction()
+    job = _lock_job(job_id)
+    if job.applied_at is not None:
+        msg = f"Job {job.code} đã áp dụng lúc {job.applied_at.isoformat()}."
+        raise ValueError(msg)
+    if JobStatus(job.status) not in job_rules.TERMINAL_STATUSES:
+        msg = f"Job {job.code} đang {job.status}, chưa áp dụng được."
+        raise ValueError(msg)
+    job.applied_at = _db_now()
+    job.apply_result = dict(result)
+    job.apply_lease_until = None
+    job.save(update_fields=["applied_at", "apply_result", "apply_lease_until"])
