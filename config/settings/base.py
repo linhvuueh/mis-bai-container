@@ -350,6 +350,12 @@ MIS_MAX_VGM_KG = 30480
 # chừng này ngày (giờ máy chủ, Asia/Ho_Chi_Minh) [GIẢ ĐỊNH]. SPA đọc qua GET /api/meta
 # (`transaction_max_days_ahead`).
 MIS_TRANSACTION_MAX_DAYS_AHEAD = 30
+# Hạn của job tối ưu, giây tính từ lúc tạo job (NFR-11, AD-13; story 5.2 phần A;
+# hợp đồng EXT/V1 mục 3.2) [GIẢ ĐỊNH: cần chốt với nhóm MIP]. "Muộn" xét theo giờ CSDL
+# (mis/optimization/rules/job.py). SPA đọc qua GET /api/meta (`job_deadline_*_seconds`).
+MIS_JOB_DEADLINE_SINGLE_SECONDS = 5
+MIS_JOB_DEADLINE_RESHUFFLE_SECONDS = 5
+MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS = 120
 # Ca làm việc (story 4.1, mis/common/rules/shifts.py): ca ngày từ MIS_DAY_SHIFT_START
 # tới MIS_NIGHT_SHIFT_START, ca đêm từ MIS_NIGHT_SHIFT_START tới MIS_DAY_SHIFT_START hôm
 # sau, theo giờ địa phương MIS_TIME_ZONE (CSDL và API vẫn lưu, trả UTC: TIME_ZONE ở

@@ -12,7 +12,10 @@ from datetime import date
 import pytest
 from django.db import IntegrityError
 from django.db import transaction
+from django.db.models import ProtectedError
 
+from mis.catalog.models import Block
+from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_equipment
 from mis.common.roles import Role
 from mis.common.rules.shifts import Shift
@@ -24,6 +27,7 @@ from mis.operations.models import OrderDependency
 from mis.operations.models import ShiftAssignment
 from mis.operations.models import WorkOrder
 from mis.operations.rules import work_order as order_rules
+from mis.optimization.models import PlacementSuggestion
 
 pytestmark = pytest.mark.django_db
 
@@ -202,3 +206,62 @@ def test_order_dependency_is_unique_and_not_self():
         transaction.atomic(),
     ):
         OrderDependency.objects.create(order=first, depends_on=first, cause="STACK")
+
+
+# ---------------------------------------------------------------------------
+# Trường gắn với job tối ưu (story 5.2 phần A).
+# ---------------------------------------------------------------------------
+
+
+def test_job_fields_default_to_empty():
+    order = _order("L-000001")
+    order.refresh_from_db()
+
+    assert order.applied_suggestion_id is None
+    assert order.fallback_version is None
+    assert order.current_job_id is None
+
+
+def test_fallback_version_only_with_a_fallback_target_source():
+    with (
+        pytest.raises(
+            IntegrityError,
+            match=violates("operations_workorder_fallback_version_source"),
+        ),
+        transaction.atomic(),
+    ):
+        _order("L-000001", fallback_version=1)
+    with (
+        pytest.raises(
+            IntegrityError,
+            match=violates("operations_workorder_fallback_version_source"),
+        ),
+        transaction.atomic(),
+    ):
+        _order("L-000002", fallback_version=1, target_source="SUGGESTION")
+
+    order = _order("L-000003", fallback_version=1, target_source="FALLBACK")
+    # Nguồn FALLBACK chưa có phiên bản (chưa nơi nào ghi) vẫn được.
+    _order("L-000004", target_source="FALLBACK")
+    assert order.fallback_version == 1
+
+
+def test_applied_suggestion_is_protected():
+    create_default_blocks()
+    order = _order("L-000001")
+    suggestion = PlacementSuggestion.objects.create(
+        container=order.container,
+        block=Block.objects.get(code="F1"),
+        bay=1,
+        row=1,
+        tier=1,
+        source="FALLBACK",
+        fallback_version=1,
+    )
+    WorkOrder.objects.filter(pk=order.pk).update(
+        applied_suggestion=suggestion,
+        current_job_id=42,
+    )
+
+    with pytest.raises(ProtectedError), transaction.atomic():
+        suggestion.delete()

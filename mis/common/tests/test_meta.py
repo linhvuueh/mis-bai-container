@@ -34,6 +34,9 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
         "import_max_bytes",
         "max_vgm_kg",
         "transaction_max_days_ahead",
+        "job_deadline_single_seconds",
+        "job_deadline_reshuffle_seconds",
+        "job_deadline_vessel_batch_seconds",
     }
     assert body["session_idle_timeout_seconds"] == 1800  # noqa: PLR2004
     assert body["session_expiry_warning_seconds"] == 120  # noqa: PLR2004
@@ -47,6 +50,10 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
     # Story 3.1 phần A: ngưỡng VGM 30.480 kg, ngày dự kiến tới hôm nay + 30 [GIẢ ĐỊNH].
     assert body["max_vgm_kg"] == 30480  # noqa: PLR2004
     assert body["transaction_max_days_ahead"] == 30  # noqa: PLR2004
+    # Story 5.2 phần A: hạn job SINGLE/RESHUFFLE 5 giây, VESSEL_BATCH 120 giây.
+    assert body["job_deadline_single_seconds"] == 5  # noqa: PLR2004
+    assert body["job_deadline_reshuffle_seconds"] == 5  # noqa: PLR2004
+    assert body["job_deadline_vessel_batch_seconds"] == 120  # noqa: PLR2004
 
     server_now = datetime.fromisoformat(body["server_now"])
     assert server_now.tzinfo is not None
@@ -70,6 +77,9 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     settings.MIS_IMPORT_MAX_BYTES = 2048
     settings.MIS_MAX_VGM_KG = 25000
     settings.MIS_TRANSACTION_MAX_DAYS_AHEAD = 7
+    settings.MIS_JOB_DEADLINE_SINGLE_SECONDS = 8
+    settings.MIS_JOB_DEADLINE_RESHUFFLE_SECONDS = 9
+    settings.MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS = 300
 
     body = client.get(META_URL).json()
 
@@ -82,6 +92,9 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     assert body["import_max_bytes"] == 2048  # noqa: PLR2004
     assert body["max_vgm_kg"] == 25000  # noqa: PLR2004
     assert body["transaction_max_days_ahead"] == 7  # noqa: PLR2004
+    assert body["job_deadline_single_seconds"] == 8  # noqa: PLR2004
+    assert body["job_deadline_reshuffle_seconds"] == 9  # noqa: PLR2004
+    assert body["job_deadline_vessel_batch_seconds"] == 300  # noqa: PLR2004
 
 
 def test_password_validators_are_only_the_min_length_shown_on_screen(settings):

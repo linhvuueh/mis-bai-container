@@ -22,6 +22,8 @@ nhất: `import_arrival_visit` tự ghi AuditEntry của lượt nó tạo hay s
 Đọc (không cần transaction):
 - `hc_facts`, `hc_facts_for`: dữ kiện nhân HC (`rules.facts.ContainerFacts`) của một
   hay nhiều lượt, cho `yard.services`.
+- `shipping_facts_for`: số container, chuyến tàu, cảng đích của nhiều lượt
+  (`rules.facts.ShippingFacts`), cho payload job của `optimization` (story 5.2 phần A).
 - `annotate_eligibility`: thêm `load_eligible`, `deliver_eligible`, `is_held` bằng SQL,
   cùng kết luận với `rules.eligibility.evaluate()`.
 - `eligibility_facts`, `container_eligibility`: dữ kiện và kết luận của một lượt.
@@ -78,6 +80,7 @@ from mis.containers.rules import eligibility as eligibility_rules
 from mis.containers.rules import visit as visit_rules
 from mis.containers.rules.facts import CargoKind
 from mis.containers.rules.facts import ContainerFacts
+from mis.containers.rules.facts import ShippingFacts
 from mis.containers.rules.iso6346 import format_number_display
 from mis.containers.rules.iso6346 import serial_number
 from mis.containers.rules.visit import AlertKind
@@ -775,6 +778,40 @@ def vessel_visit_ids(container_ids: Iterable[int]) -> dict[int, int]:
         .order_by()
         .values_list("pk", "vessel_visit_id"),
     )
+
+
+def shipping_facts_for(
+    container_ids: Iterable[int],
+) -> dict[int, ShippingFacts]:
+    """Số container, chuyến tàu (id, tên tàu, số chuyến) và cảng đích theo id lượt (id
+    không có thì không có khóa). Một câu SQL `values_list` (JOIN chuyến), không có id
+    nào thì không truy vấn. Chỉ đọc, không khóa (story 5.2 phần A: payload của job tối
+    ưu)."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return {}
+    rows = (
+        Container.objects.filter(pk__in=ids)
+        .order_by()
+        .values_list(
+            "pk",
+            "number",
+            "vessel_visit_id",
+            "vessel_visit__vessel_name",
+            "vessel_visit__voyage_no",
+            "pod",
+        )
+    )
+    return {
+        pk: ShippingFacts(
+            number=number,
+            vessel_visit_id=visit_id,
+            vessel_name=vessel_name,
+            voyage_no=voyage_no,
+            pod=_none_if_blank(pod),
+        )
+        for pk, number, visit_id, vessel_name, voyage_no, pod in rows
+    }
 
 
 def hc_facts(container: Container) -> ContainerFacts:

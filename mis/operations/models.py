@@ -5,6 +5,7 @@ from django.conf import settings
 from django.db.models import CASCADE
 from django.db.models import PROTECT
 from django.db.models import SET_NULL
+from django.db.models import BigIntegerField
 from django.db.models import BooleanField
 from django.db.models import CharField
 from django.db.models import CheckConstraint
@@ -17,6 +18,7 @@ from django.db.models import Index
 from django.db.models import IntegerField
 from django.db.models import JSONField
 from django.db.models import Model
+from django.db.models import PositiveSmallIntegerField
 from django.db.models import Q
 from django.db.models import UniqueConstraint
 
@@ -246,6 +248,24 @@ class WorkOrder(Model):
     # không có. Chỉ ghi ở "Sửa ô đích" (`retarget_core`), xóa ở "Đã xem"
     # (`ack_target_core`) và khi lệnh `DONE`/`CANCELLED`.
     target_change = JSONField("Ô đích đổi chưa xem", null=True, blank=True)
+    # Gắn với job tối ưu (story 5.2 phần A; chưa nơi nào ghi, phần B và 5.4/5.6 ghi):
+    # gợi ý vị trí đã áp dụng cho ô đích, phiên bản luật dự phòng khi ô đích từ luật dự
+    # phòng (`target_source = FALLBACK`), và job hiện hành của lệnh (id trơn: job không
+    # còn là job hiện hành thì chỉ được đánh dấu `SUPERSEDED_JOB`, không áp dụng).
+    applied_suggestion = ForeignKey(
+        "optimization.PlacementSuggestion",
+        verbose_name="Gợi ý đã áp dụng",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    fallback_version = PositiveSmallIntegerField(
+        "Phiên bản luật dự phòng",
+        null=True,
+        blank=True,
+    )
+    current_job_id = BigIntegerField("Job hiện hành (id)", null=True, blank=True)
 
     class Meta:
         verbose_name = "Lệnh tác nghiệp"
@@ -282,6 +302,13 @@ class WorkOrder(Model):
                 condition=Q(suspended_from__isnull=True)
                 | Q(suspended_from__in=SUSPENDED_FROM),
                 name="operations_workorder_suspended_from_valid",
+            ),
+            CheckConstraint(
+                # `target_source__isnull=False`: `NULL = 'FALLBACK'` là NULL, CHECK sẽ
+                # cho qua nếu thiếu vế này.
+                condition=Q(fallback_version__isnull=True)
+                | Q(target_source__isnull=False, target_source="FALLBACK"),
+                name="operations_workorder_fallback_version_source",
             ),
         ]
 

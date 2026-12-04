@@ -3755,6 +3755,21 @@
             "title": "Import Max Rows",
             "type": "integer"
           },
+          "job_deadline_reshuffle_seconds": {
+            "description": "Hạn của job tối ưu RESHUFFLE (chuỗi đảo chuyển), giây tính từ lúc tạo job (setting MIS_JOB_DEADLINE_RESHUFFLE_SECONDS).",
+            "title": "Job Deadline Reshuffle Seconds",
+            "type": "integer"
+          },
+          "job_deadline_single_seconds": {
+            "description": "Hạn của job tối ưu SINGLE (gate-in hạ hàng), giây tính từ lúc tạo job (setting MIS_JOB_DEADLINE_SINGLE_SECONDS). Quá hạn thì dùng luật dự phòng.",
+            "title": "Job Deadline Single Seconds",
+            "type": "integer"
+          },
+          "job_deadline_vessel_batch_seconds": {
+            "description": "Hạn của job tối ưu VESSEL_BATCH (kế hoạch tàu), giây tính từ lúc tạo job (setting MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS).",
+            "title": "Job Deadline Vessel Batch Seconds",
+            "type": "integer"
+          },
           "max_vgm_kg": {
             "description": "VGM tối đa (kg) của một container (setting MIS_MAX_VGM_KG). Đăng ký giao dịch hạ hàng xuất khai VGM vượt số này thì 422 ở `vgm_kg`.",
             "title": "Max Vgm Kg",
@@ -3797,7 +3812,10 @@
           "import_max_rows",
           "import_max_bytes",
           "max_vgm_kg",
-          "transaction_max_days_ahead"
+          "transaction_max_days_ahead",
+          "job_deadline_single_seconds",
+          "job_deadline_reshuffle_seconds",
+          "job_deadline_vessel_batch_seconds"
         ],
         "title": "MetaOut",
         "type": "object"

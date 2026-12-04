@@ -16,6 +16,9 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    (chưa transaction nào khác thấy) không cần khóa. Lệnh có id chỉ biết sau khi kiểm
    (`orphaned`, lệnh nhận CASCADE, lệnh `revalidate` báo; story 4.2 phần B) khóa sau
    các khóa khác bằng `FOR UPDATE NOWAIT`: bận thì `@entrypoint` chạy lại cả lời gọi;
+1d. khóa dòng OptimizationJob (`select_for_update`; `optimization.services`, story 5.2
+   phần A): sau khóa dòng WorkOrder, trước khóa block. Đánh dấu job quá hạn hàng loạt
+   dùng `SKIP LOCKED` (không chờ);
 2. khóa block `(BLOCK, block_id)`, nhiều block thì theo id tăng dần
    (`yard.services.lock_blocks`);
 3. khóa dòng Container (`select_for_update`), nhiều dòng thì theo id tăng dần

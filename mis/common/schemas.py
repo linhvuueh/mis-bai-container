@@ -51,6 +51,24 @@ class MetaOut(Schema):
             "(giờ máy chủ, Asia/Ho_Chi_Minh; setting MIS_TRANSACTION_MAX_DAYS_AHEAD)."
         ),
     )
+    job_deadline_single_seconds: int = Field(
+        description=(
+            "Hạn của job tối ưu SINGLE (gate-in hạ hàng), giây tính từ lúc tạo job "
+            "(setting MIS_JOB_DEADLINE_SINGLE_SECONDS). Quá hạn thì dùng luật dự phòng."
+        ),
+    )
+    job_deadline_reshuffle_seconds: int = Field(
+        description=(
+            "Hạn của job tối ưu RESHUFFLE (chuỗi đảo chuyển), giây tính từ lúc tạo job "
+            "(setting MIS_JOB_DEADLINE_RESHUFFLE_SECONDS)."
+        ),
+    )
+    job_deadline_vessel_batch_seconds: int = Field(
+        description=(
+            "Hạn của job tối ưu VESSEL_BATCH (kế hoạch tàu), giây tính từ lúc tạo job "
+            "(setting MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS)."
+        ),
+    )
 
 
 class WorkerHealthOut(Schema):

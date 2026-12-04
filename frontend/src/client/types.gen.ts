@@ -2588,6 +2588,24 @@ export type MetaOut = {
      */
     import_max_rows: number;
     /**
+     * Job Deadline Reshuffle Seconds
+     *
+     * Hạn của job tối ưu RESHUFFLE (chuỗi đảo chuyển), giây tính từ lúc tạo job (setting MIS_JOB_DEADLINE_RESHUFFLE_SECONDS).
+     */
+    job_deadline_reshuffle_seconds: number;
+    /**
+     * Job Deadline Single Seconds
+     *
+     * Hạn của job tối ưu SINGLE (gate-in hạ hàng), giây tính từ lúc tạo job (setting MIS_JOB_DEADLINE_SINGLE_SECONDS). Quá hạn thì dùng luật dự phòng.
+     */
+    job_deadline_single_seconds: number;
+    /**
+     * Job Deadline Vessel Batch Seconds
+     *
+     * Hạn của job tối ưu VESSEL_BATCH (kế hoạch tàu), giây tính từ lúc tạo job (setting MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS).
+     */
+    job_deadline_vessel_batch_seconds: number;
+    /**
      * Max Vgm Kg
      *
      * VGM tối đa (kg) của một container (setting MIS_MAX_VGM_KG). Đăng ký giao dịch hạ hàng xuất khai VGM vượt số này thì 422 ở `vgm_kg`.

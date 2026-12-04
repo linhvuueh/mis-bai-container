@@ -27,6 +27,7 @@ def test_format_pads_to_six_digits_and_grows_past_them():
     assert format_code(CodePrefix.LX, 123) == "LX-000123"
     assert format_code(CodePrefix.GD, 1_234_567) == "GD-1234567"
     assert format_code(CodePrefix.L, 1) == "L-000001"
+    assert format_code(CodePrefix.J, 1) == "J-000001"
 
 
 def test_every_prefix_has_its_own_sequence():

@@ -68,6 +68,10 @@ class Meta:
     # Ngưỡng VGM (FR-05) và số ngày tối đa của ngày dự kiến giao dịch cổng (story 3.1).
     max_vgm_kg: int
     transaction_max_days_ahead: int
+    # Hạn của job tối ưu theo loại, giây tính từ lúc tạo (story 5.2 phần A).
+    job_deadline_single_seconds: int
+    job_deadline_reshuffle_seconds: int
+    job_deadline_vessel_batch_seconds: int
 
 
 def get_meta() -> Meta:
@@ -83,6 +87,9 @@ def get_meta() -> Meta:
         import_max_bytes=settings.MIS_IMPORT_MAX_BYTES,
         max_vgm_kg=settings.MIS_MAX_VGM_KG,
         transaction_max_days_ahead=settings.MIS_TRANSACTION_MAX_DAYS_AHEAD,
+        job_deadline_single_seconds=settings.MIS_JOB_DEADLINE_SINGLE_SECONDS,
+        job_deadline_reshuffle_seconds=settings.MIS_JOB_DEADLINE_RESHUFFLE_SECONDS,
+        job_deadline_vessel_batch_seconds=settings.MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS,
     )
 
 

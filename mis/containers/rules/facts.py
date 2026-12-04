@@ -47,3 +47,20 @@ class ContainerFacts:
     def is_dg(self) -> bool:
         """Hàng nguy hiểm (HC-6, HC-7)."""
         return self.kind == CargoKind.DG
+
+
+@dataclass(frozen=True, slots=True)
+class ShippingFacts:
+    """Số container, chuyến tàu và cảng đích của một lượt (story 5.2 phần A): ảnh chụp
+    payload của job tối ưu (hợp đồng EXT/V1 mục 3.4) và tiêu chí "cùng chuyến tàu" của
+    luật dự phòng. Không phải dữ kiện nhân HC.
+
+    - `vessel_visit_id`, `vessel_name`, `voyage_no`: None khi lượt chưa gắn chuyến.
+    - `pod`: mã cảng đích, None khi trống.
+    """
+
+    number: str
+    vessel_visit_id: int | None
+    vessel_name: str | None
+    voyage_no: str | None
+    pod: str | None
