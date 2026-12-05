@@ -5,7 +5,15 @@ import type { GateInStatusOut } from '@/client'
 import { Banner } from '@/components/ui/banner'
 import { Chip } from '@/components/ui/chip'
 import { FieldActions, FieldPrimaryButton } from '@/components/ui/field-actions'
-import { blockBayParams, placementSourceChip, rtgLine, usedFallback } from '@/features/gate-in/rules'
+import {
+  blockBayLabelKey,
+  blockBayParams,
+  isPickupKind,
+  pickupRtgLine,
+  placementSourceChip,
+  rtgLine,
+  usedFallback,
+} from '@/features/gate-in/rules'
 import { SOURCE_ICONS } from '@/features/work-orders/source-icons'
 
 // G3 · gate-in thành công (story 5.4 phần B; EXPERIENCE.md G3, UJ-2 bước 6). Bề mặt: Màn GATE · Chế độ:
@@ -15,6 +23,10 @@ import { SOURCE_ICONS } from '@/features/work-orders/source-icons'
 // RTG thì "… đã phát hành, chờ gán RTG") kèm chip nguồn (MIP · Dự phòng · Thủ công, mỗi loại một icon).
 // Nguồn Dự phòng có thêm `banner-info` gọn "Đã dùng luật dự phòng" (ngoại lệ "một dải" mà EXPERIENCE.md
 // G3 cho phép). Nút chính "Lượt xe tiếp theo".
+//
+// Lượt lấy hàng (story 5.7 phần B; `result.kind`): cùng tiêu đề "Đã gate-in · LX-…"; block–bay là ô
+// container đang nằm, nhãn "Lấy hàng tại"; dòng "Lệnh lấy ra đã tới cabin RTG-02" (chưa có RTG: "Lệnh lấy
+// ra L-… đã tạo, chờ đảo chuyển/gán RTG"); không chip nguồn, không dải dự phòng.
 //
 // G3 là trạng thái cuối của route G2 (/vao-cong), không phải trang riêng: không có trang trước để Back
 // về giữa chừng.
@@ -29,9 +41,13 @@ interface SuccessViewProps {
 export function SuccessView({ result, field, onNext }: SuccessViewProps) {
   const { t } = useTranslation()
   const bannerRef = useRef<HTMLDivElement>(null)
+  const pickup = isPickupKind(result.kind)
   const blockBay = blockBayParams(result.slot)
-  const rtg = rtgLine(result.rtg_code)
-  const chip = placementSourceChip(result.source)
+  const rtg = pickup ? pickupRtgLine(result.rtg_code, result.order_code) : rtgLine(result.rtg_code)
+  const chip = pickup ? null : placementSourceChip(result.source)
+  // Khóa chọn theo luật (rules.ts trả khóa và tham số dạng chuỗi); khóa vẫn nằm trong file dịch, test đơn
+  // vị kiểm từng khóa.
+  const translate = t as unknown as (key: string, options?: Record<string, string>) => string
 
   useEffect(() => {
     bannerRef.current?.focus()
@@ -58,7 +74,7 @@ export function SuccessView({ result, field, onNext }: SuccessViewProps) {
 
       <section aria-labelledby="g3-block-bay-nhan" className="flex flex-col gap-1">
         <h2 id="g3-block-bay-nhan" className="label-field text-slate">
-          {t('gateIn.result.blockBayLabel')}
+          {t(blockBayLabelKey(result.kind))}
         </h2>
         <p data-slot="block-bay" className="field-key break-words text-ink">
           {blockBay ? t('gateIn.result.blockBay', blockBay) : t('gateIn.result.noSlot')}
@@ -67,7 +83,7 @@ export function SuccessView({ result, field, onNext }: SuccessViewProps) {
 
       <div className="flex flex-col items-start gap-2">
         <p data-slot="rtg-line" className="body-field text-pretty break-words text-ink">
-          {rtg.params ? t(rtg.key, rtg.params) : t(rtg.key)}
+          {rtg.params ? translate(rtg.key, rtg.params) : translate(rtg.key)}
         </p>
         {chip && (
           <Chip variant="source" size="field" icon={SOURCE_ICONS[chip.icon]} data-slot="source-chip">
@@ -76,7 +92,7 @@ export function SuccessView({ result, field, onNext }: SuccessViewProps) {
         )}
       </div>
 
-      {usedFallback(result.source) && (
+      {!pickup && usedFallback(result.source) && (
         <Banner variant="info" compact field data-slot="fallback-used">
           {t('gateIn.result.fallbackUsed')}
         </Banner>

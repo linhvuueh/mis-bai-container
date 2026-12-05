@@ -1,6 +1,6 @@
 // Đường dẫn tương đối, chỉ nhập kiểu và hàm thuần: test đơn vị (tests/unit/gate-in.test.ts,
 // tests/unit/attention.test.ts) import file này.
-import type { LaneAttemptKind, LaneRefOut, TruckVisitStatus } from '../../client/types.gen.ts'
+import type { LaneAttemptKind, LaneAttemptStatus, LaneRefOut, TruckVisitStatus } from '../../client/types.gen.ts'
 import { isValidContainerNumber } from '../../lib/container-number.ts'
 import { containerMatches, sealMatches, type VisitProblem } from './rules.ts'
 
@@ -15,7 +15,11 @@ import { containerMatches, sealMatches, type VisitProblem } from './rules.ts'
 //   hai), "Gỡ cảnh báo" có lý do (chỉ khi chỉ seal lệch). Lý do gỡ lưu trong nháp, gửi khi xác nhận
 //   (`sealOverrideToSend`).
 // - "Xe đang chờ": chip theo loại lần thử (`attemptKindChip`, dùng lại ở D1), thứ tự ổn định khi focus
-//   đang ở trong danh sách (`stableWaitingOrder`).
+//   đang ở trong danh sách (`stableWaitingOrder`). Dòng `RESOLVED` (xe lấy hàng bị giữ vừa vào cổng,
+//   story 5.7 phần B; UX-DR50) là dòng thành công: chip "Đã gate-in", dòng phụ lệnh lấy ra, không có nút
+//   bỏ (`waitingRowView`).
+// - Xe lấy hàng bị giữ (`stage = HELD`, story 5.7 phần B; UX-DR47): dải chặn "Bị giữ · …" kèm "Cho xe
+//   chờ" và "Mở container" (`heldBanner`).
 
 // --- Tra lượt -----------------------------------------------------------------------------------
 
@@ -60,8 +64,6 @@ function sentence(text: string): string {
 export function lookupBanner(problem: VisitProblem, visit: LookupFacts, formatTime: (iso: string) => string): LookupBanner {
   const code = visit.code
   switch (problem) {
-    case 'pickup':
-      return { variant: 'warning', key: 'gateIn.lookup.pickup', params: { code }, actions: ['nextVisit'] }
     case 'notApproved':
       return { variant: 'warning', key: 'gateIn.lookup.notApproved', params: { code }, actions: ['openPending', 'nextVisit'] }
     case 'rejected': {
@@ -105,6 +107,36 @@ const VISIT_STATUS_CHIPS: Record<TruckVisitStatus, VisitStatusChip> = {
 
 export function visitStatusChip(status: TruckVisitStatus): VisitStatusChip {
   return VISIT_STATUS_CHIPS[status]
+}
+
+// --- Xe lấy hàng bị giữ ----------------------------------------------------------------------------
+
+/** Hành động của dải "Bị giữ": "Cho xe chờ" (phía máy khách: lần thử HELD đã mở lúc xác nhận, chỉ về
+ *  bước Mã lượt cho xe kế tiếp) và "Mở container" (G5 với số container của giao dịch). */
+export type HeldAction = 'waitAtLane' | 'openContainer'
+
+export interface HeldBanner {
+  variant: 'blocked'
+  key: 'gateIn.held.title'
+  actions: HeldAction[]
+  actionKeys: Record<HeldAction, 'gateIn.held.wait' | 'gateIn.held.openContainer'>
+  /** Lý do nút chính chưa bấm được khi dải đang hiện. */
+  blockedKey: 'gateIn.held.blocked'
+  /** Tham số route G5 `/tra-cuu-container/$number`. */
+  containerParams: { number: string }
+}
+
+/** Dải của bước Xác nhận khi xe lấy hàng bị giữ (`stage = HELD`): container chưa đủ điều kiện giao,
+ *  chưa có lệnh lấy ra. */
+export function heldBanner(containerNumber: string): HeldBanner {
+  return {
+    variant: 'blocked',
+    key: 'gateIn.held.title',
+    actions: ['waitAtLane', 'openContainer'],
+    actionKeys: { waitAtLane: 'gateIn.held.wait', openContainer: 'gateIn.held.openContainer' },
+    blockedKey: 'gateIn.held.blocked',
+    containerParams: { number: containerNumber },
+  }
 }
 
 // --- Đối chiếu lệch hồ sơ -------------------------------------------------------------------------
@@ -192,6 +224,37 @@ const ATTEMPT_KIND_CHIPS: Record<LaneAttemptKind, AttemptKindChip> = {
 
 export function attemptKindChip(kind: LaneAttemptKind): AttemptKindChip {
   return ATTEMPT_KIND_CHIPS[kind]
+}
+
+/** Chip của một dòng "Xe đang chờ": theo loại lần thử, hoặc thành công khi lần thử đã `RESOLVED`. */
+export interface WaitingChip {
+  variant: AttemptKindChip['variant'] | 'success'
+  labelKey: AttemptKindChip['labelKey'] | 'gateIn.waitingList.resolved'
+}
+
+export interface WaitingRowView {
+  chip: WaitingChip
+  /** Dòng phụ "Lệnh lấy ra L-…" của dòng đã vào cổng; không có lệnh hay dòng còn mở: null. */
+  orderLine: { key: 'gateIn.waitingList.order'; params: { order: string } } | null
+  /** Có nút "Bỏ khỏi danh sách" (chỉ dòng còn mở). */
+  dismissible: boolean
+  /** Có nút "Mở lượt" (chỉ dòng còn mở: dòng đã vào cổng mà mở lại chỉ ra dải "đã gate-in"). */
+  openable: boolean
+}
+
+/** Cách hiện một dòng "Xe đang chờ". Dòng `RESOLVED` (UX-DR50: xe bị giữ vừa vào cổng khi container đủ
+ *  điều kiện): chip thành công "Đã gate-in", dòng phụ lệnh lấy ra khi có `order_code`, không nút bỏ, không
+ *  "Mở lượt". Dòng còn mở: chip theo loại lần thử ("Bị giữ" là chặn), có nút bỏ và "Mở lượt". */
+export function waitingRowView(row: { kind: LaneAttemptKind; status: LaneAttemptStatus; order_code: string | null }): WaitingRowView {
+  if (row.status === 'RESOLVED') {
+    return {
+      chip: { variant: 'success', labelKey: 'gateIn.waitingList.resolved' },
+      orderLine: row.order_code ? { key: 'gateIn.waitingList.order', params: { order: row.order_code } } : null,
+      dismissible: false,
+      openable: false,
+    }
+  }
+  return { chip: attemptKindChip(row.kind), orderLine: null, dismissible: true, openable: true }
 }
 
 /** Thứ tự dòng của "Xe đang chờ" (UX-DR28). Không giữ (`holding` false): đúng thứ tự máy chủ. Đang giữ

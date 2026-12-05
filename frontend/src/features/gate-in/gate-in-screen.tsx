@@ -22,6 +22,7 @@ import {
 } from '@/features/gate-in/draft'
 import {
   checkMismatch,
+  heldBanner,
   lookupBanner,
   lookupBlocked,
   LOOKUP_ACTION_KEYS,
@@ -47,11 +48,13 @@ import {
   CHECK_FIELDS,
   checkProblems,
   composeSeal,
+  confirmBody,
   containerMatches,
   FALLBACK_HINT_AFTER_MS,
   GATE_IN_PATH,
   GATE_IN_STEPS,
   gateInFastPoll,
+  isPickupKind,
   LAST_STEP,
   plateInput,
   sealMatches,
@@ -132,6 +135,16 @@ import { cn } from '@/lib/utils'
 //   ngay dưới dải; xác nhận thì lý do vào nháp, dải thành info gọn, "Tiếp tục" đi được; bước Xác nhận ghi
 //   "Gỡ cảnh báo sai seal: …" và gửi `seal_override_reason`; sửa ô seal thì bỏ lý do).
 //
+// Xe lấy hàng (story 5.7 phần B; UX-DR47, UX-DR50; IMPORT_PICKUP, EMPTY_PICKUP): cùng 4 bước. Đối chiếu
+// chỉ có biển số và tên tài xế (xe vào rỗng: không ô số container, seal, không đối chiếu lệch, không "Gỡ
+// cảnh báo"); hồ sơ và bước Xác nhận vẫn hiện số container của giao dịch để GATE đối chiếu với tài xế.
+// Body xác nhận chỉ biển số, tài xế, ảnh (rules.ts `confirmBody`). Kết quả:
+// - `PLACED`: G3 lấy hàng (success-view.tsx).
+// - `HELD` (container chưa đủ điều kiện giao): ở lại bước Xác nhận, dừng hỏi lặp, dữ liệu nhập giữ nguyên,
+//   `banner-blocked` "Bị giữ · …" kèm "Cho xe chờ" (phía máy khách: lần thử HELD đã mở lúc xác nhận; về
+//   bước Mã lượt, dải info "Đã cho … chờ", danh sách "Xe đang chờ" tải lại) và "Mở container" (G5). Nút
+//   chính `aria-disabled` kèm lý do khi dải hiện; mở lại lượt rồi xác nhận là xác nhận lại.
+//
 // Chỉ làm được ở làn IN (`laneAllowsScreen`): làn OUT, chưa có làn, hay GATE trên máy tính (không có làn)
 // mở /vao-cong bằng URL thì chỉ thấy một `banner-warning` "Chọn làn IN để gate-in ở màn này." kèm "Đổi
 // làn" (tới /chon-lan), không có trình 4 bước. Khung hẹp mà cửa sổ ≥ 1024px (điện thoại xoay ngang trên
@@ -203,6 +216,8 @@ function GateInWizard({ me }: { me: Me }) {
   const [serverErrors, setServerErrors] = useState<Partial<Record<CheckField, string>>>({})
   const [showCheckErrors, setShowCheckErrors] = useState(false)
   const [noSlot, setNoSlot] = useState(false)
+  /** Xe lấy hàng bị giữ (`stage = HELD`): dải "Bị giữ" ở bước Xác nhận. */
+  const [held, setHeld] = useState(false)
   const [result, setResult] = useState<GateInStatusOut | null>(null)
   /** Lần dữ liệu trạng thái đã xử lý (mỗi bản dữ liệu mới của vòng hỏi lặp xử lý một lần). */
   const [handled, setHandled] = useState<GateInStatusOut | null>(null)
@@ -251,8 +266,9 @@ function GateInWizard({ me }: { me: Me }) {
     setHandled(statusData)
     const phase = stagePhase(statusData.stage)
     if (phase === 'placed') setResult(statusData)
-    else if (phase === 'noSlot') {
-      setNoSlot(true)
+    else if (phase === 'noSlot' || phase === 'held') {
+      if (phase === 'noSlot') setNoSlot(true)
+      else setHeld(true)
       setDraft((current) => ({ ...current, step: LAST_STEP, confirmed: false, confirmedAt: null }))
     }
   }
@@ -288,9 +304,12 @@ function GateInWizard({ me }: { me: Me }) {
     onSuccess: (reply, vars) => {
       // Phản hồi 200 đã là trạng thái gate-in: dữ liệu đầu của vòng hỏi lặp.
       setPolledQueryData(queryClient, gateInKeys.status(vars.code), reply)
-      if (stagePhase(reply.stage) === 'noSlot') {
+      const phase = stagePhase(reply.stage)
+      if (phase === 'noSlot' || phase === 'held') {
+        // Pha cuối mà không vào cổng: không đặt cờ đã xác nhận, nên không hỏi lặp.
         setHandled(reply)
-        setNoSlot(true)
+        if (phase === 'noSlot') setNoSlot(true)
+        else setHeld(true)
         return
       }
       setDraft((current) => ({ ...current, step: LAST_STEP, confirmed: true, confirmedAt: Date.now() }))
@@ -366,6 +385,8 @@ function GateInWizard({ me }: { me: Me }) {
     setVisit(found)
     setProblem(null)
     setLookupError(null)
+    // Mở lại lượt (tra lại, kể cả cùng mã): lần xác nhận sau là xác nhận lại, máy chủ đánh giá lại.
+    if (!restore) setHeld(false)
     if (!same) {
       setPhotoIds(readPhotoDraft(username, GATE_IN_PATH, found.code))
       setMismatchShown(false)
@@ -427,8 +448,8 @@ function GateInWizard({ me }: { me: Me }) {
     focusCodeInput.current = false
     codeInputRef.current?.focus()
   })
-  // Lỗi gửi hoặc "không còn ô" vừa hiện: focus dải.
-  const bannerKey = confirmError ? `error:${confirmError.code}:${confirmError.message}` : noSlot ? 'no-slot' : null
+  // Lỗi gửi, "không còn ô" hay "Bị giữ" vừa hiện: focus dải.
+  const bannerKey = confirmError ? `error:${confirmError.code}:${confirmError.message}` : noSlot ? 'no-slot' : held ? 'held' : null
   useEffect(() => {
     if (bannerKey) bannerRef.current?.focus()
   }, [bannerKey])
@@ -531,7 +552,7 @@ function GateInWizard({ me }: { me: Me }) {
 
   function continueCheck() {
     if (waiting || confirm.pending || hold.pending) return
-    const problems = checkProblems(draft)
+    const problems = checkProblems(draft, pickup)
     const first = CHECK_FIELDS.find((name) => problems[name] !== undefined)
     if (first) {
       setShowCheckErrors(true)
@@ -592,14 +613,17 @@ function GateInWizard({ me }: { me: Me }) {
 
   const mode: SealMode = visit ? sealMode(visit.transaction.seal_no) : draft.sealText !== '' ? 'single' : 'split'
   const seal = composeSeal(draft, mode)
-  const mismatch: CheckMismatch | null = visit ? checkMismatch({ container: draft.container, seal }, visit.transaction) : null
+  // Lượt lấy hàng: xe vào rỗng, không đối chiếu số container và seal.
+  const pickup = visit !== null && isPickupKind(visit.transaction.kind)
+  const mismatch: CheckMismatch | null =
+    visit && !pickup ? checkMismatch({ container: draft.container, seal }, visit.transaction) : null
   const overridden = sealOverridden(mismatch, draft.sealOverrideReason)
   const mismatchBlocked = mismatchBlocks(mismatch, draft.sealOverrideReason)
 
   function submitConfirm() {
     // Chưa có hồ sơ (tải lại trang, đang tra lại hoặc tra lại lỗi): chưa biết dạng seal, lượt có thể đã
     // không còn hợp lệ.
-    if (confirm.pending || waiting || lost || visit === null || lookingUp) return
+    if (confirm.pending || waiting || lost || visit === null || lookingUp || held) return
     if (mismatchBlocked) {
       // Nháp đã lệch hồ sơ (vd. sửa tay): về bước Đối chiếu với dải lệch, không gửi.
       setMismatchShown(true)
@@ -615,15 +639,25 @@ function GateInWizard({ me }: { me: Me }) {
     setServerErrors({})
     confirm.run({
       code,
-      body: {
-        container_number: draft.container,
-        seal_no: seal === '' ? null : seal,
-        plate_no: draft.plate.trim(),
-        driver_name: draft.driver.trim(),
-        photo_ids: photoIds,
-        seal_override_reason: sealOverrideToSend(mismatch, draft.sealOverrideReason),
-      },
+      body: confirmBody(visit.transaction.kind, draft, seal, photoIds, sealOverrideToSend(mismatch, draft.sealOverrideReason)),
     })
+  }
+
+  /** "Cho xe chờ" của dải "Bị giữ": không gọi API (lần thử HELD đã mở lúc xác nhận). Về bước Mã lượt cho
+   *  xe kế tiếp, dải info "Đã cho … chờ", danh sách "Xe đang chờ" tải lại ngay. */
+  function waitAtLane() {
+    const heldVisit = code
+    resetWizard(heldVisit)
+    hold.reset()
+    setHeldCode(heldVisit)
+    focusCodeInput.current = true
+    void queryClient.invalidateQueries({ queryKey: gateInKeys.waitingAll })
+  }
+
+  /** "Mở container" của dải "Bị giữ": G5 với số container của giao dịch. */
+  function openHeldContainer() {
+    if (visit === null) return
+    void navigate({ to: '/tra-cuu-container/$number', params: heldBanner(visit.transaction.container_number).containerParams })
   }
 
   /** Bỏ lượt đang làm: xóa nháp form và nháp ảnh của lượt, về bước Mã lượt trống. */
@@ -638,6 +672,7 @@ function GateInWizard({ me }: { me: Me }) {
     setResult(null)
     setHandled(null)
     setNoSlot(false)
+    setHeld(false)
     setProblem(null)
     setViewing(false)
     setLookupError(null)
@@ -680,6 +715,9 @@ function GateInWizard({ me }: { me: Me }) {
   const showMismatch = step === 1 && visit !== null && mismatch !== null && (mismatchShown || overridden)
   const mismatchInfo = showMismatch && visit && mismatch ? mismatchBanner(mismatch, visit.transaction) : null
   const mismatchHoldsContinue = showMismatch && mismatchBlocked
+
+  // Dải "Bị giữ" của xe lấy hàng (câu, hành động, lý do nút chính chờ).
+  const heldInfo = held && visit ? heldBanner(visit.transaction.container_number) : null
 
   // Một dải mỗi trạng thái, theo thứ tự ưu tiên.
   let banner: ReactNode = null
@@ -788,6 +826,28 @@ function GateInWizard({ me }: { me: Me }) {
         {statusError.message}
       </Banner>
     )
+  } else if (heldInfo && step === LAST_STEP) {
+    const info = heldInfo
+    banner = (
+      <Banner
+        ref={bannerRef}
+        tabIndex={-1}
+        variant={info.variant}
+        data-slot="pickup-held"
+        className="focus-visible:outline-offset-4"
+        title={t(info.key)}
+        actions={info.actions.map((action) => (
+          <BannerButton
+            key={action}
+            className="h-12 whitespace-normal"
+            data-action={action}
+            onClick={action === 'waitAtLane' ? waitAtLane : openHeldContainer}
+          >
+            {t(info.actionKeys[action])}
+          </BannerButton>
+        ))}
+      />
+    )
   } else if (noSlot && step === LAST_STEP) {
     banner = (
       <Banner
@@ -801,21 +861,25 @@ function GateInWizard({ me }: { me: Me }) {
     )
   }
 
-  const checkBlocked = !canLeaveCheck(draft)
+  const checkBlocked = !canLeaveCheck(draft, pickup)
   const photosBlocked = !canLeavePhotos(photoIds)
   // Bước Xác nhận sau khi tải lại trang: chưa tra lại xong hồ sơ thì chưa gửi được.
   const confirmBlocked = !waiting && (visit === null || lookingUp)
+  // Dải "Bị giữ" đang hiện: nút chính chờ (cho xe chờ, hoặc mở lại lượt để xác nhận lại).
+  const heldBlocks = heldInfo !== null && !waiting
   const note =
     step === 0 && lookupIsBlocked ? (
       <BlockedNote>{t('gateIn.lookup.blocked')}</BlockedNote>
     ) : step === 1 && checkBlocked ? (
-      <BlockedNote>{t('gateIn.check.blocked')}</BlockedNote>
+      <BlockedNote>{t(pickup ? 'gateIn.check.blockedPickup' : 'gateIn.check.blocked')}</BlockedNote>
     ) : step === 1 && mismatchHoldsContinue && mismatchInfo ? (
       <BlockedNote>{t(mismatchInfo.blockedKey)}</BlockedNote>
     ) : step === 2 && photosBlocked ? (
       <BlockedNote>{t('gateIn.photos.blocked')}</BlockedNote>
     ) : step === LAST_STEP && confirmBlocked ? (
       <BlockedNote>{t('gateIn.confirm.loadingVisit')}</BlockedNote>
+    ) : step === LAST_STEP && heldBlocks && heldInfo ? (
+      <BlockedNote>{t(heldInfo.blockedKey)}</BlockedNote>
     ) : undefined
 
   const primaryClass = field ? undefined : 'w-auto'
@@ -865,8 +929,8 @@ function GateInWizard({ me }: { me: Me }) {
         type="button"
         data-slot="confirm-gate-in"
         pending={busy}
-        aria-disabled={lost || confirmBlocked || undefined}
-        aria-describedby={confirmBlocked ? BLOCKED_NOTE_ID : undefined}
+        aria-disabled={lost || confirmBlocked || heldBlocks || undefined}
+        aria-describedby={confirmBlocked || heldBlocks ? BLOCKED_NOTE_ID : undefined}
         onClick={submitConfirm}
         className={primaryClass}
       >
@@ -940,6 +1004,7 @@ function GateInWizard({ me }: { me: Me }) {
           (visit ? (
             <CheckStep
               visit={visit}
+              pickup={pickup}
               draft={draft}
               mode={mode}
               errors={checkErrors(draft, serverErrors, showCheckErrors)}
@@ -967,7 +1032,8 @@ function GateInWizard({ me }: { me: Me }) {
           ) : (
             <Summary
               code={code}
-              container={draft.container}
+              pickup={pickup}
+              container={pickup && visit ? visit.transaction.container_number : draft.container}
               seal={seal}
               plate={draft.plate}
               driver={draft.driver}
@@ -993,7 +1059,7 @@ function GateInWizard({ me }: { me: Me }) {
   ): Partial<Record<CheckField, string>> {
     const errors: Partial<Record<CheckField, string>> = { ...server }
     if (!showClient) return errors
-    const problems = checkProblems(entry)
+    const problems = checkProblems(entry, pickup)
     for (const name of CHECK_FIELDS) {
       const kind = problems[name]
       if (kind && errors[name] === undefined) errors[name] = t(kind === 'required' ? 'gateIn.check.required' : 'gateIn.check.containerInvalid')
@@ -1013,6 +1079,8 @@ function BlockedNote({ children }: { children: ReactNode }) {
 
 interface CheckStepProps {
   visit: TruckVisitOut
+  /** Lượt lấy hàng: chỉ biển số và tên tài xế (xe vào rỗng); hồ sơ vẫn hiện số container. */
+  pickup: boolean
   draft: GateInDraft
   mode: SealMode
   errors: Partial<Record<CheckField, string>>
@@ -1022,13 +1090,13 @@ interface CheckStepProps {
   mismatchChip: { field: 'container' | 'seal'; label: string } | null
 }
 
-/** Bước Đối chiếu: hồ sơ (loại, số container, seal) rồi các ô GATE đọc trên xe. */
-function CheckStep({ visit, draft, mode, errors, readOnly, onChange, mismatchChip }: CheckStepProps) {
+/** Bước Đối chiếu: hồ sơ (loại, số container, seal) rồi các ô GATE đọc trên xe. Lượt lấy hàng: hồ sơ (loại,
+ *  số container), biển số và tên tài xế; không ô số container, seal, không chip khớp/lệch. */
+function CheckStep({ visit, pickup, draft, mode, errors, readOnly, onChange, mismatchChip }: CheckStepProps) {
   const { t } = useTranslation()
   const transaction = visit.transaction
   const containerOk = containerMatches(draft.container, transaction.container_number)
   const sealOk = sealMatches(composeSeal(draft, mode), transaction.seal_no)
-  const sealErrorId = `${FIELD_IDS.seal_no}-loi`
 
   return (
     <div className="flex flex-col gap-5">
@@ -1043,12 +1111,14 @@ function CheckStep({ visit, draft, mode, errors, readOnly, onChange, mismatchChi
               {transaction.container_number_display}
             </dd>
           </div>
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4">
-            <dt className="label-field text-slate">{t('gateIn.check.dossierSeal')}</dt>
-            <dd data-slot="dossier-seal" className="body-field font-mono break-words text-ink">
-              {transaction.seal_no ?? t('gateIn.check.noSeal')}
-            </dd>
-          </div>
+          {!pickup && (
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+              <dt className="label-field text-slate">{t('gateIn.check.dossierSeal')}</dt>
+              <dd data-slot="dossier-seal" className="body-field font-mono break-words text-ink">
+                {transaction.seal_no ?? t('gateIn.check.noSeal')}
+              </dd>
+            </div>
+          )}
         </dl>
       </section>
 
@@ -1085,6 +1155,34 @@ function CheckStep({ visit, draft, mode, errors, readOnly, onChange, mismatchChi
         inputClassName="body-field"
       />
 
+      {!pickup && (
+        <ContainerAndSeal
+          draft={draft}
+          mode={mode}
+          errors={errors}
+          readOnly={readOnly}
+          onChange={onChange}
+          mismatchChip={mismatchChip}
+          containerOk={containerOk}
+          sealOk={sealOk}
+        />
+      )}
+    </div>
+  )
+}
+
+interface ContainerAndSealProps extends Omit<CheckStepProps, 'visit' | 'pickup'> {
+  containerOk: boolean
+  sealOk: boolean
+}
+
+/** Ô số container và seal của lượt hạ hàng, kèm chip "Khớp" hay chip lệch. */
+function ContainerAndSeal({ draft, mode, errors, readOnly, onChange, mismatchChip, containerOk, sealOk }: ContainerAndSealProps) {
+  const { t } = useTranslation()
+  const sealErrorId = `${FIELD_IDS.seal_no}-loi`
+
+  return (
+    <>
       <div className="flex flex-col items-start gap-2">
         <ContainerNumberInput
           id={FIELD_IDS.container_number}
@@ -1162,7 +1260,7 @@ function CheckStep({ visit, draft, mode, errors, readOnly, onChange, mismatchChi
           {mismatchChip?.field === 'seal' && <MismatchChip slot="mismatch-seal" label={mismatchChip.label} />}
         </div>
       )}
-    </div>
+    </>
   )
 }
 
@@ -1250,6 +1348,8 @@ function SealError({ id, message }: { id: string; message: string }) {
 
 interface SummaryProps {
   code: string
+  /** Lượt lấy hàng: số container là của giao dịch, không có dòng seal. */
+  pickup: boolean
   container: string
   seal: string
   plate: string
@@ -1259,14 +1359,15 @@ interface SummaryProps {
   sealOverride: string | null
 }
 
-/** Bước Xác nhận: tóm tắt những gì sẽ gửi. */
-function Summary({ code, container, seal, plate, driver, photos, sealOverride }: SummaryProps) {
+/** Bước Xác nhận: tóm tắt những gì sẽ gửi. Lượt lấy hàng: số container của giao dịch (để GATE đối chiếu
+ *  với tài xế), không có seal. */
+function Summary({ code, pickup, container, seal, plate, driver, photos, sealOverride }: SummaryProps) {
   const { t } = useTranslation()
   const dash = '—'
   const rows: { key: string; label: string; value: string; mono?: boolean }[] = [
     { key: 'code', label: t('gateIn.confirm.code'), value: code, mono: true },
     { key: 'container', label: t('gateIn.confirm.container'), value: container ? formatContainerNumber(container) : dash, mono: true },
-    { key: 'seal', label: t('gateIn.confirm.seal'), value: seal || t('gateIn.confirm.noSeal'), mono: seal !== '' },
+    ...(pickup ? [] : [{ key: 'seal', label: t('gateIn.confirm.seal'), value: seal || t('gateIn.confirm.noSeal'), mono: seal !== '' }]),
     { key: 'plate', label: t('gateIn.confirm.plate'), value: plate.trim() || dash },
     { key: 'driver', label: t('gateIn.confirm.driver'), value: driver.trim() || dash },
     { key: 'photos', label: t('gateIn.confirm.photos'), value: t('gateIn.confirm.photoCount', { count: photos }) },

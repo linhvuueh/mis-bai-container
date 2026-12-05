@@ -204,7 +204,6 @@
       "submitting": "Đang tra mã lượt…"
     },
     "lookup": {
-      "pickup": "{{code}} là lượt lấy hàng, chưa gate-in ở màn này.",
       "notApproved": "Giao dịch của {{code}} chưa được duyệt. Chưa gate-in được.",
       "rejected": "Giao dịch của {{code}} đã bị từ chối: {{reason}}",
       "rejectedNoReason": "Giao dịch của {{code}} đã bị từ chối.",
@@ -262,7 +261,9 @@
       "dismiss": "Bỏ khỏi danh sách",
       "dismissing": "Đang bỏ…",
       "retry": "Thử lại",
-      "announce": "Xe đang chờ: {{count}} xe."
+      "announce": "Xe đang chờ: {{count}} xe.",
+      "resolved": "Đã gate-in",
+      "order": "Lệnh lấy ra {{order}}"
     },
     "attemptKinds": {
       "SEAL_MISMATCH": "Sai seal",
@@ -291,6 +292,7 @@
       "required": "Bắt buộc nhập.",
       "containerInvalid": "Số container chưa đúng. Đọc lại trên container.",
       "blocked": "Nhập biển số, tên tài xế và số container đúng để tiếp tục.",
+      "blockedPickup": "Nhập biển số và tên tài xế để tiếp tục.",
       "continue": "Tiếp tục"
     },
     "photos": {
@@ -315,6 +317,12 @@
       "loadingVisit": "Đang tra lại mã lượt. Chờ hồ sơ hiện ra rồi xác nhận.",
       "sealOverride": "Gỡ cảnh báo sai seal: {{reason}}"
     },
+    "held": {
+      "title": "Bị giữ · Chưa đủ điều kiện qua khu vực giám sát. Chưa tạo lệnh lấy ra.",
+      "wait": "Cho xe chờ",
+      "openContainer": "Mở container",
+      "blocked": "Xe đang bị giữ. Cho xe chờ hoặc mở container để xem điều kiện giao."
+    },
     "waiting": {
       "confirming": "Đang xác nhận…",
       "fallback": "Đang dùng luật dự phòng…"
@@ -328,6 +336,10 @@
       "noSlot": "—",
       "rtg": "Lệnh hạ bãi đã tới cabin {{rtg}}",
       "noRtg": "Lệnh hạ bãi đã phát hành, chờ gán RTG",
+      "pickupBlockBayLabel": "Lấy hàng tại",
+      "pickupRtg": "Lệnh lấy ra đã tới cabin {{rtg}}",
+      "pickupNoRtg": "Lệnh lấy ra {{order}} đã tạo, chờ đảo chuyển/gán RTG",
+      "pickupNoRtgNoOrder": "Lệnh lấy ra đã tạo, chờ đảo chuyển/gán RTG",
       "source": {
         "MIP": "MIP",
         "FALLBACK": "Dự phòng",

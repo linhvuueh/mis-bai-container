@@ -27,6 +27,11 @@ import { selectGateLane } from './gate-lane.ts'
 // báo" gửi `seal_override_reason`), "Xe đang chờ" (Mở lượt, Bỏ khỏi danh sách). `mockGate` giả luôn danh
 // sách "Xe đang chờ" (mặc định rỗng), "Cho xe chờ" và "Bỏ khỏi danh sách".
 //
+// Story 5.7 phần B (cuối file, API giả): lượt lấy hàng đi tới bước Xác nhận chỉ với biển số, tài xế, ảnh
+// (body không có số container, seal) → G3 lấy hàng ("Lấy hàng tại" block–bay, dòng lệnh lấy ra, không chip
+// nguồn); `stage HELD` → dải "Bị giữ", không hỏi lặp, "Cho xe chờ" về tra mã, "Mở container" mở G5; dòng
+// `RESOLVED` của "Xe đang chờ" hiện "Đã gate-in", không có nút bỏ.
+//
 // Các test chạy nối tiếp; mỗi vai trò đăng nhập một lần (`sessionOf`). Chữ giao diện đọc từ file dịch.
 test.describe.configure({ mode: 'serial' })
 
@@ -62,7 +67,19 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     check: { continue: string; match: string }
     photos: { continue: string }
     confirm: { submit: string; retry: string; networkError: string; noSlot: string; photoCount: string; sealOverride: string }
-    result: { title: string; blockBay: string; rtg: string; next: string; source: LabelMap; fallbackUsed: string }
+    result: {
+      title: string
+      blockBay: string
+      blockBayLabel: string
+      rtg: string
+      next: string
+      source: LabelMap
+      fallbackUsed: string
+      pickupBlockBayLabel: string
+      pickupRtg: string
+      pickupNoRtg: string
+    }
+    held: { title: string; wait: string; openContainer: string; blocked: string }
   }
 }
 const gi = common.gateIn
@@ -773,20 +790,12 @@ test('chữ chờ: stage FALLBACK thì "Đang dùng luật dự phòng…" ngay,
   await context.close()
 })
 
-test('tra lượt: 404 thì lỗi dưới ô, giữ mã, ở bước 1; lượt lấy hàng thì một dải cảnh báo, ở bước 1', async ({ browser }) => {
+test('tra lượt: 404 thì lỗi dưới ô, giữ mã, ở bước 1', async ({ browser }) => {
   const { context, page } = await openAs(browser, 'GATE')
   await mockGate(page)
   await page.route(
     (url) => url.pathname === '/api/truck-visits/LX-404404',
     (route) => route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: 'Không tìm thấy.', fields: {} } }),
-  )
-  const pickup = truckVisitJson()
-  await page.route(
-    (url) => url.pathname === '/api/truck-visits/LX-990002',
-    (route) =>
-      route.fulfill({
-        json: { ...pickup, code: 'LX-990002', transaction: { ...pickup.transaction, kind: 'IMPORT_PICKUP', truck_visit_code: 'LX-990002' } },
-      }),
   )
   await page.goto('/vao-cong')
   await expect(stepHeading(page)).toHaveText(position(1))
@@ -801,15 +810,6 @@ test('tra lượt: 404 thì lỗi dưới ô, giữ mã, ở bước 1; lượt 
   // Mã không có: "Tra mã lượt" chờ tới khi mã đổi, kèm lý do.
   await expect(button(page, gi.code.submit)).toHaveAttribute('aria-disabled', 'true')
   await expect(page.locator('[data-slot=step-blocked]')).toHaveText(gi.lookup.blocked)
-
-  await codeInput(page).fill('990002')
-  await codeInput(page).press('Enter')
-  const problem = page.locator('[data-slot=visit-problem]')
-  await expect(problem).toHaveCount(1)
-  await expect(problem).toContainText(fill(gi.lookup.pickup, { code: 'LX-990002' }))
-  await expect(page.locator('[data-slot=visit-problem], [data-slot=confirm-error], [data-slot=no-feasible-slot]')).toHaveCount(1)
-  await expect(codeInput(page)).toHaveValue('990002')
-  await expect(stepHeading(page)).toHaveText(position(1))
   await context.close()
 })
 
@@ -1197,5 +1197,240 @@ test('320, 360×800, 390×844, xoay ngang: không cuộn ngang khi có dải l�
     await page.setViewportSize(size)
     expect(await horizontalOverflow(page), `cuộn ngang ở dải lệch, ${size.width}×${size.height}`).toBe(0)
   }
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Story 5.7 phần B: gate-in xe lấy hàng (API giả)
+// ---------------------------------------------------------------------------------------
+
+/** LX-990001 thành lượt nhập khẩu lấy hàng (đăng ký sau `mockGate`: route sau thắng route trước). */
+async function mockPickupVisit(page: Page) {
+  await mockVisit(page, MOCK_CODE, { transaction: { kind: 'IMPORT_PICKUP', seal_no: null } })
+}
+
+/** Bước 2 của lượt lấy hàng: không có ô số container và seal; nhập biển số, tài xế rồi "Tiếp tục". */
+async function checkPickup(page: Page) {
+  await expect(page.locator('[data-slot=dossier-container]')).toHaveText('TCXU 075954 3')
+  await expect(page.locator('#g2-container')).toHaveCount(0)
+  await expect(page.locator('#g2-seal')).toHaveCount(0)
+  await expect(page.locator('[data-slot=dossier-seal]')).toHaveCount(0)
+  await page.locator('#g2-bien-so').fill('51C-123.45')
+  await page.locator('#g2-tai-xe').fill('Nguyễn Văn An')
+  await button(page, gi.check.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(3))
+}
+
+const PICKUP_HELD = statusJson({ kind: 'IMPORT_PICKUP', stage: 'HELD', status: 'APPROVED' })
+
+test('lấy hàng đủ điều kiện: Đối chiếu chỉ biển số, tài xế; body không có số container/seal; G3 "Lấy hàng tại" F7 – bay 10, lệnh lấy ra tới RTG-02, không chip nguồn', async ({
+  browser,
+}) => {
+  const placed = statusJson({
+    kind: 'IMPORT_PICKUP',
+    stage: 'PLACED',
+    status: 'GATED_IN',
+    gated_in_at: '2026-12-05T02:00:00Z',
+    order_code: 'L-1301',
+    rtg_code: 'RTG-02',
+    slot: { code: 'F7-10-03-2', block_code: 'F7', bay: 10, row: 3, tier: 2 },
+    source: null,
+  })
+  const { context, page, mock } = await openG2(browser, { onConfirm: (route) => route.fulfill({ json: placed }), status: () => placed })
+  await mockPickupVisit(page)
+  // Không còn dải "lượt lấy hàng": sang thẳng bước Đối chiếu.
+  await lookUp(page, MOCK_CODE)
+  await expect(problemBanner(page)).toHaveCount(0)
+  await checkPickup(page)
+  await toConfirm(page)
+  const summary = page.locator('[data-slot=summary]')
+  await expect(summary.locator('[data-field=container] dd')).toHaveText('TCXU 075954 3')
+  await expect(summary.locator('[data-field=seal]')).toHaveCount(0)
+  await button(page, gi.confirm.submit).click()
+
+  await expect(success(page)).toBeVisible({ timeout: G3_WITHIN_MS })
+  await expect(success(page)).toContainText(fill(gi.result.title, { code: MOCK_CODE }))
+  await expect(success(page)).toBeFocused()
+  await expect(page.getByRole('heading', { name: gi.result.pickupBlockBayLabel, exact: true })).toBeVisible()
+  await expect(page.getByText(gi.result.blockBayLabel, { exact: true })).toHaveCount(0)
+  await expect(page.locator('[data-slot=block-bay]')).toHaveText(fill(gi.result.blockBay, { block: 'F7', bay: 10 }))
+  await expect(page.locator('[data-slot=rtg-line]')).toHaveText(fill(gi.result.pickupRtg, { rtg: 'RTG-02' }))
+  await expect(page.locator('[data-slot=source-chip]')).toHaveCount(0)
+  await expect(page.locator('[data-slot=fallback-used]')).toHaveCount(0)
+
+  expect(mock.confirms).toHaveLength(1)
+  const body = mock.confirms[0].postDataJSON() as Record<string, unknown>
+  expect(body).toEqual({ plate_no: '51C-123.45', driver_name: 'Nguyễn Văn An', photo_ids: [501] })
+  expect(body).not.toHaveProperty('container_number')
+  expect(body).not.toHaveProperty('seal_no')
+  expect(body).not.toHaveProperty('seal_override_reason')
+  await context.close()
+})
+
+test('lấy hàng chưa thông quan (HELD): dải "Bị giữ", không hỏi lặp, dữ liệu giữ; "Cho xe chờ" về tra mã; mở lại, xác nhận lại, "Mở container" mở G5', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openG2(browser, {
+    onConfirm: (route) => {
+      mock.waiting = [attemptJson(811, 'HELD')]
+      return route.fulfill({ json: PICKUP_HELD })
+    },
+    status: () => PICKUP_HELD,
+  })
+  await mockPickupVisit(page)
+  await lookUp(page, MOCK_CODE)
+  await checkPickup(page)
+  await toConfirm(page)
+  await button(page, gi.confirm.submit).click()
+
+  const held = page.locator('[data-slot=pickup-held]')
+  await expect(held).toHaveCount(1)
+  await expect(held).toContainText(gi.held.title)
+  await expect(held).toBeFocused()
+  await expect(stepHeading(page)).toHaveText(position(4))
+  // Dữ liệu nhập giữ nguyên; nút chính chờ, kèm lý do.
+  const summary = page.locator('[data-slot=summary]')
+  await expect(summary.locator('[data-field=plate] dd')).toHaveText('51C-123.45')
+  await expect(summary.locator('[data-field=photos] dd')).toHaveText(fill(gi.confirm.photoCount, { count: 1 }))
+  await expect(confirmButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.locator('[data-slot=step-blocked]')).toHaveText(gi.held.blocked)
+  // Bấm nút chính đang chờ: không gửi gì. Pha `held` là pha cuối: không có GET trạng thái nào. Chờ một
+  // khoảng có hạn để một request muộn (nếu có) kịp tới trước khi đếm.
+  await confirmButton(page).click({ force: true })
+  await page.waitForTimeout(2_500)
+  expect(mock.statusGets).toBe(0)
+  expect(mock.confirms).toHaveLength(1)
+
+  // "Cho xe chờ": không gọi API hold, về bước 1, dải info, danh sách tải lại có xe "Bị giữ".
+  await held.getByRole('button', { name: gi.held.wait, exact: true }).click()
+  await expect(stepHeading(page)).toHaveText(position(1))
+  await expect(page.locator('[data-slot=held-at-lane]')).toHaveText(fill(gi.mismatch.held, { code: MOCK_CODE }))
+  await expect(codeInput(page)).toHaveValue('')
+  await expect(codeInput(page)).toBeFocused()
+  expect(mock.holds).toHaveLength(0)
+  const row = page.locator(`[data-slot=waiting-row][data-code="${MOCK_CODE}"]`)
+  await expect(row.locator('[data-slot=waiting-kind]')).toHaveText(gi.attemptKinds.HELD, { timeout: 1_000 })
+
+  // Mở lại lượt rồi xác nhận lại: máy chủ đánh giá lại (vẫn HELD); "Mở container" mở G5 với số container.
+  await row.getByRole('button', { name: gi.waitingList.open, exact: true }).click()
+  await expect(stepHeading(page)).toHaveText(position(2))
+  await checkPickup(page)
+  await toConfirm(page)
+  await button(page, gi.confirm.submit).click()
+  await expect(held).toHaveCount(1)
+  expect(mock.confirms).toHaveLength(2)
+  await held.getByRole('button', { name: gi.held.openContainer, exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`/tra-cuu-container/${MOCK_CONTAINER}$`))
+  await context.close()
+})
+
+test('"Xe đang chờ": dòng RESOLVED hiện chip "Đã gate-in", "Lệnh lấy ra L-1302", không nút bỏ; dòng HELD còn mở giữ "Bị giữ" và nút bỏ', async ({
+  browser,
+}) => {
+  const resolved: LaneAttemptOut = {
+    ...attemptJson(821, 'HELD'),
+    status: 'RESOLVED',
+    closed_at: '2026-12-05T03:40:00Z',
+    order_code: 'L-1302',
+  }
+  const { context, page } = await openG2(browser, { waiting: [resolved, attemptJson(822, 'HELD', 'LX-990022')] })
+  const list = page.locator('[data-slot=waiting-list]')
+  const rows = list.locator('[data-slot=waiting-row]')
+  await expect(rows).toHaveCount(2)
+  // Thứ tự theo API.
+  await expect(rows.locator('[data-slot=waiting-code]')).toHaveText([MOCK_CODE, 'LX-990022'])
+
+  const done = list.locator(`[data-slot=waiting-row][data-code="${MOCK_CODE}"]`)
+  await expect(done).toHaveAttribute('data-status', 'RESOLVED')
+  await expect(done.locator('[data-slot=waiting-kind]')).toHaveText(gi.waitingList.resolved)
+  await expect(done.locator('[data-slot=waiting-order]')).toHaveText(fill(gi.waitingList.order, { order: 'L-1302' }))
+  await expect(done.getByRole('button', { name: gi.waitingList.dismiss, exact: true })).toHaveCount(0)
+  await expect(done.locator('[data-slot=waiting-dismiss]')).toHaveCount(0)
+  // Dòng đã vào cổng không có "Mở lượt" (mở lại chỉ ra dải "đã gate-in").
+  await expect(done.getByRole('button', { name: gi.waitingList.open, exact: true })).toHaveCount(0)
+
+  const open = list.locator('[data-slot=waiting-row][data-code="LX-990022"]')
+  await expect(open.locator('[data-slot=waiting-kind]')).toHaveText(gi.attemptKinds.HELD)
+  await expect(open.locator('[data-slot=waiting-order]')).toHaveCount(0)
+  await expect(open.getByRole('button', { name: gi.waitingList.dismiss, exact: true })).toHaveCount(1)
+  await expect(open.getByRole('button', { name: gi.waitingList.open, exact: true })).toHaveCount(1)
+  // Tiêu đề chỉ đếm xe còn chờ (dòng OPEN).
+  await expect(list.locator('[data-slot=waiting-heading]')).toHaveText(fill(gi.waitingList.heading, { count: 1 }))
+  await context.close()
+})
+
+test('lấy hàng: HELD tới qua hỏi lặp (xác nhận trả WAITING_OPTIMIZER) thì dải "Bị giữ" hiện và ngừng hỏi lặp', async ({ browser }) => {
+  const waitingPickup = statusJson({ kind: 'IMPORT_PICKUP' })
+  const { context, page, mock } = await openG2(browser, {
+    onConfirm: (route) => route.fulfill({ json: waitingPickup }),
+    status: () => (mock.statusGets >= 2 ? PICKUP_HELD : waitingPickup),
+  })
+  await mockPickupVisit(page)
+  await lookUp(page, MOCK_CODE)
+  await checkPickup(page)
+  await toConfirm(page)
+  await button(page, gi.confirm.submit).click()
+
+  const held = page.locator('[data-slot=pickup-held]')
+  await expect(held).toHaveCount(1, { timeout: 5_000 })
+  await expect(held).toContainText(gi.held.title)
+  await expect(stepHeading(page)).toHaveText(position(4))
+  const gets = mock.statusGets
+  expect(gets).toBeGreaterThanOrEqual(2)
+  await page.waitForTimeout(2_500)
+  expect(mock.statusGets).toBe(gets)
+  await context.close()
+})
+
+test('lấy hàng bị đè (rtg_code null): G3 "Lệnh lấy ra L-1301 đã tạo, chờ đảo chuyển/gán RTG"', async ({ browser }) => {
+  const buried = statusJson({
+    kind: 'IMPORT_PICKUP',
+    stage: 'PLACED',
+    status: 'GATED_IN',
+    gated_in_at: '2026-12-05T02:00:00Z',
+    order_code: 'L-1301',
+    rtg_code: null,
+    slot: { code: 'F7-10-03-2', block_code: 'F7', bay: 10, row: 3, tier: 2 },
+    source: null,
+  })
+  const { context, page } = await openG2(browser, { onConfirm: (route) => route.fulfill({ json: buried }), status: () => buried })
+  await mockPickupVisit(page)
+  await lookUp(page, MOCK_CODE)
+  await checkPickup(page)
+  await toConfirm(page)
+  await button(page, gi.confirm.submit).click()
+
+  await expect(success(page)).toBeVisible({ timeout: G3_WITHIN_MS })
+  await expect(page.locator('[data-slot=rtg-line]')).toHaveText(fill(gi.result.pickupNoRtg, { order: 'L-1301' }))
+  await expect(page.locator('[data-slot=source-chip]')).toHaveCount(0)
+  await context.close()
+})
+
+test('lấy hàng: đang có dải "Bị giữ", về bước 1 tra lại lượt (không "Cho xe chờ") thì tới bước 4 không còn dải, nút xác nhận bấm được', async ({
+  browser,
+}) => {
+  const { context, page } = await openG2(browser, { onConfirm: (route) => route.fulfill({ json: PICKUP_HELD }), status: () => PICKUP_HELD })
+  await mockPickupVisit(page)
+  await lookUp(page, MOCK_CODE)
+  await checkPickup(page)
+  await toConfirm(page)
+  await button(page, gi.confirm.submit).click()
+  const held = page.locator('[data-slot=pickup-held]')
+  await expect(held).toHaveCount(1)
+  await expect(confirmButton(page)).toHaveAttribute('aria-disabled', 'true')
+
+  // Về "Mã lượt" từ step indicator, tra lại cùng mã: mở lại lượt, dữ liệu đã nhập và ảnh còn.
+  await page
+    .getByRole('list', { name: gi.stepsLabel })
+    .getByRole('button', { name: doneStep(1), exact: true })
+    .click()
+  await lookUp(page, MOCK_CODE)
+  await button(page, gi.check.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(3))
+  await button(page, gi.photos.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(4))
+
+  await expect(held).toHaveCount(0)
+  await expect(confirmButton(page)).not.toHaveAttribute('aria-disabled')
   await context.close()
 })

@@ -14,6 +14,7 @@ import {
   type GateInDraft,
 } from '../../src/features/gate-in/draft.ts'
 import {
+  blockBayLabelKey,
   blockBayParams,
   canLeaveCheck,
   canLeavePhotos,
@@ -21,6 +22,7 @@ import {
   checkProblems,
   clampStep,
   composeSeal,
+  confirmBody,
   containerMatches,
   FALLBACK_HINT_AFTER_MS,
   GATE_IN_FAST_POLL_MS,
@@ -28,7 +30,9 @@ import {
   GATE_IN_PATH,
   GATE_IN_STEPS,
   gateInFastPoll,
+  isPickupKind,
   normalizeSeal,
+  pickupRtgLine,
   placementSourceChip,
   plateInput,
   rtgLine,
@@ -51,6 +55,7 @@ import {
 import {
   attemptKindChip,
   checkMismatch,
+  heldBanner,
   lanePhrase,
   LOOKUP_ACTION_KEYS,
   lookupBanner,
@@ -62,6 +67,7 @@ import {
   sealOverrideToSend,
   stableWaitingOrder,
   visitStatusChip,
+  waitingRowView,
   type LookupFacts,
 } from '../../src/features/gate-in/lane-errors.ts'
 import { pollDelay, POLL_INTERVAL_MS } from '../../src/lib/poll-interval.ts'
@@ -74,6 +80,10 @@ import { pollDelay, POLL_INTERVAL_MS } from '../../src/lib/poll-interval.ts'
 // Story 5.5 phần B (lane-errors.ts): câu, dải và hành động khi tra lượt (UX-DR47), lệch hồ sơ ở bước Đối
 // chiếu ("Cho xe chờ", "Gỡ cảnh báo"), chip lần thử và thứ tự ổn định của "Xe đang chờ"; mỗi dòng I/O
 // Matrix của spec-5-5b-giao-dien-loi-lan-cong-va-xe-dang-cho.md tách được ra luật thuần.
+//
+// Story 5.7 phần B: lấy hàng ở G2/G3 (lượt lấy hàng hợp lệ, Đối chiếu chỉ biển số và tài xế, body xác
+// nhận theo loại, pha `held`, dải "Bị giữ", dòng lệnh lấy ra của G3, dòng `RESOLVED` của "Xe đang chờ");
+// mỗi dòng I/O Matrix của spec-5-7b-giao-dien-gate-in-lay-hang.md tách được ra luật thuần.
 
 const common = JSON.parse(readFileSync(new URL('../../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
   gateIn: {
@@ -130,10 +140,13 @@ describe('visitOutcome (lượt hợp lệ cho G2)', () => {
     assert.deepEqual(visitOutcome(visit({ kind: 'EMPTY_DROP' })), { kind: 'ok' })
   })
 
-  test('lượt lấy hàng: pickup', () => {
+  test('lượt lấy hàng đã duyệt: hợp lệ (story 5.7 phần B, không còn dải "lượt lấy hàng")', () => {
     for (const kind of ['IMPORT_PICKUP', 'EMPTY_PICKUP'] as const) {
-      assert.deepEqual(visitOutcome(visit({ kind })), { kind: 'problem', problem: 'pickup' }, kind)
+      assert.deepEqual(visitOutcome(visit({ kind })), { kind: 'ok' }, kind)
+      assert.equal(isPickupKind(kind), true, kind)
     }
+    assert.equal(isPickupKind('EXPORT_DROP'), false)
+    assert.equal(isPickupKind('EMPTY_DROP'), false)
   })
 
   test('đã gate-in: gatedIn; đã ra: gatedOut', () => {
@@ -148,9 +161,15 @@ describe('visitOutcome (lượt hợp lệ cho G2)', () => {
     assert.deepEqual(visitOutcome(rejected), { kind: 'problem', problem: 'rejected' })
   })
 
-  test('lượt lấy hàng đứng trước mọi lý do khác (câu của 5.4B)', () => {
-    const facts: VisitFacts = { status: 'GATED_IN', transaction: { kind: 'IMPORT_PICKUP', status: 'REJECTED' } }
-    assert.deepEqual(visitOutcome(facts), { kind: 'problem', problem: 'pickup' })
+  test('lượt lấy hàng: chưa duyệt, bị từ chối, đã gate-in, đã ra vẫn như hạ hàng', () => {
+    const at = (status: VisitFacts['status'], txn: VisitFacts['transaction']['status']): VisitFacts => ({
+      status,
+      transaction: { kind: 'IMPORT_PICKUP', status: txn },
+    })
+    assert.deepEqual(visitOutcome(at('APPROVED', 'PENDING')), { kind: 'problem', problem: 'notApproved' })
+    assert.deepEqual(visitOutcome(at('APPROVED', 'REJECTED')), { kind: 'problem', problem: 'rejected' })
+    assert.deepEqual(visitOutcome(at('GATED_IN', 'APPROVED')), { kind: 'problem', problem: 'gatedIn' })
+    assert.deepEqual(visitOutcome(at('GATED_OUT', 'APPROVED')), { kind: 'problem', problem: 'gatedOut' })
   })
 
   test('đang chờ ô (GATE_IN_PENDING): vào thẳng trạng thái chờ', () => {
@@ -305,6 +324,10 @@ describe('chờ kết quả', () => {
     assert.equal(stagePhase('WAITING_OPTIMIZER'), 'waiting')
     assert.equal(stagePhase('FALLBACK'), 'waiting')
     assert.equal(common.gateIn.confirm.noSlot, 'Không còn ô hợp lệ trong khu xuất. Đã báo Điều độ/Quản trị.')
+  })
+
+  test('HELD (xe lấy hàng bị giữ): pha held, pha cuối như placed/noSlot (dừng hỏi lặp)', () => {
+    assert.equal(stagePhase('HELD'), 'held')
   })
 })
 
@@ -515,8 +538,8 @@ describe('dải tra lượt (UX-DR47)', () => {
     assert.deepEqual(banner.actions, ['viewVisit', 'nextVisit'])
   })
 
-  test('lượt lấy hàng: giữ câu của 5.4B', () => {
-    assert.equal(lookupText(lookupBanner('pickup', lookupFacts(), hhmm)), 'LX-000457 là lượt lấy hàng, chưa gate-in ở màn này.')
+  test('không còn câu "lượt lấy hàng" trong file dịch (story 5.7 phần B)', () => {
+    assert.equal(common.gateIn.lookup.pickup, undefined)
   })
 
   test('chữ các hành động và câu chặn nút "Tra mã lượt"', () => {
@@ -656,5 +679,128 @@ describe('Xe đang chờ', () => {
     assert.equal(sameIds([1, 2], [1, 2]), true)
     assert.equal(sameIds([1, 2], [2, 1]), false)
     assert.equal(sameIds([1], [1, 2]), false)
+  })
+})
+
+// ---------------------------------------------------------------------------------------------------
+// Story 5.7 phần B: lấy hàng ở G2/G3
+// ---------------------------------------------------------------------------------------------------
+
+describe('lấy hàng: bước Đối chiếu và body xác nhận', () => {
+  const entry = { plate: ' 51c-123.45 ', driver: ' Nguyễn Văn An ', container: '' }
+
+  test('lấy hàng chỉ cần biển số và tên tài xế (không ô số container)', () => {
+    assert.deepEqual(checkProblems(entry, true), {})
+    assert.equal(canLeaveCheck(entry, true), true)
+    assert.deepEqual(checkProblems({ plate: '', driver: '', container: '' }, true), { plate_no: 'required', driver_name: 'required' })
+    assert.equal(canLeaveCheck({ plate: 'X', driver: '', container: '' }, true), false)
+    assert.equal(text('gateIn.check.blockedPickup'), 'Nhập biển số và tên tài xế để tiếp tục.')
+  })
+
+  test('hạ hàng không đổi: vẫn đòi số container đúng', () => {
+    assert.deepEqual(checkProblems(entry), { container_number: 'required' })
+    assert.equal(canLeaveCheck(entry), false)
+  })
+
+  test('body lấy hàng: không có container_number, seal_no, seal_override_reason', () => {
+    for (const kind of ['IMPORT_PICKUP', 'EMPTY_PICKUP'] as const) {
+      const body = confirmBody(kind, { ...entry, container: 'TCXU0759543' }, 'VN 1', [501, 502], 'Có biên bản')
+      assert.deepEqual(body, { plate_no: '51c-123.45', driver_name: 'Nguyễn Văn An', photo_ids: [501, 502] }, kind)
+      assert.equal('container_number' in body, false)
+      assert.equal('seal_no' in body, false)
+      assert.equal('seal_override_reason' in body, false)
+    }
+  })
+
+  test('body hạ hàng như trước: số container, seal (trống: null), lý do gỡ cảnh báo', () => {
+    assert.deepEqual(confirmBody('EXPORT_DROP', { ...entry, container: 'TCXU0759543' }, 'VN 88421', [501], null), {
+      container_number: 'TCXU0759543',
+      seal_no: 'VN 88421',
+      plate_no: '51c-123.45',
+      driver_name: 'Nguyễn Văn An',
+      photo_ids: [501],
+      seal_override_reason: null,
+    })
+    const noSeal = confirmBody('EMPTY_DROP', { ...entry, container: 'TCXU0759543' }, '', [501], 'Có biên bản')
+    assert.equal(noSeal.seal_no, null)
+    assert.equal(noSeal.seal_override_reason, 'Có biên bản')
+  })
+})
+
+describe('lấy hàng: dải "Bị giữ" (UX-DR47)', () => {
+  test('banner-blocked đúng câu, "Cho xe chờ" và "Mở container" tới G5 với số container', () => {
+    const banner = heldBanner('TCXU0759543')
+    assert.equal(banner.variant, 'blocked')
+    assert.equal(text(banner.key), 'Bị giữ · Chưa đủ điều kiện qua khu vực giám sát. Chưa tạo lệnh lấy ra.')
+    assert.deepEqual(banner.actions, ['waitAtLane', 'openContainer'])
+    assert.deepEqual(
+      banner.actions.map((action) => text(banner.actionKeys[action])),
+      ['Cho xe chờ', 'Mở container'],
+    )
+    assert.deepEqual(banner.containerParams, { number: 'TCXU0759543' })
+    assert.equal(text(banner.blockedKey), 'Xe đang bị giữ. Cho xe chờ hoặc mở container để xem điều kiện giao.')
+  })
+
+  test('"Cho xe chờ" báo bằng câu đã có của 5.5B', () => {
+    assert.equal(fill(text('gateIn.mismatch.held'), { code: 'LX-000457' }), 'Đã cho LX-000457 chờ. Xe ở danh sách Xe đang chờ.')
+  })
+})
+
+describe('lấy hàng: G3', () => {
+  test('có RTG: "Lệnh lấy ra đã tới cabin RTG-02"', () => {
+    const line = pickupRtgLine('RTG-02', 'L-1302')
+    assert.deepEqual(line, { key: 'gateIn.result.pickupRtg', params: { rtg: 'RTG-02' } })
+    assert.equal(fill(text(line.key), line.params), 'Lệnh lấy ra đã tới cabin RTG-02')
+  })
+
+  test('bị đè (chưa có RTG): "Lệnh lấy ra L-1302 đã tạo, chờ đảo chuyển/gán RTG"', () => {
+    const line = pickupRtgLine(null, 'L-1302')
+    assert.deepEqual(line, { key: 'gateIn.result.pickupNoRtg', params: { order: 'L-1302' } })
+    assert.equal(fill(text(line.key), line.params), 'Lệnh lấy ra L-1302 đã tạo, chờ đảo chuyển/gán RTG')
+    const bare = pickupRtgLine(null, null)
+    assert.equal(bare.params, null)
+    assert.equal(text(bare.key), 'Lệnh lấy ra đã tạo, chờ đảo chuyển/gán RTG')
+  })
+
+  test('nhãn block–bay: lấy hàng "Lấy hàng tại", hạ hàng "Báo tài xế chạy tới"; F7 – bay 10', () => {
+    assert.equal(text(blockBayLabelKey('IMPORT_PICKUP')), 'Lấy hàng tại')
+    assert.equal(text(blockBayLabelKey('EMPTY_PICKUP')), 'Lấy hàng tại')
+    assert.equal(text(blockBayLabelKey('EXPORT_DROP')), 'Báo tài xế chạy tới')
+    assert.equal(fill(common.gateIn.result.blockBay, blockBayParams({ block_code: 'F7', bay: 10 })!), 'F7 – bay 10')
+  })
+
+  test('lấy hàng không có chip nguồn (source null)', () => {
+    assert.equal(placementSourceChip(null), null)
+    assert.equal(usedFallback(null), false)
+  })
+})
+
+describe('lấy hàng: dòng RESOLVED của "Xe đang chờ" (UX-DR50)', () => {
+  test('RESOLVED có lệnh: chip success "Đã gate-in", "Lệnh lấy ra L-1302", không nút bỏ', () => {
+    const view = waitingRowView({ kind: 'HELD', status: 'RESOLVED', order_code: 'L-1302' })
+    assert.deepEqual(view.chip, { variant: 'success', labelKey: 'gateIn.waitingList.resolved' })
+    assert.equal(text(view.chip.labelKey), 'Đã gate-in')
+    assert.ok(view.orderLine)
+    assert.equal(fill(text(view.orderLine.key), view.orderLine.params), 'Lệnh lấy ra L-1302')
+    assert.equal(view.dismissible, false)
+    assert.equal(view.openable, false)
+  })
+
+  test('RESOLVED không có lệnh: không dòng phụ, vẫn không nút bỏ', () => {
+    const view = waitingRowView({ kind: 'HELD', status: 'RESOLVED', order_code: null })
+    assert.equal(view.orderLine, null)
+    assert.equal(view.dismissible, false)
+    assert.equal(view.openable, false)
+  })
+
+  test('OPEN HELD giữ chip blocked "Bị giữ", có nút bỏ; loại khác như cũ', () => {
+    const held = waitingRowView({ kind: 'HELD', status: 'OPEN', order_code: null })
+    assert.deepEqual(held.chip, attemptKindChip('HELD'))
+    assert.equal(held.chip.variant, 'blocked')
+    assert.equal(text(held.chip.labelKey), 'Bị giữ')
+    assert.equal(held.orderLine, null)
+    assert.equal(held.dismissible, true)
+    assert.equal(held.openable, true)
+    assert.deepEqual(waitingRowView({ kind: 'SEAL_MISMATCH', status: 'OPEN', order_code: null }).chip, attemptKindChip('SEAL_MISMATCH'))
   })
 })

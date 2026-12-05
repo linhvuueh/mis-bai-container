@@ -7,7 +7,7 @@ import type { LaneAttemptListOut, LaneAttemptOut } from '@/client'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { LoadError } from '@/components/ui/load-error'
-import { attemptKindChip, sameIds, stableWaitingOrder } from '@/features/gate-in/lane-errors'
+import { sameIds, stableWaitingOrder, waitingRowView } from '@/features/gate-in/lane-errors'
 import { dismissCall, gateInKeys, waitingFn } from '@/features/gate-in/queries'
 import { useAction } from '@/lib/actions'
 import { formatTime } from '@/lib/format'
@@ -25,6 +25,9 @@ import { loginTarget } from '@/lib/session'
 // - Một vùng `aria-live="polite"` đọc "Xe đang chờ: n xe." mỗi khi số xe đổi (không đọc ở lần tải đầu).
 // - Focus đang ở trong vùng thì không đổi thứ tự dòng đang hiện: dòng mới thêm vào cuối, dòng đã đi thì
 //   bỏ (lane-errors.ts `stableWaitingOrder`).
+// - Dòng `RESOLVED` (story 5.7 phần B; UX-DR50: xe lấy hàng bị giữ vừa vào cổng, máy chủ giữ 10 phút):
+//   chip thành công "Đã gate-in", dòng phụ "Lệnh lấy ra L-…", không có "Mở lượt" hay "Bỏ khỏi danh sách"
+//   (lane-errors.ts `waitingRowView`), không tính vào số xe đang chờ. Thứ tự vẫn theo máy chủ.
 // - Trống: "Không có xe đang chờ.". Lần tải đầu: skeleton. Lỗi trước lần dữ liệu đầu: LoadError cỡ hiện
 //   trường kèm "Thử lại".
 
@@ -53,8 +56,9 @@ export function WaitingList({ lane, onOpen, busy }: WaitingListProps) {
   const ids = rows.map((row) => row.id)
   if (!sameIds(ids, shownIds)) setShownIds(ids)
 
-  // Câu `aria-live` khi số xe đổi (bỏ lần tải đầu). Điều chỉnh state ngay lúc render khi số đổi.
-  const count = waiting.data ? items.length : null
+  // Câu `aria-live` khi số xe đổi (bỏ lần tải đầu). Điều chỉnh state ngay lúc render khi số đổi. Chỉ đếm
+  // xe còn chờ (dòng `OPEN`); dòng `RESOLVED` đã vào cổng.
+  const count = waiting.data ? items.filter((item) => item.status === 'OPEN').length : null
   const [lastCount, setLastCount] = useState<number | null>(null)
   const [announcement, setAnnouncement] = useState<{ seq: number; count: number } | null>(null)
   if (count !== null && count !== lastCount) {
@@ -134,7 +138,8 @@ function WaitingRow({ row, busy, onOpen, onDismissed, onStale }: WaitingRowProps
   const navigate = useNavigate()
   const router = useRouter()
   const codeId = useId()
-  const chip = attemptKindChip(row.kind)
+  const view = waitingRowView(row)
+  const chip = view.chip
 
   const dismiss = useAction((id: number, options) => dismissCall(id, options), {
     onSuccess: () => onDismissed(row.id),
@@ -155,7 +160,7 @@ function WaitingRow({ row, busy, onOpen, onDismissed, onStale }: WaitingRowProps
   }
 
   return (
-    <li data-slot="waiting-row" data-code={row.truck_visit_code} className="flex min-w-0 flex-col gap-2 py-3">
+    <li data-slot="waiting-row" data-code={row.truck_visit_code} data-status={row.status} className="flex min-w-0 flex-col gap-2 py-3">
       <div className="flex flex-wrap items-center gap-2">
         <span id={codeId} data-slot="waiting-code" className="body-field font-mono font-semibold text-ink">
           {row.truck_visit_code}
@@ -164,6 +169,11 @@ function WaitingRow({ row, busy, onOpen, onDismissed, onStale }: WaitingRowProps
           {t(chip.labelKey)}
         </Chip>
       </div>
+      {view.orderLine && (
+        <p data-slot="waiting-order" className="label-field font-mono break-words text-ink">
+          {t(view.orderLine.key, view.orderLine.params)}
+        </p>
+      )}
       <p className="label-field flex flex-wrap gap-x-2 text-slate">
         <span data-slot="waiting-container" className="font-mono text-ink">
           {row.container_number_display}
@@ -176,31 +186,37 @@ function WaitingRow({ row, busy, onOpen, onDismissed, onStale }: WaitingRowProps
           <span className="min-w-0">{error.message}</span>
         </p>
       )}
-      <div className="grid grid-cols-2 gap-2">
-        <Button
-          type="button"
-          variant="secondary"
-          className="h-auto min-h-12 px-3 whitespace-normal"
-          aria-describedby={codeId}
-          aria-disabled={busy || undefined}
-          onClick={() => {
-            if (!busy) onOpen(row.truck_visit_code)
-          }}
-        >
-          {t('gateIn.waitingList.open')}
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          data-slot="waiting-dismiss"
-          className="h-auto min-h-12 px-3 whitespace-normal"
-          aria-describedby={codeId}
-          pending={dismiss.pending}
-          onClick={runDismiss}
-        >
-          {dismiss.pending ? t('gateIn.waitingList.dismissing') : dismiss.retryable ? t('gateIn.waitingList.retry') : t('gateIn.waitingList.dismiss')}
-        </Button>
-      </div>
+      {(view.openable || view.dismissible) && (
+        <div className={view.openable && view.dismissible ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
+          {view.openable && (
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-auto min-h-12 px-3 whitespace-normal"
+              aria-describedby={codeId}
+              aria-disabled={busy || undefined}
+              onClick={() => {
+                if (!busy) onOpen(row.truck_visit_code)
+              }}
+            >
+              {t('gateIn.waitingList.open')}
+            </Button>
+          )}
+          {view.dismissible && (
+            <Button
+              type="button"
+              variant="secondary"
+              data-slot="waiting-dismiss"
+              className="h-auto min-h-12 px-3 whitespace-normal"
+              aria-describedby={codeId}
+              pending={dismiss.pending}
+              onClick={runDismiss}
+            >
+              {dismiss.pending ? t('gateIn.waitingList.dismissing') : dismiss.retryable ? t('gateIn.waitingList.retry') : t('gateIn.waitingList.dismiss')}
+            </Button>
+          )}
+        </div>
+      )}
     </li>
   )
 }

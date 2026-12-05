@@ -1,6 +1,7 @@
 // Đường dẫn tương đối, chỉ nhập kiểu và hàm thuần: test đơn vị (tests/unit/gate-in.test.ts, tsconfig.node.json
 // không có alias `@/`) import file này. types.gen.ts, container-number.ts và poll-interval.ts không import gì.
 import type {
+  GateInConfirmIn,
   GateInStage,
   PlacementSource,
   SlotSchema,
@@ -16,8 +17,13 @@ import type { FastPoll } from '../../lib/poll-interval.ts'
 // dịch và tham số, màn dịch.
 //
 // - Mã lượt: tiền tố "LX-" cố định, phần sau chỉ chữ số, không đệm số 0 (`visitDigits`, `visitCodeOf`).
-// - Lượt hợp lệ cho G2: lượt `APPROVED`, giao dịch `APPROVED`, loại hạ hàng (`visitOutcome`). Lượt
-//   `GATE_IN_PENDING` (đã xác nhận, đang chờ ô) vào thẳng trạng thái chờ.
+// - Lượt hợp lệ cho G2: lượt `APPROVED`, giao dịch `APPROVED`, hạ hàng hoặc lấy hàng (`visitOutcome`;
+//   lấy hàng từ story 5.7 phần B). Lượt `GATE_IN_PENDING` (đã xác nhận, đang chờ ô) vào thẳng trạng
+//   thái chờ.
+// - Lấy hàng (story 5.7 phần B): xe vào rỗng, bước Đối chiếu chỉ có biển số và tên tài xế
+//   (`checkProblems(…, true)`), body xác nhận chỉ biển số, tài xế, ảnh (`confirmBody`). `stage = HELD`
+//   (container chưa đủ điều kiện giao) là pha `held`: dừng hỏi lặp, dải "Bị giữ" ở bước Xác nhận. G3
+//   của lấy hàng: ô container đang nằm, dòng lệnh lấy ra (`pickupRtgLine`), không chip nguồn.
 // - Đối chiếu: so số container và seal với hồ sơ như máy chủ (mis/gate/rules/gate_in.py `normalize_seal`,
 //   `mismatched_fields`); seal tách "Tiền tố" + "Số seal" khi seal hồ sơ có dạng chữ rồi số, hoặc hồ sơ
 //   không có seal.
@@ -48,15 +54,15 @@ export function visitCodeOf(digits: string): string {
   return `${VISIT_PREFIX}${digits}`
 }
 
-/** Loại giao dịch hạ hàng: gate-in ở G2. */
-export const DROP_KINDS: readonly TransactionKind[] = ['EXPORT_DROP', 'EMPTY_DROP']
+/** Loại giao dịch lấy hàng: gate-in ở G2 chỉ với biển số, tài xế và ảnh (story 5.7 phần B). */
+export const PICKUP_KINDS: readonly TransactionKind[] = ['IMPORT_PICKUP', 'EMPTY_PICKUP']
 
-export function isDropKind(kind: TransactionKind): boolean {
-  return DROP_KINDS.includes(kind)
+export function isPickupKind(kind: TransactionKind): boolean {
+  return PICKUP_KINDS.includes(kind)
 }
 
 /** Lý do lượt không gate-in được ở G2 (câu, dải và hành động: lane-errors.ts `lookupBanner`). */
-export type VisitProblem = 'pickup' | 'notApproved' | 'rejected' | 'gatedIn' | 'gatedOut'
+export type VisitProblem = 'notApproved' | 'rejected' | 'gatedIn' | 'gatedOut'
 
 export type VisitOutcome =
   | { kind: 'ok' }
@@ -70,11 +76,10 @@ export interface VisitFacts {
   transaction: { kind: TransactionKind; status: TransactionStatus }
 }
 
-/** Lượt tra được có gate-in ở G2 được không: lấy hàng → `pickup`; giao dịch chưa duyệt → `notApproved`;
- *  bị từ chối → `rejected`; đã gate-in → `gatedIn`; đã ra → `gatedOut`; đang chờ ô → `pending`; còn lại
- *  hợp lệ. */
+/** Lượt tra được có gate-in ở G2 được không (hạ hàng và lấy hàng như nhau): giao dịch chưa duyệt →
+ *  `notApproved`; bị từ chối → `rejected`; đã gate-in → `gatedIn`; đã ra → `gatedOut`; đang chờ ô →
+ *  `pending`; còn lại hợp lệ. */
 export function visitOutcome(visit: VisitFacts): VisitOutcome {
-  if (!isDropKind(visit.transaction.kind)) return { kind: 'problem', problem: 'pickup' }
   if (visit.transaction.status === 'PENDING') return { kind: 'problem', problem: 'notApproved' }
   if (visit.transaction.status === 'REJECTED') return { kind: 'problem', problem: 'rejected' }
   if (visit.status === 'GATED_IN') return { kind: 'problem', problem: 'gatedIn' }
@@ -173,18 +178,43 @@ export const CHECK_FIELDS: readonly CheckField[] = ['plate_no', 'driver_name', '
 /** Lỗi ở máy khách của bước Đối chiếu: ô bắt buộc trống, số container sai dạng hoặc sai chữ số kiểm tra. */
 export type CheckProblem = 'required' | 'containerInvalid'
 
-/** Lỗi theo ô (thứ tự của `CHECK_FIELDS`); rỗng thì "Tiếp tục" đi tiếp được. Seal không bắt buộc. */
-export function checkProblems(entry: Pick<CheckEntry, 'plate' | 'driver' | 'container'>): Partial<Record<CheckField, CheckProblem>> {
+/** Lỗi theo ô (thứ tự của `CHECK_FIELDS`); rỗng thì "Tiếp tục" đi tiếp được. Seal không bắt buộc. Lượt
+ *  lấy hàng (`pickup`): xe vào rỗng, không có ô số container, chỉ biển số và tên tài xế. */
+export function checkProblems(
+  entry: Pick<CheckEntry, 'plate' | 'driver' | 'container'>,
+  pickup = false,
+): Partial<Record<CheckField, CheckProblem>> {
   const problems: Partial<Record<CheckField, CheckProblem>> = {}
   if (entry.plate.trim() === '') problems.plate_no = 'required'
   if (entry.driver.trim() === '') problems.driver_name = 'required'
+  if (pickup) return problems
   if (entry.container === '') problems.container_number = 'required'
   else if (!isValidContainerNumber(entry.container)) problems.container_number = 'containerInvalid'
   return problems
 }
 
-export function canLeaveCheck(entry: Pick<CheckEntry, 'plate' | 'driver' | 'container'>): boolean {
-  return Object.keys(checkProblems(entry)).length === 0
+export function canLeaveCheck(entry: Pick<CheckEntry, 'plate' | 'driver' | 'container'>, pickup = false): boolean {
+  return Object.keys(checkProblems(entry, pickup)).length === 0
+}
+
+/** Body của "Xác nhận gate-in" theo loại giao dịch. Hạ hàng: số container, seal (trống: null), biển số,
+ *  tài xế, ảnh, lý do gỡ cảnh báo sai seal. Lấy hàng: chỉ biển số, tài xế, ảnh (máy chủ bỏ qua số
+ *  container và seal; không gửi để body khớp đúng việc xảy ra). */
+export function confirmBody(
+  kind: TransactionKind,
+  entry: Pick<CheckEntry, 'plate' | 'driver' | 'container'>,
+  seal: string,
+  photoIds: readonly number[],
+  sealOverrideReason: string | null,
+): GateInConfirmIn {
+  const common = { plate_no: entry.plate.trim(), driver_name: entry.driver.trim(), photo_ids: [...photoIds] }
+  if (isPickupKind(kind)) return common
+  return {
+    container_number: entry.container,
+    seal_no: seal === '' ? null : seal,
+    ...common,
+    seal_override_reason: sealOverrideReason,
+  }
 }
 
 /** Lỗi theo trường của máy chủ (`fields` của 409/422) gắn vào ô của bước Đối chiếu; trường khác bỏ qua. */
@@ -258,12 +288,15 @@ export function waitingKey(elapsedMs: number, stage: GateInStage | null): 'gateI
   return stage === 'FALLBACK' || elapsedMs >= FALLBACK_HINT_AFTER_MS ? 'gateIn.waiting.fallback' : 'gateIn.waiting.confirming'
 }
 
-/** Màn theo `stage`: chưa có kết quả (chờ tiếp), đã có ô (G3), không còn ô (về bước Xác nhận). */
-export type StagePhase = 'waiting' | 'placed' | 'noSlot'
+/** Màn theo `stage`: chưa có kết quả (chờ tiếp), đã có ô hay lệnh lấy ra (G3), không còn ô (về bước
+ *  Xác nhận), xe lấy hàng bị giữ (`HELD`: về bước Xác nhận với dải "Bị giữ"). `placed`, `noSlot`, `held`
+ *  là pha cuối: dừng hỏi lặp. */
+export type StagePhase = 'waiting' | 'placed' | 'noSlot' | 'held'
 
 export function stagePhase(stage: GateInStage): StagePhase {
   if (stage === 'PLACED') return 'placed'
   if (stage === 'NO_FEASIBLE_SLOT') return 'noSlot'
+  if (stage === 'HELD') return 'held'
   return 'waiting'
 }
 
@@ -279,6 +312,24 @@ export function rtgLine(rtgCode: string | null):
   | { key: 'gateIn.result.rtg'; params: { rtg: string } }
   | { key: 'gateIn.result.noRtg'; params: null } {
   return rtgCode ? { key: 'gateIn.result.rtg', params: { rtg: rtgCode } } : { key: 'gateIn.result.noRtg', params: null }
+}
+
+/** Dòng lệnh lấy ra của G3 lấy hàng: tới cabin RTG nào; chưa có RTG (container bị đè chờ đảo chuyển,
+ *  hoặc chưa gán RTG) thì nêu mã lệnh đã tạo. */
+export type PickupRtgLine =
+  | { key: 'gateIn.result.pickupRtg'; params: { rtg: string } }
+  | { key: 'gateIn.result.pickupNoRtg'; params: { order: string } }
+  | { key: 'gateIn.result.pickupNoRtgNoOrder'; params: null }
+
+export function pickupRtgLine(rtgCode: string | null, orderCode: string | null): PickupRtgLine {
+  if (rtgCode) return { key: 'gateIn.result.pickupRtg', params: { rtg: rtgCode } }
+  if (orderCode) return { key: 'gateIn.result.pickupNoRtg', params: { order: orderCode } }
+  return { key: 'gateIn.result.pickupNoRtgNoOrder', params: null }
+}
+
+/** Nhãn trên block–bay của G3: hạ hàng "Báo tài xế chạy tới", lấy hàng "Lấy hàng tại". */
+export function blockBayLabelKey(kind: TransactionKind): 'gateIn.result.blockBayLabel' | 'gateIn.result.pickupBlockBayLabel' {
+  return isPickupKind(kind) ? 'gateIn.result.pickupBlockBayLabel' : 'gateIn.result.blockBayLabel'
 }
 
 /** Chip nguồn ô của G3: nhãn và icon (cùng tên icon với `SOURCE_ICONS` của hàng đợi). */
