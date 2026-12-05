@@ -264,8 +264,8 @@ async function mockContainers(
       route.fulfill({
         json: {
           items: [
-            { id: 7, vessel_name: 'MIS ANNA', voyage_no: '245N', line: 'MIS', berth: 1, eta: CREATED_AT, etb: CREATED_AT, etd: CREATED_AT, cutoff: CREATED_AT, version: 1 },
-            { id: 3, vessel_name: 'MIS BELLA', voyage_no: '112S', line: 'MIS', berth: 2, eta: CREATED_AT, etb: CREATED_AT, etd: CREATED_AT, cutoff: CREATED_AT, version: 1 },
+            { id: 7, vessel_name: 'MIS ANNA', voyage_no: '245N', line: 'MIS', berth: 1, eta: CREATED_AT, etb: CREATED_AT, etd: CREATED_AT, cutoff: CREATED_AT, version: 1, order_count: 0 },
+            { id: 3, vessel_name: 'MIS BELLA', voyage_no: '112S', line: 'MIS', berth: 2, eta: CREATED_AT, etb: CREATED_AT, etd: CREATED_AT, cutoff: CREATED_AT, version: 1, order_count: 0 },
           ],
           count: 2,
         },

@@ -24,9 +24,11 @@ import { ProgressBar } from '@/features/imports/progress-bar'
 import { downloadErrors, downloadTemplate, importKindsQuery, useImportRun } from '@/features/imports/queries'
 import {
   ACCEPT_ATTRIBUTE,
+  DISCHARGE_LIST_KIND,
   errorRows,
   fileProblem,
   isActivePhase,
+  LOAD_LIST_KIND,
   megabytes,
   previewPage,
   type ImportPhase,
@@ -35,6 +37,7 @@ import { PREVIEW_PAGE_SIZE, type ImportSearch } from '@/features/imports/search'
 import { containerKeys } from '@/features/containers/queries'
 import { SCREENS } from '@/features/shell/screens'
 import { vesselVisitKeys } from '@/features/vessel-visits/queries'
+import { queueKeys } from '@/features/work-orders/queue'
 import { yardBlockKeys } from '@/features/yard-block/queries'
 import { yardOverviewKeys } from '@/features/yard-overview/queries'
 import { useAction } from '@/lib/actions'
@@ -62,7 +65,7 @@ import { cn } from '@/lib/utils'
 //   máy khách), "Nhập N dòng hợp lệ" (POST commit qua bộ gửi hành động, Idempotency-Key), "Tải
 //   danh sách lỗi", "Chọn file khác".
 // - Xong (COMMITTED): `banner-success`, các dòng bị bỏ kèm lý do, link sang màn đích của loại (D4 cho
-//   tàu/chuyến, D7 cho container và cờ hải quan, D1 cho tồn bãi; `KIND_TARGETS`; ở G6 là G5 "Tra cứu
+//   tàu/chuyến và danh sách dỡ/xếp, D7 cho container và cờ hải quan, D1 cho tồn bãi; `KIND_TARGETS`; ở G6 là G5 "Tra cứu
 //   container"), toast; dữ liệu của các màn đích đọc lại.
 // - Lỗi (FAILED): lỗi ở pha kiểm thì chọn file khác; lỗi ở pha nhập thì "Thử lại" (bảng vẫn hiện).
 //
@@ -408,6 +411,21 @@ type KindTarget =
   | { to: '/bai'; labelKey: 'imports.viewYard'; refresh: readonly (readonly unknown[])[] }
   | { to: '/tra-cuu-container'; labelKey: 'imports.viewLookup'; refresh: readonly (readonly unknown[])[] }
 
+/** Đích chung của danh sách dỡ và danh sách xếp. Danh sách xếp đánh dấu container trong bãi sắp
+ *  rời (`mark_leaving`), nên D1, D2 cũng đọc lại. */
+const VESSEL_LIST_TARGET: KindTarget = {
+  to: '/quan-tri/tau-chuyen',
+  labelKey: 'imports.viewVesselVisits',
+  refresh: [
+    vesselVisitKeys.all,
+    queueKeys.all,
+    containerKeys.all,
+    yardOverviewKeys.all,
+    yardBlockKeys.allBlocks,
+    yardBlockKeys.allBays,
+  ],
+}
+
 /** Đích theo loại ở D8 (Điều độ/Quản trị). */
 const KIND_TARGETS: Partial<Record<string, KindTarget>> = {
   VESSEL_VISITS: { to: '/quan-tri/tau-chuyen', labelKey: 'imports.viewVesselVisits', refresh: [vesselVisitKeys.all] },
@@ -420,6 +438,9 @@ const KIND_TARGETS: Partial<Record<string, KindTarget>> = {
   },
   // Cờ hải quan (story 3.5): cờ và lý do "Bị giữ" ở D7 (danh sách, trang một số) đọc lại.
   CUSTOMS_STATUS: { to: '/container', labelKey: 'imports.viewContainers', refresh: [containerKeys.all] },
+  // Danh sách dỡ/xếp (story 6.1): số lệnh ở D4 đổi, hàng đợi có lệnh mới, container có lượt mới (D7).
+  [DISCHARGE_LIST_KIND]: VESSEL_LIST_TARGET,
+  [LOAD_LIST_KIND]: VESSEL_LIST_TARGET,
 }
 
 /** Đích theo loại ở G6 (GATE): tra cứu một số ở G5, cờ mới hiện ngay (G5 đọc dưới `containerKeys.all`). */

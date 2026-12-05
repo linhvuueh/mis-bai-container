@@ -7,7 +7,8 @@ import { selectGateLane } from './gate-lane.ts'
 
 // I/O Matrix story 2.3 phần B: D4 · Tàu/chuyến (/quan-tri/tau-chuyen), trang thêm
 // (/quan-tri/tau-chuyen/them), trang sửa (/quan-tri/tau-chuyen/<id>), đếm ngược cut-off theo giờ
-// máy chủ, nhãn S3 của nhật ký tàu/chuyến. Repo chưa có unit test frontend, nên luật ở máy khách
+// máy chủ, nhãn S3 của nhật ký tàu/chuyến. Story 6.1 phần B: cột "Số lệnh" (`order_count`) và hai nút
+// "Import danh sách dỡ"/"Import danh sách xếp" mở D8 với loại chọn sẵn. Repo chưa có unit test frontend, nên luật ở máy khách
 // (rules.ts), giờ máy chủ (src/lib/server-clock.ts) và định dạng (src/lib/format.ts) được phủ ở
 // đây.
 //
@@ -35,6 +36,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   x1: { forbidden: { heading: string }; notFound: { heading: string } }
   errors: { server: string }
   admin: { subnav: string }
+  imports: { kind: string }
   audit: {
     tableLabel: string
     actions: LabelMap
@@ -48,6 +50,10 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     columns: LabelMap
     berth: string
     create: string
+    import: string
+    importDischarge: string
+    importLoad: string
+    noOrderCount: string
     editLabel: string
     loading: string
     refreshError: string
@@ -109,6 +115,8 @@ const CREATE_URL = /\/quan-tri\/tau-chuyen\/them$/
 const STALE_MESSAGE = 'Dữ liệu vừa được người khác sửa. Tải lại rồi thử lại.'
 const VALIDATION_MESSAGE = 'Dữ liệu chưa hợp lệ. Kiểm lại các ô được đánh dấu.'
 const VISIT_TAKEN = 'Tàu này đã có chuyến cùng số chuyến. Nhập số chuyến khác.'
+/** Nhãn loại danh sách xếp ở ô "Loại dữ liệu" của D8 (mis/operations/vessel_list_imports.py). */
+const LOAD_KIND_LABEL = 'Danh sách xếp'
 const NOT_AUTHENTICATED = { code: 'NOT_AUTHENTICATED', message: 'Bạn chưa đăng nhập.', fields: {} }
 
 /** "Bây giờ" của máy chủ trong các test dùng API giả: 10:00 15/11/2026 giờ Việt Nam. */
@@ -157,6 +165,8 @@ interface VisitJson {
   etd: string
   cutoff: string
   version: number
+  /** Số lệnh chưa hủy của chuyến (story 6.1); null với vai trò không được xem. */
+  order_count: number | null
 }
 
 function iso(time: number): string {
@@ -178,6 +188,7 @@ function visitJson(id: number, vessel: string, voyage: string, extra: Partial<Vi
     etd: iso(cutoff + 20 * HOUR),
     cutoff: iso(cutoff),
     version: 1,
+    order_count: 0,
     ...rest,
   }
 }
@@ -329,10 +340,14 @@ const bodyRows = (page: Page) => table(page).locator('tbody tr')
 const rowOf = (page: Page, visitCode: string) =>
   bodyRows(page).filter({ has: page.locator('td:first-child', { hasText: new RegExp(`^${escapeRegExp(visitCode)}$`) }) })
 const cell = (row: Locator, index: number) => row.locator('td').nth(index)
-/** Cột của D4: 0 tàu, 1 hãng tàu, 2 bến, 3 ETA, 4 ETB, 5 ETD, 6 cut-off, 7 "Sửa". */
+/** Cột của D4: 0 tàu, 1 hãng tàu, 2 bến, 3 ETA, 4 ETB, 5 ETD, 6 cut-off, 7 số lệnh, 8 "Sửa". */
 const CUTOFF_COLUMN = 6
+const ORDERS_COLUMN = 7
 const warningChip = (row: Locator) => cell(row, CUTOFF_COLUMN).locator('[data-slot=chip][data-variant=warning]')
 const createLink = (page: Page) => page.getByRole('link', { name: vv.create, exact: true })
+/** Ba nút import của D4 (quyền `start_import`), theo thứ tự hiện. */
+const importLinks = (page: Page) =>
+  [vv.import, vv.importDischarge, vv.importLoad].map((name) => page.getByRole('link', { name, exact: true }))
 const editLink = (page: Page, visitCode: string) => page.getByRole('link', { name: fill(vv.editLabel, { code: visitCode }), exact: true })
 /** Ô bắt buộc theo nhãn ("Tên tàu (bắt buộc)"). */
 const input = (page: Page, field: Field) => page.getByLabel(`${LABELS[field]} ${common.form.required}`, { exact: true })
@@ -398,8 +413,9 @@ test('mở D4: "Quản trị" và /quan-tri mở D4, "Tàu/chuyến" là mục s
     etb: '2026-11-15T07:00:00Z',
     etd: '2026-11-16T01:00:00Z',
     cutoff: '2026-11-15T01:00:00Z',
+    order_count: 3,
   })
-  const bella = visitJson(990102, 'CMA CGM BELLA', '0FL3RS1MA', { line: 'CMA CGM', berth: 2, cutoffIn: 30 * HOUR })
+  const bella = visitJson(990102, 'CMA CGM BELLA', '0FL3RS1MA', { line: 'CMA CGM', berth: 2, cutoffIn: 30 * HOUR, order_count: 0 })
   await mockList(page, () => ({ json: pageJson([anna, bella], 250) }))
   await page.goto('/bai')
   await adminNavLink(page).click()
@@ -436,9 +452,11 @@ test('mở D4: "Quản trị" và /quan-tri mở D4, "Tàu/chuyến" là mục s
     '14:00 15/11',
     '08:00 16/11',
     'Đã qua cut-off · 08:00 15/11',
+    '3',
     'Sửa',
   ])
   await expect(cell(rowOf(page, code(bella)), 2)).toHaveText('Bến 2')
+  await expect(cell(rowOf(page, code(bella)), ORDERS_COLUMN)).toHaveText('0')
   await expect(editLink(page, code(anna))).toHaveAttribute('href', '/quan-tri/tau-chuyen/990101')
   await expect(createLink(page)).toHaveAttribute('href', '/quan-tri/tau-chuyen/them')
   // Tổng lớn hơn số dòng: như D11.
@@ -857,6 +875,44 @@ test('sửa trùng lúc (I/O): version cũ thì câu của máy chủ ở đầu
   await context.close()
 })
 
+test('số lệnh và nút import danh sách (I/O, story 6.1): cột "Số lệnh" sau cut-off, căn phải ("3", "0", null là "—"); DA có "Import từ file", "Import danh sách dỡ", "Import danh sách xếp" mở D8 với loại chọn sẵn', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockServerNow(page)
+  const many = visitJson(990301, 'MSC ANNA', '301N', { order_count: 3 })
+  const none = visitJson(990302, 'MSC ANNA', '302N', { order_count: 0 })
+  // Phòng hờ: máy chủ chỉ trả null cho vai trò không mở được D4.
+  const hidden = visitJson(990303, 'MSC ANNA', '303N', { order_count: null })
+  await mockList(page, () => ({ json: pageJson([many, none, hidden]) }))
+  await page.goto('/quan-tri/tau-chuyen')
+  await expect(bodyRows(page)).toHaveCount(3)
+
+  const headers = table(page).getByRole('columnheader')
+  await expect(headers.nth(CUTOFF_COLUMN)).toHaveText(vv.columns.cutoff)
+  await expect(headers.nth(ORDERS_COLUMN)).toHaveText(vv.columns.orders)
+  await expect(cell(rowOf(page, code(many)), ORDERS_COLUMN)).toHaveText('3')
+  await expect(cell(rowOf(page, code(none)), ORDERS_COLUMN)).toHaveText('0')
+  await expect(cell(rowOf(page, code(hidden)), ORDERS_COLUMN)).toHaveText(vv.noOrderCount)
+  await expect(cell(rowOf(page, code(many)), ORDERS_COLUMN)).toHaveCSS('text-align', 'right')
+  await expect(cell(rowOf(page, code(many)), ORDERS_COLUMN)).toHaveCSS('font-variant-numeric', 'tabular-nums')
+
+  // Ba nút import, mỗi nút chọn sẵn đúng loại qua `?loai=`.
+  const [visits, discharge, load] = importLinks(page)
+  await expect(visits).toHaveAttribute('href', '/quan-tri/import?loai=VESSEL_VISITS')
+  await expect(discharge).toHaveAttribute('href', '/quan-tri/import?loai=DISCHARGE_LIST')
+  await expect(load).toHaveAttribute('href', '/quan-tri/import?loai=LOAD_LIST')
+
+  // "Import danh sách xếp": D8 với "Danh sách xếp" chọn sẵn (loại do máy chủ thật trả).
+  await load.click()
+  await expect(page).toHaveURL(/\/quan-tri\/import\?loai=LOAD_LIST$/)
+  await expect(heading(page)).toHaveText(screens.import)
+  const kind = page.getByLabel(common.imports.kind, { exact: true })
+  await expect(kind).toHaveValue('LOAD_LIST')
+  await expect(kind.locator('option:checked')).toHaveText(LOAD_KIND_LABEL)
+  await context.close()
+})
+
 test('đếm ngược (I/O, AC): theo giờ máy chủ, còn ≤ 6 giờ là chip-warning ("còn 4 giờ 20 phút · 14:20 15/11", "còn 5 giờ", "còn 45 phút"); 30 giờ, 3 ngày, đã qua là chữ thường; không nằm trong vùng aria-live', async ({
   browser,
 }) => {
@@ -935,14 +991,14 @@ test('lệch đồng hồ (I/O): máy khách nhanh 2 giờ so với máy chủ t
   await context.close()
 })
 
-test('Quản lý (I/O): D4 chỉ xem (không nút thêm, không cột "Sửa"); trang con thấy X1, không gọi API chuyến; API ghi 403; chưa có chuyến thì chỉ câu', async ({
+test('Quản lý (I/O): D4 chỉ xem (không nút thêm, không nút import, không cột "Sửa"; có cột "Số lệnh"); trang con thấy X1, không gọi API chuyến; API ghi 403; chưa có chuyến thì chỉ câu', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'MANAGER')
   // API đọc thật: Quản lý được xem.
   expect((await page.request.get('/api/vessel-visits')).status()).toBe(200)
 
-  const state = { items: [visitJson(990601, 'MSC ANNA', '245N', { cutoffIn: 2 * HOUR })] }
+  const state = { items: [visitJson(990601, 'MSC ANNA', '245N', { cutoffIn: 2 * HOUR, order_count: 2 })] }
   await mockList(page, () => ({ json: pageJson(state.items) }))
   await page.goto(SESSIONS.MANAGER.home)
   await adminNavLink(page).click()
@@ -955,7 +1011,10 @@ test('Quản lý (I/O): D4 chỉ xem (không nút thêm, không cột "Sửa"); 
   const { actions, ...readColumns } = vv.columns
   expect(actions).toBeTruthy()
   await expect(table(page).getByRole('columnheader')).toHaveText(Object.values(readColumns))
+  await expect(cell(rowOf(page, 'MSC ANNA / 245N'), ORDERS_COLUMN)).toHaveText('2')
   await expect(createLink(page)).toHaveCount(0)
+  // Không có quyền `start_import`: không nút import nào (ẩn hẳn).
+  for (const link of importLinks(page)) await expect(link).toHaveCount(0)
   await expect(table(page).getByRole('link')).toHaveCount(0)
   await expect(table(page).getByRole('button')).toHaveCount(0)
 
@@ -978,6 +1037,7 @@ test('Quản lý (I/O): D4 chỉ xem (không nút thêm, không cột "Sửa"); 
   await page.goto('/quan-tri/tau-chuyen')
   await expect(page.getByText(vv.empty, { exact: true })).toBeVisible()
   await expect(createLink(page)).toHaveCount(0)
+  for (const link of importLinks(page)) await expect(link).toHaveCount(0)
   await context.close()
 })
 
@@ -1194,6 +1254,8 @@ const LONG_VISIT = visitJson(990901, 'MEDITERRANEAN SHIPPING COMPANY CONTAINER V
   line: 'Mediterranean Shipping Company S.A. chi nhánh Việt Nam số 01',
   berth: 2,
   cutoffIn: 4 * HOUR + 20 * MINUTE,
+  // Số lệnh bốn chữ số: có dấu phân cách hàng nghìn, cột rộng nhất có thể gặp.
+  order_count: 1800,
 })
 const OVERFLOW_WIDTHS = [390, 1024, 1280, 1440] as const
 
@@ -1210,9 +1272,11 @@ test('không cuộn ngang ở 390, 1024, 1280, 1440 px: D4 với tên dài và c
     await page.goto('/quan-tri/tau-chuyen')
     await expect(bodyRows(page)).toHaveCount(2)
     await expect(warningChip(rowOf(page, code(LONG_VISIT)))).toBeVisible()
+    await expect(cell(rowOf(page, code(LONG_VISIT)), ORDERS_COLUMN)).toHaveText('1.800')
     expect(await horizontalOverflow(page), `D4 cuộn ngang ở ${width}px`).toBe(0)
     if (width >= 1024) {
-      // Từ 1024 px vùng bảng chỉ cắt (không cuộn): bảng phải vừa khung, nút "Sửa" nằm trọn.
+      // Từ 1024 px vùng bảng chỉ cắt (không cuộn): bảng phải vừa khung (cả cột "Số lệnh"), nút "Sửa"
+      // nằm trọn.
       expect(await tableOverflow(page), `bảng bị cắt ở ${width}px`).toBeLessThanOrEqual(0)
       const region = await box(table(page))
       const edit = await box(editLink(page, code(LONG_VISIT)))

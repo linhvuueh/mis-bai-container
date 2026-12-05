@@ -127,6 +127,8 @@ interface VisitJson {
   etd: string
   cutoff: string
   version: number
+  /** Số lệnh của chuyến (story 6.1): Khách hàng luôn nhận null. */
+  order_count: number | null
 }
 
 function visitJson(id: number, vessel: string, voyage: string, cutoffIn: number): VisitJson {
@@ -142,6 +144,7 @@ function visitJson(id: number, vessel: string, voyage: string, cutoffIn: number)
     etd: iso(cutoff + 20 * HOUR),
     cutoff: iso(cutoff),
     version: 1,
+    order_count: null,
   }
 }
 

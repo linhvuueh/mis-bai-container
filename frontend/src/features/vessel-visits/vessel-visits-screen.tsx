@@ -4,18 +4,18 @@ import { FileUp, OctagonX, Plus } from 'lucide-react'
 import { useEffect, useRef, type Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { listVesselVisits, type VesselVisitOut } from '@/client'
+import { listVesselVisits, type VesselVisitRowOut } from '@/client'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table'
 import { AdminFrame } from '@/features/admin/admin-frame'
-import { START_IMPORT } from '@/features/imports/rules'
+import { DISCHARGE_LIST_KIND, LOAD_LIST_KIND, START_IMPORT, VESSEL_VISITS_KIND } from '@/features/imports/rules'
 import { SCREENS } from '@/features/shell/screens'
 import { VESSEL_VISIT_LIST_LIMIT, vesselVisitKeys } from '@/features/vessel-visits/queries'
 import { CREATE_VESSEL_VISIT, isCutoffNear, UPDATE_VESSEL_VISIT, visitCode } from '@/features/vessel-visits/rules'
 import { unwrap } from '@/lib/api'
 import { toApiError, type ApiError } from '@/lib/errors'
-import { formatCutoff, formatShortDateTime } from '@/lib/format'
+import { formatCutoff, formatInteger, formatShortDateTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
 import { useServerNow } from '@/lib/server-clock'
@@ -24,7 +24,9 @@ import { useServerNow } from '@/lib/server-clock'
 // Bề mặt: Vận hành, máy tính · Núm 2/2/8 · Theme: theo nút Sáng/Tối. Câu hỏi chính: chuyến nào
 // sắp cut-off? Khối lớn nhất là bảng chuyến (data-table, ETA sớm trước như máy chủ trả): tàu
 // ("MSC ANNA / 245N"), hãng tàu, bến, ETA, ETB, ETD (giờ ngắn "14:00 15/11"), cut-off đếm ngược
-// kèm giờ ("còn 4 giờ 20 phút · 14:00 15/11"; đã qua: "Đã qua cut-off · 14:00 15/11").
+// kèm giờ ("còn 4 giờ 20 phút · 14:00 15/11"; đã qua: "Đã qua cut-off · 14:00 15/11"), số lệnh
+// (story 6.1 phần B: `order_count`, số lệnh chưa hủy thuộc kế hoạch tàu của chuyến; căn phải, null hiện
+// "—" phòng hờ, vì máy chủ chỉ trả null cho vai trò không mở được D4).
 //
 // Đếm ngược theo giờ máy chủ (src/lib/server-clock.ts, độ lệch đo từ GET /api/meta), tự cập nhật
 // ở đầu mỗi phút, không nằm trong vùng `aria-live`. Còn ≤ `cutoff_warning_hours` (GET /api/meta)
@@ -38,8 +40,17 @@ import { useServerNow } from '@/lib/server-clock'
 //
 // Điều độ/Quản trị (theo `me.permissions`): nút chính "Thêm chuyến" (trang riêng), cột cuối mỗi
 // hàng có link "Sửa" (trang riêng). Quản lý chỉ xem: không có nút chính, không có cột thao tác
-// (ẩn hẳn, không hiện nút xám). Nút phụ "Import từ file" (quyền `start_import`, story 2.10 phần C) mở
-// D8 với loại tàu/chuyến chọn sẵn. Không hủy chuyến, không số lệnh, không import dỡ/xếp (Epic 6).
+// (ẩn hẳn, không hiện nút xám). Các nút phụ cùng quyền `start_import`, mỗi nút mở D8 với loại chọn sẵn
+// (`?loai=`): "Import từ file" (tàu/chuyến, story 2.10 phần C), "Import danh sách dỡ" và "Import danh
+// sách xếp" (story 6.1 phần B; hai nút thay cho một vì chưa có menu, để loại luôn chọn sẵn). Quản lý
+// không có quyền này nên không thấy nút nào. Không hủy chuyến (story 6.6).
+
+/** Các nút import của D4, theo thứ tự hiện: mỗi nút mở D8 với loại chọn sẵn. */
+const IMPORT_LINKS = [
+  { kind: VESSEL_VISITS_KIND, labelKey: 'vesselVisits.import' },
+  { kind: DISCHARGE_LIST_KIND, labelKey: 'vesselVisits.importDischarge' },
+  { kind: LOAD_LIST_KIND, labelKey: 'vesselVisits.importLoad' },
+] as const
 
 export function VesselVisitsScreen({ me }: { me: Me }) {
   const { t } = useTranslation()
@@ -101,14 +112,15 @@ export function VesselVisitsScreen({ me }: { me: Me }) {
             </Link>
           </Button>
         )}
-        {canImport && (
-          <Button asChild variant="secondary">
-            <Link to="/quan-tri/import" search={{ loai: 'VESSEL_VISITS' }}>
-              <FileUp aria-hidden="true" />
-              {t('vesselVisits.import')}
-            </Link>
-          </Button>
-        )}
+        {canImport &&
+          IMPORT_LINKS.map(({ kind, labelKey }) => (
+            <Button key={kind} asChild variant="secondary">
+              <Link to="/quan-tri/import" search={{ loai: kind }}>
+                <FileUp aria-hidden="true" />
+                {t(labelKey)}
+              </Link>
+            </Button>
+          ))}
         {page && page.count > shown && (
           <p className="body-sm text-slate">{t('vesselVisits.partial', { shown, count: page.count })}</p>
         )}
@@ -148,7 +160,7 @@ export function VesselVisitsScreen({ me }: { me: Me }) {
 
 interface VesselVisitsTableProps {
   me: Me
-  items: readonly VesselVisitOut[]
+  items: readonly VesselVisitRowOut[]
   loading: boolean
   busy: boolean
   /** `cutoff_warning_hours` của GET /api/meta. */
@@ -168,10 +180,11 @@ function VesselVisitsTable({ me, items, loading, busy, warningHours, ref }: Vess
     </time>
   )
   // Giờ và ngày trên một dòng; 1024–1279px nhường chỗ cho cột tàu và cột cut-off: giờ và ngày được
-  // xuống hai dòng, chỉ ngắt ở khoảng trắng (không cắt giữa "14:00" hay "15/11").
-  const timeColumn = 'whitespace-nowrap lg:max-xl:whitespace-normal [overflow-wrap:normal]'
+  // xuống hai dòng, chỉ ngắt ở khoảng trắng (không cắt giữa "14:00" hay "15/11"), đệm ngang 8px để
+  // cột số lệnh vừa khung 1024px.
+  const timeColumn = 'whitespace-nowrap lg:max-xl:whitespace-normal lg:max-xl:px-2 [overflow-wrap:normal]'
 
-  const columns: DataTableColumn<VesselVisitOut>[] = [
+  const columns: DataTableColumn<VesselVisitRowOut>[] = [
     {
       id: 'vessel',
       header: t('vesselVisits.columns.vessel'),
@@ -188,7 +201,9 @@ function VesselVisitsTable({ me, items, loading, busy, warningHours, ref }: Vess
     {
       id: 'berth',
       header: t('vesselVisits.columns.berth'),
-      className: 'whitespace-nowrap',
+      // 1024–1279px nhường chỗ cho cột số lệnh: "Bến 2" được xuống hai dòng như các cột giờ, chỉ ngắt ở
+      // khoảng trắng.
+      className: 'whitespace-nowrap lg:max-xl:whitespace-normal [overflow-wrap:normal]',
       cell: (visit) => t('vesselVisits.berth', { berth: visit.berth }),
     },
     {
@@ -218,6 +233,16 @@ function VesselVisitsTable({ me, items, loading, busy, warningHours, ref }: Vess
       // cột tàu nhường chỗ (tổng độ rộng tối thiểu các cột vẫn vừa khung 1024px).
       className: 'max-lg:min-w-56 lg:max-xl:min-w-48 [overflow-wrap:normal] xl:whitespace-nowrap',
       cell: (visit) => <CutoffCell cutoff={visit.cutoff} now={now} warningHours={warningHours} />,
+    },
+    {
+      id: 'orders',
+      header: t('vesselVisits.columns.orders'),
+      // Cột hẹp: số căn phải, không ngắt ("1.800"). 1024–1279px tiêu đề "Số lệnh" được xuống hai dòng
+      // (chỉ ở khoảng trắng), đệm ngang 8px, để cả bảng vẫn vừa khung 1024px.
+      className:
+        'text-right whitespace-nowrap tabular-nums lg:max-xl:whitespace-normal lg:max-xl:px-2 [overflow-wrap:normal]',
+      cell: (visit) =>
+        visit.order_count === null ? t('vesselVisits.noOrderCount') : formatInteger(visit.order_count),
     },
   ]
   if (canUpdate) {

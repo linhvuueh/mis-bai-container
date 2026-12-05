@@ -5,8 +5,14 @@ import type { ImportKindColumnOut, ImportOut, ImportRowOut } from '../../client/
 // Luật ở máy khách của D8 · Import (hàm thuần, không gọi API): pha nào còn poll, kiểm file trước
 // khi gửi, nội dung và lỗi của một dòng theo cột của mẫu, lọc và phân trang bảng xem trước.
 
-/** Quyền của nút "Import từ file" ở D4 (dòng `start_import` của ma trận quyền). */
+/** Quyền của các nút import ở D4 (dòng `start_import` của ma trận quyền). */
 export const START_IMPORT = 'start_import'
+
+/** Mã loại import tàu/chuyến và danh sách dỡ/xếp (mis/operations/imports.py,
+ *  mis/operations/vessel_list_imports.py), cho `?loai=` và đích "Xem …" của D8. */
+export const VESSEL_VISITS_KIND = 'VESSEL_VISITS'
+export const DISCHARGE_LIST_KIND = 'DISCHARGE_LIST'
+export const LOAD_LIST_KIND = 'LOAD_LIST'
 
 export type ImportPhase = ImportOut['phase']
 

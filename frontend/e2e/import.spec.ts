@@ -16,6 +16,10 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 // - Luồng thật import tồn bãi (story 2.11 phần B): CSV ba container mã chủ `EZY` vào vùng ô trống dành
 //   riêng (`YARD_BLOCK`, `YARD_BAYS`), xem trước, nhập, "Xem tổng quan bãi" mở D1, D2 thấy container ở
 //   đúng ô. `reset_e2e_containers` nhấc các container `EZYU…` khỏi bãi trước và sau Playwright.
+// - Luồng thật import danh sách dỡ (story 6.1 phần B): từ D4 "Import danh sách dỡ" mở D8 với loại chọn
+//   sẵn, CSV một container `EZI` của chuyến "E2E …" tạo qua API và một dòng sai chữ số kiểm tra, nhập,
+//   "Xem tàu/chuyến" về D4 thấy "Số lệnh" của chuyến là 1. Kế hoạch, dòng danh sách và lệnh của chuyến
+//   e2e do `reset_e2e_vessel_visits` và `reset_e2e_containers` dọn.
 // - Các trạng thái còn lại (sai mẫu từ máy chủ, 0 dòng hợp lệ, đang nhập, nhập lỗi rồi thử lại, 409,
 //   404, phân trang, bố cục) dùng lần import giả bằng page.route; loại import và GET /api/meta là
 //   của máy chủ thật.
@@ -35,7 +39,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   admin: { subnav: string }
   freshness: { refresh: string }
   errors: { server: string }
-  vesselVisits: { tableLabel: string; import: string }
+  vesselVisits: { tableLabel: string; import: string; importDischarge: string; importLoad: string; columns: LabelMap }
   containers: { stages: LabelMap; list: { tableLabel: string } }
   yardBlock: { headingBay: string }
   imports: {
@@ -104,6 +108,15 @@ const YARD_KIND = 'YARD_INVENTORY'
 const YARD_KIND_LABEL = 'Tồn bãi ban đầu'
 /** Loại cờ hải quan (mis/gate/imports.py, story 3.5): Điều độ/Quản trị cũng dùng được ở D8. */
 const CUSTOMS_KIND_LABEL = 'Cờ hải quan'
+/** Danh sách dỡ/xếp (mis/operations/vessel_list_imports.py, story 6.1): cùng cột với mẫu container. */
+const DISCHARGE_KIND = 'DISCHARGE_LIST'
+const DISCHARGE_KIND_LABEL = 'Danh sách dỡ'
+const LOAD_KIND_LABEL = 'Danh sách xếp'
+const LOAD_KIND = 'LOAD_LIST'
+/** Câu sai chữ số kiểm tra của máy chủ (mis/containers/rules/iso6346.py). */
+const CHECK_DIGIT_INVALID = 'Sai chữ số kiểm tra (ISO 6346). Kiểm lại từng ký tự của số container.'
+/** Câu chuyến không có của máy chủ (mis/containers/imports.py `VESSEL_VISIT_NOT_FOUND`). */
+const VISIT_NOT_FOUND = 'Không có chuyến {{name}} / {{voyage}} ở Tàu/chuyến.'
 /** Tiêu đề cột của mẫu container (mis/containers/imports.py). */
 const CONTAINER_HEADER = [
   'Số container',
@@ -478,9 +491,16 @@ test('luồng thật container: D8 không chọn sẵn loại khi có nhiều lo
   const first = eziNumber(serial)
   const second = eziNumber(serial + 1)
 
-  // Nhiều loại đã đăng ký (theo mã loại: CONTAINERS, CUSTOMS_STATUS, VESSEL_VISITS, YARD_INVENTORY): ô
-  // "Loại dữ liệu" không chọn sẵn.
-  await expect(kindSelect(page).locator('option:not([disabled])')).toHaveText([CONTAINER_KIND_LABEL, CUSTOMS_KIND_LABEL, KIND_LABEL, YARD_KIND_LABEL])
+  // Nhiều loại đã đăng ký (theo mã loại: CONTAINERS, CUSTOMS_STATUS, DISCHARGE_LIST, LOAD_LIST,
+  // VESSEL_VISITS, YARD_INVENTORY): ô "Loại dữ liệu" không chọn sẵn.
+  await expect(kindSelect(page).locator('option:not([disabled])')).toHaveText([
+    CONTAINER_KIND_LABEL,
+    CUSTOMS_KIND_LABEL,
+    DISCHARGE_KIND_LABEL,
+    LOAD_KIND_LABEL,
+    KIND_LABEL,
+    YARD_KIND_LABEL,
+  ])
   await expect(kindSelect(page)).toHaveValue('')
   await expect(kindSelect(page).locator('option:checked')).toHaveText(im.kindPlaceholder)
   await kindSelect(page).selectOption(CONTAINER_KIND)
@@ -526,6 +546,107 @@ test('luồng thật container: D8 không chọn sẵn loại khi có nhiều lo
     await expect(match).toHaveCount(1)
     await expect(match.getByRole('cell').nth(1)).toHaveText(common.containers.stages.EXPECTED)
   }
+  await context.close()
+})
+
+test('luồng thật danh sách dỡ: D4 "Import danh sách dỡ" mở D8 với "Danh sách dỡ" chọn sẵn; CSV 1 container EZI của chuyến E2E + 1 dòng sai chữ số kiểm tra + 1 dòng chuyến không có → "1 dòng hợp lệ · 2 dòng lỗi"; nhập → "Xem tàu/chuyến" về D4, "Số lệnh" của chuyến là 1', async ({
+  browser,
+}) => {
+  test.setTimeout(150_000)
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const vessel = uniqueVessel()
+  // Mở D4 trước: có cookie csrftoken để gọi API ghi.
+  await page.goto('/quan-tri/tau-chuyen')
+  const created = await context.request.post('/api/vessel-visits', {
+    headers: await csrfHeaders(context),
+    data: {
+      vessel_name: vessel,
+      voyage_no: '245N',
+      line: 'MSC',
+      berth: 1,
+      eta: '2020-01-10T06:00:00+07:00',
+      etb: '2020-01-10T09:00:00+07:00',
+      etd: '2020-01-11T09:00:00+07:00',
+      cutoff: '2020-01-10T05:00:00+07:00',
+    },
+  })
+  expect(created.status(), `tạo chuyến e2e: ${await created.text()}`).toBe(200)
+  // Sê-ri ngẫu nhiên: lần chạy lại (retry) không gặp lượt EXPECTED của lần trước. Dải 910 000–990 001
+  // tách hẳn dải của luồng thật container (100 000–900 000), nên hai test không trùng số.
+  const serial = 910_000 + Math.floor(Math.random() * 80_000)
+  const number = eziNumber(serial)
+  const correct = eziNumber(serial + 1)
+  const broken = `${correct.slice(0, 10)}${(Number(correct.slice(10)) + 1) % 10}`
+  const elsewhere = eziNumber(serial + 2)
+
+  // D4 đọc lại để thấy chuyến vừa tạo; DA thấy ba nút import, mỗi nút chọn sẵn đúng loại.
+  await page.reload()
+  await expect(page.getByRole('link', { name: common.vesselVisits.importLoad, exact: true })).toHaveAttribute(
+    'href',
+    '/quan-tri/import?loai=LOAD_LIST',
+  )
+  await page.getByRole('link', { name: common.vesselVisits.importDischarge, exact: true }).click()
+  await expect(page).toHaveURL(new RegExp(`/quan-tri/import\\?loai=${DISCHARGE_KIND}$`))
+  await expect(heading(page)).toHaveText(screens.import)
+  await expect(kindSelect(page)).toHaveValue(DISCHARGE_KIND)
+  await expect(kindSelect(page).locator('option:checked')).toHaveText(DISCHARGE_KIND_LABEL)
+
+  await fileInput(page).setInputFiles({
+    name: 'danh-sach-do-e2e.csv',
+    mimeType: 'text/csv',
+    buffer: csv([
+      CONTAINER_HEADER,
+      [number, 'Nhập', 'GP', '', '', '', '', vessel, '245N', '', 'MSC'],
+      [broken, 'Nhập', 'GP', '', '', '', '', vessel, '245N', '', 'MSC'],
+      // Chuyến 999N của tàu này không có ở Tàu/chuyến.
+      [elsewhere, 'Nhập', 'GP', '', '', '', '', vessel, '999N', '', 'MSC'],
+    ]),
+  })
+  await button(page, im.submit).click()
+  await expect(page).toHaveURL(/[?&]lan=\d+/)
+
+  // Xem trước: dòng 2 hợp lệ (thêm mới), dòng 3 lỗi ở cột số container, dòng 4 lỗi ở cột tên tàu.
+  await expect(totals(page)).toHaveText(totalsText(1, 2), { timeout: WORKER_TIMEOUT })
+  await expect(page.getByText(fill(im.runKind, { label: DISCHARGE_KIND_LABEL }), { exact: true })).toBeVisible()
+  await expect(bodyRows(page)).toHaveCount(3)
+  const validCells = bodyRows(page).nth(0).locator('td')
+  await expect(validCells.nth(0)).toHaveText('2')
+  await expect(validCells.nth(1)).toHaveText(im.status.VALID)
+  await expect(validCells.nth(2)).toHaveText(im.action.CREATE)
+  const errorCells = bodyRows(page).nth(1).locator('td')
+  await expect(errorCells.nth(0)).toHaveText('3')
+  await expect(errorCells.nth(1)).toHaveText(im.status.ERROR)
+  await expect(errorCells.nth(4)).toHaveText(CONTAINER_HEADER[0])
+  await expect(errorCells.nth(5)).toHaveText(`${CONTAINER_HEADER[0]}: ${CHECK_DIGIT_INVALID}`)
+  const voyageCells = bodyRows(page).nth(2).locator('td')
+  const vesselHeader = CONTAINER_HEADER[7]
+  await expect(voyageCells.nth(0)).toHaveText('4')
+  await expect(voyageCells.nth(1)).toHaveText(im.status.ERROR)
+  await expect(voyageCells.nth(4)).toHaveText(vesselHeader)
+  await expect(voyageCells.nth(5)).toHaveText(`${vesselHeader}: ${fill(VISIT_NOT_FOUND, { name: vessel, voyage: '999N' })}`)
+
+  // Nhập: kết quả, link về D4.
+  await button(page, fill(im.commit, { n: 1 })).click()
+  await expect(banner(page, 'success')).toHaveText(fill(im.committed, { n: 1, create: 1, update: 0, unchanged: 0 }), {
+    timeout: WORKER_TIMEOUT,
+  })
+  await expect(toast(page, fill(im.toast, { n: 1, file: 'danh-sach-do-e2e.csv' }))).toBeVisible()
+  await expect(page.getByRole('link', { name: im.importAnother, exact: true })).toHaveAttribute(
+    'href',
+    `/quan-tri/import?loai=${DISCHARGE_KIND}`,
+  )
+
+  // D4 đọc lại: "Số lệnh" của chuyến là 1 (cột tìm theo tiêu đề).
+  await page.getByRole('link', { name: im.viewVesselVisits, exact: true }).click()
+  await expect(heading(page)).toHaveText(screens['tau-chuyen'])
+  const d4 = page.getByRole('region', { name: common.vesselVisits.tableLabel })
+  const visitRow = d4
+    .locator('tbody tr')
+    .filter({ has: page.locator('td:first-child', { hasText: new RegExp(`^${escapeRegExp(`${vessel} / 245N`)}$`) }) })
+  await expect(visitRow).toHaveCount(1)
+  const ordersColumn = (await d4.getByRole('columnheader').allTextContents()).indexOf(common.vesselVisits.columns.orders)
+  expect(ordersColumn, 'cột "Số lệnh" của D4').toBeGreaterThan(0)
+  await expect(visitRow.locator('td').nth(ordersColumn)).toHaveText('1')
   await context.close()
 })
 
@@ -744,6 +865,30 @@ test('đang nhập: COMMITTING 0/312 → "Đang import 312 dòng…" + thanh ti�
   await context.close()
 })
 
+test('danh sách xếp đã nhập (giả): COMMITTED của LOAD_LIST → "Xem tàu/chuyến" về D4, "Nhập file khác" giữ loại LOAD_LIST', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const id = 990012
+  const rows = [validRow(2), validRow(3)]
+  await mockImport(page, id, () => ({
+    json: importJson(id, rows, {
+      kind: LOAD_KIND,
+      kind_label: LOAD_KIND_LABEL,
+      file_name: 'danh-sach-xep.csv',
+      phase: 'COMMITTED',
+      can_commit: false,
+      commit: { total: 2, create: 2, update: 0, unchanged: 0, skipped: 0 },
+    }),
+  }))
+  await page.goto(`/quan-tri/import?loai=${LOAD_KIND}&lan=${id}`)
+
+  await expect(banner(page, 'success')).toHaveText(fill(im.committed, { n: 2, create: 2, update: 0, unchanged: 0 }))
+  await expect(page.getByRole('link', { name: im.viewVesselVisits, exact: true })).toHaveAttribute('href', '/quan-tri/tau-chuyen')
+  await expect(page.getByRole('link', { name: im.importAnother, exact: true })).toHaveAttribute('href', `/quan-tri/import?loai=${LOAD_KIND}`)
+  await context.close()
+})
+
 test('nhập lỗi rồi thử lại: FAILED IMPORT_ABORTED, can_commit → banner câu lỗi + "Thử lại", bảng vẫn hiện; bấm thì gửi commit lại (Idempotency-Key) và poll tiếp', async ({
   browser,
 }) => {
@@ -953,7 +1098,7 @@ test('lọc và phân trang: 250 dòng, 100 dòng một trang; "Trang sau" ghi `
 // Quyền, bố cục
 // ---------------------------------------------------------------------------------------
 
-test('quyền: Quản lý mở /quan-tri/import thấy X1, không gọi API import; không có mục D8 trong subnav, không có "Import từ file" ở D4', async ({
+test('quyền: Quản lý mở /quan-tri/import thấy X1, không gọi API import; không có mục D8 trong subnav, không có nút import nào ở D4', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'MANAGER')
@@ -967,7 +1112,9 @@ test('quyền: Quản lý mở /quan-tri/import thấy X1, không gọi API impo
   await page.goto('/quan-tri/tau-chuyen')
   await expect(heading(page)).toHaveText(screens['tau-chuyen'])
   await expect(subnav(page).getByRole('link')).toHaveText([screens['tau-chuyen'], screens['cau-hinh-bai'], screens['thiet-bi']])
-  await expect(page.getByRole('link', { name: common.vesselVisits.import, exact: true })).toHaveCount(0)
+  for (const name of [common.vesselVisits.import, common.vesselVisits.importDischarge, common.vesselVisits.importLoad]) {
+    await expect(page.getByRole('link', { name, exact: true }), name).toHaveCount(0)
+  }
   expect(seen).toEqual([])
   await context.close()
 })
