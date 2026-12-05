@@ -7,7 +7,8 @@ import { selectGateLane } from './gate-lane.ts'
 
 // I/O Matrix story 2.7 phần B: D1 · Tổng quan bãi (/bai) và khung trang block (/bai/<mã>); story 4.7
 // phần C: cột "Cần xử lý" (GET /api/work-orders/attention giả, cuối file); story 5.5 phần B: hai nhóm
-// "Ở làn cổng" và "Cảnh báo mở" của cột (GET /api/attention/lane-and-alerts giả, cuối file).
+// "Ở làn cổng" và "Cảnh báo mở" của cột (GET /api/attention/lane-and-alerts giả, cuối file); story 6.2
+// phần B: nhóm "Kế hoạch chờ duyệt" (`plan_items` của cùng API giả, cuối file).
 // Repo chưa có unit test frontend, nên luật bậc màu, tên đọc, lọc trong URL và vòng poll
 // (src/lib/polled-query.ts) được phủ ở đây.
 //
@@ -86,6 +87,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       openContainer: string
       viewVisit: string
       laneError: string
+      planGroup: string
+      viewPlan: string
     }
   }
   gateIn: { attemptKinds: LabelMap }
@@ -243,7 +246,7 @@ async function mockLaneAlerts(page: Page, respond: (request: Request) => Answer 
   )
 }
 
-const EMPTY_LANE_ALERTS = { lane_items: [], alert_items: [] }
+const EMPTY_LANE_ALERTS = { lane_items: [], alert_items: [], plan_items: [] }
 
 /** Ghi lại mọi request GET /api/yard/overview của trang. */
 function recordOverviewRequests(page: Page): Request[] {
@@ -1568,5 +1571,51 @@ test('Cần xử lý: hai nhóm ở làn/cảnh báo lần đầu lỗi thì "Kh
   await expect(laneCards(page)).toHaveCount(1)
   await expect(attentionPanel(page).getByRole('heading', { name: yo.attention.laneGroup, exact: true })).toBeVisible()
   await expect(alert).toHaveCount(0)
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Kế hoạch chờ duyệt (story 6.2 phần B)
+// ---------------------------------------------------------------------------------------
+
+test('Cần xử lý (Điều độ): nhóm "Kế hoạch chờ duyệt" với mã · chuyến, số lệnh và đúng một hành động "Xem kế hoạch" tới D3', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await mockAttention(page, () => ({ json: EMPTY_ATTENTION }))
+  await mockLaneAlerts(page, () => ({
+    json: {
+      ...EMPTY_LANE_ALERTS,
+      plan_items: [{ code: 'KH-000012', visit_code: 'VAM CO / 1903N', order_count: 36, updated_at: '2026-12-05T03:40:00Z' }],
+    },
+  }))
+  await page.goto('/bai')
+
+  // Cột không còn "trống" khi chỉ có nhóm kế hoạch.
+  await expect(attentionPanel(page).getByText(yo.attention.empty, { exact: true })).toHaveCount(0)
+  const group = attentionPanel(page).locator('[data-slot="attention-plan-group"]')
+  await expect(group.getByRole('heading', { name: yo.attention.planGroup, exact: true })).toBeVisible()
+  const card = group.locator('[data-slot="attention-plan-item"]')
+  await expect(card).toHaveCount(1)
+  await expect(card).toHaveAttribute('data-key', 'plan-KH-000012')
+  await expect(card.locator('[data-slot="attention-plan-title"]')).toHaveText('KH-000012 · VAM CO / 1903N')
+  await expect(card.locator('[data-slot="attention-plan-orders"]')).toHaveText('36')
+  // 03:40 UTC là 10:40 05/12 giờ Việt Nam (giờ kèm ngày: kế hoạch có thể chờ từ hôm trước).
+  await expect(card.locator('[data-slot="attention-plan-time"]')).toHaveText('10:40 05/12')
+  await expect(card.getByRole('link')).toHaveCount(1)
+  await expect(card.locator('[data-slot="attention-action"]')).toHaveText(yo.attention.viewPlan)
+  await expect(card.getByRole('link', { name: yo.attention.viewPlan })).toHaveAttribute('href', '/ke-hoach-tau/KH-000012')
+  await context.close()
+})
+
+test('Cần xử lý (Quản lý): máy chủ trả plan_items rỗng, không có nhóm "Kế hoạch chờ duyệt"', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'MANAGER')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await mockAttention(page, () => ({ json: EMPTY_ATTENTION }))
+  await mockLaneAlerts(page, () => ({ json: EMPTY_LANE_ALERTS }))
+  await page.goto('/bai')
+  await expect(attentionPanel(page).getByText(yo.attention.empty, { exact: true })).toBeVisible()
+  await expect(attentionPanel(page).locator('[data-slot="attention-plan-group"]')).toHaveCount(0)
   await context.close()
 })

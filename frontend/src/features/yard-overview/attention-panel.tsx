@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Box, ListPlus, Map as MapIcon, Pause, Play, Plus, RefreshCw, Rows3, Truck } from 'lucide-react'
+import { ArrowRight, Box, ClipboardList, ListPlus, Map as MapIcon, Pause, Play, Plus, RefreshCw, Rows3, Truck } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -25,16 +25,18 @@ import {
   orderRoute,
   orderTitle,
   pendingLabel,
+  planAttentionRows,
   RETARGET_WORK_ORDER,
   type AlertAttentionRow,
   type AttentionLink,
   type AttentionRow,
   type LaneAttentionRow,
+  type PlanAttentionRow,
   type Translate,
 } from '@/features/yard-overview/attention'
 import { useAttention, useLaneAndAlertAttention } from '@/features/yard-overview/queries'
 import { pendingButton, receiveQueue, releaseQueue, type QueueView } from '@/features/work-orders/queue'
-import { formatInteger, formatTime } from '@/lib/format'
+import { formatInteger, formatShortDateTime, formatTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { cn } from '@/lib/utils'
 
@@ -61,7 +63,9 @@ import { cn } from '@/lib/utils'
 //   - "Cảnh báo mở": chip theo `kind_label`, container, nội dung, giờ mở; "Gỡ cảnh báo" (khối lý do ngay
 //     trong thẻ, dùng lại `AlertResolveAction`; gỡ xong thì dải trên nhóm và nhóm tải lại) khi gỡ được và
 //     có quyền, còn lại "Mở container".
-//   Cột chỉ "trống" khi cả ba nhóm đều không có mục.
+//   - "Kế hoạch chờ duyệt" (story 6.2 phần B; Quản lý nhận danh sách rỗng): mã · chuyến, số lệnh, giờ cập
+//     nhật kèm ngày (kế hoạch có thể chờ từ hôm trước); "Xem kế hoạch" (chi tiết D3 /ke-hoach-tau/<mã KH>).
+//   Cột chỉ "trống" khi cả bốn nhóm đều không có mục.
 
 /** Nền nổi của mục mới: mist nhạt dần 2 giây; giảm chuyển động thì giữ mist 2 giây rồi tắt. */
 const NEW_ITEM_CLASS = 'motion-safe:animate-row-arrive motion-reduce:animate-row-arrive-static'
@@ -77,6 +81,7 @@ export function AttentionPanel({ me }: { me: Me }) {
   const laneAlert = useLaneAndAlertAttention(paused)
   const laneRows = laneAttentionRows(laneAlert.data?.lane_items ?? [])
   const alertRows = alertAttentionRows(laneAlert.data?.alert_items ?? [])
+  const planRows = planAttentionRows(laneAlert.data?.plan_items ?? [])
   const blocks = useFactsBlocks()
 
   /** Điều khiển khối "Gỡ cảnh báo" của một thẻ: gỡ xong (hay người khác vừa gỡ) thì tải lại hai nhóm. */
@@ -224,7 +229,7 @@ export function AttentionPanel({ me }: { me: Me }) {
           <FactsNoticeBanner notice={blocks.notice} />
           {view === null ? (
             <AttentionSkeleton />
-          ) : laneAlert.data !== undefined && attentionEmpty(rows.length, laneRows.length, alertRows.length) ? (
+          ) : laneAlert.data !== undefined && attentionEmpty(rows.length, laneRows.length, alertRows.length, planRows.length) ? (
             // Nhận focus (tabIndex -1) khi danh sách đang có focus thành câu trống.
             <p ref={emptyRef} tabIndex={-1} className="body-sm text-pretty text-slate">
               {t('yardOverview.attention.empty')}
@@ -255,6 +260,13 @@ export function AttentionPanel({ me }: { me: Me }) {
                 <AttentionGroup slot="attention-alert-group" heading={t('yardOverview.attention.alertGroup')} listLabel={t('yardOverview.attention.alertListLabel')}>
                   {alertRows.map((row) => (
                     <AlertCard key={row.key} row={row} permissions={me.permissions} control={alertControl(row.key)} />
+                  ))}
+                </AttentionGroup>
+              )}
+              {planRows.length > 0 && (
+                <AttentionGroup slot="attention-plan-group" heading={t('yardOverview.attention.planGroup')} listLabel={t('yardOverview.attention.planListLabel')}>
+                  {planRows.map((row) => (
+                    <PlanCard key={row.key} row={row} />
                   ))}
                 </AttentionGroup>
               )}
@@ -439,6 +451,32 @@ function AlertCard({ row, permissions, control }: { row: AlertAttentionRow; perm
       ) : (
         <OpenContainerLink number={row.container_number} />
       )}
+    </li>
+  )
+}
+
+/** Thẻ "Kế hoạch chờ duyệt": mã · chuyến, số lệnh, giờ và ngày cập nhật, "Xem kế hoạch". */
+function PlanCard({ row }: { row: PlanAttentionRow }) {
+  const { t } = useTranslation()
+  return (
+    <li data-slot="attention-plan-item" data-key={row.key} data-plan={row.code} className="flex min-w-0 flex-col gap-2 py-3">
+      <h4 data-slot="attention-plan-title" className="body font-semibold text-ink [overflow-wrap:anywhere]">
+        <span className="mono-id">{row.code}</span> · {row.visit_code}
+      </h4>
+      <dl className="body-sm grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+        <dt className="text-slate">{t('yardOverview.attention.planOrders')}</dt>
+        <dd data-slot="attention-plan-orders" className="tabular-nums">
+          {formatInteger(row.order_count)}
+        </dd>
+        <dt className="text-slate">{t('yardOverview.attention.updatedAt')}</dt>
+        <dd data-slot="attention-plan-time" className="tabular-nums">
+          {formatShortDateTime(row.updated_at)}
+        </dd>
+      </dl>
+      <Link to="/ke-hoach-tau/$code" params={{ code: row.code }} data-slot="attention-action" className={TEXT_LINK}>
+        <ClipboardList aria-hidden="true" className="size-4" />
+        {t('yardOverview.attention.viewPlan')}
+      </Link>
     </li>
   )
 }

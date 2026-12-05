@@ -7,10 +7,13 @@ import { Freshness } from '@/components/ui/freshness'
 import { AppShell } from '@/features/shell/app-shell'
 import { screenWidth } from '@/features/shell/screens'
 import { X1 } from '@/features/shell/x1'
+import { planOrderCodes, planSlotCodes } from '@/features/vessel-plans/rules'
 import { BaySection, CellBadge } from '@/features/yard-block/bay-section'
 import { YardBreadcrumb } from '@/features/yard-block/breadcrumb'
 import { CellPanel } from '@/features/yard-block/cell-panel'
 import { LoadError } from '@/features/yard-block/load-error'
+import { highlightedPlan, usePlanMapState } from '@/features/yard-block/plan-highlight'
+import { PlanNote } from '@/features/yard-block/plan-note'
 import { isNotFound, useYardBay } from '@/features/yard-block/queries'
 import { buildSection, cellAt, sectionCounts, type Section } from '@/features/yard-block/rules'
 import { cellInGrid, cellParam, parseCell, type BlockSearch, type CellPosition } from '@/features/yard-block/search'
@@ -27,6 +30,10 @@ import type { Me } from '@/lib/me'
 // là thông điệp kèm "Thử lại"; 404 (block không có, bay ngoài 1..bays) là X1 "không tìm thấy".
 // Claim trùng ô, ngoài lưới hay container lơ lửng (chốt phòng thủ, rules.ts `buildSection`) thì
 // không vẽ, ghi lỗi console và hiện `banner-warning`; vòng poll tải lại sau 3 giây.
+//
+// `?ke-hoach=KH-…` (story 6.2 phần B, plan-highlight.ts, plan-note.tsx): đọc kế hoạch một lần; kế
+// hoạch chờ duyệt hay đã duyệt thì tô các ô đích của kế hoạch đang giữ chỗ cho chính lệnh của kế hoạch
+// (`data-plan`), kèm dòng chú thích và link block khác còn ô đích của kế hoạch.
 
 export function BayScreen({ me, code, bay, search }: { me: Me; code: string; bay: number; search: BlockSearch }) {
   const { t } = useTranslation()
@@ -37,6 +44,11 @@ export function BayScreen({ me, code, bay, search }: { me: Me; code: string; bay
   const section = useMemo(() => (data ? buildSection(data) : null), [data])
   const problems = section?.problems ?? []
   const problemKey = problems.map((problem) => `${problem.kind}:${problem.code}`).join('|')
+  const planState = usePlanMapState(search['ke-hoach'])
+  const plan = highlightedPlan(planState)
+  const planHighlight = plan
+    ? { code: plan.code, slots: planSlotCodes(plan.items, code, bay), orders: planOrderCodes(plan.items) }
+    : undefined
 
   // Ghi lỗi console một lần cho mỗi tập lỗi (không lặp lại ở mỗi lần poll cùng dữ liệu).
   useEffect(() => {
@@ -84,6 +96,8 @@ export function BayScreen({ me, code, bay, search }: { me: Me; code: string; bay
             {query.loading ? t('yardBlock.section.loading') : ''}
           </p>
 
+          {planState && <PlanNote state={planState} block={code} search={search} />}
+
           {problems.length > 0 && <Banner variant="warning">{t('yardBlock.section.mismatch')}</Banner>}
 
           {query.error ? (
@@ -102,6 +116,7 @@ export function BayScreen({ me, code, bay, search }: { me: Me; code: string; bay
                 selected={selected}
                 onSelect={select}
                 busy={query.refreshing}
+                plan={planHighlight}
               />
               <SectionLegend />
             </>

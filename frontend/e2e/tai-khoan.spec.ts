@@ -369,9 +369,10 @@ test('mở Quản trị: /quan-tri/tai-khoan, h1 "Tài khoản" nhận focus, m�
 }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
   await page.goto('/bai')
-  // "Quản trị" đứng sau "Nhật ký".
+  // "Quản trị" đứng sau "Nhật ký"; "Kế hoạch tàu" (D3, story 6.2 phần B) ngay sau "Tổng quan bãi".
   await expect(mainNav(page).getByRole('link')).toHaveText([
     common.shell.screens.bai,
+    common.shell.screens['ke-hoach-tau'],
     common.shell.screens['hang-doi'],
     common.shell.screens['luot-xe-cong'],
     common.shell.screens.container,

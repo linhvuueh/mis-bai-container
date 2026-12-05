@@ -103,9 +103,21 @@ export const SCREENS = {
     width: 'full',
     nested: true,
   },
-  // D5 · Hàng đợi (story 4.4 phần B), ngay sau "Tổng quan bãi": Điều độ/Quản trị và Quản lý (Quản lý
-  // chỉ xem). API `list_work_order_queue` còn cho GATE và Lái RTG, nhưng màn của Lái RTG là cabin R1 và
-  // GATE chưa có màn hàng đợi. Lọc RTG nằm trong URL (`?rtg=`). Không phải màn đầu.
+  // D3 · Kế hoạch tàu (story 6.2 phần B), ngay sau "Tổng quan bãi" (thứ tự UX: Tổng quan bãi · Kế hoạch
+  // tàu · Hàng đợi · Lượt xe · …): danh sách /ke-hoach-tau (đọc `list_vessel_plans`, lọc `?trang-thai=`)
+  // và chi tiết /ke-hoach-tau/<mã KH> (trang con, `nested`; đọc `get_vessel_plan`). Chỉ Điều độ/Quản trị,
+  // cùng vai trò với hai dòng đó của ma trận quyền; Quản lý không có mục này (EXPERIENCE.md "bỏ Kế hoạch
+  // tàu"), mở URL thì thấy X1.
+  '/ke-hoach-tau': {
+    titleKey: 'shell.screens.ke-hoach-tau',
+    roles: ['DISPATCHER_ADMIN'],
+    width: 'full',
+    nested: true,
+  },
+  // D5 · Hàng đợi (story 4.4 phần B), sau "Tổng quan bãi" (và "Kế hoạch tàu" của Điều độ/Quản trị):
+  // Điều độ/Quản trị và Quản lý (Quản lý chỉ xem). API `list_work_order_queue` còn cho GATE và Lái RTG,
+  // nhưng màn của Lái RTG là cabin R1 và GATE chưa có màn hàng đợi. Lọc RTG nằm trong URL (`?rtg=`).
+  // Không phải màn đầu.
   '/hang-doi': { titleKey: 'shell.screens.hang-doi', roles: ['DISPATCHER_ADMIN', 'MANAGER'], width: 'full' },
   // D6 · Lượt xe (story 5.10 phần B), ngay sau "Hàng đợi" (thứ tự UX: Tổng quan bãi · Hàng đợi · Lượt
   // xe · …): danh sách /luot-xe-cong (đọc `list_truck_visits_monitor`, lọc `?trang-thai=`) và chi tiết

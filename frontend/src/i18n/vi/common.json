@@ -99,6 +99,7 @@
       "ho-so-giao-dich": "Hồ sơ giao dịch",
       "cabin": "Cabin RTG",
       "bai": "Tổng quan bãi",
+      "ke-hoach-tau": "Kế hoạch tàu",
       "hang-doi": "Hàng đợi",
       "luot-xe-cong": "Lượt xe",
       "container": "Container",
@@ -546,6 +547,13 @@
       "GATED_IN": "Đã vào cổng",
       "GATED_OUT": "Đã ra cổng"
     },
+    "planStatuses": {
+      "COMPUTING": "Đang tạo gợi ý",
+      "PENDING_APPROVAL": "Chờ duyệt",
+      "APPROVED": "Đã duyệt",
+      "CANCELLED": "Đã hủy",
+      "SUPERSEDED": "Đã thay thế"
+    },
     "laneAttemptKinds": {
       "HELD": "Bị giữ",
       "SEAL_MISMATCH": "Sai seal",
@@ -905,6 +913,72 @@
         "RESOLVED_OUT": "Đã gate-out",
         "DISMISSED": "Đã bỏ"
       }
+    }
+  },
+  "vesselPlans": {
+    "tableLabel": "Bảng kế hoạch tàu, mới nhất trước",
+    "loading": "Đang tải danh sách kế hoạch tàu…",
+    "switching": "Đang tải theo bộ lọc mới…",
+    "error": "Không tải được danh sách kế hoạch tàu.",
+    "empty": "Chưa có kế hoạch tàu nào. Kế hoạch được tạo khi import danh sách dỡ/xếp ở Tàu/chuyến.",
+    "emptyFiltered": "Không có kế hoạch nào ở trạng thái này.",
+    "showAll": "Xem tất cả kế hoạch",
+    "toVesselVisits": "Mở Tàu/chuyến",
+    "partial": "Đang hiện {{shown}}/{{count}} kế hoạch",
+    "showMore": "Xem thêm",
+    "pause": "Tạm dừng cập nhật",
+    "resume": "Tiếp tục",
+    "dash": "—",
+    "filter": {
+      "label": "Lọc theo trạng thái",
+      "all": "Tất cả",
+      "dang-tao": "Đang tạo gợi ý",
+      "cho-duyet": "Chờ duyệt",
+      "da-duyet": "Đã duyệt",
+      "da-huy": "Đã hủy",
+      "da-thay": "Đã thay thế"
+    },
+    "columns": {
+      "code": "Mã kế hoạch",
+      "visit": "Chuyến",
+      "status": "Trạng thái",
+      "orders": "Số lệnh",
+      "kinds": "Dỡ / xếp",
+      "createdAt": "Giờ tạo"
+    },
+    "kindsValue": "{{discharge}} / {{load}}",
+    "detail": {
+      "headerLabel": "Thông tin kế hoạch",
+      "visit": "Chuyến {{visit}}",
+      "computing": "Đang tạo gợi ý vị trí…",
+      "computingLimit": "Tối đa 120 giây",
+      "fallback": "Bộ tối ưu không trả kết quả trong 120 giây. Kế hoạch dùng luật dự phòng.",
+      "viewOnMap": "Xem trên sơ đồ bãi",
+      "loading": "Đang tải kế hoạch…",
+      "loadError": "Không tải được kế hoạch.",
+      "notFound": "Không tìm thấy kế hoạch này.",
+      "backToList": "Về danh sách kế hoạch tàu",
+      "computingOverdue": "Đã quá 120 giây, MIS đang áp dụng luật dự phòng…"
+    },
+    "summary": {
+      "label": "Tóm tắt kế hoạch",
+      "orders": "Số lệnh",
+      "edited": "Đã sửa tay",
+      "fallback": "Nguồn dự phòng",
+      "warnings": "Cảnh báo"
+    },
+    "items": {
+      "tableLabel": "Bảng lệnh của kế hoạch, theo thứ tự kế hoạch",
+      "columns": {
+        "code": "Mã lệnh",
+        "kind": "Loại",
+        "container": "Container",
+        "target": "Ô đích",
+        "source": "Nguồn",
+        "status": "Trạng thái lệnh",
+        "issue": "Vấn đề"
+      },
+      "empty": "Kế hoạch chưa có lệnh nào."
     }
   },
   "vesselVisits": {
@@ -1309,7 +1383,12 @@
       "openedAt": "Mở lúc",
       "openContainer": "Mở container",
       "viewVisit": "Xem lượt xe",
-      "laneError": "Không tải được mục ở làn cổng và cảnh báo mở."
+      "laneError": "Không tải được mục ở làn cổng và cảnh báo mở.",
+      "planGroup": "Kế hoạch chờ duyệt",
+      "planListLabel": "Kế hoạch tàu chờ duyệt",
+      "planOrders": "Số lệnh",
+      "updatedAt": "Cập nhật lúc",
+      "viewPlan": "Xem kế hoạch"
     }
   },
   "yardBlock": {
@@ -1526,6 +1605,20 @@
       "SEAL_MISMATCH": "Sai seal",
       "CONTAINER_MISMATCH": "Sai số container",
       "HC_VIOLATION": "Vi phạm ràng buộc cứng"
+    },
+    "plan": {
+      "legend": "Ô giữ chỗ của kế hoạch {{code}}",
+      "otherBlocks": "Kế hoạch còn ô ở:",
+      "error": "Không tải được kế hoạch {{code}}",
+      "bayLabel": "{{label}}, có ô giữ chỗ của kế hoạch {{code}}",
+      "cellLabel": "{{label}}, ô giữ chỗ của kế hoạch {{code}}",
+      "tableMark": "Kế hoạch {{code}}",
+      "forbidden": "Bạn không có quyền xem kế hoạch {{code}}",
+      "notFound": "Không tìm thấy kế hoạch {{code}}",
+      "computing": "Kế hoạch {{code}} đang tạo gợi ý vị trí, chưa có ô giữ chỗ.",
+      "cancelled": "Kế hoạch {{code}} đã hủy, không còn ô giữ chỗ.",
+      "superseded": "Kế hoạch {{code}} đã được thay thế, không còn ô giữ chỗ.",
+      "noTargets": "Kế hoạch {{code}} chưa có ô giữ chỗ."
     }
   },
   "containers": {

@@ -4,6 +4,8 @@ import { useTranslation } from 'react-i18next'
 
 import { CELL_STATE_CLASSES } from '@/features/yard-block/cell-styles'
 import { clampPosition, gridKeyAction } from '@/features/yard-block/grid-nav'
+import { isPlanCell } from '@/features/vessel-plans/rules'
+import { PLAN_CELL_CLASS } from '@/features/yard-block/plan-highlight'
 import { cellAt, cellLabel, serialOf, type Section, type SectionCell } from '@/features/yard-block/rules'
 import { cellParam, type CellPosition } from '@/features/yard-block/search'
 import { cn } from '@/lib/utils'
@@ -21,6 +23,10 @@ import { cn } from '@/lib/utils'
 // Trạng thái container chỉ hiện ở huy hiệu góc ô (bát giác "Bị giữ", tam giác "Cảnh báo"); đang
 // chọn là viền trong 3px + tab dấu tích (focus là outline ngoài, nên thấy được cả hai). Lưới dựng
 // sẵn từ rules.ts `buildSection`, nên không có container lơ lửng hay hai container một ô.
+//
+// `?ke-hoach=` (story 6.2 phần B): ô đích của kế hoạch đang giữ chỗ cho một lệnh của kế hoạch mang
+// `data-plan` và viền tô (plan-highlight.ts); tên đọc thêm vế "ô giữ chỗ của kế hoạch KH-…". Ô đích đã
+// có container, đã nhả hay đang giữ cho lệnh khác thì không tô.
 
 interface BaySectionProps {
   section: Section
@@ -29,9 +35,11 @@ interface BaySectionProps {
   selected: CellPosition | null
   onSelect: (position: CellPosition) => void
   busy?: boolean
+  /** Kế hoạch đang tô (`?ke-hoach=`): mã, mã các ô đích của kế hoạch trong bay này, mã các lệnh. */
+  plan?: { code: string; slots: ReadonlySet<string>; orders: ReadonlySet<string> }
 }
 
-export function BaySection({ section, code, bay, selected, onSelect, busy = false }: BaySectionProps) {
+export function BaySection({ section, code, bay, selected, onSelect, busy = false, plan }: BaySectionProps) {
   const { t } = useTranslation()
   const hintId = useId()
   const cells = useRef(new Map<string, HTMLDivElement>())
@@ -100,6 +108,8 @@ export function BaySection({ section, code, bay, selected, onSelect, busy = fals
                 const cell = cellAt(section, { row, tier })
                 const isSelected = selected !== null && selected.row === row && selected.tier === tier
                 const key = cellParam({ row, tier })
+                const planned = plan !== undefined && isPlanCell(cell, plan.slots, plan.orders)
+                const label = cellLabel(t, cell, isSelected)
                 return (
                   <CellView
                     key={key}
@@ -111,7 +121,8 @@ export function BaySection({ section, code, bay, selected, onSelect, busy = fals
                     colIndex={row + 1}
                     selected={isSelected}
                     tabStop={focus.row === row && focus.tier === tier}
-                    label={cellLabel(t, cell, isSelected)}
+                    planned={planned}
+                    label={planned && plan ? t('yardBlock.plan.cellLabel', { label, code: plan.code }) : label}
                     onFocus={() => setCursor({ row, tier })}
                     onClick={() => onSelect({ row, tier })}
                   />
@@ -133,13 +144,15 @@ interface CellViewProps {
   colIndex: number
   selected: boolean
   tabStop: boolean
+  /** Ô đích của kế hoạch đang tô. */
+  planned: boolean
   label: string
   onFocus: () => void
   onClick: () => void
   ref: (element: HTMLDivElement | null) => void
 }
 
-function CellView({ cell, colIndex, selected, tabStop, label, onFocus, onClick, ref }: CellViewProps) {
+function CellView({ cell, colIndex, selected, tabStop, planned, label, onFocus, onClick, ref }: CellViewProps) {
   const { t } = useTranslation()
   const container = cell.state === 'occupied' ? cell.container : null
   const held = container?.held ?? false
@@ -156,11 +169,13 @@ function CellView({ cell, colIndex, selected, tabStop, label, onFocus, onClick, 
       data-cell={cellParam(cell.at)}
       data-state={cell.state}
       data-selected={selected || undefined}
+      data-plan={planned ? 'true' : undefined}
       onFocus={onFocus}
       onClick={onClick}
       className={cn(
         'relative flex h-[58px] min-w-0 cursor-pointer items-center justify-center rounded-md px-1 select-none',
         CELL_STATE_CLASSES[cell.state],
+        planned && PLAN_CELL_CLASS,
       )}
     >
       <span aria-hidden="true" className="min-w-0 truncate">

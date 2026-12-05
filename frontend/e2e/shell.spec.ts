@@ -41,6 +41,7 @@ const common = JSON.parse(
       | 'hang-doi'
       | 'luot-xe'
       | 'luot-xe-cong'
+      | 'ke-hoach-tau'
       | 'da-xu-ly'
       | 'tra-cuu-container'
       | 'chon-lan',
@@ -104,7 +105,9 @@ const SCREEN_ROLES: Record<Screen | WideScreen, readonly RoleKey[]> = {
   'bao-cao': ['MANAGER'],
 }
 const SCREEN_KEYS = Object.keys(SCREEN_ROLES) as (Screen | WideScreen)[]
-/** Vai trò có mục "Hàng đợi" (D5, story 4.4 phần B) ngay sau màn đầu "Tổng quan bãi". */
+/** Vai trò có mục "Kế hoạch tàu" (D3, story 6.2 phần B) ngay sau màn đầu "Tổng quan bãi"; Quản lý không có. */
+const VESSEL_PLAN_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN']
+/** Vai trò có mục "Hàng đợi" (D5, story 4.4 phần B) sau màn đầu "Tổng quan bãi" (và "Kế hoạch tàu"). */
 const QUEUE_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 /** Vai trò có mục "Lượt xe" (D6, story 5.10 phần B) ngay sau "Hàng đợi". */
 const TRUCK_VISIT_MONITOR_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
@@ -134,6 +137,7 @@ function navLabels(role: RoleKey, width: number): string[] {
       common.shell.screens['tra-cuu-container'],
     )
   }
+  if (VESSEL_PLAN_ROLES.includes(role)) labels.push(common.shell.screens['ke-hoach-tau'])
   if (QUEUE_ROLES.includes(role)) labels.push(common.shell.screens['hang-doi'])
   if (TRUCK_VISIT_MONITOR_ROLES.includes(role)) labels.push(common.shell.screens['luot-xe-cong'])
   if (CONTAINER_ROLES.includes(role)) labels.push(common.shell.screens.container)

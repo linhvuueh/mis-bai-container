@@ -345,10 +345,10 @@ test('mở màn: 3 lệnh đúng thứ tự máy chủ, đủ 8 cột; "Chưa c�
   await page.goto('/hang-doi')
   await expect(heading(page)).toHaveText(screens['hang-doi'])
   await expect(page).toHaveTitle(new RegExp(`^${screens['hang-doi']}`))
-  // Mục "Hàng đợi" ngay sau "Tổng quan bãi", đang chọn.
+  // Mục "Hàng đợi" sau "Tổng quan bãi" và "Kế hoạch tàu" (D3, story 6.2 phần B), đang chọn.
   const navLinks = mainNav(page).getByRole('link')
-  await expect(navLinks.nth(1)).toHaveText(screens['hang-doi'])
-  await expect(navLinks.nth(1)).toHaveAttribute('aria-current', 'page')
+  await expect(navLinks.nth(2)).toHaveText(screens['hang-doi'])
+  await expect(navLinks.nth(2)).toHaveAttribute('aria-current', 'page')
 
   await expect(codes(page)).toHaveText(codesOf(sampleItems()))
   expect(new URL(requests[0].url()).searchParams.get('limit')).toBe('200')

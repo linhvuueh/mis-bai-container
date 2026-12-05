@@ -3,6 +3,8 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { BayFillOut } from '@/client'
+import { isPlanBay } from '@/features/vessel-plans/rules'
+import { PLAN_BAY_CLASS } from '@/features/yard-block/plan-highlight'
 import { bayLabel } from '@/features/yard-block/rules'
 import { blockSearchOf, type BlockSearch } from '@/features/yard-block/search'
 import { fillStep, STEP_CLASSES } from '@/features/yard-overview/rules'
@@ -19,6 +21,9 @@ import { cn } from '@/lib/utils'
 // Hẹp hơn độ rộng tối thiểu (mỗi bay 16px) thì dải cuộn ngang trong khung riêng (có
 // `data-scroll-restoration-id` để router khôi phục vị trí cuộn khi Back).
 //
+// `?ke-hoach=` (story 6.2 phần B): bay có ô đích của kế hoạch và còn ô giữ chỗ mang `data-plan` và viền
+// tô (plan-highlight.ts), tên đọc thêm vế "có ô giữ chỗ của kế hoạch KH-…".
+//
 // Bay giữ điểm dừng Tab được nhớ theo mục lịch sử (`__TSR_key` của router): Back từ mặt cắt bay 3
 // về dải thì điểm dừng vẫn ở bay 3, không về bay 1. Mục mới (vào từ D1, breadcrumb) bắt đầu ở bay 1.
 
@@ -30,9 +35,11 @@ interface BayStripProps {
   bays: readonly BayFillOut[]
   search: BlockSearch
   busy?: boolean
+  /** Kế hoạch đang tô (`?ke-hoach=`): mã và các bay có ô đích của kế hoạch trong block. */
+  plan?: { code: string; bays: ReadonlySet<number> }
 }
 
-export function BayStrip({ code, bays, search, busy = false }: BayStripProps) {
+export function BayStrip({ code, bays, search, busy = false, plan }: BayStripProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const hintId = useId()
@@ -101,6 +108,8 @@ export function BayStrip({ code, bays, search, busy = false }: BayStripProps) {
             {bays.map((bay) => {
               const step = fillStep(bay.fill_percent)
               const labelled = bay.bay === 1 || bay.bay % 5 === 0
+              const planned = plan !== undefined && isPlanBay(bay, plan.bays)
+              const label = bayLabel(t, bay)
               return (
                 <li key={bay.bay} className="flex min-w-4 flex-1 flex-col items-center gap-1">
                   <Link
@@ -112,13 +121,18 @@ export function BayStrip({ code, bays, search, busy = false }: BayStripProps) {
                     params={{ code, bay: String(bay.bay) }}
                     search={blockSearchOf(search)}
                     tabIndex={bay.bay === tabStop ? 0 : -1}
-                    aria-label={bayLabel(t, bay)}
+                    aria-label={planned && plan ? t('yardBlock.plan.bayLabel', { label, code: plan.code }) : label}
                     data-bay={bay.bay}
                     data-step={step}
                     data-reserved={bay.reserved > 0 || undefined}
+                    data-plan={planned ? 'true' : undefined}
                     onFocus={() => setActive(bay.bay)}
                     onPointerEnter={() => setPointed(bay.bay)}
-                    className={cn('relative block h-16 w-full rounded-sm border', STEP_CLASSES[step])}
+                    className={cn(
+                      'relative block h-16 w-full rounded-sm border',
+                      STEP_CLASSES[step],
+                      planned && PLAN_BAY_CLASS,
+                    )}
                   >
                     {bay.reserved > 0 && (
                       <span

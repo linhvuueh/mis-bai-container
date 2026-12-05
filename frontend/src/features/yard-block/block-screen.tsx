@@ -8,10 +8,13 @@ import { Freshness } from '@/components/ui/freshness'
 import { AppShell } from '@/features/shell/app-shell'
 import { screenWidth } from '@/features/shell/screens'
 import { X1 } from '@/features/shell/x1'
+import { planBays } from '@/features/vessel-plans/rules'
 import { BayStrip, BayStripSkeleton } from '@/features/yard-block/bay-strip'
 import { BayTable } from '@/features/yard-block/bay-table'
 import { YardBreadcrumb } from '@/features/yard-block/breadcrumb'
 import { LoadError } from '@/features/yard-block/load-error'
+import { highlightedPlan, usePlanMapState } from '@/features/yard-block/plan-highlight'
+import { PlanNote } from '@/features/yard-block/plan-note'
 import { isNotFound, useYardBlock } from '@/features/yard-block/queries'
 import type { BlockSearch } from '@/features/yard-block/search'
 import { HeatmapLegend } from '@/features/yard-overview/heatmap'
@@ -26,6 +29,10 @@ import type { Me } from '@/lib/me'
 // Dữ liệu: GET /api/yard/blocks/{code}, poll 3 giây qua `usePolledQuery`. Lần đầu là skeleton; lần
 // đầu lỗi là thông điệp kèm "Thử lại"; 404 (block không có trong bãi) là X1 "không tìm thấy". Màn
 // chỉ đọc: không có nút ghi nào (Epic 4 thêm "Sửa tồn bãi", "Dời container").
+//
+// `?ke-hoach=KH-…` (story 6.2 phần B, plan-highlight.ts, plan-note.tsx): đọc kế hoạch một lần; kế
+// hoạch chờ duyệt hay đã duyệt thì tô các bay của block có ô đích của kế hoạch và còn ô giữ chỗ
+// (`data-plan`, ở cả dải bay và bảng bay), kèm dòng chú thích và link block khác.
 
 export function BlockScreen({ me, code, search }: { me: Me; code: string; search: BlockSearch }) {
   const { t } = useTranslation()
@@ -33,6 +40,9 @@ export function BlockScreen({ me, code, search }: { me: Me; code: string; search
   const block = useYardBlock(code)
   const data = block.data
   const tableView = search['xem-bay'] === 'bang'
+  const planState = usePlanMapState(search['ke-hoach'])
+  const plan = highlightedPlan(planState)
+  const planHighlight = plan ? { code: plan.code, bays: planBays(plan.items, code) } : undefined
 
   if (isNotFound(block.error)) return <X1 kind="notFound" me={me} />
 
@@ -72,13 +82,32 @@ export function BlockScreen({ me, code, search }: { me: Me; code: string; search
         {block.loading ? t('yardBlock.loading') : ''}
       </p>
 
+      {planState && <PlanNote state={planState} block={code} search={search} />}
+
       {block.error ? (
         <LoadError message={t('yardBlock.error')} error={block.error} retrying={block.refreshing} onRetry={block.refresh} />
       ) : tableView ? (
-        <BayTable code={code} bays={data?.bays ?? []} search={search} loading={block.loading} busy={block.refreshing} />
+        <BayTable
+          code={code}
+          bays={data?.bays ?? []}
+          search={search}
+          loading={block.loading}
+          busy={block.refreshing}
+          plan={planHighlight}
+        />
       ) : (
         <section aria-label={t('yardBlock.strip.heading')} className="flex flex-col gap-3">
-          {data ? <BayStrip code={code} bays={data.bays} search={search} busy={block.refreshing} /> : <BayStripSkeleton />}
+          {data ? (
+            <BayStrip
+              code={code}
+              bays={data.bays}
+              search={search}
+              busy={block.refreshing}
+              plan={planHighlight}
+            />
+          ) : (
+            <BayStripSkeleton />
+          )}
           <HeatmapLegend filtered={false}>
             <p className="label flex items-center gap-1.5 text-muted-foreground" data-slot="bay-reserved-legend">
               <span aria-hidden="true" className="relative h-4 w-3 shrink-0 rounded-sm border border-muted-foreground bg-heatmap-0">

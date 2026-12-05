@@ -310,9 +310,11 @@ test('Điều độ: mục "Lượt xe" sau "Hàng đợi"; bảng 3 dòng, chip
   })
   await page.goto('/bai')
   const links = mainNav(page).getByRole('link')
-  await expect(links.nth(1)).toHaveText(screens['hang-doi'])
-  await expect(links.nth(2)).toHaveText(screens['luot-xe-cong'])
-  await links.nth(2).click()
+  // "Kế hoạch tàu" (D3, story 6.2 phần B) ngay sau "Tổng quan bãi", rồi "Hàng đợi", "Lượt xe".
+  await expect(links.nth(1)).toHaveText(screens['ke-hoach-tau'])
+  await expect(links.nth(2)).toHaveText(screens['hang-doi'])
+  await expect(links.nth(3)).toHaveText(screens['luot-xe-cong'])
+  await links.nth(3).click()
 
   await expect(page).toHaveURL(/\/luot-xe-cong$/)
   await expect(heading(page)).toHaveText(screens['luot-xe-cong'])

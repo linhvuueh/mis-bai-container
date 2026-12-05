@@ -232,6 +232,11 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
           kind: t('audit.laneAttemptKinds', { returnObjects: true }) as LabelMap,
         },
       },
+      // Nhật ký kế hoạch tàu (story 6.1, 6.2): `VESSEL_PLAN_STATUS` ghi trạng thái trước/sau là mã
+      // (COMPUTING, PENDING_APPROVAL…); hiện nhãn tiếng Việt như D3.
+      VesselPlan: {
+        values: { status: t('audit.planStatuses', { returnObjects: true }) as LabelMap },
+      },
       // Cảnh báo của container (story 5.5 phần A): `ALERT_OPEN`, `ALERT_RESOLVE` ghi id, loại cảnh báo
       // và câu. `kind` cũng là loại hàng ở nhật ký import container: nhãn trường trung tính ("Loại"), mã
       // không phải loại cảnh báo giữ nguyên.

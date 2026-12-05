@@ -73,9 +73,9 @@ describe('navItemsFor', () => {
     }
   })
 
-  test('Điều độ/Quản trị: "Hàng đợi" ngay sau "Tổng quan bãi", rồi "Lượt xe" (D6); mục Quản trị (gồm D8) như cũ', () => {
-    assert.deepEqual(navPaths('DISPATCHER_ADMIN', true), ['/bai', '/hang-doi', '/luot-xe-cong', '/container', '/nhat-ky', '/quan-tri/tau-chuyen'])
-    assert.equal(navItemsFor('DISPATCHER_ADMIN', true)[5].prefix, '/quan-tri')
+  test('Điều độ/Quản trị: "Kế hoạch tàu" (D3) ngay sau "Tổng quan bãi", rồi "Hàng đợi", "Lượt xe" (D6); mục Quản trị (gồm D8) như cũ', () => {
+    assert.deepEqual(navPaths('DISPATCHER_ADMIN', true), ['/bai', '/ke-hoach-tau', '/hang-doi', '/luot-xe-cong', '/container', '/nhat-ky', '/quan-tri/tau-chuyen'])
+    assert.equal(navItemsFor('DISPATCHER_ADMIN', true)[6].prefix, '/quan-tri')
   })
 
   test('Lái RTG: một mục "Cabin RTG" ở mọi độ rộng (nav-pill của top bar khi rộng)', () => {
@@ -168,7 +168,7 @@ describe('trang riêng "Chọn ô mới" (story 4.7 phần C)', () => {
     for (const role of ROLES) assert.equal(canOpen('retarget', role), role === 'DISPATCHER_ADMIN', role)
     for (const role of ROLES) assert.equal(canOpen('/bai', role), canView('/bai', role), role)
     assert.equal(screenForPath('/lenh/L-000001/chon-o'), null)
-    assert.deepEqual(navPaths('DISPATCHER_ADMIN', true), ['/bai', '/hang-doi', '/luot-xe-cong', '/container', '/nhat-ky', '/quan-tri/tau-chuyen'])
+    assert.deepEqual(navPaths('DISPATCHER_ADMIN', true), ['/bai', '/ke-hoach-tau', '/hang-doi', '/luot-xe-cong', '/container', '/nhat-ky', '/quan-tri/tau-chuyen'])
   })
 })
 
@@ -199,6 +199,29 @@ describe('D6 /luot-xe-cong (story 5.10 phần B)', () => {
   test('không phải màn đầu của vai trò nào', () => {
     for (const role of ROLES) {
       for (const wide of [true, false]) assert.notEqual(homePathFor(user(role), wide), '/luot-xe-cong', `${role} ${wide}`)
+    }
+  })
+})
+
+describe('D3 /ke-hoach-tau (story 6.2 phần B)', () => {
+  test('chỉ Điều độ/Quản trị xem được và có mục menu; Quản lý và vai trò khác thì không', () => {
+    for (const role of ROLES) {
+      assert.equal(canView('/ke-hoach-tau', role), role === 'DISPATCHER_ADMIN', role)
+      assert.equal(canOpen('/ke-hoach-tau', role), canView('/ke-hoach-tau', role), role)
+      for (const wide of [true, false]) {
+        assert.equal(navPaths(role, wide).includes('/ke-hoach-tau'), role === 'DISPATCHER_ADMIN', `${role} ${wide}`)
+      }
+    }
+  })
+
+  test('mục "Kế hoạch tàu" mang nhãn riêng; chi tiết /ke-hoach-tau/<mã> thuộc D3; không phải màn đầu', () => {
+    const item = navItemsFor('DISPATCHER_ADMIN', true).find((entry) => entry.to === '/ke-hoach-tau')
+    assert.equal(item?.labelKey, 'shell.screens.ke-hoach-tau')
+    assert.equal(item?.prefix, '/ke-hoach-tau')
+    assert.equal(screenForPath('/ke-hoach-tau'), '/ke-hoach-tau')
+    assert.equal(screenForPath('/ke-hoach-tau/KH-000012'), '/ke-hoach-tau')
+    for (const role of ROLES) {
+      for (const wide of [true, false]) assert.notEqual(homePathFor(user(role), wide), '/ke-hoach-tau', `${role} ${wide}`)
     }
   })
 })
