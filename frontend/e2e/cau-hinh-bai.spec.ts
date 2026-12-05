@@ -857,6 +857,7 @@ test('Quản lý: có mục "Quản trị", D9 chỉ xem (không nút nạp, kh�
   await expect(mainNav(page).getByRole('link')).toHaveText([
     screens.bai,
     screens['hang-doi'],
+    screens['luot-xe-cong'],
     screens.container,
     screens['bao-cao'],
     screens['nhat-ky'],

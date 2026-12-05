@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Box, ListPlus, Map as MapIcon, Pause, Play, Plus, RefreshCw, Rows3 } from 'lucide-react'
+import { ArrowRight, Box, ListPlus, Map as MapIcon, Pause, Play, Plus, RefreshCw, Rows3, Truck } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -56,8 +56,8 @@ import { cn } from '@/lib/utils'
 //   thì giữ danh sách cũ (dòng độ mới báo cũ); trống là "Không có mục cần xử lý.".
 // - Story 5.5 phần B: sau các nhóm lệnh là hai nhóm từ GET /api/attention/lane-and-alerts (poll 3 giây,
 //   cùng nút tạm dừng), nhóm trống thì ẩn, mỗi mục đúng một hành động:
-//   - "Ở làn cổng": chip loại lần thử, mã lượt · làn, container, giờ mở; "Mở container" (D7). Story 5.10
-//     đổi hành động này thành "Xem lượt xe".
+//   - "Ở làn cổng": chip loại lần thử, mã lượt · làn, container, giờ mở; "Xem lượt xe" (chi tiết D6
+//     /luot-xe-cong/<mã LX>, story 5.10 phần B).
 //   - "Cảnh báo mở": chip theo `kind_label`, container, nội dung, giờ mở; "Gỡ cảnh báo" (khối lý do ngay
 //     trong thẻ, dùng lại `AlertResolveAction`; gỡ xong thì dải trên nhóm và nhóm tải lại) khi gỡ được và
 //     có quyền, còn lại "Mở container".
@@ -364,7 +364,18 @@ function OpenContainerLink({ number }: { number: string }) {
   )
 }
 
-/** Thẻ "Ở làn cổng": chip loại lần thử, mã lượt · làn, container, giờ mở, "Mở container". */
+/** Link "Xem lượt xe" (chi tiết D6 của mã lượt). */
+function ViewVisitLink({ code }: { code: string }) {
+  const { t } = useTranslation()
+  return (
+    <Link to="/luot-xe-cong/$code" params={{ code }} data-slot="attention-action" className={TEXT_LINK}>
+      <Truck aria-hidden="true" className="size-4" />
+      {t('yardOverview.attention.viewVisit')}
+    </Link>
+  )
+}
+
+/** Thẻ "Ở làn cổng": chip loại lần thử, mã lượt · làn, container, giờ mở, "Xem lượt xe". */
 function LaneCard({ row }: { row: LaneAttentionRow }) {
   const { t } = useTranslation()
   const chip = laneKindChip(row)
@@ -388,7 +399,7 @@ function LaneCard({ row }: { row: LaneAttentionRow }) {
           {formatTime(row.created_at)}
         </dd>
       </dl>
-      <OpenContainerLink number={row.container_number} />
+      <ViewVisitLink code={row.truck_visit_code} />
     </li>
   )
 }

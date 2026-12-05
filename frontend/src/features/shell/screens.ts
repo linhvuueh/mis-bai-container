@@ -55,8 +55,8 @@ export const SCREENS = {
   '/giao-dich': { titleKey: 'shell.screens.giao-dich', roles: ['CUSTOMER'], width: 'page', nested: true },
   // K3 · Lượt xe (story 3.3), mục thứ hai của Khách hàng ("Giao dịch · Lượt xe"): danh sách /luot-xe
   // (đọc `list_gate_transactions`) và một lượt /luot-xe/<mã LX> (trang con, `nested`; đọc
-  // `get_truck_visit`). Hai API còn cho GATE, Điều độ/Quản trị, Quản lý, nhưng màn của họ (D6) ở
-  // epic sau.
+  // `get_truck_visit`). Hai API còn cho GATE, Điều độ/Quản trị, Quản lý, nhưng màn của Điều độ/Quản trị
+  // và Quản lý là D6 (/luot-xe-cong); GATE chưa có màn lượt xe.
   '/luot-xe': { titleKey: 'shell.screens.luot-xe', roles: ['CUSTOMER'], width: 'page', nested: true },
   // G6 · Import cờ hải quan (story 3.5 phần B), mục đầu của GATE trên máy tính và màn đầu của GATE từ
   // 1024px (`ROLE_HOMES`): cùng luồng với D8, khóa vào loại `CUSTOMS_STATUS`. API import
@@ -107,6 +107,17 @@ export const SCREENS = {
   // chỉ xem). API `list_work_order_queue` còn cho GATE và Lái RTG, nhưng màn của Lái RTG là cabin R1 và
   // GATE chưa có màn hàng đợi. Lọc RTG nằm trong URL (`?rtg=`). Không phải màn đầu.
   '/hang-doi': { titleKey: 'shell.screens.hang-doi', roles: ['DISPATCHER_ADMIN', 'MANAGER'], width: 'full' },
+  // D6 · Lượt xe (story 5.10 phần B), ngay sau "Hàng đợi" (thứ tự UX: Tổng quan bãi · Hàng đợi · Lượt
+  // xe · …): danh sách /luot-xe-cong (đọc `list_truck_visits_monitor`, lọc `?trang-thai=`) và chi tiết
+  // /luot-xe-cong/<mã LX> (trang con, `nested`; đọc `get_truck_visit_monitor`). Cùng vai trò với hai dòng
+  // đó của ma trận quyền; Quản lý chỉ xem, máy chủ che biển số và ẩn tài xế, ảnh. Tách khỏi /luot-xe của
+  // Khách hàng (K3) để quyền và màn không chồng nhau; cùng nhãn "Lượt xe" vì mỗi vai trò chỉ thấy một mục.
+  '/luot-xe-cong': {
+    titleKey: 'shell.screens.luot-xe-cong',
+    roles: ['DISPATCHER_ADMIN', 'MANAGER'],
+    width: 'full',
+    nested: true,
+  },
   // D7 · Container (story 2.9): danh sách /container và trang một số /container/<số> (`nested`).
   // Chỉ Điều độ/Quản trị và Quản lý (API `list_containers`, `get_container` còn cho GATE, nhưng
   // màn của GATE là G5 /tra-cuu-container). Ô tìm ở top bar chỉ hiện với vai trò xem được màn này.

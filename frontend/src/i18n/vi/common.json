@@ -100,6 +100,7 @@
       "cabin": "Cabin RTG",
       "bai": "Tổng quan bãi",
       "hang-doi": "Hàng đợi",
+      "luot-xe-cong": "Lượt xe",
       "container": "Container",
       "bao-cao": "Báo cáo",
       "nhat-ky": "Nhật ký",
@@ -810,6 +811,89 @@
       "company": "Doanh nghiệp"
     }
   },
+  "truckVisitMonitor": {
+    "tableLabel": "Bảng lượt xe, mới nhất trước",
+    "loading": "Đang tải danh sách lượt xe…",
+    "switching": "Đang tải theo bộ lọc mới…",
+    "error": "Không tải được danh sách lượt xe.",
+    "empty": "Chưa có lượt xe nào.",
+    "emptyFiltered": "Không có lượt xe nào ở trạng thái này.",
+    "showAll": "Xem tất cả lượt xe",
+    "partial": "Đang hiện {{shown}}/{{count}} lượt xe",
+    "showMore": "Xem thêm",
+    "pause": "Tạm dừng cập nhật",
+    "resume": "Tiếp tục",
+    "filter": {
+      "label": "Lọc theo trạng thái",
+      "all": "Tất cả",
+      "dang-trong-cang": "Đang trong cảng",
+      "da-ra-cong": "Đã ra cổng",
+      "cho-xe": "Chờ xe"
+    },
+    "columns": {
+      "code": "Mã lượt",
+      "kind": "Loại",
+      "container": "Container",
+      "company": "Doanh nghiệp",
+      "lanes": "Làn vào / ra",
+      "gatedInAt": "Giờ vào cổng",
+      "dwell": "Thời gian trong cảng",
+      "status": "Trạng thái"
+    },
+    "statuses": {
+      "APPROVED": "Chờ xe",
+      "GATE_IN_PENDING": "Đang xin ô",
+      "GATED_IN": "Đang trong cảng",
+      "GATED_OUT": "Đã ra cổng"
+    },
+    "waiting": "Đang chờ ở làn",
+    "detail": {
+      "code": "Mã lượt",
+      "loading": "Đang tải lượt xe…",
+      "loadError": "Không tải được lượt xe.",
+      "notFound": "Không tìm thấy lượt xe này.",
+      "backToList": "Về danh sách lượt xe",
+      "transaction": "Giao dịch",
+      "transactionCode": "Mã giao dịch",
+      "vessel": "Chuyến",
+      "gate": "Cổng",
+      "laneIn": "Làn vào",
+      "laneOut": "Làn ra",
+      "gatedOutAt": "Giờ ra cổng",
+      "personal": "Dữ liệu cá nhân",
+      "plate": "Biển số",
+      "plateMasked": "Đã che theo quyền của bạn",
+      "driver": "Tài xế",
+      "photos": "Ảnh",
+      "hidden": "Ẩn với vai trò của bạn"
+    },
+    "photos": {
+      "listLabel": "Ảnh của lượt xe",
+      "view": "Xem ảnh",
+      "hide": "Ẩn ảnh",
+      "loadError": "Không tải được ảnh.",
+      "sources": {
+        "CAMERA": "Camera",
+        "LIBRARY": "Thư viện"
+      }
+    },
+    "attempts": {
+      "heading": "Các lần thử ở làn",
+      "tableLabel": "Các lần thử ở làn, mới nhất trước",
+      "empty": "Chưa có lần thử nào.",
+      "kind": "Loại",
+      "lane": "Làn",
+      "status": "Trạng thái",
+      "openedAt": "Giờ mở",
+      "closedAt": "Giờ đóng",
+      "statuses": {
+        "OPEN": "Đang chờ",
+        "RESOLVED_IN": "Đã gate-in",
+        "RESOLVED_OUT": "Đã gate-out",
+        "DISMISSED": "Đã bỏ"
+      }
+    }
+  },
   "vesselVisits": {
     "tableLabel": "Bảng chuyến, ETA sớm trước",
     "columns": {
@@ -1207,6 +1291,7 @@
       "alertListLabel": "Cảnh báo mở",
       "openedAt": "Mở lúc",
       "openContainer": "Mở container",
+      "viewVisit": "Xem lượt xe",
       "laneError": "Không tải được mục ở làn cổng và cảnh báo mở."
     }
   },

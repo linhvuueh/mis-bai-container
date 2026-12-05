@@ -84,6 +84,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       laneGroup: string
       alertGroup: string
       openContainer: string
+      viewVisit: string
       laneError: string
     }
   }
@@ -513,6 +514,7 @@ test('Quản lý đăng nhập vào /bai, xem được, không có nút ghi; men
   await expect(mainNav(page).getByRole('link')).toHaveText([
     common.shell.screens.bai,
     common.shell.screens['hang-doi'],
+    common.shell.screens['luot-xe-cong'],
     common.shell.screens.container,
     common.shell.screens['bao-cao'],
     common.shell.screens['nhat-ky'],
@@ -1472,7 +1474,7 @@ function alertAttentionJson(id: number, kind: 'SEAL_MISMATCH' | 'HC_VIOLATION') 
 const laneCards = (page: Page) => attentionPanel(page).locator('[data-slot="attention-lane-item"]')
 const alertCards = (page: Page) => attentionPanel(page).locator('[data-slot="attention-alert-item"]')
 
-test('Cần xử lý (Điều độ): nhóm "Ở làn cổng" (NO_FEASIBLE_SLOT, "Mở container") và "Cảnh báo mở" (SEAL_MISMATCH gỡ được, HC_VIOLATION "Mở container"); gỡ xong thì nhóm tải lại', async ({
+test('Cần xử lý (Điều độ): nhóm "Ở làn cổng" (NO_FEASIBLE_SLOT, "Xem lượt xe") và "Cảnh báo mở" (SEAL_MISMATCH gỡ được, HC_VIOLATION "Mở container"); gỡ xong thì nhóm tải lại', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
@@ -1503,7 +1505,9 @@ test('Cần xử lý (Điều độ): nhóm "Ở làn cổng" (NO_FEASIBLE_SLOT,
   await expect(lane.locator('[data-slot="attention-lane-title"]')).toHaveText('LX-000457 · Làn IN 3')
   await expect(lane.locator('[data-slot="attention-lane-container"]')).toHaveText('TCXU 075954 3')
   await expect(lane.getByRole('link')).toHaveCount(1)
-  await expect(lane.getByRole('link', { name: yo.attention.openContainer })).toHaveAttribute('href', '/container/TCXU0759543')
+  // Story 5.10 phần B: thẻ làn mở chi tiết D6 của lượt, không còn "Mở container".
+  await expect(lane.getByRole('link', { name: yo.attention.viewVisit })).toHaveAttribute('href', '/luot-xe-cong/LX-000457')
+  await expect(lane.getByRole('link', { name: yo.attention.openContainer })).toHaveCount(0)
 
   await expect(attentionPanel(page).getByRole('heading', { name: yo.attention.alertGroup, exact: true })).toBeVisible()
   await expect(alertCards(page)).toHaveCount(2)

@@ -373,6 +373,7 @@ test('mở Quản trị: /quan-tri/tai-khoan, h1 "Tài khoản" nhận focus, m�
   await expect(mainNav(page).getByRole('link')).toHaveText([
     common.shell.screens.bai,
     common.shell.screens['hang-doi'],
+    common.shell.screens['luot-xe-cong'],
     common.shell.screens.container,
     common.shell.screens['nhat-ky'],
     common.shell.groups['quan-tri'],
@@ -1463,6 +1464,7 @@ test('Điều độ/Quản trị tự đổi vai trò của mình sang Quản l�
   await expect(mainNav(page).getByRole('link')).toHaveText([
     common.shell.screens.bai,
     common.shell.screens['hang-doi'],
+    common.shell.screens['luot-xe-cong'],
     common.shell.screens.container,
     common.shell.screens['bao-cao'],
     common.shell.screens['nhat-ky'],

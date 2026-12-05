@@ -22,8 +22,8 @@ import { NO_RTG, queueAnnouncement, type AnnouncementWords, type PendingButton, 
 //
 // Story 5.5 phần B: hai nhóm sau các nhóm lệnh, từ GET /api/attention/lane-and-alerts (cũ nhất trước,
 // đúng thứ tự máy chủ): "Ở làn cổng" (lần thử ở làn còn mở; chip loại như "Xe đang chờ" của G2, hành
-// động "Mở container") và "Cảnh báo mở" (chip theo `kind_label`; "Gỡ cảnh báo" khi gỡ được và có quyền,
-// còn lại "Mở container"). Khóa dòng có tiền tố `lane-`/`alert-` để không trùng id lệnh.
+// động "Xem lượt xe" tới chi tiết D6, story 5.10 phần B) và "Cảnh báo mở" (chip theo `kind_label`;
+// "Gỡ cảnh báo" khi gỡ được và có quyền, còn lại "Mở container"). Khóa dòng có tiền tố `lane-`/`alert-` để không trùng id lệnh.
 
 /** Quyền "Chọn ô mới" (operation_id trong `me.permissions`): chỉ Điều độ/Quản trị. */
 export const RETARGET_WORK_ORDER = 'retarget_work_order'

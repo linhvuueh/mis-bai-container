@@ -239,8 +239,8 @@ describe('Ở làn cổng, Cảnh báo mở (story 5.5 phần B)', () => {
     assert.equal(attentionEmpty(0, 0, 1), false)
     assert.equal(attentionEmpty(2, 0, 0), false)
     assert.deepEqual(
-      ['laneGroup', 'alertGroup', 'openContainer'].map((key) => t(`yardOverview.attention.${key}`)),
-      ['Ở làn cổng', 'Cảnh báo mở', 'Mở container'],
+      ['laneGroup', 'alertGroup', 'openContainer', 'viewVisit'].map((key) => t(`yardOverview.attention.${key}`)),
+      ['Ở làn cổng', 'Cảnh báo mở', 'Mở container', 'Xem lượt xe'],
     )
   })
 })
