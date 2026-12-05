@@ -32,7 +32,14 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    LOCKED`. Lượt bận thì bị bỏ qua, không chờ, nên không có vòng chờ. Lượt bị một
    thao tác khác khóa (xác nhận lại, tải ảnh, bỏ khỏi danh sách...) thì vẫn `HELD` tới
    khi GATE xác nhận gate-in lại (lần đó đọc lại điều kiện giao sau khi lấy khóa
-   Container; READ COMMITTED thấy bản đã commit);
+   Container; READ COMMITTED thấy bản đã commit).
+   Story 5.8 phần A, gate-out (`gate.services.confirm_gate_out_core`): khóa lượt, rồi
+   các ảnh GatePhoto mới của lượt, rồi (xe lấy hàng, chỉ khi lệnh lấy ra đã `DONE`;
+   trạng thái lệnh đọc không khóa vì `DONE` là trạng thái cuối) khóa block của
+   container qua `operations.lock_container_facts`, rồi dòng Container (đọc điều kiện
+   giao, đổi `stage`): TruckVisit → GatePhoto → block → Container. "Cho xe chờ" ở làn
+   OUT (`hold_at_gate_out_core`) khóa lượt rồi block và Container theo cùng cách, rồi
+   thêm hoặc sửa dòng LaneAttempt của lượt đã khóa;
 1c. khóa dòng WorkOrder (`select_for_update`), nhiều dòng thì theo id tăng dần
    (`operations.services`, story 4.2 phần A; AD-28): trước khóa block. Lệnh mới tạo
    (chưa transaction nào khác thấy) không cần khóa. Lệnh có id chỉ biết sau khi kiểm

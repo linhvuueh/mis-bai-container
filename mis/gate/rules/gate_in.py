@@ -139,6 +139,14 @@ class LaneAttemptKind(StrEnum):
     PICKUP_NOT_DONE = "PICKUP_NOT_DONE"
 
 
+# "Xe đang chờ": loại lần thử mà dòng vừa `RESOLVED` còn hiện thêm (dòng "đổi sang
+# thành công" của UX-DR50): xe lấy hàng vừa vào cổng (`HELD`, story 5.7) hoặc vừa ra
+# cổng sau khi chờ ở làn OUT (`HELD`, `PICKUP_NOT_DONE`, story 5.8).
+RESOLVED_SHOWN_KINDS: frozenset[LaneAttemptKind] = frozenset(
+    {LaneAttemptKind.HELD, LaneAttemptKind.PICKUP_NOT_DONE},
+)
+
+
 class LaneAttemptStatus(StrEnum):
     """Trạng thái lần thử: `OPEN → RESOLVED` (gate-in/gate-out xong) `| DISMISSED`
     (GATE bỏ khỏi danh sách, story 5.5)."""
@@ -305,13 +313,21 @@ def clean_entry(
     )
 
 
+def clean_plate_no(raw: str | None) -> tuple[str, str | None]:
+    """(biển số đã làm sạch, câu lỗi hoặc None): bỏ khoảng trắng thừa, viết hoa, 1-15
+    ký tự in được. Dùng chung cho gate-in và gate-out (story 5.8: so với biển số lúc
+    gate-in sau cùng cách chuẩn hóa)."""
+    plate = _clean_text(raw).upper()
+    return plate, _text_problem(plate, PLATE_NO_MAX_LENGTH)
+
+
 def _clean_people(
     plate_no: str,
     driver_name: str,
     errors: FieldErrors,
 ) -> tuple[str, str]:
-    plate = _clean_text(plate_no).upper()
-    if problem := _text_problem(plate, PLATE_NO_MAX_LENGTH):
+    plate, problem = clean_plate_no(plate_no)
+    if problem:
         errors[PLATE_NO] = [problem]
     driver = _clean_text(driver_name)
     if problem := _text_problem(driver, DRIVER_NAME_MAX_LENGTH):

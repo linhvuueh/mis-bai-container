@@ -84,6 +84,10 @@ export const ErrorCode = {
   // bỏ khỏi "Xe đang chờ" một lần thử đã đóng (đã vào cổng hoặc đã bỏ).
   NO_MISMATCH: 'NO_MISMATCH',
   LANE_ATTEMPT_CLOSED: 'LANE_ATTEMPT_CLOSED',
+  // Gate-out (story 5.8 phần A, 409): biển số, số container hoặc seal lệch lượt xe (`fields` nêu trường
+  // lệch); xe lấy hàng gate-out khi lệnh lấy ra chưa xong.
+  GATE_OUT_MISMATCH: 'GATE_OUT_MISMATCH',
+  PICKUP_NOT_DONE: 'PICKUP_NOT_DONE',
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',

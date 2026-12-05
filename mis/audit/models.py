@@ -101,8 +101,8 @@ class AuditEntry(models.Model):
 # Giá trị chép từ `audit/rules/events.py` (`EventKind`, `EventCause`, `YardExit`, độ
 # dài): models là lớp dưới cùng nên không import rules (AD-2).
 # `audit/tests/test_operation_event.py` giữ hai bên khớp nhau.
-EVENT_KINDS = ("PLACE", "MOVE", "REMOVE", "GATE_IN")
-MILESTONE_KINDS = ("GATE_IN",)
+EVENT_KINDS = ("PLACE", "MOVE", "REMOVE", "GATE_IN", "GATE_OUT")
+MILESTONE_KINDS = ("GATE_IN", "GATE_OUT")
 EVENT_CAUSES = ("ORDER", "IMPORT", "CORRECTION", "UNDO", "SEED")
 YARD_EXITS = ("VESSEL", "TRUCK")
 CONTAINER_NUMBER_LENGTH = 11
@@ -135,7 +135,7 @@ def _slot_absent(slot: SlotFields) -> models.Q:
 
 class OperationEvent(models.Model):
     """Một lần đổi vị trí container: đặt (PLACE), dời (MOVE), nhấc (REMOVE); hoặc một
-    mốc cổng không đổi vị trí (GATE_IN, story 5.4 phần A).
+    mốc cổng không đổi vị trí (GATE_IN, story 5.4 phần A; GATE_OUT, story 5.8 phần A).
 
     Sổ chỉ ghi thêm, như `AuditEntry`:
     - chỉ ghi qua `audit.services.record_event()`, trong cùng transaction với claim
@@ -147,8 +147,8 @@ class OperationEvent(models.Model):
     - không có dữ liệu cá nhân, không có cột chữ tự do (luật ở `audit/rules/events.py`).
 
     Hình dạng theo `kind` do CSDL giữ: PLACE chỉ ô đích, MOVE cả hai ô, REMOVE chỉ ô
-    nguồn kèm `exit_via`, GATE_IN không có ô nào; `cause = ORDER` có `order_id`,
-    `order_kind`, `equipment_id` (mốc cổng được thiếu `equipment_id`);
+    nguồn kèm `exit_via`, GATE_IN/GATE_OUT không có ô nào; `cause = ORDER` có
+    `order_id`, `order_kind`, `equipment_id` (mốc cổng được thiếu `equipment_id`);
     `cause = UNDO` khi và chỉ khi có `reverses_id`.
     Chuỗi trống ("") là không có giá trị.
 

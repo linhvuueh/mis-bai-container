@@ -8,8 +8,9 @@ ghi (ValueError, lỗi lập trình) khi danh sách không rỗng, trước INSE
 
 Hình dạng theo `kind` (CSDL giữ lại cùng luật):
 - PLACE: chỉ ô đích; MOVE: ô nguồn và ô đích; REMOVE: chỉ ô nguồn, có `exit_via`.
-- Mốc cổng (`MILESTONE_KINDS`, story 5.4 phần A): GATE_IN (sau này GATE_OUT) ghi lúc
-  container qua cổng, không đổi vị trí: không có ô nào, không có `exit_via`. Gộp sự
+- Mốc cổng (`MILESTONE_KINDS`, story 5.4 phần A): GATE_IN và GATE_OUT (story 5.8 phần
+  A) ghi lúc container qua cổng vào/ra, không đổi vị trí: không có ô nào, không có
+  `exit_via`. GATE_OUT chỉ ghi cho container rời cảng trên xe lấy hàng. Gộp sự
   kiện ra claim (`yard.rules.replay.occupancy`) bỏ qua các loại này.
 - `cause = ORDER`: có `order_id`, `order_kind`, và `equipment_id` (trừ mốc cổng: lệnh
   cổng có thể chưa có RTG).
@@ -40,13 +41,17 @@ class EventKind(StrEnum):
     MOVE = "MOVE"
     REMOVE = "REMOVE"
     GATE_IN = "GATE_IN"
+    GATE_OUT = "GATE_OUT"
 
 
-# Loại đổi vị trí (gộp ra claim) và loại mốc cổng (không có ô; story 5.4 phần A).
+# Loại đổi vị trí (gộp ra claim) và loại mốc cổng (không có ô; story 5.4 phần A,
+# GATE_OUT story 5.8 phần A).
 POSITION_KINDS: frozenset[EventKind] = frozenset(
     {EventKind.PLACE, EventKind.MOVE, EventKind.REMOVE},
 )
-MILESTONE_KINDS: frozenset[EventKind] = frozenset({EventKind.GATE_IN})
+MILESTONE_KINDS: frozenset[EventKind] = frozenset(
+    {EventKind.GATE_IN, EventKind.GATE_OUT},
+)
 
 
 class EventCause(StrEnum):

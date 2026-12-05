@@ -33,7 +33,8 @@ export interface Milestone {
 
 /** Dòng thời gian của một lượt, cũ trước: "Tạo lượt", rồi mỗi sự kiện vị trí theo thứ tự ghi
  *  (GATE_IN "Vào cổng" (story 5.4 phần A), PLACE "Vào bãi tại …", MOVE "Dời … → …", REMOVE "Rời bãi lên
- *  tàu/xe", REMOVE do sửa tồn bãi "Gỡ khỏi bãi"), và với lượt đã rời qua GATE thì mốc cuối "Ra cổng" (máy chủ chưa ghi giờ ra cổng). Lượt có sự
+ *  tàu/xe", REMOVE do sửa tồn bãi "Gỡ khỏi bãi", GATE_OUT "Ra cổng" có giờ (story 5.8 phần A)), và với lượt đã rời qua GATE
+ *  mà chưa có sự kiện GATE_OUT (rời trước story 5.8) thì mốc cuối "Ra cổng" không giờ. Lượt có sự
  *  kiện REMOVE cuối mang nguồn CORRECTION (gỡ khỏi bãi do sửa tồn bãi; máy chủ vẫn ghi lượt rời qua cổng,
  *  story 4.9 phần A) không có mốc "Ra cổng": container không thật sự qua cổng. */
 export function timelineOf(t: TFunction, visit: ContainerVisitOut): Milestone[] {
@@ -48,7 +49,8 @@ export function timelineOf(t: TFunction, visit: ContainerVisitOut): Milestone[] 
       source: t(`yardBlock.panel.causes.${event.cause}`, { defaultValue: event.cause }),
     })
   }
-  if (visit.stage === 'DEPARTED' && visit.exit_via === 'GATE' && !removedByCorrection(visit)) {
+  const gatedOut = visit.events.some((event) => event.kind === 'GATE_OUT')
+  if (visit.stage === 'DEPARTED' && visit.exit_via === 'GATE' && !gatedOut && !removedByCorrection(visit)) {
     milestones.push({ key: 'gate-out', label: t('containers.detail.timeline.gateOut'), time: null, source: null })
   }
   return milestones
@@ -76,5 +78,7 @@ function eventLabel(t: TFunction, event: ContainerEventOut): string {
       return t('containers.detail.timeline.remove')
     case 'GATE_IN':
       return t('containers.detail.timeline.gateIn')
+    case 'GATE_OUT':
+      return t('containers.detail.timeline.gateOut')
   }
 }

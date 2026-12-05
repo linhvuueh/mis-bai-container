@@ -33,6 +33,7 @@ from mis.gate.rules.gate_in import GateInStage
 from mis.gate.rules.gate_in import LaneAttemptKind
 from mis.gate.rules.gate_in import LaneAttemptStatus
 from mis.gate.rules.gate_in import PlacementSource
+from mis.gate.rules.gate_out import GateOutBlockerCode
 from mis.gate.rules.photos import PhotoSource
 from mis.gate.rules.transaction import DOCUMENT_MAX_LENGTH
 from mis.gate.rules.transaction import TransactionKind
@@ -248,6 +249,37 @@ class ContainerConditionOut(Schema):
     )
 
 
+class BlockBayOut(Schema):
+    """Block-bay xe cần tới (K3)."""
+
+    block_code: str = Field(description="Mã block, vd. `F5`.")
+    bay: int = Field(description="Số bay trong block.")
+
+
+class TransactionVisitOut(Schema):
+    """Lượt xe của giao dịch cho K3 (story 5.8 phần A). Không có biển số, tên tài xế."""
+
+    status: TruckVisitStatus = Field(
+        description=(
+            "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong "
+            "cảng), GATED_OUT (xe đã ra cổng)."
+        ),
+    )
+    gated_in_at: datetime | None = Field(
+        description="Giờ xe vào cổng (UTC); chưa vào: null.",
+    )
+    gated_out_at: datetime | None = Field(
+        description="Giờ xe ra cổng (UTC); chưa ra: null.",
+    )
+    slot: BlockBayOut | None = Field(
+        description=(
+            "Block-bay xe cần tới, chỉ khi GATED_IN: hạ hàng là ô đích của lệnh hạ "
+            "bãi, lấy hàng là ô container đang nằm (đã nhấc lên xe: null). Trạng "
+            "thái khác: null."
+        ),
+    )
+
+
 class TransactionOut(Schema):
     """Một giao dịch cổng. Trường không dùng cho loại giao dịch là null."""
 
@@ -296,6 +328,12 @@ class TransactionOut(Schema):
         ),
     )
     created_at: datetime = Field(description="Thời điểm đăng ký (UTC).")
+    visit: TransactionVisitOut | None = Field(
+        description=(
+            "Lượt xe của giao dịch (trạng thái, giờ vào/ra cổng, block-bay); chưa "
+            "duyệt (chưa có lượt): null."
+        ),
+    )
 
 
 class LaneRefOut(Schema):
@@ -322,6 +360,20 @@ class TruckVisitOut(Schema):
     )
     lane_in: LaneRefOut | None = Field(
         description="Làn vào lúc xác nhận gate-in; chưa xác nhận: null.",
+    )
+    gated_out_at: datetime | None = Field(
+        description=(
+            "Giờ xe ra cổng (UTC, giờ CSDL lúc xác nhận gate-out); chưa ra: null."
+        ),
+    )
+    lane_out: LaneRefOut | None = Field(
+        description="Làn ra lúc xác nhận gate-out; chưa ra: null.",
+    )
+    slot: BlockBayOut | None = Field(
+        description=(
+            "Block-bay xe cần tới, chỉ khi GATED_IN (như `transaction.visit.slot`); "
+            "còn lại null."
+        ),
     )
 
 
@@ -620,6 +672,22 @@ class GateInStatusOut(Schema):
 # ---------------------------------------------------------------------------
 
 LaneAttemptIdPath = PathEx[int, P(ge=1, le=MAX_ID)]
+# Mô tả dùng chung với `reporting` (mục làn của D1).
+LANE_ATTEMPT_KIND_DESCRIPTION = (
+    "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), "
+    "NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ container đủ điều kiện "
+    "giao, ở làn IN hoặc làn OUT), PICKUP_NOT_DONE (xe lấy hàng chờ ở làn OUT vì lệnh "
+    "lấy ra chưa xong)."
+)
+LANE_DIRECTION_DESCRIPTION = (
+    'Chiều của làn: IN (làn vào: dòng RESOLVED là "Đã gate-in"), OUT (làn ra: dòng '
+    'RESOLVED là "Đã gate-out").'
+)
+LANE_ATTEMPT_ORDER_CODE_DESCRIPTION = (
+    "Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED (vd. lệnh lấy ra của xe HELD "
+    "vừa vào cổng), hoặc khi lần thử OPEN loại PICKUP_NOT_DONE (lệnh lấy ra chưa "
+    "xong); còn lại null."
+)
 
 
 class LaneHoldIn(Schema):
@@ -666,18 +734,15 @@ class LaneAttemptOut(Schema):
     Không có biển số, tên tài xế hay seal xe mang."""
 
     id: int = Field(description="Id lần thử; dùng để bỏ khỏi danh sách.")
-    kind: LaneAttemptKind = Field(
-        description=(
-            "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số "
-            "container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ "
-            "container đủ điều kiện giao). PICKUP_NOT_DONE có trong enum cho gate-out "
-            "(story 5.8)."
-        ),
-    )
+    kind: LaneAttemptKind = Field(description=LANE_ATTEMPT_KIND_DESCRIPTION)
     lane: str = Field(description="Mã làn, vd. `IN-3`.")
     lane_label: str = Field(description='Tên làn, vd. "Làn IN 3".')
+    lane_direction: LaneDirection = Field(description=LANE_DIRECTION_DESCRIPTION)
     status: LaneAttemptStatus = Field(
-        description="OPEN (đang chờ), RESOLVED (đã vào cổng), DISMISSED (đã bỏ).",
+        description=(
+            "OPEN (đang chờ), RESOLVED (đã vào cổng ở làn IN, đã ra cổng ở làn OUT), "
+            "DISMISSED (đã bỏ)."
+        ),
     )
     created_at: datetime = Field(description="Thời điểm mở (UTC).")
     closed_at: datetime | None = Field(
@@ -688,17 +753,163 @@ class LaneAttemptOut(Schema):
     container_number_display: str = Field(
         description="Số container dạng hiển thị, vd. `TCXU 075954 3`.",
     )
-    order_code: str | None = Field(
-        description=(
-            "Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED (vd. lệnh lấy ra của "
-            "xe HELD vừa vào cổng); còn lại null."
-        ),
-    )
+    order_code: str | None = Field(description=LANE_ATTEMPT_ORDER_CODE_DESCRIPTION)
 
 
 class LaneAttemptListOut(Schema):
     """Danh sách "Xe đang chờ" của làn đang chọn trong ca hiện tại: lần thử còn mở và
-    dòng HELD vừa RESOLVED (xe lấy hàng vừa vào cổng, trong 10 phút gần nhất), xếp
-    chung theo thời điểm mở, cũ nhất trước."""
+    dòng HELD/PICKUP_NOT_DONE vừa RESOLVED (xe lấy hàng vừa vào cổng hoặc vừa ra cổng,
+    trong 10 phút gần nhất), xếp chung theo thời điểm mở, cũ nhất trước."""
 
     items: list[LaneAttemptOut]
+
+
+# ---------------------------------------------------------------------------
+# Gate-out (story 5.8 phần A): /api/gate/truck-visits/{code}/gate-out.
+# ---------------------------------------------------------------------------
+
+
+class GateOutBlockerOut(Schema):
+    """Điều chặn gate-out của xe lấy hàng (dải chặn của G4, UX-DR47)."""
+
+    code: GateOutBlockerCode = Field(
+        description=(
+            "PICKUP_NOT_DONE (lệnh lấy ra chưa xong, container chưa lên xe), "
+            "CONTAINER_HELD (container chưa đủ điều kiện giao)."
+        ),
+    )
+    message: str = Field(description="Câu tiếng Việt cho dải chặn.")
+
+
+class GateOutStatusOut(Schema):
+    """Dữ liệu G4 của một lượt đã vào cổng. Có biển số lúc gate-in (dữ liệu cá nhân):
+    chỉ GATE đọc được, chỉ trả ở endpoint này."""
+
+    code: str = Field(description="Mã lượt xe `LX-`.")
+    status: TruckVisitStatus = Field(
+        description="GATED_IN (xe trong cảng) hoặc GATED_OUT (đã ra cổng).",
+    )
+    kind: TransactionKind = Field(
+        description=(
+            "Loại giao dịch: EXPORT_DROP, EMPTY_DROP (hạ hàng), IMPORT_PICKUP, "
+            "EMPTY_PICKUP (lấy hàng)."
+        ),
+    )
+    container_number: str = Field(description="Số container của giao dịch.")
+    container_number_display: str = Field(
+        description="Số container dạng hiển thị, vd. `TCXU 075954 3`.",
+    )
+    expected_seal: str = Field(
+        description='Seal của container để đối chiếu; "" khi container không có seal.',
+    )
+    plate_no_in: str = Field(description="Biển số ghi lúc gate-in.")
+    gated_in_at: datetime | None = Field(description="Giờ vào cổng (UTC).")
+    lane_in: str | None = Field(description="Mã làn vào.")
+    gated_out_at: datetime | None = Field(
+        description="Giờ ra cổng (UTC); chưa ra: null.",
+    )
+    lane_out: str | None = Field(description="Mã làn ra; chưa ra: null.")
+    deliver_ok: bool = Field(
+        description="Container đủ điều kiện giao (xe hạ hàng: luôn true).",
+    )
+    deliver_reasons: list[str] = Field(
+        description="Lý do chưa đủ điều kiện giao; rỗng khi đủ (xe hạ hàng: rỗng).",
+    )
+    order_code: str | None = Field(
+        description="Mã lệnh lấy ra `L-` của xe lấy hàng; xe hạ hàng: null.",
+    )
+    order_done: bool | None = Field(
+        description="Lệnh lấy ra đã xong (container đã lên xe); xe hạ hàng: null.",
+    )
+    blocker: GateOutBlockerOut | None = Field(
+        description=(
+            "Điều chặn gate-out của xe lấy hàng (lệnh chưa xong trước, rồi bị giữ); "
+            "null khi không có gì chặn, với xe hạ hàng, hoặc lượt đã ra cổng."
+        ),
+    )
+
+
+class GateOutConfirmIn(Schema):
+    """Xác nhận gate-out. Làn lấy từ làn GATE đang chọn trong phiên (phải là làn OUT).
+
+    - Xe hạ hàng: chỉ `plate_no`, `photo_ids` có tác dụng.
+    - Xe lấy hàng: thêm `container_number` (bắt buộc) và `seal_no`."""
+
+    plate_no: str = Field(
+        max_length=64,
+        description=(
+            "Biển số xe: bỏ khoảng trắng thừa, viết hoa, 1-"
+            f"{gate_in_rules.PLATE_NO_MAX_LENGTH} ký tự. Khác biển số lúc gate-in: "
+            "409 GATE_OUT_MISMATCH, `fields.plate_no`."
+        ),
+    )
+    photo_ids: list[PhotoId] = Field(
+        max_length=MAX_GATE_IN_PHOTOS,
+        description=(
+            "Id các ảnh mới tải lên ở làn OUT của chính lượt này (ít nhất một; ảnh đã "
+            "gắn lúc gate-in không tính). Sai: 422 PHOTO_REQUIRED. Ảnh được gắn chính "
+            "thức."
+        ),
+    )
+    container_number: str | None = Field(
+        None,
+        max_length=32,
+        description=(
+            "Lấy hàng: số container trên xe (nhận khoảng trắng và chữ thường), bắt "
+            "buộc; khác số của giao dịch: 409 GATE_OUT_MISMATCH, "
+            "`fields.container_number`. Hạ hàng: bỏ qua."
+        ),
+    )
+    seal_no: str | None = Field(
+        None,
+        max_length=64,
+        description=(
+            "Lấy hàng: seal đọc ở cổng, so với seal của container (bỏ khoảng trắng, "
+            "viết hoa) khi container có seal; lệch: 409 GATE_OUT_MISMATCH, "
+            "`fields.seal_no`. Container không có seal: nhận seal nhập. Hạ hàng: bỏ "
+            "qua."
+        ),
+    )
+
+
+class GateOutFingerprint(Schema):
+    """Không phải body của endpoint: phần của yêu cầu xác nhận gate-out đi vào
+    `request_hash` của Idempotency-Key (mã lượt và body)."""
+
+    code: str
+    body: GateOutConfirmIn
+
+
+class GateOutResultOut(Schema):
+    """Kết quả xác nhận gate-out (không biển số). Thời gian xe trong cảng do giao diện
+    tính từ `gated_in_at` và `gated_out_at`."""
+
+    code: str = Field(description="Mã lượt xe `LX-`.")
+    status: TruckVisitStatus = Field(description="GATED_OUT.")
+    kind: TransactionKind = Field(description="Loại giao dịch của lượt.")
+    gated_in_at: datetime | None = Field(description="Giờ vào cổng (UTC).")
+    gated_out_at: datetime = Field(
+        description="Giờ ra cổng (UTC, giờ CSDL lúc xác nhận).",
+    )
+    lane_out: str = Field(description="Mã làn ra, vd. `OUT-1`.")
+
+
+class GateOutHoldFingerprint(Schema):
+    """Không phải body của endpoint: mã lượt của "Cho xe chờ" ở làn OUT đi vào
+    `request_hash` của Idempotency-Key (endpoint không có body)."""
+
+    code: str
+
+
+class GateOutHoldOut(Schema):
+    """Kết quả "Cho xe chờ" ở làn OUT: lượt vẫn GATED_IN, xe vào "Xe đang chờ" của
+    làn."""
+
+    code: str = Field(description="Mã lượt xe `LX-`.")
+    kind: LaneAttemptKind = Field(
+        description=(
+            "PICKUP_NOT_DONE (lệnh lấy ra chưa xong) hoặc HELD (container chưa đủ "
+            "điều kiện giao)."
+        ),
+    )
+    lane: str = Field(description="Mã làn đang chờ, vd. `OUT-1`.")

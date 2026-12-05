@@ -214,6 +214,12 @@ PERMISSIONS: dict[str, Rule] = {
     "list_lane_and_alert_attention": frozenset(
         {Role.DISPATCHER_ADMIN, Role.MANAGER},
     ),
+    # FR-07, FR-08 (PRD §6; story 5.8 phần A): gate-out chỉ GATE. Màn G4 đọc biển số
+    # lúc gate-in (dữ liệu cá nhân, NFR-17), xác nhận gate-out và "Cho xe chờ" ở làn
+    # OUT. Điều độ/Quản trị, Quản lý xem lượt xe ở D6 (story 5.10), không qua đây.
+    "get_gate_out_status": frozenset({Role.GATE}),
+    "confirm_gate_out": frozenset({Role.GATE}),
+    "hold_at_gate_out": frozenset({Role.GATE}),
 }
 
 

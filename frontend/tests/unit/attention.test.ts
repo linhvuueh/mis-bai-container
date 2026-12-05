@@ -166,6 +166,7 @@ function laneItem(id: number, kind: LaneAttemptKind = 'NO_FEASIBLE_SLOT'): LaneA
     id,
     kind,
     lane: 'IN-3',
+    lane_direction: 'IN',
     lane_label: 'Làn IN 3',
     created_at: '2026-12-05T03:38:00Z',
     truck_visit_code: 'LX-000457',

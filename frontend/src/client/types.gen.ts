@@ -711,6 +711,26 @@ export type BayFillOut = {
 };
 
 /**
+ * BlockBayOut
+ *
+ * Block-bay xe cần tới (K3).
+ */
+export type BlockBayOut = {
+    /**
+     * Bay
+     *
+     * Số bay trong block.
+     */
+    bay: number;
+    /**
+     * Block Code
+     *
+     * Mã block, vd. `F5`.
+     */
+    block_code: string;
+};
+
+/**
  * BlockDirection
  *
  * Hướng hàng của block.
@@ -1453,7 +1473,7 @@ export type ContainerEventOut = {
      */
     id: number;
     /**
-     * PLACE (đặt), MOVE (dời), REMOVE (nhấc), GATE_IN (qua cổng vào, không có ô).
+     * PLACE (đặt), MOVE (dời), REMOVE (nhấc), GATE_IN (qua cổng vào, không có ô), GATE_OUT (rời cảng qua cổng trên xe lấy hàng, không có ô).
      */
     kind: EventKind;
     /**
@@ -2018,7 +2038,7 @@ export type EventCause = 'ORDER' | 'IMPORT' | 'CORRECTION' | 'UNDO' | 'SEED';
  *
  * Loại thao tác vị trí.
  */
-export type EventKind = 'PLACE' | 'MOVE' | 'REMOVE' | 'GATE_IN';
+export type EventKind = 'PLACE' | 'MOVE' | 'REMOVE' | 'GATE_IN' | 'GATE_OUT';
 
 /**
  * ExitVia
@@ -2140,6 +2160,232 @@ export type GateInStatusOut = {
     stage: GateInStage;
     /**
      * Trạng thái lượt xe.
+     */
+    status: TruckVisitStatus;
+};
+
+/**
+ * GateOutBlockerCode
+ *
+ * Điều chặn gate-out xe lấy hàng (UX-DR47): lệnh lấy ra chưa xong (container chưa
+ * lên xe), container chưa đủ điều kiện giao (bị giữ).
+ */
+export type GateOutBlockerCode = 'PICKUP_NOT_DONE' | 'CONTAINER_HELD';
+
+/**
+ * GateOutBlockerOut
+ *
+ * Điều chặn gate-out của xe lấy hàng (dải chặn của G4, UX-DR47).
+ */
+export type GateOutBlockerOut = {
+    /**
+     * PICKUP_NOT_DONE (lệnh lấy ra chưa xong, container chưa lên xe), CONTAINER_HELD (container chưa đủ điều kiện giao).
+     */
+    code: GateOutBlockerCode;
+    /**
+     * Message
+     *
+     * Câu tiếng Việt cho dải chặn.
+     */
+    message: string;
+};
+
+/**
+ * GateOutConfirmIn
+ *
+ * Xác nhận gate-out. Làn lấy từ làn GATE đang chọn trong phiên (phải là làn OUT).
+ *
+ * - Xe hạ hàng: chỉ `plate_no`, `photo_ids` có tác dụng.
+ * - Xe lấy hàng: thêm `container_number` (bắt buộc) và `seal_no`.
+ */
+export type GateOutConfirmIn = {
+    /**
+     * Container Number
+     *
+     * Lấy hàng: số container trên xe (nhận khoảng trắng và chữ thường), bắt buộc; khác số của giao dịch: 409 GATE_OUT_MISMATCH, `fields.container_number`. Hạ hàng: bỏ qua.
+     */
+    container_number?: string | null;
+    /**
+     * Photo Ids
+     *
+     * Id các ảnh mới tải lên ở làn OUT của chính lượt này (ít nhất một; ảnh đã gắn lúc gate-in không tính). Sai: 422 PHOTO_REQUIRED. Ảnh được gắn chính thức.
+     */
+    photo_ids: Array<number>;
+    /**
+     * Plate No
+     *
+     * Biển số xe: bỏ khoảng trắng thừa, viết hoa, 1-15 ký tự. Khác biển số lúc gate-in: 409 GATE_OUT_MISMATCH, `fields.plate_no`.
+     */
+    plate_no: string;
+    /**
+     * Seal No
+     *
+     * Lấy hàng: seal đọc ở cổng, so với seal của container (bỏ khoảng trắng, viết hoa) khi container có seal; lệch: 409 GATE_OUT_MISMATCH, `fields.seal_no`. Container không có seal: nhận seal nhập. Hạ hàng: bỏ qua.
+     */
+    seal_no?: string | null;
+};
+
+/**
+ * GateOutHoldOut
+ *
+ * Kết quả "Cho xe chờ" ở làn OUT: lượt vẫn GATED_IN, xe vào "Xe đang chờ" của
+ * làn.
+ */
+export type GateOutHoldOut = {
+    /**
+     * Code
+     *
+     * Mã lượt xe `LX-`.
+     */
+    code: string;
+    /**
+     * PICKUP_NOT_DONE (lệnh lấy ra chưa xong) hoặc HELD (container chưa đủ điều kiện giao).
+     */
+    kind: LaneAttemptKind;
+    /**
+     * Lane
+     *
+     * Mã làn đang chờ, vd. `OUT-1`.
+     */
+    lane: string;
+};
+
+/**
+ * GateOutResultOut
+ *
+ * Kết quả xác nhận gate-out (không biển số). Thời gian xe trong cảng do giao diện
+ * tính từ `gated_in_at` và `gated_out_at`.
+ */
+export type GateOutResultOut = {
+    /**
+     * Code
+     *
+     * Mã lượt xe `LX-`.
+     */
+    code: string;
+    /**
+     * Gated In At
+     *
+     * Giờ vào cổng (UTC).
+     */
+    gated_in_at: string | null;
+    /**
+     * Gated Out At
+     *
+     * Giờ ra cổng (UTC, giờ CSDL lúc xác nhận).
+     */
+    gated_out_at: string;
+    /**
+     * Loại giao dịch của lượt.
+     */
+    kind: TransactionKind;
+    /**
+     * Lane Out
+     *
+     * Mã làn ra, vd. `OUT-1`.
+     */
+    lane_out: string;
+    /**
+     * GATED_OUT.
+     */
+    status: TruckVisitStatus;
+};
+
+/**
+ * GateOutStatusOut
+ *
+ * Dữ liệu G4 của một lượt đã vào cổng. Có biển số lúc gate-in (dữ liệu cá nhân):
+ * chỉ GATE đọc được, chỉ trả ở endpoint này.
+ */
+export type GateOutStatusOut = {
+    /**
+     * Điều chặn gate-out của xe lấy hàng (lệnh chưa xong trước, rồi bị giữ); null khi không có gì chặn, với xe hạ hàng, hoặc lượt đã ra cổng.
+     */
+    blocker: GateOutBlockerOut | null;
+    /**
+     * Code
+     *
+     * Mã lượt xe `LX-`.
+     */
+    code: string;
+    /**
+     * Container Number
+     *
+     * Số container của giao dịch.
+     */
+    container_number: string;
+    /**
+     * Container Number Display
+     *
+     * Số container dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    container_number_display: string;
+    /**
+     * Deliver Ok
+     *
+     * Container đủ điều kiện giao (xe hạ hàng: luôn true).
+     */
+    deliver_ok: boolean;
+    /**
+     * Deliver Reasons
+     *
+     * Lý do chưa đủ điều kiện giao; rỗng khi đủ (xe hạ hàng: rỗng).
+     */
+    deliver_reasons: Array<string>;
+    /**
+     * Expected Seal
+     *
+     * Seal của container để đối chiếu; "" khi container không có seal.
+     */
+    expected_seal: string;
+    /**
+     * Gated In At
+     *
+     * Giờ vào cổng (UTC).
+     */
+    gated_in_at: string | null;
+    /**
+     * Gated Out At
+     *
+     * Giờ ra cổng (UTC); chưa ra: null.
+     */
+    gated_out_at: string | null;
+    /**
+     * Loại giao dịch: EXPORT_DROP, EMPTY_DROP (hạ hàng), IMPORT_PICKUP, EMPTY_PICKUP (lấy hàng).
+     */
+    kind: TransactionKind;
+    /**
+     * Lane In
+     *
+     * Mã làn vào.
+     */
+    lane_in: string | null;
+    /**
+     * Lane Out
+     *
+     * Mã làn ra; chưa ra: null.
+     */
+    lane_out: string | null;
+    /**
+     * Order Code
+     *
+     * Mã lệnh lấy ra `L-` của xe lấy hàng; xe hạ hàng: null.
+     */
+    order_code: string | null;
+    /**
+     * Order Done
+     *
+     * Lệnh lấy ra đã xong (container đã lên xe); xe hạ hàng: null.
+     */
+    order_done: boolean | null;
+    /**
+     * Plate No In
+     *
+     * Biển số ghi lúc gate-in.
+     */
+    plate_no_in: string;
+    /**
+     * GATED_IN (xe trong cảng) hoặc GATED_OUT (đã ra cổng).
      */
     status: TruckVisitStatus;
 };
@@ -2753,8 +2999,8 @@ export type LaneAttemptKind = 'HELD' | 'SEAL_MISMATCH' | 'CONTAINER_MISMATCH' | 
  * LaneAttemptListOut
  *
  * Danh sách "Xe đang chờ" của làn đang chọn trong ca hiện tại: lần thử còn mở và
- * dòng HELD vừa RESOLVED (xe lấy hàng vừa vào cổng, trong 10 phút gần nhất), xếp
- * chung theo thời điểm mở, cũ nhất trước.
+ * dòng HELD/PICKUP_NOT_DONE vừa RESOLVED (xe lấy hàng vừa vào cổng hoặc vừa ra cổng,
+ * trong 10 phút gần nhất), xếp chung theo thời điểm mở, cũ nhất trước.
  */
 export type LaneAttemptListOut = {
     /**
@@ -2801,7 +3047,7 @@ export type LaneAttemptOut = {
      */
     id: number;
     /**
-     * Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ container đủ điều kiện giao). PICKUP_NOT_DONE có trong enum cho gate-out (story 5.8).
+     * Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ container đủ điều kiện giao, ở làn IN hoặc làn OUT), PICKUP_NOT_DONE (xe lấy hàng chờ ở làn OUT vì lệnh lấy ra chưa xong).
      */
     kind: LaneAttemptKind;
     /**
@@ -2811,6 +3057,10 @@ export type LaneAttemptOut = {
      */
     lane: string;
     /**
+     * Chiều của làn: IN (làn vào: dòng RESOLVED là "Đã gate-in"), OUT (làn ra: dòng RESOLVED là "Đã gate-out").
+     */
+    lane_direction: LaneDirection;
+    /**
      * Lane Label
      *
      * Tên làn, vd. "Làn IN 3".
@@ -2819,11 +3069,11 @@ export type LaneAttemptOut = {
     /**
      * Order Code
      *
-     * Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED (vd. lệnh lấy ra của xe HELD vừa vào cổng); còn lại null.
+     * Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED (vd. lệnh lấy ra của xe HELD vừa vào cổng), hoặc khi lần thử OPEN loại PICKUP_NOT_DONE (lệnh lấy ra chưa xong); còn lại null.
      */
     order_code: string | null;
     /**
-     * OPEN (đang chờ), RESOLVED (đã vào cổng), DISMISSED (đã bỏ).
+     * OPEN (đang chờ), RESOLVED (đã vào cổng ở làn IN, đã ra cổng ở làn OUT), DISMISSED (đã bỏ).
      */
     status: LaneAttemptStatus;
     /**
@@ -2873,7 +3123,7 @@ export type LaneAttentionItemOut = {
      */
     id: number;
     /**
-     * Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ container đủ điều kiện giao). PICKUP_NOT_DONE có trong enum cho gate-out (story 5.8).
+     * Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ container đủ điều kiện giao, ở làn IN hoặc làn OUT), PICKUP_NOT_DONE (xe lấy hàng chờ ở làn OUT vì lệnh lấy ra chưa xong).
      */
     kind: LaneAttemptKind;
     /**
@@ -2883,6 +3133,10 @@ export type LaneAttentionItemOut = {
      */
     lane: string;
     /**
+     * Chiều của làn: IN (làn vào: dòng RESOLVED là "Đã gate-in"), OUT (làn ra: dòng RESOLVED là "Đã gate-out").
+     */
+    lane_direction: LaneDirection;
+    /**
      * Lane Label
      *
      * Tên làn, vd. "Làn IN 3".
@@ -2891,7 +3145,7 @@ export type LaneAttentionItemOut = {
     /**
      * Order Code
      *
-     * Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED; mục ở đây luôn còn mở nên là null.
+     * Mã lệnh lấy ra `L-` khi lần thử loại PICKUP_NOT_DONE (lệnh chưa xong); loại khác: null (mục ở đây luôn còn mở).
      */
     order_code: string | null;
     /**
@@ -3993,6 +4247,10 @@ export type TransactionOut = {
      * Vgm Kg
      */
     vgm_kg: number | null;
+    /**
+     * Lượt xe của giao dịch (trạng thái, giờ vào/ra cổng, block-bay); chưa duyệt (chưa có lượt): null.
+     */
+    visit: TransactionVisitOut | null;
 };
 
 /**
@@ -4032,6 +4290,34 @@ export type TransactionRejectIn = {
  * Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2).
  */
 export type TransactionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
+/**
+ * TransactionVisitOut
+ *
+ * Lượt xe của giao dịch cho K3 (story 5.8 phần A). Không có biển số, tên tài xế.
+ */
+export type TransactionVisitOut = {
+    /**
+     * Gated In At
+     *
+     * Giờ xe vào cổng (UTC); chưa vào: null.
+     */
+    gated_in_at: string | null;
+    /**
+     * Gated Out At
+     *
+     * Giờ xe ra cổng (UTC); chưa ra: null.
+     */
+    gated_out_at: string | null;
+    /**
+     * Block-bay xe cần tới, chỉ khi GATED_IN: hạ hàng là ô đích của lệnh hạ bãi, lấy hàng là ô container đang nằm (đã nhấc lên xe: null). Trạng thái khác: null.
+     */
+    slot: BlockBayOut | null;
+    /**
+     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng).
+     */
+    status: TruckVisitStatus;
+};
 
 /**
  * TransferContainerOut
@@ -4226,9 +4512,23 @@ export type TruckVisitOut = {
      */
     gated_in_at: string | null;
     /**
+     * Gated Out At
+     *
+     * Giờ xe ra cổng (UTC, giờ CSDL lúc xác nhận gate-out); chưa ra: null.
+     */
+    gated_out_at: string | null;
+    /**
      * Làn vào lúc xác nhận gate-in; chưa xác nhận: null.
      */
     lane_in: LaneRefOut | null;
+    /**
+     * Làn ra lúc xác nhận gate-out; chưa ra: null.
+     */
+    lane_out: LaneRefOut | null;
+    /**
+     * Block-bay xe cần tới, chỉ khi GATED_IN (như `transaction.visit.slot`); còn lại null.
+     */
+    slot: BlockBayOut | null;
     /**
      * APPROVED (đã duyệt, chờ xe tới); GATE_IN_PENDING, GATED_IN, GATED_OUT do Epic 5 thêm.
      */
@@ -5865,6 +6165,85 @@ export type ConfirmGateInResponses = {
 };
 
 export type ConfirmGateInResponse = ConfirmGateInResponses[keyof ConfirmGateInResponses];
+
+export type GetGateOutStatusData = {
+    body?: never;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/gate/truck-visits/{code}/gate-out';
+};
+
+export type GetGateOutStatusResponses = {
+    /**
+     * OK
+     */
+    200: GateOutStatusOut;
+};
+
+export type GetGateOutStatusResponse = GetGateOutStatusResponses[keyof GetGateOutStatusResponses];
+
+export type ConfirmGateOutData = {
+    body: GateOutConfirmIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/gate/truck-visits/{code}/gate-out';
+};
+
+export type ConfirmGateOutResponses = {
+    /**
+     * OK
+     */
+    200: GateOutResultOut;
+};
+
+export type ConfirmGateOutResponse = ConfirmGateOutResponses[keyof ConfirmGateOutResponses];
+
+export type HoldAtGateOutData = {
+    body?: never;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/gate/truck-visits/{code}/gate-out/hold';
+};
+
+export type HoldAtGateOutResponses = {
+    /**
+     * OK
+     */
+    200: GateOutHoldOut;
+};
+
+export type HoldAtGateOutResponse = HoldAtGateOutResponses[keyof HoldAtGateOutResponses];
 
 export type HoldAtLaneData = {
     body: LaneHoldIn;

@@ -38,6 +38,9 @@ VISIT_FIELDS = {
     "transaction",
     "gated_in_at",
     "lane_in",
+    "gated_out_at",
+    "lane_out",
+    "slot",
 }
 STAFF_READERS = (Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER)
 

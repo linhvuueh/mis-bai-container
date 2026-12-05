@@ -75,6 +75,7 @@ ATTEMPT_FIELDS = {
     "kind",
     "lane",
     "lane_label",
+    "lane_direction",
     "status",
     "created_at",
     "closed_at",
@@ -532,7 +533,11 @@ def test_io_waiting_lists_open_attempts_of_the_lane_in_this_shift():
     item = items[0]
     assert set(item) == ATTEMPT_FIELDS
     assert item["kind"] == "CONTAINER_MISMATCH"
-    assert (item["lane"], item["lane_label"]) == ("IN-1", "Làn IN 1")
+    assert (item["lane"], item["lane_label"], item["lane_direction"]) == (
+        "IN-1",
+        "Làn IN 1",
+        "IN",
+    )
     assert (item["status"], item["closed_at"]) == ("OPEN", None)
     assert item["truck_visit_code"] == codes[0]
     assert item["container_number"] == container_number(11)

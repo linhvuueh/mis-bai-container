@@ -5,7 +5,8 @@
 - `list_entries()`: đọc nhật ký, phân trang keyset, cho `GET /api/audit-entries`.
 - `record_event()` (story 2.5): cách duy nhất ghi sổ thao tác vị trí
   (OperationEvent), `yard.services` gọi (đổi vị trí) và `gate.services` gọi (mốc cổng
-  GATE_IN, story 5.4 phần A), trong transaction của `@entrypoint`.
+  GATE_IN, story 5.4 phần A; GATE_OUT, story 5.8 phần A), trong transaction của
+  `@entrypoint`.
 - `last_position_events()` (story 2.8): sự kiện PLACE/MOVE gần nhất tới một ô của
   từng lượt container, cho panel ô của mặt cắt bay (`reporting`). Chỉ đọc.
 - `events_for_containers()` (story 2.9): mọi sự kiện vị trí của các lượt container,
@@ -148,7 +149,7 @@ def record_event(  # noqa: PLR0913 (đủ các phần của một sự kiện AD
     """Ghi một sự kiện vị trí (OperationEvent) và trả id của nó.
 
     Cách duy nhất ghi sổ thao tác vị trí. Loại đổi vị trí (PLACE/MOVE/REMOVE) chỉ
-    `yard.services` gọi; mốc cổng (GATE_IN, story 5.4 phần A) chỉ `gate.services` gọi.
+    `yard.services` gọi; mốc cổng (GATE_IN, GATE_OUT) chỉ `gate.services` gọi.
     Luôn trong transaction của một lời gọi `@entrypoint` (assert, như `record()`): sự
     kiện và claim (hoặc trạng thái lượt xe) cùng commit hoặc cùng rollback,
     `correlation_id` lấy từ lời gọi đó. Sự kiện sai hình dạng (ô

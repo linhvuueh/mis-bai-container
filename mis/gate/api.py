@@ -35,6 +35,12 @@ from mis.gate.schemas import CustomsStatusIn
 from mis.gate.schemas import GateInConfirmIn
 from mis.gate.schemas import GateInFingerprint
 from mis.gate.schemas import GateInStatusOut
+from mis.gate.schemas import GateOutConfirmIn
+from mis.gate.schemas import GateOutFingerprint
+from mis.gate.schemas import GateOutHoldFingerprint
+from mis.gate.schemas import GateOutHoldOut
+from mis.gate.schemas import GateOutResultOut
+from mis.gate.schemas import GateOutStatusOut
 from mis.gate.schemas import GatePhotoListOut
 from mis.gate.schemas import GatePhotoOut
 from mis.gate.schemas import LaneAttemptIdPath
@@ -59,6 +65,8 @@ from mis.gate.schemas import TruckVisitOut
 if TYPE_CHECKING:
     from mis.gate.services import ContainerFactsView
     from mis.gate.services import GateInStatusView
+    from mis.gate.services import GateOutHoldView
+    from mis.gate.services import GateOutResultView
     from mis.gate.services import GatePhotoView
     from mis.gate.services import LaneAttemptView
     from mis.gate.services import LaneHoldView
@@ -649,5 +657,127 @@ def dismiss_lane_attempt(
         ),
         user_actor(request.user),
         attempt_id,
+    )
+    return Status(reply.status, reply.body)
+
+
+# ---------------------------------------------------------------------------
+# Gate-out (FR-07, FR-08, AD-8; story 5.8 phần A).
+# ---------------------------------------------------------------------------
+
+# Mã lượt nằm trong `request_hash` (GateOutFingerprint, GateOutHoldFingerprint), không
+# trong `route`: `route` của Idempotency-Key là `confirm_gate_out/0`,
+# `hold_at_gate_out/0`.
+GATE_OUT_TARGET = 0
+
+
+def _gate_out_body(view: GateOutResultView) -> dict[str, Any]:
+    """Body JSON của `GateOutResultOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return GateOutResultOut.model_validate(view).model_dump(mode="json")
+
+
+def _gate_out_hold_body(view: GateOutHoldView) -> dict[str, Any]:
+    """Body JSON của `GateOutHoldOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return GateOutHoldOut.model_validate(view).model_dump(mode="json")
+
+
+@router.get(
+    "/gate/truck-visits/{code}/gate-out",
+    response=GateOutStatusOut,
+    operation_id="get_gate_out_status",
+    tags=["gate-out"],
+)
+def get_gate_out_status(request, code: str):
+    """Dữ liệu G4 của lượt xe đã vào cổng: biển số lúc gate-in (chỉ GATE thấy), số
+    container, seal của container, điều kiện giao, lệnh lấy ra (xe lấy hàng) và điều
+    chặn gate-out (`blocker`: lệnh lấy ra chưa xong, rồi bị giữ). Không có lượt: 404.
+    Lượt chưa vào cổng: 409 TRUCK_VISIT_NOT_OPEN. Lượt đã ra cổng vẫn trả 200. Chỉ
+    đọc."""
+    return services.gate_out_status(code)
+
+
+@router.post(
+    "/gate/truck-visits/{code}/gate-out",
+    response=GateOutResultOut,
+    operation_id="confirm_gate_out",
+    tags=["gate-out"],
+)
+def confirm_gate_out(
+    request,
+    code: str,
+    payload: GateOutConfirmIn,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """GATE xác nhận gate-out ở làn OUT đang chọn; trả kết quả ngay (không hỏi lặp):
+    lượt GATED_OUT kèm giờ vào/ra cổng và làn ra.
+
+    Xe lấy hàng: lệnh lấy ra phải xong (container đã lên xe) và container đủ điều kiện
+    giao; container rời cảng qua cổng (DEPARTED). Xe hạ hàng: chỉ đối chiếu biển số và
+    ảnh, container ở lại bãi.
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu
+    (mã lượt so theo dạng chuẩn); cùng key, body khác: 422 IDEMPOTENCY_MISMATCH. Không
+    có lượt: 404. Sai hình thức biển số, số container, seal: 422 VALIDATION_ERROR kèm
+    `fields`. Chưa chọn làn hoặc đang ở làn IN: 409 GATE_LANE_REQUIRED. Lượt chưa vào
+    cổng hoặc đã ra cổng: 409 TRUCK_VISIT_NOT_OPEN. Biển số khác lúc gate-in, hoặc (lấy
+    hàng) số container / seal lệch: 409 GATE_OUT_MISMATCH (`fields` nêu trường lệch).
+    Không có ảnh mới của lượt (ảnh gate-in không tính): 422 PHOTO_REQUIRED. Lệnh lấy ra
+    chưa xong: 409 PICKUP_NOT_DONE. Container chưa đủ điều kiện giao: 409
+    CONTAINER_HELD. Chờ khóa quá MIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ
+    chối thì không ghi gì.
+    """
+    reply = services.confirm_gate_out.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            GateOutFingerprint(code=normalize_truck_visit_code(code), body=payload),
+            target=GATE_OUT_TARGET,
+            body=_gate_out_body,
+        ),
+        user_actor(request.user),
+        code,
+        services.current_lane(request.session),
+        services.GateOutConfirmation(
+            plate_no=payload.plate_no,
+            photo_ids=list(payload.photo_ids),
+            container_number=payload.container_number,
+            seal_no=payload.seal_no,
+        ),
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/gate/truck-visits/{code}/gate-out/hold",
+    response=GateOutHoldOut,
+    operation_id="hold_at_gate_out",
+    tags=["gate-out"],
+)
+def hold_at_gate_out(
+    request,
+    code: str,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """GATE bấm "Cho xe chờ" ở làn OUT đang chọn khi xe lấy hàng chưa gate-out được:
+    MIS mở lần thử ở làn (vào "Xe đang chờ" của làn), loại PICKUP_NOT_DONE khi lệnh lấy
+    ra chưa xong, HELD khi container chưa đủ điều kiện giao. Lượt vẫn GATED_IN. Gọi lại
+    khi lần thử cùng loại đang mở thì giữ nó (chuyển sang làn này). Không có body.
+
+    Bắt buộc header `Idempotency-Key`. Không có lượt: 404. Chưa chọn làn hoặc đang ở
+    làn IN: 409 GATE_LANE_REQUIRED. Lượt không ở GATED_IN, hoặc là xe hạ hàng: 409
+    TRUCK_VISIT_NOT_OPEN. Không có gì chặn gate-out: 409 NO_MISMATCH. Bị từ chối thì
+    không ghi gì.
+    """
+    reply = services.hold_at_gate_out.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            GateOutHoldFingerprint(code=normalize_truck_visit_code(code)),
+            target=GATE_OUT_TARGET,
+            body=_gate_out_hold_body,
+        ),
+        user_actor(request.user),
+        code,
+        services.current_lane(request.session),
     )
     return Status(reply.status, reply.body)

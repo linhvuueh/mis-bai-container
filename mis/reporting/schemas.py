@@ -17,6 +17,7 @@ from mis.audit.rules.events import EventCause
 from mis.audit.rules.events import EventKind
 from mis.audit.rules.events import YardExit
 from mis.catalog.rules.equipment import EquipmentStatus
+from mis.catalog.rules.lane import LaneDirection
 from mis.catalog.rules.layout import BlockDirection
 from mis.catalog.rules.layout import SpecialZone
 from mis.common.pagination import DEFAULT_LIMIT
@@ -32,6 +33,8 @@ from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
 from mis.containers.rules.visit import VisitOrdering
 from mis.gate.rules.gate_in import LaneAttemptKind
+from mis.gate.schemas import LANE_ATTEMPT_KIND_DESCRIPTION
+from mis.gate.schemas import LANE_DIRECTION_DESCRIPTION
 from mis.gate.schemas import LaneOut
 from mis.yard.rules.hc import ClaimKind
 
@@ -520,7 +523,7 @@ class ContainerEventOut(Schema):
     kind: EventKind = Field(
         description=(
             "PLACE (đặt), MOVE (dời), REMOVE (nhấc), GATE_IN (qua cổng vào, không "
-            "có ô)."
+            "có ô), GATE_OUT (rời cảng qua cổng trên xe lấy hàng, không có ô)."
         ),
     )
     cause: EventCause = Field(
@@ -609,16 +612,10 @@ class LaneAttentionItemOut(Schema):
     """Một lần thử ở làn còn mở (xe chờ ở cổng). Không có biển số, tên tài xế, seal."""
 
     id: int = Field(description="Id lần thử ở làn.")
-    kind: LaneAttemptKind = Field(
-        description=(
-            "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số "
-            "container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ "
-            "container đủ điều kiện giao). PICKUP_NOT_DONE có trong enum cho gate-out "
-            "(story 5.8)."
-        ),
-    )
+    kind: LaneAttemptKind = Field(description=LANE_ATTEMPT_KIND_DESCRIPTION)
     lane: str = Field(description="Mã làn, vd. `IN-3`.")
     lane_label: str = Field(description='Tên làn, vd. "Làn IN 3".')
+    lane_direction: LaneDirection = Field(description=LANE_DIRECTION_DESCRIPTION)
     created_at: datetime = Field(description="Thời điểm mở (UTC).")
     truck_visit_code: str = Field(description="Mã lượt xe `LX-`.")
     container_number: str = Field(description="Số container của giao dịch.")
@@ -627,8 +624,8 @@ class LaneAttentionItemOut(Schema):
     )
     order_code: str | None = Field(
         description=(
-            "Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED; mục ở đây luôn còn "
-            "mở nên là null."
+            "Mã lệnh lấy ra `L-` khi lần thử loại PICKUP_NOT_DONE (lệnh chưa xong); "
+            "loại khác: null (mục ở đây luôn còn mở)."
         ),
     )
 

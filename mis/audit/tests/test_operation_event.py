@@ -225,6 +225,38 @@ def test_record_event_refuses_gate_in_with_a_slot(values, match):
     assert not OperationEvent.objects.exists()
 
 
+# Mốc GATE_OUT (story 5.8 phần A): cùng dạng GATE_IN, lệnh là lệnh lấy ra (YARD_OUT).
+
+
+def test_database_accepts_gate_out_without_slots():
+    raw("GATE_OUT", cause="ORDER", order_id=12, order_kind="YARD_OUT", equipment_id=5)
+
+    assert OperationEvent.objects.get().kind == "GATE_OUT"
+
+
+@pytest.mark.parametrize(
+    "values",
+    [target(), source(), {"order_id": None}],
+    ids=["target", "source", "no-order"],
+)
+def test_database_refuses_gate_out_with_a_slot_or_without_its_order(values):
+    order = {"order_id": 12, "order_kind": "YARD_OUT"}
+    with pytest.raises(IntegrityError), transaction.atomic():
+        raw("GATE_OUT", cause="ORDER", **{**order, **values})
+
+    assert not OperationEvent.objects.exists()
+
+
+def test_record_event_writes_a_gate_out_milestone():
+    order = EventOrder(order_id=12, order_kind="YARD_OUT", equipment_id=5)
+
+    record(kind=EventKind.GATE_OUT, cause=EventCause.ORDER, target=None, order=order)
+
+    event = OperationEvent.objects.get()
+    assert (event.kind, event.order_id, event.equipment_id) == ("GATE_OUT", 12, 5)
+    assert event.src_block_code == event.dst_block_code == ""
+
+
 def test_position_event_with_an_order_still_needs_equipment():
     order = EventOrder(order_id=11, order_kind="YARD_IN", equipment_id=None)
 

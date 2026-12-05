@@ -104,6 +104,19 @@ Gate-in xe lấy hàng (story 5.7 phần A; AD-24, FR-06):
 - `list_waiting_attempts` có thêm dòng `HELD` vừa `RESOLVED` (10 phút gần nhất) kèm mã
   lệnh lấy ra.
 
+Gate-out (story 5.8 phần A; AD-8, FR-07, FR-08):
+- `gate_out_status` (GATE): dữ liệu G4 của lượt đã vào cổng (biển số lúc gate-in, seal
+  của container, điều kiện giao, lệnh lấy ra, điều chặn theo UX-DR47). Chỉ đọc.
+- `confirm_gate_out` (lõi `confirm_gate_out_core`, GATE): ở làn OUT, đối chiếu biển số
+  (xe lấy hàng thêm số container, seal), ảnh mới; xe lấy hàng phải có lệnh lấy ra
+  `DONE` và container đủ điều kiện giao (đọc sau khi khóa block rồi Container), rồi
+  container `ON_TRUCK → DEPARTED` qua cổng và OperationEvent `GATE_OUT`; lượt
+  `GATED_OUT` (`gated_out_at`, `lane_out`).
+- `hold_at_gate_out` (lõi `hold_at_gate_out_core`, GATE): "Cho xe chờ" ở làn OUT, mở
+  LaneAttempt `PICKUP_NOT_DONE` hoặc `HELD`; lượt vẫn `GATED_IN`.
+- K3: `TransactionView.visit` và `TruckVisitView` mang giờ vào/ra cổng và block-bay xe
+  cần tới (`operations.gate_order_slots`, đọc theo lô).
+
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
 """
@@ -164,6 +177,7 @@ from mis.containers.rules.iso6346 import format_number_display
 from mis.containers.rules.visit import HC_STILL_VIOLATED
 from mis.containers.rules.visit import AlertKind
 from mis.containers.rules.visit import CustomsStatus
+from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
 from mis.containers.rules.visit import VisitPurpose
 from mis.gate.models import OPEN_TRANSACTION_UNIQUE
@@ -173,6 +187,7 @@ from mis.gate.models import LaneAttempt
 from mis.gate.models import TruckVisit
 from mis.gate.rules import facts as facts_rules
 from mis.gate.rules import gate_in as gate_in_rules
+from mis.gate.rules import gate_out as gate_out_rules
 from mis.gate.rules import photos as photo_rules
 from mis.gate.rules import transaction as rules
 from mis.gate.rules.facts import OpenAlert
@@ -191,6 +206,7 @@ from mis.gate.rules.transaction import TruckVisitStatus
 from mis.identity import services as identity_services
 from mis.operations import services as operations_services
 from mis.operations.rules.work_order import OrderKind
+from mis.operations.rules.work_order import OrderStatus
 from mis.operations.rules.work_order import TargetSource
 
 if TYPE_CHECKING:
@@ -213,6 +229,7 @@ if TYPE_CHECKING:
     from mis.containers.models import Container
     from mis.containers.rules.eligibility import HoldReason
     from mis.gate.rules.facts import FactChange
+    from mis.gate.rules.gate_out import GateOutBlocker
 
 logger = logging.getLogger(__name__)
 
@@ -270,10 +287,32 @@ class ContainerCondition:
 
 
 @dataclass(frozen=True, slots=True)
+class BlockBay:
+    """Block-bay xe cần tới (K3, story 5.8 phần A): mã block và bay của ô."""
+
+    block_code: str
+    bay: int
+
+
+@dataclass(frozen=True, slots=True)
+class TransactionVisitView:
+    """Lượt xe của giao dịch cho K3 (story 5.8 phần A; không biển số, tên tài xế):
+    trạng thái, giờ vào/ra cổng, block-bay xe cần tới. `slot` chỉ có khi lượt
+    `GATED_IN`: hạ hàng là ô đích của lệnh `YARD_IN`, lấy hàng là ô container đang nằm
+    (đã nhấc lên xe thì None); trạng thái khác là None."""
+
+    status: TruckVisitStatus
+    gated_in_at: datetime | None
+    gated_out_at: datetime | None
+    slot: BlockBay | None
+
+
+@dataclass(frozen=True, slots=True)
 class TransactionView:
     """Một giao dịch cho API. Chuỗi trống của CSDL là None. `code` (mã `GD-`) và
     `truck_visit_code` (mã `LX-`) có khi đã duyệt, còn lại None. `decided_by` (người
-    duyệt/từ chối) None khi chưa quyết, và luôn None với Khách hàng."""
+    duyệt/từ chối) None khi chưa quyết, và luôn None với Khách hàng. `visit` (story 5.8
+    phần A): lượt xe của giao dịch cho K3, None khi chưa có lượt."""
 
     id: int
     code: str | None
@@ -299,6 +338,7 @@ class TransactionView:
     decided_at: datetime | None
     decided_by: UserRef | None
     created_at: datetime
+    visit: TransactionVisitView | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,7 +361,8 @@ class TruckVisitView:
     """Một lượt xe cho API (story 3.3): mã `LX-`, trạng thái, thời điểm tạo và giao
     dịch của lượt (cùng dạng với danh sách giao dịch, gồm điều kiện container). Story
     5.5 phần A thêm `gated_in_at` (giờ vào cổng) và `lane_in` (làn vào), None khi chưa
-    có."""
+    có. Story 5.8 phần A thêm `gated_out_at` (giờ ra cổng), `lane_out` (làn ra) và
+    `slot` (block-bay xe cần tới, như `TransactionVisitView.slot`)."""
 
     code: str
     status: TruckVisitStatus
@@ -329,6 +370,9 @@ class TruckVisitView:
     transaction: TransactionView
     gated_in_at: datetime | None
     lane_in: LaneRef | None
+    gated_out_at: datetime | None
+    lane_out: LaneRef | None
+    slot: BlockBay | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -342,12 +386,57 @@ def _none_if_blank(value: str) -> str | None:
     return value or None
 
 
-def _truck_visit_code(row: GateTransaction) -> str | None:
-    """Mã lượt xe của giao dịch (`truck_visit` đã nạp qua select_related), hoặc None."""
+def _truck_visit(row: GateTransaction) -> TruckVisit | None:
+    """Lượt xe của giao dịch (`truck_visit` đã nạp qua select_related), hoặc None."""
     try:
-        return row.truck_visit.code
+        return row.truck_visit
     except TruckVisit.DoesNotExist:
         return None
+
+
+def _truck_visit_code(row: GateTransaction) -> str | None:
+    """Mã lượt xe của giao dịch (`truck_visit` đã nạp qua select_related), hoặc None."""
+    visit = _truck_visit(row)
+    return None if visit is None else visit.code
+
+
+def _visit_slots(rows: list[GateTransaction]) -> dict[int, Slot | None]:
+    """Ô xe cần tới theo id lệnh cổng, cho các lượt `GATED_IN` của các giao dịch; đọc
+    theo lô qua `operations.gate_order_slots` (số câu SQL không đổi theo số dòng; không
+    có lượt `GATED_IN` thì không truy vấn)."""
+    order_ids = [
+        visit.gate_order_id
+        for row in rows
+        if (visit := _truck_visit(row)) is not None
+        and visit.status == TruckVisitStatus.GATED_IN.value
+        and visit.gate_order_id is not None
+    ]
+    return operations_services.gate_order_slots(order_ids)
+
+
+def _block_bay(slot: Slot | None) -> BlockBay | None:
+    return None if slot is None else BlockBay(block_code=slot.block_code, bay=slot.bay)
+
+
+def _visit_view(
+    row: GateTransaction,
+    slots: Mapping[int, Slot | None],
+) -> TransactionVisitView | None:
+    """Lượt xe của giao dịch cho K3 (None khi chưa có lượt); `slot` chỉ khi `GATED_IN`
+    (`slots` của `_visit_slots`)."""
+    visit = _truck_visit(row)
+    if visit is None:
+        return None
+    status = TruckVisitStatus(visit.status)
+    slot = None
+    if status is TruckVisitStatus.GATED_IN and visit.gate_order_id is not None:
+        slot = _block_bay(slots.get(visit.gate_order_id))
+    return TransactionVisitView(
+        status=status,
+        gated_in_at=visit.gated_in_at,
+        gated_out_at=visit.gated_out_at,
+        slot=slot,
+    )
 
 
 def _conditions(rows: list[GateTransaction]) -> dict[int, ContainerCondition]:
@@ -382,11 +471,13 @@ def _views(
 ) -> list[TransactionView]:
     """`show_decider` False (Khách hàng) thì `decided_by` luôn None."""
     conditions = _conditions(rows)
+    slots = _visit_slots(rows)
     return [
         _view(
             row,
             conditions[row.container_id],
             _decider(row) if show_decider else None,
+            _visit_view(row, slots),
         )
         for row in rows
     ]
@@ -396,6 +487,7 @@ def _view(
     row: GateTransaction,
     condition: ContainerCondition,
     decided_by: UserRef | None,
+    visit_view: TransactionVisitView | None,
 ) -> TransactionView:
     """`row` đã nạp `company`, `container`, `vessel_visit`, `truck_visit`, và
     `decided_by` khi tác nhân là nhân viên (select_related)."""
@@ -432,6 +524,7 @@ def _view(
         decided_at=row.decided_at,
         decided_by=decided_by,
         created_at=row.created_at,
+        visit=visit_view,
     )
 
 
@@ -531,13 +624,17 @@ def get_truck_visit(actor: Actor, code: str) -> TruckVisitView:
     if row is None:
         raise DomainError(ErrorCode.NOT_FOUND)
     visit = row.truck_visit
+    transaction_view = _views([row], show_decider=not scope.customer)[0]
     return TruckVisitView(
         code=visit.code,
         status=TruckVisitStatus(visit.status),
         created_at=visit.created_at,
-        transaction=_views([row], show_decider=not scope.customer)[0],
+        transaction=transaction_view,
         gated_in_at=visit.gated_in_at,
         lane_in=_lane_ref(visit.lane_in),
+        gated_out_at=visit.gated_out_at,
+        lane_out=_lane_ref(visit.lane_out),
+        slot=None if transaction_view.visit is None else transaction_view.visit.slot,
     )
 
 
@@ -2330,12 +2427,16 @@ class LaneHoldView:
 class LaneAttemptView:
     """Một lần thử ở làn cho API (không biển số, tên tài xế, seal xe mang): số container
     là số của giao dịch. `order_code`: lệnh cổng của lượt khi lần thử đã `RESOLVED`
-    (vd. lệnh lấy ra của xe `HELD` vừa vào cổng, story 5.7), còn lại None."""
+    (vd. lệnh lấy ra của xe `HELD` vừa vào cổng, story 5.7), hoặc khi lần thử `OPEN`
+    loại `PICKUP_NOT_DONE` (lệnh lấy ra còn chờ ở làn OUT, story 5.8); còn lại None.
+    `lane_direction` (story 5.8): chiều của làn, để giao diện ghi "Đã gate-in" hay "Đã
+    gate-out"."""
 
     id: int
     kind: LaneAttemptKind
     lane: str
     lane_label: str
+    lane_direction: lane_rules.LaneDirection
     status: LaneAttemptStatus
     created_at: datetime
     closed_at: datetime | None
@@ -2345,15 +2446,25 @@ class LaneAttemptView:
     order_code: str | None = None
 
 
+def _shows_order_code(attempt: LaneAttempt) -> bool:
+    """Lần thử nêu lệnh cổng của lượt: dòng `RESOLVED`, hoặc dòng `OPEN` loại
+    `PICKUP_NOT_DONE` (lệnh lấy ra chưa xong, story 5.8)."""
+    if attempt.truck_visit.gate_order_id is None:
+        return False
+    return attempt.status == LaneAttemptStatus.RESOLVED.value or (
+        attempt.status == LaneAttemptStatus.OPEN.value
+        and attempt.kind == LaneAttemptKind.PICKUP_NOT_DONE.value
+    )
+
+
 def _lane_attempt_views(attempts: Iterable[LaneAttempt]) -> list[LaneAttemptView]:
     """Các lần thử (đã nạp `truck_visit__transaction__container`) cho API; mã lệnh cổng
-    của dòng `RESOLVED` đọc theo lô qua `operations` (một câu SQL)."""
+    (`_shows_order_code`) đọc theo lô qua `operations` (một câu SQL)."""
     attempts = list(attempts)
     codes = operations_services.order_codes(
         attempt.truck_visit.gate_order_id
         for attempt in attempts
-        if attempt.status == LaneAttemptStatus.RESOLVED.value
-        and attempt.truck_visit.gate_order_id is not None
+        if attempt.truck_visit.gate_order_id is not None and _shows_order_code(attempt)
     )
     return [_lane_attempt_view(attempt, codes) for attempt in attempts]
 
@@ -2367,7 +2478,7 @@ def _lane_attempt_view(
     number = attempt.truck_visit.transaction.container.number
     order_code = None
     order_id = attempt.truck_visit.gate_order_id
-    if attempt.status == LaneAttemptStatus.RESOLVED.value and order_id is not None:
+    if order_id is not None and _shows_order_code(attempt):
         if order_codes is None:
             order_codes = operations_services.order_codes([order_id])
         order_code = order_codes.get(order_id)
@@ -2376,6 +2487,7 @@ def _lane_attempt_view(
         kind=LaneAttemptKind(attempt.kind),
         lane=attempt.lane,
         lane_label=lane_rules.lane_label(attempt.lane),
+        lane_direction=lane_rules.lane_direction(attempt.lane),
         status=LaneAttemptStatus(attempt.status),
         created_at=attempt.created_at,
         closed_at=attempt.closed_at,
@@ -2491,8 +2603,9 @@ def list_waiting_attempts(
 ) -> list[LaneAttemptView]:
     """Danh sách "Xe đang chờ" của làn đang chọn (GET /api/gate/lane-attempts/waiting):
     lần thử `OPEN` ở làn đó, mở từ đầu ca hiện tại (`common.services.shift_clock`),
-    cùng dòng `HELD` `RESOLVED` ở làn đó vừa đóng (xe lấy hàng vừa vào cổng, story 5.7,
-    UX-DR50: trong `RESOLVED_SHOWN_MINUTES` phút gần nhất và từ đầu ca), xếp chung theo
+    cùng dòng `HELD` hoặc `PICKUP_NOT_DONE` `RESOLVED` ở làn đó vừa đóng (xe lấy hàng
+    vừa vào cổng ở làn IN, story 5.7, hoặc vừa ra cổng ở làn OUT, story 5.8; UX-DR50:
+    trong `RESOLVED_SHOWN_MINUTES` phút gần nhất và từ đầu ca), xếp chung theo
     `created_at`, cũ nhất trước. Chưa chọn làn: 409 `GATE_LANE_REQUIRED`. Chỉ đọc."""
     if lane is None:
         raise DomainError(ErrorCode.GATE_LANE_REQUIRED, WAITING_LANE_REQUIRED)
@@ -2503,7 +2616,7 @@ def list_waiting_attempts(
         Q(status=LaneAttemptStatus.OPEN.value, created_at__gte=since)
         | Q(
             status=LaneAttemptStatus.RESOLVED.value,
-            kind=LaneAttemptKind.HELD.value,
+            kind__in=[kind.value for kind in gate_in_rules.RESOLVED_SHOWN_KINDS],
             closed_at__gte=resolved_since,
         ),
         lane=lane.code,
@@ -2573,3 +2686,449 @@ def dismiss_lane_attempt_core(actor: Actor, attempt_id: int) -> LaneAttemptView:
 def dismiss_lane_attempt(actor: Actor, attempt_id: int) -> LaneAttemptView:
     """Vỏ `@entrypoint` của `dismiss_lane_attempt_core`."""
     return dismiss_lane_attempt_core(actor, attempt_id)
+
+
+# ---------------------------------------------------------------------------
+# Gate-out (FR-07, FR-08, AD-8, UX-DR47; story 5.8 phần A).
+# ---------------------------------------------------------------------------
+
+ACTION_GATE_OUT_CONFIRM = "GATE_OUT_CONFIRM"
+
+
+@dataclass(frozen=True, slots=True)
+class GateOutConfirmation:
+    """Dữ liệu GATE gửi lúc xác nhận gate-out (chưa làm sạch). Xe hạ hàng chỉ dùng biển
+    số và ảnh; số container, seal bị bỏ qua."""
+
+    plate_no: str
+    photo_ids: list[int]
+    container_number: str | None = None
+    seal_no: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GateOutStatusView:
+    """Dữ liệu G4 đọc cho một lượt đã vào cổng. Có biển số lúc gate-in (dữ liệu cá
+    nhân, NFR-17): chỉ GATE đọc được, chỉ trả ở đây.
+
+    `expected_seal`: seal của container ("" khi không có). `deliver_ok`,
+    `deliver_reasons`: điều kiện giao của container (xe hạ hàng: True, rỗng).
+    `order_code`, `order_done`: lệnh lấy ra của xe lấy hàng (xe hạ hàng: None, None).
+    `blocker`: điều chặn gate-out xe lấy hàng (UX-DR47), None khi không có gì chặn
+    hoặc lượt đã ra cổng."""
+
+    code: str
+    status: TruckVisitStatus
+    kind: TransactionKind
+    container_number: str
+    container_number_display: str
+    expected_seal: str
+    plate_no_in: str
+    gated_in_at: datetime | None
+    lane_in: str | None
+    gated_out_at: datetime | None
+    lane_out: str | None
+    deliver_ok: bool
+    deliver_reasons: list[str]
+    order_code: str | None
+    order_done: bool | None
+    blocker: GateOutBlocker | None
+
+
+@dataclass(frozen=True, slots=True)
+class GateOutResultView:
+    """Kết quả xác nhận gate-out (không biển số): giờ vào/ra cổng để giao diện tính thời
+    gian xe trong cảng, làn ra."""
+
+    code: str
+    status: TruckVisitStatus
+    kind: TransactionKind
+    gated_in_at: datetime | None
+    gated_out_at: datetime
+    lane_out: str
+
+
+@dataclass(frozen=True, slots=True)
+class GateOutHoldView:
+    """Kết quả "Cho xe chờ" ở làn OUT: mã lượt, loại lần thử đang mở, mã làn."""
+
+    code: str
+    kind: LaneAttemptKind
+    lane: str
+
+
+@dataclass(frozen=True, slots=True)
+class _PickupCheck:
+    """Lệnh lấy ra và điều kiện giao của xe lấy hàng lúc gate-out: `progress` của lệnh
+    cổng (None khi lượt không còn lệnh), `container` khi đã đọc điều kiện giao (có khóa:
+    lệnh chưa xong thì không đọc), điều chặn."""
+
+    progress: operations_services.GateOrderProgress | None
+    order_done: bool
+    deliver_ok: bool
+    deliver_reasons: list[str]
+    blocker: GateOutBlocker | None
+    container: Container | None
+
+
+def _pickup_check(
+    visit: TruckVisit,
+    row: GateTransaction,
+    *,
+    lock: bool,
+) -> _PickupCheck:
+    """Điều chặn gate-out của xe lấy hàng, theo thứ tự: lệnh lấy ra (`gate_order`) chưa
+    `DONE` thì `PICKUP_NOT_DONE`; rồi điều kiện giao của container
+    (`containers.services.container_eligibility`). `lock`: chỉ khi lệnh đã xong, khóa
+    block (`operations.lock_container_facts`) rồi dòng Container `FOR UPDATE` trước khi
+    đọc điều kiện giao (AD-8 nói `FOR SHARE`; `FOR UPDATE` mạnh hơn, như các đường khác
+    của gate). Không khóa: luôn đọc điều kiện giao trên dòng Container đã nạp của giao
+    dịch (G4 chỉ đọc)."""
+    progress = (
+        None
+        if visit.gate_order_id is None
+        else operations_services.gate_order_progress(visit.gate_order_id)
+    )
+    order_done = progress is not None and progress.status is OrderStatus.DONE
+    order_code = None if progress is None else progress.order_code
+    container = None
+    deliver_ok = False
+    reasons: list[str] = []
+    if lock and order_done:
+        operations_services.lock_container_facts(row.container_id)
+        container = containers_services.lock_container(row.container_id)
+    elif not lock:
+        # G4 thấy chip điều kiện giao hiện tại kể cả khi lệnh chưa xong.
+        container = row.container
+    if container is not None:
+        eligibility = containers_services.container_eligibility(container)
+        deliver_ok = eligibility.deliver_ok
+        reasons = [reason.message for reason in eligibility.deliver_reasons]
+    return _PickupCheck(
+        progress=progress,
+        order_done=order_done,
+        deliver_ok=deliver_ok,
+        deliver_reasons=reasons,
+        blocker=gate_out_rules.blocker(
+            order_code=order_code,
+            order_done=order_done,
+            deliver_ok=deliver_ok,
+            deliver_reasons=reasons,
+        ),
+        container=container,
+    )
+
+
+def _gate_out_lane_required(lane: catalog_services.LaneView | None) -> None:
+    if lane is None or lane.direction is not lane_rules.LaneDirection.OUT:
+        raise DomainError(ErrorCode.GATE_LANE_REQUIRED, gate_out_rules.LANE_REQUIRED)
+
+
+def gate_out_status(code: str) -> GateOutStatusView:
+    """Dữ liệu G4 của lượt (GET /api/gate/truck-visits/{code}/gate-out; chỉ GATE). Chỉ
+    đọc, không khóa, trong một snapshot. Không có lượt: 404; lượt chưa vào cổng: 409
+    `TRUCK_VISIT_NOT_OPEN` ("LX-… chưa gate-in. Xe cần vào làn IN trước."); lượt đã ra
+    cổng vẫn trả 200 (không có điều chặn)."""
+    wanted = rules.normalize_truck_visit_code(code)
+    with _snapshot():
+        visit = TruckVisit.objects.filter(code=wanted).first()
+        if visit is None:
+            raise DomainError(ErrorCode.NOT_FOUND)
+        status = TruckVisitStatus(visit.status)
+        if problem := gate_out_rules.read_problem(visit.code, status):
+            raise DomainError(ErrorCode.TRUCK_VISIT_NOT_OPEN, problem)
+        row = GateTransaction.objects.select_related("container").get(
+            pk=visit.transaction_id,
+        )
+        kind = TransactionKind(row.kind)
+        deliver_ok = True
+        deliver_reasons: list[str] = []
+        order_code = None
+        order_done = None
+        blocker = None
+        if kind in rules.PICKUP_KINDS:
+            check = _pickup_check(visit, row, lock=False)
+            deliver_ok = check.deliver_ok
+            deliver_reasons = check.deliver_reasons
+            order_code = None if check.progress is None else check.progress.order_code
+            order_done = check.order_done
+            if status is TruckVisitStatus.GATED_IN:
+                blocker = check.blocker
+        number = row.container.number
+        return GateOutStatusView(
+            code=visit.code,
+            status=status,
+            kind=kind,
+            container_number=number,
+            container_number_display=format_number_display(number),
+            expected_seal=row.container.seal_no,
+            plate_no_in=visit.plate_no,
+            gated_in_at=visit.gated_in_at,
+            lane_in=visit.lane_in or None,
+            gated_out_at=visit.gated_out_at,
+            lane_out=visit.lane_out or None,
+            deliver_ok=deliver_ok,
+            deliver_reasons=deliver_reasons,
+            order_code=order_code,
+            order_done=order_done,
+            blocker=blocker,
+        )
+
+
+def _lock_gate_out_photos(visit: TruckVisit, photo_ids: list[int]) -> list[int]:
+    """Khóa các ảnh của lần gate-out (ngay sau dòng TruckVisit) và gắn chính thức
+    (`confirmed_at`). Chỉ ảnh của lượt mà chưa gắn chính thức mới tính (ảnh gate-in đã
+    gắn lúc xác nhận gate-in): rỗng, hoặc có id không phải ảnh mới của lượt, là 422
+    `PHOTO_REQUIRED`."""
+    wanted = list(dict.fromkeys(photo_ids))
+    fresh = set(
+        GatePhoto.objects.select_for_update()
+        .filter(truck_visit=visit, pk__in=wanted, confirmed_at__isnull=True)
+        .order_by("pk")
+        .values_list("pk", flat=True),
+    )
+    if gate_in_rules.photos_problem(wanted, fresh):
+        raise DomainError(ErrorCode.PHOTO_REQUIRED, gate_out_rules.PHOTO_REQUIRED)
+    GatePhoto.objects.filter(pk__in=wanted).update(confirmed_at=Now())
+    return wanted
+
+
+def _gate_out_mismatch(fields: list[str]) -> DomainError:
+    """409 `GATE_OUT_MISMATCH`, `fields` nêu trường lệch."""
+    return DomainError(
+        ErrorCode.GATE_OUT_MISMATCH,
+        gate_out_rules.mismatch_message(fields),
+        fields=gate_out_rules.mismatch_fields(fields),
+    )
+
+
+def _pickup_departs(
+    actor: Actor,
+    visit: TruckVisit,
+    row: GateTransaction,
+) -> int:
+    """Bước 6 của gate-out xe lấy hàng: lệnh lấy ra chưa `DONE` là 409
+    `PICKUP_NOT_DONE`; khóa block rồi Container, chưa đủ điều kiện giao là 409
+    `CONTAINER_HELD` (câu UX-DR47). Đủ: container `ON_TRUCK → DEPARTED` (`exit_via
+    GATE`, `containers.services.set_stage`), OperationEvent `GATE_OUT` (`cause ORDER`,
+    `order_kind YARD_OUT`, RTG của lệnh). Trả id lệnh lấy ra."""
+    check = _pickup_check(visit, row, lock=True)
+    if check.blocker is not None:
+        code = (
+            ErrorCode.PICKUP_NOT_DONE
+            if check.blocker.code is gate_out_rules.GateOutBlockerCode.PICKUP_NOT_DONE
+            else ErrorCode.CONTAINER_HELD
+        )
+        raise DomainError(code, check.blocker.message)
+    assert check.progress is not None  # Lệnh đã DONE.
+    assert check.container is not None  # Đã đọc điều kiện giao trong khóa.
+    container = containers_services.set_stage(
+        check.container.pk,
+        Stage.DEPARTED,
+        exit_via=ExitVia.GATE,
+    )
+    audit_services.record_event(
+        actor,
+        kind=EventKind.GATE_OUT,
+        cause=EventCause.ORDER,
+        container_id=container.pk,
+        container_number=container.number,
+        order=EventOrder(
+            order_id=check.progress.order_id,
+            order_kind=OrderKind.YARD_OUT.value,
+            equipment_id=check.progress.rtg_id,
+        ),
+    )
+    return check.progress.order_id
+
+
+def confirm_gate_out_core(
+    actor: Actor,
+    code: str,
+    lane: catalog_services.LaneView | None,
+    confirmation: GateOutConfirmation,
+) -> GateOutResultView:
+    """GATE xác nhận gate-out (POST /api/gate/truck-visits/{code}/gate-out).
+
+    Chạy dưới `SET LOCAL lock_timeout` như gate-in. Thứ tự (bị từ chối ở bước nào cũng
+    không ghi gì):
+    1. `lane` không phải làn hướng ra: 409 `GATE_LANE_REQUIRED` ("Chọn làn OUT để
+       gate-out.");
+    2. khóa dòng TruckVisit (404 khi không có); lượt `GATED_OUT`: 409
+       `TRUCK_VISIT_NOT_OPEN` ("LX-… đã gate-out lúc HH:MM.", giờ Việt Nam); lượt khác
+       `GATED_IN`: 409 `TRUCK_VISIT_NOT_OPEN` ("LX-… chưa gate-in…");
+    3. làm sạch biển số (422 `VALIDATION_ERROR`); khác biển số lúc gate-in: 409
+       `GATE_OUT_MISMATCH`, `fields.plate_no`;
+    4. xe lấy hàng: làm sạch số container (bắt buộc) và seal (422); số container khác
+       giao dịch, hoặc seal khác seal của container (chỉ so khi container có seal): 409
+       `GATE_OUT_MISMATCH`, `fields` nêu trường lệch. Xe hạ hàng bỏ qua hai trường này;
+    5. khóa ảnh trong `photo_ids`: ít nhất một, mọi ảnh của lượt và chưa gắn chính thức
+       (ảnh gate-in không tính), sai thì 422 `PHOTO_REQUIRED`; gắn chính thức;
+    6. xe lấy hàng: `_pickup_departs` (lệnh chưa xong: 409 `PICKUP_NOT_DONE`; bị giữ:
+       409 `CONTAINER_HELD`; đủ: container `DEPARTED` qua cổng, OperationEvent
+       `GATE_OUT`). Xe hạ hàng không kiểm lệnh hay điều kiện giao, không ghi
+       OperationEvent (container của nó ở lại bãi);
+    7. mọi LaneAttempt `OPEN` của lượt → `RESOLVED`;
+    8. lượt `GATED_OUT`, `gated_out_at` giờ CSDL, `lane_out` mã làn; nhật ký
+       `GATE_OUT_CONFIRM` (không dữ liệu cá nhân).
+    Thứ tự khóa: TruckVisit → GatePhoto → block → Container (`common/locks.py`).
+    """
+    require_transaction()
+    _set_gate_in_lock_timeout()
+    _gate_out_lane_required(lane)
+    assert lane is not None  # `_gate_out_lane_required` đã kiểm.
+    visit = _lock_truck_visit(code)
+    if problem := gate_out_rules.confirm_problem(
+        visit.code,
+        TruckVisitStatus(visit.status),
+        visit.gated_out_at,
+    ):
+        raise DomainError(ErrorCode.TRUCK_VISIT_NOT_OPEN, problem)
+    row = GateTransaction.objects.select_related("container").get(
+        pk=visit.transaction_id,
+    )
+    kind = TransactionKind(row.kind)
+    pickup = kind in rules.PICKUP_KINDS
+    plate, errors = gate_out_rules.clean_plate(confirmation.plate_no)
+    if plate is None:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    if gate_out_rules.plate_mismatch(plate, plate_no_in=visit.plate_no):
+        raise _gate_out_mismatch([gate_out_rules.PLATE_NO])
+    if pickup:
+        entry, errors = gate_out_rules.clean_cargo(
+            container_number=confirmation.container_number,
+            seal_no=confirmation.seal_no,
+        )
+        if entry is None:
+            raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+        if mismatched := gate_out_rules.cargo_mismatches(
+            entry,
+            container_number=row.container.number,
+            expected_seal=row.container.seal_no,
+        ):
+            raise _gate_out_mismatch(mismatched)
+    photo_ids = _lock_gate_out_photos(visit, confirmation.photo_ids)
+    order_id = _pickup_departs(actor, visit, row) if pickup else None
+    _resolve_open_attempts(visit)
+    now = _db_now()
+    visit.status = TruckVisitStatus.GATED_OUT.value
+    visit.gated_out_at = now
+    visit.lane_out = lane.code
+    visit.updated_at = now
+    visit.save(update_fields=["status", "gated_out_at", "lane_out", "updated_at"])
+    audit_services.record(
+        actor,
+        action=ACTION_GATE_OUT_CONFIRM,
+        object_type=AUDIT_OBJECT_TRUCK_VISIT,
+        object_id=visit.pk,
+        object_code=visit.code,
+        before={"status": TruckVisitStatus.GATED_IN.value},
+        after=gate_out_rules.confirm_audit(
+            transaction_id=row.pk,
+            container_id=row.container_id,
+            kind=kind,
+            lane=lane.code,
+            photo_ids=photo_ids,
+            order_id=order_id,
+        ),
+    )
+    return GateOutResultView(
+        code=visit.code,
+        status=TruckVisitStatus.GATED_OUT,
+        kind=kind,
+        gated_in_at=visit.gated_in_at,
+        gated_out_at=now,
+        lane_out=lane.code,
+    )
+
+
+@entrypoint
+def confirm_gate_out(
+    actor: Actor,
+    code: str,
+    lane: catalog_services.LaneView | None,
+    confirmation: GateOutConfirmation,
+) -> GateOutResultView:
+    """Vỏ `@entrypoint` của `confirm_gate_out_core`."""
+    return confirm_gate_out_core(actor, code, lane, confirmation)
+
+
+def hold_at_gate_out_core(
+    actor: Actor,
+    code: str,
+    lane: catalog_services.LaneView | None,
+) -> GateOutHoldView:
+    """GATE bấm "Cho xe chờ" ở làn OUT (POST /api/gate/truck-visits/{code}/gate-out/
+    hold) khi xe lấy hàng chưa gate-out được.
+
+    Thứ tự (bị từ chối ở bước nào cũng không ghi gì), dưới `SET LOCAL lock_timeout`:
+    1. `lane` không phải làn hướng ra: 409 `GATE_LANE_REQUIRED`;
+    2. khóa dòng TruckVisit (404); lượt không `GATED_IN`, hoặc là xe hạ hàng: 409
+       `TRUCK_VISIT_NOT_OPEN`;
+    3. đọc điều chặn như bước 6 của gate-out (`_pickup_check`, cùng khóa block rồi
+       Container): lệnh lấy ra chưa xong là loại `PICKUP_NOT_DONE`, container chưa đủ
+       điều kiện giao là `HELD`; không có gì chặn: 409 `NO_MISMATCH`;
+    4. dòng `OPEN` của loại chặn kia (điều chặn đã đổi từ lần bấm trước) thành
+       `DISMISSED`; mở LaneAttempt loại đó ở làn hiện tại; đã có dòng `OPEN` cùng loại
+       thì giữ, chỉ chuyển nó sang làn này;
+    5. dòng vừa mở: nhật ký `LANE_ATTEMPT_OPEN` (loại, làn, id).
+    Lượt vẫn `GATED_IN`; không mở Alert.
+    """
+    require_transaction()
+    _set_gate_in_lock_timeout()
+    _gate_out_lane_required(lane)
+    assert lane is not None  # `_gate_out_lane_required` đã kiểm.
+    visit = _lock_truck_visit(code)
+    row = GateTransaction.objects.select_related("container").get(
+        pk=visit.transaction_id,
+    )
+    if problem := gate_out_rules.hold_problem(
+        visit.code,
+        TransactionKind(row.kind),
+        TruckVisitStatus(visit.status),
+        visit.gated_out_at,
+    ):
+        raise DomainError(ErrorCode.TRUCK_VISIT_NOT_OPEN, problem)
+    blocker = _pickup_check(visit, row, lock=True).blocker
+    if blocker is None:
+        raise DomainError(ErrorCode.NO_MISMATCH, gate_out_rules.NO_BLOCKER)
+    kind = gate_out_rules.hold_kind(blocker.code)
+    # Điều chặn đã đổi từ lần bấm trước: dòng loại kia không còn đúng, bỏ khỏi danh
+    # sách (`DISMISSED`, không phải `RESOLVED`: RESOLVED hiện là đã xong 10 phút).
+    _open_attempts(visit).filter(
+        kind__in=[k.value for k in gate_out_rules.HOLD_KINDS if k is not kind],
+    ).update(status=LaneAttemptStatus.DISMISSED.value, closed_at=Now())
+    attempt = _open_attempts(visit).filter(kind=kind.value).first()
+    if attempt is None:
+        attempt = LaneAttempt.objects.create(
+            truck_visit=visit,
+            lane=lane.code,
+            kind=kind.value,
+            status=LaneAttemptStatus.OPEN.value,
+        )
+        audit_services.record(
+            actor,
+            action=ACTION_LANE_ATTEMPT_OPEN,
+            object_type=AUDIT_OBJECT_TRUCK_VISIT,
+            object_id=visit.pk,
+            object_code=visit.code,
+            after=gate_in_rules.lane_attempt_audit(
+                lane_attempt_id=attempt.pk,
+                kind=kind,
+                lane=lane.code,
+            ),
+        )
+    elif attempt.lane != lane.code:
+        attempt.lane = lane.code
+        attempt.save(update_fields=["lane"])
+    return GateOutHoldView(code=visit.code, kind=kind, lane=lane.code)
+
+
+@entrypoint
+def hold_at_gate_out(
+    actor: Actor,
+    code: str,
+    lane: catalog_services.LaneView | None,
+) -> GateOutHoldView:
+    """Vỏ `@entrypoint` của `hold_at_gate_out_core`."""
+    return hold_at_gate_out_core(actor, code, lane)

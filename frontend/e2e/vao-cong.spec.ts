@@ -317,9 +317,13 @@ function truckVisitJson(): TruckVisitOut {
       decided_at: '2026-12-05T01:00:00Z',
       decided_by: null,
       created_at: '2026-12-05T00:00:00Z',
+      visit: { status: 'APPROVED', gated_in_at: null, gated_out_at: null, slot: null },
     },
     gated_in_at: null,
     lane_in: null,
+    gated_out_at: null,
+    lane_out: null,
+    slot: null,
   } as TruckVisitOut
 }
 
@@ -346,6 +350,7 @@ function attemptJson(id: number, kind: LaneAttemptOut['kind'], code = MOCK_CODE)
     kind,
     status: 'OPEN',
     lane: 'IN-1',
+    lane_direction: 'IN',
     lane_label: 'Làn IN 1',
     created_at: '2026-12-05T03:38:00Z',
     closed_at: null,

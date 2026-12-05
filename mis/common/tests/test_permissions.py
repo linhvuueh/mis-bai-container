@@ -219,6 +219,9 @@ def test_current_rows():
         "list_lane_and_alert_attention": frozenset(
             {Role.DISPATCHER_ADMIN, Role.MANAGER},
         ),
+        "get_gate_out_status": frozenset({Role.GATE}),
+        "confirm_gate_out": frozenset({Role.GATE}),
+        "hold_at_gate_out": frozenset({Role.GATE}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -896,6 +899,27 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "/api/attention/lane-and-alerts",
         None,
         HTTPStatus.OK,
+    ),
+    # Gate-out (story 5.8 phần A). Dữ liệu G4 của lượt không có: 404 (chỉ đọc). Xác
+    # nhận gate-out, "Cho xe chờ" ở làn OUT thiếu Idempotency-Key (và mọi trường): 422,
+    # không ghi gì.
+    "get_gate_out_status": (
+        "get",
+        "/api/gate/truck-visits/LX-999999/gate-out",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    "confirm_gate_out": (
+        "post",
+        "/api/gate/truck-visits/LX-999999/gate-out",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "hold_at_gate_out": (
+        "post",
+        "/api/gate/truck-visits/LX-999999/gate-out/hold",
+        None,
+        HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
 }
 

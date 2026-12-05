@@ -87,8 +87,8 @@ def visit_code(serial: int = 1) -> str:
 
 def set_status(code: str, status: str) -> None:
     """Đổi thẳng trạng thái lượt; lượt đã vào cổng thì kèm giờ vào cổng và làn vào,
-    lượt chờ ô thì kèm một lệnh cổng ghi thẳng bằng ORM (ràng buộc CSDL của story 5.4
-    phần A)."""
+    lượt đã ra cổng kèm thêm giờ ra và làn ra (story 5.8 phần A), lượt chờ ô thì kèm
+    một lệnh cổng ghi thẳng bằng ORM (ràng buộc CSDL của story 5.4 phần A)."""
     gated = status in {"GATED_IN", "GATED_OUT"}
     visit = TruckVisit.objects.select_related("transaction").get(code=code)
     gate_order = None
@@ -104,6 +104,8 @@ def set_status(code: str, status: str) -> None:
         status=status,
         gated_in_at=timezone.now() if gated else None,
         lane_in="IN-1" if gated else "",
+        gated_out_at=timezone.now() if status == "GATED_OUT" else None,
+        lane_out="OUT-1" if status == "GATED_OUT" else "",
         gate_order=gate_order,
     )
 

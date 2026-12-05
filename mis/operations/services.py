@@ -5734,6 +5734,48 @@ def order_codes(order_ids: Iterable[int]) -> dict[int, str]:
     return dict(WorkOrder.objects.filter(pk__in=ids).values_list("pk", "code"))
 
 
+def gate_order_slots(order_ids: Iterable[int]) -> dict[int, Slot | None]:
+    """Ô xe cần tới theo id lệnh cổng (story 5.8 phần A: block-bay ở K3), đọc theo lô:
+    lệnh lấy container khỏi ô (`LEAVING_KINDS`, vd. `YARD_OUT` của xe lấy hàng) là ô
+    container đang nằm (claim `OCCUPIED`; đã nhấc lên xe thì None), lệnh khác (vd.
+    `YARD_IN` của xe hạ hàng) là ô đích đang lưu (chưa có thì None). Id không có thì bỏ
+    qua. Số câu SQL không đổi theo số lệnh (lệnh, claim, mã block); không có id nào thì
+    không truy vấn. Không khóa: bên gọi cần khớp với các câu khác thì chạy trong một
+    transaction REPEATABLE READ."""
+    ids = sorted(set(order_ids))
+    if not ids:
+        return {}
+    orders = list(WorkOrder.objects.filter(pk__in=ids))
+    leaving = {
+        order.pk
+        for order in orders
+        if order_rules.OrderKind(order.kind) in order_rules.LEAVING_KINDS
+    }
+    occupied = yard_services.occupied_slots(
+        order.container_id for order in orders if order.pk in leaving
+    )
+    target_block_ids = sorted(
+        {
+            order.target_block_id
+            for order in orders
+            if order.pk not in leaving and order.target_block_id is not None
+        },
+    )
+    blocks = (
+        catalog_services.block_snapshots(target_block_ids) if target_block_ids else {}
+    )
+    slots: dict[int, Slot | None] = {}
+    for order in orders:
+        if order.pk in leaving:
+            slots[order.pk] = occupied.get(order.container_id)
+        elif order.target_block_id is not None and order.target_block_id in blocks:
+            block = blocks[order.target_block_id]
+            slots[order.pk] = ORDER_TARGET.to_slot(order, block.code)
+        else:
+            slots[order.pk] = None
+    return slots
+
+
 @dataclass(frozen=True, slots=True)
 class PickupOrder:
     """Lệnh lấy ra (`YARD_OUT`) của xe lấy hàng; `created`: vừa tạo trong lời gọi này

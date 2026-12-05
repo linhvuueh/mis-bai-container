@@ -104,6 +104,23 @@ describe('timelineOf', () => {
     assert.equal(milestones[3].source, null)
   })
 
+  test('có sự kiện GATE_OUT (story 5.8 phần A): "Ra cổng" có giờ, không thêm mốc "Ra cổng" không giờ', () => {
+    const milestones = timelineOf(
+      t,
+      visit([
+        PLACED,
+        event(2, { kind: 'REMOVE', cause: 'ORDER', src: slot('F5-31-2-3'), exit_via: 'TRUCK' }),
+        event(3, { kind: 'GATE_OUT', cause: 'ORDER' }),
+      ]),
+    )
+    assert.deepEqual(
+      milestones.map((item) => item.label),
+      [words.created, 'Vào bãi tại F5-31-2-3', words.removeTRUCK, words.gateOut],
+    )
+    assert.equal(milestones[3].time, '2026-12-03T03:00:00Z')
+    assert.ok(!milestones.some((item) => item.key === 'gate-out'))
+  })
+
   test('chỉ xét REMOVE cuối: dời do sửa tồn bãi rồi rời qua cổng bằng lệnh vẫn có "Ra cổng"', () => {
     const milestones = timelineOf(
       t,

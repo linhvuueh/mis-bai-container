@@ -292,6 +292,9 @@ class TruckVisit(Model):
     `lane_in` mã làn vào lúc xác nhận; `gated_in_at` giờ CSDL lúc giữ được ô. Biển số,
     tên tài xế, seal nhập (dữ liệu cá nhân, NFR-17) chỉ lưu ở đây, không vào nhật ký
     hay sổ sự kiện. Chuỗi trống ("") là không có giá trị.
+
+    Gate-out (story 5.8 phần A): `lane_out` mã làn ra lúc xác nhận gate-out,
+    `gated_out_at` giờ CSDL lúc đó; lượt `GATED_OUT` luôn có cả hai.
     """
 
     code = CharField("Mã lượt xe", max_length=CODE_MAX_LENGTH, unique=True)
@@ -342,6 +345,13 @@ class TruckVisit(Model):
         blank=True,
         default="",
     )
+    lane_out = CharField(
+        "Làn ra",
+        max_length=LANE_CODE_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
+    gated_out_at = DateTimeField("Thời điểm ra cổng", null=True, blank=True)
 
     class Meta:
         verbose_name = "Lượt xe"
@@ -356,6 +366,12 @@ class TruckVisit(Model):
                 condition=~Q(status__in=GATED_STATUSES)
                 | (Q(gated_in_at__isnull=False) & ~Q(lane_in="")),
                 name="gate_truckvisit_gated_in_has_time",
+            ),
+            # Lượt đã ra cổng thì có giờ ra cổng và làn ra (story 5.8 phần A).
+            CheckConstraint(
+                condition=~Q(status="GATED_OUT")
+                | (Q(gated_out_at__isnull=False) & ~Q(lane_out="")),
+                name="gate_truckvisit_gated_out_has_time",
             ),
             # Lượt chờ ô luôn trỏ tới lệnh cổng đang xin ô cho nó.
             CheckConstraint(

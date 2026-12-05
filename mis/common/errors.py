@@ -89,6 +89,11 @@ class ErrorCode(StrEnum):
     # - NO_MISMATCH, LANE_ATTEMPT_CLOSED (story 5.5 phần A): "Cho xe chờ" khi số
     #   container và seal nhập đều khớp hồ sơ (không có lỗi để chờ); bỏ khỏi "Xe đang
     #   chờ" một lần thử ở làn không còn OPEN; 409.
+    # - GATE_OUT_MISMATCH, PICKUP_NOT_DONE (story 5.8 phần A): biển số nhập ở làn OUT
+    #   khác biển số lúc gate-in, hoặc (xe lấy hàng) số container / seal khác hồ sơ
+    #   (`details.fields` nêu trường lệch); gate-out xe lấy hàng khi lệnh lấy ra chưa
+    #   xong (container chưa được đặt lên xe); 409. Container chưa đủ điều kiện giao lúc
+    #   gate-out dùng lại CONTAINER_HELD.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
     TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
@@ -116,6 +121,8 @@ class ErrorCode(StrEnum):
     GATE_IN_NOT_STARTED = "GATE_IN_NOT_STARTED"
     NO_MISMATCH = "NO_MISMATCH"
     LANE_ATTEMPT_CLOSED = "LANE_ATTEMPT_CLOSED"
+    GATE_OUT_MISMATCH = "GATE_OUT_MISMATCH"
+    PICKUP_NOT_DONE = "PICKUP_NOT_DONE"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -195,6 +202,12 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.GATE_IN_NOT_STARTED: "Lượt xe này chưa được xác nhận gate-in.",
     ErrorCode.NO_MISMATCH: "Số container và seal khớp hồ sơ, không cần cho xe chờ.",
     ErrorCode.LANE_ATTEMPT_CLOSED: "Lần thử ở làn này đã đóng.",
+    ErrorCode.GATE_OUT_MISMATCH: (
+        "Biển số, số container hoặc seal không khớp lượt xe. Kiểm tra lại."
+    ),
+    ErrorCode.PICKUP_NOT_DONE: (
+        "Lệnh lấy ra chưa xong. Container chưa được đặt lên xe."
+    ),
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -250,6 +263,8 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.GATE_IN_NOT_STARTED: HTTPStatus.CONFLICT,
     ErrorCode.NO_MISMATCH: HTTPStatus.CONFLICT,
     ErrorCode.LANE_ATTEMPT_CLOSED: HTTPStatus.CONFLICT,
+    ErrorCode.GATE_OUT_MISMATCH: HTTPStatus.CONFLICT,
+    ErrorCode.PICKUP_NOT_DONE: HTTPStatus.CONFLICT,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 

@@ -78,6 +78,7 @@ ITEM_FIELDS = {
     "truck_visit_code",
     "reject_reason",
     "created_at",
+    "visit",
 }
 READERS = (Role.CUSTOMER, Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER)
 STAFF_READERS = (Role.GATE, Role.DISPATCHER_ADMIN, Role.MANAGER)
