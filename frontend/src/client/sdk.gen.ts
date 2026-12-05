@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AckTargetChangeData, AckTargetChangeResponses, ApproveGateTransactionData, ApproveGateTransactionResponses, ApproveVesselPlanData, ApproveVesselPlanResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, AssignShiftData, AssignShiftResponses, CancelVesselPlanData, CancelVesselPlanResponses, CancelWorkOrderData, CancelWorkOrderResponses, CheckPlanItemSlotData, CheckPlanItemSlotResponses, CheckTargetSlotData, CheckTargetSlotResponses, CheckTransferSlotData, CheckTransferSlotResponses, CommitImportData, CommitImportResponses, CompleteWorkOrderData, CompleteWorkOrderResponses, ConfirmGateInData, ConfirmGateInResponses, ConfirmGateOutData, ConfirmGateOutResponses, CorrectInventoryData, CorrectInventoryResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateTransferData, CreateTransferResponses, CreateVesselVisitData, CreateVesselVisitResponses, DeleteGatePhotoData, DeleteGatePhotoResponses, DismissLaneAttemptData, DismissLaneAttemptResponses, DownloadGatePhotoData, DownloadGatePhotoResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetEquipmentData, GetEquipmentResponses, GetGateInStatusData, GetGateInStatusResponses, GetGateOutStatusData, GetGateOutStatusResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitMonitorData, GetTruckVisitMonitorResponses, GetTruckVisitResponses, GetVesselPlanData, GetVesselPlanResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, HoldAtGateOutData, HoldAtGateOutResponses, HoldAtLaneData, HoldAtLaneResponses, ListAccountsData, ListAccountsResponses, ListAttentionData, ListAttentionResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListCabinOrdersData, ListCabinOrdersResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateLanesData, ListGateLanesResponses, ListGatePhotosData, ListGatePhotosResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListLaneAndAlertAttentionData, ListLaneAndAlertAttentionResponses, ListPlanItemSlotsData, ListPlanItemSlotsResponses, ListShiftAssignmentsData, ListShiftAssignmentsResponses, ListTargetSlotsData, ListTargetSlotsResponses, ListTransferSlotsData, ListTransferSlotsResponses, ListTruckVisitsMonitorData, ListTruckVisitsMonitorResponses, ListVesselPlansData, ListVesselPlansResponses, ListVesselVisitsData, ListVesselVisitsResponses, ListWaitingLaneAttemptsData, ListWaitingLaneAttemptsResponses, ListWorkOrderQueueData, ListWorkOrderQueueResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ReassignWorkOrderData, ReassignWorkOrderResponses, RecomputeVesselPlanData, RecomputeVesselPlanResponses, RejectGateTransactionData, RejectGateTransactionResponses, RemoveShiftAssignmentData, RemoveShiftAssignmentResponses, ReportIncidentData, ReportIncidentResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, RetargetVesselPlanItemData, RetargetVesselPlanItemResponses, RetargetWorkOrderData, RetargetWorkOrderResponses, SelectGateLaneData, SelectGateLaneResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, StartWorkOrderData, StartWorkOrderResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses, UploadGatePhotoData, UploadGatePhotoResponses } from './types.gen';
+import type { AckTargetChangeData, AckTargetChangeResponses, ApproveGateTransactionData, ApproveGateTransactionResponses, ApproveVesselPlanData, ApproveVesselPlanResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, AssignShiftData, AssignShiftResponses, CancelVesselPlanData, CancelVesselPlanResponses, CancelVesselVisitData, CancelVesselVisitResponses, CancelWorkOrderData, CancelWorkOrderResponses, CheckPlanItemSlotData, CheckPlanItemSlotResponses, CheckTargetSlotData, CheckTargetSlotResponses, CheckTransferSlotData, CheckTransferSlotResponses, CommitImportData, CommitImportResponses, CompleteWorkOrderData, CompleteWorkOrderResponses, ConfirmGateInData, ConfirmGateInResponses, ConfirmGateOutData, ConfirmGateOutResponses, CorrectInventoryData, CorrectInventoryResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateTransferData, CreateTransferResponses, CreateVesselVisitData, CreateVesselVisitResponses, DeleteGatePhotoData, DeleteGatePhotoResponses, DismissLaneAttemptData, DismissLaneAttemptResponses, DownloadGatePhotoData, DownloadGatePhotoResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetEquipmentData, GetEquipmentResponses, GetGateInStatusData, GetGateInStatusResponses, GetGateOutStatusData, GetGateOutStatusResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitMonitorData, GetTruckVisitMonitorResponses, GetTruckVisitResponses, GetVesselPlanData, GetVesselPlanResponses, GetVesselVisitCancelImpactData, GetVesselVisitCancelImpactResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, HoldAtGateOutData, HoldAtGateOutResponses, HoldAtLaneData, HoldAtLaneResponses, ListAccountsData, ListAccountsResponses, ListAttentionData, ListAttentionResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListCabinOrdersData, ListCabinOrdersResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateLanesData, ListGateLanesResponses, ListGatePhotosData, ListGatePhotosResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListLaneAndAlertAttentionData, ListLaneAndAlertAttentionResponses, ListPlanItemSlotsData, ListPlanItemSlotsResponses, ListShiftAssignmentsData, ListShiftAssignmentsResponses, ListTargetSlotsData, ListTargetSlotsResponses, ListTransferSlotsData, ListTransferSlotsResponses, ListTruckVisitsMonitorData, ListTruckVisitsMonitorResponses, ListVesselPlansData, ListVesselPlansResponses, ListVesselVisitsData, ListVesselVisitsResponses, ListWaitingLaneAttemptsData, ListWaitingLaneAttemptsResponses, ListWorkOrderQueueData, ListWorkOrderQueueResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ReassignWorkOrderData, ReassignWorkOrderResponses, RecomputeVesselPlanData, RecomputeVesselPlanResponses, RejectGateTransactionData, RejectGateTransactionResponses, RemoveShiftAssignmentData, RemoveShiftAssignmentResponses, ReportIncidentData, ReportIncidentResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, RetargetVesselPlanItemData, RetargetVesselPlanItemResponses, RetargetWorkOrderData, RetargetWorkOrderResponses, SelectGateLaneData, SelectGateLaneResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, StartWorkOrderData, StartWorkOrderResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses, UploadGatePhotoData, UploadGatePhotoResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -1559,6 +1559,54 @@ export const updateVesselVisit = <ThrowOnError extends boolean = false>(options:
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Cancel Vessel Visit
+ *
+ * Hủy chuyến, kèm `version` và lý do. Mọi kế hoạch tàu còn sống của chuyến (kể cả
+ * đã duyệt) bị hủy: lệnh chưa bắt đầu bị hủy và nhả ô giữ chỗ, lệnh đang làm giữ
+ * nguyên. Container chờ vào của chuyến bị hủy lượt, trừ lượt còn lệnh chưa kết thúc.
+ * Chuyến được đánh dấu đã hủy (không xóa): không còn ở ô chọn chuyến K2, không import
+ * hay đăng ký giao dịch được. Trả 200 kèm hàng của chuyến; ghi nhật ký cho chuyến, kế
+ * hoạch, từng lệnh và từng lượt container kèm lý do.
+ *
+ * Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có
+ * chuyến: 404. Chuyến đã hủy, hoặc còn giao dịch cổng chưa xong có container chờ vào:
+ * 409 INVALID_TRANSITION. `version` cũ: 409 STALE_VERSION.
+ */
+export const cancelVesselVisit = <ThrowOnError extends boolean = false>(options: Options<CancelVesselVisitData, ThrowOnError>): RequestResult<CancelVesselVisitResponses, unknown, ThrowOnError> => (options.client ?? client).post<CancelVesselVisitResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/vessel-visits/{vessel_visit_id}/cancel',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Get Vessel Visit Cancel Impact
+ *
+ * Xem trước hủy chuyến (câu xác nhận ở D4): số kế hoạch còn sống, số lệnh sẽ bị
+ * hủy, số lệnh đang làm được giữ, số container chờ vào sẽ bị hủy lượt hay được giữ
+ * lượt, số giao dịch cổng còn mở (khác 0 thì không hủy được), kèm `version` để gửi
+ * khi hủy. Chỉ đọc.
+ *
+ * Không có chuyến: 404. Chuyến đã hủy vẫn trả 200, kèm `cancelled_at`, mọi số bằng 0.
+ */
+export const getVesselVisitCancelImpact = <ThrowOnError extends boolean = false>(options: Options<GetVesselVisitCancelImpactData, ThrowOnError>): RequestResult<GetVesselVisitCancelImpactResponses, unknown, ThrowOnError> => (options.client ?? client).get<GetVesselVisitCancelImpactResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/vessel-visits/{vessel_visit_id}/cancel-impact',
+    ...options
 });
 
 /**

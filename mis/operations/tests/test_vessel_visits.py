@@ -81,6 +81,7 @@ ITEM_FIELDS = {
     "etd",
     "cutoff",
     "version",
+    "cancelled_at",
 }
 
 # Thân thêm chuyến hợp lệ, giờ Việt Nam (+07:00): cùng khoảnh khắc với
@@ -1158,3 +1159,58 @@ def test_open_sorts_by_cutoff_not_by_eta():
         "EARLY-ETA",
         "EARLY-CUT",
     ]
+
+
+# ---------------------------------------------------------------------------
+# Chuyến đã hủy (story 6.6 phần B).
+# ---------------------------------------------------------------------------
+
+
+def test_open_hides_cancelled_visits_but_the_full_list_shows_them():
+    """K2 (`open=true`) không thấy chuyến đã hủy, cả ở `count`; D4 (không `open`) vẫn
+    thấy, kèm `cancelled_at`."""
+    now = datetime.now(tz=UTC).replace(microsecond=0)
+    live = create_vessel_visit(
+        "MSC ANNA",
+        "1N",
+        **schedule_with_cutoff(now + timedelta(hours=30)),
+    )
+    gone = create_vessel_visit(
+        "MSC ANNA",
+        "2N",
+        **schedule_with_cutoff(now + timedelta(hours=5)),
+    )
+    VesselVisit.objects.filter(pk=gone.pk).update(cancelled_at=now)
+    client = client_for(Role.DISPATCHER_ADMIN)
+
+    open_body = client.get(URL, {"open": "true"}).json()
+    all_body = client.get(URL).json()
+
+    assert [item["id"] for item in open_body["items"]] == [live.pk]
+    assert open_body["count"] == 1
+    by_id = {item["id"]: item for item in all_body["items"]}
+    assert set(by_id) == {live.pk, gone.pk}
+    assert by_id[live.pk]["cancelled_at"] is None
+    assert moment(by_id[gone.pk]["cancelled_at"]) == now
+
+
+def test_editing_a_cancelled_visit_is_409_and_saves_nothing(admin, schedule_calls):
+    visit = create_vessel_visit()
+    VesselVisit.objects.filter(pk=visit.pk).update(cancelled_at=visit.eta)
+    before = visit_state()
+
+    response = patch(
+        admin,
+        visit.pk,
+        {"version": visit.version, "cutoff": "2026-11-15T07:00:00+07:00"},
+    )
+
+    assert response.status_code == HTTPStatus.CONFLICT
+    assert response.json() == {
+        "code": "INVALID_TRANSITION",
+        "message": "Chuyến MSC ANNA / 245N đã hủy, không sửa được.",
+        "fields": {},
+    }
+    assert visit_state() == before
+    assert schedule_calls == []
+    assert not AuditEntry.objects.filter(action="VESSEL_VISIT_UPDATE").exists()

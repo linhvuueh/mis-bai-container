@@ -1296,3 +1296,230 @@ test('không cuộn ngang ở 390, 1024, 1280, 1440 px: D4 với tên dài và c
   }
   await context.close()
 })
+
+// ---------------------------------------------------------------------------------------
+// Hủy chuyến (story 6.6 phần B)
+// ---------------------------------------------------------------------------------------
+
+test.describe('Hủy chuyến', () => {
+  const texts = common as unknown as {
+    vesselVisits: {
+      cancelled: string
+      cancel: Record<
+        | 'open'
+        | 'openLabel'
+        | 'question'
+        | 'questionEmpty'
+        | 'kept'
+        | 'keptContainers'
+        | 'blocked'
+        | 'needReason'
+        | 'submit'
+        | 'keep'
+        | 'done'
+        | 'already',
+        string
+      >
+      form: { cancelledReadOnly: string }
+    }
+  }
+  const cancel = texts.vesselVisits.cancel
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+  /** Hàng của chuyến (kể cả hàng đã hủy: ô đầu có thêm badge "Đã hủy"). */
+  const rowWith = (page: Page, visitCode: string) => bodyRows(page).filter({ hasText: visitCode })
+  const openButton = (page: Page, visitCode: string) =>
+    page.getByRole('button', { name: fill(cancel.openLabel, { code: visitCode }), exact: true })
+  /** Khối "Hủy chuyến" mở dưới hàng (section có nhãn là câu hỏi). */
+  const panelOf = (page: Page) => page.locator('[data-slot=vessel-visit-cancel-panel]')
+
+  /** Chuyến mang `id` trong GET /api/vessel-visits (`open=true` khi `open`), đọc từng trang 200 dòng
+   *  tới khi thấy (CSDL dev có thể có hơn 200 chuyến); không có thì undefined. */
+  async function findVisitApi(
+    context: BrowserContext,
+    id: number,
+    open = false,
+  ): Promise<(VisitJson & { cancelled_at: string | null }) | undefined> {
+    for (let offset = 0; ; ) {
+      const response = await context.request.get(`/api/vessel-visits?limit=200&offset=${offset}${open ? '&open=true' : ''}`)
+      expect(response.status(), 'GET /api/vessel-visits').toBe(200)
+      const page = (await response.json()) as { items: (VisitJson & { cancelled_at: string | null })[]; count: number }
+      const found = page.items.find((item) => item.id === id)
+      if (found) return found
+      offset += page.items.length
+      if (page.items.length === 0 || offset >= page.count) return undefined
+    }
+  }
+
+  /** Thêm một chuyến thật có cut-off sau giờ hiện tại hai ngày (nằm trong `open=true` của K2). */
+  async function createOpenVisitApi(context: BrowserContext, vessel: string): Promise<VisitJson> {
+    const cutoff = Date.now() + 2 * 24 * HOUR
+    const response = await context.request.post('/api/vessel-visits', {
+      headers: await csrfHeaders(context),
+      data: {
+        vessel_name: vessel,
+        voyage_no: '245N',
+        line: 'MSC',
+        berth: 1,
+        eta: iso(cutoff - HOUR),
+        etb: iso(cutoff + 2 * HOUR),
+        etd: iso(cutoff + 20 * HOUR),
+        cutoff: iso(cutoff),
+      },
+    })
+    expect(response.status(), `thêm ${vessel}: ${await response.text()}`).toBe(200)
+    return (await response.json()) as VisitJson
+  }
+
+  test('luồng thật: "Hủy chuyến" mở khối ngay dưới hàng, nút gửi khóa khi chưa có lý do; gửi version + lý do kèm Idempotency-Key; toast, hàng hiện "Đã hủy" (không còn "Sửa", "Hủy chuyến"); K2 không còn chuyến; trang sửa chỉ đọc', async ({
+    browser,
+  }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const created = await createOpenVisitApi(context, uniqueVessel())
+    const visitCode = code(created)
+    expect(await findVisitApi(context, created.id, true), 'K2 thấy chuyến trước khi hủy').toBeDefined()
+
+    await page.goto('/quan-tri/tau-chuyen')
+    const opener = openButton(page, visitCode)
+    await expect(opener).toHaveAttribute('aria-expanded', 'false')
+    await opener.click()
+    await expect(opener).toHaveAttribute('aria-expanded', 'true')
+    const panel = panelOf(page)
+    await expect(panel).toBeVisible()
+    await expect(opener).toHaveAttribute('aria-controls', (await panel.getAttribute('id'))!)
+    // Không modal: khối nằm trong bảng, ngay dưới hàng của chuyến.
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    // Chuyến chưa có kế hoạch, lệnh hay container: câu hỏi ngắn (không nêu các số 0).
+    await expect(panel.getByRole('heading')).toHaveText(fill(cancel.questionEmpty, { code: visitCode }))
+    const reason = panel.getByRole('textbox')
+    await expect(reason).toBeFocused()
+    const submit = panel.getByRole('button', { name: cancel.submit, exact: true })
+    await expect(submit).toHaveAttribute('aria-disabled', 'true')
+    await expect(panel.getByText(cancel.needReason, { exact: true })).toBeVisible()
+
+    // Bấm khi chưa có lý do: không gửi.
+    const posts: Request[] = []
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname === `/api/vessel-visits/${created.id}/cancel`) {
+        posts.push(request)
+      }
+    })
+    await submit.click()
+    expect(posts).toEqual([])
+
+    await reason.fill('  Hãng tàu báo tàu bỏ chuyến  ')
+    await expect(submit).not.toHaveAttribute('aria-disabled', 'true')
+    await submit.click()
+    await expect(toast(page, fill(cancel.done, { code: visitCode }))).toBeVisible()
+    expect(posts).toHaveLength(1)
+    expect(posts[0].headers()['idempotency-key']).toMatch(UUID)
+    expect(posts[0].postDataJSON()).toEqual({ version: created.version, reason: 'Hãng tàu báo tàu bỏ chuyến' })
+
+    // Khối đóng; hàng mang badge "Đã hủy", không còn "Sửa" hay "Hủy chuyến".
+    await expect(panel).toHaveCount(0)
+    const row = rowWith(page, visitCode)
+    await expect(cell(row, 0).locator('[data-slot=chip][data-variant=cancelled]')).toHaveText(texts.vesselVisits.cancelled)
+    await expect(editLink(page, visitCode)).toHaveCount(0)
+    await expect(openButton(page, visitCode)).toHaveCount(0)
+
+    // K2 (`open=true`) không còn chuyến; D4 vẫn thấy, kèm `cancelled_at`.
+    expect(await findVisitApi(context, created.id, true), 'K2 không còn chuyến').toBeUndefined()
+    const listed = await findVisitApi(context, created.id)
+    expect(listed?.cancelled_at).toBeTruthy()
+
+    // Trang sửa (gõ thẳng đường dẫn): chỉ đọc, không có form.
+    await page.goto(`/quan-tri/tau-chuyen/${created.id}`)
+    await expect(page.getByText(fill(texts.vesselVisits.form.cancelledReadOnly, { code: visitCode }), { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: form.submitUpdate, exact: true })).toHaveCount(0)
+    await context.close()
+  })
+
+  test('xem trước (API giả): có lệnh đang làm hay container chờ vào được giữ thì thêm dòng giữ; còn giao dịch cổng mở thì câu chặn, nút gửi khóa; 409 STALE_VERSION hiện câu trong khối và đọc lại xem trước; "Giữ chuyến" đóng khối, focus về nút', async ({
+    browser,
+  }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    await mockServerNow(page)
+    const visit = visitJson(990701, 'MSC ANNA', '245N', { order_count: 44 })
+    await mockList(page, () => ({ json: pageJson([{ ...visit, cancelled_at: null } as VisitJson]) }))
+    const impact = {
+      vessel_visit_id: visit.id,
+      version: visit.version,
+      cancelled_at: null,
+      plan_count: 2,
+      cancel_order_count: 41,
+      kept_order_count: 3,
+      container_count: 12,
+      kept_container_count: 2,
+      open_gate_count: 1,
+    }
+    let impactReads = 0
+    await page.route(`**/api/vessel-visits/${visit.id}/cancel-impact`, (route) => {
+      impactReads += 1
+      return route.fulfill({ json: impact })
+    })
+    await page.route(`**/api/vessel-visits/${visit.id}/cancel`, (route) =>
+      route.fulfill({ status: 409, json: { code: 'STALE_VERSION', message: STALE_MESSAGE, fields: {} } }),
+    )
+
+    await page.goto('/quan-tri/tau-chuyen')
+    const visitCode = code(visit)
+    await openButton(page, visitCode).click()
+    const panel = panelOf(page)
+    await expect(panel.getByRole('heading')).toHaveText(
+      fill(cancel.question, { code: visitCode, plans: 2, orders: 41, containers: 12 }),
+    )
+    await expect(panel.getByText(fill(cancel.kept, { count: 3 }), { exact: true })).toBeVisible()
+    await expect(panel.getByText(fill(cancel.keptContainers, { count: 2 }), { exact: true })).toBeVisible()
+    const blocked = fill(cancel.blocked, { count: 1 })
+    const submit = panel.getByRole('button', { name: cancel.submit, exact: true })
+    await panel.getByRole('textbox').fill('Tàu bỏ chuyến')
+    await expect(panel.getByText(blocked, { exact: true })).toBeVisible()
+    await expect(submit).toHaveAttribute('aria-disabled', 'true')
+
+    // Hết giao dịch cổng mở: mở lại khối thì gửi được; 409 thì câu trong khối, đọc lại xem trước.
+    impact.open_gate_count = 0
+    await panel.getByRole('button', { name: cancel.keep, exact: true }).click()
+    await expect(panel).toHaveCount(0)
+    await expect(openButton(page, visitCode)).toBeFocused()
+    await openButton(page, visitCode).click()
+    await panel.getByRole('textbox').fill('Tàu bỏ chuyến')
+    const reads = impactReads
+    await panel.getByRole('button', { name: cancel.submit, exact: true }).click()
+    await expect(panel.getByRole('alert')).toContainText(STALE_MESSAGE)
+    await expect.poll(() => impactReads).toBeGreaterThan(reads)
+    await context.close()
+  })
+
+  test('Quản lý: không có nút "Hủy chuyến"; API hủy và xem trước 403. Chuyến đã hủy (API giả): badge "Đã hủy", hàng không có nút', async ({
+    browser,
+  }) => {
+    const manager = await openAs(browser, 'MANAGER')
+    await mockList(manager.page, () => ({ json: pageJson([visitJson(990801, 'MSC ANNA', '245N')]) }))
+    await manager.page.goto('/quan-tri/tau-chuyen')
+    await expect(bodyRows(manager.page)).toHaveCount(1)
+    await expect(openButton(manager.page, 'MSC ANNA / 245N')).toHaveCount(0)
+    await expect(manager.page.getByRole('button', { name: cancel.open, exact: true })).toHaveCount(0)
+    const headers = await csrfHeaders(manager.context)
+    expect((await manager.page.request.get('/api/vessel-visits/1/cancel-impact')).status()).toBe(403)
+    expect(
+      (
+        await manager.page.request.post('/api/vessel-visits/1/cancel', {
+          headers: { ...headers, 'Idempotency-Key': randomUUID() },
+          data: { version: 1, reason: 'x' },
+        })
+      ).status(),
+    ).toBe(403)
+    await manager.context.close()
+
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const cancelledVisit = { ...visitJson(990802, 'MSC ANNA', '246S'), cancelled_at: iso(SERVER_NOW - HOUR) }
+    await mockList(page, () => ({ json: pageJson([cancelledVisit as VisitJson, visitJson(990803, 'MSC ANNA', '247N')]) }))
+    await page.goto('/quan-tri/tau-chuyen')
+    const row = rowWith(page, 'MSC ANNA / 246S')
+    await expect(cell(row, 0).locator('[data-slot=chip][data-variant=cancelled]')).toHaveText(texts.vesselVisits.cancelled)
+    await expect(row.getByRole('button')).toHaveCount(0)
+    await expect(row.getByRole('link')).toHaveCount(0)
+    await expect(openButton(page, 'MSC ANNA / 247N')).toBeVisible()
+    await context.close()
+  })
+})

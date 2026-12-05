@@ -1,16 +1,19 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { FileUp, OctagonX, Plus } from 'lucide-react'
-import { useEffect, useRef, type Ref } from 'react'
+import { useEffect, useRef, useState, type Ref, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { listVesselVisits, type VesselVisitRowOut } from '@/client'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table'
+import { useToast } from '@/components/ui/toast'
 import { AdminFrame } from '@/features/admin/admin-frame'
 import { DISCHARGE_LIST_KIND, LOAD_LIST_KIND, START_IMPORT, VESSEL_VISITS_KIND } from '@/features/imports/rules'
 import { SCREENS } from '@/features/shell/screens'
+import { CANCEL_VESSEL_VISIT, canCancelVisit, isCancelled } from '@/features/vessel-visits/cancel-rules'
+import { CancelVisitPanel } from '@/features/vessel-visits/cancel-visit-panel'
 import { VESSEL_VISIT_LIST_LIMIT, vesselVisitKeys } from '@/features/vessel-visits/queries'
 import { CREATE_VESSEL_VISIT, isCutoffNear, UPDATE_VESSEL_VISIT, visitCode } from '@/features/vessel-visits/rules'
 import { unwrap } from '@/lib/api'
@@ -43,7 +46,13 @@ import { useServerNow } from '@/lib/server-clock'
 // (ẩn hẳn, không hiện nút xám). Các nút phụ cùng quyền `start_import`, mỗi nút mở D8 với loại chọn sẵn
 // (`?loai=`): "Import từ file" (tàu/chuyến, story 2.10 phần C), "Import danh sách dỡ" và "Import danh
 // sách xếp" (story 6.1 phần B; hai nút thay cho một vì chưa có menu, để loại luôn chọn sẵn). Quản lý
-// không có quyền này nên không thấy nút nào. Không hủy chuyến (story 6.6).
+// không có quyền này nên không thấy nút nào.
+//
+// Hủy chuyến (story 6.6 phần B, quyền `cancel_vessel_visit`): hàng chưa hủy có nút "Hủy chuyến" cạnh "Sửa";
+// bấm mở khối ngay dưới hàng (cancel-visit-panel.tsx: câu hỏi một bước nêu số kế hoạch, số lệnh bị hủy, ô lý
+// do bắt buộc), mỗi lúc một khối. Xong: toast, đóng khối, đọc lại bảng (focus về vùng bảng). Chuyến đã hủy
+// vẫn hiện (D4 là sổ chuyến) với badge "Đã hủy" cạnh mã, cut-off chỉ hiện giờ (không đếm ngược, không
+// cảnh báo), không có "Sửa" hay "Hủy chuyến".
 
 /** Các nút import của D4, theo thứ tự hiện: mỗi nút mở D8 với loại chọn sẵn. */
 const IMPORT_LINKS = [
@@ -165,12 +174,50 @@ interface VesselVisitsTableProps {
   busy: boolean
   /** `cutoff_warning_hours` của GET /api/meta. */
   warningHours: number
-  ref?: Ref<HTMLDivElement>
+  /** Vùng bảng: nhận focus khi nút vừa bấm biến mất (vd. sau khi hủy chuyến). */
+  ref: RefObject<HTMLDivElement | null>
+}
+
+/** id của nút "Hủy chuyến" của hàng (trả focus về đây khi khối đóng) và của khối (`aria-controls`). */
+function cancelOpenerId(visitId: number): string {
+  return `tau-chuyen-${visitId}-huy`
+}
+
+function cancelPanelId(visitId: number): string {
+  return `tau-chuyen-${visitId}-huy-khoi`
 }
 
 function VesselVisitsTable({ me, items, loading, busy, warningHours, ref }: VesselVisitsTableProps) {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const toast = useToast()
   const canUpdate = me.permissions.includes(UPDATE_VESSEL_VISIT)
+  const canCancel = me.permissions.includes(CANCEL_VESSEL_VISIT)
+  // Chuyến đang mở khối "Hủy chuyến" (mỗi lúc một khối) và khối đang chờ máy chủ (mọi nút "Hủy chuyến"
+  // khác `aria-disabled`).
+  const [cancelOpen, setCancelOpen] = useState<number | null>(null)
+  const [cancelPending, setCancelPending] = useState(false)
+
+  function toggleCancel(visitId: number) {
+    if (cancelPending) return
+    setCancelOpen((current) => (current === visitId ? null : visitId))
+  }
+
+  function closeCancel(visitId: number) {
+    setCancelOpen(null)
+    // Hàng đã thành "Đã hủy" (đọc lại sau 409) thì không còn nút: focus về vùng bảng.
+    const opener = document.getElementById(cancelOpenerId(visitId))
+    if (opener) opener.focus()
+    else ref.current?.focus()
+  }
+
+  function cancelled(text: string) {
+    setCancelOpen(null)
+    // Hàng vừa hủy không còn nút: focus về vùng bảng (không rơi về <body>).
+    ref.current?.focus()
+    toast(text)
+    void queryClient.resetQueries({ queryKey: vesselVisitKeys.list })
+  }
   // Giờ máy chủ, đổi ở đầu mỗi phút: chỉ bảng vẽ lại, không đọc lại API.
   const now = useServerNow()
 
@@ -189,7 +236,17 @@ function VesselVisitsTable({ me, items, loading, busy, warningHours, ref }: Vess
       id: 'vessel',
       header: t('vesselVisits.columns.vessel'),
       className: 'max-lg:min-w-40',
-      cell: (visit) => <span className="font-medium">{visitCode(visit)}</span>,
+      cell: (visit) =>
+        isCancelled(visit) ? (
+          <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-medium">{visitCode(visit)}</span>
+            <Chip variant="cancelled">
+              {t('vesselVisits.cancelled')}
+            </Chip>
+          </span>
+        ) : (
+          <span className="font-medium">{visitCode(visit)}</span>
+        ),
     },
     {
       id: 'line',
@@ -232,7 +289,9 @@ function VesselVisitsTable({ me, items, loading, busy, warningHours, ref }: Vess
       // khoảng trắng, không cắt giữa chữ. 1024–1279px giữ 192px để chip không gãy quá hai dòng;
       // cột tàu nhường chỗ (tổng độ rộng tối thiểu các cột vẫn vừa khung 1024px).
       className: 'max-lg:min-w-56 lg:max-xl:min-w-48 [overflow-wrap:normal] xl:whitespace-nowrap',
-      cell: (visit) => <CutoffCell cutoff={visit.cutoff} now={now} warningHours={warningHours} />,
+      // Chuyến đã hủy: chỉ giờ cut-off, không đếm ngược, không cảnh báo.
+      cell: (visit) =>
+        isCancelled(visit) ? time(visit.cutoff) : <CutoffCell cutoff={visit.cutoff} now={now} warningHours={warningHours} />,
     },
     {
       id: 'orders',
@@ -245,22 +304,46 @@ function VesselVisitsTable({ me, items, loading, busy, warningHours, ref }: Vess
         visit.order_count === null ? t('vesselVisits.noOrderCount') : formatInteger(visit.order_count),
     },
   ]
-  if (canUpdate) {
+  if (canUpdate || canCancel) {
     columns.push({
       id: 'actions',
       header: <span className="sr-only">{t('vesselVisits.columns.actions')}</span>,
-      className: 'whitespace-nowrap',
-      cell: (visit) => (
-        <Button asChild variant="secondary" size="row">
-          <Link
-            to="/quan-tri/tau-chuyen/$id"
-            params={{ id: String(visit.id) }}
-            aria-label={t('vesselVisits.editLabel', { code: visitCode(visit) })}
-          >
-            {t('vesselVisits.edit')}
-          </Link>
-        </Button>
-      ),
+      // 1024–1279px: "Sửa" và "Hủy chuyến" xếp chồng (cột rộng bằng nút dài hơn), đệm ngang 8px, để bảng
+      // vẫn vừa khung 1024px; từ 1280px hai nút trên một dòng.
+      className: 'whitespace-nowrap lg:max-xl:px-2',
+      // Chuyến đã hủy: không sửa, không hủy lại được (ô trống).
+      cell: (visit) =>
+        isCancelled(visit) ? null : (
+          <div className="flex items-center gap-2 lg:max-xl:flex-col lg:max-xl:items-stretch">
+            {canUpdate && (
+              <Button asChild variant="secondary" size="row">
+                <Link
+                  to="/quan-tri/tau-chuyen/$id"
+                  params={{ id: String(visit.id) }}
+                  aria-label={t('vesselVisits.editLabel', { code: visitCode(visit) })}
+                >
+                  {t('vesselVisits.edit')}
+                </Link>
+              </Button>
+            )}
+            {canCancelVisit(visit, me) && (
+              <Button
+                id={cancelOpenerId(visit.id)}
+                type="button"
+                variant="secondary"
+                size="row"
+                data-slot="vessel-visit-cancel-open"
+                aria-label={t('vesselVisits.cancel.openLabel', { code: visitCode(visit) })}
+                aria-expanded={cancelOpen === visit.id}
+                aria-controls={cancelOpen === visit.id ? cancelPanelId(visit.id) : undefined}
+                aria-disabled={(cancelPending && cancelOpen !== visit.id) || undefined}
+                onClick={() => toggleCancel(visit.id)}
+              >
+                {t('vesselVisits.cancel.open')}
+              </Button>
+            )}
+          </div>
+        ),
     })
   }
 
@@ -273,6 +356,17 @@ function VesselVisitsTable({ me, items, loading, busy, warningHours, ref }: Vess
       rowKey={(visit) => visit.id}
       loading={loading}
       busy={busy}
+      expandedRow={(visit) =>
+        cancelOpen === visit.id ? (
+          <CancelVisitPanel
+            id={cancelPanelId(visit.id)}
+            visit={visit}
+            onClose={() => closeCancel(visit.id)}
+            onDone={cancelled}
+            onPendingChange={setCancelPending}
+          />
+        ) : null
+      }
     />
   )
 }

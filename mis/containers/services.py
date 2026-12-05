@@ -4,8 +4,9 @@ Transaction, khóa, nạp dữ liệu, gọi rules, ghi ORM.
 
 Container theo lượt và Alert (story 2.5). Các hàm ghi là hàm lõi: gọi
 `require_transaction()` ở đầu, chạy trong transaction của điểm vào gọi nó (cổng,
-import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự ghi). Ngoại lệ duy
-nhất: `import_arrival_visit` tự ghi AuditEntry của lượt nó tạo hay sửa.
+import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự ghi). Ngoại lệ:
+`import_arrival_visit`/`import_visit` tự ghi AuditEntry của lượt nó tạo hay sửa, và
+`void_expected_visit` (hủy chuyến, story 6.6) tự ghi nhật ký lượt bị hủy.
 - `ensure_visit`: nơi duy nhất tạo lượt; dùng lại lượt đang mở khi tương thích.
 - `open_alert`: mở một Alert, bỏ qua nếu đã có Alert OPEN cùng loại, cùng `data`.
 - `lock_open_alert`, `resolve_alert`: khóa, gỡ một Alert OPEN kèm lý do (story 3.4);
@@ -18,8 +19,11 @@ nhất: `import_arrival_visit` tự ghi AuditEntry của lượt nó tạo hay s
   (`gate.services` kiểm lấy hàng, story 3.1).
 - `import_arrival_visit`: ghi một dòng import container (story 2.11 phần A):
   `ensure_visit` (ARRIVAL) rồi tự ghi AuditEntry `CONTAINER_VISIT_CREATE` hoặc
-  `CONTAINER_VISIT_UPDATE` (hàm lõi duy nhất của module có ghi nhật ký).
+  `CONTAINER_VISIT_UPDATE`.
+- `void_expected_visit`: lượt `EXPECTED` sang `VOID` kèm nhật ký `CONTAINER_VISIT_VOID`
+  (hủy chuyến, story 6.6).
 Đọc (không cần transaction):
+- `expected_visit_ids`: các lượt `EXPECTED` của một chuyến (hủy chuyến, story 6.6).
 - `hc_facts`, `hc_facts_for`: dữ kiện nhân HC (`rules.facts.ContainerFacts`) của một
   hay nhiều lượt, cho `yard.services`.
 - `shipping_facts_for`: số container, chuyến tàu, cảng đích của nhiều lượt
@@ -179,15 +183,21 @@ def _attribute_columns(attributes: visit_rules.VisitAttributes) -> dict[str, Any
 
 
 def _check_data(data: Mapping[str, object]) -> visit_rules.VisitData:
-    """Dữ kiện lượt đã qua luật, và chuyến (nếu có) tồn tại; không thì 422."""
+    """Dữ kiện lượt đã qua luật, và chuyến (nếu có) tồn tại và chưa hủy (story 6.6);
+    không thì 422 (lỗi chuyến ở trường `vessel_visit_id`)."""
     visit_data, errors = visit_rules.check_visit_data(data)
     if visit_data is not None and visit_data.vessel_visit_id is not None:
         try:
-            catalog_services.get_vessel_visit(visit_data.vessel_visit_id)
+            vessel = catalog_services.get_vessel_visit(visit_data.vessel_visit_id)
         except DomainError as error:
             if error.code != ErrorCode.NOT_FOUND:
                 raise
             errors = {visit_rules.VESSEL_VISIT_ID: [visit_rules.VESSEL_VISIT_NOT_FOUND]}
+        else:
+            if vessel.cancelled_at is not None:
+                errors = {
+                    visit_rules.VESSEL_VISIT_ID: [visit_rules.VESSEL_VISIT_CANCELLED],
+                }
     if visit_data is None or errors:
         raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
     return visit_data
@@ -648,6 +658,35 @@ def set_stage(
     return container
 
 
+# Hủy chuyến (story 6.6): lượt `EXPECTED` của chuyến sang `VOID`.
+ACTION_CONTAINER_VISIT_VOID = "CONTAINER_VISIT_VOID"
+
+
+def void_expected_visit(actor: Actor, container_id: int, reason: str) -> None:
+    """Hủy một lượt còn `EXPECTED` (hàm lõi; hủy chuyến của `operations`, story 6.6):
+    khóa dòng, lượt phải còn `EXPECTED` (khác: 409 `INVALID_TRANSITION`; không có: 404),
+    `set_stage(VOID)`, nhật ký `CONTAINER_VISIT_VOID` (đối tượng `Container`,
+    trước/sau theo `_visit_audit`) kèm lý do. Bên gọi đã khóa dòng (thứ tự khóa) và đã
+    kiểm lượt không còn lệnh chưa kết thúc."""
+    require_transaction()
+    container = Container.objects.select_for_update().filter(pk=container_id).first()
+    if container is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    before = _visit_audit(container)
+    # Bảng chuyển chỉ cho `EXPECTED → VOID`: giai đoạn khác thì 409 ở đây.
+    container = set_stage(container_id, Stage.VOID)
+    audit_services.record(
+        actor,
+        action=ACTION_CONTAINER_VISIT_VOID,
+        object_type=AUDIT_OBJECT_CONTAINER,
+        object_id=container.pk,
+        object_code=container.number,
+        before=before,
+        after=_visit_audit(container),
+        reason=reason,
+    )
+
+
 def set_customs_status(container_id: int, status: CustomsStatus) -> Container:
     """Đặt cờ hải quan của lượt (hàm lõi; seed của story 2.6, nút cờ hải quan Epic 3).
 
@@ -835,6 +874,20 @@ def visit_labels(container_ids: Iterable[int]) -> dict[int, VisitLabel]:
         .order_by()
         .values_list("pk", "number", "stage")
     }
+
+
+def expected_visit_ids(vessel_visit_id: int) -> list[int]:
+    """Id các lượt còn `EXPECTED` gắn chuyến `vessel_visit_id`, id tăng. Một câu SQL
+    `values_list`. Chỉ đọc, không khóa (hủy chuyến, story 6.6: đọc trước khi khóa rồi
+    đọc lại dưới khóa)."""
+    return list(
+        Container.objects.filter(
+            vessel_visit_id=vessel_visit_id,
+            stage=Stage.EXPECTED.value,
+        )
+        .order_by("pk")
+        .values_list("pk", flat=True),
+    )
 
 
 def vessel_visit_ids(container_ids: Iterable[int]) -> dict[int, int]:

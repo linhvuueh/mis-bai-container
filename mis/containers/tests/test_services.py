@@ -20,6 +20,7 @@ from django.db import connections
 from django.db import transaction
 from django.db.models import Q
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 
 from mis.catalog.rules.layout import BlockDirection
 from mis.catalog.tests.factories import create_vessel_visit
@@ -134,6 +135,18 @@ def test_unknown_vessel_visit_is_422():
     error = rejected(vessel_visit_id=999_999)
 
     assert error.fields == {"vessel_visit_id": [visit_rules.VESSEL_VISIT_NOT_FOUND]}
+    assert nothing_written()
+
+
+def test_cancelled_vessel_visit_is_422():
+    """Story 6.6: chuyến đã hủy không nhận lượt mới."""
+    visit = create_vessel_visit()
+    type(visit).objects.filter(pk=visit.pk).update(cancelled_at=timezone.now())
+
+    error = rejected(vessel_visit_id=visit.pk)
+
+    assert error.code == ErrorCode.VALIDATION_ERROR
+    assert error.fields == {"vessel_visit_id": ["Chuyến này đã hủy."]}
     assert nothing_written()
 
 

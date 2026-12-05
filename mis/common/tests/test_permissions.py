@@ -234,6 +234,8 @@ def test_current_rows():
         "recompute_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
         "cancel_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
         "approve_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
+        "get_vessel_visit_cancel_impact": frozenset({Role.DISPATCHER_ADMIN}),
+        "cancel_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -996,6 +998,20 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "post",
         "/api/vessel-plans/KH-999999/approve",
         None,
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Hủy chuyến (story 6.6 phần B): xem trước chuyến không có: 404 (chỉ đọc). POST
+    # không gửi Idempotency-Key (và không lý do): 422, không ghi gì.
+    "get_vessel_visit_cancel_impact": (
+        "get",
+        "/api/vessel-visits/999999999/cancel-impact",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    "cancel_vessel_visit": (
+        "post",
+        "/api/vessel-visits/999999999/cancel",
+        {"version": 1},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
 }

@@ -112,8 +112,9 @@ export function cancelQuestion(row: Pick<Row, 'code' | 'source' | 'container'>, 
 // ---------------------------------------------------------------------------------------
 
 /** Vì sao nút lưu của khối chưa bấm được (`aria-disabled` kèm câu): chưa chọn ô đạt / chưa chọn RTG, hay
- *  chưa có lý do (rỗng hoặc chỉ khoảng trắng). Bấm được thì null. "Hủy lệnh" chỉ cần lý do. */
-export type SaveBlock = 'target' | 'rtg' | 'reason' | null
+ *  chưa có lý do (rỗng hoặc chỉ khoảng trắng). Bấm được thì null. "Hủy lệnh" chỉ cần lý do. `gate`: còn
+ *  giao dịch cổng mở (khối "Hủy chuyến" của D4, story 6.6 phần B). */
+export type SaveBlock = 'target' | 'rtg' | 'reason' | 'gate' | null
 
 export function saveBlock(kind: QueueActionKind, choice: string | number | null, reason: string): SaveBlock {
   if (kind === 'retarget' && choice === null) return 'target'

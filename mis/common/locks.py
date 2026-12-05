@@ -115,6 +115,14 @@ VesselPlan, WorkOrder. Cần các khóa đó thì lấy trong hàm lõi, trướ
   và dòng Container. Import tàu/chuyến ghi mọi dòng trong một transaction nên dòng sau
   có thể khóa block sau Container của dòng trước; vòng chờ (nếu có) thì PostgreSQL báo
   deadlock và `@entrypoint` chạy lại cả lần ghi.
+- Hủy chuyến (`operations.cancel_vessel_visit_core`, story 6.6 phần B) không qua hook
+  nhưng cũng ghi `catalog` sau cùng: đọc không khóa các lượt `EXPECTED` của chuyến, rồi
+  khóa các kế hoạch còn sống của chuyến (id tăng), mọi WorkOrder của chúng (id tăng),
+  rồi block và dòng Container của các lệnh sẽ hủy cùng các lượt `EXPECTED` đó trong một
+  lần `yard.lock_containers_blocks` (`lock_vessel_visit_plans(extra_container_ids=…)`),
+  rồi `catalog.services.lock_vessel_visit_row`. Hủy từng lệnh (`cancel_order_core`) và
+  `VOID` từng lượt khóa lại các dòng đã giữ thì không chờ. Dưới khóa dòng chuyến, tập kế
+  hoạch còn sống khác tập đã khóa hay có lượt `EXPECTED` mới: 409 `CONFLICT_RETRY`.
 
 Hai ngoại lệ có chủ ý:
 - bản ghi `IdempotencyRecord` (AD-26) được giành bằng câu lệnh đầu tiên của

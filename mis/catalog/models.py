@@ -212,9 +212,11 @@ class VesselVisit(Model):
     """Một chuyến tàu ghé cảng (FR-01; story 2.3): tên tàu, số chuyến, hãng tàu, bến,
     ETA, ETB, ETD, cut-off.
 
-    Chỉ `operations.services` gọi ghi (thêm, sửa lịch), qua hàm của `catalog.services`
-    (AD-4). Không xóa chuyến; hủy chuyến và số lệnh thuộc Epic 6. Chuyến nhận diện bằng
-    cặp (tên tàu, số chuyến); API dùng `id` vì cặp này sửa được.
+    Chỉ `operations.services` gọi ghi (thêm, sửa lịch, hủy chuyến), qua hàm của
+    `catalog.services` (AD-4). Không xóa chuyến: hủy chuyến (story 6.6) chỉ đặt
+    `cancelled_at`; chuyến đã hủy vẫn nằm trong sổ chuyến (D4) nhưng không sửa được,
+    không dùng được cho K2, import hay giao dịch cổng. Chuyến nhận diện bằng cặp (tên
+    tàu, số chuyến); API dùng `id` vì cặp này sửa được.
 
     Luật ở `catalog/rules/vessel_visit.py`. CSDL giữ phần không được sai dù ghi không
     qua service (seed, factory, import):
@@ -244,6 +246,8 @@ class VesselVisit(Model):
     # Sửa đồng thời (AD-17): tăng ở mỗi lần sửa có thay đổi; lưu với version cũ thì 409
     # STALE_VERSION.
     version = PositiveIntegerField("Phiên bản", default=1)
+    # Hủy chuyến (story 6.6): rỗng là chuyến còn dùng được. Đặt một lần, không bỏ hủy.
+    cancelled_at = DateTimeField("Thời điểm hủy", null=True, blank=True)
 
     class Meta:
         verbose_name = "Tàu/chuyến"

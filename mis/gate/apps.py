@@ -16,6 +16,7 @@ class GateConfig(AppConfig):
         from mis.common import purges  # noqa: PLC0415
         from mis.gate.imports import CUSTOMS_STATUS  # noqa: PLC0415
         from mis.gate.services import complete_gate_in  # noqa: PLC0415
+        from mis.gate.services import count_open_visit_transactions  # noqa: PLC0415
         from mis.gate.services import gate_in_lock_timeout_ms  # noqa: PLC0415
         from mis.gate.services import purge_personal_data  # noqa: PLC0415
         from mis.gate.services import purge_unconfirmed_photos  # noqa: PLC0415
@@ -32,5 +33,7 @@ class GateConfig(AppConfig):
         # `complete_gate_in` (`gate` không import `optimization`: đăng ký qua
         # `operations`).
         operations_services.register_gate_order_applier(complete_gate_in)
+        # Story 6.6 phần B: hủy chuyến đếm giao dịch cổng đang mở của chuyến.
+        operations_services.register_open_gate_counter(count_open_visit_transactions)
         # Setting lock_timeout sai (0, số âm) thì dừng ngay lúc khởi động.
         gate_in_lock_timeout_ms()

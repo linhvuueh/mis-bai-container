@@ -311,6 +311,45 @@ def test_row_errors_are_reported_on_their_column(admin):
     assert field_errors(rows[7]) == [("vessel_name", pair)]
 
 
+def test_cancelled_vessel_visit_is_a_row_error(admin):
+    """Story 6.6 phần B: chuyến đã hủy bị báo ở "Tên tàu"; không ghi gì."""
+    visit = create_vessel_visit("MSC ANNA", "245N")
+    VesselVisit.objects.filter(pk=visit.pk).update(cancelled_at=visit.eta)
+    before = counts()
+
+    checked = validated(
+        admin,
+        [row(NUMBER_A, vessel_name="msc anna", voyage_no="245n")],
+    )
+
+    assert counts() == before
+    assert field_errors(checked["rows"][0]) == [
+        ("vessel_name", "Chuyến MSC ANNA / 245N đã hủy."),
+    ]
+
+
+def test_vessel_visit_cancelled_between_phases_skips_the_row(admin):
+    visit = create_vessel_visit("MSC ANNA", "245N")
+    checked = validated(
+        admin,
+        [row(NUMBER_A, vessel_name="MSC ANNA", voyage_no="245N"), row(NUMBER_B)],
+    )
+    assert statuses(checked["rows"]) == [
+        (2, "VALID", "CREATE"),
+        (3, "VALID", "CREATE"),
+    ]
+    VesselVisit.objects.filter(pk=visit.pk).update(cancelled_at=visit.eta)
+
+    done = committed(admin, checked["id"])
+
+    skipped, written = done["commit_rows"]
+    assert skipped["status"] == "ERROR"
+    assert [error["field"] for error in skipped["errors"]] == ["vessel_name"]
+    assert "đã hủy" in skipped["errors"][0]["message"]
+    assert written["action"] == "CREATE"
+    assert not Container.objects.filter(number=NUMBER_A).exists()
+
+
 def test_missing_required_cells(admin):
     checked = validated(admin, [row(NUMBER_A, direction=None, kind=None)])
 

@@ -391,6 +391,20 @@ def test_past_cutoff_is_422_with_only_a_message():
     assert Container.objects.count() == 0
 
 
+def test_cancelled_vessel_visit_is_422_with_only_a_message():
+    """Story 6.6 phần B: chuyến đã hủy bị từ chối trước cả cut-off (chuyến này còn đã
+    quá cut-off nhưng câu báo là "đã hủy")."""
+    client, _ = customer()
+    visit = open_visit(hours=-1)
+    type(visit).objects.filter(pk=visit.pk).update(cancelled_at=timezone.now())
+
+    response = post(client, export_body(visit))
+
+    assert_form_error(response, "Chuyến MSC ANNA / 245N đã hủy.")
+    assert_nothing_written()
+    assert Container.objects.count() == 0
+
+
 def test_unknown_vessel_visit_is_422_with_only_a_message():
     client, _ = customer()
     visit = open_visit()

@@ -109,3 +109,9 @@ class VesselVisitOut(Schema):
     version: int = Field(
         description="Gửi lại khi sửa (PATCH); tăng mỗi lần chuyến đổi.",
     )
+    cancelled_at: datetime | None = Field(
+        description=(
+            "Thời điểm hủy chuyến (UTC); rỗng là chuyến còn dùng được. Chuyến đã hủy "
+            "không sửa được, không chọn được ở K2 hay import."
+        ),
+    )

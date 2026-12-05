@@ -5403,6 +5403,90 @@ export type VesselPlanSummaryOut = {
 };
 
 /**
+ * VesselVisitCancelImpactOut
+ *
+ * Xem trước ảnh hưởng của hủy chuyến (đọc lúc gọi, không khóa): số kế hoạch, số
+ * lệnh bị hủy hay được giữ, số lượt container bị hủy, số giao dịch cổng còn mở.
+ */
+export type VesselVisitCancelImpactOut = {
+    /**
+     * Cancel Order Count
+     *
+     * Số lệnh chưa bắt đầu của các kế hoạch đó (Đang lập, Chờ duyệt, Đã phát hành, Tạm dừng khi chưa làm) sẽ bị hủy và nhả ô giữ chỗ.
+     */
+    cancel_order_count: number;
+    /**
+     * Cancelled At
+     *
+     * Thời điểm hủy (UTC) nếu chuyến đã hủy (khi đó mọi số bằng 0); rỗng là chưa hủy.
+     */
+    cancelled_at: string | null;
+    /**
+     * Container Count
+     *
+     * Số container chờ vào (lượt EXPECTED) của chuyến sẽ bị hủy lượt; lượt còn lệnh chưa kết thúc được giữ.
+     */
+    container_count: number;
+    /**
+     * Kept Container Count
+     *
+     * Số container chờ vào (lượt EXPECTED) của chuyến được giữ lượt vì còn lệnh chưa kết thúc.
+     */
+    kept_container_count: number;
+    /**
+     * Kept Order Count
+     *
+     * Số lệnh của các kế hoạch đó đang làm (kể cả tạm dừng khi đang làm) được giữ nguyên.
+     */
+    kept_order_count: number;
+    /**
+     * Open Gate Count
+     *
+     * Số giao dịch cổng đang mở (Chờ duyệt, Đã duyệt) của chuyến có container chờ vào. Khác 0 thì hủy chuyến bị từ chối (409).
+     */
+    open_gate_count: number;
+    /**
+     * Plan Count
+     *
+     * Số kế hoạch tàu còn sống (Đang tạo gợi ý, Chờ duyệt, Đã duyệt; gồm kế hoạch thay thế đang mở) sẽ bị hủy.
+     */
+    plan_count: number;
+    /**
+     * Version
+     *
+     * `version` hiện tại của chuyến; gửi lại khi hủy.
+     */
+    version: number;
+    /**
+     * Vessel Visit Id
+     *
+     * Id của chuyến.
+     */
+    vessel_visit_id: number;
+};
+
+/**
+ * VesselVisitCancelIn
+ *
+ * Hủy một chuyến, kèm `version` (đọc từ xem trước ảnh hưởng hay danh sách) và lý
+ * do bắt buộc.
+ */
+export type VesselVisitCancelIn = {
+    /**
+     * Reason
+     *
+     * Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
+    /**
+     * Version
+     *
+     * `version` của chuyến đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.
+     */
+    version: number;
+};
+
+/**
  * VesselVisitCreateIn
  *
  * Thêm một chuyến: mọi trường bắt buộc. Không cần lý do.
@@ -5509,6 +5593,12 @@ export type VesselVisitOut = {
      */
     berth: number;
     /**
+     * Cancelled At
+     *
+     * Thời điểm hủy chuyến (UTC); rỗng là chuyến còn dùng được. Chuyến đã hủy không sửa được, không chọn được ở K2 hay import.
+     */
+    cancelled_at: string | null;
+    /**
      * Cutoff
      *
      * Cut-off nhận hàng xuất (UTC), trước ETB. Còn ≤ `cutoff_warning_hours` của GET /api/meta thì màn Tàu/chuyến cảnh báo.
@@ -5593,6 +5683,12 @@ export type VesselVisitRowOut = {
      * Bến: 1 hoặc 2.
      */
     berth: number;
+    /**
+     * Cancelled At
+     *
+     * Thời điểm hủy chuyến (UTC); rỗng là chuyến còn dùng được. Chuyến đã hủy không sửa được, không chọn được ở K2 hay import.
+     */
+    cancelled_at: string | null;
     /**
      * Cutoff
      *
@@ -7984,6 +8080,56 @@ export type UpdateVesselVisitResponses = {
 };
 
 export type UpdateVesselVisitResponse = UpdateVesselVisitResponses[keyof UpdateVesselVisitResponses];
+
+export type CancelVesselVisitData = {
+    body: VesselVisitCancelIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Vessel Visit Id
+         */
+        vessel_visit_id: number;
+    };
+    query?: never;
+    url: '/api/vessel-visits/{vessel_visit_id}/cancel';
+};
+
+export type CancelVesselVisitResponses = {
+    /**
+     * OK
+     */
+    200: VesselVisitRowOut;
+};
+
+export type CancelVesselVisitResponse = CancelVesselVisitResponses[keyof CancelVesselVisitResponses];
+
+export type GetVesselVisitCancelImpactData = {
+    body?: never;
+    path: {
+        /**
+         * Vessel Visit Id
+         */
+        vessel_visit_id: number;
+    };
+    query?: never;
+    url: '/api/vessel-visits/{vessel_visit_id}/cancel-impact';
+};
+
+export type GetVesselVisitCancelImpactResponses = {
+    /**
+     * OK
+     */
+    200: VesselVisitCancelImpactOut;
+};
+
+export type GetVesselVisitCancelImpactResponse = GetVesselVisitCancelImpactResponses[keyof GetVesselVisitCancelImpactResponses];
 
 export type ListAttentionData = {
     body?: never;

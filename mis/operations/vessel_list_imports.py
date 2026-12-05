@@ -14,8 +14,9 @@ Chỉ Điều độ/Quản trị dùng được (không `extra_roles`).
   cùng một chuyến (…)." ở "Tên tàu".
 - Lỗi dòng khi kiểm file (đúng dòng, đúng cột):
   - sai chữ số kiểm tra, DG thiếu lớp IMDG, ... (luật của `check_visit_data`);
-  - thiếu cặp chuyến, chuyến không có ở Tàu/chuyến, chuyến không dùng được
-    (`operations.services.unusable_vessel_visits`; cờ "đã hủy" thuộc story 6.6);
+  - thiếu cặp chuyến, chuyến không có ở Tàu/chuyến, chuyến đã hủy ("Chuyến … đã
+    hủy.": `containers.imports.check_row` và
+    `operations.services.unusable_vessel_visits`, story 6.6);
   - trùng số container trong file (chỉ dòng hợp lệ giữ số);
   - container đã có trong danh sách của cùng chuyến (VesselListItem của chuyến mà lệnh
     chưa `CANCELLED`): "Container … đã có trong danh sách của chuyến …";
@@ -26,7 +27,8 @@ Chỉ Điều độ/Quản trị dùng được (không `extra_roles`).
 - Ghi theo lô (`CommitBatches`, `MIS_IMPORT_COMMIT_BATCH` dòng mỗi lô, mỗi lô một
   transaction; theo thứ tự file). Đầu mỗi lô, theo thứ tự khóa AD-28: dòng task kiểm
   (pipeline) → kế hoạch của lần import (`begin`: lô đầu tạo `KH-…` `COMPUTING`, các lô
-  sau và lần chạy lại dùng lại; `operations.services.lock_import_plan_core`) → block
+  sau và lần chạy lại dùng lại; `operations.services.lock_import_plan_core`; chuyến của
+  file đã hủy thì không tạo hay khóa kế hoạch, mọi dòng của lô báo lỗi) → block
   của claim rồi dòng Container của mọi container có lượt mở trong file (`lock`:
   `lock_containers_facts`). Snapshot đọc kế hoạch qua `ImportContext` (`wants_context`).
   Mỗi dòng: lượt qua `containers.services.import_visit` (purpose như trên, gắn chuyến;
@@ -61,6 +63,7 @@ from mis.containers.rules.iso6346 import format_number_display
 from mis.containers.rules.visit import VisitPurpose
 from mis.operations import services
 from mis.operations.rules import vessel_plan as plan_rules
+from mis.operations.rules import visit_cancel as visit_cancel_rules
 from mis.operations.rules.vessel_plan import ListKind
 
 if TYPE_CHECKING:
@@ -271,11 +274,18 @@ def _file_voyage(rows: Sequence[ImportRow]) -> int | None:
 
 def begin(actor: Actor, rows: Sequence[ImportRow], context: ImportContext) -> None:
     """Đầu mỗi lô (sau khóa dòng task kiểm, trước `lock`): tạo hoặc khóa kế hoạch của
-    lần import (`lock_import_plan_core`)."""
+    lần import (`lock_import_plan_core`). Chuyến của file đã hủy (story 6.6, đọc mới)
+    thì không làm gì: không tạo kế hoạch; `_commit_row` báo lỗi từng dòng."""
+    visit_id = _file_voyage(rows)
+    if (
+        visit_id is not None
+        and catalog_services.vessel_visit_cancelled_at(visit_id) is not None
+    ):
+        return
     services.lock_import_plan_core(
         actor,
         import_id=context.import_id,
-        vessel_visit_id=_file_voyage(rows),
+        vessel_visit_id=visit_id,
     )
 
 
@@ -296,19 +306,32 @@ def _commit_row(
 ) -> RowAction:
     """Ghi một dòng hợp lệ (trong transaction của lô và savepoint của dòng, sau khi
     pipeline đã kiểm lại trên snapshot của lô): lượt qua `import_visit`, rồi lệnh và
-    dòng danh sách qua `create_plan_order_core`. Bị từ chối thì savepoint rollback cả
-    lượt vừa tạo."""
+    dòng danh sách qua `create_plan_order_core`. Chuyến của dòng đã hủy (story 6.6; đọc
+    mới `cancelled_at`, không dựa vào snapshot) thì lỗi ở "Tên tàu". Bị từ chối thì
+    savepoint rollback cả lượt vừa tạo."""
     plan = snap.plan
-    if plan is None:
-        msg = "Lô ghi danh sách dỡ/xếp phải có kế hoạch (hook begin)."
-        raise AssertionError(msg)
     visit_data, data, errors = container_imports.check_row(row.values, snap.containers)
-    _row_voyage(data, errors, plan.vessel_visit_id, snap)
+    visit_id = _row_voyage(
+        data,
+        errors,
+        None if plan is None else plan.vessel_visit_id,
+        snap,
+    )
+    if visit_id is not None and (
+        catalog_services.vessel_visit_cancelled_at(visit_id) is not None
+    ):
+        message = visit_cancel_rules.VISIT_CANCELLED.format(
+            code=_voyage_code(visit_id, snap),
+        )
+        errors.append(FieldError(VESSEL_NAME, message))
     if visit_data is None or errors:
         fields: dict[str, list[str]] = {}
         for error in errors:
             fields.setdefault(error.field or NUMBER, []).append(error.message)
         raise DomainError(ErrorCode.VALIDATION_ERROR, fields=fields)
+    if plan is None:
+        msg = "Lô ghi danh sách dỡ/xếp phải có kế hoạch (hook begin)."
+        raise AssertionError(msg)
     try:
         visit = containers_services.import_visit(actor, data, purpose=PURPOSES[kind])
     except DomainError as error:

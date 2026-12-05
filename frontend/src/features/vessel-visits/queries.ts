@@ -14,6 +14,8 @@ export const vesselVisitKeys = {
   list: ['vessel-visits', 'list'] as const,
   /** Trang sửa: danh sách đọc lại mỗi lần mở trang (khóa riêng, không đụng cache của D4). */
   edit: (id: number) => ['vessel-visits', 'edit', id] as const,
+  /** Xem trước của khối "Hủy chuyến" (story 6.6 phần B): đọc lại mỗi lần mở khối. */
+  cancelImpact: (id: number) => ['vessel-visits', 'cancel-impact', id] as const,
 }
 
 /** Chuyến mang id này, tìm qua từng trang của danh sách (quá 200 chuyến thì đọc trang sau);

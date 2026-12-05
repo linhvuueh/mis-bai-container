@@ -11,7 +11,11 @@ import type { QueueActionKind, SaveBlock } from '@/features/work-orders/queue-ac
 // Phần giao diện dùng chung của các khối điều chỉnh mở trong luồng (không dialog): khung khối, alert lỗi
 // kèm "Thử lại"/"Tải lại", hàng nút cuối khối. Rút từ ba khối dưới hàng của D5 · Hàng đợi
 // (queue-action-panels.tsx, story 4.8 phần B); dùng thêm ở D3 · Kế hoạch tàu (vessel-plans/plan-actions.tsx,
-// story 6.3 phần B). Trạng thái gửi ở action-panel-state.ts.
+// story 6.3 phần B) và khối "Hủy chuyến" của D4 · Tàu/chuyến (vessel-visits/cancel-visit-panel.tsx, story 6.6
+// phần B). Trạng thái gửi ở action-panel-state.ts.
+
+/** Thao tác của D4 mở khối trong luồng. */
+type VisitActionKind = 'cancel-visit'
 
 /** Khung khối: nhãn, Esc đóng khối (trừ khi đang gửi), focus control đầu khi mở. */
 export function PanelFrame({
@@ -25,8 +29,8 @@ export function PanelFrame({
   children,
 }: {
   id: string
-  /** Giá trị `data-action` của khối: thao tác của D5 hay của D3. */
-  kind: QueueActionKind | PlanActionKind
+  /** Giá trị `data-action` của khối: thao tác của D5, D3 hay D4. */
+  kind: QueueActionKind | PlanActionKind | VisitActionKind
   heading: ReactNode
   pending: boolean
   onClose: () => void
@@ -127,7 +131,7 @@ export function PanelActions({
   /** Một thao tác ghi khác của màn đang chạy: nút lưu `aria-disabled` (nơi dùng bỏ qua lần bấm). */
   locked?: boolean
   block: SaveBlock
-  /** Câu khi chưa chọn ô / RTG. */
+  /** Câu khi chưa chọn ô / RTG, hay khi còn giao dịch cổng mở (`gate`). */
   blockText?: string
   /** Câu thay cho "Cần lý do để lưu" khi chưa có lý do (vd. "Cần lý do để hủy"). */
   reasonText?: string

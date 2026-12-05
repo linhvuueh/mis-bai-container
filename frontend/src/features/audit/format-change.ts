@@ -58,9 +58,9 @@ type Snapshot = Readonly<Record<string, unknown>> | null
  *  cá nhân. */
 export const PERSONAL_FIELDS_KEY = 'changed_personal_fields'
 
-/** Khóa mang thời điểm ISO-8601 (máy chủ ghi theo UTC): lịch của chuyến tàu (story 2.3). Hiện
- *  theo giờ Việt Nam như cột "Lúc nào", ví dụ "14:00:00 15/11/2026". */
-export const DATE_TIME_KEYS: ReadonlySet<string> = new Set(['eta', 'etb', 'etd', 'cutoff'])
+/** Khóa mang thời điểm ISO-8601 (máy chủ ghi theo UTC): lịch của chuyến tàu (story 2.3) và thời điểm
+ *  hủy chuyến (story 6.6). Hiện theo giờ Việt Nam như cột "Lúc nào", ví dụ "14:00:00 15/11/2026". */
+export const DATE_TIME_KEYS: ReadonlySet<string> = new Set(['eta', 'etb', 'etd', 'cutoff', 'cancelled_at'])
 
 /** Mỗi khóa của `before` ∪ `after` một dòng (khóa của `before` trước, rồi khóa chỉ có ở
  *  `after`), dạng "Nhãn: trước → sau". Khóa lạ hiện tên khóa. Riêng danh sách trường cá

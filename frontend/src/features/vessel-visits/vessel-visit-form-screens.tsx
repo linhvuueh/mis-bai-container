@@ -10,6 +10,7 @@ import { InputField } from '@/components/ui/input-field'
 import { SelectField } from '@/components/ui/select-field'
 import { useToast } from '@/components/ui/toast'
 import { AdminFrame } from '@/features/admin/admin-frame'
+import { isCancelled } from '@/features/vessel-visits/cancel-rules'
 import { findVesselVisit, vesselVisitKeys } from '@/features/vessel-visits/queries'
 import {
   BERTHS,
@@ -60,6 +61,9 @@ import { loginTarget } from '@/lib/session'
 // Không có API đọc một chuyến: trang sửa đọc lại danh sách mỗi lần mở (không dùng bản cũ trong
 // cache, để `version` gửi lên là bản vừa đọc) rồi lọc theo id. Không có chuyến mang id đó thì
 // báo không tìm thấy kèm link về D4.
+//
+// Chuyến đã hủy (story 6.6 phần B, `cancelled_at` khác null): trang sửa không dựng form, chỉ báo chuyến đã
+// hủy, không sửa được, kèm link về D4 (máy chủ cũng từ chối PATCH bằng 409).
 
 export function CreateVesselVisitScreen({ me }: { me: Me }) {
   const { t } = useTranslation()
@@ -95,7 +99,9 @@ export function EditVesselVisitScreen({ me, id }: { me: Me; id: number }) {
   return (
     <AdminFrame me={me} heading={t('vesselVisits.form.editHeading')}>
       {ready ? (
-        visit.data ? (
+        visit.data && isCancelled(visit.data) ? (
+          <VesselVisitCancelledNotice visit={visit.data} />
+        ) : visit.data ? (
           <VesselVisitForm
             key={reloads}
             mode="edit"
@@ -531,6 +537,24 @@ function VesselVisitNotFound() {
   return (
     <div role="status" className="flex w-full max-w-xl flex-col items-start gap-3 rounded-xl bg-panel p-4 sm:p-6">
       <p className="body text-pretty text-ink">{t('vesselVisits.form.notFound')}</p>
+      <Button asChild variant="secondary">
+        <Link to="/quan-tri/tau-chuyen">{t('vesselVisits.form.backToList')}</Link>
+      </Button>
+    </div>
+  )
+}
+
+/** Chuyến đã hủy: chỉ đọc, báo không sửa được và link về D4. */
+function VesselVisitCancelledNotice({ visit }: { visit: VesselVisitOut }) {
+  const { t } = useTranslation()
+
+  return (
+    <div
+      role="status"
+      data-slot="vessel-visit-cancelled-notice"
+      className="flex w-full max-w-xl flex-col items-start gap-3 rounded-xl bg-panel p-4 sm:p-6"
+    >
+      <p className="body text-pretty text-ink">{t('vesselVisits.form.cancelledReadOnly', { code: visitCode(visit) })}</p>
       <Button asChild variant="secondary">
         <Link to="/quan-tri/tau-chuyen">{t('vesselVisits.form.backToList')}</Link>
       </Button>

@@ -123,6 +123,15 @@ cho D1). Duyệt (`approve_replacement_core`, rẽ nhánh từ `approve_plan_cor
 chưa bắt đầu của kế hoạch cũ, giữ ô đề xuất qua `_set_target`, kế hoạch cũ
 `SUPERSEDED`. Kế hoạch cũ có kế hoạch thay thế đang mở không sửa dòng, tính lại, duyệt
 được; hủy nó thì hủy luôn kế hoạch thay thế.
+
+Hủy chuyến (story 6.6 phần B): `cancel_vessel_visit_core` khóa kế hoạch còn sống của
+chuyến, lệnh, block và Container (cả lượt `EXPECTED`), rồi dòng chuyến; hủy mọi kế hoạch
+còn sống (cả `APPROVED`, chỉ trên đường này) theo luật AD-6 (`_cancel_plan`), chuyển
+lượt `EXPECTED` không còn lệnh mở sang `VOID` (`containers.void_expected_visit`), đặt
+`cancelled_at` (`catalog.mark_vessel_visit_cancelled_core`). Còn giao dịch cổng mở có
+container chờ vào thì từ chối (`register_open_gate_counter`, đăng ký từ `gate`).
+`vessel_visit_cancel_impact` cho xem trước ở D4. Chuyến đã hủy không sửa được, không
+nhận danh sách dỡ/xếp (`unusable_vessel_visits`).
 """
 
 from __future__ import annotations
@@ -189,6 +198,7 @@ from mis.operations.rules import inventory_correction as correction_rules
 from mis.operations.rules import queue as queue_rules
 from mis.operations.rules import shift_assignment as assignment_rules
 from mis.operations.rules import vessel_plan as plan_rules
+from mis.operations.rules import visit_cancel as visit_cancel_rules
 from mis.operations.rules import work_order as order_rules
 from mis.optimization import realtime
 from mis.optimization import services as optimization_services
@@ -679,17 +689,22 @@ def create_vessel_visit(
     return create_vessel_visit_core(actor, new)
 
 
-def lock_vessel_visit_plans(visit_id: int) -> frozenset[int]:
+def lock_vessel_visit_plans(
+    visit_id: int,
+    *,
+    extra_container_ids: Iterable[int] = (),
+) -> frozenset[int]:
     """Khóa trước của sửa lịch chuyến (hàm lõi; story 6.6 phần A), qua
-    `prelock_visit_plans`. Thứ tự ở `common/locks.py`:
+    `prelock_visit_plans`, và của hủy chuyến (phần B). Thứ tự ở `common/locks.py`:
     1. dòng VesselPlan còn sống của chuyến (`COMPUTING`, `PENDING_APPROVAL`,
        `APPROVED`; gồm kế hoạch thay thế đang mở), id tăng;
     2. dòng WorkOrder của các kế hoạch đó, id tăng;
     3. block và dòng Container của các lệnh chưa bắt đầu (`plan_cancellable`) của
-       chúng (`yard.lock_containers_blocks`): sinh kế hoạch thay thế đọc điều kiện xếp
-       và chồng của container, hủy kế hoạch thay thế cũ nhả claim.
-    Trả id các kế hoạch đã khóa (rỗng: không khóa gì). Khóa lại trong cùng transaction
-    thì không chờ."""
+       chúng, cùng các lượt `extra_container_ids` (hủy chuyến: lượt `EXPECTED` sắp
+       `VOID`), trong một lần `yard.lock_containers_blocks` (id tăng): sinh kế hoạch
+       thay thế đọc điều kiện xếp và chồng của container, hủy kế hoạch nhả claim.
+    Trả id các kế hoạch đã khóa. Không kế hoạch nào và không lượt thêm: không khóa gì.
+    Khóa lại trong cùng transaction thì không chờ."""
     require_transaction()
     plans = frozenset(
         VesselPlan.objects.select_for_update()
@@ -697,16 +712,20 @@ def lock_vessel_visit_plans(visit_id: int) -> frozenset[int]:
         .order_by("pk")
         .values_list("pk", flat=True),
     )
-    if not plans:
-        return plans
-    orders = list(
-        WorkOrder.objects.select_for_update()
-        .filter(vessel_plan_id__in=plans)
-        .order_by("pk"),
+    orders = (
+        list(
+            WorkOrder.objects.select_for_update()
+            .filter(vessel_plan_id__in=plans)
+            .order_by("pk"),
+        )
+        if plans
+        else []
     )
-    yard_services.lock_containers_blocks(
+    containers = {
         order.container_id for order in orders if _plan_cancellable(order)
-    )
+    } | set(extra_container_ids)
+    if containers:
+        yard_services.lock_containers_blocks(containers)
     return plans
 
 
@@ -810,7 +829,8 @@ def update_vessel_visit_core(
     1. khóa trước kế hoạch tàu, lệnh, block và Container của chuyến khi lần sửa đổi ETA
        hay cut-off (`prelock_visit_plans`, story 6.6; import tàu/chuyến đã khóa trước
        và truyền `prelocked`), rồi dòng VesselVisit; không có chuyến thì 404
-       `NOT_FOUND`;
+       `NOT_FOUND`; chuyến đã hủy (story 6.6, đọc dưới khóa) thì 409
+       `INVALID_TRANSITION` "Chuyến … đã hủy, không sửa được." (hook lịch không chạy);
     2. `version` khác bản hiện tại thì 409 `STALE_VERSION`;
     3. bản sau khi sửa thiếu trường, sai định dạng hay sai thứ tự thời gian thì 422
        `VALIDATION_ERROR` theo trường (lỗi thứ tự gắn vào trường đứng sau trong cặp so
@@ -835,6 +855,16 @@ def update_vessel_visit_core(
     visit = catalog_services.lock_vessel_visit_row(visit_id)
     if visit is None:
         raise DomainError(ErrorCode.NOT_FOUND)
+    if visit.cancelled_at is not None:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            visit_cancel_rules.VISIT_CANCELLED_NOT_EDITABLE.format(
+                code=visit_rules.visit_code(
+                    visit.data.vessel_name,
+                    visit.data.voyage_no,
+                ),
+            ),
+        )
     if visit.version != changes.version:
         raise DomainError(ErrorCode.STALE_VERSION)
     data, errors = visit_rules.apply_changes(visit.data, changes)
@@ -6565,11 +6595,13 @@ class VesselListFacts:
 
 
 def unusable_vessel_visits() -> dict[int, str]:
-    """Chuyến không nhận danh sách dỡ/xếp, theo id: câu lỗi cho dòng của file. Hiện
-    rỗng: VesselVisit chưa có cờ "đã hủy" (story 6.6 thêm cờ đó, khi ấy hàm trả câu lỗi
-    cho các chuyến đã hủy). Chuyến không tồn tại đã bị báo khi đọc cặp (Tên tàu, Số
-    chuyến). Chỉ đọc."""
-    return {}
+    """Chuyến không nhận danh sách dỡ/xếp, theo id: câu lỗi cho dòng của file. Hiện là
+    các chuyến đã hủy (story 6.6): "Chuyến … đã hủy.". Chuyến không tồn tại đã bị báo
+    khi đọc cặp (Tên tàu, Số chuyến). Chỉ đọc."""
+    return {
+        visit_id: visit_cancel_rules.VISIT_CANCELLED.format(code=code)
+        for visit_id, code in catalog_services.cancelled_vessel_visit_codes().items()
+    }
 
 
 def vessel_list_facts() -> VesselListFacts:
@@ -6777,19 +6809,32 @@ def list_vessel_visit_rows(
     (Khách hàng, GATE) nhận None. Số câu SQL không đổi theo số chuyến của trang. Chỉ
     đọc."""
     page = list_vessel_visits(limit=limit, offset=offset, open_only=open_only)
-    brief = identity_services.user_brief(actor.id)
-    sees = brief is not None and brief.role in ORDER_COUNT_ROLES
-    counts = vessel_visit_order_counts(view.id for view in page.items) if sees else {}
     return VesselVisitRowPage(
-        items=[
-            VesselVisitRow(
-                **{name: getattr(view, name) for name in _VISIT_VIEW_FIELDS},
-                order_count=counts.get(view.id, 0) if sees else None,
-            )
-            for view in page.items
-        ],
+        items=_visit_rows(actor, page.items),
         count=page.count,
     )
+
+
+def _visit_rows(
+    actor: Actor,
+    views: Sequence[catalog_services.VesselVisitView],
+) -> list[VesselVisitRow]:
+    """Các chuyến kèm `order_count` (None với vai trò không được thấy)."""
+    brief = identity_services.user_brief(actor.id)
+    sees = brief is not None and brief.role in ORDER_COUNT_ROLES
+    counts = vessel_visit_order_counts(view.id for view in views) if sees else {}
+    return [
+        VesselVisitRow(
+            **{name: getattr(view, name) for name in _VISIT_VIEW_FIELDS},
+            order_count=counts.get(view.id, 0) if sees else None,
+        )
+        for view in views
+    ]
+
+
+def vessel_visit_row(actor: Actor, visit_id: int) -> VesselVisitRow:
+    """Một chuyến như hàng của D4 (kèm `order_count`); không có: 404. Chỉ đọc."""
+    return _visit_rows(actor, [catalog_services.get_vessel_visit(visit_id)])[0]
 
 
 _VISIT_VIEW_FIELDS = tuple(
@@ -8039,6 +8084,31 @@ def _cancel_plan_orders(actor: Actor, plan: VesselPlan, reason: str) -> int:
     return cancelled
 
 
+def _cancel_plan(actor: Actor, plan: VesselPlan, reason: str) -> int:
+    """Hủy một kế hoạch đã khóa (lệnh, block, Container đã khóa; bên gọi đã kiểm trạng
+    thái được hủy): lệnh theo luật AD-6 (`_cancel_plan_orders`), kế hoạch `CANCELLED`,
+    nhật ký `VESSEL_PLAN_CANCEL` của `actor` (trạng thái trước/sau, số lệnh đã hủy, lý
+    do). Trả số lệnh đã hủy. Dùng chung cho hủy kế hoạch (D3), hủy kế hoạch thay thế và
+    hủy chuyến."""
+    status = plan_rules.PlanStatus(plan.status)
+    target = plan_rules.PlanStatus.CANCELLED
+    cancelled = _cancel_plan_orders(actor, plan, reason)
+    plan.status = target.value
+    plan.updated_at = timezone.now()
+    plan.save(update_fields=["status", "updated_at"])
+    audit_services.record(
+        actor,
+        action=ACTION_VESSEL_PLAN_CANCEL,
+        object_type=AUDIT_OBJECT_VESSEL_PLAN,
+        object_id=plan.pk,
+        object_code=plan.code,
+        before={"status": status.value},
+        after={"status": target.value, PLAN_CANCELLED_COUNT: cancelled},
+        reason=reason,
+    )
+    return cancelled
+
+
 def cancel_plan_core(actor: Actor, code: str, reason: str | None) -> VesselPlanDetail:
     """Hủy kế hoạch tàu (hàm lõi; POST /api/vessel-plans/{code}/cancel). Bắt buộc lý do
     (`clean_reason`, trước mọi khóa: thiếu thì 422 `REASON_REQUIRED`).
@@ -8063,20 +8133,7 @@ def cancel_plan_core(actor: Actor, code: str, reason: str | None) -> VesselPlanD
     replacements = _lock_open_replacements(plan)
     for replacement in replacements:
         _cancel_replacement(actor, replacement, clean)
-    cancelled = _cancel_plan_orders(actor, plan, clean)
-    plan.status = target.value
-    plan.updated_at = timezone.now()
-    plan.save(update_fields=["status", "updated_at"])
-    audit_services.record(
-        actor,
-        action=ACTION_VESSEL_PLAN_CANCEL,
-        object_type=AUDIT_OBJECT_VESSEL_PLAN,
-        object_id=plan.pk,
-        object_code=plan.code,
-        before={"status": status.value},
-        after={"status": target.value, PLAN_CANCELLED_COUNT: cancelled},
-        reason=clean,
-    )
+    _cancel_plan(actor, plan, clean)
     return get_vessel_plan(plan.code)
 
 
@@ -8566,25 +8623,13 @@ def _lock_open_replacements(plan: VesselPlan) -> list[VesselPlan]:
 def _cancel_replacement(actor: Actor, plan: VesselPlan, reason: str) -> None:
     """Hủy một kế hoạch thay thế đang mở (đã khóa; lệnh, block, Container đã khóa): hủy
     lệnh của nó (`_cancel_plan_orders`; không có claim nên không nhả gì), kế hoạch
-    `CANCELLED`, nhật ký `VESSEL_PLAN_CANCEL` của `actor` kèm lý do."""
-    status = plan_rules.PlanStatus(plan.status)
-    target = plan_rules.PlanStatus.CANCELLED
-    if error := plan_rules.plan_transition_error(status, target):
+    `CANCELLED`, nhật ký `VESSEL_PLAN_CANCEL` của `actor` kèm lý do (`_cancel_plan`)."""
+    if error := plan_rules.plan_transition_error(
+        plan_rules.PlanStatus(plan.status),
+        plan_rules.PlanStatus.CANCELLED,
+    ):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
-    cancelled = _cancel_plan_orders(actor, plan, reason)
-    plan.status = target.value
-    plan.updated_at = timezone.now()
-    plan.save(update_fields=["status", "updated_at"])
-    audit_services.record(
-        actor,
-        action=ACTION_VESSEL_PLAN_CANCEL,
-        object_type=AUDIT_OBJECT_VESSEL_PLAN,
-        object_id=plan.pk,
-        object_code=plan.code,
-        before={"status": status.value},
-        after={"status": target.value, PLAN_CANCELLED_COUNT: cancelled},
-        reason=reason,
-    )
+    _cancel_plan(actor, plan, reason)
 
 
 def _create_replacement_row(
@@ -9280,3 +9325,260 @@ def _approve_replacement(actor: Actor, seen: VesselPlan) -> PlanApproval:  # noq
         kept_before=refused,
         approve_empty=not to_release and not refused,
     )
+
+
+# ---------------------------------------------------------------------------
+# Hủy chuyến (FR-17, AD-6; story 6.6 phần B). Chỉ Điều độ/Quản trị (ma trận quyền).
+# Thứ tự khóa (`common/locks.py`): VesselPlan còn sống của chuyến (id tăng) → WorkOrder
+# của chúng (id tăng) → block và Container (lệnh sẽ hủy và lượt `EXPECTED`, một lần
+# `yard.lock_containers_blocks`) → dòng VesselVisit.
+# ---------------------------------------------------------------------------
+
+# Đếm giao dịch cổng đang mở của chuyến (`gate.services.count_open_visit_transactions`,
+# đăng ký ở `gate.apps.ready()`; `operations` không import `gate`).
+_open_gate_counters: list[Callable[[int, Iterable[int]], int]] = []
+
+
+def register_open_gate_counter(count: Callable[[int, Iterable[int]], int]) -> None:
+    """Đăng ký hàm đếm giao dịch cổng đang mở của chuyến: `count(visit_id,
+    container_ids)` là số giao dịch `PENDING`/`APPROVED` gắn chuyến mà lượt container
+    nằm trong `container_ids` (gọi từ `gate.apps.ready()`). Đăng ký lại thì thay."""
+    _open_gate_counters[:] = [count]
+
+
+def _open_gate_count(visit_id: int, container_ids: Iterable[int]) -> int:
+    if not _open_gate_counters:
+        msg = "Chưa đăng ký hàm đếm giao dịch cổng (gate.apps.ready)."
+        raise RuntimeError(msg)
+    return _open_gate_counters[0](visit_id, container_ids)
+
+
+@dataclass(frozen=True, slots=True)
+class VesselVisitCancelImpact:
+    """Xem trước của hủy chuyến (`VesselVisitCancelImpactOut`): các số đọc không khóa
+    lúc gọi, theo cùng luật với `cancel_vessel_visit_core`."""
+
+    vessel_visit_id: int
+    version: int
+    cancelled_at: datetime | None
+    plan_count: int
+    cancel_order_count: int
+    kept_order_count: int
+    container_count: int
+    kept_container_count: int
+    open_gate_count: int
+
+
+def _live_visit_plans(visit_id: int) -> list[VesselPlan]:
+    """Kế hoạch còn sống của chuyến (`PLAN_LIVE_STATUSES`, gồm kế hoạch thay thế đang
+    mở), id tăng. Không khóa (bên gọi đã khóa khi cần)."""
+    return list(
+        VesselPlan.objects.filter(
+            vessel_visit_id=visit_id,
+            status__in=PLAN_LIVE_STATUSES,
+        ).order_by("pk"),
+    )
+
+
+def _containers_with_open_orders(
+    container_ids: Iterable[int],
+    *,
+    except_order_ids: Iterable[int] = (),
+) -> set[int]:
+    """Các lượt trong `container_ids` còn lệnh chưa kết thúc (không `DONE`/`CANCELLED`),
+    bỏ qua các lệnh `except_order_ids` (xem trước: lệnh sắp bị hủy). Một câu SQL."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return set()
+    return set(
+        WorkOrder.objects.filter(
+            container_id__in=ids,
+            status__in=[status.value for status in order_rules.ACTIVE],
+        )
+        .exclude(pk__in=sorted(set(except_order_ids)))
+        .order_by()
+        .values_list("container_id", flat=True),
+    )
+
+
+def vessel_visit_cancel_impact(actor: Actor, visit_id: int) -> VesselVisitCancelImpact:
+    """Xem trước ảnh hưởng của hủy chuyến (GET
+    /api/vessel-visits/{id}/cancel-impact; `actor` đã qua ma trận quyền). Đọc không
+    khóa: số kế hoạch còn sống, số lệnh sẽ hủy (`plan_cancellable`), số lệnh của các kế
+    hoạch đó được giữ (chưa kết thúc mà không hủy được, tức đang làm), số lượt
+    `EXPECTED` sẽ `VOID` (không còn lệnh mở ngoài các lệnh sắp hủy) và số lượt được giữ
+    (còn lệnh mở, như bước 6 của `cancel_vessel_visit_core`), số giao dịch cổng còn mở.
+    Không có chuyến: 404. Chuyến đã hủy: `cancelled_at` kèm mọi số bằng 0 (không còn gì
+    để hủy)."""
+    del actor  # Quyền đã kiểm ở API; xem trước không phụ thuộc vai trò.
+    view = catalog_services.get_vessel_visit(visit_id)
+    if view.cancelled_at is not None:
+        return VesselVisitCancelImpact(
+            vessel_visit_id=view.id,
+            version=view.version,
+            cancelled_at=view.cancelled_at,
+            plan_count=0,
+            cancel_order_count=0,
+            kept_order_count=0,
+            container_count=0,
+            kept_container_count=0,
+            open_gate_count=0,
+        )
+    plans = _live_visit_plans(visit_id)
+    orders = (
+        list(WorkOrder.objects.filter(vessel_plan_id__in=[plan.pk for plan in plans]))
+        if plans
+        else []
+    )
+    doomed = {order.pk for order in orders if _plan_cancellable(order)}
+    kept = sum(
+        1
+        for order in orders
+        if order.pk not in doomed
+        and order_rules.OrderStatus(order.status) in order_rules.ACTIVE
+    )
+    expected = containers_services.expected_visit_ids(visit_id)
+    busy = _containers_with_open_orders(expected, except_order_ids=doomed)
+    return VesselVisitCancelImpact(
+        vessel_visit_id=view.id,
+        version=view.version,
+        cancelled_at=view.cancelled_at,
+        plan_count=len(plans),
+        cancel_order_count=len(doomed),
+        kept_order_count=kept,
+        container_count=sum(1 for container_id in expected if container_id not in busy),
+        kept_container_count=sum(1 for container_id in expected if container_id in busy),
+        open_gate_count=_open_gate_count(visit_id, expected),
+    )
+
+
+def _cancel_visit_plans(actor: Actor, plans: list[VesselPlan], reason: str) -> int:
+    """Hủy mọi kế hoạch còn sống của chuyến (đã khóa cùng lệnh, block, Container) theo
+    thứ tự `plan_cancel_sequence` (kế hoạch thay thế trước). Trả tổng số lệnh đã hủy."""
+    by_id = {plan.pk: plan for plan in plans}
+    cancelled = 0
+    for plan_id in visit_cancel_rules.plan_cancel_sequence(
+        visit_cancel_rules.PlanToCancel(id=plan.pk, supersedes_id=plan.supersedes_id)
+        for plan in plans
+    ):
+        plan = by_id[plan_id]
+        status = plan_rules.PlanStatus(plan.status)
+        if not visit_cancel_rules.visit_cancel_allows(status):
+            raise DomainError(
+                ErrorCode.INVALID_TRANSITION,
+                plan_rules.plan_transition_error(
+                    status,
+                    plan_rules.PlanStatus.CANCELLED,
+                ),
+            )
+        cancelled += _cancel_plan(actor, plan, reason)
+    return cancelled
+
+
+def _void_expected_visits(
+    actor: Actor,
+    container_ids: list[int],
+    reason: str,
+) -> tuple[int, int]:
+    """Lượt `EXPECTED` của chuyến (đã khóa), id tăng: còn lệnh chưa kết thúc (lệnh
+    đang làm được giữ, hay lệnh ngoài kế hoạch) thì giữ nguyên, không thì `VOID` qua
+    `containers.void_expected_visit` (nhật ký `CONTAINER_VISIT_VOID` kèm lý do). Trả
+    (số lượt đã `VOID`, số lượt giữ)."""
+    busy = _containers_with_open_orders(container_ids)
+    voided = 0
+    for container_id in sorted(container_ids):
+        if container_id in busy:
+            continue
+        containers_services.void_expected_visit(actor, container_id, reason)
+        voided += 1
+    return voided, len(container_ids) - voided
+
+
+def cancel_vessel_visit_core(
+    actor: Actor,
+    visit_id: int,
+    version: int,
+    reason: str | None,
+) -> VesselVisitRow:
+    """Hủy chuyến (hàm lõi; POST /api/vessel-visits/{id}/cancel). Bắt buộc lý do.
+
+    1. Lý do qua `clean_reason` trước mọi khóa (thiếu: 422 `REASON_REQUIRED`).
+    2. Đọc không khóa các lượt `EXPECTED` của chuyến.
+    3. Khóa (`lock_vessel_visit_plans`): kế hoạch còn sống, lệnh của chúng, block và
+       Container của lệnh sẽ hủy cùng các lượt ở bước 2; rồi dòng chuyến.
+    4. Dưới khóa: không có chuyến: 404; đã hủy: 409 `INVALID_TRANSITION` "Chuyến … đã
+       hủy." (kiểm trước `version` để lần gọi thứ hai luôn nhận câu này); `version`
+       lệch: 409 `STALE_VERSION`; tập kế hoạch còn sống khác tập đã khóa, hay có lượt
+       `EXPECTED` mới ngoài tập đã khóa: 409 `CONFLICT_RETRY`; còn giao dịch cổng mở có
+       container chờ vào: 409 `INVALID_TRANSITION` kèm số giao dịch.
+    5. Hủy mọi kế hoạch còn sống (cả `APPROVED`, chỉ trên đường này;
+       `visit_cancel_allows`), kế hoạch thay thế trước, qua `_cancel_plan` (nhả claim,
+       giữ lệnh `IN_PROGRESS`, nhật ký kế hoạch và từng lệnh kèm lý do).
+    6. Lượt `EXPECTED` không còn lệnh mở thì `VOID` (nhật ký từng lượt); còn lệnh mở thì
+       giữ.
+    7. `catalog.mark_vessel_visit_cancelled_core`: `cancelled_at`, `version` + 1.
+    8. Nhật ký `VESSEL_VISIT_CANCEL` kèm lý do và các số.
+    Trả hàng D4 của chuyến (kèm `order_count`). Bị từ chối thì không ghi gì.
+    """
+    require_transaction()
+    clean = common_services.clean_reason(reason)
+    expected_before = containers_services.expected_visit_ids(visit_id)
+    locked_plans = lock_vessel_visit_plans(
+        visit_id,
+        extra_container_ids=expected_before,
+    )
+    visit = catalog_services.lock_vessel_visit_row(visit_id)
+    if visit is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    code = visit_rules.visit_code(visit.data.vessel_name, visit.data.voyage_no)
+    if visit.cancelled_at is not None:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            visit_cancel_rules.VISIT_CANCELLED.format(code=code),
+        )
+    if visit.version != version:
+        raise DomainError(ErrorCode.STALE_VERSION)
+    plans = _live_visit_plans(visit_id)
+    expected = containers_services.expected_visit_ids(visit_id)
+    if {plan.pk for plan in plans} != locked_plans or not set(expected) <= set(
+        expected_before,
+    ):
+        raise DomainError(ErrorCode.CONFLICT_RETRY)
+    if error := visit_cancel_rules.visit_cancel_error(
+        code,
+        cancelled=False,
+        open_gate_count=_open_gate_count(visit_id, expected),
+    ):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    cancelled = _cancel_visit_plans(actor, plans, clean)
+    voided, kept = _void_expected_visits(actor, expected, clean)
+    at = timezone.now()
+    catalog_services.mark_vessel_visit_cancelled_core(visit, at)
+    audit_services.record(
+        actor,
+        action=catalog_services.ACTION_VESSEL_VISIT_CANCEL,
+        object_type=catalog_services.AUDIT_OBJECT_VESSEL_VISIT,
+        object_id=visit.id,
+        object_code=code,
+        before={"cancelled_at": None},
+        after=visit_cancel_rules.visit_cancel_audit(
+            at=at,
+            plan_count=len(plans),
+            cancelled_count=cancelled,
+            voided_count=voided,
+            kept_container_count=kept,
+        ),
+        reason=clean,
+    )
+    return vessel_visit_row(actor, visit.id)
+
+
+@entrypoint
+def cancel_vessel_visit(
+    actor: Actor,
+    visit_id: int,
+    version: int,
+    reason: str | None,
+) -> VesselVisitRow:
+    """Vỏ `@entrypoint` của `cancel_vessel_visit_core`."""
+    return cancel_vessel_visit_core(actor, visit_id, version, reason)

@@ -221,6 +221,8 @@ LINE_TOO_LONG = f"Tối đa {LINE_MAX_LENGTH} ký tự."
 INVALID_CHARACTER = "Có ký tự không hợp lệ."
 VESSEL_VISIT_INVALID = "Mã chuyến phải là số nguyên dương."
 VESSEL_VISIT_NOT_FOUND = "Không có chuyến tàu này."
+# Chuyến đã hủy (story 6.6): không gắn lượt mới vào chuyến này.
+VESSEL_VISIT_CANCELLED = "Chuyến này đã hủy."
 
 
 @dataclass(frozen=True, slots=True)

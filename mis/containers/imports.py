@@ -12,7 +12,8 @@ cả lần ghi chạy trong một transaction, mỗi dòng một savepoint.
   rồi mới đưa cho `containers.rules.visit.check_visit_data` (cùng luật, cùng câu với
   mọi nguồn tạo lượt khác).
 - Chuyến: "Tên tàu" và "Số chuyến" đi cùng nhau; cặp đã làm sạch tìm trong snapshot
-  (map cặp -> id chuyến). Không có thì lỗi ở "Tên tàu".
+  (map cặp -> id chuyến). Không có, hoặc chuyến đã hủy (story 6.6), thì lỗi ở "Tên
+  tàu".
 - Hai dòng cùng số container: dòng sau lỗi "Trùng số container với dòng {r}." (chỉ dòng
   hợp lệ mới giữ số).
 - Kết quả theo lượt đang mở cùng số (snapshot `containers.services.open_visits`):
@@ -74,6 +75,7 @@ VOYAGE_NO = "voyage_no"
 DUPLICATE_IN_FILE = "Trùng số container với dòng {row}."
 VESSEL_PAIR_INCOMPLETE = "Nhập cả Tên tàu và Số chuyến, hoặc để trống cả hai."
 VESSEL_VISIT_NOT_FOUND = "Không có chuyến {name} / {voyage} ở Tàu/chuyến."
+VESSEL_VISIT_CANCELLED = "Chuyến {name} / {voyage} đã hủy."
 
 COLUMNS = (
     Column(
@@ -163,29 +165,36 @@ type VesselKey = tuple[str, str]
 @dataclass(frozen=True, slots=True)
 class ContainerSnapshot:
     """Dữ liệu hiện có mà `validate` cần: lượt đang mở theo số, chuyến theo cặp (tên
-    tàu, số chuyến) đã làm sạch."""
+    tàu, số chuyến) đã làm sạch, id các chuyến đã hủy (story 6.6)."""
 
     open_visits: dict[str, services.OpenVisit]
     vessel_visits: dict[VesselKey, int]
+    cancelled_visits: frozenset[int]
 
 
-def _vessel_visits() -> dict[VesselKey, int]:
+def _vessel_visits() -> tuple[dict[VesselKey, int], frozenset[int]]:
     visits: dict[VesselKey, int] = {}
+    cancelled: set[int] = set()
     offset = 0
     while True:
         page = catalog_services.list_vessel_visits(limit=MAX_LIMIT, offset=offset)
         for view in page.items:
             visits[view.vessel_name, view.voyage_no] = view.id
+            if view.cancelled_at is not None:
+                cancelled.add(view.id)
         offset += len(page.items)
         if not page.items or offset >= page.count:
-            return visits
+            return visits, frozenset(cancelled)
 
 
 def snapshot() -> ContainerSnapshot:
-    """Mọi lượt đang mở và mọi chuyến. Chỉ đọc."""
+    """Mọi lượt đang mở và mọi chuyến (kể cả chuyến đã hủy, để báo đúng lỗi). Chỉ
+    đọc."""
+    visits, cancelled = _vessel_visits()
     return ContainerSnapshot(
         open_visits=services.open_visits(),
-        vessel_visits=_vessel_visits(),
+        vessel_visits=visits,
+        cancelled_visits=cancelled,
     )
 
 
@@ -204,9 +213,10 @@ def _blank(value: object) -> bool:
 
 def _vessel_visit(
     values: Mapping[str, Any],
-    vessel_visits: Mapping[VesselKey, int],
+    snap: ContainerSnapshot,
 ) -> tuple[int | None, list[FieldError]]:
-    """Id chuyến của cặp (Tên tàu, Số chuyến), hoặc lỗi; cả hai trống thì không có."""
+    """Id chuyến của cặp (Tên tàu, Số chuyến), hoặc lỗi (không có chuyến, chuyến đã
+    hủy); cả hai trống thì không có."""
     raw_name, raw_voyage = values.get(VESSEL_NAME), values.get(VOYAGE_NO)
     if _blank(raw_name) and _blank(raw_voyage):
         return None, []
@@ -216,9 +226,12 @@ def _vessel_visit(
         return None, [FieldError(VOYAGE_NO, VESSEL_PAIR_INCOMPLETE)]
     name = vessel_rules.clean_vessel_name(str(raw_name))
     voyage = vessel_rules.clean_voyage_no(str(raw_voyage))
-    visit_id = vessel_visits.get((name, voyage))
+    visit_id = snap.vessel_visits.get((name, voyage))
     if visit_id is None:
         message = VESSEL_VISIT_NOT_FOUND.format(name=name, voyage=voyage)
+        return None, [FieldError(VESSEL_NAME, message)]
+    if visit_id in snap.cancelled_visits:
+        message = VESSEL_VISIT_CANCELLED.format(name=name, voyage=voyage)
         return None, [FieldError(VESSEL_NAME, message)]
     return visit_id, []
 
@@ -245,7 +258,7 @@ def check_row(
     snap: ContainerSnapshot,
 ) -> tuple[visit_rules.VisitData | None, dict[str, object], list[FieldError]]:
     """(dữ kiện đã qua luật hoặc None, dữ liệu vào `ensure_visit`, lỗi theo trường)."""
-    vessel_visit_id, errors = _vessel_visit(values, snap.vessel_visits)
+    vessel_visit_id, errors = _vessel_visit(values, snap)
     data = _visit_input(values, vessel_visit_id)
     visit_data, field_errors = visit_rules.check_visit_data(data)
     errors += [

@@ -122,6 +122,9 @@ VESSEL_VISIT_UNIQUE_CONSTRAINT = "catalog_vesselvisit_vessel_voyage_unique"
 AUDIT_OBJECT_VESSEL_VISIT = "VesselVisit"
 ACTION_VESSEL_VISIT_CREATE = "VESSEL_VISIT_CREATE"
 ACTION_VESSEL_VISIT_UPDATE = "VESSEL_VISIT_UPDATE"
+# Hủy chuyến (story 6.6): `operations` ghi nhật ký (kèm lý do, số kế hoạch/lệnh/lượt);
+# `mark_vessel_visit_cancelled_core` chỉ đặt cờ.
+ACTION_VESSEL_VISIT_CANCEL = "VESSEL_VISIT_CANCEL"
 
 # Nhật ký kiểm toán của làn cổng (AD-10): `object_type` là Lane, `object_code` là mã
 # làn; `after` là mã và chiều.
@@ -913,6 +916,8 @@ class VesselVisitView:
     etd: datetime
     cutoff: datetime
     version: int
+    # Thời điểm hủy chuyến (story 6.6); None là chuyến còn dùng được.
+    cancelled_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -929,6 +934,8 @@ class LockedVesselVisit:
     id: int
     data: visit_rules.VesselVisitData
     version: int
+    # Thời điểm hủy chuyến (story 6.6) đọc dưới khóa; None là chuyến còn dùng được.
+    cancelled_at: datetime | None = None
 
 
 def _visit_data(visit: VesselVisit) -> visit_rules.VesselVisitData:
@@ -956,6 +963,7 @@ def _visit_view(visit: VesselVisit) -> VesselVisitView:
         etd=visit.etd,
         cutoff=visit.cutoff,
         version=visit.version,
+        cancelled_at=visit.cancelled_at,
     )
 
 
@@ -968,9 +976,10 @@ def list_vessel_visits(
     """Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến (cặp duy nhất, nên thứ tự
     không đổi giữa các trang); phân trang `limit`/`offset`. Chỉ đọc.
 
-    `cutoff_after` khác None (story 3.1, ô chọn chuyến của K2): chỉ chuyến có cut-off
-    sau thời điểm đó (còn trước cut-off), sắp theo cut-off tăng rồi tên tàu, số chuyến;
-    `count` cũng chỉ đếm các chuyến đó. Bên gọi truyền giờ máy chủ.
+    `cutoff_after` khác None (story 3.1, ô chọn chuyến của K2): chỉ chuyến chưa hủy
+    (story 6.6) có cut-off sau thời điểm đó (còn trước cut-off), sắp theo cut-off tăng
+    rồi tên tàu, số chuyến; `count` cũng chỉ đếm các chuyến đó. Bên gọi truyền giờ máy
+    chủ. Không có `cutoff_after` thì trả cả chuyến đã hủy (D4, import tàu/chuyến).
 
     `limit` (1..MAX_LIMIT) và `offset` (>= 0) đã được schema kiểm; giá trị ngoài khoảng
     là lỗi lập trình.
@@ -981,7 +990,10 @@ def list_vessel_visits(
     if cutoff_after is None:
         visits = VesselVisit.objects.order_by("eta", "vessel_name", "voyage_no")
     else:
-        visits = VesselVisit.objects.filter(cutoff__gt=cutoff_after).order_by(
+        visits = VesselVisit.objects.filter(
+            cutoff__gt=cutoff_after,
+            cancelled_at__isnull=True,
+        ).order_by(
             "cutoff",
             "vessel_name",
             "voyage_no",
@@ -1114,6 +1126,7 @@ def lock_vessel_visit_row(visit_id: int) -> LockedVesselVisit | None:
         id=visit.pk,
         data=_visit_data(visit),
         version=visit.version,
+        cancelled_at=visit.cancelled_at,
     )
 
 
@@ -1162,6 +1175,45 @@ def write_vessel_visit_core(
         before=before,
         after=after,
     )
+
+
+def mark_vessel_visit_cancelled_core(visit: LockedVesselVisit, at: datetime) -> None:
+    """Đánh dấu chuyến đã khóa bằng `lock_vessel_visit_row` là đã hủy (story 6.6):
+    `cancelled_at = at`, `version` + 1, bằng UPDATE có điều kiện theo `version` lúc
+    khóa.
+
+    Chỉ `operations.services` gọi, sau khi đã kiểm version, trạng thái và luật hủy;
+    `operations` ghi nhật ký `VESSEL_VISIT_CANCEL` (hàm này không ghi). Dòng đã đổi
+    version so với lúc khóa (gọi sai thứ tự) thì 409 `STALE_VERSION`.
+    """
+    require_transaction()
+    updated = VesselVisit.objects.filter(
+        pk=visit.id,
+        version=visit.version,
+        cancelled_at__isnull=True,
+    ).update(cancelled_at=at, version=visit.version + 1)
+    if updated != 1:
+        raise DomainError(ErrorCode.STALE_VERSION)
+
+
+def vessel_visit_cancelled_at(visit_id: int) -> datetime | None:
+    """Thời điểm hủy của chuyến (None nếu chưa hủy hoặc không có chuyến). Một lần đọc
+    mới, không khóa; import danh sách dỡ/xếp (story 6.6) kiểm lại ở mỗi lô ghi."""
+    return (
+        VesselVisit.objects.filter(pk=visit_id)
+        .values_list("cancelled_at", flat=True)
+        .first()
+    )
+
+
+def cancelled_vessel_visit_codes() -> dict[int, str]:
+    """Mã chuyến (`TÊN TÀU / SỐ CHUYẾN`) của mọi chuyến đã hủy, theo id. Chỉ đọc."""
+    rows = (
+        VesselVisit.objects.filter(cancelled_at__isnull=False)
+        .order_by()
+        .values_list("pk", "vessel_name", "voyage_no")
+    )
+    return {pk: visit_rules.visit_code(name, voyage) for pk, name, voyage in rows}
 
 
 # ---------------------------------------------------------------------------

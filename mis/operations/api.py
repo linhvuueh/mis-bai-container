@@ -64,9 +64,12 @@ from mis.operations.schemas import VesselPlanDetailOut
 from mis.operations.schemas import VesselPlanItemOut
 from mis.operations.schemas import VesselPlanListQuery
 from mis.operations.schemas import VesselPlanPageOut
+from mis.operations.schemas import VesselVisitCancelImpactOut
+from mis.operations.schemas import VesselVisitCancelIn
 from mis.operations.schemas import VesselVisitCreateIn
 from mis.operations.schemas import VesselVisitIdPath
 from mis.operations.schemas import VesselVisitListQuery
+from mis.operations.schemas import VesselVisitRowOut
 from mis.operations.schemas import VesselVisitRowPageOut
 from mis.operations.schemas import VesselVisitUpdateIn
 from mis.operations.schemas import WorkOrderIdPath
@@ -83,6 +86,7 @@ if TYPE_CHECKING:
     from mis.operations.services import ShiftAssignmentView
     from mis.operations.services import VesselPlanDetail
     from mis.operations.services import VesselPlanItem
+    from mis.operations.services import VesselVisitRow
     from mis.operations.services import WorkOrderSummary
 
 router = Router(tags=["equipment"])
@@ -217,8 +221,9 @@ def assign_rtg_blocks(request, code: str, payload: RtgBlocksIn):
 
 # ---------------------------------------------------------------------------
 # Tàu/chuyến (FR-01; story 2.3): danh sách (Điều độ/Quản trị, Quản lý, Khách hàng,
-# GATE); thêm, sửa (chỉ Điều độ/Quản trị, ma trận quyền). Không có chuyến: 404. Không
-# xóa, không hủy chuyến (Epic 6).
+# GATE); thêm, sửa, xem trước và hủy chuyến (story 6.6 phần B) chỉ Điều độ/Quản trị (ma
+# trận quyền). Không có chuyến: 404. Không xóa chuyến; chuyến đã hủy vẫn có trong danh
+# sách.
 #
 # Danh sách mount ở router này (cùng đường dẫn với lệnh thêm), như danh sách thiết bị.
 # ---------------------------------------------------------------------------
@@ -290,6 +295,70 @@ def update_vessel_visit(
         vessel_visit_id,
         VesselVisitChanges(**payload.model_dump()),
     )
+
+
+@router.get(
+    "/vessel-visits/{vessel_visit_id}/cancel-impact",
+    response=VesselVisitCancelImpactOut,
+    operation_id="get_vessel_visit_cancel_impact",
+    tags=["vessel-visits"],
+)
+def get_vessel_visit_cancel_impact(request, vessel_visit_id: VesselVisitIdPath):
+    """Xem trước hủy chuyến (câu xác nhận ở D4): số kế hoạch còn sống, số lệnh sẽ bị
+    hủy, số lệnh đang làm được giữ, số container chờ vào sẽ bị hủy lượt hay được giữ
+    lượt, số giao dịch cổng còn mở (khác 0 thì không hủy được), kèm `version` để gửi
+    khi hủy. Chỉ đọc.
+
+    Không có chuyến: 404. Chuyến đã hủy vẫn trả 200, kèm `cancelled_at`, mọi số bằng 0.
+    """
+    return services.vessel_visit_cancel_impact(
+        user_actor(request.user),
+        vessel_visit_id,
+    )
+
+
+def _visit_row_body(row: VesselVisitRow) -> dict[str, Any]:
+    """Body JSON của `VesselVisitRowOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return VesselVisitRowOut.model_validate(row).model_dump(mode="json")
+
+
+@router.post(
+    "/vessel-visits/{vessel_visit_id}/cancel",
+    response=VesselVisitRowOut,
+    operation_id="cancel_vessel_visit",
+    tags=["vessel-visits"],
+)
+def cancel_vessel_visit(
+    request,
+    vessel_visit_id: VesselVisitIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: VesselVisitCancelIn,
+):
+    """Hủy chuyến, kèm `version` và lý do. Mọi kế hoạch tàu còn sống của chuyến (kể cả
+    đã duyệt) bị hủy: lệnh chưa bắt đầu bị hủy và nhả ô giữ chỗ, lệnh đang làm giữ
+    nguyên. Container chờ vào của chuyến bị hủy lượt, trừ lượt còn lệnh chưa kết thúc.
+    Chuyến được đánh dấu đã hủy (không xóa): không còn ở ô chọn chuyến K2, không import
+    hay đăng ký giao dịch được. Trả 200 kèm hàng của chuyến; ghi nhật ký cho chuyến, kế
+    hoạch, từng lệnh và từng lượt container kèm lý do.
+
+    Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có
+    chuyến: 404. Chuyến đã hủy, hoặc còn giao dịch cổng chưa xong có container chờ vào:
+    409 INVALID_TRANSITION. `version` cũ: 409 STALE_VERSION.
+    """
+    reply = services.cancel_vessel_visit.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=vessel_visit_id,
+            body=_visit_row_body,
+        ),
+        user_actor(request.user),
+        vessel_visit_id,
+        payload.version,
+        payload.reason,
+    )
+    return Status(reply.status, reply.body)
 
 
 # ---------------------------------------------------------------------------

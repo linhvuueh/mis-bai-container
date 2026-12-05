@@ -440,6 +440,47 @@ def test_visit_created_in_d4_between_phases_is_updated(admin, schedule_calls):
     assert schedule_calls == []
 
 
+def test_row_for_a_cancelled_visit_is_an_error_when_changed_and_unchanged_otherwise(
+    admin,
+    existing,
+    schedule_calls,
+):
+    """Story 6.6: chuyến đã hủy. Dòng đổi lịch là dòng lỗi ở cả pha kiểm và pha ghi
+    (chuyến hủy giữa hai pha); dòng giống hệt vẫn UNCHANGED, không lỗi, không gọi hàm
+    sửa."""
+    cancelled_message = "Chuyến MSC ANNA / 245N đã hủy, không sửa được."
+    changed = row("MSC ANNA", "245N", etb=datetime(2026, 11, 15, 15, 0))  # noqa: DTZ001
+    anna = existing["anna"]
+
+    # Pha ghi: dòng hợp lệ lúc kiểm (UPDATE), chuyến bị hủy trước khi ghi.
+    checked = validated(admin, [changed])
+    assert statuses(checked["rows"]) == [(2, "VALID", "UPDATE")]
+    VesselVisit.objects.filter(pk=anna.pk).update(cancelled_at=datetime.now(tz=UTC))
+
+    done = committed(admin, checked["id"])
+
+    assert done["commit"]["update"] == 0
+    assert done["commit"]["skipped"] == 1
+    assert field_errors(done["commit_rows"][0]) == [("vessel_name", cancelled_message)]
+
+    # Pha kiểm: chuyến đã hủy sẵn; dòng đổi lịch lỗi, dòng giống hệt UNCHANGED.
+    checked = validated(admin, [changed, row(" msc anna ", "245n")])
+    assert statuses(checked["rows"]) == [(2, "ERROR", None), (3, "VALID", "UNCHANGED")]
+    assert field_errors(checked["rows"][0]) == [("vessel_name", cancelled_message)]
+    assert field_errors(checked["rows"][1]) == []
+
+    done = committed(admin, checked["id"])
+
+    assert done["commit"]["unchanged"] == 1
+    assert done["commit"]["skipped"] == 0
+    anna.refresh_from_db()
+    assert anna.version == 1
+    for name, expected in SAMPLE_SCHEDULE.items():
+        assert getattr(anna, name) == expected
+    assert not AuditEntry.objects.filter(action="VESSEL_VISIT_UPDATE").exists()
+    assert schedule_calls == []
+
+
 # ---------------------------------------------------------------------------
 # Tiêu chí chấp nhận.
 # ---------------------------------------------------------------------------

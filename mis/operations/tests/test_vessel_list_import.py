@@ -34,6 +34,7 @@ from mis.common.tests.import_helpers import get_import
 from mis.common.tests.import_helpers import run_worker
 from mis.common.tests.import_helpers import upload
 from mis.common.tests.import_helpers import xlsx_bytes
+from mis.containers import imports as container_imports
 from mis.containers.models import Container
 from mis.containers.rules.iso6346 import format_number_display
 from mis.containers.tests.factories import container_number
@@ -775,3 +776,81 @@ def test_order_count_uses_the_same_number_of_queries_for_any_page_size(db):
     }
     assert counts == {"TAU A": 1, "TAU 2": 2, "TAU 3": 2, "TAU 4": 2, "TAU 5": 2}
     assert len(many) == len(one)
+
+
+# ---------------------------------------------------------------------------
+# Chuyến đã hủy (story 6.6 phần B).
+# ---------------------------------------------------------------------------
+
+CANCELLED = f"Chuyến {VESSEL} / {VOYAGE} đã hủy."
+
+
+def cancel_voyage(voyage) -> None:
+    type(voyage).objects.filter(pk=voyage.pk).update(cancelled_at=voyage.eta)
+
+
+def test_unusable_vessel_visits_lists_cancelled_visits(voyage):
+    create_vessel_visit("MSC ANNA", "245N")
+    assert services.unusable_vessel_visits() == {}
+
+    cancel_voyage(voyage)
+
+    assert services.unusable_vessel_visits() == {voyage.pk: CANCELLED}
+
+
+def test_list_of_a_cancelled_voyage_is_refused_on_every_row(admin, voyage):
+    cancel_voyage(voyage)
+
+    body = validated(admin, DISCHARGE, [row(A), load_row(B)])
+
+    assert body["validation"]["valid"] == 0
+    for item in body["rows"]:
+        assert [(field, message) for field, _, message in errors(item)] == [
+            ("vessel_name", CANCELLED),
+        ]
+    assert not VesselPlan.objects.exists()
+
+
+def test_voyage_cancelled_between_phases_creates_no_plan_and_no_order(admin, voyage):
+    """Chuyến bị hủy sau pha kiểm: `begin` không tạo kế hoạch, mọi dòng bị bỏ kèm lỗi
+    "đã hủy", không lượt, không lệnh."""
+    checked = validated(admin, DISCHARGE, [row(A), row(B)])
+    assert checked["validation"]["valid"] == 2  # noqa: PLR2004
+    cancel_voyage(voyage)
+
+    body = committed(admin, checked["id"])
+
+    assert body["phase"] == "COMMITTED", body["error"]
+    assert body["commit"]["skipped"] == 2  # noqa: PLR2004
+    for item in body["commit_rows"]:
+        assert item["status"] == "ERROR"
+        assert [(field, message) for field, _, message in errors(item)] == [
+            ("vessel_name", CANCELLED),
+        ]
+    assert not VesselPlan.objects.exists()
+    assert not WorkOrder.objects.exists()
+    assert not Container.objects.exists()
+
+
+def test_commit_row_reads_the_cancel_flag_afresh(admin, voyage, monkeypatch):
+    """Snapshot của lô không thấy chuyến đã hủy (đổi đúng lúc kiểm lại và ghi): dòng
+    vẫn bị bỏ vì `_commit_row` đọc mới `cancelled_at`."""
+    checked = validated(admin, DISCHARGE, [row(A)])
+    cancel_voyage(voyage)
+    real_snapshot = container_imports.snapshot
+
+    def stale_snapshot():
+        return dataclasses.replace(real_snapshot(), cancelled_visits=frozenset())
+
+    monkeypatch.setattr(container_imports, "snapshot", stale_snapshot)
+    monkeypatch.setattr(services, "unusable_vessel_visits", dict)
+
+    body = committed(admin, checked["id"])
+
+    assert body["phase"] == "COMMITTED", body["error"]
+    [item] = body["commit_rows"]
+    assert [(field, message) for field, _, message in errors(item)] == [
+        ("vessel_name", CANCELLED),
+    ]
+    assert not VesselPlan.objects.exists()
+    assert not WorkOrder.objects.exists()

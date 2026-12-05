@@ -168,3 +168,38 @@ describe('nhật ký lỗi ở làn cổng', () => {
     ])
   })
 })
+
+describe('nhật ký hủy chuyến (story 6.6)', () => {
+  /** Giờ Việt Nam (UTC+7) dạng "HH:MM:SS DD/MM/YYYY", như cột "Lúc nào" của S3. */
+  function vietnamTime(value: string): string {
+    const shifted = new Date(Date.parse(value) + 7 * 3_600_000)
+    const two = (part: number) => String(part).padStart(2, '0')
+    return (
+      `${two(shifted.getUTCHours())}:${two(shifted.getUTCMinutes())}:${two(shifted.getUTCSeconds())} ` +
+      `${two(shifted.getUTCDate())}/${two(shifted.getUTCMonth() + 1)}/${shifted.getUTCFullYear()}`
+    )
+  }
+
+  test('VESSEL_VISIT_CANCEL: `cancelled_at` theo giờ Việt Nam, các số theo nhãn', () => {
+    const lines = changeLines(
+      { cancelled_at: null },
+      {
+        cancelled_at: '2026-12-05T02:00:00+00:00',
+        plan_count: 2,
+        cancelled_count: 41,
+        voided_count: 12,
+        kept_container_count: 1,
+      },
+      { ...LABELS, formatDateTime: vietnamTime },
+      'VesselVisit',
+    )
+    assert.equal(labelOf(common.audit.actions, 'VESSEL_VISIT_CANCEL'), 'Hủy chuyến')
+    assert.deepEqual(lines, [
+      { key: 'cancelled_at', label: 'Thời điểm hủy', before: '—', after: '09:00:00 05/12/2026' },
+      { key: 'plan_count', label: 'Số kế hoạch', before: '—', after: 'số 2' },
+      { key: 'cancelled_count', label: 'Số lệnh đã hủy', before: '—', after: 'số 41' },
+      { key: 'voided_count', label: 'Số lượt container đã hủy', before: '—', after: 'số 12' },
+      { key: 'kept_container_count', label: 'Số container giữ lượt', before: '—', after: 'số 1' },
+    ])
+  })
+})

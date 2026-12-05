@@ -196,6 +196,8 @@ EXPECTED_DATE_AFTER_CUTOFF = (
 VGM_OVER_LIMIT = "VGM vượt {excess} kg (khai {vgm} kg, giới hạn {limit} kg)"
 PAST_CUTOFF = "Chuyến {visit} đã quá cut-off ({cutoff}). Chọn chuyến khác."
 VESSEL_VISIT_NOT_FOUND = visit_rules.VESSEL_VISIT_NOT_FOUND
+# Chuyến đã hủy (story 6.6): hạ hàng xuất bị từ chối, kiểm trước cut-off.
+VESSEL_VISIT_CANCELLED = "Chuyến {code} đã hủy."
 NOT_IN_YARD = "Container {number} không có trong bãi."
 WRONG_DIRECTION: dict[TransactionKind, str] = {
     TransactionKind.IMPORT_PICKUP: "Container {number} không phải hàng nhập.",

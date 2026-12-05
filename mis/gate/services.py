@@ -618,6 +618,23 @@ def count_transactions() -> int:
     return GateTransaction.objects.count()
 
 
+def count_open_visit_transactions(visit_id: int, container_ids: Iterable[int]) -> int:
+    """Số giao dịch cổng đang mở (`PENDING`, `APPROVED`) gắn chuyến `visit_id` mà lượt
+    container nằm trong `container_ids` (bên gọi truyền các lượt `EXPECTED` của chuyến).
+    Hủy chuyến (story 6.6, `operations`) dùng để chặn khi xe còn có thể tới cổng với
+    lượt sắp bị hủy; đăng ký qua `operations.register_open_gate_counter` ở
+    `gate.apps.ready()` (`operations` không import `gate`). Không có lượt nào thì không
+    truy vấn. Chỉ đọc."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return 0
+    return GateTransaction.objects.filter(
+        vessel_visit_id=visit_id,
+        container_id__in=ids,
+        status__in=OPEN_STATUS_VALUES,
+    ).count()
+
+
 def get_transaction(actor: Actor, transaction_id: int) -> TransactionView:
     """Một giao dịch trong phạm vi của tác nhân; không có, hoặc của doanh nghiệp khác
     (Khách hàng), là 404 `NOT_FOUND` như nhau. Chỉ đọc."""
@@ -671,8 +688,8 @@ def _automatic_problem(message: str) -> DomainError:
 
 
 def _check_export_visit(data: rules.TransactionData, now: datetime) -> None:
-    """Hạ hàng xuất: chuyến tồn tại, còn trước cut-off, ngày dự kiến không sau ngày
-    cut-off. Đọc chuyến, không khóa."""
+    """Hạ hàng xuất: chuyến tồn tại, chưa hủy (story 6.6), còn trước cut-off, ngày dự
+    kiến không sau ngày cut-off. Đọc chuyến, không khóa."""
     assert data.vessel_visit_id is not None  # Luật bắt buộc với hạ hàng xuất.
     try:
         visit = catalog_services.get_vessel_visit(data.vessel_visit_id)
@@ -681,6 +698,8 @@ def _check_export_visit(data: rules.TransactionData, now: datetime) -> None:
             raise
         raise _automatic_problem(rules.VESSEL_VISIT_NOT_FOUND) from None
     label = visit_code(visit.vessel_name, visit.voyage_no)
+    if visit.cancelled_at is not None:
+        raise _automatic_problem(rules.VESSEL_VISIT_CANCELLED.format(code=label))
     if (problem := rules.cutoff_problem(label, visit.cutoff, now)) is not None:
         raise _automatic_problem(problem)
     if errors := rules.expected_after_cutoff(data.expected_date, visit.cutoff):

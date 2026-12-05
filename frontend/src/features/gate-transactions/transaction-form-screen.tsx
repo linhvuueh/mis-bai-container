@@ -174,8 +174,9 @@ function TransactionForm({ me, meta }: { me: Me; meta: Meta }) {
     retry: false,
     refetchOnWindowFocus: false,
   })
-  // Chuyến còn trước cut-off theo giờ máy chủ lúc này (danh sách đọc lúc mở form có thể đã cũ).
-  const visits = (openVisits.data?.items ?? []).filter((visit) => Date.parse(visit.cutoff) > now)
+  // Chuyến còn trước cut-off theo giờ máy chủ lúc này (danh sách đọc lúc mở form có thể đã cũ), chưa hủy
+  // (máy chủ đã bỏ chuyến đã hủy khỏi `open=true`; lọc thêm phòng hờ, story 6.6 phần B).
+  const visits = (openVisits.data?.items ?? []).filter((visit) => !visit.cancelled_at && Date.parse(visit.cutoff) > now)
   // Chuyến chỉ tính là đã chọn khi danh sách đã tải và có chuyến đó (đang tải, lỗi tải, vừa qua
   // cut-off, nháp cũ: coi như chưa chọn, không gửi). Giá trị gốc vẫn giữ trong `values`, nên tải
   // xong thì hiện lại.

@@ -14,12 +14,16 @@ dòng trước (deadlock thì `@entrypoint` chạy lại cả lần ghi).
   `after_vessel_schedule_change` đi theo hai hàm lõi này).
 - Cặp (tên tàu, số chuyến) sau khi chuẩn hóa trùng:
   - chuyến đã có: cập nhật mọi trường của dòng (`UPDATE`); không đổi gì: `UNCHANGED`;
+  - chuyến đã hủy (story 6.6): dòng giống hệt vẫn `UNCHANGED` (không gọi hàm sửa);
+    dòng đổi gì đó là dòng lỗi "Chuyến {code} đã hủy, không sửa được." ở `vessel_name`,
+    ở cả pha kiểm lẫn pha ghi (đọc lại dưới khóa dòng);
   - một dòng hợp lệ trước đó trong file: dòng sau lỗi "Trùng chuyến với dòng {n}." ở
     `voyage_no` (dòng lỗi phía trên không giữ cặp).
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -35,6 +39,7 @@ from mis.common.imports import RowAction
 from mis.common.imports import RowCheck
 from mis.common.pagination import MAX_LIMIT
 from mis.operations import services
+from mis.operations.rules import visit_cancel as visit_cancel_rules
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -47,8 +52,18 @@ LABEL = "Tàu/chuyến"
 DUPLICATE_IN_FILE = "Trùng chuyến với dòng {row}."
 
 type VisitKey = tuple[str, str]
-# Cặp (tên tàu, số chuyến) đã lưu -> dữ liệu hiện tại của chuyến.
-type VisitSnapshot = dict[VisitKey, visit_rules.VesselVisitData]
+
+
+@dataclass(frozen=True, slots=True)
+class KnownVisit:
+    """Một chuyến đã lưu: dữ liệu hiện tại và chuyến đã hủy chưa (story 6.6)."""
+
+    data: visit_rules.VesselVisitData
+    cancelled: bool
+
+
+# Cặp (tên tàu, số chuyến) đã lưu -> chuyến hiện tại.
+type VisitSnapshot = dict[VisitKey, KnownVisit]
 
 COLUMNS = (
     Column(visit_rules.VESSEL_NAME, "Tên tàu", hint="Vd. MSC ANNA."),
@@ -87,6 +102,15 @@ def _key(values: Any) -> VisitKey | None:
     return name, voyage
 
 
+def _cancelled_error(data: visit_rules.VesselVisitData) -> FieldError:
+    """Lỗi của dòng đổi một chuyến đã hủy, ở `vessel_name`."""
+    code = visit_rules.visit_code(data.vessel_name, data.voyage_no)
+    return FieldError(
+        visit_rules.VESSEL_NAME,
+        visit_cancel_rules.VISIT_CANCELLED_NOT_EDITABLE.format(code=code),
+    )
+
+
 def snapshot() -> VisitSnapshot:
     """Mọi chuyến hiện có, theo cặp (tên tàu, số chuyến). Chỉ đọc."""
     visits: VisitSnapshot = {}
@@ -94,8 +118,11 @@ def snapshot() -> VisitSnapshot:
     while True:
         page = services.list_vessel_visits(limit=MAX_LIMIT, offset=offset)
         for view in page.items:
-            visits[view.vessel_name, view.voyage_no] = visit_rules.VesselVisitData(
-                **{name: getattr(view, name) for name in visit_rules.VISIT_FIELDS},
+            visits[view.vessel_name, view.voyage_no] = KnownVisit(
+                data=visit_rules.VesselVisitData(
+                    **{name: getattr(view, name) for name in visit_rules.VISIT_FIELDS},
+                ),
+                cancelled=view.cancelled_at is not None,
             )
         offset += len(page.items)
         if not page.items or offset >= page.count:
@@ -131,8 +158,15 @@ def validate(rows: Sequence[ImportRow], visits: VisitSnapshot) -> list[RowCheck]
         current = visits.get((data.vessel_name, data.voyage_no))
         if current is None:
             action = RowAction.CREATE
-        elif current == data:
+        elif current.data == data:
             action = RowAction.UNCHANGED
+        elif current.cancelled:
+            # Dòng lỗi không giữ cặp (như các dòng lỗi khác).
+            if key is not None and first_row.get(key) == row.row:
+                del first_row[key]
+            error = _cancelled_error(data)
+            checks.append(RowCheck(row=row.row, action=None, errors=(error,)))
+            continue
         else:
             action = RowAction.UPDATE
         checks.append(RowCheck(row=row.row, action=action))
@@ -162,6 +196,15 @@ def commit_row(actor: Actor, row: ImportRow, visits: VisitSnapshot) -> RowAction
     locked = catalog_services.lock_vessel_visit_row(visit_id)
     if locked is None:
         raise DomainError(ErrorCode.NOT_FOUND)
+    if locked.cancelled_at is not None:
+        # Chuyến đã hủy (đọc dưới khóa): giống hệt thì giữ nguyên, không gọi hàm sửa.
+        if locked.data == data:
+            return RowAction.UNCHANGED
+        error = _cancelled_error(data)
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={visit_rules.VESSEL_NAME: [error.message]},
+        )
     changes = visit_rules.VesselVisitChanges(version=locked.version, **fields)
     view = services.update_vessel_visit_core(
         actor,

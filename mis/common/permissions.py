@@ -241,6 +241,10 @@ PERMISSIONS: dict[str, Rule] = {
     # FR-14 (story 6.4 phần A): duyệt kế hoạch tàu (phát hành từng lệnh), chỉ Điều
     # độ/Quản trị.
     "approve_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-17 (story 6.6 phần B): xem trước ảnh hưởng và hủy chuyến (D4), chỉ Điều
+    # độ/Quản trị.
+    "get_vessel_visit_cancel_impact": frozenset({Role.DISPATCHER_ADMIN}),
+    "cancel_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 
