@@ -417,3 +417,89 @@ def test_handlers_without_batches_still_commit_in_one_transaction():
     handler = registry.handler_for("YARD_INVENTORY")
     assert handler is not None
     assert handler.batches is not None
+
+
+# ---------------------------------------------------------------------------
+# Hook `begin` (đầu mỗi lô) và `finish` (sau lô cuối) của `CommitBatches` (story 6.1
+# phần A).
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def hooked(monkeypatch) -> list[tuple[str, Any]]:
+    """Thay handler giả bằng bản có `begin`/`finish` ghi lại lời gọi (theo thứ tự với
+    `lock`); `finish` ném lỗi bất ngờ khi tên `crash-finish` có trong `crashing`."""
+    calls: list[tuple[str, Any]] = []
+
+    def begin(actor, rows, context) -> None:
+        del actor
+        calls.append(("begin", (context.import_id, [row.row for row in rows])))
+
+    def lock(rows) -> None:
+        calls.append(("lock", [row.row for row in rows]))
+
+    def finish(actor, context) -> None:
+        del actor
+        calls.append(("finish", (context.import_id, context.file_name)))
+        if "crash-finish" in crashing:
+            msg = "lỗi bất ngờ của hook kết thúc"
+            raise RuntimeError(msg)
+
+    monkeypatch.setitem(
+        registry._HANDLERS,  # noqa: SLF001
+        KIND,
+        ImportHandler(
+            kind=HANDLER.kind,
+            label=HANDLER.label,
+            columns=HANDLER.columns,
+            snapshot=HANDLER.snapshot,
+            validate=HANDLER.validate,
+            commit_row=HANDLER.commit_row,
+            batches=CommitBatches(
+                order=HANDLER.batches.order,
+                lock=lock,
+                begin=begin,
+                finish=finish,
+            ),
+        ),
+    )
+    return calls
+
+
+def test_begin_runs_before_lock_each_batch_and_finish_once_after_the_last(
+    admin,
+    hooked,
+):
+    import_id = validated(admin, FILE)
+
+    body = committed(admin, import_id)
+
+    assert body["phase"] == "COMMITTED", body["error"]
+    rows = [6, 5, 4, 3, 2]
+    assert hooked == [
+        ("begin", (import_id, rows)),
+        ("lock", rows),
+    ] * 3 + [("finish", (import_id, "lo.xlsx"))]
+
+
+def test_failed_finish_fails_the_commit_and_retry_runs_only_the_hook(admin, hooked):
+    import_id = validated(admin, FILE)
+    crashing.add("crash-finish")
+
+    first = committed(admin, import_id)
+
+    assert first["phase"] == "FAILED"
+    # Mọi lô đã ghi; hook lỗi không làm mất lô nào.
+    assert imported() == ["a", "b", "c", "d", "e"]
+    assert batches(import_id) == [(1, [6, 5]), (2, [4, 3]), (3, [2])]
+
+    crashing.clear()
+    hooked.clear()
+    committed_names.clear()
+    second = committed(admin, import_id)
+
+    assert second["phase"] == "COMMITTED", second["error"]
+    # Không còn lô nào phải ghi: chỉ hook kết thúc chạy lại.
+    assert committed_names == []
+    assert hooked == [("finish", (import_id, "lo.xlsx"))]
+    assert second["commit"]["create"] == 5  # noqa: PLR2004

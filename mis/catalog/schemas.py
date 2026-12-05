@@ -109,10 +109,3 @@ class VesselVisitOut(Schema):
     version: int = Field(
         description="Gửi lại khi sửa (PATCH); tăng mỗi lần chuyến đổi.",
     )
-
-
-class VesselVisitPageOut(Schema):
-    """Một trang chuyến, theo ETA tăng, rồi tên tàu, số chuyến."""
-
-    items: list[VesselVisitOut]
-    count: int = Field(description="Tổng số chuyến (mọi trang).")

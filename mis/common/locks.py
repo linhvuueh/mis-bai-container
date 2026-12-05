@@ -9,8 +9,11 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    khóa dòng;
 1b. khóa dòng BackgroundTask của task kiểm (`IMPORT_VALIDATE`) của lần import đang ghi
    theo lô (`common.imports.pipeline._commit_batch`, story 2.11 phần B): lệnh đầu tiên
-   của transaction mỗi lô, trước khóa block. Chỉ `_commit_batch` và `commit_import` khóa
-   dòng này, và cả hai không giữ khóa nào khác khi khóa nó;
+   của transaction mỗi lô, trước khóa block. Chỉ `_commit_batch`, `_finish_batches` và
+   `commit_import` khóa dòng này, và cả ba không giữ khóa nào khác khi khóa nó. Lô ghi
+   danh sách dỡ/xếp (story 6.1 phần A) khóa tiếp dòng VesselPlan của lần import
+   (`batches.begin`), rồi block và dòng Container (`batches.lock`); hook kết thúc khóa
+   VesselPlan rồi các WorkOrder của nó (id tăng);
 1b'. khóa dòng TruckVisit của `gate` (`select_for_update`; story 5.4 phần A): trước
    khóa dòng WorkOrder. Xác nhận gate-in (`gate.services.confirm_gate_in_core`) khóa
    lượt rồi khóa các ảnh GatePhoto của lượt, rồi mới tạo lệnh cổng; áp dụng job

@@ -270,14 +270,16 @@ def number_key(values: Mapping[str, Any]) -> str | None:
 def visit_action(
     visit_data: visit_rules.VisitData,
     snap: ContainerSnapshot,
+    purpose: VisitPurpose = VisitPurpose.ARRIVAL,
 ) -> tuple[RowAction | None, FieldError | None]:
     """Kết quả của một dòng hợp lệ theo lượt đang mở cùng số, hoặc lỗi
-    VISIT_CONFLICT."""
+    VISIT_CONFLICT theo bảng tương thích của `purpose` (mặc định `ARRIVAL`; danh sách
+    xếp của story 6.1 dùng `VESSEL_LOAD`)."""
     current = snap.open_visits.get(visit_data.number)
     if current is None:
         return RowAction.CREATE, None
     if not visit_rules.visit_compatibility(
-        VisitPurpose.ARRIVAL,
+        purpose,
         current.stage,
         current.direction,
         visit_data.direction,

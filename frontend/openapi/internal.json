@@ -7123,29 +7123,6 @@
         "title": "VesselVisitOut",
         "type": "object"
       },
-      "VesselVisitPageOut": {
-        "description": "Một trang chuyến, theo ETA tăng, rồi tên tàu, số chuyến.",
-        "properties": {
-          "count": {
-            "description": "Tổng số chuyến (mọi trang).",
-            "title": "Count",
-            "type": "integer"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/VesselVisitOut"
-            },
-            "title": "Items",
-            "type": "array"
-          }
-        },
-        "required": [
-          "items",
-          "count"
-        ],
-        "title": "VesselVisitPageOut",
-        "type": "object"
-      },
       "VesselVisitRefOut": {
         "properties": {
           "id": {
@@ -7163,6 +7140,115 @@
           "label"
         ],
         "title": "VesselVisitRefOut",
+        "type": "object"
+      },
+      "VesselVisitRowOut": {
+        "description": "Một chuyến của danh sách D4: các trường của chuyến kèm số lệnh (story 6.1 phần\nA).",
+        "properties": {
+          "berth": {
+            "description": "Bến: 1 hoặc 2.",
+            "title": "Berth",
+            "type": "integer"
+          },
+          "cutoff": {
+            "description": "Cut-off nhận hàng xuất (UTC), trước ETB. Còn ≤ `cutoff_warning_hours` của GET /api/meta thì màn Tàu/chuyến cảnh báo.",
+            "format": "date-time",
+            "title": "Cutoff",
+            "type": "string"
+          },
+          "eta": {
+            "description": "ETA, giờ tàu dự kiến đến (UTC).",
+            "format": "date-time",
+            "title": "Eta",
+            "type": "string"
+          },
+          "etb": {
+            "description": "ETB, giờ tàu dự kiến cập bến (UTC).",
+            "format": "date-time",
+            "title": "Etb",
+            "type": "string"
+          },
+          "etd": {
+            "description": "ETD, giờ tàu dự kiến rời bến (UTC).",
+            "format": "date-time",
+            "title": "Etd",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id của chuyến; dùng trên đường dẫn khi sửa.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "line": {
+            "description": "Hãng tàu.",
+            "title": "Line",
+            "type": "string"
+          },
+          "order_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số lệnh chưa hủy thuộc các kế hoạch tàu của chuyến (lệnh dỡ/xếp sinh từ import danh sách). Chỉ Điều độ/Quản trị và Quản lý nhận số; vai trò khác nhận null.",
+            "title": "Order Count"
+          },
+          "version": {
+            "description": "Gửi lại khi sửa (PATCH); tăng mỗi lần chuyến đổi.",
+            "title": "Version",
+            "type": "integer"
+          },
+          "vessel_name": {
+            "description": "Tên tàu, chữ hoa (vd. MSC ANNA).",
+            "title": "Vessel Name",
+            "type": "string"
+          },
+          "voyage_no": {
+            "description": "Số chuyến, chữ hoa (vd. 245N). Cặp tên tàu + số chuyến là duy nhất.",
+            "title": "Voyage No",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "vessel_name",
+          "voyage_no",
+          "line",
+          "berth",
+          "eta",
+          "etb",
+          "etd",
+          "cutoff",
+          "version",
+          "order_count"
+        ],
+        "title": "VesselVisitRowOut",
+        "type": "object"
+      },
+      "VesselVisitRowPageOut": {
+        "description": "Một trang chuyến kèm số lệnh, theo ETA tăng, rồi tên tàu, số chuyến (`open=true`:\ntheo cut-off tăng).",
+        "properties": {
+          "count": {
+            "description": "Tổng số chuyến (mọi trang).",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VesselVisitRowOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "VesselVisitRowPageOut",
         "type": "object"
       },
       "VesselVisitUpdateIn": {
@@ -11007,7 +11093,7 @@
     },
     "/api/vessel-visits": {
       "get": {
-        "description": "Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến; phân trang `limit`/`offset`.\nChưa có chuyến thì danh sách rỗng.\n\n`open=true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo\ncut-off tăng, cho ô chọn chuyến khi đăng ký hạ hàng xuất.",
+        "description": "Mọi chuyến, theo ETA tăng, rồi tên tàu, số chuyến; phân trang `limit`/`offset`.\nChưa có chuyến thì danh sách rỗng.\n\n`open=true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo\ncut-off tăng, cho ô chọn chuyến khi đăng ký hạ hàng xuất.\n\n`order_count` (story 6.1): số lệnh chưa hủy thuộc kế hoạch tàu của chuyến; chỉ Điều\nđộ/Quản trị và Quản lý nhận số, Khách hàng và GATE nhận null.",
         "operationId": "list_vessel_visits",
         "parameters": [
           {
@@ -11058,7 +11144,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VesselVisitPageOut"
+                  "$ref": "#/components/schemas/VesselVisitRowPageOut"
                 }
               }
             },

@@ -1,5 +1,6 @@
 """Bảng của `operations`. Story nào cần bảng thì mới tạo (AD-3): ShiftAssignment (story
-4.1), WorkOrder và OrderDependency (story 4.2)."""
+4.1), WorkOrder và OrderDependency (story 4.2), VesselPlan và VesselListItem (story 6.1
+phần A)."""
 
 from django.conf import settings
 from django.db.models import CASCADE
@@ -18,6 +19,7 @@ from django.db.models import Index
 from django.db.models import IntegerField
 from django.db.models import JSONField
 from django.db.models import Model
+from django.db.models import OneToOneField
 from django.db.models import PositiveSmallIntegerField
 from django.db.models import Q
 from django.db.models import UniqueConstraint
@@ -269,6 +271,17 @@ class WorkOrder(Model):
         blank=True,
     )
     current_job_id = BigIntegerField("Job hiện hành (id)", null=True, blank=True)
+    # Kế hoạch tàu của lệnh (story 6.1 phần A): lệnh `DISCHARGE`/`LOAD` sinh từ danh
+    # sách dỡ/xếp (`origin = PLAN`); null với lệnh khác. Chỉ `operations.services` ghi
+    # lúc tạo lệnh.
+    vessel_plan = ForeignKey(
+        "VesselPlan",
+        verbose_name="Kế hoạch tàu",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="orders",
+    )
     # Lúc xe của lệnh cổng qua cổng vào (story 5.4 phần A; giờ CSDL lúc áp dụng job
     # GATE_ORDER giữ được ô): hạng 2 của hàng đợi tác nghiệp xếp theo trường này. Null
     # với lệnh không đến từ cổng. Chỉ `operations.services.mark_gated_in_core` ghi.
@@ -372,3 +385,123 @@ class OrderDependency(Model):
 
     def __str__(self) -> str:
         return f"{self.order_id} -> {self.depends_on_id} ({self.cause})"
+
+
+# ---------------------------------------------------------------------------
+# Kế hoạch tàu và danh sách dỡ/xếp (FR-14, AD-9, AD-13; story 6.1 phần A).
+# ---------------------------------------------------------------------------
+
+# Giá trị chép từ `operations/rules/vessel_plan.py`: models không import rules (AD-2).
+# `operations/tests/test_models.py` giữ hai bên khớp nhau.
+PLAN_STATUSES = (
+    "COMPUTING",
+    "PENDING_APPROVAL",
+    "APPROVED",
+    "CANCELLED",
+    "SUPERSEDED",
+)
+LIST_ITEM_KINDS = ("DISCHARGE", "LOAD")
+
+PLAN_CODE_UNIQUE = "operations_vesselplan_code_unique"
+PLAN_IMPORT_UNIQUE = "operations_vesselplan_import_task_unique"
+
+
+class VesselPlan(Model):
+    """Một kế hoạch tàu (`KH-…`) của một chuyến (AD-9; story 6.1 phần A).
+
+    Mỗi lần import danh sách dỡ hay xếp tạo đúng một kế hoạch (`import_task_id` là id
+    lần import, unique; null với kế hoạch không sinh từ import, vd. kế hoạch thay thế
+    của story 6.6). Trạng thái đổi theo bảng của `operations/rules/vessel_plan.py`.
+    `current_job_id` là job `VESSEL_BATCH` hiện hành (id trơn, như
+    `WorkOrder.current_job_id`). Chỉ `operations.services` ghi.
+    """
+
+    code = CharField("Mã kế hoạch", max_length=20)
+    vessel_visit = ForeignKey(
+        "catalog.VesselVisit",
+        verbose_name="Chuyến",
+        on_delete=PROTECT,
+        related_name="+",
+    )
+    status = CharField("Trạng thái", max_length=20, choices=_choices(PLAN_STATUSES))
+    current_job_id = BigIntegerField("Job hiện hành (id)", null=True, blank=True)
+    import_task_id = BigIntegerField("Lần import (id)", null=True, blank=True)
+    # Người import; null khi tác nhân không thay mặt tài khoản nào, hoặc tài khoản bị
+    # xóa (nhật ký kiểm toán vẫn giữ id).
+    created_by = ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="Người tạo",
+        on_delete=SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    created_at = DateTimeField("Thời điểm tạo", db_default=_now())
+    updated_at = DateTimeField("Thời điểm sửa", db_default=_now())
+
+    class Meta:
+        verbose_name = "Kế hoạch tàu"
+        verbose_name_plural = "Kế hoạch tàu"
+        constraints = [
+            UniqueConstraint(fields=["code"], name=PLAN_CODE_UNIQUE),
+            UniqueConstraint(fields=["import_task_id"], name=PLAN_IMPORT_UNIQUE),
+            CheckConstraint(
+                condition=Q(status__in=PLAN_STATUSES),
+                name="operations_vesselplan_status_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.code} {self.status}"
+
+
+class VesselListItem(Model):
+    """Một dòng của danh sách dỡ hay xếp của một chuyến (story 6.1 phần A): container
+    (lượt), loại (`DISCHARGE`/`LOAD`), kế hoạch và đúng một lệnh của dòng. Chỉ
+    `operations.services` ghi."""
+
+    vessel_visit = ForeignKey(
+        "catalog.VesselVisit",
+        verbose_name="Chuyến",
+        on_delete=PROTECT,
+        related_name="+",
+    )
+    container = ForeignKey(
+        "containers.Container",
+        verbose_name="Container (lượt)",
+        on_delete=PROTECT,
+        related_name="+",
+    )
+    kind = CharField("Loại dòng", max_length=16, choices=_choices(LIST_ITEM_KINDS))
+    plan = ForeignKey(
+        VesselPlan,
+        verbose_name="Kế hoạch tàu",
+        on_delete=PROTECT,
+        related_name="items",
+    )
+    work_order = OneToOneField(
+        WorkOrder,
+        verbose_name="Lệnh",
+        on_delete=PROTECT,
+        related_name="vessel_list_item",
+    )
+    created_at = DateTimeField("Thời điểm tạo", db_default=_now())
+
+    class Meta:
+        verbose_name = "Dòng danh sách dỡ/xếp"
+        verbose_name_plural = "Dòng danh sách dỡ/xếp"
+        indexes = [
+            Index(
+                fields=["vessel_visit", "container"],
+                name="operations_listitem_visit_idx",
+            ),
+        ]
+        constraints = [
+            CheckConstraint(
+                condition=Q(kind__in=LIST_ITEM_KINDS),
+                name="operations_vessellistitem_kind_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.plan_id} {self.kind} {self.container_id}"

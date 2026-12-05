@@ -27,6 +27,7 @@ from mis.catalog.rules.equipment import EquipmentType
 from mis.catalog.rules.vessel_visit import LINE_MAX_LENGTH
 from mis.catalog.rules.vessel_visit import VESSEL_NAME_MAX_LENGTH
 from mis.catalog.rules.vessel_visit import VOYAGE_NO_MAX_LENGTH
+from mis.catalog.schemas import VesselVisitOut
 from mis.common.pagination import DEFAULT_LIMIT
 from mis.common.pagination import MAX_LIMIT
 from mis.common.rules.shifts import Shift
@@ -112,6 +113,28 @@ class RtgBlocksIn(Schema):
 # Cận trên của `offset`: `offset + limit` phải vừa bigint của PostgreSQL (vượt thì 422,
 # không 500), như danh sách tài khoản.
 MAX_OFFSET = 2**63 - 1 - MAX_LIMIT
+
+
+class VesselVisitRowOut(VesselVisitOut):
+    """Một chuyến của danh sách D4: các trường của chuyến kèm số lệnh (story 6.1 phần
+    A)."""
+
+    order_count: int | None = Field(
+        description=(
+            "Số lệnh chưa hủy thuộc các kế hoạch tàu của chuyến (lệnh dỡ/xếp sinh từ "
+            "import danh sách). Chỉ Điều độ/Quản trị và Quản lý nhận số; vai trò khác "
+            "nhận null."
+        ),
+    )
+
+
+class VesselVisitRowPageOut(Schema):
+    """Một trang chuyến kèm số lệnh, theo ETA tăng, rồi tên tàu, số chuyến (`open=true`:
+    theo cut-off tăng)."""
+
+    items: list[VesselVisitRowOut]
+    count: int = Field(description="Tổng số chuyến (mọi trang).")
+
 
 # Id chuyến trên đường dẫn: số dương vừa bigint của PostgreSQL. Ngoài khoảng thì 422,
 # không 500; trong khoảng mà không có chuyến thì 404.

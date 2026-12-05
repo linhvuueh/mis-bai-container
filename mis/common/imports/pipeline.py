@@ -25,7 +25,9 @@ này.
    (khóa của handler, kiểm lại, ghi, bản ghi `ImportCommitBatch` có `committed_at`);
    tiến độ báo sau mỗi lô. Lỗi bất ngờ chỉ rollback lô đang ghi: "Import dừng ở dòng r.
    Đã ghi n dòng, bấm Thử lại để ghi tiếp."; lần chạy lại bỏ các dòng đã nằm trong lô
-   đã ghi, kết quả cuối gộp mọi lô.
+   đã ghi, kết quả cuối gộp mọi lô. Hook `batches.begin` chạy đầu mỗi lô (trước
+   `lock`), `batches.finish` chạy một lần sau lô cuối trong vỏ `@entrypoint` riêng (kể
+   cả lần chạy lại khi mọi lô đã ghi; story 6.1 phần A).
 
 `get_import` (GET /api/imports/{id}) gộp task kiểm và task ghi mới nhất của nó thành một
 `phase`. Hai file tải về (`error_workbook`, `template_workbook`) sinh lúc tải.
@@ -648,9 +650,10 @@ def _commit_batch(  # noqa: PLR0913 (một lô của lần import, gọi bằng 
     1. Khóa dòng task kiểm của lần import: hai lần chạy cùng lần import (lease hết hạn
        khi worker cũ còn chạy) ghi lần lượt; lần sau đọc lại các lô đã ghi trong khóa và
        bỏ các dòng đã có.
-    2. `batches.lock(file_rows)` của handler (vd. khóa mọi block của file), rồi mới
-       snapshot (`ImportContext` gồm `import_id`, `file_name`), kiểm lại và ghi từng
-       dòng (`_write_rows`).
+    2. `batches.begin(actor, file_rows, context)` nếu handler có (vd. tạo hoặc khóa
+       VesselPlan của lần import, story 6.1), rồi `batches.lock(file_rows)` (vd. khóa
+       mọi block của file), rồi mới snapshot (`ImportContext` gồm `import_id`,
+       `file_name`), kiểm lại và ghi từng dòng (`_write_rows`).
     3. Bản ghi `ImportCommitBatch` (số lô kế tiếp, kết quả từng dòng) trong cùng
        transaction. Lỗi bất ngờ: `_RowAbortedError`, cả lô rollback, không có bản ghi.
     """
@@ -664,8 +667,10 @@ def _commit_batch(  # noqa: PLR0913 (một lô của lần import, gọi bằng 
     rows = tuple(row for row in rows if row.row not in done)
     if not rows:
         return 0
-    handler.batches.lock(file_rows)
     context = ImportContext(import_id=import_id, file_name=file_name)
+    if handler.batches.begin is not None:
+        handler.batches.begin(actor, file_rows, context)
+    handler.batches.lock(file_rows)
     results = _write_rows(handler, actor, rows, handler.take_snapshot(context))
     ImportCommitBatch.objects.create(
         import_task_id=import_id,
@@ -673,6 +678,27 @@ def _commit_batch(  # noqa: PLR0913 (một lô của lần import, gọi bằng 
         rows=results,
     )
     return len(rows)
+
+
+@entrypoint
+def _finish_batches(
+    actor: Actor,
+    *,
+    import_id: int,
+    kind: str,
+    file_name: str,
+) -> None:
+    """Hook `batches.finish` của handler sau khi mọi lô đã ghi (story 6.1 phần A), trong
+    transaction riêng: khóa dòng task kiểm của lần import trước (cùng bậc khóa với
+    `_commit_batch`), rồi gọi hook. Handler không có hook thì không làm gì."""
+    handler = _handler(kind)
+    if handler.batches is None or handler.batches.finish is None:
+        return
+    list(_import_tasks(import_id).select_for_update().values_list("pk", flat=True))
+    handler.batches.finish(
+        actor,
+        ImportContext(import_id=import_id, file_name=file_name),
+    )
 
 
 def _run_batches(
@@ -689,7 +715,9 @@ def _run_batches(
     dòng, mỗi lô một lời gọi `_commit_batch` (một transaction); báo tiến độ sau mỗi lô.
     Lỗi bất ngờ ở dòng r: `IMPORT_ABORTED` "Import dừng ở dòng r. Đã ghi n dòng, bấm Thử
     lại để ghi tiếp." (n: số dòng đã ghi trong mọi lô đã ghi, kể cả của lần chạy trước,
-    không tính dòng bị bỏ; n = 0 thì câu cũ). Xong thì kết quả gộp mọi lô, theo số dòng.
+    không tính dòng bị bỏ; n = 0 thì câu cũ). Xong mọi lô (kể cả khi lần chạy này không
+    còn lô nào phải ghi) thì gọi hook `finish` của handler (`_finish_batches`); kết quả
+    gộp mọi lô, theo số dòng.
     """
     if handler.batches is None:
         msg = f"Import {handler.kind} không ghi theo lô."
@@ -714,6 +742,13 @@ def _run_batches(
             raise _aborted(error.row, written) from error
         done = _committed_rows(_committed_batches(import_id))
         ctx.report_progress(sum(1 for row in rows if row.row in done), len(rows))
+    if handler.batches.finish is not None:
+        _finish_batches(
+            ctx.actor,
+            import_id=import_id,
+            kind=handler.kind,
+            file_name=file_name,
+        )
     results = [item for batch in _committed_batches(import_id) for item in batch.rows]
     return _commit_result(sorted(results, key=lambda item: item["row"]))
 

@@ -4998,24 +4998,6 @@ export type VesselVisitOut = {
 };
 
 /**
- * VesselVisitPageOut
- *
- * Một trang chuyến, theo ETA tăng, rồi tên tàu, số chuyến.
- */
-export type VesselVisitPageOut = {
-    /**
-     * Count
-     *
-     * Tổng số chuyến (mọi trang).
-     */
-    count: number;
-    /**
-     * Items
-     */
-    items: Array<VesselVisitOut>;
-};
-
-/**
  * VesselVisitRefOut
  */
 export type VesselVisitRefOut = {
@@ -5029,6 +5011,100 @@ export type VesselVisitRefOut = {
      * `TÊN TÀU / SỐ CHUYẾN`.
      */
     label: string;
+};
+
+/**
+ * VesselVisitRowOut
+ *
+ * Một chuyến của danh sách D4: các trường của chuyến kèm số lệnh (story 6.1 phần
+ * A).
+ */
+export type VesselVisitRowOut = {
+    /**
+     * Berth
+     *
+     * Bến: 1 hoặc 2.
+     */
+    berth: number;
+    /**
+     * Cutoff
+     *
+     * Cut-off nhận hàng xuất (UTC), trước ETB. Còn ≤ `cutoff_warning_hours` của GET /api/meta thì màn Tàu/chuyến cảnh báo.
+     */
+    cutoff: string;
+    /**
+     * Eta
+     *
+     * ETA, giờ tàu dự kiến đến (UTC).
+     */
+    eta: string;
+    /**
+     * Etb
+     *
+     * ETB, giờ tàu dự kiến cập bến (UTC).
+     */
+    etb: string;
+    /**
+     * Etd
+     *
+     * ETD, giờ tàu dự kiến rời bến (UTC).
+     */
+    etd: string;
+    /**
+     * Id
+     *
+     * Id của chuyến; dùng trên đường dẫn khi sửa.
+     */
+    id: number;
+    /**
+     * Line
+     *
+     * Hãng tàu.
+     */
+    line: string;
+    /**
+     * Order Count
+     *
+     * Số lệnh chưa hủy thuộc các kế hoạch tàu của chuyến (lệnh dỡ/xếp sinh từ import danh sách). Chỉ Điều độ/Quản trị và Quản lý nhận số; vai trò khác nhận null.
+     */
+    order_count: number | null;
+    /**
+     * Version
+     *
+     * Gửi lại khi sửa (PATCH); tăng mỗi lần chuyến đổi.
+     */
+    version: number;
+    /**
+     * Vessel Name
+     *
+     * Tên tàu, chữ hoa (vd. MSC ANNA).
+     */
+    vessel_name: string;
+    /**
+     * Voyage No
+     *
+     * Số chuyến, chữ hoa (vd. 245N). Cặp tên tàu + số chuyến là duy nhất.
+     */
+    voyage_no: string;
+};
+
+/**
+ * VesselVisitRowPageOut
+ *
+ * Một trang chuyến kèm số lệnh, theo ETA tăng, rồi tên tàu, số chuyến (`open=true`:
+ * theo cut-off tăng).
+ */
+export type VesselVisitRowPageOut = {
+    /**
+     * Count
+     *
+     * Tổng số chuyến (mọi trang).
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<VesselVisitRowOut>;
 };
 
 /**
@@ -7054,7 +7130,7 @@ export type ListVesselVisitsResponses = {
     /**
      * OK
      */
-    200: VesselVisitPageOut;
+    200: VesselVisitRowPageOut;
 };
 
 export type ListVesselVisitsResponse = ListVesselVisitsResponses[keyof ListVesselVisitsResponses];

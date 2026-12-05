@@ -936,7 +936,11 @@ def test_readers_get_visits_by_eta_then_vessel_then_voyage(role):
     body = response.json()
     assert set(body) == {"items", "count"}
     assert body["count"] == 5  # noqa: PLR2004
-    assert all(set(item) == ITEM_FIELDS for item in body["items"])
+    # Danh sách thêm `order_count` (story 6.1 phần A): số với Điều độ/Quản trị, Quản lý;
+    # null với vai trò khác.
+    assert all(set(item) == {*ITEM_FIELDS, "order_count"} for item in body["items"])
+    sees = role in {Role.DISPATCHER_ADMIN, Role.MANAGER}
+    assert all(item["order_count"] == (0 if sees else None) for item in body["items"])
     assert [(i["vessel_name"], i["voyage_no"]) for i in body["items"]] == [
         ("ZIM ASIA", "1"),
         ("MSC ANNA", "245N"),

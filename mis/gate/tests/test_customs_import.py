@@ -624,7 +624,14 @@ def test_gate_lists_only_the_customs_kind_and_dispatcher_sees_it_too(gate, admin
     }
 
     assert gate_kinds == [KIND]
-    assert {"CONTAINERS", "VESSEL_VISITS", "YARD_INVENTORY", KIND} <= set(admin_items)
+    assert {
+        "CONTAINERS",
+        "VESSEL_VISITS",
+        "YARD_INVENTORY",
+        "DISCHARGE_LIST",
+        "LOAD_LIST",
+        KIND,
+    } <= set(admin_items)
     assert admin_items[KIND] == {
         "kind": KIND,
         "label": "Cờ hải quan",

@@ -41,6 +41,8 @@ class CodePrefix(StrEnum):
     L = "L"
     # Job tối ưu (`optimization.OptimizationJob.code`, story 5.2 phần A).
     J = "J"
+    # Kế hoạch tàu (`operations.VesselPlan.code`, story 6.1 phần A).
+    KH = "KH"
 
 
 def sequence_name(prefix: CodePrefix) -> str:

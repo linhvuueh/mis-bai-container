@@ -104,6 +104,7 @@ không còn từ chối container bị đè.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from dataclasses import fields as dataclass_fields
 from dataclasses import replace
 from datetime import datetime
 from enum import StrEnum
@@ -114,6 +115,7 @@ from typing import Any
 from django.conf import settings
 from django.db import IntegrityError
 from django.db import transaction
+from django.db.models import Count
 from django.db.models import Q
 from django.utils import timezone
 
@@ -150,10 +152,13 @@ from mis.operations.models import SHIFT_RTG_UNIQUE
 from mis.operations.models import SHIFT_USER_UNIQUE
 from mis.operations.models import OrderDependency
 from mis.operations.models import ShiftAssignment
+from mis.operations.models import VesselListItem
+from mis.operations.models import VesselPlan
 from mis.operations.models import WorkOrder
 from mis.operations.rules import inventory_correction as correction_rules
 from mis.operations.rules import queue as queue_rules
 from mis.operations.rules import shift_assignment as assignment_rules
+from mis.operations.rules import vessel_plan as plan_rules
 from mis.operations.rules import work_order as order_rules
 from mis.optimization import realtime
 from mis.optimization import services as optimization_services
@@ -1969,6 +1974,33 @@ def _suspend_orphaned(
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class PlanOrder:
+    """Lệnh sinh từ một dòng danh sách dỡ/xếp (story 6.1 phần A), cho
+    `create_order_core(plan=...)`: kế hoạch (id, mã), lần import và lý do tự sinh của
+    nhật ký."""
+
+    plan_id: int
+    plan_code: str
+    import_id: int
+    reason: str
+
+
+# Khóa thêm vào `after` của nhật ký `WORK_ORDER_CREATE` khi lệnh sinh từ danh sách
+# dỡ/xếp (story 6.1 phần A).
+AUDIT_IMPORT_ID = "import_id"
+AUDIT_PLAN_CODE = "plan_code"
+
+
+def _plan_load_blocker(order: WorkOrder, *, in_yard: bool) -> order_rules.Reason | None:
+    """`blocked_reason` lúc tạo lệnh `LOAD` của kế hoạch (story 6.1 phần A): container
+    chưa vào bãi thì `HELD` kèm `NOT_IN_YARD`; trong bãi mà chưa đủ điều kiện xếp thì
+    `HELD` kèm lý do của `container_eligibility` (`_held_blocker`); đủ thì None."""
+    if not in_yard:
+        return plan_rules.not_in_yard_reason(order.pk)
+    return _held_blocker(order)
+
+
 def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng tên)
     actor: Actor,
     kind: order_rules.OrderKind,
@@ -1979,8 +2011,10 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
     *,
     serves: int | None = None,
     suggestion: Suggestion | None = None,
+    plan: PlanOrder | None = None,
 ) -> OrderOutcome:
-    """Tạo một lệnh ở `PLANNING`, mã `L-` (hàm lõi; story sau gọi). Không cần lý do.
+    """Tạo một lệnh ở `PLANNING` (lệnh `LOAD` của kế hoạch tàu: `PENDING_APPROVAL`), mã
+    `L-` (hàm lõi; story sau gọi). Không cần lý do.
 
     Thứ tự:
     1. khóa block của mọi claim của container và block của ô đích, rồi dòng Container
@@ -2000,12 +2034,24 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
     Chuỗi đảo chuyển (story 5.6): `serves` là id lệnh được phục vụ (`WorkOrder.serves`),
     `suggestion` là gợi ý vị trí của ô đích, chuyển cho `_set_target` (ô đích nguồn
     `SUGGESTION`/`FALLBACK`).
+
+    Đường kế hoạch tàu (story 6.1 phần A; `plan` khác None, chỉ với `origin = PLAN`):
+    lệnh mang `vessel_plan`; nhật ký `WORK_ORDER_CREATE` thêm `import_id`, `plan_code`
+    vào `after` và lý do tự sinh của lần import. `LOAD` không có ô đích nên rời
+    `PLANNING` ngay: tạo thẳng ở `PENDING_APPROVAL` (một lần ghi, một nhật ký).
+    Container chưa vào bãi (lượt không `IN_YARD`) thì không `mark_leaving` (không 409 như đường
+    thường) và lệnh mang `blocked_reason = HELD` kèm `NOT_IN_YARD`; trong bãi thì
+    `mark_leaving` như thường, chưa đủ điều kiện xếp thì `HELD` kèm lý do
+    (`_plan_load_blocker`). `plan` None: hành vi cũ, không đổi gì.
     """
     require_transaction()
     kind = order_rules.OrderKind(kind)
     origin = order_rules.OrderOrigin(origin)
     if target is not None and source is None:
         msg = "Lệnh có ô đích phải có nguồn ô đích (source)."
+        raise ValueError(msg)
+    if plan is not None and origin is not order_rules.OrderOrigin.PLAN:
+        msg = f"Lệnh của kế hoạch tàu phải có origin PLAN (nhận {origin})."
         raise ValueError(msg)
     yard_services.lock_container_claim_blocks(
         container_id,
@@ -2028,17 +2074,31 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
                 code=active,
             ),
         )
+    plan_load = plan is not None and kind is order_rules.OrderKind.LOAD
+    in_yard = True
+    if plan_load:
+        # Dòng Container đã khóa ở trên (`lock_container_claim_blocks`).
+        in_yard = (
+            containers_services.lock_container(container_id).stage
+            == Stage.IN_YARD.value
+        )
+    status = (
+        order_rules.OrderStatus.PENDING_APPROVAL
+        if plan_load
+        else order_rules.OrderStatus.PLANNING
+    )
     order = WorkOrder.objects.create(
         code=next_code(CodePrefix.L),
         kind=kind.value,
         container_id=container_id,
-        status=order_rules.OrderStatus.PLANNING.value,
+        status=status.value,
         origin=origin.value,
         serves_id=serves,
+        vessel_plan_id=None if plan is None else plan.plan_id,
         created_by_id=actor.id if actor.kind is ActorKind.USER else None,
     )
     leaving: tuple[int, ...] = ()
-    if kind in order_rules.LEAVING_KINDS:
+    if kind in order_rules.LEAVING_KINDS and in_yard:
         try:
             leaving = yard_services.mark_leaving(order.pk, container_id)
         except yard_services.ContainerHasOrderError as error:
@@ -2054,14 +2114,23 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
                     code=other or error.order_id,
                 ),
             ) from error
+    if plan_load and (blocked := _plan_load_blocker(order, in_yard=in_yard)):
+        order.blocked_reason = order_rules.blocked_to_json(blocked)
+        _save(order, "blocked_reason")
     orphaned = _merge(leaving, _set_target(order, target, source, suggestion))
+    extra = (
+        {}
+        if plan is None
+        else {AUDIT_IMPORT_ID: plan.import_id, AUDIT_PLAN_CODE: plan.plan_code}
+    )
     audit_services.record(
         actor,
         action=ACTION_WORK_ORDER_CREATE,
         object_type=AUDIT_OBJECT_WORK_ORDER,
         object_id=order.pk,
         object_code=order.code,
-        after=_audit_state(order),
+        after={**_audit_state(order), **extra},
+        reason="" if plan is None else plan.reason,
     )
     _suspend_orphaned(actor, order, orphaned)
     return OrderOutcome(order=_view(order), orphaned=orphaned)
@@ -5844,3 +5913,344 @@ def register_gate_order_applier(apply: Callable[[int, int], object]) -> None:
         SubjectKind.GATE_ORDER,
         realtime.Applier(containers=placement_containers, apply=apply),
     )
+
+
+# ---------------------------------------------------------------------------
+# Kế hoạch tàu từ danh sách dỡ/xếp (FR-14, AD-9, AD-13, AD-20, AD-28; story 6.1 phần
+# A). Handler import (`operations/vessel_list_imports.py`) gọi các hàm lõi ở đây trong
+# transaction của từng lô; job `VESSEL_BATCH` tạo ở hook kết thúc import.
+# ---------------------------------------------------------------------------
+
+AUDIT_OBJECT_VESSEL_PLAN = "VesselPlan"
+ACTION_VESSEL_PLAN_CREATE = "VESSEL_PLAN_CREATE"
+PLAN_NOT_COMPUTING = (
+    "Kế hoạch {code} đang ở trạng thái {status}, không nhận thêm dòng của lần import."
+)
+PLAN_VOYAGE_MISSING = "Lần import không có chuyến hợp lệ để lập kế hoạch."
+
+
+@dataclass(frozen=True, slots=True)
+class PlanRef:
+    """Một kế hoạch tàu (đọc): id, mã `KH-`, chuyến, trạng thái, job hiện hành."""
+
+    id: int
+    code: str
+    vessel_visit_id: int
+    status: plan_rules.PlanStatus
+    current_job_id: int | None
+
+
+def _plan_ref(plan: VesselPlan) -> PlanRef:
+    return PlanRef(
+        id=plan.pk,
+        code=plan.code,
+        vessel_visit_id=plan.vessel_visit_id,
+        status=plan_rules.PlanStatus(plan.status),
+        current_job_id=plan.current_job_id,
+    )
+
+
+def import_plan(import_id: int) -> PlanRef | None:
+    """Kế hoạch của lần import `import_id` (None khi chưa có, vd. ở pha kiểm). Chỉ đọc,
+    không khóa (lô ghi đã khóa dòng ở `lock_import_plan_core`)."""
+    plan = VesselPlan.objects.filter(import_task_id=import_id).first()
+    return None if plan is None else _plan_ref(plan)
+
+
+def _creator_id(actor: Actor) -> int | None:
+    """Tài khoản đứng sau tác nhân: chính tài khoản (USER), hay tài khoản được SYSTEM
+    làm thay (bước của worker, AD-28); None khi không có."""
+    if actor.kind is ActorKind.USER:
+        return actor.id
+    if actor.kind is ActorKind.SYSTEM:
+        return actor.on_behalf_of
+    return None
+
+
+def lock_import_plan_core(
+    actor: Actor,
+    *,
+    import_id: int,
+    vessel_visit_id: int | None,
+) -> PlanRef:
+    """Kế hoạch của lần import, khóa dòng `FOR UPDATE` (hàm lõi; đầu mỗi lô ghi của danh
+    sách dỡ/xếp, sau khóa dòng task kiểm và trước khóa block, thứ tự ở
+    `common/locks.py`).
+
+    - Chưa có (lô đầu): tạo kế hoạch `KH-…` của chuyến `vessel_visit_id`, `COMPUTING`,
+      `import_task_id = import_id`, người tạo là người import. Chưa ghi nhật ký: hook
+      kết thúc (`finish_import_plan_core`) ghi một lần `VESSEL_PLAN_CREATE` khi đã biết
+      số lệnh. `vessel_visit_id` None: 422 `VALIDATION_ERROR`.
+    - Đã có (lô sau, lần chạy lại): dùng lại. Kế hoạch không còn `COMPUTING` hay đã có
+      job (vd. vừa bị hủy) thì 409 `INVALID_TRANSITION`: lô không ghi gì.
+    Hai lô của cùng lần import đi lần lượt nhờ khóa dòng task kiểm của pipeline.
+    """
+    require_transaction()
+    plan = (
+        VesselPlan.objects.select_for_update().filter(import_task_id=import_id).first()
+    )
+    if plan is None:
+        if vessel_visit_id is None:
+            raise DomainError(ErrorCode.VALIDATION_ERROR, PLAN_VOYAGE_MISSING)
+        plan = VesselPlan.objects.create(
+            code=next_code(CodePrefix.KH),
+            vessel_visit_id=vessel_visit_id,
+            status=plan_rules.PlanStatus.COMPUTING.value,
+            import_task_id=import_id,
+            created_by_id=_creator_id(actor),
+        )
+        return _plan_ref(plan)
+    status = plan_rules.PlanStatus(plan.status)
+    if status is not plan_rules.PlanStatus.COMPUTING or plan.current_job_id is not None:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            PLAN_NOT_COMPUTING.format(code=plan.code, status=status.label),
+        )
+    return _plan_ref(plan)
+
+
+@dataclass(frozen=True, slots=True)
+class VesselListFacts:
+    """Dữ kiện mà kiểm file danh sách dỡ/xếp cần (chỉ đọc):
+    - `listed`: cặp (id chuyến, id lượt container) đã có trong danh sách của chuyến (có
+      VesselListItem mà lệnh chưa `CANCELLED` và lượt container còn mở, cùng nghĩa "mở"
+      với `containers.services.open_visits`: lượt đã đóng không thể vào file nữa);
+    - `active_orders`: mã lệnh đang hoạt động (chưa `DONE`/`CANCELLED`) theo id lượt
+      (lệnh id nhỏ nhất khi có nhiều);
+    - `unusable_voyages`: câu lỗi theo id chuyến không dùng được cho danh sách
+      (`unusable_vessel_visits`)."""
+
+    listed: frozenset[tuple[int, int]]
+    active_orders: Mapping[int, str]
+    unusable_voyages: Mapping[int, str]
+
+
+def unusable_vessel_visits() -> dict[int, str]:
+    """Chuyến không nhận danh sách dỡ/xếp, theo id: câu lỗi cho dòng của file. Hiện
+    rỗng: VesselVisit chưa có cờ "đã hủy" (story 6.6 thêm cờ đó, khi ấy hàm trả câu lỗi
+    cho các chuyến đã hủy). Chuyến không tồn tại đã bị báo khi đọc cặp (Tên tàu, Số
+    chuyến). Chỉ đọc."""
+    return {}
+
+
+def vessel_list_facts() -> VesselListFacts:
+    """`VesselListFacts` (ba câu SQL `values_list`). Chỉ đọc."""
+    listed = frozenset(
+        VesselListItem.objects.exclude(
+            work_order__status=order_rules.OrderStatus.CANCELLED.value,
+        )
+        .exclude(container__stage__in=containers_services.CLOSED_STAGE_VALUES)
+        .order_by()
+        .values_list("vessel_visit_id", "container_id"),
+    )
+    active: dict[int, str] = {}
+    rows = (
+        WorkOrder.objects.filter(
+            status__in=[status.value for status in order_rules.ACTIVE],
+        )
+        .order_by("pk")
+        .values_list("container_id", "code")
+    )
+    for container_id, code in rows:
+        active.setdefault(container_id, code)
+    return VesselListFacts(
+        listed=listed,
+        active_orders=active,
+        unusable_voyages=unusable_vessel_visits(),
+    )
+
+
+def create_plan_order_core(  # noqa: PLR0913 (một dòng của danh sách, gọi bằng tên)
+    actor: Actor,
+    plan: PlanRef,
+    kind: plan_rules.ListKind,
+    container_id: int,
+    *,
+    import_id: int,
+    reason: str,
+) -> WorkOrderView:
+    """Một dòng hợp lệ của danh sách dỡ/xếp (hàm lõi; trong savepoint của dòng, sau khi
+    lô đã khóa kế hoạch, block và dòng Container): đúng một lệnh và đúng một
+    VesselListItem.
+
+    - `DISCHARGE`: lệnh `DISCHARGE` `origin = PLAN` ở `PLANNING`, chưa có ô đích (job
+      `VESSEL_BATCH` của hook kết thúc gợi ý ô; story 6.2 áp dụng).
+    - `LOAD`: lệnh `LOAD` `origin = PLAN` ở `PENDING_APPROVAL`; container trong bãi thì
+      đánh dấu lấy đi trên claim nguồn, chưa vào bãi hay chưa đủ điều kiện xếp thì
+      `HELD` (`create_order_core(plan=...)`).
+    Lỗi giữ nguyên của `create_order_core` (vd. 409 `CONTAINER_HAS_ORDER`)."""
+    require_transaction()
+    kind = plan_rules.ListKind(kind)
+    outcome = create_order_core(
+        actor,
+        kind.order_kind,
+        container_id,
+        order_rules.OrderOrigin.PLAN,
+        plan=PlanOrder(
+            plan_id=plan.id,
+            plan_code=plan.code,
+            import_id=import_id,
+            reason=reason,
+        ),
+    )
+    VesselListItem.objects.create(
+        vessel_visit_id=plan.vessel_visit_id,
+        container_id=container_id,
+        kind=kind.value,
+        plan_id=plan.id,
+        work_order_id=outcome.order.id,
+    )
+    return outcome.order
+
+
+def finish_import_plan_core(actor: Actor, *, import_id: int, reason: str) -> None:
+    """Hook kết thúc của import danh sách dỡ/xếp (hàm lõi; pipeline gọi một lần sau lô
+    cuối, trong transaction riêng đã khóa dòng task kiểm). Idempotent.
+
+    Khóa kế hoạch của lần import (`FOR UPDATE`), rồi các lệnh chưa `CANCELLED` của nó
+    (id tăng; thứ tự VesselPlan → WorkOrder ở `common/locks.py`). Kế hoạch không có,
+    hoặc đã kết thúc bước này (không còn `COMPUTING`, hay đã có job) thì không làm gì.
+    Còn lại:
+    - có lệnh `DISCHARGE`: kế hoạch ở `COMPUTING`; tạo job `VESSEL_BATCH` chủ thể
+      `VESSEL_PLAN` hỏi ô cho container của các lệnh dỡ (theo id lệnh), hạn
+      `MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS`; ghi `current_job_id` lên kế hoạch và từng
+      lệnh dỡ. Chưa có cách áp dụng job `VESSEL_PLAN` (story 6.2 đăng ký applier vào
+      `worker-realtime`): tới hạn thì worker chỉ đánh dấu job `EXPIRED`, không áp dụng;
+    - chỉ có lệnh `LOAD`: kế hoạch sang `PENDING_APPROVAL`, không job;
+    - không còn lệnh nào (mọi dòng bị bỏ): kế hoạch sang `CANCELLED`.
+    Rồi nhật ký `VESSEL_PLAN_CREATE` (một lần): `after` gồm `import_id`, chuyến, trạng
+    thái, số lệnh dỡ/xếp và `job_code` khi có job; lý do tự sinh của lần import.
+    """
+    require_transaction()
+    plan = (
+        VesselPlan.objects.select_for_update().filter(import_task_id=import_id).first()
+    )
+    if plan is None:
+        return
+    status = plan_rules.PlanStatus(plan.status)
+    if status is not plan_rules.PlanStatus.COMPUTING or plan.current_job_id is not None:
+        return
+    orders = list(
+        WorkOrder.objects.select_for_update()
+        .filter(vessel_plan=plan)
+        .exclude(status=order_rules.OrderStatus.CANCELLED.value)
+        .order_by("pk"),
+    )
+    discharge = [
+        order for order in orders if order.kind == order_rules.OrderKind.DISCHARGE.value
+    ]
+    job = None
+    target: plan_rules.PlanStatus | None = None
+    if not orders:
+        target = plan_rules.PlanStatus.CANCELLED
+    elif discharge:
+        job = optimization_services.create_job_core(
+            JobKind.VESSEL_BATCH,
+            SubjectKind.VESSEL_PLAN,
+            plan.pk,
+            [order.container_id for order in discharge],
+        )
+        WorkOrder.objects.filter(pk__in=[order.pk for order in discharge]).update(
+            current_job_id=job.id,
+            updated_at=timezone.now(),
+        )
+        plan.current_job_id = job.id
+    else:
+        target = plan_rules.PlanStatus.PENDING_APPROVAL
+    if target is not None:
+        if error := plan_rules.plan_transition_error(status, target):
+            raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+        plan.status = target.value
+    plan.updated_at = timezone.now()
+    plan.save(update_fields=["status", "current_job_id", "updated_at"])
+    after: dict[str, object] = {
+        AUDIT_IMPORT_ID: import_id,
+        "vessel_visit_id": plan.vessel_visit_id,
+        "status": plan.status,
+        "discharge_count": len(discharge),
+        "load_count": len(orders) - len(discharge),
+    }
+    if job is not None:
+        after["job_code"] = job.code
+    audit_services.record(
+        actor,
+        action=ACTION_VESSEL_PLAN_CREATE,
+        object_type=AUDIT_OBJECT_VESSEL_PLAN,
+        object_id=plan.pk,
+        object_code=plan.code,
+        after=after,
+        reason=reason,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Danh sách chuyến của D4 kèm số lệnh (story 6.1 phần A).
+# ---------------------------------------------------------------------------
+
+# Vai trò thấy số lệnh của chuyến ở D4; vai trò khác nhận None.
+ORDER_COUNT_ROLES = frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER})
+
+
+@dataclass(frozen=True, slots=True)
+class VesselVisitRow(catalog_services.VesselVisitView):
+    """Một chuyến của `GET /api/vessel-visits` kèm số lệnh (`order_count`: lệnh chưa
+    `CANCELLED` thuộc kế hoạch tàu của chuyến; None với vai trò không được thấy)."""
+
+    order_count: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VesselVisitRowPage:
+    items: list[VesselVisitRow]
+    # Tổng số chuyến, không chỉ trang này.
+    count: int
+
+
+def vessel_visit_order_counts(visit_ids: Iterable[int]) -> dict[int, int]:
+    """Số lệnh chưa `CANCELLED` có `vessel_plan.vessel_visit` thuộc các chuyến, theo id
+    chuyến (chuyến không có lệnh thì không có khóa). Một câu SQL gộp; không có id nào
+    thì không truy vấn. Chỉ đọc."""
+    ids = sorted(set(visit_ids))
+    if not ids:
+        return {}
+    rows = (
+        WorkOrder.objects.filter(vessel_plan__vessel_visit_id__in=ids)
+        .exclude(status=order_rules.OrderStatus.CANCELLED.value)
+        .order_by()
+        .values("vessel_plan__vessel_visit_id")
+        .annotate(count=Count("pk"))
+        .values_list("vessel_plan__vessel_visit_id", "count")
+    )
+    return dict(rows)
+
+
+def list_vessel_visit_rows(
+    actor: Actor,
+    *,
+    limit: int = MAX_LIMIT,
+    offset: int = 0,
+    open_only: bool = False,
+) -> VesselVisitRowPage:
+    """Danh sách chuyến (`list_vessel_visits`) kèm `order_count` cho D4. Chỉ Điều
+    độ/Quản trị và Quản lý nhận số (vai trò đọc lại từ `identity`); vai trò khác
+    (Khách hàng, GATE) nhận None. Số câu SQL không đổi theo số chuyến của trang. Chỉ
+    đọc."""
+    page = list_vessel_visits(limit=limit, offset=offset, open_only=open_only)
+    brief = identity_services.user_brief(actor.id)
+    sees = brief is not None and brief.role in ORDER_COUNT_ROLES
+    counts = vessel_visit_order_counts(view.id for view in page.items) if sees else {}
+    return VesselVisitRowPage(
+        items=[
+            VesselVisitRow(
+                **{name: getattr(view, name) for name in _VISIT_VIEW_FIELDS},
+                order_count=counts.get(view.id, 0) if sees else None,
+            )
+            for view in page.items
+        ],
+        count=page.count,
+    )
+
+
+_VISIT_VIEW_FIELDS = tuple(
+    field.name for field in dataclass_fields(catalog_services.VesselVisitView)
+)

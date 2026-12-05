@@ -85,5 +85,5 @@ def test_outside_a_transaction_is_a_programming_error():
 
 
 def test_unknown_prefix_is_refused():
-    with pytest.raises(ValueError, match="KH"), transaction.atomic():
-        next_code("KH")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="XX"), transaction.atomic():
+        next_code("XX")  # type: ignore[arg-type]

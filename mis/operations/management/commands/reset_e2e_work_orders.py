@@ -15,8 +15,9 @@ e2e). Trong một transaction:
    `RESERVED`, gỡ đánh dấu lấy đi, tạm dừng `HC_2` lệnh khác đang tựa lên ô giữ chỗ và
    gỡ các mục `CASCADE` lan từ lệnh e2e, như mọi lần hủy (có nhật ký
    `WORK_ORDER_CANCEL`);
-2. xóa `OrderDependency` còn chạm các lệnh đó và gỡ `serves` của lệnh trỏ tới chúng (hai
-   khóa ngoại PROTECT);
+2. xóa `OrderDependency` còn chạm các lệnh đó, dòng danh sách dỡ/xếp (`VesselListItem`,
+   story 6.1) của chúng, và gỡ `serves` của lệnh trỏ tới chúng (các khóa ngoại PROTECT;
+   kế hoạch tàu giữ nguyên, `reset_e2e_vessel_visits` xóa kế hoạch của chuyến e2e);
 3. xóa lệnh (ghi thẳng ORM của `operations`; nhật ký cũ của các lệnh giữ nguyên).
 Không ghi OperationEvent (container không dời).
 
@@ -36,6 +37,7 @@ from mis.common.entrypoint import require_transaction
 from mis.operations import services
 from mis.operations.management.e2e import CONTAINER_PREFIXES
 from mis.operations.models import OrderDependency
+from mis.operations.models import VesselListItem
 from mis.operations.models import WorkOrder
 from mis.operations.rules import work_order as order_rules
 
@@ -83,6 +85,7 @@ def delete_orders_core(condition: Q) -> list[str]:
     OrderDependency.objects.filter(
         Q(order_id__in=ids) | Q(depends_on_id__in=ids),
     ).delete()
+    VesselListItem.objects.filter(work_order_id__in=ids).delete()
     WorkOrder.objects.filter(serves_id__in=ids).update(serves=None)
     WorkOrder.objects.filter(pk__in=ids).delete()
     return sorted(code for _, code in rows)

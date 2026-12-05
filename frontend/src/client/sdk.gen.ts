@@ -1308,6 +1308,9 @@ export const getTruckVisitMonitor = <ThrowOnError extends boolean = false>(optio
  *
  * `open=true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo
  * cut-off tăng, cho ô chọn chuyến khi đăng ký hạ hàng xuất.
+ *
+ * `order_count` (story 6.1): số lệnh chưa hủy thuộc kế hoạch tàu của chuyến; chỉ Điều
+ * độ/Quản trị và Quản lý nhận số, Khách hàng và GATE nhận null.
  */
 export const listVesselVisits = <ThrowOnError extends boolean = false>(options?: Options<ListVesselVisitsData, ThrowOnError>): RequestResult<ListVesselVisitsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListVesselVisitsResponses, unknown, ThrowOnError>({
     security: [{

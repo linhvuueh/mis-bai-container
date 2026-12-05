@@ -3,7 +3,8 @@
 
 `mis/operations/api.py` dựng `NewEquipment`, `EquipmentChanges`, `BlockAssignment`,
 `NewVesselVisit`, `VesselVisitChanges` từ body, và `EquipmentOut`, `VesselVisitOut` đọc
-`EquipmentView`, `VesselVisitView`: hai bên phải cùng tập trường.
+`EquipmentView`, `VesselVisitView`; `VesselVisitRowOut`, `VesselVisitRowPageOut` (D4,
+story 6.1) đọc `VesselVisitRow`, `VesselVisitRowPage`: hai bên phải cùng tập trường.
 """
 
 from __future__ import annotations
@@ -18,17 +19,19 @@ from mis.catalog.rules.vessel_visit import VesselVisitChanges
 from mis.catalog.schemas import EquipmentListOut
 from mis.catalog.schemas import EquipmentOut
 from mis.catalog.schemas import VesselVisitOut
-from mis.catalog.schemas import VesselVisitPageOut
 from mis.catalog.services import EquipmentList
 from mis.catalog.services import EquipmentView
-from mis.catalog.services import VesselVisitPage
 from mis.catalog.services import VesselVisitView
 from mis.operations.schemas import EquipmentCreateIn
 from mis.operations.schemas import EquipmentStatusIn
 from mis.operations.schemas import EquipmentUpdateIn
 from mis.operations.schemas import RtgBlocksIn
 from mis.operations.schemas import VesselVisitCreateIn
+from mis.operations.schemas import VesselVisitRowOut
+from mis.operations.schemas import VesselVisitRowPageOut
 from mis.operations.schemas import VesselVisitUpdateIn
+from mis.operations.services import VesselVisitRow
+from mis.operations.services import VesselVisitRowPage
 
 
 def names(dataclass_type: type) -> set[str]:
@@ -48,4 +51,5 @@ def test_output_schemas_match_the_service_views():
     assert set(EquipmentOut.model_fields) == names(EquipmentView)
     assert set(EquipmentListOut.model_fields) == names(EquipmentList)
     assert set(VesselVisitOut.model_fields) == names(VesselVisitView)
-    assert set(VesselVisitPageOut.model_fields) == names(VesselVisitPage)
+    assert set(VesselVisitRowOut.model_fields) == names(VesselVisitRow)
+    assert set(VesselVisitRowPageOut.model_fields) == names(VesselVisitRowPage)

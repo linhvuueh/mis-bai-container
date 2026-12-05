@@ -428,6 +428,7 @@
       "EQUIPMENT_BLOCKS": "Gán block",
       "VESSEL_VISIT_CREATE": "Thêm chuyến",
       "VESSEL_VISIT_UPDATE": "Sửa chuyến",
+      "VESSEL_PLAN_CREATE": "Tạo kế hoạch tàu",
       "SHIFT_ASSIGNMENT_CREATE": "Gán RTG theo ca",
       "SHIFT_ASSIGNMENT_DELETE": "Bỏ gán RTG theo ca",
       "LANE_CREATE": "Tạo làn cổng",
@@ -450,6 +451,7 @@
       "Block": "Block",
       "Equipment": "Thiết bị",
       "VesselVisit": "Tàu/chuyến",
+      "VesselPlan": "Kế hoạch tàu",
       "Container": "Container",
       "ShiftAssignment": "Phân công ca",
       "Lane": "Làn cổng",
@@ -488,7 +490,13 @@
       "username": "Tên đăng nhập",
       "date": "Ngày",
       "shift": "Ca",
-      "reason_code": "Mã lý do"
+      "reason_code": "Mã lý do",
+      "import_id": "Id lần import",
+      "plan_code": "Mã kế hoạch",
+      "vessel_visit_id": "Id chuyến",
+      "discharge_count": "Số lệnh dỡ",
+      "load_count": "Số lệnh xếp",
+      "job_code": "Mã job tối ưu"
     },
     "laneFields": {
       "direction": "Chiều"

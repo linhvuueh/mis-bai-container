@@ -19,7 +19,6 @@ from mis.catalog.rules.vessel_visit import VesselVisitChanges
 from mis.catalog.schemas import EquipmentListOut
 from mis.catalog.schemas import EquipmentOut
 from mis.catalog.schemas import VesselVisitOut
-from mis.catalog.schemas import VesselVisitPageOut
 from mis.common.actors import user_actor
 from mis.common.api import IdempotencyKeyHeader
 from mis.common.api import idempotency
@@ -60,6 +59,7 @@ from mis.operations.schemas import TransferSlotsQuery
 from mis.operations.schemas import VesselVisitCreateIn
 from mis.operations.schemas import VesselVisitIdPath
 from mis.operations.schemas import VesselVisitListQuery
+from mis.operations.schemas import VesselVisitRowPageOut
 from mis.operations.schemas import VesselVisitUpdateIn
 from mis.operations.schemas import WorkOrderIdPath
 from mis.operations.schemas import WorkOrderOut
@@ -215,7 +215,7 @@ def assign_rtg_blocks(request, code: str, payload: RtgBlocksIn):
 
 @router.get(
     "/vessel-visits",
-    response=VesselVisitPageOut,
+    response=VesselVisitRowPageOut,
     operation_id="list_vessel_visits",
     tags=["vessel-visits"],
 )
@@ -224,8 +224,12 @@ def list_vessel_visits(request, query: Query[VesselVisitListQuery]):
     Chưa có chuyến thì danh sách rỗng.
 
     `open=true`: chỉ chuyến còn trước cut-off (cut-off sau giờ máy chủ), sắp theo
-    cut-off tăng, cho ô chọn chuyến khi đăng ký hạ hàng xuất."""
-    return services.list_vessel_visits(
+    cut-off tăng, cho ô chọn chuyến khi đăng ký hạ hàng xuất.
+
+    `order_count` (story 6.1): số lệnh chưa hủy thuộc kế hoạch tàu của chuyến; chỉ Điều
+    độ/Quản trị và Quản lý nhận số, Khách hàng và GATE nhận null."""
+    return services.list_vessel_visit_rows(
+        user_actor(request.user),
         limit=query.limit,
         offset=query.offset,
         open_only=bool(query.open),

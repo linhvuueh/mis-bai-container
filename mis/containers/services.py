@@ -564,7 +564,21 @@ def _visit_audit(container: Container) -> dict[str, Any]:
 
 
 def import_arrival_visit(actor: Actor, data: Mapping[str, object]) -> ArrivalImport:
-    """Ghi một dòng import container: `ensure_visit(purpose=ARRIVAL)` rồi nhật ký.
+    """Ghi một dòng import container: `ensure_visit(purpose=ARRIVAL)` rồi nhật ký
+    (`import_visit` với `purpose = ARRIVAL`)."""
+    return import_visit(actor, data, purpose=VisitPurpose.ARRIVAL)
+
+
+def import_visit(
+    actor: Actor,
+    data: Mapping[str, object],
+    *,
+    purpose: VisitPurpose,
+) -> ArrivalImport:
+    """Ghi lượt của một dòng import: `ensure_visit(purpose)` rồi nhật ký. `ARRIVAL`:
+    import container, tồn bãi, danh sách dỡ; `VESSEL_LOAD` (story 6.1 phần A): danh
+    sách xếp, dùng lại cả lượt `IN_YARD` cùng hướng (dòng gắn chuyến thì lượt kế thừa
+    cut-off của chuyến qua `vessel_visit`).
 
     - Lượt mới: `CONTAINER_VISIT_CREATE`, `after` là trạng thái của lượt (kèm
       `alerts_opened` khi vừa mở Alert, vd. VGM_EXCEEDED).
@@ -581,7 +595,7 @@ def import_arrival_visit(actor: Actor, data: Mapping[str, object]) -> ArrivalImp
     visit_data = _check_data(data)
     current = _lock_open_visit(visit_data.number)
     before = _visit_audit(current) if current is not None else {}
-    result = ensure_visit(purpose=VisitPurpose.ARRIVAL, data=data)
+    result = ensure_visit(purpose=purpose, data=data)
     container = result.container
     after = _visit_audit(container)
     opened = [alert.kind for alert in result.alerts]

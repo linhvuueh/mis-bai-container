@@ -29,7 +29,8 @@ Handler cấp:
   `action` đã làm. Ném `DomainError` thì dòng bị bỏ (savepoint rollback) và kết quả nêu
   câu của lỗi; lỗi khác dừng cả lần ghi;
 - `batches` (tùy chọn, `CommitBatches`): ghi theo lô thay vì một transaction (handler
-  chạm `yard`, AD-20);
+  chạm `yard`, AD-20); kèm hai hook tùy chọn: `begin` đầu mỗi lô (vd. tạo hoặc khóa
+  bản ghi gốc của lần import) và `finish` sau lô cuối (vd. tạo job cho cả lần import);
 - `extra_roles` (tùy chọn): vai trò ngoài Điều độ/Quản trị được dùng loại này (vd. GATE
   với cờ hải quan, story 3.5). Điều độ/Quản trị dùng mọi loại; ma trận quyền chặn
   vai trò không được gọi API import, pipeline chặn loại theo vai trò (`usable_by`).
@@ -132,6 +133,17 @@ class CommitBatches:
     - `lock(rows)`: gọi đầu tiên trong transaction của mỗi lô, trước `snapshot()`, với
       mọi dòng hợp lệ của file (vd. khóa mọi block của file).
 
+    - `begin(actor, rows, context)` (tùy chọn, story 6.1 phần A): gọi đầu tiên trong
+      transaction của mỗi lô, ngay sau khóa dòng task kiểm và trước `lock`, với mọi
+      dòng hợp lệ của file và lần import (`ImportContext`); vd. tạo (lô đầu) hoặc khóa
+      (các lô sau, lần chạy lại) bản ghi gốc của lần import, mà thứ tự khóa toàn cục
+      đặt trước khóa block (VesselPlan của danh sách dỡ/xếp).
+    - `finish(actor, context)` (tùy chọn, story 6.1 phần A): gọi một lần sau khi mọi lô
+      đã ghi, trong transaction riêng (khóa dòng task kiểm trước); cũng gọi khi chạy lại
+      một lần import đã ghi hết lô (lần chạy trước dừng ở chính hook này). Phải
+      idempotent: chạy hai lần không ghi thêm gì. Lỗi của hook làm lần ghi `FAILED`,
+      "Thử lại" chỉ chạy lại hook.
+
     Mỗi lô `MIS_IMPORT_COMMIT_BATCH` dòng là một transaction, ghi kèm một bản ghi
     `committed_at` (`ImportCommitBatch`); lỗi bất ngờ dừng ở lô đang ghi, chạy lại thì bỏ
     qua các dòng đã nằm trong lô đã ghi.
@@ -139,6 +151,8 @@ class CommitBatches:
 
     order: Callable[[ImportRow], Any]
     lock: Callable[[Sequence[ImportRow]], None]
+    begin: Callable[[Actor, Sequence[ImportRow], ImportContext], None] | None = None
+    finish: Callable[[Actor, ImportContext], None] | None = None
 
 
 @dataclass(frozen=True, slots=True)

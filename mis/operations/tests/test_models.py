@@ -26,6 +26,7 @@ from mis.operations import models
 from mis.operations.models import OrderDependency
 from mis.operations.models import ShiftAssignment
 from mis.operations.models import WorkOrder
+from mis.operations.rules import vessel_plan as plan_rules
 from mis.operations.rules import work_order as order_rules
 from mis.optimization.models import PlacementSuggestion
 
@@ -40,6 +41,13 @@ def violates(name: str) -> str:
 
 def test_copied_values_match_the_rules():
     assert tuple(shift.value for shift in Shift) == models.SHIFTS
+
+
+def test_copied_vessel_plan_values_match_the_rules():
+    assert tuple(status.value for status in plan_rules.PlanStatus) == (
+        models.PLAN_STATUSES
+    )
+    assert tuple(kind.value for kind in plan_rules.ListKind) == models.LIST_ITEM_KINDS
 
 
 def test_one_operator_per_rtg_and_one_rtg_per_operator_in_a_shift():

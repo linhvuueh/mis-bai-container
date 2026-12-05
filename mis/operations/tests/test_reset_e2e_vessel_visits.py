@@ -3,6 +3,8 @@ DEBUG=True."""
 
 from __future__ import annotations
 
+from datetime import UTC
+from datetime import datetime
 from io import StringIO
 
 import pytest
@@ -12,6 +14,13 @@ from django.core.management.base import CommandError
 from mis.audit.models import AuditEntry
 from mis.catalog.models import VesselVisit
 from mis.catalog.tests.factories import create_vessel_visit
+from mis.containers.models import Container
+from mis.containers.tests.factories import container_number
+from mis.containers.tests.factories import create_container
+from mis.operations.models import VesselListItem
+from mis.operations.models import VesselPlan
+from mis.operations.models import WorkOrder
+from mis.optimization.models import OptimizationJob
 
 pytestmark = pytest.mark.django_db
 
@@ -81,3 +90,81 @@ def test_refuses_when_debug_is_off(settings):
         _run()
 
     assert _visits() == {("E2E ANNA", "245N")}
+
+
+def _plan_with_order(
+    visit_id: int,
+    serial: int,
+    status: str = "CANCELLED",
+) -> VesselPlan:
+    """Kế hoạch có job, lệnh `status` và dòng danh sách ghi thẳng bằng ORM; container
+    của lệnh trỏ tới chuyến như lượt do import danh sách dỡ tạo."""
+    box = create_container(
+        container_number(serial),
+        direction="IMPORT",
+        vessel_visit_id=visit_id,
+    )
+    plan = VesselPlan.objects.create(
+        code=f"KH-9{serial:05d}",
+        vessel_visit_id=visit_id,
+        status="CANCELLED" if status == "CANCELLED" else "COMPUTING",
+    )
+    OptimizationJob.objects.create(
+        code=f"J-9{serial:05d}",
+        kind="VESSEL_BATCH",
+        subject_kind="VESSEL_PLAN",
+        subject_id=plan.pk,
+        status="NEW",
+        deadline_at=datetime(2030, 1, 1, tzinfo=UTC),
+    )
+    order = WorkOrder.objects.create(
+        code=f"L-9{serial:05d}",
+        kind="DISCHARGE",
+        container=box,
+        status=status,
+        origin="PLAN",
+        vessel_plan=plan,
+    )
+    VesselListItem.objects.create(
+        vessel_visit_id=visit_id,
+        container=box,
+        kind="DISCHARGE",
+        plan=plan,
+        work_order=order,
+    )
+    return plan
+
+
+def test_deletes_plans_orders_and_list_items_of_e2e_visits(settings):
+    """Kế hoạch tàu và container (story 6.1) giữ chuyến bằng PROTECT: lệnh xóa lệnh (kể
+    cả lệnh còn hoạt động, của container không mang tiền tố e2e), dòng danh sách, job và
+    kế hoạch của chuyến e2e, xóa lượt `EXPECTED` không còn gì trỏ tới, gỡ chuyến khỏi
+    lượt không xóa được; dữ liệu của chuyến khác giữ nguyên."""
+    settings.DEBUG = True
+    e2e = create_vessel_visit("E2E A1B2C", "245N")
+    other = create_vessel_visit("MSC ANNA", "245N")
+    _plan_with_order(e2e.pk, 1, status="PLANNING")
+    _plan_with_order(e2e.pk, 3)
+    departed = create_container(
+        container_number(4),
+        direction="IMPORT",
+        vessel_visit_id=e2e.pk,
+        stage="DEPARTED",
+        exit_via="GATE",
+    )
+    kept = _plan_with_order(other.pk, 2)
+
+    output = _run()
+
+    assert _visits() == {("MSC ANNA", "245N")}
+    assert list(VesselPlan.objects.values_list("pk", flat=True)) == [kept.pk]
+    assert set(WorkOrder.objects.values_list("vessel_plan_id", flat=True)) == {kept.pk}
+    assert set(VesselListItem.objects.values_list("plan_id", flat=True)) == {kept.pk}
+    assert list(OptimizationJob.objects.values_list("subject_id", flat=True)) == [
+        kept.pk,
+    ]
+    assert dict(Container.objects.values_list("number", "vessel_visit_id")) == {
+        container_number(2): other.pk,
+        departed.number: None,
+    }
+    assert "Đã xóa 1 chuyến e2e (E2E A1B2C / 245N)." in output
