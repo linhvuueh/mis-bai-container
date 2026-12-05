@@ -37,10 +37,14 @@ export interface PickerGrid {
 
 const HC_CODE = /^HC-\d+$/
 
+/** Một bay đã đánh giá, phần lưới đọc (không cần container): TransferSlotsOut của D2/D5 hay
+ *  PlanItemSlotsOut của dòng kế hoạch tàu (D3). */
+export type PickerBay = Omit<TransferSlotsOut, 'container'>
+
 /** Lưới `rows` × `tiers` của bay đang xem. Dữ liệu của block/bay khác (lần tải trước còn hiện trong
  *  lúc tải khóa mới) thì null: không vẽ. Ô dựng theo row-tier của từng mục, không theo thứ tự mảng;
  *  mục khác block/bay hay ngoài lưới bị bỏ, trùng ô thì giữ mục đầu; ô không có mục nào là `MISSING`. */
-export function buildPickerGrid(data: TransferSlotsOut, view: PickerView): PickerGrid | null {
+export function buildPickerGrid(data: PickerBay, view: PickerView): PickerGrid | null {
   const block = data.block_code
   if (block.toUpperCase() !== view.block.toUpperCase() || data.bay !== view.bay) return null
   const { rows, tiers } = data

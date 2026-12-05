@@ -3,13 +3,14 @@ import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { listBlocks, type TransferSlotOut, type TransferSlotsOut } from '@/client'
+import { listBlocks, type TransferSlotOut } from '@/client'
 import { blockKeys } from '@/features/blocks/queries'
 import type { GridPosition } from '@/features/yard-block/grid-nav'
 import {
   buildPickerGrid,
   pickerCellOf,
   reasonLines,
+  type PickerBay,
   type PickerCell,
   type PickerGrid,
   type PickerView,
@@ -27,7 +28,7 @@ export interface SlotPickerSource {
   /** Khóa react-query của một bay. */
   slotsKey: (view: PickerView) => QueryKey
   /** Đọc một bay qua client sinh. */
-  loadSlots: (view: PickerView, signal: AbortSignal) => Promise<TransferSlotsOut>
+  loadSlots: (view: PickerView, signal: AbortSignal) => Promise<PickerBay>
   /** Kiểm một mã ô gõ tay qua client sinh. */
   checkSlot: (slot: string) => Promise<TransferSlotOut>
 }

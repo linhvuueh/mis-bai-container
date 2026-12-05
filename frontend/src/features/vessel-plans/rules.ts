@@ -1,11 +1,13 @@
 // Đường dẫn tương đối, chỉ nhập kiểu: test đơn vị (tests/unit/vessel-plans.test.ts, tsconfig.node.json
 // không có alias `@/`) import file này.
-import type { PlanStatus, SlotSchema } from '../../client/types.gen.ts'
+import type { OrderKind, OrderStatus, PlanStatus, SlotSchema, TargetSource } from '../../client/types.gen.ts'
+import type { ActionFailure } from '../work-orders/queue-actions.ts'
 
 // Luật thuần của D3 · Kế hoạch tàu (/ke-hoach-tau; story 6.2 phần B; UX-DR52/53/54) và của phần tô ô giữ
 // chỗ ở D2 (`?ke-hoach=`): bộ lọc trạng thái trong URL, số dòng nạp ("Xem thêm"), chip theo trạng thái
-// kế hoạch, lúc thôi poll, chọn block cho "Xem trên sơ đồ bãi", tập bay và ô cần tô. Không gọi API,
-// không đọc i18n.
+// kế hoạch, lúc thôi poll, chọn block cho "Xem trên sơ đồ bãi", tập bay và ô cần tô. Story 6.3 phần B
+// thêm luật của "Sửa dòng", bản nháp sửa dòng và số dòng thiếu lý do, "Yêu cầu tính lại", "Hủy kế
+// hoạch", cách xử lý lỗi của ba thao tác đó. Không gọi API, không đọc i18n.
 
 // ---------------------------------------------------------------------------------------
 // Bộ lọc trạng thái (`?trang-thai=`)
@@ -191,4 +193,217 @@ export function otherPlanBlocks(items: readonly PlanTargetRow[], block: string):
   return planBlocks(items)
     .map((entry) => entry.block)
     .filter((code) => code !== block)
+}
+
+// ---------------------------------------------------------------------------------------
+// Thao tác trên kế hoạch (story 6.3 phần B): quyền, điều kiện hiện nút
+// ---------------------------------------------------------------------------------------
+
+/** operation id của ma trận quyền (`me.permissions`) cho ba thao tác của D3. */
+export const RETARGET_VESSEL_PLAN_ITEM = 'retarget_vessel_plan_item'
+export const RECOMPUTE_VESSEL_PLAN = 'recompute_vessel_plan'
+export const CANCEL_VESSEL_PLAN = 'cancel_vessel_plan'
+
+export type PlanActionKind = 'retarget' | 'recompute' | 'cancel'
+
+/** Quyền của từng thao tác; nút chỉ hiện khi `me.permissions` có đúng operation id này. */
+export const PLAN_ACTION_PERMISSIONS: Record<PlanActionKind, string> = {
+  retarget: RETARGET_VESSEL_PLAN_ITEM,
+  recompute: RECOMPUTE_VESSEL_PLAN,
+  cancel: CANCEL_VESSEL_PLAN,
+}
+
+/** Người dùng được làm thao tác `kind` (theo quyền). */
+export function canDo(permissions: readonly string[], kind: PlanActionKind): boolean {
+  return permissions.includes(PLAN_ACTION_PERMISSIONS[kind])
+}
+
+/** Dòng kế hoạch, phần các luật dưới đây đọc. */
+export interface PlanActionRow {
+  kind: OrderKind
+  status: OrderStatus
+  target_source: TargetSource | null
+}
+
+/** "Sửa dòng" có ở dòng này: dòng dỡ chờ duyệt của kế hoạch đang chờ duyệt (máy chủ cũng chỉ nhận như vậy). */
+export function canEditRow(planStatus: PlanStatus, row: Pick<PlanActionRow, 'kind' | 'status'>): boolean {
+  return planStatus === 'PENDING_APPROVAL' && row.kind === 'DISCHARGE' && row.status === 'PENDING_APPROVAL'
+}
+
+/** Dòng được tính lại: dòng dỡ chờ duyệt chưa sửa tay (kể cả dòng chưa có ô, như "không còn ô hợp lệ"). */
+export function isRecomputeRow(row: PlanActionRow): boolean {
+  return row.kind === 'DISCHARGE' && row.status === 'PENDING_APPROVAL' && row.target_source !== 'MANUAL'
+}
+
+/** Nút "Yêu cầu tính lại" hiện khi kế hoạch đang chờ duyệt. */
+export function canRecomputePlan(planStatus: PlanStatus): boolean {
+  return planStatus === 'PENDING_APPROVAL'
+}
+
+/** Vì sao "Yêu cầu tính lại" chưa bấm được (`aria-disabled` kèm câu): không có dòng nào để tính lại
+ *  (mọi dòng dỡ chờ duyệt đã sửa tay, hay không có dòng dỡ), hay còn dòng đang sửa (bản nháp đang mở).
+ *  Bấm được thì null. */
+export type RecomputeBlock = 'manualOnly' | 'drafts' | null
+
+export function recomputeBlock(items: readonly PlanActionRow[], draftCount: number): RecomputeBlock {
+  if (!items.some(isRecomputeRow)) return 'manualOnly'
+  if (draftCount > 0) return 'drafts'
+  return null
+}
+
+/** Nút "Hủy kế hoạch" hiện khi kế hoạch đang tạo gợi ý hay đang chờ duyệt (bảng chuyển trạng thái). */
+export function canCancelPlan(planStatus: PlanStatus): boolean {
+  return planStatus === 'COMPUTING' || planStatus === 'PENDING_APPROVAL'
+}
+
+/** Câu hỏi của panel "Hủy kế hoạch": "Hủy kế hoạch {{code}}? {{count}} lệnh sẽ bị hủy và các ô giữ chỗ
+ *  được nhả." `count` là `cancel_count` của máy chủ (client không có `suspended_from` để tự đếm). */
+export function cancelPlanQuestion(
+  plan: { code: string; cancel_count: number },
+  words: (code: string, count: number) => string,
+): string {
+  return words(plan.code, plan.cancel_count)
+}
+
+// ---------------------------------------------------------------------------------------
+// Bản nháp sửa dòng
+// ---------------------------------------------------------------------------------------
+
+/** Một panel "Sửa dòng" đang mở: ô đã chọn (null: chưa chọn ô đạt), lý do đang gõ, và `version` của dòng
+ *  lúc mở panel (gửi kèm khi lưu; poll không đổi số này, nên dòng bị người khác sửa trong lúc panel mở thì
+ *  máy chủ trả 409 STALE_VERSION thay vì ghi đè; "Tải lại" mới nhận `version` mới). Giữ ở màn chi tiết;
+ *  poll không xóa, rời màn thì mất. Story 6.4 ("Duyệt N lệnh") đọc lại các bản nháp này. */
+export interface PlanDraft {
+  orderId: number
+  target: string | null
+  reason: string
+  version: number
+}
+
+/** Số dòng sửa thiếu lý do: bản nháp đã chọn ô mà lý do rỗng hay chỉ khoảng trắng. Dòng đã lưu luôn có lý
+ *  do (máy chủ trả 422 khi thiếu), nên chỉ bản nháp mới thiếu được. */
+export function missingReasonCount(drafts: readonly PlanDraft[]): number {
+  return drafts.filter((draft) => draft.target !== null && draft.reason.trim() === '').length
+}
+
+/** Bản nháp mới khi mở "Sửa dòng" (chưa chọn ô, chưa có lý do), ghi `version` của dòng lúc mở. */
+export function newDraft(orderId: number, version: number): PlanDraft {
+  return { orderId, target: null, reason: '', version }
+}
+
+/** Panel báo ô đã chọn và lý do: đổi hai trường đó, giữ nguyên `version` đã ghi lúc mở. Không đổi gì (hay
+ *  không có bản nháp của dòng) thì trả lại đúng mảng cũ. */
+export function updateDraft(drafts: readonly PlanDraft[], next: Omit<PlanDraft, 'version'>): readonly PlanDraft[] {
+  const index = drafts.findIndex((draft) => draft.orderId === next.orderId)
+  if (index < 0) return drafts
+  const current = drafts[index]
+  if (current.target === next.target && current.reason === next.reason) return drafts
+  return drafts.map((draft, at) => (at === index ? { ...current, target: next.target, reason: next.reason } : draft))
+}
+
+/** "Tải lại" sau 409: bản nháp nhận `version` mới đọc được. Không đổi thì trả lại đúng mảng cũ. */
+export function adoptVersion(drafts: readonly PlanDraft[], orderId: number, version: number): readonly PlanDraft[] {
+  const index = drafts.findIndex((draft) => draft.orderId === orderId)
+  if (index < 0 || drafts[index].version === version) return drafts
+  return drafts.map((draft, at) => (at === index ? { ...draft, version } : draft))
+}
+
+/** Bỏ các bản nháp của dòng không còn sửa được (dòng đã rời kế hoạch, kế hoạch hết chờ duyệt, lệnh đã đổi
+ *  trạng thái), trừ dòng đang gửi (phản hồi phải về tới panel). Bản nháp giữ lại không đổi (kể cả
+ *  `version`). Không bỏ gì thì trả lại đúng mảng cũ. */
+export function keepEditableDrafts(
+  drafts: readonly PlanDraft[],
+  planStatus: PlanStatus,
+  items: readonly (Pick<PlanActionRow, 'kind' | 'status'> & { id: number })[],
+  pending: ReadonlySet<number>,
+): readonly PlanDraft[] {
+  const kept = drafts.filter((draft) => {
+    if (pending.has(draft.orderId)) return true
+    const row = items.find((item) => item.id === draft.orderId)
+    return row !== undefined && canEditRow(planStatus, row)
+  })
+  return kept.length === drafts.length ? drafts : kept
+}
+
+/** Dòng phụ dưới "Đã sửa tay" của thanh tóm tắt: còn dòng thiếu lý do thì cảnh báo kèm số; không thiếu mà
+ *  đã có dòng sửa tay thì "Đã đủ lý do"; còn lại không có dòng phụ. */
+export type ReasonNote = { kind: 'missing'; count: number } | { kind: 'complete' } | null
+
+export function reasonNote(editedCount: number, missing: number): ReasonNote {
+  if (missing > 0) return { kind: 'missing', count: missing }
+  if (editedCount > 0) return { kind: 'complete' }
+  return null
+}
+
+// ---------------------------------------------------------------------------------------
+// Bộ chọn ô của "Sửa dòng"
+// ---------------------------------------------------------------------------------------
+
+/** Block và bay mở sẵn của bộ chọn ô: ô đích của chính dòng; dòng chưa có ô thì ô đích của dòng đầu tiên
+ *  khác có ô; không dòng nào có ô thì block đầu tiên của bãi (`firstBlock`) và bay 1; bãi chưa có block
+ *  (hay chưa tải xong danh sách block) thì null. */
+export function pickerStartOf(
+  row: { id: number; target: Pick<SlotSchema, 'block_code' | 'bay'> | null },
+  items: readonly { id: number; target: Pick<SlotSchema, 'block_code' | 'bay'> | null }[],
+  firstBlock: string | null,
+): { block: string; bay: number } | null {
+  const slot = row.target ?? items.find((item) => item.id !== row.id && item.target !== null)?.target ?? null
+  if (slot) return { block: slot.block_code, bay: slot.bay }
+  return firstBlock === null ? null : { block: firstBlock, bay: 1 }
+}
+
+/** Bộ chọn ô cần danh sách block để tìm chỗ mở (không dòng nào của kế hoạch có ô đích). */
+export function needsBlockList(items: readonly { target: unknown }[]): boolean {
+  return items.every((item) => item.target === null)
+}
+
+// ---------------------------------------------------------------------------------------
+// Lỗi
+// ---------------------------------------------------------------------------------------
+
+/** Phần của ApiError (src/lib/errors.ts) mà luật dưới đây đọc. */
+export interface PlanActionError {
+  status: number | null
+  code: string
+  fields: Record<string, string[]>
+}
+
+/** Cách xử lý một lỗi của POST …/items/{id}/retarget, …/recompute, …/cancel (cùng tên với `actionFailure`
+ *  của D5, để dùng chung bộ gửi của khối):
+ *  - `signIn`: 401, về đăng nhập;
+ *  - `retry`: mạng, 5xx; alert kèm "Thử lại" gửi lại cùng key;
+ *  - `reason`: `REASON_REQUIRED` hay 422 tại `reason`: câu dưới ô lý do;
+ *  - `target`: 422 tại `target`: câu của máy chủ, bỏ ô đã chọn;
+ *  - `slot`: 409 `SLOT_TAKEN`/`HC_VIOLATION`: bỏ ô đã chọn, đánh giá lại bay, câu của máy chủ;
+ *  - `blocked`: 409 `ORDER_BLOCKED`: như `slot`;
+ *  - `stale`: 409 `STALE_VERSION`/`INVALID_TRANSITION` (dòng hay kế hoạch đã khác); với thao tác trên cả
+ *    kế hoạch (`plan`: tính lại, hủy) là mọi 409: câu của máy chủ kèm "Tải lại";
+ *  - `other`: còn lại (404: dòng hay kế hoạch không còn; 403…): câu trong alert. */
+export type PlanActionFailure = ActionFailure
+
+export function planActionFailure(error: PlanActionError, scope: 'item' | 'plan'): PlanActionFailure {
+  if (error.status === 401) return 'signIn'
+  if (error.code === 'NETWORK_ERROR' || (error.status !== null && error.status >= 500)) return 'retry'
+  if (error.code === 'REASON_REQUIRED' || (error.status === 422 && error.fields.reason)) return 'reason'
+  if (error.status === 422 && error.fields.target) return 'target'
+  if (error.status === 409) {
+    if (scope === 'plan') return 'stale'
+    switch (error.code) {
+      case 'SLOT_TAKEN':
+      case 'HC_VIOLATION':
+        return 'slot'
+      case 'ORDER_BLOCKED':
+        return 'blocked'
+      case 'STALE_VERSION':
+      case 'INVALID_TRANSITION':
+        return 'stale'
+    }
+  }
+  return 'other'
+}
+
+/** Lỗi lúc đọc hay kiểm ô làm bộ chọn của dòng không dùng được nữa: dòng không còn (404) hay không còn sửa
+ *  được (409 `INVALID_TRANSITION`: kế hoạch hết chờ duyệt, lệnh đã đổi trạng thái). */
+export function isPlanItemGone(error: Pick<PlanActionError, 'status' | 'code'>): boolean {
+  return error.status === 404 || (error.status === 409 && error.code === 'INVALID_TRANSITION')
 }

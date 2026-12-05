@@ -431,6 +431,9 @@
       "VESSEL_VISIT_UPDATE": "Sửa chuyến",
       "VESSEL_PLAN_CREATE": "Tạo kế hoạch tàu",
       "VESSEL_PLAN_STATUS": "Đổi trạng thái kế hoạch tàu",
+      "VESSEL_PLAN_RECOMPUTE": "Yêu cầu tính lại kế hoạch tàu",
+      "VESSEL_PLAN_CANCEL": "Hủy kế hoạch tàu",
+      "WORK_ORDER_PLAN_TARGET": "Đổi ô đích theo kế hoạch",
       "SHIFT_ASSIGNMENT_CREATE": "Gán RTG theo ca",
       "SHIFT_ASSIGNMENT_DELETE": "Bỏ gán RTG theo ca",
       "LANE_CREATE": "Tạo làn cổng",
@@ -965,7 +968,9 @@
       "orders": "Số lệnh",
       "edited": "Đã sửa tay",
       "fallback": "Nguồn dự phòng",
-      "warnings": "Cảnh báo"
+      "warnings": "Cảnh báo",
+      "missingReason": "Còn {{count}} dòng sửa thiếu lý do",
+      "reasonsComplete": "Đã đủ lý do"
     },
     "items": {
       "tableLabel": "Bảng lệnh của kế hoạch, theo thứ tự kế hoạch",
@@ -979,6 +984,51 @@
         "issue": "Vấn đề"
       },
       "empty": "Kế hoạch chưa có lệnh nào."
+    },
+    "actions": {
+      "headerLabel": "Thao tác trên kế hoạch",
+      "column": "Thao tác",
+      "editRow": "Sửa dòng",
+      "editRowLabel": "Sửa dòng {{code}}",
+      "retarget": {
+        "heading": "Sửa ô đích {{code}}",
+        "intro": "Chọn ô đích mới cho {{number}}. Ô đích hiện tại {{slot}} coi như trống. Máy chủ kiểm lại ô lúc lưu.",
+        "introNoTarget": "Container {{number}} chưa có ô. Chọn ô đích; máy chủ kiểm lại ô lúc lưu.",
+        "target": "Ô đích mới: {{slot}}",
+        "noTarget": "Chưa chọn ô đích mới.",
+        "loadError": "Không tải được ô.",
+        "blocksLoading": "Đang tải danh sách block…",
+        "blocksError": "Không tải được danh sách block.",
+        "noBlocks": "Bãi chưa có block nào, chưa mở được bộ chọn ô.",
+        "reasonPlaceholder": "Ví dụ: Ô gợi ý nằm dưới lối xe, chuyển sang bay kế bên",
+        "needTarget": "Chọn một ô đạt",
+        "submit": "Lưu ô đích",
+        "submitting": "Đang lưu…",
+        "close": "Bỏ sửa",
+        "done": "Đã lưu ô {{slot}} cho {{code}}.",
+        "gone": "Dòng này không còn trong kế hoạch.",
+        "dropped": "Dòng {{code}} không còn sửa được."
+      },
+      "recompute": {
+        "submit": "Yêu cầu tính lại",
+        "submitting": "Đang yêu cầu…",
+        "manualOnly": "Mọi dòng dỡ đã sửa tay, không có gì để tính lại.",
+        "drafts": "Lưu hoặc bỏ các dòng đang sửa trước khi tính lại.",
+        "done": "Đã yêu cầu tính lại {{code}}.",
+        "gone": "Không tìm thấy kế hoạch này."
+      },
+      "cancel": {
+        "open": "Hủy kế hoạch",
+        "question": "Hủy kế hoạch {{code}}? {{count}} lệnh sẽ bị hủy và các ô giữ chỗ được nhả.",
+        "reasonPlaceholder": "Ví dụ: Hãng tàu gửi lại danh sách dỡ mới, cần import lại",
+        "submit": "Hủy kế hoạch",
+        "submitting": "Đang hủy…",
+        "needReason": "Cần lý do để hủy",
+        "keep": "Giữ kế hoạch",
+        "done": "Đã hủy kế hoạch {{code}}.",
+        "gone": "Không tìm thấy kế hoạch này.",
+        "planChanged": "Kế hoạch đã đổi trạng thái."
+      }
     }
   },
   "vesselVisits": {

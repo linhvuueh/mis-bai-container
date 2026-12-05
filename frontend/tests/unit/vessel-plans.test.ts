@@ -2,8 +2,15 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 
-import type { PlanStatus } from '../../src/client/types.gen.ts'
+import type { OrderKind, OrderStatus, PlanStatus, TargetSource } from '../../src/client/types.gen.ts'
 import {
+  adoptVersion,
+  CANCEL_VESSEL_PLAN,
+  canCancelPlan,
+  canDo,
+  canEditRow,
+  cancelPlanQuestion,
+  canRecomputePlan,
   canShowMore,
   FILTER_OPTIONS,
   filterStatus,
@@ -11,8 +18,16 @@ import {
   isPlanCell,
   isPlanFinal,
   isPlanHighlightable,
+  isPlanItemGone,
+  isRecomputeRow,
+  keepEditableDrafts,
   mapBlock,
+  missingReasonCount,
+  needsBlockList,
+  newDraft,
   nextLimit,
+  pickerStartOf,
+  planActionFailure,
   otherPlanBlocks,
   PLAN_MAX_LIMIT,
   PLAN_PAGE_SIZE,
@@ -22,7 +37,14 @@ import {
   planOrderCodes,
   planSlotCodes,
   planStatusChip,
+  reasonNote,
+  RECOMPUTE_VESSEL_PLAN,
+  recomputeBlock,
+  RETARGET_VESSEL_PLAN_ITEM,
+  updateDraft,
   validateVesselPlanSearch,
+  type PlanActionRow,
+  type PlanDraft,
   type PlanTargetRow,
 } from '../../src/features/vessel-plans/rules.ts'
 
@@ -187,5 +209,204 @@ describe('ô đích của kế hoạch trên sơ đồ bãi', () => {
     assert.deepEqual(otherPlanBlocks(items, 'F5'), ['F6'])
     assert.deepEqual(otherPlanBlocks(items, 'F6'), ['F5'])
     assert.deepEqual(otherPlanBlocks(items, 'H3'), ['F6', 'F5'])
+  })
+})
+
+// ---------------------------------------------------------------------------------------
+// Story 6.3 phần B: sửa dòng, tính lại, hủy kế hoạch
+// ---------------------------------------------------------------------------------------
+
+function actionRow(kind: OrderKind, status: OrderStatus, source: TargetSource | null): PlanActionRow {
+  return { kind, status, target_source: source }
+}
+
+const ALL_PLAN_STATUSES: PlanStatus[] = ['COMPUTING', 'PENDING_APPROVAL', 'APPROVED', 'CANCELLED', 'SUPERSEDED']
+
+describe('quyền và điều kiện hiện nút', () => {
+  test('mỗi nút cần đúng operation id của nó', () => {
+    assert.equal(RETARGET_VESSEL_PLAN_ITEM, 'retarget_vessel_plan_item')
+    assert.equal(RECOMPUTE_VESSEL_PLAN, 'recompute_vessel_plan')
+    assert.equal(CANCEL_VESSEL_PLAN, 'cancel_vessel_plan')
+    const permissions = ['get_vessel_plan', 'recompute_vessel_plan']
+    assert.equal(canDo(permissions, 'recompute'), true)
+    assert.equal(canDo(permissions, 'retarget'), false)
+    assert.equal(canDo(permissions, 'cancel'), false)
+    // Quyền của D5 không mở nút của D3.
+    assert.equal(canDo(['retarget_work_order', 'cancel_work_order'], 'retarget'), false)
+  })
+
+  test('"Sửa dòng" chỉ ở dòng dỡ chờ duyệt của kế hoạch chờ duyệt', () => {
+    const discharge = actionRow('DISCHARGE', 'PENDING_APPROVAL', 'SUGGESTION')
+    for (const status of ALL_PLAN_STATUSES) {
+      assert.equal(canEditRow(status, discharge), status === 'PENDING_APPROVAL', status)
+    }
+    assert.equal(canEditRow('PENDING_APPROVAL', actionRow('LOAD', 'PENDING_APPROVAL', null)), false)
+    assert.equal(canEditRow('PENDING_APPROVAL', actionRow('DISCHARGE', 'PLANNING', null)), false)
+    assert.equal(canEditRow('PENDING_APPROVAL', actionRow('DISCHARGE', 'CANCELLED', 'MANUAL')), false)
+    // Dòng chưa có ô và dòng đã sửa tay vẫn sửa được.
+    assert.equal(canEditRow('PENDING_APPROVAL', actionRow('DISCHARGE', 'PENDING_APPROVAL', null)), true)
+    assert.equal(canEditRow('PENDING_APPROVAL', actionRow('DISCHARGE', 'PENDING_APPROVAL', 'MANUAL')), true)
+  })
+
+  test('"Yêu cầu tính lại" chỉ khi chờ duyệt; "Hủy kế hoạch" khi đang tạo gợi ý hay chờ duyệt', () => {
+    assert.deepEqual(ALL_PLAN_STATUSES.filter(canRecomputePlan), ['PENDING_APPROVAL'])
+    assert.deepEqual(ALL_PLAN_STATUSES.filter(canCancelPlan), ['COMPUTING', 'PENDING_APPROVAL'])
+  })
+})
+
+describe('"Yêu cầu tính lại"', () => {
+  test('dòng tính lại được: dòng dỡ chờ duyệt chưa sửa tay, kể cả dòng chưa có ô', () => {
+    assert.equal(isRecomputeRow(actionRow('DISCHARGE', 'PENDING_APPROVAL', 'SUGGESTION')), true)
+    assert.equal(isRecomputeRow(actionRow('DISCHARGE', 'PENDING_APPROVAL', 'FALLBACK')), true)
+    assert.equal(isRecomputeRow(actionRow('DISCHARGE', 'PENDING_APPROVAL', null)), true)
+    assert.equal(isRecomputeRow(actionRow('DISCHARGE', 'PENDING_APPROVAL', 'MANUAL')), false)
+    assert.equal(isRecomputeRow(actionRow('LOAD', 'PENDING_APPROVAL', null)), false)
+    assert.equal(isRecomputeRow(actionRow('DISCHARGE', 'RELEASED', 'SUGGESTION')), false)
+  })
+
+  test('bị chặn khi mọi dòng dỡ đã sửa tay hay không có dòng dỡ; rồi khi còn bản nháp', () => {
+    const manual = [actionRow('DISCHARGE', 'PENDING_APPROVAL', 'MANUAL'), actionRow('LOAD', 'PENDING_APPROVAL', null)]
+    assert.equal(recomputeBlock(manual, 0), 'manualOnly')
+    assert.equal(recomputeBlock([actionRow('LOAD', 'PENDING_APPROVAL', null)], 0), 'manualOnly')
+    assert.equal(recomputeBlock([], 0), 'manualOnly')
+    const mixed = [...manual, actionRow('DISCHARGE', 'PENDING_APPROVAL', 'SUGGESTION')]
+    assert.equal(recomputeBlock(mixed, 0), null)
+    assert.equal(recomputeBlock(mixed, 2), 'drafts')
+    // Không có gì để tính lại thì câu đó đứng trước (đóng bản nháp cũng không giúp gì).
+    assert.equal(recomputeBlock(manual, 1), 'manualOnly')
+    assert.match(text('vesselPlans.actions.recompute.manualOnly'), /^Mọi dòng dỡ đã sửa tay/)
+    assert.equal(text('vesselPlans.actions.recompute.drafts'), 'Lưu hoặc bỏ các dòng đang sửa trước khi tính lại.')
+  })
+})
+
+describe('"Hủy kế hoạch"', () => {
+  test('câu hỏi nêu mã và số lệnh (cancel_count của máy chủ)', () => {
+    const template = text('vesselPlans.actions.cancel.question')
+    const question = cancelPlanQuestion({ code: 'KH-000012', cancel_count: 3 }, (code, count) =>
+      template.replace('{{code}}', code).replace('{{count}}', String(count)),
+    )
+    assert.equal(question, 'Hủy kế hoạch KH-000012? 3 lệnh sẽ bị hủy và các ô giữ chỗ được nhả.')
+  })
+})
+
+describe('bản nháp sửa dòng và "thiếu lý do"', () => {
+  const draft = (orderId: number, target: string | null, reason: string, version = 1): PlanDraft => ({
+    orderId,
+    target,
+    reason,
+    version,
+  })
+
+  test('đếm bản nháp đã chọn ô mà lý do rỗng hay chỉ khoảng trắng', () => {
+    assert.equal(missingReasonCount([]), 0)
+    assert.equal(
+      missingReasonCount([
+        draft(1, 'F5-31-2-1', ''),
+        draft(2, 'F5-31-3-1', '   '),
+        draft(3, 'F5-31-4-1', 'Ô gợi ý nằm dưới lối xe'),
+        // Chưa chọn ô: chưa phải dòng sửa.
+        draft(4, null, ''),
+      ]),
+      2,
+    )
+    assert.deepEqual(newDraft(7, 4), { orderId: 7, target: null, reason: '', version: 4 })
+  })
+
+  test('dòng phụ dưới "Đã sửa tay": thiếu lý do trước, rồi "đủ lý do" khi đã có dòng sửa tay', () => {
+    assert.deepEqual(reasonNote(1, 2), { kind: 'missing', count: 2 })
+    assert.deepEqual(reasonNote(0, 1), { kind: 'missing', count: 1 })
+    assert.deepEqual(reasonNote(3, 0), { kind: 'complete' })
+    assert.equal(reasonNote(0, 0), null)
+    assert.equal(text('vesselPlans.summary.missingReason'), 'Còn {{count}} dòng sửa thiếu lý do')
+    assert.equal(text('vesselPlans.summary.reasonsComplete'), 'Đã đủ lý do')
+  })
+
+  test('bỏ bản nháp của dòng không còn sửa được, giữ dòng đang gửi; không bỏ gì thì giữ đúng mảng cũ', () => {
+    const items = [
+      { id: 1, ...actionRow('DISCHARGE', 'PENDING_APPROVAL', 'SUGGESTION') },
+      { id: 2, ...actionRow('DISCHARGE', 'RELEASED', 'SUGGESTION') },
+    ]
+    const drafts = [draft(1, null, ''), draft(2, null, ''), draft(3, null, '')]
+    assert.deepEqual(keepEditableDrafts(drafts, 'PENDING_APPROVAL', items, new Set()), [drafts[0]])
+    assert.deepEqual(keepEditableDrafts(drafts, 'PENDING_APPROVAL', items, new Set([3])), [drafts[0], drafts[2]])
+    assert.deepEqual(keepEditableDrafts(drafts, 'COMPUTING', items, new Set()), [])
+    const kept = [drafts[0]]
+    assert.equal(keepEditableDrafts(kept, 'PENDING_APPROVAL', items, new Set()), kept)
+  })
+
+  test('bản nháp giữ version lúc mở qua poll (dòng đổi version), qua prune và qua lần panel báo ô/lý do; "Tải lại" mới nhận version mới', () => {
+    const opened = [newDraft(1, 3)]
+    // Poll trả dòng đã bị người khác sửa (version 5): prune giữ nguyên bản nháp, version vẫn 3.
+    const polled = [{ id: 1, version: 5, ...actionRow('DISCHARGE', 'PENDING_APPROVAL', 'MANUAL') }]
+    const pruned = keepEditableDrafts(opened, 'PENDING_APPROVAL', polled, new Set())
+    assert.equal(pruned, opened)
+    assert.equal(pruned[0].version, 3)
+    // Panel báo ô và lý do: version vẫn 3 (lần lưu gửi 3, máy chủ trả 409 STALE_VERSION thay vì ghi đè).
+    const updated = updateDraft(pruned, { orderId: 1, target: 'F5-31-2-1', reason: 'Sát lối đi' })
+    assert.deepEqual(updated, [{ orderId: 1, target: 'F5-31-2-1', reason: 'Sát lối đi', version: 3 }])
+    assert.equal(updateDraft(updated, { orderId: 1, target: 'F5-31-2-1', reason: 'Sát lối đi' }), updated)
+    assert.equal(updateDraft(updated, { orderId: 9, target: null, reason: '' }), updated)
+    // "Tải lại": nhận version mới, giữ ô và lý do.
+    const reloaded = adoptVersion(updated, 1, 5)
+    assert.deepEqual(reloaded, [{ orderId: 1, target: 'F5-31-2-1', reason: 'Sát lối đi', version: 5 }])
+    assert.equal(adoptVersion(reloaded, 1, 5), reloaded)
+    assert.equal(adoptVersion(reloaded, 9, 7), reloaded)
+  })
+})
+
+describe('bộ chọn ô của "Sửa dòng"', () => {
+  const slotOf = (block_code: string, bay: number) => ({ block_code, bay })
+
+  test('mở ở ô đích của dòng; chưa có ô thì ô đích của dòng khác; không dòng nào có ô thì block đầu tiên, bay 1', () => {
+    const own = { id: 1, target: slotOf('F6', 12) }
+    const none = { id: 2, target: null }
+    const other = { id: 3, target: slotOf('F5', 31) }
+    assert.deepEqual(pickerStartOf(own, [own, none, other], 'A1'), { block: 'F6', bay: 12 })
+    assert.deepEqual(pickerStartOf(none, [none, other, own], 'A1'), { block: 'F5', bay: 31 })
+    assert.deepEqual(pickerStartOf(none, [none], 'A1'), { block: 'A1', bay: 1 })
+    assert.equal(pickerStartOf(none, [none], null), null)
+    assert.equal(needsBlockList([none]), true)
+    assert.equal(needsBlockList([none, other]), false)
+  })
+})
+
+describe('lỗi của sửa dòng, tính lại, hủy', () => {
+  const error = (status: number | null, code: string, fields: Record<string, string[]> = {}) => ({ status, code, fields })
+
+  test('sửa dòng: ô, dữ liệu cũ, lý do, mã ô sai, dòng không còn', () => {
+    assert.equal(planActionFailure(error(401, 'NOT_AUTHENTICATED'), 'item'), 'signIn')
+    assert.equal(planActionFailure(error(null, 'NETWORK_ERROR'), 'item'), 'retry')
+    assert.equal(planActionFailure(error(503, 'SERVER_ERROR'), 'item'), 'retry')
+    assert.equal(planActionFailure(error(422, 'REASON_REQUIRED'), 'item'), 'reason')
+    assert.equal(planActionFailure(error(422, 'VALIDATION_ERROR', { reason: ['Tối đa 500 ký tự.'] }), 'item'), 'reason')
+    assert.equal(planActionFailure(error(422, 'VALIDATION_ERROR', { target: ['Mã ô sai dạng.'] }), 'item'), 'target')
+    assert.equal(planActionFailure(error(409, 'SLOT_TAKEN'), 'item'), 'slot')
+    assert.equal(planActionFailure(error(409, 'HC_VIOLATION'), 'item'), 'slot')
+    assert.equal(planActionFailure(error(409, 'ORDER_BLOCKED'), 'item'), 'blocked')
+    assert.equal(planActionFailure(error(409, 'STALE_VERSION'), 'item'), 'stale')
+    assert.equal(planActionFailure(error(409, 'INVALID_TRANSITION'), 'item'), 'stale')
+    assert.equal(planActionFailure(error(404, 'NOT_FOUND'), 'item'), 'other')
+    assert.equal(planActionFailure(error(403, 'FORBIDDEN'), 'item'), 'other')
+  })
+
+  test('tính lại và hủy: mọi 409 là dữ liệu cũ (kèm "Tải lại"); thiếu lý do hủy hiện ở ô lý do', () => {
+    assert.equal(planActionFailure(error(409, 'INVALID_TRANSITION'), 'plan'), 'stale')
+    assert.equal(planActionFailure(error(409, 'CONFLICT_RETRY'), 'plan'), 'stale')
+    assert.equal(planActionFailure(error(422, 'REASON_REQUIRED'), 'plan'), 'reason')
+    assert.equal(planActionFailure(error(404, 'NOT_FOUND'), 'plan'), 'other')
+  })
+
+  test('bộ chọn ô của dòng không dùng được nữa: 404 hay 409 INVALID_TRANSITION', () => {
+    assert.equal(isPlanItemGone({ status: 404, code: 'NOT_FOUND' }), true)
+    assert.equal(isPlanItemGone({ status: 409, code: 'INVALID_TRANSITION' }), true)
+    assert.equal(isPlanItemGone({ status: 422, code: 'VALIDATION_ERROR' }), false)
+  })
+})
+
+describe('nhãn nhật ký của story 6.3', () => {
+  test('ba action mới có nhãn tiếng Việt', () => {
+    assert.equal(text('audit.actions.VESSEL_PLAN_RECOMPUTE'), 'Yêu cầu tính lại kế hoạch tàu')
+    assert.equal(text('audit.actions.VESSEL_PLAN_CANCEL'), 'Hủy kế hoạch tàu')
+    assert.equal(text('audit.actions.WORK_ORDER_PLAN_TARGET'), 'Đổi ô đích theo kế hoạch')
   })
 })

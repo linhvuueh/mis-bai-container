@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ChevronLeft, Map as MapIcon } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { ChevronLeft, Map as MapIcon, TriangleAlert } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getVesselPlan, type VesselPlanDetailOut, type VesselPlanItemOut } from '@/client'
@@ -11,14 +11,23 @@ import { Chip } from '@/components/ui/chip'
 import { DataTable, type DataTableColumn } from '@/components/ui/data-table'
 import { Freshness } from '@/components/ui/freshness'
 import { LoadError } from '@/components/ui/load-error'
+import { useToast } from '@/components/ui/toast'
 import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS, screenWidth } from '@/features/shell/screens'
-import { forgetPlanForMap, vesselPlanKeys } from '@/features/vessel-plans/queries'
+import { CancelPlanPanel, EditRowPanel, RecomputeAction } from '@/features/vessel-plans/plan-actions'
+import { usePlanDrafts, type PlanDrafts } from '@/features/vessel-plans/plan-drafts'
+import { forgetPlanForMap, refreshAfterPlanWrite, reloadPlan, reloadPlanData, vesselPlanKeys } from '@/features/vessel-plans/queries'
 import {
+  canCancelPlan,
+  canDo,
+  canEditRow,
+  canRecomputePlan,
   isPlanFinal,
   isPlanHighlightable,
   mapBlock,
+  missingReasonCount,
   planStatusChip,
+  reasonNote,
   type PlanStatusFilter,
 } from '@/features/vessel-plans/rules'
 import { sourceChip, statusChip } from '@/features/work-orders/queue'
@@ -32,7 +41,7 @@ import { useServerNow } from '@/lib/server-clock'
 
 // D3 · Kế hoạch tàu, chi tiết (/ke-hoach-tau/<mã KH>; FR-12(a), FR-10, UX-DR8/24/52/53/54; story 6.2 phần
 // B), trang con của D3. Câu hỏi chính (EXPERIENCE.md): duyệt được cả lô chưa, dòng nào cần sửa? Khối lớn
-// nhất là bảng lệnh. Chỉ xem: sửa dòng, tính lại, hủy, duyệt ở story 6.3/6.4.
+// nhất là bảng lệnh. Sửa dòng, tính lại, hủy ở story 6.3 phần B (xem dưới); duyệt ở story 6.4.
 //
 // - Đầu trang: mã (h1 `font-mono`), chuyến, trạng thái. Đang COMPUTING: chip `in-progress` "Đang tạo gợi ý
 //   vị trí…" kèm dòng "Tối đa 120 giây"; quá hạn job (`job_deadline` trước giờ máy chủ) thì dòng đổi thành
@@ -50,6 +59,26 @@ import { useServerNow } from '@/lib/server-clock'
 //   đích nhất, `?ke-hoach=<mã>` để D2 tô các bay và ô giữ chỗ của kế hoạch. Bấm thì bỏ bản kế hoạch D2 đã
 //   đọc trước đó, để D2 đọc bản mới.
 // - 404: "Không tìm thấy kế hoạch này." kèm link về danh sách. Lỗi khác lần đầu: câu lỗi kèm "Thử lại".
+//
+// Thao tác (story 6.3 phần B; panel và nút ở plan-actions.tsx), mỗi nút chỉ hiện khi `me.permissions` có
+// đúng operation id của nó:
+// - "Sửa dòng" (`retarget_vessel_plan_item`): cột "Thao tác" cuối bảng, chỉ ở dòng dỡ chờ duyệt của kế
+//   hoạch chờ duyệt; bấm mở panel ngay dưới dòng (bấm lại thì đóng), mở được nhiều dòng cùng lúc. Mỗi panel
+//   đang mở là một bản nháp (plan-drafts.ts) giữ ở màn: poll không xóa; dòng không còn sửa được thì panel
+//   đóng (trừ khi đang gửi).
+// - Thanh tóm tắt: dưới "Đã sửa tay" thêm "Còn n dòng sửa thiếu lý do" (bản nháp đã chọn ô mà lý do
+//   trống), không thiếu mà đã có dòng sửa tay thì "đủ lý do".
+// - Vùng thao tác đầu trang: "Yêu cầu tính lại" (`recompute_vessel_plan`, kế hoạch chờ duyệt) và "Hủy kế
+//   hoạch" (`cancel_vessel_plan`, kế hoạch đang tạo gợi ý hay chờ duyệt; mở panel xác nhận ngay dưới đầu
+//   trang).
+// - Mỗi lúc một thao tác ghi: đang gửi tính lại, hủy hay lưu một dòng (và sau khi tính lại/hủy thành công,
+//   tới khi đọc lại xong) thì mọi nút thao tác khác `aria-disabled`, bấm không làm gì.
+// - Lưu dòng gửi `version` ghi lúc mở panel (bản nháp), nên dòng bị người khác sửa trong lúc mở thì máy chủ
+//   trả 409 STALE_VERSION; "Tải lại" nhận `version` mới.
+// - Panel đóng vì kế hoạch hay dòng đã đổi (không do người dùng): một toast nói lý do. Panel đang gửi thì
+//   giữ tới khi có phản hồi.
+// - Sau mỗi lần ghi: toast, làm mới D3, D2 (bỏ bản tô kế hoạch, đọc lại ô giữ chỗ) và D1
+//   (`refreshAfterPlanWrite`). Tính lại/hủy xong thì focus về vùng thông tin kế hoạch (nút vừa bấm sắp mất).
 
 export function VesselPlanDetailScreen({ me, code, filter }: { me: Me; code: string; filter: PlanStatusFilter | undefined }) {
   const { t } = useTranslation()
@@ -83,6 +112,7 @@ export function VesselPlanDetailScreen({ me, code, filter }: { me: Me; code: str
         </div>
       ) : plan.data ? (
         <PlanDetail
+          me={me}
           plan={plan.data}
           freshness={
             <Freshness
@@ -118,19 +148,126 @@ function BackLink({ filter }: { filter: PlanStatusFilter | undefined }) {
   )
 }
 
-function PlanDetail({ plan, freshness }: { plan: VesselPlanDetailOut; freshness: ReactNode }) {
+/** id của nút "Sửa dòng" (trả focus về đây khi panel đóng) và của panel dưới dòng (`aria-controls`). */
+function editOpenerId(orderId: number): string {
+  return `ke-hoach-${orderId}-sua`
+}
+
+function editPanelId(orderId: number): string {
+  return `ke-hoach-${orderId}-sua-khoi`
+}
+
+const CANCEL_OPENER_ID = 'ke-hoach-huy'
+const CANCEL_PANEL_ID = 'ke-hoach-huy-khoi'
+
+function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut; freshness: ReactNode }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const toast = useToast()
   const now = useServerNow()
+  const headerRef = useRef<HTMLElement>(null)
   const computing = plan.status === 'COMPUTING'
   const deadline = plan.job_deadline ? Date.parse(plan.job_deadline) : Number.NaN
   const overdue = computing && Number.isFinite(deadline) && deadline < now
   const block = isPlanHighlightable(plan.status) ? mapBlock(plan.items) : null
 
+  const showRecompute = canDo(me.permissions, 'recompute') && canRecomputePlan(plan.status)
+  const showCancel = canDo(me.permissions, 'cancel') && canCancelPlan(plan.status)
+  const canEdit = canDo(me.permissions, 'retarget')
+
+  // Câu báo người dùng vì sao panel tự đóng (kế hoạch hay dòng đã đổi); toast ở effect dưới (không gọi toast
+  // lúc render). `seq` tăng mỗi lần.
+  const [notice, setNotice] = useState<{ text: string; seq: number } | null>(null)
+  const shownNotice = useRef(0)
+  useEffect(() => {
+    if (notice === null || notice.seq === shownNotice.current) return
+    shownNotice.current = notice.seq
+    toast(notice.text)
+  }, [notice, toast])
+  function announce(text: string) {
+    setNotice((previous) => ({ text, seq: (previous?.seq ?? 0) + 1 }))
+  }
+
+  // Bản nháp "Sửa dòng": dòng không còn sửa được (kế hoạch hết chờ duyệt, dòng đã đổi) thì bỏ, trừ dòng
+  // đang gửi; báo một câu.
+  const drafts = usePlanDrafts()
+  const dropped = drafts.prune(plan.status, plan.items)
+  if (dropped.length > 0) {
+    const codes = dropped.map((id) => plan.items.find((item) => item.id === id)?.code ?? `#${id}`)
+    announce(t('vesselPlans.actions.retarget.dropped', { code: codes.join(', ') }))
+  }
+
+  // Panel "Hủy kế hoạch": kế hoạch không còn hủy được (đã duyệt, đã hủy ở nơi khác) thì đóng, trừ khi đang
+  // gửi; báo một câu.
+  const [cancelOpen, setCancelOpen] = useState(false)
+  const [cancelPending, setCancelPending] = useState(false)
+  const [recomputePending, setRecomputePending] = useState(false)
+  if (cancelOpen && !showCancel && !cancelPending) {
+    setCancelOpen(false)
+    announce(t('vesselPlans.actions.cancel.planChanged'))
+  }
+
+  // Tính lại/hủy vừa xong mà chi tiết chưa đọc lại: vẫn khóa (bấm lại lúc này chỉ nhận 409).
+  const [settling, setSettling] = useState(0)
+  // Một thao tác ghi đang chạy: mọi nút thao tác khác khóa.
+  const writing = drafts.pending.size > 0 || recomputePending || cancelPending || settling > 0
+
+  const code = plan.code
+  const afterWrite = useCallback(
+    (text: string) => {
+      toast(text)
+      void refreshAfterPlanWrite(queryClient, code)
+    },
+    [toast, queryClient, code],
+  )
+  /** Sau tính lại/hủy: nút vừa bấm sắp mất, focus về vùng thông tin kế hoạch; khóa tới khi đọc lại xong. */
+  function afterPlanWrite(text: string) {
+    headerRef.current?.focus()
+    toast(text)
+    setSettling((value) => value + 1)
+    void refreshAfterPlanWrite(queryClient, code).finally(() => setSettling((value) => value - 1))
+  }
+  const reloadDetail = useCallback(() => void reloadPlan(queryClient, code), [queryClient, code])
+  const { adoptVersion } = drafts
+  /** "Tải lại" của panel dòng: đọc lại chi tiết, bản nháp nhận `version` mới của dòng. */
+  const reloadRow = useCallback(
+    async (orderId: number) => {
+      const fresh = await reloadPlanData(queryClient, code)
+      if (fresh === null) return false
+      const row = fresh.items.find((item) => item.id === orderId)
+      if (row) adoptVersion(orderId, row.version)
+      return true
+    },
+    [queryClient, code, adoptVersion],
+  )
+
+  function closeEdit(orderId: number) {
+    // Panel (đang có focus) sắp biến mất: focus về nút "Sửa dòng" của dòng.
+    document.getElementById(editOpenerId(orderId))?.focus()
+    drafts.close(orderId)
+  }
+
+  function toggleEdit(row: VesselPlanItemOut) {
+    if (writing) return
+    if (drafts.isOpen(row.id)) closeEdit(row.id)
+    else drafts.open(row.id, row.version)
+  }
+
+  function closeCancel() {
+    document.getElementById(CANCEL_OPENER_ID)?.focus()
+    setCancelOpen(false)
+  }
+
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-        <section aria-label={t('vesselPlans.detail.headerLabel')} className="flex flex-col items-start gap-2">
+        <section
+          ref={headerRef}
+          tabIndex={-1}
+          aria-label={t('vesselPlans.detail.headerLabel')}
+          data-slot="plan-header"
+          className="flex flex-col items-start gap-2 rounded-sm focus-visible:outline-offset-4"
+        >
           <p data-slot="plan-visit" className="body font-medium text-ink">
             {t('vesselPlans.detail.visit', { visit: plan.visit_code })}
           </p>
@@ -147,24 +284,80 @@ function PlanDetail({ plan, freshness }: { plan: VesselPlanDetailOut; freshness:
             </span>
           )}
         </section>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          {freshness}
-          {block !== null && (
-            <Button asChild variant="secondary" size="row">
-              <Link
-                to="/bai/$code"
-                params={{ code: block }}
-                search={{ 'ke-hoach': plan.code }}
-                data-slot="plan-map-link"
-                onClick={() => forgetPlanForMap(queryClient, plan.code)}
-              >
-                <MapIcon aria-hidden="true" className="size-4" />
-                {t('vesselPlans.detail.viewOnMap')}
-              </Link>
-            </Button>
+        <div className="flex flex-col items-end gap-y-2">
+          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-2">
+            {freshness}
+            {block !== null && (
+              <Button asChild variant="secondary" size="row">
+                <Link
+                  to="/bai/$code"
+                  params={{ code: block }}
+                  search={{ 'ke-hoach': plan.code }}
+                  data-slot="plan-map-link"
+                  onClick={() => forgetPlanForMap(queryClient, plan.code)}
+                >
+                  <MapIcon aria-hidden="true" className="size-4" />
+                  {t('vesselPlans.detail.viewOnMap')}
+                </Link>
+              </Button>
+            )}
+          </div>
+          {(showRecompute || showCancel) && (
+            <div
+              role="group"
+              aria-label={t('vesselPlans.actions.headerLabel')}
+              data-slot="plan-actions"
+              className="flex flex-wrap items-start justify-end gap-x-3 gap-y-2"
+            >
+              {showRecompute && (
+                <RecomputeAction
+                  plan={plan}
+                  draftCount={drafts.drafts.length}
+                  locked={writing}
+                  onDone={afterPlanWrite}
+                  onStale={reloadDetail}
+                  onPendingChange={setRecomputePending}
+                />
+              )}
+              {showCancel && (
+                <Button
+                  id={CANCEL_OPENER_ID}
+                  type="button"
+                  variant="secondary"
+                  size="row"
+                  data-slot="plan-cancel-open"
+                  aria-expanded={cancelOpen}
+                  aria-controls={cancelOpen ? CANCEL_PANEL_ID : undefined}
+                  aria-disabled={writing || undefined}
+                  onClick={() => {
+                    if (writing) return
+                    if (cancelOpen) closeCancel()
+                    else setCancelOpen(true)
+                  }}
+                >
+                  {t('vesselPlans.actions.cancel.open')}
+                </Button>
+              )}
+            </div>
           )}
         </div>
       </div>
+
+      {cancelOpen && (
+        <CancelPlanPanel
+          id={CANCEL_PANEL_ID}
+          plan={plan}
+          locked={writing}
+          onClose={closeCancel}
+          onDone={(text) => {
+            setCancelOpen(false)
+            drafts.clear()
+            afterPlanWrite(text)
+          }}
+          onStale={reloadDetail}
+          onPendingChange={setCancelPending}
+        />
+      )}
 
       {plan.fallback_used && (
         <Banner variant="info" data-slot="plan-fallback">
@@ -172,17 +365,39 @@ function PlanDetail({ plan, freshness }: { plan: VesselPlanDetailOut; freshness:
         </Banner>
       )}
 
-      <SummaryBar plan={plan} />
+      <SummaryBar plan={plan} missing={missingReasonCount(drafts.drafts)} />
 
-      <ItemsTable items={plan.items} />
+      <ItemsTable
+        planCode={plan.code}
+        items={plan.items}
+        edit={
+          canEdit
+            ? {
+                drafts,
+                locked: writing,
+                editable: (row) => canEditRow(plan.status, row),
+                onToggle: toggleEdit,
+                onClose: closeEdit,
+                onDone: (orderId, text) => {
+                  document.getElementById(editOpenerId(orderId))?.focus()
+                  drafts.close(orderId)
+                  afterWrite(text)
+                },
+                onStale: reloadDetail,
+                onReload: reloadRow,
+              }
+            : undefined
+        }
+      />
     </div>
   )
 }
 
-/** Thanh tóm tắt (EXPERIENCE.md "Thanh tóm tắt duyệt"): số lệnh, số dòng sửa tay, số dòng dự phòng, số
- *  cảnh báo. */
-function SummaryBar({ plan }: { plan: VesselPlanDetailOut }) {
+/** Thanh tóm tắt (EXPERIENCE.md "Thanh tóm tắt duyệt"): số lệnh, số dòng sửa tay (kèm còn bao nhiêu dòng
+ *  sửa thiếu lý do, hay "Đã đủ lý do"), số dòng dự phòng, số cảnh báo. */
+function SummaryBar({ plan, missing }: { plan: VesselPlanDetailOut; missing: number }) {
   const { t } = useTranslation()
+  const note = reasonNote(plan.summary.edited_count, missing)
   const items = [
     { key: 'orders', term: t('vesselPlans.summary.orders'), value: plan.summary.order_count },
     { key: 'edited', term: t('vesselPlans.summary.edited'), value: plan.summary.edited_count },
@@ -195,7 +410,29 @@ function SummaryBar({ plan }: { plan: VesselPlanDetailOut }) {
         {items.map((item) => (
           <div key={item.key} data-slot={`summary-${item.key}`} className="flex flex-col">
             <dt className="label text-muted-foreground">{item.term}</dt>
-            <dd className="body font-medium text-ink tabular-nums">{formatInteger(item.value)}</dd>
+            <dd data-slot="summary-value" className="body font-medium text-ink tabular-nums">
+              {formatInteger(item.value)}
+            </dd>
+            {item.key === 'edited' && note !== null && (
+              <dd
+                data-slot="summary-reasons"
+                data-state={note.kind}
+                className={
+                  note.kind === 'missing'
+                    ? 'body-sm flex items-start gap-1.5 font-medium text-status-warning-text'
+                    : 'body-sm text-slate'
+                }
+              >
+                {note.kind === 'missing' ? (
+                  <>
+                    <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                    <span>{t('vesselPlans.summary.missingReason', { count: formatInteger(note.count) })}</span>
+                  </>
+                ) : (
+                  t('vesselPlans.summary.reasonsComplete')
+                )}
+              </dd>
+            )}
           </div>
         ))}
       </dl>
@@ -203,7 +440,24 @@ function SummaryBar({ plan }: { plan: VesselPlanDetailOut }) {
   )
 }
 
-function ItemsTable({ items }: { items: readonly VesselPlanItemOut[] }) {
+/** Cột "Thao tác" và panel "Sửa dòng" dưới dòng (người có quyền). Cột chỉ có khi ít nhất một dòng sửa
+ *  được; panel của bản nháp đang mở vẫn hiện (bản nháp đang gửi giữ tới khi có phản hồi, kể cả khi kế
+ *  hoạch vừa hết chờ duyệt). */
+interface ItemsTableEdit {
+  drafts: PlanDrafts
+  /** Một thao tác ghi đang chạy: nút "Sửa dòng" và nút lưu của panel khác khóa. */
+  locked: boolean
+  /** Dòng có nút "Sửa dòng". */
+  editable: (row: VesselPlanItemOut) => boolean
+  onToggle: (row: VesselPlanItemOut) => void
+  onClose: (orderId: number) => void
+  onDone: (orderId: number, toast: string) => void
+  onStale: () => void
+  /** "Tải lại" sau 409 của panel dòng; false khi đọc lỗi. */
+  onReload: (orderId: number) => Promise<boolean>
+}
+
+function ItemsTable({ planCode, items, edit }: { planCode: string; items: readonly VesselPlanItemOut[]; edit?: ItemsTableEdit }) {
   const { t } = useTranslation()
   if (items.length === 0) {
     return (
@@ -212,7 +466,6 @@ function ItemsTable({ items }: { items: readonly VesselPlanItemOut[] }) {
       </p>
     )
   }
-
   const columns: DataTableColumn<VesselPlanItemOut>[] = [
     {
       id: 'code',
@@ -287,6 +540,34 @@ function ItemsTable({ items }: { items: readonly VesselPlanItemOut[] }) {
     },
   ]
 
+  if (edit && items.some(edit.editable)) {
+    columns.push({
+      id: 'actions',
+      header: t('vesselPlans.actions.column'),
+      className: 'whitespace-nowrap [overflow-wrap:normal]',
+      cell: (row) => {
+        if (!edit.editable(row)) return null
+        const open = edit.drafts.isOpen(row.id)
+        return (
+          <Button
+            id={editOpenerId(row.id)}
+            type="button"
+            variant="secondary"
+            size="row"
+            data-slot="item-edit"
+            aria-label={t('vesselPlans.actions.editRowLabel', { code: row.code })}
+            aria-expanded={open}
+            aria-controls={open ? editPanelId(row.id) : undefined}
+            aria-disabled={edit.locked || undefined}
+            onClick={() => edit.onToggle(row)}
+          >
+            {t('vesselPlans.actions.editRow')}
+          </Button>
+        )
+      },
+    })
+  }
+
   return (
     <DataTable
       label={t('vesselPlans.items.tableLabel')}
@@ -295,6 +576,29 @@ function ItemsTable({ items }: { items: readonly VesselPlanItemOut[] }) {
       rowKey={(row) => row.id}
       rowProps={(row) => ({ 'data-order': row.code })}
       minWidthClassName="min-w-240"
+      expandedRow={
+        edit
+          ? (row) => {
+              const draft = edit.drafts.drafts.find((entry) => entry.orderId === row.id)
+              return draft ? (
+                <EditRowPanel
+                  id={editPanelId(row.id)}
+                  planCode={planCode}
+                  row={row}
+                  version={draft.version}
+                  locked={edit.locked}
+                  items={items}
+                  onClose={() => edit.onClose(row.id)}
+                  onDone={(text) => edit.onDone(row.id, text)}
+                  onStale={edit.onStale}
+                  onReload={() => edit.onReload(row.id)}
+                  onDraftChange={edit.drafts.update}
+                  onPendingChange={edit.drafts.setPending}
+                />
+              ) : null
+            }
+          : undefined
+      }
     />
   )
 }

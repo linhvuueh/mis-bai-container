@@ -292,6 +292,12 @@ export function usePolledQueryData<T>(queryKey: QueryKey): T | undefined {
   return query.data?.value
 }
 
+/** Đọc (không hook) dữ liệu đang có của một vùng tự cập nhật, ví dụ ngay sau `refetchQueries` ("Tải lại"
+ *  của D3 cần `version` mới của dòng). Chưa có dữ liệu thì undefined. */
+export function readPolledQueryData<T>(queryClient: QueryClient, queryKey: QueryKey): T | undefined {
+  return queryClient.getQueryData<Stamped<T>>(queryKey)?.value
+}
+
 /** Đặt ngay dữ liệu đang có của một vùng tự cập nhật theo kết quả một thao tác (ví dụ cabin R1 sau
  *  "Bắt đầu"), trước lần đọc lại (`refresh`). Giữ `updatedAt` của lần tải gần nhất: độ mới vẫn là của
  *  lần đọc từ máy chủ. Chưa có dữ liệu thì không làm gì. */
