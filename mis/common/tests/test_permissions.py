@@ -228,6 +228,11 @@ def test_current_rows():
         "get_truck_visit_monitor": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
         "list_vessel_plans": frozenset({Role.DISPATCHER_ADMIN}),
         "get_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
+        "list_plan_item_slots": frozenset({Role.DISPATCHER_ADMIN}),
+        "check_plan_item_slot": frozenset({Role.DISPATCHER_ADMIN}),
+        "retarget_vessel_plan_item": frozenset({Role.DISPATCHER_ADMIN}),
+        "recompute_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
+        "cancel_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -949,6 +954,41 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "/api/vessel-plans/KH-999999",
         None,
         HTTPStatus.NOT_FOUND,
+    ),
+    # Sửa dòng, tính lại, hủy kế hoạch (story 6.3 phần A). Bộ chọn ô của mã không có:
+    # 404 (chỉ đọc). POST không gửi Idempotency-Key: 422, không ghi gì.
+    "list_plan_item_slots": (
+        "get",
+        "/api/vessel-plans/KH-999999/items/999999999/target-slots?block=F5&bay=31",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    "check_plan_item_slot": (
+        "get",
+        (
+            "/api/vessel-plans/KH-999999/items/999999999/target-slots/check"
+            "?slot=F5-31-1-1"
+        ),
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    "retarget_vessel_plan_item": (
+        "post",
+        "/api/vessel-plans/KH-999999/items/999999999/retarget",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "recompute_vessel_plan": (
+        "post",
+        "/api/vessel-plans/KH-999999/recompute",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "cancel_vessel_plan": (
+        "post",
+        "/api/vessel-plans/KH-999999/cancel",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
 }
 

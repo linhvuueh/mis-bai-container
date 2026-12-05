@@ -5067,6 +5067,93 @@
         "title": "PlanAttentionItemOut",
         "type": "object"
       },
+      "PlanCancelIn": {
+        "description": "Hủy kế hoạch. Bắt buộc lý do.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.",
+            "title": "Reason"
+          }
+        },
+        "title": "PlanCancelIn",
+        "type": "object"
+      },
+      "PlanItemSlotsOut": {
+        "description": "Mọi ô của một bay (mọi row, mọi tier tới số tier của block), sắp theo row rồi\ntier, làm ô đích cho một dòng dỡ của kế hoạch. Container còn trên tàu nên không có\nô nguồn.",
+        "properties": {
+          "bay": {
+            "title": "Bay",
+            "type": "integer"
+          },
+          "block_code": {
+            "title": "Block Code",
+            "type": "string"
+          },
+          "container": {
+            "$ref": "#/components/schemas/WorkOrderContainerOut"
+          },
+          "rows": {
+            "description": "Số row của bố cục.",
+            "title": "Rows",
+            "type": "integer"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/TransferSlotOut"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "tier_limit": {
+            "description": "Giới hạn tier; ô vượt giới hạn không đạt (HC-3).",
+            "title": "Tier Limit",
+            "type": "integer"
+          },
+          "tiers": {
+            "description": "Số tier của bố cục.",
+            "title": "Tiers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "container",
+          "block_code",
+          "bay",
+          "rows",
+          "tiers",
+          "tier_limit",
+          "slots"
+        ],
+        "title": "PlanItemSlotsOut",
+        "type": "object"
+      },
+      "PlanRecomputeIn": {
+        "description": "Yêu cầu tính lại kế hoạch. Lý do không bắt buộc.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do, không bắt buộc, tối đa 500 ký tự. Ghi vào nhật ký kiểm toán.",
+            "title": "Reason"
+          }
+        },
+        "title": "PlanRecomputeIn",
+        "type": "object"
+      },
       "PlanStatus": {
         "description": "Trạng thái kế hoạch tàu (bảng VesselPlan của spine).",
         "enum": [
@@ -6995,6 +7082,11 @@
       "VesselPlanDetailOut": {
         "description": "Chi tiết kế hoạch tàu: phần đầu như dòng danh sách, kèm tóm tắt và các lệnh.",
         "properties": {
+          "cancel_count": {
+            "description": "Số lệnh sẽ bị hủy nếu hủy kế hoạch lúc này (lệnh chưa bắt đầu: Đang lập, Chờ duyệt, Đã phát hành, Tạm dừng khi chưa làm); 0 khi kế hoạch không còn hủy được.",
+            "title": "Cancel Count",
+            "type": "integer"
+          },
           "code": {
             "description": "Mã kế hoạch, vd. KH-000012.",
             "title": "Code",
@@ -7080,7 +7172,8 @@
           "job_deadline",
           "fallback_used",
           "summary",
-          "items"
+          "items",
+          "cancel_count"
         ],
         "title": "VesselPlanDetailOut",
         "type": "object"
@@ -7167,6 +7260,11 @@
               }
             ],
             "description": "Nguồn ô đích: SUGGESTION (bộ tối ưu, MIP), FALLBACK (luật dự phòng), MANUAL (sửa tay); null khi không có ô đích."
+          },
+          "version": {
+            "description": "Phiên bản của lệnh; sửa dòng gửi lại giá trị này (lệch thì 409 STALE_VERSION).",
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
@@ -7179,7 +7277,8 @@
           "status_label",
           "target",
           "target_source",
-          "issue"
+          "issue",
+          "version"
         ],
         "title": "VesselPlanItemOut",
         "type": "object"
@@ -11590,6 +11689,333 @@
           }
         ],
         "summary": "Get Vessel Plan",
+        "tags": [
+          "vessel-plans"
+        ]
+      }
+    },
+    "/api/vessel-plans/{code}/cancel": {
+      "post": {
+        "description": "Hủy kế hoạch Đang tạo gợi ý hoặc Chờ duyệt, kèm lý do. Các lệnh chưa bắt đầu\n(Đang lập, Chờ duyệt, Đã phát hành, Tạm dừng khi chưa làm) bị hủy và nhả ô giữ chỗ;\nlệnh Đang làm giữ nguyên. Trả 200 kèm chi tiết kế hoạch (Đã hủy); ghi nhật ký cho\nkế hoạch và từng lệnh kèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có kế\nhoạch: 404. Kế hoạch đã duyệt, đã hủy hoặc đã thay thế: 409 INVALID_TRANSITION.",
+        "operationId": "cancel_vessel_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanCancelIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VesselPlanDetailOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Cancel Vessel Plan",
+        "tags": [
+          "vessel-plans"
+        ]
+      }
+    },
+    "/api/vessel-plans/{code}/items/{order_id}/retarget": {
+      "post": {
+        "description": "Sửa ô đích của một dòng dỡ trong kế hoạch Chờ duyệt, kèm `version` và lý do. Ô\ngiữ chỗ chuyển sang ô mới; nguồn ô thành MANUAL (lần tính lại sau không đổi ô của\ndòng này); cảnh báo \"không còn ô hợp lệ\" của dòng được gỡ. Trả 200 kèm dòng; ghi\nnhật ký kèm lý do và mã kế hoạch.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422\nở `target`. Không có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404.\nKế hoạch không Chờ duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409\nINVALID_TRANSITION. `version` cũ: 409 STALE_VERSION. Ô vừa bị giữ: 409 SLOT_TAKEN.\nVi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang tạm dừng:\n409 ORDER_BLOCKED.",
+        "operationId": "retarget_vessel_plan_item",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetargetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VesselPlanItemOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Retarget Vessel Plan Item",
+        "tags": [
+          "vessel-plans"
+        ]
+      }
+    },
+    "/api/vessel-plans/{code}/items/{order_id}/target-slots": {
+      "get": {
+        "description": "Bộ chọn ô của dòng dỡ trong kế hoạch tàu: đánh giá mọi ô của một bay làm ô đích\nmới cho dòng (container còn trên tàu, không có ô nguồn). Ô giữ chỗ của chính lệnh\ncoi như trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.\n\nKhông có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404. Kế hoạch\nkhông Chờ duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.\nBlock không có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.",
+        "operationId": "list_plan_item_slots",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Mã block muốn xem (không phân biệt hoa thường, vd. F6). Không có trong bãi: 422 ở `block`.",
+            "in": "query",
+            "name": "block",
+            "required": true,
+            "schema": {
+              "description": "Mã block muốn xem (không phân biệt hoa thường, vd. F6). Không có trong bãi: 422 ở `block`.",
+              "maxLength": 10,
+              "minLength": 1,
+              "title": "Block",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.",
+            "in": "query",
+            "name": "bay",
+            "required": true,
+            "schema": {
+              "description": "Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.",
+              "maximum": 99,
+              "minimum": 1,
+              "title": "Bay",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanItemSlotsOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Plan Item Slots",
+        "tags": [
+          "vessel-plans"
+        ]
+      }
+    },
+    "/api/vessel-plans/{code}/items/{order_id}/target-slots/check": {
+      "get": {
+        "description": "Đánh giá một mã ô gõ tay như một ô của bộ chọn ô dòng kế hoạch. Chỉ đọc.\n\nMã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không\ncó kế hoạch hay lệnh của kế hoạch: 404. Kế hoạch không Chờ duyệt, hoặc dòng không\nphải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.",
+        "operationId": "check_plan_item_slot",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.",
+            "in": "query",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "description": "Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.",
+              "maxLength": 32,
+              "title": "Slot",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TransferSlotOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Check Plan Item Slot",
+        "tags": [
+          "vessel-plans"
+        ]
+      }
+    },
+    "/api/vessel-plans/{code}/recompute": {
+      "post": {
+        "description": "Yêu cầu tính lại kế hoạch Chờ duyệt: các dòng dỡ không sửa tay nhả ô giữ chỗ và\nđược gợi ý lại bằng một job mới; dòng sửa tay giữ nguyên. Kế hoạch sang Đang tạo\ngợi ý (COMPUTING) tới khi job áp dụng xong. Lý do không bắt buộc. Trả 200 kèm chi\ntiết kế hoạch; ghi nhật ký.\n\nBắt buộc header `Idempotency-Key`. Lý do quá 500 ký tự: 422 ở `reason`. Không có kế\nhoạch: 404. Kế hoạch không Chờ duyệt, hoặc không có dòng nào để tính lại (mọi dòng\ndỡ đã sửa tay, hay kế hoạch chỉ có lệnh xếp): 409 INVALID_TRANSITION.",
+        "operationId": "recompute_vessel_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanRecomputeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VesselPlanDetailOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Recompute Vessel Plan",
         "tags": [
           "vessel-plans"
         ]

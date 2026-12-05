@@ -231,6 +231,13 @@ PERMISSIONS: dict[str, Rule] = {
     # độ/Quản trị. Quản lý không có D3.
     "list_vessel_plans": frozenset({Role.DISPATCHER_ADMIN}),
     "get_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-14 (story 6.3 phần A): bộ chọn ô và sửa ô đích của dòng dỡ, tính lại, hủy kế
+    # hoạch tàu, chỉ Điều độ/Quản trị.
+    "list_plan_item_slots": frozenset({Role.DISPATCHER_ADMIN}),
+    "check_plan_item_slot": frozenset({Role.DISPATCHER_ADMIN}),
+    "retarget_vessel_plan_item": frozenset({Role.DISPATCHER_ADMIN}),
+    "recompute_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
+    "cancel_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

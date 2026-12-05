@@ -696,3 +696,74 @@ def test_a_job_of_another_kind_is_a_value_error(voyage):
         services.apply_vessel_plan_job(single.id, plan.pk)
 
     assert OptimizationJob.objects.get(pk=single.id).applied_at is None
+
+
+# ---------------------------------------------------------------------------
+# Dòng `PENDING_APPROVAL` của lần tính lại (story 6.3 phần A).
+# ---------------------------------------------------------------------------
+
+
+def test_recomputed_pending_rows_take_mip_slots_without_a_status_change(voyage):
+    """Dòng `PENDING_APPROVAL` không ô của job hiện hành (sau tính lại) nhận ô MIP qua
+    `_set_target` (reserve kiểm HC), không chuyển trạng thái, `version` + 1; dòng sửa
+    tay (không còn `current_job_id`) không bị ghi đè."""
+    first, second = boxes(voyage, 1, 2)
+    plan = make_plan(voyage, [first, second])
+    apply_plan(plan, expire_job(plan))
+    actor = user_actor(UserFactory.create(role=Role.DISPATCHER_ADMIN))
+    head, tail = plan_orders(plan)
+    services.retarget_vessel_plan_item(
+        actor,
+        plan.code,
+        tail.pk,
+        target="F8-3-1-1",
+        version=tail.version,
+        reason="Đổi ô",
+    )
+    services.recompute_vessel_plan(actor, plan.code)
+    head.refresh_from_db()
+    version = head.version
+    # Job mới chỉ hỏi ô cho dòng không sửa tay.
+    job = succeed_job(plan, {first.pk: S("H8-5-2-1")})
+
+    result = apply_plan(plan, job)
+
+    assert result is not None
+    assert (result.placed_count, result.unplaced_count) == (1, 0)
+    head, tail = plan_orders(plan)
+    assert head.status == "PENDING_APPROVAL"
+    assert head.target_source == "SUGGESTION"
+    assert view(head.pk).target == S("H8-5-2-1")
+    assert head.version == version + 1
+    assert head.applied_suggestion_id is not None
+    assert reserved_at("H8-5-2-1").holder_order_id == head.pk
+    assert view(tail.pk).target == S("F8-3-1-1")
+    assert tail.target_source == "MANUAL"
+    assert tail.current_job_id is None
+    plan.refresh_from_db()
+    assert plan.status == "PENDING_APPROVAL"
+    # Chỉ một lần đổi trạng thái (lần áp dụng đầu): dòng chờ duyệt không chuyển lại.
+    assert (
+        AuditEntry.objects.filter(action="WORK_ORDER_STATUS", object_id=head.pk).count()
+        == 1
+    )
+
+
+def test_recomputed_pending_row_without_slot_keeps_its_status(voyage):
+    tiny_import_yard(stack_height=1)
+    plan = make_plan(voyage, boxes(voyage, 1))
+    apply_plan(plan, expire_job(plan))
+    actor = user_actor(UserFactory.create(role=Role.DISPATCHER_ADMIN))
+    services.recompute_vessel_plan(actor, plan.code)
+    create_claim(create_container(stage="IN_YARD", direction="IMPORT"), "F7-1-1-1")
+    [row] = plan_orders(plan)
+
+    result = apply_plan(plan, expire_job(plan))
+
+    assert result is not None
+    assert (result.placed_count, result.unplaced_count) == (0, 1)
+    [after] = plan_orders(plan)
+    assert after.status == "PENDING_APPROVAL"
+    assert after.target_block_id is None
+    assert after.blocked_reason["code"] == "NO_FEASIBLE_SLOT"
+    assert after.version == row.version + 1

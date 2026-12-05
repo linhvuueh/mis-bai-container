@@ -39,6 +39,9 @@ from mis.operations.schemas import IncidentIn
 from mis.operations.schemas import IncidentOut
 from mis.operations.schemas import InventoryCorrectionIn
 from mis.operations.schemas import InventoryCorrectionOut
+from mis.operations.schemas import PlanCancelIn
+from mis.operations.schemas import PlanItemSlotsOut
+from mis.operations.schemas import PlanRecomputeIn
 from mis.operations.schemas import ReassignIn
 from mis.operations.schemas import RetargetIn
 from mis.operations.schemas import RtgBlocksIn
@@ -57,6 +60,7 @@ from mis.operations.schemas import TransferSlotOut
 from mis.operations.schemas import TransferSlotsOut
 from mis.operations.schemas import TransferSlotsQuery
 from mis.operations.schemas import VesselPlanDetailOut
+from mis.operations.schemas import VesselPlanItemOut
 from mis.operations.schemas import VesselPlanListQuery
 from mis.operations.schemas import VesselPlanPageOut
 from mis.operations.schemas import VesselVisitCreateIn
@@ -75,6 +79,8 @@ if TYPE_CHECKING:
     from mis.operations.services import IncidentResult
     from mis.operations.services import InventoryCorrection
     from mis.operations.services import ShiftAssignmentView
+    from mis.operations.services import VesselPlanDetail
+    from mis.operations.services import VesselPlanItem
     from mis.operations.services import WorkOrderSummary
 
 router = Router(tags=["equipment"])
@@ -956,7 +962,7 @@ def correct_inventory(
 
 # ---------------------------------------------------------------------------
 # Kế hoạch tàu D3 (FR-14, AD-13; story 6.2 phần A): danh sách và chi tiết, chỉ Điều
-# độ/Quản trị (ma trận quyền). Sửa dòng, tính lại, hủy, duyệt ở story 6.3/6.4.
+# độ/Quản trị (ma trận quyền). Sửa dòng, tính lại, hủy: story 6.3 (dưới); duyệt ở 6.4.
 # ---------------------------------------------------------------------------
 
 
@@ -990,3 +996,177 @@ def get_vessel_plan(request, code: str):
     hủy theo thứ tự kế hoạch (ô đích, nguồn ô, vấn đề). Không có kế hoạch: 404
     NOT_FOUND. Chỉ đọc; poll (`X-MIS-Poll: 1`) không gia hạn phiên."""
     return services.get_vessel_plan(code)
+
+
+# ---------------------------------------------------------------------------
+# Sửa dòng, tính lại, hủy kế hoạch tàu (FR-14, AD-6, AD-13; story 6.3 phần A): chỉ Điều
+# độ/Quản trị (ma trận quyền). Mọi POST bắt buộc `Idempotency-Key`.
+# ---------------------------------------------------------------------------
+
+
+def _plan_item_body(item: VesselPlanItem) -> dict[str, Any]:
+    """Body JSON của `VesselPlanItemOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return VesselPlanItemOut.model_validate(item).model_dump(mode="json")
+
+
+def _plan_detail_body(detail: VesselPlanDetail) -> dict[str, Any]:
+    """Body JSON của `VesselPlanDetailOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return VesselPlanDetailOut.model_validate(detail).model_dump(mode="json")
+
+
+@router.get(
+    "/vessel-plans/{code}/items/{order_id}/target-slots",
+    response=PlanItemSlotsOut,
+    operation_id="list_plan_item_slots",
+    tags=["vessel-plans"],
+)
+def list_plan_item_slots(
+    request,
+    code: str,
+    order_id: WorkOrderIdPath,
+    query: Query[TargetSlotsQuery],
+):
+    """Bộ chọn ô của dòng dỡ trong kế hoạch tàu: đánh giá mọi ô của một bay làm ô đích
+    mới cho dòng (container còn trên tàu, không có ô nguồn). Ô giữ chỗ của chính lệnh
+    coi như trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.
+
+    Không có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404. Kế hoạch
+    không Chờ duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.
+    Block không có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.
+    """
+    return services.list_plan_item_slots(code, order_id, query.block, query.bay)
+
+
+@router.get(
+    "/vessel-plans/{code}/items/{order_id}/target-slots/check",
+    response=TransferSlotOut,
+    operation_id="check_plan_item_slot",
+    tags=["vessel-plans"],
+)
+def check_plan_item_slot(
+    request,
+    code: str,
+    order_id: WorkOrderIdPath,
+    query: Query[TargetSlotCheckQuery],
+):
+    """Đánh giá một mã ô gõ tay như một ô của bộ chọn ô dòng kế hoạch. Chỉ đọc.
+
+    Mã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không
+    có kế hoạch hay lệnh của kế hoạch: 404. Kế hoạch không Chờ duyệt, hoặc dòng không
+    phải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.
+    """
+    return services.check_plan_item_slot(code, order_id, query.slot)
+
+
+@router.post(
+    "/vessel-plans/{code}/items/{order_id}/retarget",
+    response=VesselPlanItemOut,
+    operation_id="retarget_vessel_plan_item",
+    tags=["vessel-plans"],
+)
+def retarget_vessel_plan_item(
+    request,
+    code: str,
+    order_id: WorkOrderIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: RetargetIn,
+):
+    """Sửa ô đích của một dòng dỡ trong kế hoạch Chờ duyệt, kèm `version` và lý do. Ô
+    giữ chỗ chuyển sang ô mới; nguồn ô thành MANUAL (lần tính lại sau không đổi ô của
+    dòng này); cảnh báo "không còn ô hợp lệ" của dòng được gỡ. Trả 200 kèm dòng; ghi
+    nhật ký kèm lý do và mã kế hoạch.
+
+    Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422
+    ở `target`. Không có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404.
+    Kế hoạch không Chờ duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409
+    INVALID_TRANSITION. `version` cũ: 409 STALE_VERSION. Ô vừa bị giữ: 409 SLOT_TAKEN.
+    Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang tạm dừng:
+    409 ORDER_BLOCKED.
+    """
+    reply = services.retarget_vessel_plan_item.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=order_id,
+            body=_plan_item_body,
+        ),
+        user_actor(request.user),
+        code,
+        order_id,
+        target=payload.target,
+        version=payload.version,
+        reason=payload.reason,
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/vessel-plans/{code}/recompute",
+    response=VesselPlanDetailOut,
+    operation_id="recompute_vessel_plan",
+    tags=["vessel-plans"],
+)
+def recompute_vessel_plan(
+    request,
+    code: str,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: PlanRecomputeIn,
+):
+    """Yêu cầu tính lại kế hoạch Chờ duyệt: các dòng dỡ không sửa tay nhả ô giữ chỗ và
+    được gợi ý lại bằng một job mới; dòng sửa tay giữ nguyên. Kế hoạch sang Đang tạo
+    gợi ý (COMPUTING) tới khi job áp dụng xong. Lý do không bắt buộc. Trả 200 kèm chi
+    tiết kế hoạch; ghi nhật ký.
+
+    Bắt buộc header `Idempotency-Key`. Lý do quá 500 ký tự: 422 ở `reason`. Không có kế
+    hoạch: 404. Kế hoạch không Chờ duyệt, hoặc không có dòng nào để tính lại (mọi dòng
+    dỡ đã sửa tay, hay kế hoạch chỉ có lệnh xếp): 409 INVALID_TRANSITION.
+    """
+    reply = services.recompute_vessel_plan.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=services.vessel_plan_id(code),
+            body=_plan_detail_body,
+        ),
+        user_actor(request.user),
+        code,
+        payload.reason,
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/vessel-plans/{code}/cancel",
+    response=VesselPlanDetailOut,
+    operation_id="cancel_vessel_plan",
+    tags=["vessel-plans"],
+)
+def cancel_vessel_plan(
+    request,
+    code: str,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: PlanCancelIn,
+):
+    """Hủy kế hoạch Đang tạo gợi ý hoặc Chờ duyệt, kèm lý do. Các lệnh chưa bắt đầu
+    (Đang lập, Chờ duyệt, Đã phát hành, Tạm dừng khi chưa làm) bị hủy và nhả ô giữ chỗ;
+    lệnh Đang làm giữ nguyên. Trả 200 kèm chi tiết kế hoạch (Đã hủy); ghi nhật ký cho
+    kế hoạch và từng lệnh kèm lý do.
+
+    Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có kế
+    hoạch: 404. Kế hoạch đã duyệt, đã hủy hoặc đã thay thế: 409 INVALID_TRANSITION.
+    """
+    reply = services.cancel_vessel_plan.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=services.vessel_plan_id(code),
+            body=_plan_detail_body,
+        ),
+        user_actor(request.user),
+        code,
+        payload.reason,
+    )
+    return Status(reply.status, reply.body)

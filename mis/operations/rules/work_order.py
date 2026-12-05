@@ -932,6 +932,18 @@ def released_not_started(
     )
 
 
+def plan_cancellable(
+    current: OrderStatus,
+    suspended_from: OrderStatus | None,
+) -> bool:
+    """Lệnh bị hủy khi kế hoạch tàu của nó bị hủy hay bị thay (AD-6, story 6.3; story
+    6.6 dùng lại): chưa phát hành (`PLANNING`, `PENDING_APPROVAL`), hoặc đã phát hành
+    mà chưa bắt đầu (`released_not_started`: `RELEASED`, `SUSPENDED` từ `RELEASED`).
+    Lệnh `IN_PROGRESS`, tạm dừng khi đang làm, hay đã kết thúc giữ nguyên."""
+    current = OrderStatus(current)
+    return current in UNRELEASED or released_not_started(current, suspended_from)
+
+
 def needs_rtg_recompute(  # noqa: PLR0913 (đủ dữ kiện của một lệnh, gọi bằng tên)
     scope: RtgRecompute,
     *,

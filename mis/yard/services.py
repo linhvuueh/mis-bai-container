@@ -33,7 +33,9 @@ bị đè), `busy_blocks` (block có lệnh chưa xong, cho `BLOCKS_BUSY` của 
 `evaluate_slots`/`evaluate_slot` (bộ chọn ô của lệnh dời container, chỉ đọc, không khóa)
 giả lập đúng cái lúc ghi sẽ kiểm. Story 4.7: `evaluate_order_slots` và
 `evaluate_order_slot` cùng cách cho ô đích mới của lệnh có sẵn (bỏ claim `RESERVED` của
-chính lệnh). Story 4.9: `reserved_holder_at` (lệnh giữ claim `RESERVED` ở một ô, cho sửa
+chính lệnh). Story 6.3: `evaluate_unplaced_order_slots`/`evaluate_unplaced_order_slot`
+cho lệnh có container chưa vào bãi (dòng dỡ của kế hoạch tàu: không có ô nguồn). Story
+4.9: `reserved_holder_at` (lệnh giữ claim `RESERVED` ở một ô, cho sửa
 tồn bãi). Story 5.6: `buried_state`/`buried_state_now` (ô của container, các claim đè
 lên nó kèm lệnh đang lấy đi, bãi dự kiến của block) cho chuỗi đảo chuyển.
 
@@ -100,6 +102,7 @@ if TYPE_CHECKING:
 
     from mis.common.actors import Actor
     from mis.containers.models import Container
+    from mis.containers.rules.facts import ContainerFacts
 
 # Số lần thử khi container vừa bị dời sang block khác giữa lúc đọc không khóa và lúc
 # khóa (bước 4 của trình tự `place`/`move`/`remove`); hết lượt thì 409 CONFLICT_RETRY.
@@ -1350,12 +1353,28 @@ class BayEvaluation:
 
 
 @dataclass(frozen=True, slots=True)
-class _Simulation:
-    """Bãi dự kiến như lúc ghi: claim nguồn của container có `leaving_order_id`; claim
-    `RESERVED` mới mang `seq` lớn hơn mọi `seq` đang có."""
+class UnplacedBayEvaluation:
+    """Như `BayEvaluation`, cho lệnh có container chưa vào bãi (story 6.3: dòng dỡ của
+    kế hoạch tàu): không có ô nguồn."""
 
     container: containers_services.VisitLabel
-    source: Slot
+    block_code: str
+    bay: int
+    rows: int
+    tiers: int
+    tier_limit: int
+    slots: tuple[SlotEvaluation, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Simulation:
+    """Bãi dự kiến như lúc ghi: claim nguồn của container có `leaving_order_id`; claim
+    `RESERVED` mới mang `seq` lớn hơn mọi `seq` đang có. `facts`: dữ kiện HC của
+    container cho `Place(RESERVED)`. `source` None khi container chưa vào bãi."""
+
+    container: containers_services.VisitLabel
+    source: Slot | None
+    facts: ContainerFacts
     projection: hc.Projection
     seq: int
 
@@ -1405,6 +1424,36 @@ def _simulate(
     return _Simulation(
         container=label,
         source=source,
+        facts=current.container,
+        projection=hc.project(yard.projection.blocks, claims),
+        seq=max((other.seq or 0 for other in claims), default=0) + 1,
+    )
+
+
+def _simulate_unplaced(
+    label: containers_services.VisitLabel,
+    target_block_id: int,
+    holder_order_id: int,
+) -> _Simulation:
+    """Bãi dự kiến của block đích cho lệnh `holder_order_id` có container chưa vào bãi
+    (story 6.3), đọc không khóa: bỏ claim `RESERVED` của chính lệnh (như `reserve`),
+    không có ô nguồn; dữ kiện HC của container đọc từ `containers` (như `reserve`)."""
+    yard = _yard_of(catalog_services.block_snapshots({target_block_id}))
+    facts = containers_services.hc_facts_for([label.id]).get(label.id)
+    if facts is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    claims = [
+        other
+        for other in yard.projection.claims.values()
+        if not (
+            other.kind is hc.ClaimKind.RESERVED
+            and other.holder_order_id == holder_order_id
+        )
+    ]
+    return _Simulation(
+        container=label,
+        source=None,
+        facts=facts,
         projection=hc.project(yard.projection.blocks, claims),
         seq=max((other.seq or 0 for other in claims), default=0) + 1,
     )
@@ -1413,7 +1462,7 @@ def _simulate(
 def _evaluate(simulation: _Simulation, slot: Slot) -> SlotEvaluation:
     """Đánh giá một ô nằm trong block (bên gọi đã kiểm `hc.slot_error`): ô nguồn không
     đạt; ô khác kiểm `Place(RESERVED)` của container trên bãi dự kiến như lúc ghi."""
-    if slot == simulation.source:
+    if simulation.source is not None and slot == simulation.source:
         return SlotEvaluation(
             slot=slot,
             state=SlotState.SOURCE,
@@ -1426,7 +1475,7 @@ def _evaluate(simulation: _Simulation, slot: Slot) -> SlotEvaluation:
         projection,
         hc.Place(
             target=slot,
-            container=projection.claims[simulation.source].container,
+            container=simulation.facts,
             kind=hc.ClaimKind.RESERVED,
             seq=simulation.seq,
         ),
@@ -1483,6 +1532,36 @@ def evaluate_order_slots(
     )
 
 
+def _block_id_of(block_code: str) -> tuple[str, int]:
+    """Mã block chuẩn hóa (không phân biệt hoa thường) và id; không có: 422 ở
+    `block`."""
+    code = block_code.strip().upper() if block_code.isascii() else block_code
+    block_id = catalog_services.find_block_id(code)
+    if block_id is None:
+        raise _field_error(BLOCK_FIELD, BLOCK_MISSING.format(code=code))
+    return code, block_id
+
+
+def _bay_slots(
+    simulation: _Simulation,
+    code: str,
+    bay: int,
+) -> tuple[layout_rules.BlockLayout, tuple[SlotEvaluation, ...]]:
+    """Bố cục của block và đánh giá mọi ô của bay (row rồi tier); bay ngoài block: 422
+    ở `bay`."""
+    layout = simulation.projection.blocks[code]
+    if not MIN_NUMBER <= bay <= layout.bays:
+        raise _field_error(
+            BAY_FIELD,
+            BAY_OUTSIDE.format(bay=bay, code=code, bays=layout.bays),
+        )
+    return layout, tuple(
+        _evaluate(simulation, Slot(code, bay, row, tier))
+        for row in range(MIN_NUMBER, layout.rows + 1)
+        for tier in range(MIN_NUMBER, layout.tiers + 1)
+    )
+
+
 def _evaluate_bay(
     label: containers_services.VisitLabel,
     block_code: str,
@@ -1491,22 +1570,15 @@ def _evaluate_bay(
     holder_order_id: int | None = None,
     leaving: bool = True,
 ) -> BayEvaluation:
-    code = block_code.strip().upper() if block_code.isascii() else block_code
-    block_id = catalog_services.find_block_id(code)
-    if block_id is None:
-        raise _field_error(BLOCK_FIELD, BLOCK_MISSING.format(code=code))
+    code, block_id = _block_id_of(block_code)
     simulation = _simulate(
         label,
         block_id,
         holder_order_id=holder_order_id,
         leaving=leaving,
     )
-    layout = simulation.projection.blocks[code]
-    if not MIN_NUMBER <= bay <= layout.bays:
-        raise _field_error(
-            BAY_FIELD,
-            BAY_OUTSIDE.format(bay=bay, code=code, bays=layout.bays),
-        )
+    layout, slots = _bay_slots(simulation, code, bay)
+    assert simulation.source is not None  # `_simulate` luôn có ô nguồn
     return BayEvaluation(
         container=label,
         source=simulation.source,
@@ -1515,12 +1587,51 @@ def _evaluate_bay(
         rows=layout.rows,
         tiers=layout.tiers,
         tier_limit=layout.tier_limit,
-        slots=tuple(
-            _evaluate(simulation, Slot(code, bay, row, tier))
-            for row in range(MIN_NUMBER, layout.rows + 1)
-            for tier in range(MIN_NUMBER, layout.tiers + 1)
-        ),
+        slots=slots,
     )
+
+
+def evaluate_unplaced_order_slots(
+    order_id: int,
+    container_id: int,
+    block_code: str,
+    bay: int,
+) -> UnplacedBayEvaluation:
+    """Như `evaluate_order_slots`, cho lệnh `order_id` có container chưa vào bãi (story
+    6.3: bộ chọn ô của dòng dỡ trong kế hoạch tàu; container còn trên tàu nên không có
+    claim nguồn). Chỉ đọc, không khóa, không ghi.
+
+    Bãi dự kiến của block đích bỏ claim `RESERVED` của chính lệnh (ô đích cũ hiện
+    trống); `Place(RESERVED)` dùng dữ kiện HC của container (như `reserve`); không có
+    ô `SOURCE`. Lượt không có: 404. Block không có: 422 ở `block`; bay ngoài block: 422
+    ở `bay`."""
+    label = _visit_label(container_id)
+    code, block_id = _block_id_of(block_code)
+    simulation = _simulate_unplaced(label, block_id, order_id)
+    layout, slots = _bay_slots(simulation, code, bay)
+    return UnplacedBayEvaluation(
+        container=label,
+        block_code=code,
+        bay=bay,
+        rows=layout.rows,
+        tiers=layout.tiers,
+        tier_limit=layout.tier_limit,
+        slots=slots,
+    )
+
+
+def evaluate_unplaced_order_slot(
+    order_id: int,
+    container_id: int,
+    slot: Slot,
+    *,
+    field: str = SLOT_FIELD,
+) -> SlotEvaluation:
+    """Bản một ô của `evaluate_unplaced_order_slots` (mã ô gõ tay). Lượt không có: 404.
+    Block không có, hoặc bay, row, tier ngoài block: 422 ở `field`."""
+    label = _visit_label(container_id)
+    block_id = check_slot_in_yard(slot, field)
+    return _evaluate(_simulate_unplaced(label, block_id, order_id), slot)
 
 
 def check_slot_in_yard(slot: Slot, field: str) -> int:

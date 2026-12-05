@@ -16,7 +16,9 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    VesselPlan rồi các WorkOrder của nó (id tăng). Áp dụng job `VESSEL_BATCH` (story
    6.2 phần A, `operations.services.apply_vessel_plan_outcome`) khóa VesselPlan, rồi
    mọi WorkOrder của kế hoạch (id tăng), rồi dòng OptimizationJob, rồi block và dòng
-   Container theo từng dòng của kế hoạch;
+   Container theo từng dòng của kế hoạch. Sửa dòng, tính lại, hủy kế hoạch (story 6.3
+   phần A) khóa VesselPlan, rồi WorkOrder (id tăng), rồi block và dòng Container
+   (`yard.lock_containers_blocks` cho cả lô dòng tính lại / lệnh bị hủy);
 1b'. khóa dòng TruckVisit của `gate` (`select_for_update`; story 5.4 phần A): trước
    khóa dòng WorkOrder. Xác nhận gate-in (`gate.services.confirm_gate_in_core`) khóa
    lượt rồi khóa các ảnh GatePhoto của lượt, rồi mới tạo lệnh cổng; áp dụng job

@@ -1113,6 +1113,12 @@ class VesselPlanItemOut(Schema):
             "null."
         ),
     )
+    version: int = Field(
+        description=(
+            "Phiên bản của lệnh; sửa dòng gửi lại giá trị này (lệch thì 409 "
+            "STALE_VERSION)."
+        ),
+    )
 
 
 class VesselPlanSummaryOut(Schema):
@@ -1141,3 +1147,52 @@ class VesselPlanDetailOut(VesselPlanRowOut):
     )
     summary: VesselPlanSummaryOut
     items: list[VesselPlanItemOut]
+    cancel_count: int = Field(
+        description=(
+            "Số lệnh sẽ bị hủy nếu hủy kế hoạch lúc này (lệnh chưa bắt đầu: Đang lập, "
+            "Chờ duyệt, Đã phát hành, Tạm dừng khi chưa làm); 0 khi kế hoạch không còn "
+            "hủy được."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Sửa dòng, tính lại, hủy kế hoạch tàu (story 6.3 phần A).
+# ---------------------------------------------------------------------------
+
+
+class PlanItemSlotsOut(Schema):
+    """Mọi ô của một bay (mọi row, mọi tier tới số tier của block), sắp theo row rồi
+    tier, làm ô đích cho một dòng dỡ của kế hoạch. Container còn trên tàu nên không có
+    ô nguồn."""
+
+    container: WorkOrderContainerOut
+    block_code: str
+    bay: int
+    rows: int = Field(description="Số row của bố cục.")
+    tiers: int = Field(description="Số tier của bố cục.")
+    tier_limit: int = Field(
+        description="Giới hạn tier; ô vượt giới hạn không đạt (HC-3).",
+    )
+    slots: list[TransferSlotOut]
+
+
+class PlanRecomputeIn(Schema):
+    """Yêu cầu tính lại kế hoạch. Lý do không bắt buộc."""
+
+    # Không đặt ràng buộc ở schema: quá dài là 422 VALIDATION_ERROR ở `reason`, do
+    # services kiểm.
+    reason: str | None = Field(
+        None,
+        description=(
+            "Lý do, không bắt buộc, tối đa 500 ký tự. Ghi vào nhật ký kiểm toán."
+        ),
+    )
+
+
+class PlanCancelIn(Schema):
+    """Hủy kế hoạch. Bắt buộc lý do."""
+
+    # Không đặt ràng buộc ở schema: thiếu hay rỗng là 422 REASON_REQUIRED, quá dài là
+    # 422 VALIDATION_ERROR ở `reason`, cả hai do services kiểm.
+    reason: str | None = Field(None, description=REASON_DESCRIPTION)

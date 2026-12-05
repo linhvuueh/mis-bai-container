@@ -33,6 +33,7 @@ from mis.operations.rules.work_order import hc_reason_code
 from mis.operations.rules.work_order import needs_rtg_recompute
 from mis.operations.rules.work_order import not_started
 from mis.operations.rules.work_order import pick_rtg
+from mis.operations.rules.work_order import plan_cancellable
 from mis.operations.rules.work_order import reasons_from_json
 from mis.operations.rules.work_order import reasons_to_json
 from mis.operations.rules.work_order import release_error
@@ -427,6 +428,14 @@ def test_not_started_and_released_not_started(state):
     status, suspended_from, unstarted, released = state
     assert not_started(status, suspended_from) is unstarted
     assert released_not_started(status, suspended_from) is released
+
+
+@pytest.mark.parametrize("state", RECOMPUTE_STATES, ids=RECOMPUTE_IDS)
+def test_plan_cancellable_follows_ad6(state):
+    """Hủy kế hoạch (story 6.3, AD-6): lệnh chưa bắt đầu và chưa kết thúc bị hủy;
+    `IN_PROGRESS`, tạm dừng khi đang làm và lệnh đã kết thúc giữ nguyên."""
+    status, suspended_from, unstarted, _ = state
+    assert plan_cancellable(status, suspended_from) is unstarted
 
 
 @pytest.mark.parametrize("state", RECOMPUTE_STATES, ids=RECOMPUTE_IDS)

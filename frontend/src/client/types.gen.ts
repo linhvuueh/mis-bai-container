@@ -3581,6 +3581,75 @@ export type PlanAttentionItemOut = {
 };
 
 /**
+ * PlanCancelIn
+ *
+ * Hủy kế hoạch. Bắt buộc lý do.
+ */
+export type PlanCancelIn = {
+    /**
+     * Reason
+     *
+     * Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
+};
+
+/**
+ * PlanItemSlotsOut
+ *
+ * Mọi ô của một bay (mọi row, mọi tier tới số tier của block), sắp theo row rồi
+ * tier, làm ô đích cho một dòng dỡ của kế hoạch. Container còn trên tàu nên không có
+ * ô nguồn.
+ */
+export type PlanItemSlotsOut = {
+    /**
+     * Bay
+     */
+    bay: number;
+    /**
+     * Block Code
+     */
+    block_code: string;
+    container: WorkOrderContainerOut;
+    /**
+     * Rows
+     *
+     * Số row của bố cục.
+     */
+    rows: number;
+    /**
+     * Slots
+     */
+    slots: Array<TransferSlotOut>;
+    /**
+     * Tier Limit
+     *
+     * Giới hạn tier; ô vượt giới hạn không đạt (HC-3).
+     */
+    tier_limit: number;
+    /**
+     * Tiers
+     *
+     * Số tier của bố cục.
+     */
+    tiers: number;
+};
+
+/**
+ * PlanRecomputeIn
+ *
+ * Yêu cầu tính lại kế hoạch. Lý do không bắt buộc.
+ */
+export type PlanRecomputeIn = {
+    /**
+     * Reason
+     *
+     * Lý do, không bắt buộc, tối đa 500 ký tự. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
+};
+
+/**
  * PlanStatus
  *
  * Trạng thái kế hoạch tàu (bảng VesselPlan của spine).
@@ -4887,6 +4956,12 @@ export type UserRefOut = {
  */
 export type VesselPlanDetailOut = {
     /**
+     * Cancel Count
+     *
+     * Số lệnh sẽ bị hủy nếu hủy kế hoạch lúc này (lệnh chưa bắt đầu: Đang lập, Chờ duyệt, Đã phát hành, Tạm dừng khi chưa làm); 0 khi kế hoạch không còn hủy được.
+     */
+    cancel_count: number;
+    /**
      * Code
      *
      * Mã kế hoạch, vd. KH-000012.
@@ -5010,6 +5085,12 @@ export type VesselPlanItemOut = {
      * Nguồn ô đích: SUGGESTION (bộ tối ưu, MIP), FALLBACK (luật dự phòng), MANUAL (sửa tay); null khi không có ô đích.
      */
     target_source: TargetSource | null;
+    /**
+     * Version
+     *
+     * Phiên bản của lệnh; sửa dòng gửi lại giá trị này (lệch thì 409 STALE_VERSION).
+     */
+    version: number;
 };
 
 /**
@@ -7455,6 +7536,167 @@ export type GetVesselPlanResponses = {
 };
 
 export type GetVesselPlanResponse = GetVesselPlanResponses[keyof GetVesselPlanResponses];
+
+export type CancelVesselPlanData = {
+    body: PlanCancelIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/vessel-plans/{code}/cancel';
+};
+
+export type CancelVesselPlanResponses = {
+    /**
+     * OK
+     */
+    200: VesselPlanDetailOut;
+};
+
+export type CancelVesselPlanResponse = CancelVesselPlanResponses[keyof CancelVesselPlanResponses];
+
+export type RetargetVesselPlanItemData = {
+    body: RetargetIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query?: never;
+    url: '/api/vessel-plans/{code}/items/{order_id}/retarget';
+};
+
+export type RetargetVesselPlanItemResponses = {
+    /**
+     * OK
+     */
+    200: VesselPlanItemOut;
+};
+
+export type RetargetVesselPlanItemResponse = RetargetVesselPlanItemResponses[keyof RetargetVesselPlanItemResponses];
+
+export type ListPlanItemSlotsData = {
+    body?: never;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query: {
+        /**
+         * Block
+         *
+         * Mã block muốn xem (không phân biệt hoa thường, vd. F6). Không có trong bãi: 422 ở `block`.
+         */
+        block: string;
+        /**
+         * Bay
+         *
+         * Bay muốn xem, đánh số từ 1. Ngoài số bay của block: 422 ở `bay`.
+         */
+        bay: number;
+    };
+    url: '/api/vessel-plans/{code}/items/{order_id}/target-slots';
+};
+
+export type ListPlanItemSlotsResponses = {
+    /**
+     * OK
+     */
+    200: PlanItemSlotsOut;
+};
+
+export type ListPlanItemSlotsResponse = ListPlanItemSlotsResponses[keyof ListPlanItemSlotsResponses];
+
+export type CheckPlanItemSlotData = {
+    body?: never;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query: {
+        /**
+         * Slot
+         *
+         * Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.
+         */
+        slot: string;
+    };
+    url: '/api/vessel-plans/{code}/items/{order_id}/target-slots/check';
+};
+
+export type CheckPlanItemSlotResponses = {
+    /**
+     * OK
+     */
+    200: TransferSlotOut;
+};
+
+export type CheckPlanItemSlotResponse = CheckPlanItemSlotResponses[keyof CheckPlanItemSlotResponses];
+
+export type RecomputeVesselPlanData = {
+    body: PlanRecomputeIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/vessel-plans/{code}/recompute';
+};
+
+export type RecomputeVesselPlanResponses = {
+    /**
+     * OK
+     */
+    200: VesselPlanDetailOut;
+};
+
+export type RecomputeVesselPlanResponse = RecomputeVesselPlanResponses[keyof RecomputeVesselPlanResponses];
 
 export type ListVesselVisitsData = {
     body?: never;

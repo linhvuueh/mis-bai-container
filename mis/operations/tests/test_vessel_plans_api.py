@@ -57,7 +57,13 @@ ROW_FIELDS = {
     "load_count",
     "created_at",
 }
-DETAIL_FIELDS = ROW_FIELDS | {"job_deadline", "fallback_used", "summary", "items"}
+DETAIL_FIELDS = ROW_FIELDS | {
+    "job_deadline",
+    "fallback_used",
+    "summary",
+    "items",
+    "cancel_count",
+}
 ITEM_FIELDS = {
     "id",
     "code",
@@ -69,6 +75,7 @@ ITEM_FIELDS = {
     "target",
     "target_source",
     "issue",
+    "version",
 }
 OTHER_ROLES = [Role.MANAGER, Role.GATE, Role.RTG_OPERATOR, Role.CUSTOMER]
 
@@ -222,6 +229,7 @@ def test_detail_lists_each_order_with_target_source_issue_and_summary(voyage):
         },
         "target_source": "FALLBACK",
         "issue": None,
+        "version": first.version,
     }
     last = body["items"][-1]
     assert (last["kind"], last["target"], last["target_source"]) == ("LOAD", None, None)
