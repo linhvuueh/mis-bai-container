@@ -28,7 +28,9 @@ import { usePolledQuery } from '@/lib/polled-query'
 //
 // - Mã lượt (`mono-id`) là link mở /luot-xe/<mã>; chưa có mã (chờ duyệt, từ chối) thì "—".
 // - Trạng thái (visit-status.tsx): Chờ duyệt; Đã duyệt kèm "Chưa có block–bay. Hiện sau khi xe
-//   gate-in."; Từ chối kèm lý do; "Bị giữ" kèm lý do cho lấy hàng chưa bị từ chối (theo máy chủ).
+//   gate-in."; Đã gate-in kèm block–bay cần tới (hoặc "Container đã lên xe…"); Đã gate-out kèm thời
+//   gian trong cảng; Từ chối kèm lý do; "Bị giữ" kèm lý do cho lấy hàng chưa bị từ chối, xe chưa ra
+//   cổng (theo máy chủ). Dữ liệu lượt lấy từ `transaction.visit` (story 5.8 phần C).
 // - Hành động: "Sao chép mã lượt" (đã duyệt; copy-code-button.tsx) và "Đăng ký lại" (từ chối): ghi đè
 //   nháp K2 bằng dữ liệu cũ, ngày dự kiến để trống (draft.ts `draftFromTransaction`), rồi mở K2.
 //
@@ -226,7 +228,7 @@ function VisitsTable({ items, loading, actions }: VisitsTableProps) {
       id: 'status',
       header: t('gateTransactions.columns.status'),
       className: 'max-lg:min-w-56 lg:w-72 [overflow-wrap:normal]',
-      cell: (row) => <VisitStatus transaction={row} />,
+      cell: (row) => <VisitStatus transaction={row} gate={row.visit} />,
     },
     {
       id: 'actions',
@@ -262,7 +264,7 @@ function VisitCard({ transaction, actions }: { transaction: TransactionOut; acti
         <p className="body font-semibold text-ink">{t(KIND_KEYS[transaction.kind])}</p>
         <ContainerNumber transaction={transaction} />
       </div>
-      <VisitStatus transaction={transaction} />
+      <VisitStatus transaction={transaction} gate={transaction.visit} />
       <dl className="flex flex-col border-t border-line">
         <CardRow label={t('truckVisits.columns.code')}>
           <VisitCode transaction={transaction} />

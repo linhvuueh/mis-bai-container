@@ -1,3 +1,4 @@
+import { APP_UTC_OFFSET } from '@/lib/app-time'
 import i18n from '@/lib/i18n'
 
 // Định dạng hiển thị dùng chung (AD-27): luôn theo giờ Việt Nam, vi-VN, 24 giờ.
@@ -5,8 +6,9 @@ import i18n from '@/lib/i18n'
 
 export const APP_LOCALE = 'vi-VN'
 export const APP_TIME_ZONE = 'Asia/Ho_Chi_Minh'
-/** Giờ Việt Nam cố định UTC+7 (không có giờ mùa hè): múi của ô ngày giờ gửi lên máy chủ. */
-export const APP_UTC_OFFSET = '+07:00'
+// Độ lệch giờ Việt Nam (chuỗi và ms) và ngày theo lịch Việt Nam ở src/lib/app-time.ts (không import gì, để
+// luật thuần và test đơn vị dùng được); xuất lại ở đây.
+export { APP_UTC_OFFSET, APP_UTC_OFFSET_MS, appDay } from '@/lib/app-time'
 
 const MINUTE_MS = 60_000
 

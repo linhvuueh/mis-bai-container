@@ -781,6 +781,17 @@
     "approvedNote": "Chưa có block–bay. Hiện sau khi xe gate-in.",
     "rejectReason": "Lý do: {{reason}}",
     "heldReasons": "Lý do bị giữ",
+    "gate": {
+      "gatedIn": "Đã gate-in",
+      "gatedInAt": "Đã gate-in · {{time}}",
+      "gatedOut": "Đã gate-out",
+      "gatedOutAt": "Đã gate-out · {{time}}",
+      "blockBay": "{{block}} – bay {{bay}}",
+      "blockBayLabel": "Block–bay cần tới",
+      "onTruck": "Container đã lên xe, xe chờ ra cổng.",
+      "gatedInRow": "Vào cổng",
+      "gatedOutRow": "Ra cổng"
+    },
     "reregister": "Đăng ký lại",
     "copy": {
       "label": "Sao chép mã lượt",

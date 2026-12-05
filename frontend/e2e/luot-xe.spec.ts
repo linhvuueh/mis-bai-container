@@ -7,7 +7,9 @@ import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
 
 // I/O Matrix story 3.3: K3 · Lượt xe của Khách hàng (danh sách /luot-xe, một lượt /luot-xe/<mã LX>),
-// mã lượt kèm "Sao chép mã lượt" trên K1 và K3, "Đăng ký lại" mở K2 điền sẵn.
+// mã lượt kèm "Sao chép mã lượt" trên K1 và K3, "Đăng ký lại" mở K2 điền sẵn. Story 5.8 phần C: trạng
+// thái gate (đã gate-in kèm block–bay, đã gate-out kèm thời gian trong cảng, bị giữ khi xe chờ ở cổng),
+// dòng giờ vào/ra cổng của trang một lượt (API giả).
 //
 // - Luồng API thật: `e2e-khach-hang` đăng ký hạ rỗng qua API (mã chủ `EZG`, sê-ri ngẫu nhiên, đúng chữ
 //   số kiểm tra); `e2e-vao-thang` (GATE) duyệt hoặc từ chối qua API. `e2e-khach-hang` dùng chung với
@@ -48,7 +50,9 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     columns: LabelMap
     copy: { label: string; copied: string; failed: string }
     detail: LabelMap
+    gate: LabelMap
   }
+  gateOut: { dwell: LabelMap; result: { dwell: string } }
 }
 const gt = common.gateTransactions
 const tv = common.truckVisits
@@ -200,6 +204,8 @@ function transactionJson(id: number, extra: Record<string, unknown> = {}) {
     decided_at: null,
     decided_by: null,
     created_at: '2026-11-26T02:00:00Z',
+    // Chưa có lượt xe (chờ duyệt, từ chối, hay mock cũ của story 3.3).
+    visit: null,
     ...extra,
   }
 }
@@ -258,9 +264,74 @@ const ROWS = [
 const LIST_URL = (url: URL) => url.pathname === '/api/gate-transactions'
 
 /** Thân `TruckVisitOut` giả. */
-function visitJson(code: string, transaction: unknown) {
-  return { code, status: 'APPROVED', created_at: '2026-11-26T03:00:00Z', transaction }
+function visitJson(code: string, transaction: unknown, extra: Record<string, unknown> = {}) {
+  return {
+    code,
+    status: 'APPROVED',
+    created_at: '2026-11-26T03:00:00Z',
+    gated_in_at: null,
+    gated_out_at: null,
+    lane_in: null,
+    lane_out: null,
+    slot: null,
+    transaction,
+    ...extra,
+  }
 }
+
+// Giờ gate giả ở một ngày đã qua (26/11/2026), nên chip luôn kèm ngày: "Đã gate-in · 09:38 26/11".
+const GATED_IN_AT = '2026-11-26T02:38:00Z' // 09:38 26/11 giờ Việt Nam
+const GATED_OUT_AT = '2026-11-26T03:52:00Z' // 10:52 26/11 giờ Việt Nam
+
+/** Bốn dòng trạng thái gate (story 5.8 phần C), mới nhất trước. */
+const GATE_ROWS = [
+  // Hạ hàng đã gate-in, ô đích F5-31.
+  transactionJson(990501, {
+    kind: 'EXPORT_DROP',
+    status: 'APPROVED',
+    code: 'GD-000501',
+    truck_visit_code: 'LX-000501',
+    vessel_visit: { id: 7, label: 'CMA CGM BELLA / 0FL3RS1MA' },
+    container_number: 'TGHU5010010',
+    container_number_display: 'TGHU 501001 0',
+    visit: { status: 'GATED_IN', gated_in_at: GATED_IN_AT, gated_out_at: null, slot: { block_code: 'F5', bay: 31 } },
+  }),
+  // Lấy hàng nhập đã gate-in, container đã nhấc lên xe (slot null).
+  transactionJson(990502, {
+    kind: 'IMPORT_PICKUP',
+    status: 'APPROVED',
+    code: 'GD-000502',
+    truck_visit_code: 'LX-000502',
+    container_number: 'MAEU5020020',
+    container_number_display: 'MAEU 502002 0',
+    document_no: 'DO-0502',
+    visit: { status: 'GATED_IN', gated_in_at: GATED_IN_AT, gated_out_at: null, slot: null },
+  }),
+  // Lấy hàng nhập đã ra cổng: máy chủ vẫn báo bị giữ nhưng container đã rời cảng, không hiện "Bị giữ".
+  transactionJson(990503, {
+    kind: 'IMPORT_PICKUP',
+    status: 'APPROVED',
+    code: 'GD-000503',
+    truck_visit_code: 'LX-000503',
+    container_number: 'MSCU5030030',
+    container_number_display: 'MSCU 503003 0',
+    document_no: 'DO-0503',
+    container_condition: HELD,
+    visit: { status: 'GATED_OUT', gated_in_at: GATED_IN_AT, gated_out_at: GATED_OUT_AT, slot: null },
+  }),
+  // Lấy rỗng đã gate-in, container còn ở ô C2-7 nhưng bị giữ: xe chờ ở cổng.
+  transactionJson(990504, {
+    kind: 'EMPTY_PICKUP',
+    status: 'APPROVED',
+    code: 'GD-000504',
+    truck_visit_code: 'LX-000504',
+    container_number: 'OOLU5040040',
+    container_number_display: 'OOLU 504004 0',
+    document_no: 'LTR-0504',
+    container_condition: HELD,
+    visit: { status: 'GATED_IN', gated_in_at: GATED_IN_AT, gated_out_at: null, slot: { block_code: 'C2', bay: 7 } },
+  }),
+]
 
 /** GET /api/truck-visits/<mã> giả. */
 async function mockVisit(page: Page, code: string, respond: () => { status?: number; json: unknown }) {
@@ -647,5 +718,162 @@ test('danh sách: poll lỗi sau lần tải đầu thì dòng cũ vẫn hiện;
   await expect(table(page).locator('tbody tr')).toHaveCount(ROWS.length)
   await expect(rowOf(page, 'TGHU 123456 0').getByRole('link', { name: 'LX-000457', exact: true })).toBeVisible()
   await expect(page.getByRole('alert').filter({ hasText: tv.error })).toHaveCount(0)
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Trạng thái gate (story 5.8 phần C), API giả
+// ---------------------------------------------------------------------------------------
+
+const gateChip = (scope: Locator) => scope.locator('[data-slot=chip][data-gate-chip]')
+const blockBay = (scope: Page | Locator) => scope.locator('[data-slot=block-bay]')
+const GATED_IN_CHIP = fill(tv.gate.gatedInAt, { time: '09:38 26/11' })
+const GATED_OUT_CHIP = fill(tv.gate.gatedOutAt, { time: '10:52 26/11' })
+const DWELL = fill(common.gateOut.result.dwell, { duration: fill(common.gateOut.dwell.hours, { h: 1, m: 14 }) })
+
+/** GET /api/meta thật (đọc một lần lúc đặt route), chỉ thay `server_now` (cách của giao-dich.spec.ts). */
+async function mockServerNow(page: Page, serverNow: string) {
+  const response = await page.request.get('/api/meta')
+  expect(response.status(), 'GET /api/meta').toBe(200)
+  const json: Record<string, unknown> = { ...((await response.json()) as Record<string, unknown>), server_now: serverNow }
+  await page.route('**/api/meta', (route) => route.fulfill({ json }))
+}
+
+test('K3 trạng thái gate: đã gate-in kèm block–bay hoặc câu đã lên xe; đã gate-out kèm thời gian trong cảng, không "Bị giữ"; lấy hàng bị giữ khi xe đã vào cổng vẫn hiện "Bị giữ" kèm lý do', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'CUSTOMER')
+  await mockList(page, () => ({ items: GATE_ROWS, count: GATE_ROWS.length }))
+  await page.goto('/luot-xe')
+  await expect(table(page).locator('tbody tr')).toHaveCount(GATE_ROWS.length)
+
+  // Hạ hàng đã gate-in: chip in-progress thay chip "Đã duyệt", block–bay cỡ field-key, không câu "Chưa có block–bay".
+  const drop = rowOf(page, 'TGHU 501001 0')
+  await expect(drop.locator('[data-slot=chip]')).toHaveText([GATED_IN_CHIP])
+  await expect(gateChip(drop)).toHaveAttribute('data-variant', 'in-progress')
+  await expect(blockBay(drop)).toContainText(tv.gate.blockBayLabel)
+  await expect(blockBay(drop).locator('.field-key')).toHaveText(fill(tv.gate.blockBay, { block: 'F5', bay: 31 }))
+  await expect(drop).not.toContainText(tv.approvedNote)
+  await expect(drop).not.toContainText(gt.statuses.APPROVED)
+
+  // Lấy hàng đã gate-in, container đã lên xe: câu chờ ra cổng, không block–bay.
+  const onTruck = rowOf(page, 'MAEU 502002 0')
+  await expect(onTruck.locator('[data-slot=chip]')).toHaveText([GATED_IN_CHIP])
+  await expect(onTruck.locator('[data-slot=on-truck]')).toHaveText(tv.gate.onTruck)
+  await expect(blockBay(onTruck)).toHaveCount(0)
+
+  // Đã gate-out: chip success, thời gian trong cảng, không "Bị giữ" dù máy chủ báo.
+  const out = rowOf(page, 'MSCU 503003 0')
+  await expect(out.locator('[data-slot=chip]')).toHaveText([GATED_OUT_CHIP])
+  await expect(gateChip(out)).toHaveAttribute('data-variant', 'success')
+  await expect(out.locator('[data-slot=dwell]')).toHaveText(DWELL)
+  await expect(out.locator('[data-slot=held-reasons]')).toHaveCount(0)
+  await expect(blockBay(out)).toHaveCount(0)
+
+  // Lấy rỗng đã gate-in mà container bị giữ: chip gate và "Bị giữ" kèm từng lý do.
+  const held = rowOf(page, 'OOLU 504004 0')
+  await expect(held.locator('[data-slot=chip]')).toHaveText([GATED_IN_CHIP, tv.held])
+  await expect(held.locator('[data-slot=chip][data-variant=blocked]')).toHaveText(tv.held)
+  await expect(held.locator('[data-slot=held-reasons] li')).toHaveText(HELD.held_reasons.map((reason) => reason.message))
+  await expect(blockBay(held).locator('.field-key')).toHaveText(fill(tv.gate.blockBay, { block: 'C2', bay: 7 }))
+  await context.close()
+})
+
+test('trang một lượt: trạng thái gate đọc từ chính lượt xe; dòng "Vào cổng"/"Ra cổng" đủ ngày hoặc "—"; không hiện làn', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'CUSTOMER')
+  const gateRow = (label: string) => page.locator('[data-slot=visit-rows] > div').filter({ hasText: label })
+
+  // Lượt đã gate-in: `transaction.visit` lồng bên trong để null, màn vẫn hiện block–bay từ `TruckVisitOut`.
+  await mockVisit(page, 'LX-000501', () => ({
+    json: visitJson(
+      'LX-000501',
+      { ...GATE_ROWS[0], visit: null },
+      {
+        status: 'GATED_IN',
+        gated_in_at: GATED_IN_AT,
+        lane_in: { code: 'IN-3', label: 'Làn vào 3' },
+        slot: { block_code: 'F5', bay: 31 },
+        // Trường lạ máy chủ không gửi cho Khách hàng: dù có cũng không được hiện.
+        plate_no_in: '51C-123.45',
+      },
+    ),
+  }))
+  await page.goto('/luot-xe/LX-000501')
+  await expect(page.locator('#k3-ma-luot')).toHaveText('LX-000501')
+  await expect(page.locator('[data-slot=visit-status] [data-slot=chip]')).toHaveText([GATED_IN_CHIP])
+  await expect(blockBay(page).locator('.field-key')).toHaveText(fill(tv.gate.blockBay, { block: 'F5', bay: 31 }))
+  await expect(page.getByText(tv.approvedNote, { exact: true })).toHaveCount(0)
+  await expect(gateRow(tv.gate.gatedInRow).locator('[data-slot=gated-in-at]')).toHaveText('09:38 26/11/2026')
+  await expect(gateRow(tv.gate.gatedOutRow).locator('[data-slot=gated-out-at]')).toHaveText('—')
+  await expect(page.getByRole('main')).not.toContainText('IN-3')
+  await expect(page.getByRole('main')).not.toContainText('Làn vào 3')
+  await expect(page.getByRole('main')).not.toContainText('51C-123.45')
+
+  // Lượt đã gate-out: hai dòng giờ đủ ngày, thời gian trong cảng.
+  await mockVisit(page, 'LX-000503', () => ({
+    json: visitJson('LX-000503', GATE_ROWS[2], {
+      status: 'GATED_OUT',
+      gated_in_at: GATED_IN_AT,
+      gated_out_at: GATED_OUT_AT,
+      lane_in: { code: 'IN-3', label: 'Làn vào 3' },
+      lane_out: { code: 'OUT-2', label: 'Làn ra 2' },
+    }),
+  }))
+  await page.goto('/luot-xe/LX-000503')
+  await expect(page.locator('#k3-ma-luot')).toHaveText('LX-000503')
+  await expect(page.locator('[data-slot=visit-status] [data-slot=chip]')).toHaveText([GATED_OUT_CHIP])
+  await expect(page.locator('[data-slot=dwell]')).toHaveText(DWELL)
+  await expect(page.locator('[data-slot=held-reasons]')).toHaveCount(0)
+  await expect(gateRow(tv.gate.gatedInRow).locator('[data-slot=gated-in-at]')).toHaveText('09:38 26/11/2026')
+  await expect(gateRow(tv.gate.gatedOutRow).locator('[data-slot=gated-out-at]')).toHaveText('10:52 26/11/2026')
+  await expect(page.getByRole('main')).not.toContainText('OUT-2')
+  await expect(page.getByRole('main')).not.toContainText('Làn ra 2')
+  await expect(page.getByRole('main')).not.toContainText('Làn vào 3')
+
+  // Lượt chưa tới cổng: chip "Đã duyệt", câu block–bay như cũ, hai dòng giờ là "—".
+  await mockVisit(page, 'LX-000457', () => ({ json: visitJson('LX-000457', ROWS[1]) }))
+  await page.goto('/luot-xe/LX-000457')
+  await expect(page.locator('#k3-ma-luot')).toHaveText('LX-000457')
+  await expect(page.locator('[data-slot=visit-status] [data-slot=chip]')).toHaveText([gt.statuses.APPROVED])
+  await expect(page.getByText(tv.approvedNote, { exact: true })).toBeVisible()
+  await expect(gateRow(tv.gate.gatedInRow).locator('[data-slot=gated-in-at]')).toHaveText('—')
+  await expect(gateRow(tv.gate.gatedOutRow).locator('[data-slot=gated-out-at]')).toHaveText('—')
+  await context.close()
+})
+
+for (const viewport of [PHONE, NARROW]) {
+  test(`K3 thẻ ${viewport.width}px: block–bay cỡ lớn trong thẻ, không cuộn ngang`, async ({ browser }) => {
+    const { context, page } = await openAs(browser, 'CUSTOMER', { viewport })
+    await mockList(page, () => ({ items: GATE_ROWS, count: GATE_ROWS.length }))
+    await page.goto('/luot-xe')
+
+    await expect(cards(page)).toHaveCount(GATE_ROWS.length)
+    const drop = rowOf(page, 'TGHU 501001 0')
+    const value = blockBay(drop).locator('.field-key')
+    await expect(value).toHaveText(fill(tv.gate.blockBay, { block: 'F5', bay: 31 }))
+    await expect(value).toBeVisible()
+    await expect(value).toHaveCSS('font-size', '40px')
+    // Giá trị nằm gọn trong thẻ.
+    const card = await drop.boundingBox()
+    const box = await value.boundingBox()
+    expect(box && card && box.x + box.width <= card.x + card.width).toBe(true)
+    await expect(rowOf(page, 'MSCU 503003 0').locator('[data-slot=dwell]')).toHaveText(DWELL)
+    expect(await horizontalOverflow(page)).toBe(0)
+    await context.close()
+  })
+}
+
+test('K3 cùng ngày: giờ máy chủ cùng ngày với giờ vào cổng thì chip chỉ có giờ ("Đã gate-in · 09:38")', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'CUSTOMER')
+  // 11:00 26/11/2026 giờ Việt Nam, cùng ngày với GATED_IN_AT (09:38 26/11).
+  await mockServerNow(page, '2026-11-26T04:00:00Z')
+  await mockList(page, () => ({ items: GATE_ROWS, count: GATE_ROWS.length }))
+  await page.goto('/luot-xe')
+
+  const drop = rowOf(page, 'TGHU 501001 0')
+  await expect(gateChip(drop)).toHaveText(fill(tv.gate.gatedInAt, { time: '09:38' }))
+  await expect(gateChip(rowOf(page, 'MSCU 503003 0'))).toHaveText(fill(tv.gate.gatedOutAt, { time: '10:52' }))
   await context.close()
 })

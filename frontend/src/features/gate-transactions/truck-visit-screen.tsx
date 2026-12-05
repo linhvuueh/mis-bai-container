@@ -15,6 +15,7 @@ import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS, screenWidth } from '@/features/shell/screens'
 import { unwrap } from '@/lib/api'
 import { toApiError } from '@/lib/errors'
+import { formatMinuteDateTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { usePolledQuery } from '@/lib/polled-query'
 
@@ -22,8 +23,11 @@ import { usePolledQuery } from '@/lib/polled-query'
 // máy tính và điện thoại · Chế độ: Vận hành · Núm 3/2/5 · Theme: theo nút Sáng/Tối. Câu hỏi chính:
 // tài xế cần đọc mã nào, xe đi được chưa? Giá trị to nhất của màn là mã lượt cỡ `mono-key`, ngay dưới
 // là "Sao chép mã lượt" (copy-code-button.tsx). Sau đó là trạng thái (visit-status.tsx: chip, "Chưa có
-// block–bay. Hiện sau khi xe gate-in.", "Bị giữ" kèm lý do theo máy chủ) và các dòng loại, container,
-// chuyến, ngày dự kiến, doanh nghiệp.
+// block–bay. Hiện sau khi xe gate-in.", hoặc chip gate kèm block–bay / thời gian trong cảng, "Bị giữ"
+// kèm lý do theo máy chủ) và các dòng loại, container, chuyến, ngày dự kiến, doanh nghiệp, giờ vào cổng
+// và giờ ra cổng (story 5.8 phần C). Trạng thái gate đọc từ chính `TruckVisitOut` (`status`,
+// `gated_in_at`, `gated_out_at`, `slot`), không từ `transaction.visit` lồng bên trong. Không hiện làn
+// hay biển số.
 //
 // Đọc GET /api/truck-visits/{code} qua `usePolledQuery` (3 giây) kèm dòng độ mới. Máy chủ bỏ khoảng
 // trắng và không phân biệt hoa thường; lượt của doanh nghiệp khác là 404 như mã không có, nên màn chỉ
@@ -31,7 +35,7 @@ import { usePolledQuery } from '@/lib/polled-query'
 // câu lỗi kèm "Thử lại".
 
 const CODE_ID = 'k3-ma-luot'
-/** Dòng không có giá trị (chưa có chuyến: loại khác hạ hàng xuất). */
+/** Dòng không có giá trị (chưa có chuyến: loại khác hạ hàng xuất; chưa vào hoặc chưa ra cổng). */
 const NO_VALUE = '—'
 
 export function TruckVisitScreen({ me, code }: { me: Me; code: string }) {
@@ -120,7 +124,10 @@ function VisitDetail({ visit }: { visit: TruckVisitOut }) {
         <CopyCodeButton code={visit.code} targetId={CODE_ID} />
       </section>
 
-      <VisitStatus transaction={transaction} />
+      <VisitStatus
+        transaction={transaction}
+        gate={{ status: visit.status, gated_in_at: visit.gated_in_at, gated_out_at: visit.gated_out_at, slot: visit.slot }}
+      />
 
       <section aria-labelledby="k3-giao-dich" className="flex flex-col gap-2">
         <h2 id="k3-giao-dich" className="label text-muted-foreground">
@@ -140,9 +147,27 @@ function VisitDetail({ visit }: { visit: TruckVisitOut }) {
             </time>
           </Row>
           <Row label={t('truckVisits.detail.company')}>{transaction.company.name}</Row>
+          <Row label={t('truckVisits.gate.gatedInRow')}>
+            <GateTime value={visit.gated_in_at} slot="gated-in-at" />
+          </Row>
+          <Row label={t('truckVisits.gate.gatedOutRow')}>
+            <GateTime value={visit.gated_out_at} slot="gated-out-at" />
+          </Row>
         </dl>
       </section>
     </div>
+  )
+}
+
+/** Giờ vào hoặc ra cổng đủ ngày ("14:00 15/11/2026"), hoặc "—" khi chưa có hay không đọc được (như
+ *  truck-visits.ts `gateView`). */
+function GateTime({ value, slot }: { value: string | null | undefined; slot: string }) {
+  if (!value || !Number.isFinite(Date.parse(value))) return <span data-slot={slot}>{NO_VALUE}</span>
+
+  return (
+    <time data-slot={slot} dateTime={value} className="tabular-nums">
+      {formatMinuteDateTime(value)}
+    </time>
   )
 }
 
