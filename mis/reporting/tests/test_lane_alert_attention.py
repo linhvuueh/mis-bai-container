@@ -31,6 +31,7 @@ LANE_FIELDS = {
     "truck_visit_code",
     "container_number",
     "container_number_display",
+    "order_code",
 }
 ALERT_FIELDS = {
     "id",
@@ -91,6 +92,7 @@ def test_io_lane_items_and_alert_items(role):
         "truck_visit_code": code,
         "container_number": number,
         "container_number_display": "TCXU 075954 3",
+        "order_code": None,
     }
     assert [item["id"] for item in payload["alert_items"]] == [seal.pk, hc.pk]
     seal_item, hc_item = payload["alert_items"]

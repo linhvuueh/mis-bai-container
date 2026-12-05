@@ -484,7 +484,8 @@ class PhotoUploadFingerprint(Schema):
 
 
 # ---------------------------------------------------------------------------
-# Gate-in xe hạ hàng (story 5.4 phần A): /api/gate/truck-visits/{code}/gate-in.
+# Gate-in (story 5.4 phần A: hạ hàng; story 5.7 phần A: lấy hàng):
+# /api/gate/truck-visits/{code}/gate-in.
 # ---------------------------------------------------------------------------
 
 # Số ảnh tối đa trong một lần xác nhận (chặn body quá lớn; G3 chụp vài ảnh).
@@ -493,23 +494,31 @@ PhotoId = Annotated[StrictInt, Field(ge=1, le=MAX_ID)]
 
 
 class GateInConfirmIn(Schema):
-    """Xác nhận gate-in xe hạ hàng (EXPORT_DROP, EMPTY_DROP). Làn lấy từ làn GATE đang
-    chọn trong phiên (phải là làn IN). Biển số, tên tài xế, seal nhập chỉ lưu trên
-    lượt xe, không vào nhật ký."""
+    """Xác nhận gate-in. Làn lấy từ làn GATE đang chọn trong phiên (phải là làn IN).
+    Biển số, tên tài xế, seal nhập chỉ lưu trên lượt xe, không vào nhật ký.
 
-    container_number: str = Field(
+    - Xe hạ hàng (EXPORT_DROP, EMPTY_DROP): mọi trường; `container_number` bắt buộc.
+    - Xe lấy hàng (IMPORT_PICKUP, EMPTY_PICKUP; xe vào rỗng): chỉ `plate_no`,
+      `driver_name`, `photo_ids` có tác dụng; `container_number`, `seal_no`,
+      `seal_override_reason` bị bỏ qua."""
+
+    container_number: str | None = Field(
+        None,
         max_length=32,
         description=(
-            "Số container đọc ở cổng (nhận khoảng trắng và chữ thường). Khác số của "
-            "giao dịch: 409 GATE_IN_MISMATCH, `fields.container_number`."
+            "Hạ hàng: số container đọc ở cổng (nhận khoảng trắng và chữ thường), bắt "
+            "buộc; thiếu hay rỗng: 422 VALIDATION_ERROR ở `container_number`; khác số "
+            "của giao dịch: 409 GATE_IN_MISMATCH, `fields.container_number`. Lấy hàng: "
+            "bỏ qua."
         ),
     )
     seal_no: str | None = Field(
         None,
         max_length=64,
         description=(
-            "Seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa. Giao dịch không "
-            "có seal thì để trống. Lệch: 409 GATE_IN_MISMATCH, `fields.seal_no`."
+            "Hạ hàng: seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa. Giao "
+            "dịch không có seal thì để trống. Lệch: 409 GATE_IN_MISMATCH, "
+            "`fields.seal_no`. Lấy hàng: bỏ qua."
         ),
     )
     plate_no: str = Field(
@@ -537,9 +546,9 @@ class GateInConfirmIn(Schema):
     seal_override_reason: str | None = Field(
         None,
         description=(
-            "Lý do gỡ cảnh báo sai seal (chấp nhận seal xe mang). Chỉ có tác dụng khi "
-            "chỉ seal lệch hồ sơ: MIS mở rồi gỡ cảnh báo SEAL_MISMATCH của lượt kèm lý "
-            "do này, rồi gate-in tiếp. Seal khớp: bỏ qua. Số container lệch: vẫn 409 "
+            "Hạ hàng: lý do gỡ cảnh báo sai seal (chấp nhận seal xe mang); lấy hàng: "
+            "bỏ qua. Chỉ có tác dụng khi chỉ seal lệch hồ sơ: MIS mở rồi gỡ cảnh "
+            "báo SEAL_MISMATCH của lượt kèm lý do này, rồi gate-in tiếp. Seal khớp: bỏ qua. Số container lệch: vẫn 409 "
             "GATE_IN_MISMATCH. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự: 422 "
             "VALIDATION_ERROR (cả hai ở `seal_override_reason`). Null: không gỡ."
         ),
@@ -558,30 +567,51 @@ class GateInStatusOut(Schema):
     """Trạng thái gate-in của lượt xe cho G2. Không có biển số, tên tài xế hay seal."""
 
     code: str = Field(description="Mã lượt xe `LX-`.")
+    kind: TransactionKind = Field(
+        description=(
+            "Loại giao dịch của lượt: EXPORT_DROP, EMPTY_DROP (hạ hàng), "
+            "IMPORT_PICKUP, EMPTY_PICKUP (lấy hàng)."
+        ),
+    )
     status: TruckVisitStatus = Field(description="Trạng thái lượt xe.")
     stage: GateInStage = Field(
         description=(
             "WAITING_OPTIMIZER (đang chờ bộ tối ưu), FALLBACK (đang dùng luật dự "
-            "phòng), PLACED (đã có ô, xe vào được), NO_FEASIBLE_SLOT (không còn ô: "
-            "lệnh cổng đã hủy, lượt về APPROVED, xác nhận lại khi có chỗ)."
+            "phòng), PLACED (hạ hàng: đã có ô, xe vào được; lấy hàng: đã có lệnh lấy "
+            "ra, xe vào được), NO_FEASIBLE_SLOT (không còn ô: lệnh cổng đã hủy, lượt "
+            "về APPROVED, xác nhận lại khi có chỗ), HELD (xe lấy hàng chờ ở làn: "
+            "container chưa đủ điều kiện giao; lượt vẫn APPROVED, MIS tự cho vào cổng "
+            "khi container đủ điều kiện)."
         ),
     )
     lane_in: str | None = Field(description="Mã làn vào lúc xác nhận; chưa có: null.")
     order_code: str | None = Field(
-        description="Mã lệnh cổng `L-` đang xin ô; không còn lệnh: null.",
+        description=(
+            "Hạ hàng: mã lệnh cổng `L-` đang xin ô; lấy hàng: mã lệnh lấy ra. Không có "
+            "lệnh (chưa xác nhận lại, đang HELD): null."
+        ),
     )
     slot: SlotSchema | None = Field(
-        description="Ô đích của lệnh cổng (block, bay, row, tier); chưa có: null.",
+        description=(
+            "Hạ hàng: ô đích của lệnh cổng (block, bay, row, tier); lấy hàng: ô "
+            "container đang nằm. Chưa có, hoặc container đã nhấc khỏi bãi: null."
+        ),
     )
     source: PlacementSource | None = Field(
         description=(
-            "Nguồn ô: MIP (bộ tối ưu), FALLBACK (luật dự phòng), MANUAL (gán tay); "
-            "chưa có ô: null."
+            "Nguồn ô của hạ hàng: MIP (bộ tối ưu), FALLBACK (luật dự phòng), MANUAL "
+            "(gán tay); chưa có ô, hoặc lượt lấy hàng: null."
         ),
     )
-    rtg_code: str | None = Field(description="Mã RTG của lệnh; chưa có: null.")
+    rtg_code: str | None = Field(
+        description=(
+            "Mã RTG của lệnh; chưa có (vd. lệnh lấy ra còn chờ chuỗi đảo chuyển): null."
+        ),
+    )
     gated_in_at: datetime | None = Field(
-        description="Giờ CSDL lúc giữ được ô (UTC); chưa vào cổng: null.",
+        description=(
+            "Giờ CSDL lúc vào cổng (UTC; hạ hàng: lúc giữ được ô); chưa vào cổng: null."
+        ),
     )
 
 
@@ -639,8 +669,9 @@ class LaneAttemptOut(Schema):
     kind: LaneAttemptKind = Field(
         description=(
             "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số "
-            "container), NO_FEASIBLE_SLOT (không còn ô). HELD và PICKUP_NOT_DONE có "
-            "trong enum cho xe lấy hàng (story sau)."
+            "container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ "
+            "container đủ điều kiện giao). PICKUP_NOT_DONE có trong enum cho gate-out "
+            "(story 5.8)."
         ),
     )
     lane: str = Field(description="Mã làn, vd. `IN-3`.")
@@ -657,9 +688,17 @@ class LaneAttemptOut(Schema):
     container_number_display: str = Field(
         description="Số container dạng hiển thị, vd. `TCXU 075954 3`.",
     )
+    order_code: str | None = Field(
+        description=(
+            "Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED (vd. lệnh lấy ra của "
+            "xe HELD vừa vào cổng); còn lại null."
+        ),
+    )
 
 
 class LaneAttemptListOut(Schema):
-    """Danh sách "Xe đang chờ" của làn đang chọn trong ca hiện tại, cũ nhất trước."""
+    """Danh sách "Xe đang chờ" của làn đang chọn trong ca hiện tại: lần thử còn mở và
+    dòng HELD vừa RESOLVED (xe lấy hàng vừa vào cổng, trong 10 phút gần nhất), xếp
+    chung theo thời điểm mở, cũ nhất trước."""
 
     items: list[LaneAttemptOut]

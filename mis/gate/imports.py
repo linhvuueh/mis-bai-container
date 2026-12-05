@@ -27,7 +27,10 @@ sách bằng một file thay vì từng container ở G5/D7. GATE chỉ dùng đ
   `CONTAINER_CUSTOMS_UPDATE` có `after.import_id`; cờ không đổi thì không ghi nhật ký.
   `DomainError` (vd. lượt vừa đóng giữa hai pha) thì bỏ dòng đó, có trong file lỗi.
 
-Không tạo lệnh lấy ra hay xử lý xe đang chờ (`complete_pickup` rỗng tới Epic 5).
+Dòng làm container đủ điều kiện giao thì `update_container_facts_core` gọi
+`complete_pickup` (story 5.7 phần A): xe lấy hàng đang chờ ở làn (`HELD`) của container
+đó vào cổng, MIS tạo lệnh lấy ra; tác nhân là SYSTEM thay mặt người commit (actor của lô
+đã là SYSTEM `on_behalf_of` người commit). Lỗi của một lượt không làm hỏng dòng.
 `gate` không import `yard`.
 """
 

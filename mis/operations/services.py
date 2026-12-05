@@ -3498,16 +3498,18 @@ def complete_core(
     4. giá trị bảo vệ lệch: 409 `TARGET_CHANGED`;
     4b. ô đích đã đổi mà Lái RTG chưa bấm "Đã xem" (`target_change` còn; story 4.8):
        409 `TARGET_NOT_ACKED`;
-    5. loại lệnh ngoài `COMPLETABLE_KINDS` (`TRANSFER`, `YARD_IN`, `RESHUFFLE`): 409
-       `INVALID_TRANSITION` kèm câu;
+    5. loại lệnh ngoài `COMPLETABLE_KINDS` (`TRANSFER`, `YARD_IN`, `RESHUFFLE`,
+       `YARD_OUT`): 409 `INVALID_TRANSITION` kèm câu;
     6. `TRANSFER`, `RESHUFFLE` (story 5.6): `yard.move(holder_order_id=lệnh,
        cause=ORDER, order=EventOrder(...))`; `YARD_IN` (story 5.4 phần A):
-       `yard.place(...)` cùng
-       tham số, container
-       `EXPECTED` thành `IN_YARD`. Claim `RESERVED` ở ô đích thành `OCCUPIED`, đúng một
-       OperationEvent (`MOVE` hay `PLACE`; `order_id`, `order_kind`, `equipment_id` là
-       RTG, `suggestion_source` là `target_source`, `fallback_version` của lệnh khi ô
-       đích từ luật dự phòng); vi phạm HC lúc này: 409 `HC_VIOLATION`;
+       `yard.place(...)` cùng tham số, container `EXPECTED` thành `IN_YARD`. Claim
+       `RESERVED` ở ô đích thành `OCCUPIED`, đúng một OperationEvent (`MOVE` hay
+       `PLACE`; `order_id`, `order_kind`, `equipment_id` là RTG, `suggestion_source` là
+       `target_source`, `fallback_version` của lệnh khi ô đích từ luật dự phòng).
+       `YARD_OUT` (story 5.7 phần A, không có ô đích): `yard.remove(exit_via=TRUCK,
+       cause=ORDER, order=EventOrder(...))`, xóa claim `OCCUPIED`, container thành
+       `ON_TRUCK`, đúng một OperationEvent `REMOVE`. Vi phạm HC lúc này: 409
+       `HC_VIOLATION`;
     7. `DONE` qua `_apply_transition` (xóa lý do, gỡ đánh dấu lấy đi, gỡ `CASCADE`),
        nhật ký `WORK_ORDER_COMPLETE`;
     8. lệnh có claim `RESERVED` mất chỗ tựa ở ô nguồn (`orphaned` của `move`) bị tạm
@@ -3531,7 +3533,8 @@ def complete_core(
     if error := order_rules.complete_kind_error(kind):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     slot = _target_slot(order)
-    if slot is None or order.rtg_id is None:
+    removing = kind is order_rules.OrderKind.YARD_OUT
+    if (slot is None and not removing) or order.rtg_id is None:
         raise DomainError(ErrorCode.INVALID_TRANSITION, TARGET_MISSING)
     event_order = EventOrder(
         order_id=order.pk,
@@ -3542,7 +3545,17 @@ def complete_core(
             None if order.fallback_version is None else str(order.fallback_version)
         ),
     )
-    if kind is order_rules.OrderKind.YARD_IN:
+    placement: yard_services.Placement | yard_services.Removal
+    if removing:
+        placement = yard_services.remove(
+            actor,
+            container_id=order.container_id,
+            exit_via=YardExit.TRUCK,
+            cause=EventCause.ORDER,
+            order=event_order,
+        )
+    elif kind is order_rules.OrderKind.YARD_IN:
+        assert slot is not None  # Đã kiểm ở trên: chỉ YARD_OUT không có ô đích.
         placement = yard_services.place(
             actor,
             container_id=order.container_id,
@@ -3552,6 +3565,7 @@ def complete_core(
             order=event_order,
         )
     else:
+        assert slot is not None  # Đã kiểm ở trên: chỉ YARD_OUT không có ô đích.
         placement = yard_services.move(
             actor,
             container_id=order.container_id,
@@ -5560,9 +5574,10 @@ def apply_reshuffle_outcome(order_id: int, job_id: int) -> ReshuffleApplication 
 
 
 # ---------------------------------------------------------------------------
-# Lệnh cổng của gate-in hạ hàng (FR-07, FR-09, NFR-11; story 5.4 phần A). `gate` gọi
-# các hàm dưới (`operations` không import `gate`); `gate` không import `optimization`,
-# nên đăng ký applier GATE_ORDER và đọc tiến độ job cũng đi qua đây.
+# Lệnh cổng của gate-in hạ hàng (FR-07, FR-09, NFR-11; story 5.4 phần A) và lệnh lấy
+# ra của xe lấy hàng (`ensure_pickup_order`, story 5.7 phần A). `gate` gọi các hàm dưới
+# (`operations` không import `gate`); `gate` không import `optimization`, nên đăng ký
+# applier GATE_ORDER và đọc tiến độ job cũng đi qua đây.
 # ---------------------------------------------------------------------------
 
 # Nhật ký khi MIS tự hủy lệnh cổng không còn ô (khóa thêm vào `after`).
@@ -5586,7 +5601,10 @@ class GateOrderProgress:
     `job_gave_up`: job hiện hành đã quá hạn hoặc bộ tối ưu báo không giải được
     (`EXPIRED`, `FAILED`); `fallback_ready`: job hiện hành đã có gợi ý dự phòng cho
     container (cả hai False khi lệnh không còn job hiện hành); `target`, `source`,
-    `rtg_id`, `rtg_code`: ô đích, nguồn ô đích, RTG của lệnh (None khi chưa có)."""
+    `rtg_id`, `rtg_code`: ô đích, nguồn ô đích, RTG của lệnh (None khi chưa có).
+    `origin_slot` (lệnh lấy container khỏi ô, vd. `YARD_OUT` của xe lấy hàng, story 5.7
+    phần A): ô container đang nằm (claim `OCCUPIED`); None với loại khác hoặc khi
+    container không còn ở ô nào."""
 
     order_id: int
     order_code: str
@@ -5597,6 +5615,7 @@ class GateOrderProgress:
     source: order_rules.TargetSource | None
     rtg_id: int | None
     rtg_code: str | None
+    origin_slot: Slot | None = None
 
 
 def create_gate_order_core(actor: Actor, container_id: int) -> GateOrderStart:
@@ -5683,6 +5702,11 @@ def gate_order_progress(order_id: int) -> GateOrderProgress | None:
     if order.rtg_id is not None:
         rtg = catalog_services.equipment_by_ids([order.rtg_id]).get(order.rtg_id)
         rtg_code = None if rtg is None else rtg.code
+    origin_slot = None
+    if order_rules.OrderKind(order.kind) in order_rules.LEAVING_KINDS:
+        origin_slot = yard_services.occupied_slots([order.container_id]).get(
+            order.container_id,
+        )
     return GateOrderProgress(
         order_id=order.pk,
         order_code=order.code,
@@ -5697,6 +5721,75 @@ def gate_order_progress(order_id: int) -> GateOrderProgress | None:
         ),
         rtg_id=order.rtg_id,
         rtg_code=rtg_code,
+        origin_slot=origin_slot,
+    )
+
+
+def order_codes(order_ids: Iterable[int]) -> dict[int, str]:
+    """Mã `L-` theo id lệnh (id không có thì bỏ qua). Một câu SQL; không có id nào thì
+    không truy vấn. Chỉ đọc (vd. "Xe đang chờ" của `gate` nêu lệnh lấy ra)."""
+    ids = sorted(set(order_ids))
+    if not ids:
+        return {}
+    return dict(WorkOrder.objects.filter(pk__in=ids).values_list("pk", "code"))
+
+
+@dataclass(frozen=True, slots=True)
+class PickupOrder:
+    """Lệnh lấy ra (`YARD_OUT`) của xe lấy hàng; `created`: vừa tạo trong lời gọi này
+    (False khi trả lệnh đang hoạt động sẵn có)."""
+
+    order_id: int
+    order_code: str
+    created: bool
+
+
+def ensure_pickup_order(actor: Actor, container_id: int) -> PickupOrder:
+    """Nơi duy nhất tạo lệnh lấy ra (`YARD_OUT`) cho xe lấy hàng (hàm lõi; story 5.7
+    phần A, AD-24). `gate` gọi khi container đủ điều kiện giao, sau khi đã khóa block
+    (`lock_container_facts`) rồi dòng Container.
+
+    - Container đã có lệnh `YARD_OUT` `origin = GATE` chưa kết thúc: trả lệnh đó
+      (`created=False`), không ghi gì. Lệnh `YARD_OUT` khác nguồn (vd. Điều độ tạo)
+      không dùng lại: `create_order_core` từ chối 409 `CONTAINER_HAS_ORDER`. Dòng
+      lệnh khóa `FOR UPDATE NOWAIT` (lệnh có id chỉ biết sau khóa block/Container,
+      `common/locks.py` bước 1c): bận thì PostgreSQL báo 55P03 và `@entrypoint` chạy
+      lại cả lời gọi.
+    - Chưa có: `create_order_core(YARD_OUT, origin=GATE)` rồi `release_core`. Phát hành
+      có thể để lệnh ở `PLANNING` với `BURIED` (đã yêu cầu job `RESHUFFLE`, story 5.6):
+      kết quả hợp lệ.
+    Lỗi giữ nguyên của `create_order_core` (409 `CONTAINER_HAS_ORDER` khi container có
+    lệnh khác; 409 `INVALID_TRANSITION` khi container không còn ô `OCCUPIED`). Unique
+    một phần `operations_workorder_one_open_yard_out` chặn lệnh thứ hai ở CSDL."""
+    require_transaction()
+    existing = (
+        WorkOrder.objects.select_for_update(nowait=True)
+        .filter(
+            container_id=container_id,
+            kind=order_rules.OrderKind.YARD_OUT.value,
+            origin=order_rules.OrderOrigin.GATE.value,
+            status__in=[status.value for status in order_rules.ACTIVE],
+        )
+        .order_by("pk")
+        .first()
+    )
+    if existing is not None:
+        return PickupOrder(
+            order_id=existing.pk,
+            order_code=existing.code,
+            created=False,
+        )
+    outcome = create_order_core(
+        actor,
+        order_rules.OrderKind.YARD_OUT,
+        container_id,
+        order_rules.OrderOrigin.GATE,
+    )
+    release_core(actor, outcome.order.id, outcome.order.version)
+    return PickupOrder(
+        order_id=outcome.order.id,
+        order_code=outcome.order.code,
+        created=True,
     )
 
 

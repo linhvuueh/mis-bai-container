@@ -9,6 +9,11 @@
 - `LaneAttempt` (lần thử ở làn chưa xong): loại theo AD-24 và trạng thái
   `OPEN → RESOLVED | DISMISSED`.
 - Endpoint trạng thái: `gate_in_stage`.
+- Gate-in xe lấy hàng (story 5.7 phần A): `confirm_problem` nhận cả loại lấy hàng,
+  `clean_pickup_entry` (biển số, tên tài xế; xe vào rỗng nên không có số container,
+  seal), `PickupOutcome` (`GATED_IN` hoặc `HELD`: container chưa đủ điều kiện giao),
+  `pickup_confirm_audit`, `resolved_shown_since` (dòng `HELD` vừa đổi sang thành công
+  của "Xe đang chờ").
 - Lỗi ở làn cổng (story 5.5 phần A): `clean_compared` (số container, seal của "Cho xe
   chờ"), `hold_problem`, `mismatch_kind` (sai số container ưu tiên hơn sai seal),
   `lane_alert_detail`, `lane_alert_data` (Alert MIS mở ở làn), `waiting_since` (đầu ca
@@ -25,6 +30,7 @@ from __future__ import annotations
 
 import unicodedata
 from dataclasses import dataclass
+from datetime import timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING
 from typing import Any
@@ -35,6 +41,7 @@ from mis.common.rules.shifts import shift_start
 from mis.containers.rules.iso6346 import normalize_number
 from mis.containers.rules.visit import AlertKind
 from mis.gate.rules.transaction import DROP_KINDS
+from mis.gate.rules.transaction import PICKUP_KINDS
 from mis.gate.rules.transaction import TransactionKind
 from mis.gate.rules.transaction import TruckVisitStatus
 
@@ -62,9 +69,12 @@ REQUIRED = "Bắt buộc nhập."
 INVALID_CHARACTER = "Có ký tự không hợp lệ."
 TOO_LONG = "Tối đa {limit} ký tự."
 NOT_OPEN = (
-    "Lượt xe {code} không xác nhận gate-in được: chỉ lượt hạ hàng đã duyệt, chưa vào "
-    "cổng mới xác nhận được."
+    "Lượt xe {code} không xác nhận gate-in được: chỉ lượt đã duyệt, chưa vào cổng mới "
+    "xác nhận được."
 )
+# "Xe đang chờ" (story 5.7 phần A): dòng `HELD` vừa đổi sang thành công (`RESOLVED`)
+# còn hiện thêm chừng này phút sau khi đóng (UX-DR50).
+RESOLVED_SHOWN_MINUTES = 10
 MISMATCH = "{fields} không khớp hồ sơ giao dịch. Kiểm tra lại."
 FIELD_LABELS = {CONTAINER_NUMBER: "Số container", SEAL_NO: "Seal"}
 # "Cho xe chờ" (story 5.5 phần A).
@@ -91,12 +101,22 @@ LANE_ALERT_WHAT = {
 
 class GateInStage(StrEnum):
     """Giai đoạn gate-in của lượt cho G2 (AD-24): chờ bộ tối ưu, đang dùng luật dự
-    phòng, đã có ô, không còn ô."""
+    phòng, đã có ô (lấy hàng: đã có lệnh lấy ra), không còn ô, xe lấy hàng chờ ở làn
+    vì container chưa đủ điều kiện giao (`HELD`, story 5.7 phần A)."""
 
     WAITING_OPTIMIZER = "WAITING_OPTIMIZER"
     FALLBACK = "FALLBACK"
     PLACED = "PLACED"
     NO_FEASIBLE_SLOT = "NO_FEASIBLE_SLOT"
+    HELD = "HELD"
+
+
+class PickupOutcome(StrEnum):
+    """Kết quả xác nhận gate-in xe lấy hàng (story 5.7 phần A): vào cổng có lệnh lấy
+    ra, hoặc chờ ở làn (container chưa đủ điều kiện giao, LaneAttempt `HELD`)."""
+
+    GATED_IN = "GATED_IN"
+    HELD = "HELD"
 
 
 class PlacementSource(StrEnum):
@@ -108,8 +128,9 @@ class PlacementSource(StrEnum):
 
 
 class LaneAttemptKind(StrEnum):
-    """Loại lần thử ở làn chưa xong (AD-24, "Xe đang chờ"). Story 5.4 phần A chỉ tạo
-    `NO_FEASIBLE_SLOT`; các loại khác ở story 5.5, 5.7, 5.8."""
+    """Loại lần thử ở làn chưa xong (AD-24, "Xe đang chờ"): `NO_FEASIBLE_SLOT` (story
+    5.4), `SEAL_MISMATCH`/`CONTAINER_MISMATCH` (5.5), `HELD` (5.7: xe lấy hàng mà
+    container chưa đủ điều kiện giao), `PICKUP_NOT_DONE` (5.8)."""
 
     HELD = "HELD"
     SEAL_MISMATCH = "SEAL_MISMATCH"
@@ -175,9 +196,11 @@ def confirm_problem(
     kind: TransactionKind,
     status: TruckVisitStatus,
 ) -> str | None:
-    """Câu 409 `TRUCK_VISIT_NOT_OPEN` khi lượt không xác nhận gate-in hạ hàng được
-    (loại không phải hạ hàng, hoặc lượt không `APPROVED`); None khi được."""
-    if TransactionKind(kind) in DROP_KINDS and (
+    """Câu 409 `TRUCK_VISIT_NOT_OPEN` khi lượt không xác nhận gate-in được (lượt không
+    `APPROVED`); None khi được. Hạ hàng và lấy hàng (story 5.7 phần A) đều được; lượt
+    lấy hàng đang chờ ở làn (`HELD`) vẫn `APPROVED` nên xác nhận lại được."""
+    kind = TransactionKind(kind)
+    if (kind in DROP_KINDS or kind in PICKUP_KINDS) and (
         TruckVisitStatus(status) is TruckVisitStatus.APPROVED
     ):
         return None
@@ -268,12 +291,7 @@ def clean_entry(
     `normalize_seal` (tối đa 20 ký tự, trống được). Có lỗi thì dữ liệu là None."""
     errors: FieldErrors = {}
     number, seal = _clean_compared(container_number, seal_no, errors)
-    plate = _clean_text(plate_no).upper()
-    if problem := _text_problem(plate, PLATE_NO_MAX_LENGTH):
-        errors[PLATE_NO] = [problem]
-    driver = _clean_text(driver_name)
-    if problem := _text_problem(driver, DRIVER_NAME_MAX_LENGTH):
-        errors[DRIVER_NAME] = [problem]
+    plate, driver = _clean_people(plate_no, driver_name, errors)
     if errors:
         return None, errors
     return (
@@ -285,6 +303,43 @@ def clean_entry(
         ),
         {},
     )
+
+
+def _clean_people(
+    plate_no: str,
+    driver_name: str,
+    errors: FieldErrors,
+) -> tuple[str, str]:
+    plate = _clean_text(plate_no).upper()
+    if problem := _text_problem(plate, PLATE_NO_MAX_LENGTH):
+        errors[PLATE_NO] = [problem]
+    driver = _clean_text(driver_name)
+    if problem := _text_problem(driver, DRIVER_NAME_MAX_LENGTH):
+        errors[DRIVER_NAME] = [problem]
+    return plate, driver
+
+
+@dataclass(frozen=True, slots=True)
+class PickupEntry:
+    """Dữ liệu GATE nhập lúc xác nhận gate-in xe lấy hàng, đã làm sạch (xe vào rỗng:
+    không số container, không seal)."""
+
+    plate_no: str
+    driver_name: str
+
+
+def clean_pickup_entry(
+    *,
+    plate_no: str,
+    driver_name: str,
+) -> tuple[PickupEntry | None, FieldErrors]:
+    """(biển số và tên tài xế đã làm sạch như `clean_entry`, lỗi theo trường). Có lỗi
+    thì dữ liệu là None."""
+    errors: FieldErrors = {}
+    plate, driver = _clean_people(plate_no, driver_name, errors)
+    if errors:
+        return None, errors
+    return PickupEntry(plate_no=plate, driver_name=driver), {}
 
 
 def mismatched_fields(
@@ -319,14 +374,17 @@ def gate_in_stage(
     job_gave_up: bool,
     fallback_ready: bool,
     open_no_feasible_slot: bool,
+    open_held: bool = False,
 ) -> GateInStage | None:
     """`stage` của endpoint trạng thái; None khi lượt chưa từng xác nhận gate-in (409
     `GATE_IN_NOT_STARTED`).
 
-    - `GATED_IN`, `GATED_OUT`: `PLACED`;
+    - `GATED_IN`, `GATED_OUT`: `PLACED` (lấy hàng: đã có lệnh lấy ra);
     - `GATE_IN_PENDING`: `FALLBACK` khi job đã quá hạn hoặc thất bại (`job_gave_up`)
       hoặc đã có gợi ý dự phòng, không thì `WAITING_OPTIMIZER`;
-    - `APPROVED` có `LaneAttempt` `NO_FEASIBLE_SLOT` `OPEN`: `NO_FEASIBLE_SLOT`."""
+    - `APPROVED` có `LaneAttempt` `NO_FEASIBLE_SLOT` `OPEN`: `NO_FEASIBLE_SLOT`;
+    - `APPROVED` có `LaneAttempt` `HELD` `OPEN` (xe lấy hàng chờ ở làn, story 5.7):
+      `HELD`."""
     status = TruckVisitStatus(status)
     if status in {TruckVisitStatus.GATED_IN, TruckVisitStatus.GATED_OUT}:
         return GateInStage.PLACED
@@ -336,6 +394,8 @@ def gate_in_stage(
         return GateInStage.WAITING_OPTIMIZER
     if open_no_feasible_slot:
         return GateInStage.NO_FEASIBLE_SLOT
+    if open_held:
+        return GateInStage.HELD
     return None
 
 
@@ -361,6 +421,41 @@ def confirm_audit(  # noqa: PLR0913 (đủ các phần của một bản ghi, g�
     }
 
 
+def pickup_confirm_audit(  # noqa: PLR0913 (đủ các phần của một bản ghi, gọi bằng tên)
+    *,
+    transaction_id: int,
+    container_id: int,
+    lane: str,
+    photo_ids: list[int],
+    outcome: PickupOutcome,
+    order_id: int | None,
+) -> dict[str, Any]:
+    """`after` của nhật ký `GATE_IN_CONFIRM` của xe lấy hàng (story 5.7 phần A): trạng
+    thái lượt sau xác nhận, kết quả (`GATED_IN` | `HELD`), lệnh lấy ra (null khi
+    `HELD`). Chỉ id và mã, không biển số hay tên tài xế (NFR-17)."""
+    outcome = PickupOutcome(outcome)
+    status = (
+        TruckVisitStatus.GATED_IN
+        if outcome is PickupOutcome.GATED_IN
+        else TruckVisitStatus.APPROVED
+    )
+    return {
+        "status": status.value,
+        "transaction_id": transaction_id,
+        "container_id": container_id,
+        "lane": lane,
+        "photo_ids": sorted(photo_ids),
+        "outcome": outcome.value,
+        "order_id": order_id,
+    }
+
+
+def resolved_shown_since(now: datetime, shift_began: datetime) -> datetime:
+    """Mốc đóng sớm nhất của dòng `HELD` `RESOLVED` còn hiện ở "Xe đang chờ": trong
+    `RESOLVED_SHOWN_MINUTES` phút gần nhất và không trước đầu ca."""
+    return max(now - timedelta(minutes=RESOLVED_SHOWN_MINUTES), shift_began)
+
+
 # ---------------------------------------------------------------------------
 # Lỗi ở làn cổng và "Xe đang chờ" (story 5.5 phần A).
 # ---------------------------------------------------------------------------
@@ -371,9 +466,12 @@ def hold_problem(
     kind: TransactionKind,
     status: TruckVisitStatus,
 ) -> str | None:
-    """Câu 409 `TRUCK_VISIT_NOT_OPEN` khi lượt không cho chờ ở làn được (như
-    `confirm_problem`: chỉ lượt hạ hàng `APPROVED`); None khi được."""
-    if confirm_problem(code, kind, status) is None:
+    """Câu 409 `TRUCK_VISIT_NOT_OPEN` khi lượt không cho chờ ở làn được: chỉ lượt hạ
+    hàng `APPROVED` (lượt lấy hàng chờ ở làn qua xác nhận gate-in, story 5.7); None khi
+    được."""
+    if TransactionKind(kind) in DROP_KINDS and (
+        TruckVisitStatus(status) is TruckVisitStatus.APPROVED
+    ):
         return None
     return HOLD_NOT_OPEN.format(code=code)
 

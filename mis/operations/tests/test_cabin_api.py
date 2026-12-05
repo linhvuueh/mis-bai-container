@@ -819,7 +819,7 @@ def test_unsupported_kind_does_not_complete_at_the_cabin(operator, actor):
 
     assert body["message"] == (
         "Lệnh Xếp tàu chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời "
-        "container, Hạ bãi và Đảo chuyển."
+        "container, Hạ bãi, Đảo chuyển và Lấy ra."
     )
     assert written() == before
 

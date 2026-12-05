@@ -2927,13 +2927,20 @@
         "type": "string"
       },
       "GateInConfirmIn": {
-        "description": "Xác nhận gate-in xe hạ hàng (EXPORT_DROP, EMPTY_DROP). Làn lấy từ làn GATE đang\nchọn trong phiên (phải là làn IN). Biển số, tên tài xế, seal nhập chỉ lưu trên\nlượt xe, không vào nhật ký.",
+        "description": "Xác nhận gate-in. Làn lấy từ làn GATE đang chọn trong phiên (phải là làn IN).\nBiển số, tên tài xế, seal nhập chỉ lưu trên lượt xe, không vào nhật ký.\n\n- Xe hạ hàng (EXPORT_DROP, EMPTY_DROP): mọi trường; `container_number` bắt buộc.\n- Xe lấy hàng (IMPORT_PICKUP, EMPTY_PICKUP; xe vào rỗng): chỉ `plate_no`,\n  `driver_name`, `photo_ids` có tác dụng; `container_number`, `seal_no`,\n  `seal_override_reason` bị bỏ qua.",
         "properties": {
           "container_number": {
-            "description": "Số container đọc ở cổng (nhận khoảng trắng và chữ thường). Khác số của giao dịch: 409 GATE_IN_MISMATCH, `fields.container_number`.",
-            "maxLength": 32,
-            "title": "Container Number",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hạ hàng: số container đọc ở cổng (nhận khoảng trắng và chữ thường), bắt buộc; thiếu hay rỗng: 422 VALIDATION_ERROR ở `container_number`; khác số của giao dịch: 409 GATE_IN_MISMATCH, `fields.container_number`. Lấy hàng: bỏ qua.",
+            "title": "Container Number"
           },
           "driver_name": {
             "description": "Tên tài xế: bỏ khoảng trắng thừa, 1-100 ký tự.",
@@ -2968,7 +2975,7 @@
                 "type": "null"
               }
             ],
-            "description": "Seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa. Giao dịch không có seal thì để trống. Lệch: 409 GATE_IN_MISMATCH, `fields.seal_no`.",
+            "description": "Hạ hàng: seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa. Giao dịch không có seal thì để trống. Lệch: 409 GATE_IN_MISMATCH, `fields.seal_no`. Lấy hàng: bỏ qua.",
             "title": "Seal No"
           },
           "seal_override_reason": {
@@ -2980,12 +2987,11 @@
                 "type": "null"
               }
             ],
-            "description": "Lý do gỡ cảnh báo sai seal (chấp nhận seal xe mang). Chỉ có tác dụng khi chỉ seal lệch hồ sơ: MIS mở rồi gỡ cảnh báo SEAL_MISMATCH của lượt kèm lý do này, rồi gate-in tiếp. Seal khớp: bỏ qua. Số container lệch: vẫn 409 GATE_IN_MISMATCH. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự: 422 VALIDATION_ERROR (cả hai ở `seal_override_reason`). Null: không gỡ.",
+            "description": "Hạ hàng: lý do gỡ cảnh báo sai seal (chấp nhận seal xe mang); lấy hàng: bỏ qua. Chỉ có tác dụng khi chỉ seal lệch hồ sơ: MIS mở rồi gỡ cảnh báo SEAL_MISMATCH của lượt kèm lý do này, rồi gate-in tiếp. Seal khớp: bỏ qua. Số container lệch: vẫn 409 GATE_IN_MISMATCH. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự: 422 VALIDATION_ERROR (cả hai ở `seal_override_reason`). Null: không gỡ.",
             "title": "Seal Override Reason"
           }
         },
         "required": [
-          "container_number",
           "plate_no",
           "driver_name",
           "photo_ids"
@@ -2994,12 +3000,13 @@
         "type": "object"
       },
       "GateInStage": {
-        "description": "Giai đoạn gate-in của lượt cho G2 (AD-24): chờ bộ tối ưu, đang dùng luật dự\nphòng, đã có ô, không còn ô.",
+        "description": "Giai đoạn gate-in của lượt cho G2 (AD-24): chờ bộ tối ưu, đang dùng luật dự\nphòng, đã có ô (lấy hàng: đã có lệnh lấy ra), không còn ô, xe lấy hàng chờ ở làn\nvì container chưa đủ điều kiện giao (`HELD`, story 5.7 phần A).",
         "enum": [
           "WAITING_OPTIMIZER",
           "FALLBACK",
           "PLACED",
-          "NO_FEASIBLE_SLOT"
+          "NO_FEASIBLE_SLOT",
+          "HELD"
         ],
         "title": "GateInStage",
         "type": "string"
@@ -3022,8 +3029,12 @@
                 "type": "null"
               }
             ],
-            "description": "Giờ CSDL lúc giữ được ô (UTC); chưa vào cổng: null.",
+            "description": "Giờ CSDL lúc vào cổng (UTC; hạ hàng: lúc giữ được ô); chưa vào cổng: null.",
             "title": "Gated In At"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TransactionKind",
+            "description": "Loại giao dịch của lượt: EXPORT_DROP, EMPTY_DROP (hạ hàng), IMPORT_PICKUP, EMPTY_PICKUP (lấy hàng)."
           },
           "lane_in": {
             "anyOf": [
@@ -3046,7 +3057,7 @@
                 "type": "null"
               }
             ],
-            "description": "Mã lệnh cổng `L-` đang xin ô; không còn lệnh: null.",
+            "description": "Hạ hàng: mã lệnh cổng `L-` đang xin ô; lấy hàng: mã lệnh lấy ra. Không có lệnh (chưa xác nhận lại, đang HELD): null.",
             "title": "Order Code"
           },
           "rtg_code": {
@@ -3058,7 +3069,7 @@
                 "type": "null"
               }
             ],
-            "description": "Mã RTG của lệnh; chưa có: null.",
+            "description": "Mã RTG của lệnh; chưa có (vd. lệnh lấy ra còn chờ chuỗi đảo chuyển): null.",
             "title": "Rtg Code"
           },
           "slot": {
@@ -3070,7 +3081,7 @@
                 "type": "null"
               }
             ],
-            "description": "Ô đích của lệnh cổng (block, bay, row, tier); chưa có: null."
+            "description": "Hạ hàng: ô đích của lệnh cổng (block, bay, row, tier); lấy hàng: ô container đang nằm. Chưa có, hoặc container đã nhấc khỏi bãi: null."
           },
           "source": {
             "anyOf": [
@@ -3081,11 +3092,11 @@
                 "type": "null"
               }
             ],
-            "description": "Nguồn ô: MIP (bộ tối ưu), FALLBACK (luật dự phòng), MANUAL (gán tay); chưa có ô: null."
+            "description": "Nguồn ô của hạ hàng: MIP (bộ tối ưu), FALLBACK (luật dự phòng), MANUAL (gán tay); chưa có ô, hoặc lượt lấy hàng: null."
           },
           "stage": {
             "$ref": "#/components/schemas/GateInStage",
-            "description": "WAITING_OPTIMIZER (đang chờ bộ tối ưu), FALLBACK (đang dùng luật dự phòng), PLACED (đã có ô, xe vào được), NO_FEASIBLE_SLOT (không còn ô: lệnh cổng đã hủy, lượt về APPROVED, xác nhận lại khi có chỗ)."
+            "description": "WAITING_OPTIMIZER (đang chờ bộ tối ưu), FALLBACK (đang dùng luật dự phòng), PLACED (hạ hàng: đã có ô, xe vào được; lấy hàng: đã có lệnh lấy ra, xe vào được), NO_FEASIBLE_SLOT (không còn ô: lệnh cổng đã hủy, lượt về APPROVED, xác nhận lại khi có chỗ), HELD (xe lấy hàng chờ ở làn: container chưa đủ điều kiện giao; lượt vẫn APPROVED, MIS tự cho vào cổng khi container đủ điều kiện)."
           },
           "status": {
             "$ref": "#/components/schemas/TruckVisitStatus",
@@ -3094,6 +3105,7 @@
         },
         "required": [
           "code",
+          "kind",
           "status",
           "stage",
           "lane_in",
@@ -3968,7 +3980,7 @@
         "type": "object"
       },
       "LaneAttemptKind": {
-        "description": "Loại lần thử ở làn chưa xong (AD-24, \"Xe đang chờ\"). Story 5.4 phần A chỉ tạo\n`NO_FEASIBLE_SLOT`; các loại khác ở story 5.5, 5.7, 5.8.",
+        "description": "Loại lần thử ở làn chưa xong (AD-24, \"Xe đang chờ\"): `NO_FEASIBLE_SLOT` (story\n5.4), `SEAL_MISMATCH`/`CONTAINER_MISMATCH` (5.5), `HELD` (5.7: xe lấy hàng mà\ncontainer chưa đủ điều kiện giao), `PICKUP_NOT_DONE` (5.8).",
         "enum": [
           "HELD",
           "SEAL_MISMATCH",
@@ -3980,7 +3992,7 @@
         "type": "string"
       },
       "LaneAttemptListOut": {
-        "description": "Danh sách \"Xe đang chờ\" của làn đang chọn trong ca hiện tại, cũ nhất trước.",
+        "description": "Danh sách \"Xe đang chờ\" của làn đang chọn trong ca hiện tại: lần thử còn mở và\ndòng HELD vừa RESOLVED (xe lấy hàng vừa vào cổng, trong 10 phút gần nhất), xếp\nchung theo thời điểm mở, cũ nhất trước.",
         "properties": {
           "items": {
             "items": {
@@ -4035,7 +4047,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/LaneAttemptKind",
-            "description": "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô). HELD và PICKUP_NOT_DONE có trong enum cho xe lấy hàng (story sau)."
+            "description": "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ container đủ điều kiện giao). PICKUP_NOT_DONE có trong enum cho gate-out (story 5.8)."
           },
           "lane": {
             "description": "Mã làn, vd. `IN-3`.",
@@ -4046,6 +4058,18 @@
             "description": "Tên làn, vd. \"Làn IN 3\".",
             "title": "Lane Label",
             "type": "string"
+          },
+          "order_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED (vd. lệnh lấy ra của xe HELD vừa vào cổng); còn lại null.",
+            "title": "Order Code"
           },
           "status": {
             "$ref": "#/components/schemas/LaneAttemptStatus",
@@ -4067,7 +4091,8 @@
           "closed_at",
           "truck_visit_code",
           "container_number",
-          "container_number_display"
+          "container_number_display",
+          "order_code"
         ],
         "title": "LaneAttemptOut",
         "type": "object"
@@ -4108,7 +4133,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/LaneAttemptKind",
-            "description": "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô). HELD và PICKUP_NOT_DONE có trong enum cho xe lấy hàng (story sau)."
+            "description": "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ container đủ điều kiện giao). PICKUP_NOT_DONE có trong enum cho gate-out (story 5.8)."
           },
           "lane": {
             "description": "Mã làn, vd. `IN-3`.",
@@ -4119,6 +4144,18 @@
             "description": "Tên làn, vd. \"Làn IN 3\".",
             "title": "Lane Label",
             "type": "string"
+          },
+          "order_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED; mục ở đây luôn còn mở nên là null.",
+            "title": "Order Code"
           },
           "truck_visit_code": {
             "description": "Mã lượt xe `LX-`.",
@@ -4134,7 +4171,8 @@
           "created_at",
           "truck_visit_code",
           "container_number",
-          "container_number_display"
+          "container_number_display",
+          "order_code"
         ],
         "title": "LaneAttentionItemOut",
         "type": "object"
@@ -8699,7 +8737,7 @@
     },
     "/api/gate/lane-attempts/waiting": {
       "get": {
-        "description": "Danh sách \"Xe đang chờ\" của làn GATE đang chọn: lần thử ở làn còn mở, mở trong\nca hiện tại, cũ nhất trước. Chưa chọn làn: 409 GATE_LANE_REQUIRED. Chỉ đọc.",
+        "description": "Danh sách \"Xe đang chờ\" của làn GATE đang chọn: lần thử ở làn còn mở, mở trong\nca hiện tại, cùng dòng HELD vừa RESOLVED (xe lấy hàng vừa vào cổng, trong 10 phút\ngần nhất, kèm `order_code`), xếp chung theo thời điểm mở, cũ nhất trước. Chưa chọn\nlàn: 409 GATE_LANE_REQUIRED. Chỉ đọc.",
         "operationId": "list_waiting_lane_attempts",
         "parameters": [],
         "responses": {
@@ -8881,7 +8919,7 @@
     },
     "/api/gate/truck-visits/{code}/gate-in": {
       "get": {
-        "description": "Trạng thái gate-in của lượt xe (G2 hỏi lặp): `stage` WAITING_OPTIMIZER, FALLBACK,\nPLACED (kèm ô, nguồn, RTG, mã lệnh, giờ vào cổng) hoặc NO_FEASIBLE_SLOT. Không có\nlượt: 404. Lượt chưa từng xác nhận gate-in: 409 GATE_IN_NOT_STARTED. Chỉ đọc.",
+        "description": "Trạng thái gate-in của lượt xe (G2 hỏi lặp): `stage` WAITING_OPTIMIZER, FALLBACK,\nPLACED (kèm ô, nguồn, RTG, mã lệnh, giờ vào cổng), NO_FEASIBLE_SLOT hoặc HELD (xe\nlấy hàng chờ container đủ điều kiện giao). Không có\nlượt: 404. Lượt chưa từng xác nhận gate-in: 409 GATE_IN_NOT_STARTED. Chỉ đọc.",
         "operationId": "get_gate_in_status",
         "parameters": [
           {
@@ -8917,7 +8955,7 @@
         ]
       },
       "post": {
-        "description": "GATE xác nhận gate-in xe hạ hàng (EXPORT_DROP, EMPTY_DROP) ở làn IN đang chọn:\nlượt sang GATE_IN_PENDING, MIS tạo lệnh hạ bãi và xin ô (bộ tối ưu, hết hạn thì\nluật dự phòng). Trả `stage` (WAITING_OPTIMIZER); G2 hỏi lặp\nGET /api/gate/truck-visits/{code}/gate-in tới khi PLACED hoặc NO_FEASIBLE_SLOT.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông tạo lệnh thứ hai (mã lượt so theo dạng chuẩn: khác hoa thường, khoảng trắng\nvẫn là cùng yêu cầu); cùng key, body khác: 422 IDEMPOTENCY_MISMATCH. Không có lượt:\n404. Sai hình thức (biển số, tên tài xế, số container, seal): 422 VALIDATION_ERROR\nkèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409 GATE_LANE_REQUIRED. Lượt không\nphải hạ hàng hoặc không ở APPROVED: 409 TRUCK_VISIT_NOT_OPEN. Số container hoặc seal\nlệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch); riêng khi chỉ seal\nlệch, gửi `seal_override_reason` thì MIS gỡ cảnh báo sai seal kèm lý do đó và\ngate-in tiếp (lý do rỗng: 422 REASON_REQUIRED). `photo_ids` rỗng hoặc\ncó ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Container đã\ncó lệnh đang hoạt động: 409 CONTAINER_HAS_ORDER. Chờ khóa quá\nMIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ chối thì không ghi gì.",
+        "description": "GATE xác nhận gate-in ở làn IN đang chọn.\n\nXe hạ hàng (EXPORT_DROP, EMPTY_DROP): lượt sang GATE_IN_PENDING, MIS tạo lệnh hạ\nbãi và xin ô (bộ tối ưu, hết hạn thì luật dự phòng). Trả `stage`\n(WAITING_OPTIMIZER); G2 hỏi lặp GET /api/gate/truck-visits/{code}/gate-in tới khi\nPLACED hoặc NO_FEASIBLE_SLOT. Thiếu `container_number`: 422 VALIDATION_ERROR.\n\nXe lấy hàng (IMPORT_PICKUP, EMPTY_PICKUP; xe vào rỗng): chỉ biển số, tên tài xế,\nảnh có tác dụng. Container đủ điều kiện giao: MIS tạo và phát hành lệnh lấy ra,\nlượt GATED_IN, `stage` PLACED (kèm mã lệnh, ô container đang nằm, RTG; container\nbị đè thì lệnh chờ chuỗi đảo chuyển, RTG null). Chưa đủ (chưa thông quan, cảnh báo\nmở): `stage` HELD, lượt vẫn APPROVED, xe vào \"Xe đang chờ\"; khi G5/G6 làm container\nđủ điều kiện, MIS tự cho xe vào cổng. Xác nhận lại khi HELD thì đánh giá lại điều\nkiện.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông tạo lệnh thứ hai (mã lượt so theo dạng chuẩn: khác hoa thường, khoảng trắng\nvẫn là cùng yêu cầu); cùng key, body khác: 422 IDEMPOTENCY_MISMATCH. Không có lượt:\n404. Sai hình thức biển số, tên tài xế (mọi loại), số container, seal (chỉ hạ\nhàng): 422 VALIDATION_ERROR kèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409\nGATE_LANE_REQUIRED. Lượt không ở APPROVED: 409 TRUCK_VISIT_NOT_OPEN. Chỉ hạ hàng:\nsố container hoặc seal lệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch);\nriêng khi chỉ seal lệch, gửi `seal_override_reason` thì MIS gỡ cảnh báo sai seal\nkèm lý do đó và gate-in tiếp (lý do rỗng: 422 REASON_REQUIRED). `photo_ids` rỗng\nhoặc có ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Container\nđã có lệnh khác đang hoạt động: 409 CONTAINER_HAS_ORDER. Lấy hàng mà container không\ncòn ở ô nào: 409 INVALID_TRANSITION. Chờ khóa quá\nMIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ chối thì không ghi gì.",
         "operationId": "confirm_gate_in",
         "parameters": [
           {

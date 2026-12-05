@@ -496,7 +496,7 @@ def test_entry_point_calls_write_then_reaction_then_pickup_then_audit(monkeypatc
         )
         return real_on_facts_changed(container_id)
 
-    def complete_pickup(container_id: int) -> None:
+    def complete_pickup(_actor, container_id: int) -> None:
         calls.append(
             (
                 "complete_pickup",
@@ -535,7 +535,7 @@ def test_unchanged_flag_skips_the_reactions(monkeypatch):
     monkeypatch.setattr(
         services,
         "complete_pickup",
-        lambda container_id: calls.append("complete_pickup"),
+        lambda _actor, _container_id: calls.append("complete_pickup"),
     )
 
     services.update_container_facts(
@@ -783,7 +783,7 @@ def test_resolve_path_calls_write_then_reaction_then_pickup_then_audit(monkeypat
         )
         return real_on_facts_changed(container_id)
 
-    def complete_pickup(container_id: int) -> None:
+    def complete_pickup(_actor, container_id: int) -> None:
         calls.append(
             (
                 "complete_pickup",

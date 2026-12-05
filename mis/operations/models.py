@@ -135,6 +135,9 @@ SUSPENDED_FROM = ("RELEASED", "IN_PROGRESS")
 DEPENDENCY_CAUSES = ("STACK", "RESHUFFLE")
 
 ORDER_CODE_UNIQUE = "operations_workorder_code_unique"
+# Mỗi container có tối đa một lệnh lấy ra (`YARD_OUT`) chưa kết thúc (story 5.7 phần A:
+# `operations.services.ensure_pickup_order` chạy lại không tạo lệnh thứ hai).
+ONE_OPEN_YARD_OUT = "operations_workorder_one_open_yard_out"
 ORDER_DEPENDENCY_UNIQUE = "operations_orderdependency_unique"
 
 # Ô đích: block (khóa ngoại `target_block`) và ba cột `target_bay`, `target_row`,
@@ -279,6 +282,11 @@ class WorkOrder(Model):
         ]
         constraints = [
             UniqueConstraint(fields=["code"], name=ORDER_CODE_UNIQUE),
+            UniqueConstraint(
+                fields=["container"],
+                condition=Q(kind="YARD_OUT") & ~Q(status__in=("DONE", "CANCELLED")),
+                name=ONE_OPEN_YARD_OUT,
+            ),
             *ORDER_TARGET.constraints("operations_workorder"),
             CheckConstraint(
                 condition=(Q(target_block__isnull=True) & ORDER_TARGET.absent())

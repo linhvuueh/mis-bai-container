@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
+
 import pytest
 
 from mis.gate.rules import gate_in as rules
@@ -67,12 +71,11 @@ def test_lane_attempt_kinds_follow_ad_24():
 
 @pytest.mark.parametrize("kind", list(TransactionKind), ids=str)
 @pytest.mark.parametrize("status", list(TruckVisitStatus), ids=str)
-def test_only_an_approved_drop_visit_can_confirm(kind, status):
+def test_only_an_approved_visit_can_confirm(kind, status):
+    """Hạ hàng và lấy hàng (story 5.7) đều xác nhận được khi lượt `APPROVED`."""
     problem = rules.confirm_problem("LX-000001", kind, status)
 
-    if kind in {TransactionKind.EXPORT_DROP, TransactionKind.EMPTY_DROP} and (
-        status is APPROVED
-    ):
+    if status is APPROVED:
         assert problem is None
     else:
         assert problem is not None
@@ -203,6 +206,90 @@ def test_gate_in_stage(status, gave_up, fallback, open_attempt, stage):
             open_no_feasible_slot=open_attempt,
         )
         is stage
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "open_held", "stage"),
+    [
+        (APPROVED, True, GateInStage.HELD),
+        (APPROVED, False, None),
+        (GATED_IN, True, GateInStage.PLACED),
+        (GATED_IN, False, GateInStage.PLACED),
+        (GATED_OUT, False, GateInStage.PLACED),
+    ],
+)
+def test_gate_in_stage_of_a_pickup_visit(status, open_held, stage):
+    """Story 5.7: lượt lấy hàng `APPROVED` có `HELD` mở là `HELD`; đã vào cổng là
+    `PLACED`."""
+    assert (
+        rules.gate_in_stage(
+            status,
+            job_gave_up=False,
+            fallback_ready=False,
+            open_no_feasible_slot=False,
+            open_held=open_held,
+        )
+        is stage
+    )
+
+
+def test_clean_pickup_entry_normalizes_plate_and_driver():
+    entry, errors = rules.clean_pickup_entry(
+        plate_no=" 51c-123.45 ",
+        driver_name="  Nguyễn   Văn Tài ",
+    )
+
+    assert errors == {}
+    assert entry == rules.PickupEntry(plate_no="51C-123.45", driver_name="Nguyễn Văn Tài")
+
+
+def test_clean_pickup_entry_reports_each_bad_field():
+    entry, errors = rules.clean_pickup_entry(plate_no="  ", driver_name="x" * 101)
+
+    assert entry is None
+    assert errors == {
+        "plate_no": [rules.REQUIRED],
+        "driver_name": [rules.TOO_LONG.format(limit=100)],
+    }
+
+
+@pytest.mark.parametrize(
+    ("outcome", "order_id", "status"),
+    [
+        (rules.PickupOutcome.GATED_IN, 7, "GATED_IN"),
+        (rules.PickupOutcome.HELD, None, "APPROVED"),
+    ],
+)
+def test_pickup_confirm_audit_has_ids_only(outcome, order_id, status):
+    after = rules.pickup_confirm_audit(
+        transaction_id=1,
+        container_id=2,
+        lane="IN-1",
+        photo_ids=[5, 3],
+        outcome=outcome,
+        order_id=order_id,
+    )
+
+    assert after == {
+        "status": status,
+        "transaction_id": 1,
+        "container_id": 2,
+        "lane": "IN-1",
+        "photo_ids": [3, 5],
+        "outcome": outcome.value,
+        "order_id": order_id,
+    }
+
+
+def test_resolved_rows_show_for_ten_minutes_but_not_before_the_shift():
+    now = datetime(2026, 12, 5, 3, 0, tzinfo=UTC)
+
+    assert rules.resolved_shown_since(now, now - timedelta(hours=2)) == now - timedelta(
+        minutes=10,
+    )
+    assert rules.resolved_shown_since(now, now - timedelta(minutes=4)) == now - (
+        timedelta(minutes=4)
     )
 
 

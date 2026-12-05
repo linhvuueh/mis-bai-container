@@ -55,7 +55,6 @@ from mis.gate.tests.test_api import export_body
 from mis.gate.tests.test_api import open_visit
 from mis.gate.tests.test_api import post
 from mis.gate.tests.test_api import today
-from mis.gate.tests.test_approve_reject import import_pickup
 from mis.gate.tests.test_photo_rules import camera_jpeg
 from mis.gate.tests.test_truck_visits import approved_code
 from mis.identity.tests.factories import UserFactory
@@ -90,6 +89,7 @@ SEAL_TYPED = " sl-01 "
 SEAL_STORED = "SL-01"
 STATUS_FIELDS = {
     "code",
+    "kind",
     "status",
     "stage",
     "lane_in",
@@ -493,16 +493,7 @@ def test_io_wrong_lane_is_lane_required(lane):
     assert written() == before
 
 
-def test_io_a_pickup_visit_is_not_open_for_drop_gate_in():
-    code = approved_code(import_pickup(7)[1])
-    client = gate_at()
-    data = body([photo(client, code)])
-    before = written()
-
-    payload = refused(confirm(client, code, data), ErrorCode.TRUCK_VISIT_NOT_OPEN)
-
-    assert code in payload["message"]
-    assert written() == before
+# Lượt lấy hàng nay xác nhận gate-in được (story 5.7 phần A): `test_gate_in_pickup.py`.
 
 
 def test_io_a_pending_or_gated_in_visit_is_not_open():

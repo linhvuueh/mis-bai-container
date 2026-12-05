@@ -171,6 +171,7 @@ function laneItem(id: number, kind: LaneAttemptKind = 'NO_FEASIBLE_SLOT'): LaneA
     truck_visit_code: 'LX-000457',
     container_number: 'TCXU0759543',
     container_number_display: 'TCXU 075954 3',
+    order_code: null,
   }
 }
 

@@ -30,7 +30,8 @@ Không chặn duyệt theo điều kiện container (FR-04: GATE tự đánh gi�
   tác của người dùng đổi dữ kiện ảnh hưởng điều kiện xếp/giao hoặc HC (cờ hải quan, gỡ
   cảnh báo; sau này VGM, reefer, IMDG). Trình tự: khóa (block qua `operations`, rồi
   Container) → ghi `containers` → `operations.services.on_facts_changed` →
-  `complete_pickup` (Epic 5) → nhật ký. Lý do bắt buộc (`common.services.clean_reason`).
+  `complete_pickup` (story 5.7: xe lấy hàng đang chờ ở làn vào cổng khi container vừa đủ
+  điều kiện giao) → nhật ký. Lý do bắt buộc (`common.services.clean_reason`).
   Ngoại lệ: import container (`containers.services.import_arrival_visit` /
   `ensure_visit`) vẫn điền VGM, seal... vào lượt đang mở mà không qua điểm vào này;
   import cờ hải quan (story 3.5, `gate/imports.py`) thì gọi hàm lõi cho mỗi dòng, lý
@@ -90,6 +91,19 @@ Lỗi ở làn cổng và "Xe đang chờ" (story 5.5 phần A; AD-24):
 - `list_open_lane_attempts`: mọi LaneAttempt `OPEN`, `reporting` gộp vào "Cần xử lý" của
   D1.
 
+Gate-in xe lấy hàng (story 5.7 phần A; AD-24, FR-06):
+- `confirm_gate_in` với lượt `IMPORT_PICKUP`/`EMPTY_PICKUP`: chỉ biển số, tên tài xế,
+  ảnh có tác dụng (xe vào rỗng). Khóa block rồi Container (qua `operations`), đọc điều
+  kiện giao (`containers.services.container_eligibility`): đủ thì
+  `operations.ensure_pickup_order` tạo và phát hành lệnh `YARD_OUT`, lượt `GATED_IN`;
+  chưa đủ thì mở LaneAttempt `HELD`, lượt vẫn `APPROVED` (giữ làn vào, biển số, tên tài
+  xế, ảnh đã gắn chính thức).
+- `complete_pickup` (bước 4 của `update_container_facts_core`): container vừa đủ điều
+  kiện giao thì mọi lượt `HELD` của nó vào cổng như trên, tác nhân SYSTEM thay mặt
+  người cập nhật dữ kiện.
+- `list_waiting_attempts` có thêm dòng `HELD` vừa `RESOLVED` (10 phút gần nhất) kèm mã
+  lệnh lấy ra.
+
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
 """
@@ -119,6 +133,7 @@ from django.db import transaction
 from django.db.models import DateTimeField
 from django.db.models import ExpressionWrapper
 from django.db.models import F
+from django.db.models import Q
 from django.db.models import Value
 from django.db.models.functions import Now
 from django.utils import timezone
@@ -141,6 +156,8 @@ from mis.common.errors import ErrorCode
 from mis.common.rules.reason import REASON as REASON_FIELD
 from mis.common.services import clean_reason
 from mis.common.services import shift_clock
+from mis.common.tasks import owner_id
+from mis.common.tasks import system_actor_for
 from mis.containers import services as containers_services
 from mis.containers.rules.facts import CargoKind
 from mis.containers.rules.iso6346 import format_number_display
@@ -164,6 +181,7 @@ from mis.gate.rules.facts import SetCustoms
 from mis.gate.rules.gate_in import GateInStage
 from mis.gate.rules.gate_in import LaneAttemptKind
 from mis.gate.rules.gate_in import LaneAttemptStatus
+from mis.gate.rules.gate_in import PickupOutcome
 from mis.gate.rules.gate_in import PlacementSource
 from mis.gate.rules.photos import PhotoSource
 from mis.gate.rules.transaction import TransactionKind
@@ -178,6 +196,7 @@ from mis.operations.rules.work_order import TargetSource
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Iterator
+    from collections.abc import Mapping
     from datetime import date
     from datetime import datetime
     from decimal import Decimal
@@ -943,15 +962,72 @@ def _facts_view(fact: containers_services.PanelFacts) -> ContainerFactsView:
     )
 
 
-def complete_pickup(container_id: int) -> None:
+def complete_pickup(actor: Actor, container_id: int) -> None:
     """Bước 4 của `update_container_facts` (hàm lõi), sau
-    `operations.services.on_facts_changed`, cùng transaction.
+    `operations.services.on_facts_changed`, cùng transaction (story 5.7 phần A).
 
-    Epic 5 gắn vào đây: container vừa đủ điều kiện giao mà có xe lấy hàng đang chờ ở
-    cổng thì tạo lệnh lấy ra cho xe đó. Ở Epic 3 chưa có xe ở cổng nên không làm gì.
-    Đang giữ khóa block và dòng Container: chỉ được lấy khóa đứng sau trong thứ tự ở
-    `common/locks.py`.
+    Container vừa đủ điều kiện giao mà có xe lấy hàng đang chờ ở làn (lượt `APPROVED`
+    có LaneAttempt `HELD` `OPEN`; dòng `DISMISSED` không tính) thì cho các xe đó vào
+    cổng. Tác nhân ghi là SYSTEM thay mặt người cập nhật dữ kiện (`actor` USER: chính
+    người đó; SYSTEM: giữ `on_behalf_of`, vd. import G6 chạy thay mặt người commit).
+
+    - Container chưa đủ điều kiện giao: không làm gì.
+    - Lượt khóa bằng `FOR UPDATE SKIP LOCKED` (đang giữ khóa block và Container, khóa
+      chờ lượt sẽ trái thứ tự ở `common/locks.py`): lượt đang bị thao tác khác khóa (xác
+      nhận lại, tải ảnh, bỏ khỏi danh sách...) thì bị bỏ qua và vẫn `HELD`. Nếu thao tác
+      đó là xác nhận gate-in thì nó tự đọc lại điều kiện sau khi lấy khóa Container;
+      còn lại xe chờ tới khi GATE xác nhận lại (lần đó đánh giá lại điều kiện).
+    - Mỗi lượt trong một savepoint: `operations.ensure_pickup_order` → `GATED_IN`
+      (`_pickup_gated_in`) → nhật ký `GATE_IN_COMPLETE`. `DomainError` (vd. container có
+      lệnh khác đang hoạt động) thì rollback savepoint, lượt vẫn `HELD`; bản cập nhật
+      dữ kiện vẫn commit.
+    Gọi lại khi không còn lượt `HELD` thì không ghi gì.
     """
+    require_transaction()
+    container = containers_services.lock_container(container_id)
+    if not containers_services.container_eligibility(container).deliver_ok:
+        return
+    held = LaneAttempt.objects.filter(
+        kind=LaneAttemptKind.HELD.value,
+        status=LaneAttemptStatus.OPEN.value,
+        truck_visit__transaction__container_id=container_id,
+    ).values("truck_visit_id")
+    visits = list(
+        TruckVisit.objects.select_for_update(skip_locked=True)
+        .filter(pk__in=held, status=TruckVisitStatus.APPROVED.value)
+        .order_by("pk"),
+    )
+    if not visits:
+        return
+    system = system_actor_for(owner_id(actor))
+    for visit in visits:
+        # Đọc lại trong khóa: lần xác nhận vừa commit có thể đã cho lượt vào cổng.
+        if not _open_attempts(visit).filter(kind=LaneAttemptKind.HELD.value).exists():
+            continue
+        try:
+            with transaction.atomic():
+                order = operations_services.ensure_pickup_order(system, container_id)
+                _pickup_gated_in(system, visit, container_id, order)
+                audit_services.record(
+                    system,
+                    action=ACTION_GATE_IN_COMPLETE,
+                    object_type=AUDIT_OBJECT_TRUCK_VISIT,
+                    object_id=visit.pk,
+                    object_code=visit.code,
+                    before={"status": TruckVisitStatus.APPROVED.value},
+                    after={
+                        "status": TruckVisitStatus.GATED_IN.value,
+                        "order_id": order.order_id,
+                        "container_id": container_id,
+                        "outcome": PickupOutcome.GATED_IN.value,
+                    },
+                )
+        except DomainError as error:
+            logger.info(
+                "Lượt %s vẫn chờ ở làn: không tạo được lệnh lấy ra (%s).",
+                visit.code,
+                error.code,
+            )
 
 
 def _set_customs(container: Container, change: SetCustoms) -> _Written | None:
@@ -1056,11 +1132,14 @@ def update_container_facts_core(
          trả dữ kiện như cũ, không gọi bước 3-5, không nhật ký;
     3. `operations.services.on_facts_changed` (kiểm lại claim `OCCUPIED`: mở, thay hoặc
        tự gỡ Alert HC_VIOLATION; đọc điều kiện sau đó);
-    4. `complete_pickup` (Epic 5);
+    4. `complete_pickup(actor, container_id)` (story 5.7: xe lấy hàng đang chờ ở làn
+       vào cổng khi container vừa đủ điều kiện giao; lỗi của từng lượt không làm hỏng
+       bản cập nhật);
     5. nhật ký `CONTAINER_CUSTOMS_UPDATE`, `ALERT_RESOLVE` hoặc `ALERT_OPEN`
        (`object_code` là số container, lý do ở `AuditEntry.reason`; Alert hệ thống vừa
        mở / tự gỡ ở bước 3 ghi ở `after.alerts_opened` / `after.alerts_resolved`).
-    Trả dữ kiện của lượt đọc ở bước 3 (`complete_pickup` không đổi dữ kiện lượt).
+    Trả dữ kiện của lượt đọc ở bước 3 (`complete_pickup` không đổi cờ hải quan hay
+    cảnh báo: chỉ tạo lệnh lấy ra và cho xe vào cổng).
     """
     require_transaction()
     reason = "" if isinstance(change, OpenAlert) else clean_reason(reason)
@@ -1078,7 +1157,7 @@ def update_container_facts_core(
     if written is None:
         return container_facts(container_id)
     reaction = operations_services.on_facts_changed(container_id)
-    complete_pickup(container_id)
+    complete_pickup(actor, container_id)
     extra: dict[str, list[str]] = {}
     if reaction.alerts_opened:
         extra[containers_services.AUDIT_ALERTS_OPENED] = [
@@ -1534,9 +1613,10 @@ MISMATCH_FIELD_MESSAGE = "Không khớp hồ sơ giao dịch."
 
 @dataclass(frozen=True, slots=True)
 class GateInConfirmation:
-    """Dữ liệu GATE gửi lúc xác nhận gate-in (chưa làm sạch)."""
+    """Dữ liệu GATE gửi lúc xác nhận gate-in (chưa làm sạch). Xe lấy hàng (story 5.7)
+    chỉ dùng biển số, tên tài xế, ảnh; số container, seal, lý do gỡ seal bị bỏ qua."""
 
-    container_number: str
+    container_number: str | None
     seal_no: str | None
     plate_no: str
     driver_name: str
@@ -1550,10 +1630,13 @@ class GateInStatusView:
     """Trạng thái gate-in của lượt cho G2 (không biển số, tên tài xế hay seal nhập).
 
     `order_code`: lệnh cổng hiện có (None khi không có: chưa xác nhận lại sau
-    `NO_FEASIBLE_SLOT`). `slot`, `source`, `rtg_code`: ô, nguồn ô, RTG của lệnh khi có
-    (đủ khi `stage = PLACED`). `gated_in_at`: giờ CSDL lúc giữ được ô."""
+    `NO_FEASIBLE_SLOT`, hoặc xe lấy hàng đang `HELD`). `slot`, `source`, `rtg_code`: ô,
+    nguồn ô, RTG của lệnh khi có (đủ khi `stage = PLACED`). Xe lấy hàng (story 5.7):
+    `order_code` là lệnh lấy ra, `slot` là ô container đang nằm (None khi đã nhấc),
+    `source` luôn None. `gated_in_at`: giờ CSDL lúc vào cổng."""
 
     code: str
+    kind: TransactionKind
     status: TruckVisitStatus
     stage: GateInStage
     lane_in: str | None
@@ -1630,35 +1713,45 @@ def _resolve_open_attempts(visit: TruckVisit) -> None:
 
 def _status_view(visit: TruckVisit) -> GateInStatusView:
     """Trạng thái gate-in của lượt (đọc lệnh cổng qua `operations`). Lượt chưa từng xác
-    nhận gate-in: 409 `GATE_IN_NOT_STARTED`."""
+    nhận gate-in: 409 `GATE_IN_NOT_STARTED`. Xe lấy hàng (story 5.7): `HELD` khi đang
+    chờ ở làn; đã vào cổng thì ô là ô container đang nằm, không có nguồn ô."""
     status = TruckVisitStatus(visit.status)
+    kind = TransactionKind(
+        GateTransaction.objects.values_list("kind", flat=True).get(
+            pk=visit.transaction_id,
+        ),
+    )
+    pickup = kind in rules.PICKUP_KINDS
     progress = (
         None
         if visit.gate_order_id is None
         else operations_services.gate_order_progress(visit.gate_order_id)
     )
+    open_kinds = set(_open_attempts(visit).values_list("kind", flat=True))
     stage = gate_in_rules.gate_in_stage(
         status,
         job_gave_up=progress is not None and progress.job_gave_up,
         fallback_ready=progress is not None and progress.fallback_ready,
-        open_no_feasible_slot=_open_attempts(visit)
-        .filter(kind=LaneAttemptKind.NO_FEASIBLE_SLOT.value)
-        .exists(),
+        open_no_feasible_slot=LaneAttemptKind.NO_FEASIBLE_SLOT.value in open_kinds,
+        open_held=pickup and LaneAttemptKind.HELD.value in open_kinds,
     )
     if stage is None:
         raise DomainError(ErrorCode.GATE_IN_NOT_STARTED)
+    slot = None
+    source = None
+    if progress is not None:
+        slot = progress.origin_slot if pickup else progress.target
+        if not pickup and progress.source is not None:
+            source = PLACEMENT_SOURCES[progress.source]
     return GateInStatusView(
         code=visit.code,
+        kind=kind,
         status=status,
         stage=stage,
         lane_in=visit.lane_in or None,
         order_code=None if progress is None else progress.order_code,
-        slot=None if progress is None else progress.target,
-        source=(
-            None
-            if progress is None or progress.source is None
-            else PLACEMENT_SOURCES[progress.source]
-        ),
+        slot=slot,
+        source=source,
         rtg_code=None if progress is None else progress.rtg_code,
         gated_in_at=visit.gated_in_at,
     )
@@ -1784,14 +1877,16 @@ def confirm_gate_in_core(
     lane: catalog_services.LaneView | None,
     confirmation: GateInConfirmation,
 ) -> GateInStatusView:
-    """GATE xác nhận gate-in xe hạ hàng (POST /api/gate/truck-visits/{code}/gate-in).
+    """GATE xác nhận gate-in (POST /api/gate/truck-visits/{code}/gate-in).
 
     Chạy dưới `SET LOCAL lock_timeout` (`MIS_GATE_IN_LOCK_TIMEOUT_MS`). Thứ tự:
     1. `lane` (làn đang chọn của phiên) không phải làn hướng vào: 409
        `GATE_LANE_REQUIRED`;
-    2. khóa dòng TruckVisit (404 khi không có); lượt không `APPROVED` hoặc giao dịch
-       không phải hạ hàng: 409 `TRUCK_VISIT_NOT_OPEN`;
-    3. làm sạch biển số, tên tài xế, số container, seal (422 `VALIDATION_ERROR`);
+    2. khóa dòng TruckVisit (404 khi không có); lượt không `APPROVED`: 409
+       `TRUCK_VISIT_NOT_OPEN`. Lượt lấy hàng đi tiếp ở `_confirm_pickup` (story 5.7);
+       các bước dưới là của hạ hàng;
+    3. làm sạch biển số, tên tài xế, số container (thiếu hay rỗng: 422 ở
+       `container_number`), seal (422 `VALIDATION_ERROR`);
     4. số container hoặc seal lệch hồ sơ giao dịch: 409 `GATE_IN_MISMATCH`, `fields`
        nêu trường lệch. Ngoại lệ (story 5.5 phần A): chỉ seal lệch và có
        `seal_override_reason` (qua `clean_reason`; sai thì 422 ở
@@ -1823,8 +1918,10 @@ def confirm_gate_in_core(
         TruckVisitStatus(visit.status),
     ):
         raise DomainError(ErrorCode.TRUCK_VISIT_NOT_OPEN, problem)
+    if TransactionKind(row.kind) in rules.PICKUP_KINDS:
+        return _confirm_pickup(actor, visit, row, lane, confirmation)
     entry, errors = gate_in_rules.clean_entry(
-        container_number=confirmation.container_number,
+        container_number=confirmation.container_number or "",
         seal_no=confirmation.seal_no,
         plate_no=confirmation.plate_no,
         driver_name=confirmation.driver_name,
@@ -1882,6 +1979,151 @@ def confirm_gate_in_core(
     return _status_view(visit)
 
 
+def _confirm_pickup(
+    actor: Actor,
+    visit: TruckVisit,
+    row: GateTransaction,
+    lane: catalog_services.LaneView,
+    confirmation: GateInConfirmation,
+) -> GateInStatusView:
+    """Phần lấy hàng của `confirm_gate_in_core` (story 5.7 phần A), sau khi đã kiểm làn
+    IN và khóa lượt `APPROVED`:
+    1. làm sạch biển số, tên tài xế (422 `VALIDATION_ERROR`); số container, seal, lý do
+       gỡ seal bị bỏ qua (xe vào rỗng), `seal_observed` để trống;
+    2. khóa ảnh trong `photo_ids` và gắn chính thức (422 `PHOTO_REQUIRED`);
+    3. lưu làn vào, biển số, tên tài xế trên lượt (lượt vẫn `APPROVED`);
+    4. `_complete_pickup_visit`: đủ điều kiện giao thì lệnh lấy ra và `GATED_IN`, chưa
+       đủ thì LaneAttempt `HELD` (đã có dòng `OPEN` thì giữ). Lỗi của
+       `ensure_pickup_order` (409 `CONTAINER_HAS_ORDER`, `INVALID_TRANSITION`) đi qua
+       nguyên, không ghi gì;
+    5. nhật ký `GATE_IN_CONFIRM` (`after.outcome`, `after.order_id`; không dữ liệu cá
+       nhân).
+    """
+    entry, errors = gate_in_rules.clean_pickup_entry(
+        plate_no=confirmation.plate_no,
+        driver_name=confirmation.driver_name,
+    )
+    if entry is None:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    photo_ids = _lock_confirmed_photos(visit, confirmation.photo_ids)
+    visit.lane_in = lane.code
+    visit.plate_no = entry.plate_no
+    visit.driver_name = entry.driver_name
+    visit.seal_observed = ""
+    visit.updated_at = timezone.now()
+    visit.save(
+        update_fields=[
+            "lane_in",
+            "plate_no",
+            "driver_name",
+            "seal_observed",
+            "updated_at",
+        ],
+    )
+    outcome, order = _complete_pickup_visit(actor, visit, row.container_id)
+    audit_services.record(
+        actor,
+        action=ACTION_GATE_IN_CONFIRM,
+        object_type=AUDIT_OBJECT_TRUCK_VISIT,
+        object_id=visit.pk,
+        object_code=visit.code,
+        before={"status": TruckVisitStatus.APPROVED.value},
+        after=gate_in_rules.pickup_confirm_audit(
+            transaction_id=row.pk,
+            container_id=row.container_id,
+            lane=lane.code,
+            photo_ids=photo_ids,
+            outcome=outcome,
+            order_id=None if order is None else order.order_id,
+        ),
+    )
+    return _status_view(visit)
+
+
+def _complete_pickup_visit(
+    actor: Actor,
+    visit: TruckVisit,
+    container_id: int,
+) -> tuple[PickupOutcome, operations_services.PickupOrder | None]:
+    """Quyết định lượt lấy hàng (đã khóa, `APPROVED`, đã có `lane_in`) vào cổng hay chờ
+    ở làn: khóa block (`operations.lock_container_facts`) rồi dòng Container, đọc điều
+    kiện giao (`containers.services.container_eligibility`). Đủ: lệnh lấy ra
+    (`operations.ensure_pickup_order`) và `_pickup_gated_in`. Chưa đủ: `_open_held`."""
+    operations_services.lock_container_facts(container_id)
+    container = containers_services.lock_container(container_id)
+    if not containers_services.container_eligibility(container).deliver_ok:
+        _open_held(visit)
+        return PickupOutcome.HELD, None
+    order = operations_services.ensure_pickup_order(actor, container_id)
+    _pickup_gated_in(actor, visit, container_id, order)
+    return PickupOutcome.GATED_IN, order
+
+
+def _open_held(visit: TruckVisit) -> None:
+    """Mở LaneAttempt `HELD` `OPEN` ở làn vào của lượt; đã có dòng `OPEN` loại này thì
+    giữ (không mở dòng thứ hai), chỉ chuyển nó sang làn vào hiện tại khi GATE xác nhận
+    lại ở làn khác (xe hiện ở "Xe đang chờ" của làn nó đang đứng). Không mở Alert."""
+    kind = LaneAttemptKind.HELD
+    existing = _open_attempts(visit).filter(kind=kind.value).first()
+    if existing is not None:
+        if existing.lane != visit.lane_in:
+            existing.lane = visit.lane_in
+            existing.save(update_fields=["lane"])
+        return
+    LaneAttempt.objects.create(
+        truck_visit=visit,
+        lane=visit.lane_in,
+        kind=kind.value,
+        status=LaneAttemptStatus.OPEN.value,
+    )
+
+
+def _enter_gated_in(
+    visit: TruckVisit,
+    order_id: int,
+    *fields: str,
+) -> datetime:
+    """Phần chung của vào cổng (hạ hàng và lấy hàng): lượt `GATED_IN` với giờ CSDL (lưu
+    thêm `fields` bên gọi đã gán), `WorkOrder.gated_in_at` (`mark_gated_in_core`), đóng
+    mọi lần thử `OPEN` của lượt (`RESOLVED`). Trả giờ vào cổng."""
+    now = _db_now()
+    visit.status = TruckVisitStatus.GATED_IN.value
+    visit.gated_in_at = now
+    visit.updated_at = now
+    visit.save(update_fields=["status", "gated_in_at", "updated_at", *fields])
+    operations_services.mark_gated_in_core(order_id, now)
+    _resolve_open_attempts(visit)
+    return now
+
+
+def _pickup_gated_in(
+    actor: Actor,
+    visit: TruckVisit,
+    container_id: int,
+    order: operations_services.PickupOrder,
+) -> None:
+    """Xe lấy hàng vào cổng (story 5.7): lượt `GATED_IN`, `gate_order` là lệnh lấy ra,
+    `_enter_gated_in`, OperationEvent `GATE_IN` (`cause ORDER`, `order_kind YARD_OUT`,
+    RTG của lệnh, null khi chưa có, không nguồn gợi ý). Dòng Container đã khóa."""
+    visit.gate_order_id = order.order_id
+    _enter_gated_in(visit, order.order_id, "gate_order")
+    progress = operations_services.gate_order_progress(order.order_id)
+    assert progress is not None
+    container = containers_services.lock_container(container_id)
+    audit_services.record_event(
+        actor,
+        kind=EventKind.GATE_IN,
+        cause=EventCause.ORDER,
+        container_id=container.pk,
+        container_number=container.number,
+        order=EventOrder(
+            order_id=order.order_id,
+            order_kind=OrderKind.YARD_OUT.value,
+            equipment_id=progress.rtg_id,
+        ),
+    )
+
+
 @entrypoint
 def confirm_gate_in(
     actor: Actor,
@@ -1918,13 +2160,7 @@ def _gated_in(
 ) -> None:
     """Áp dụng giữ được ô: lượt `GATED_IN` với giờ CSDL, `WorkOrder.gated_in_at`, đóng
     lần thử `OPEN`, OperationEvent `GATE_IN` (không ô) và nhật ký SYSTEM."""
-    now = _db_now()
-    visit.status = TruckVisitStatus.GATED_IN.value
-    visit.gated_in_at = now
-    visit.updated_at = now
-    visit.save(update_fields=["status", "gated_in_at", "updated_at"])
-    operations_services.mark_gated_in_core(order_id, now)
-    _resolve_open_attempts(visit)
+    _enter_gated_in(visit, order_id)
     progress = operations_services.gate_order_progress(order_id)
     assert progress is not None
     container = containers_services.lock_container(visit.transaction.container_id)
@@ -2093,7 +2329,8 @@ class LaneHoldView:
 @dataclass(frozen=True, slots=True)
 class LaneAttemptView:
     """Một lần thử ở làn cho API (không biển số, tên tài xế, seal xe mang): số container
-    là số của giao dịch."""
+    là số của giao dịch. `order_code`: lệnh cổng của lượt khi lần thử đã `RESOLVED`
+    (vd. lệnh lấy ra của xe `HELD` vừa vào cổng, story 5.7), còn lại None."""
 
     id: int
     kind: LaneAttemptKind
@@ -2105,11 +2342,35 @@ class LaneAttemptView:
     truck_visit_code: str
     container_number: str
     container_number_display: str
+    order_code: str | None = None
 
 
-def _lane_attempt_view(attempt: LaneAttempt) -> LaneAttemptView:
-    """`attempt` đã nạp `truck_visit__transaction__container` (select_related)."""
+def _lane_attempt_views(attempts: Iterable[LaneAttempt]) -> list[LaneAttemptView]:
+    """Các lần thử (đã nạp `truck_visit__transaction__container`) cho API; mã lệnh cổng
+    của dòng `RESOLVED` đọc theo lô qua `operations` (một câu SQL)."""
+    attempts = list(attempts)
+    codes = operations_services.order_codes(
+        attempt.truck_visit.gate_order_id
+        for attempt in attempts
+        if attempt.status == LaneAttemptStatus.RESOLVED.value
+        and attempt.truck_visit.gate_order_id is not None
+    )
+    return [_lane_attempt_view(attempt, codes) for attempt in attempts]
+
+
+def _lane_attempt_view(
+    attempt: LaneAttempt,
+    order_codes: Mapping[int, str] | None = None,
+) -> LaneAttemptView:
+    """`attempt` đã nạp `truck_visit__transaction__container` (select_related).
+    `order_codes`: mã lệnh theo id (`_lane_attempt_views`); None thì đọc riêng."""
     number = attempt.truck_visit.transaction.container.number
+    order_code = None
+    order_id = attempt.truck_visit.gate_order_id
+    if attempt.status == LaneAttemptStatus.RESOLVED.value and order_id is not None:
+        if order_codes is None:
+            order_codes = operations_services.order_codes([order_id])
+        order_code = order_codes.get(order_id)
     return LaneAttemptView(
         id=attempt.pk,
         kind=LaneAttemptKind(attempt.kind),
@@ -2121,6 +2382,7 @@ def _lane_attempt_view(attempt: LaneAttempt) -> LaneAttemptView:
         truck_visit_code=attempt.truck_visit.code,
         container_number=number,
         container_number_display=format_number_display(number),
+        order_code=order_code,
     )
 
 
@@ -2229,23 +2491,31 @@ def list_waiting_attempts(
 ) -> list[LaneAttemptView]:
     """Danh sách "Xe đang chờ" của làn đang chọn (GET /api/gate/lane-attempts/waiting):
     lần thử `OPEN` ở làn đó, mở từ đầu ca hiện tại (`common.services.shift_clock`),
-    cũ nhất trước. Chưa chọn làn: 409 `GATE_LANE_REQUIRED`. Chỉ đọc."""
+    cùng dòng `HELD` `RESOLVED` ở làn đó vừa đóng (xe lấy hàng vừa vào cổng, story 5.7,
+    UX-DR50: trong `RESOLVED_SHOWN_MINUTES` phút gần nhất và từ đầu ca), xếp chung theo
+    `created_at`, cũ nhất trước. Chưa chọn làn: 409 `GATE_LANE_REQUIRED`. Chỉ đọc."""
     if lane is None:
         raise DomainError(ErrorCode.GATE_LANE_REQUIRED, WAITING_LANE_REQUIRED)
-    since = gate_in_rules.waiting_since(timezone.now(), shift_clock())
+    now = timezone.now()
+    since = gate_in_rules.waiting_since(now, shift_clock())
+    resolved_since = gate_in_rules.resolved_shown_since(now, since)
     rows = _attempts_with_visit().filter(
-        status=LaneAttemptStatus.OPEN.value,
+        Q(status=LaneAttemptStatus.OPEN.value, created_at__gte=since)
+        | Q(
+            status=LaneAttemptStatus.RESOLVED.value,
+            kind=LaneAttemptKind.HELD.value,
+            closed_at__gte=resolved_since,
+        ),
         lane=lane.code,
-        created_at__gte=since,
     )
-    return [_lane_attempt_view(row) for row in rows.order_by("created_at", "pk")]
+    return _lane_attempt_views(rows.order_by("created_at", "pk"))
 
 
 def list_open_lane_attempts() -> list[LaneAttemptView]:
     """Mọi lần thử ở làn `OPEN` (mọi làn, không lọc ca), cũ nhất trước. Chỉ đọc;
     `reporting` gộp vào mục "Cần xử lý" của D1."""
     rows = _attempts_with_visit().filter(status=LaneAttemptStatus.OPEN.value)
-    return [_lane_attempt_view(row) for row in rows.order_by("created_at", "pk")]
+    return _lane_attempt_views(rows.order_by("created_at", "pk"))
 
 
 def dismiss_lane_attempt_core(actor: Actor, attempt_id: int) -> LaneAttemptView:

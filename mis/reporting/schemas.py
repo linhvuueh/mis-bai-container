@@ -612,8 +612,9 @@ class LaneAttentionItemOut(Schema):
     kind: LaneAttemptKind = Field(
         description=(
             "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số "
-            "container), NO_FEASIBLE_SLOT (không còn ô). HELD và PICKUP_NOT_DONE có "
-            "trong enum cho xe lấy hàng (story sau)."
+            "container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ "
+            "container đủ điều kiện giao). PICKUP_NOT_DONE có trong enum cho gate-out "
+            "(story 5.8)."
         ),
     )
     lane: str = Field(description="Mã làn, vd. `IN-3`.")
@@ -623,6 +624,12 @@ class LaneAttentionItemOut(Schema):
     container_number: str = Field(description="Số container của giao dịch.")
     container_number_display: str = Field(
         description="Số container dạng hiển thị, vd. `TCXU 075954 3`.",
+    )
+    order_code: str | None = Field(
+        description=(
+            "Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED; mục ở đây luôn còn "
+            "mở nên là null."
+        ),
     )
 
 

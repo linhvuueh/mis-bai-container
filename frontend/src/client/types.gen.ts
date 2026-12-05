@@ -2030,17 +2030,21 @@ export type ExitVia = 'VESSEL' | 'GATE';
 /**
  * GateInConfirmIn
  *
- * Xác nhận gate-in xe hạ hàng (EXPORT_DROP, EMPTY_DROP). Làn lấy từ làn GATE đang
- * chọn trong phiên (phải là làn IN). Biển số, tên tài xế, seal nhập chỉ lưu trên
- * lượt xe, không vào nhật ký.
+ * Xác nhận gate-in. Làn lấy từ làn GATE đang chọn trong phiên (phải là làn IN).
+ * Biển số, tên tài xế, seal nhập chỉ lưu trên lượt xe, không vào nhật ký.
+ *
+ * - Xe hạ hàng (EXPORT_DROP, EMPTY_DROP): mọi trường; `container_number` bắt buộc.
+ * - Xe lấy hàng (IMPORT_PICKUP, EMPTY_PICKUP; xe vào rỗng): chỉ `plate_no`,
+ * `driver_name`, `photo_ids` có tác dụng; `container_number`, `seal_no`,
+ * `seal_override_reason` bị bỏ qua.
  */
 export type GateInConfirmIn = {
     /**
      * Container Number
      *
-     * Số container đọc ở cổng (nhận khoảng trắng và chữ thường). Khác số của giao dịch: 409 GATE_IN_MISMATCH, `fields.container_number`.
+     * Hạ hàng: số container đọc ở cổng (nhận khoảng trắng và chữ thường), bắt buộc; thiếu hay rỗng: 422 VALIDATION_ERROR ở `container_number`; khác số của giao dịch: 409 GATE_IN_MISMATCH, `fields.container_number`. Lấy hàng: bỏ qua.
      */
-    container_number: string;
+    container_number?: string | null;
     /**
      * Driver Name
      *
@@ -2062,13 +2066,13 @@ export type GateInConfirmIn = {
     /**
      * Seal No
      *
-     * Seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa. Giao dịch không có seal thì để trống. Lệch: 409 GATE_IN_MISMATCH, `fields.seal_no`.
+     * Hạ hàng: seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa. Giao dịch không có seal thì để trống. Lệch: 409 GATE_IN_MISMATCH, `fields.seal_no`. Lấy hàng: bỏ qua.
      */
     seal_no?: string | null;
     /**
      * Seal Override Reason
      *
-     * Lý do gỡ cảnh báo sai seal (chấp nhận seal xe mang). Chỉ có tác dụng khi chỉ seal lệch hồ sơ: MIS mở rồi gỡ cảnh báo SEAL_MISMATCH của lượt kèm lý do này, rồi gate-in tiếp. Seal khớp: bỏ qua. Số container lệch: vẫn 409 GATE_IN_MISMATCH. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự: 422 VALIDATION_ERROR (cả hai ở `seal_override_reason`). Null: không gỡ.
+     * Hạ hàng: lý do gỡ cảnh báo sai seal (chấp nhận seal xe mang); lấy hàng: bỏ qua. Chỉ có tác dụng khi chỉ seal lệch hồ sơ: MIS mở rồi gỡ cảnh báo SEAL_MISMATCH của lượt kèm lý do này, rồi gate-in tiếp. Seal khớp: bỏ qua. Số container lệch: vẫn 409 GATE_IN_MISMATCH. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự: 422 VALIDATION_ERROR (cả hai ở `seal_override_reason`). Null: không gỡ.
      */
     seal_override_reason?: string | null;
 };
@@ -2077,9 +2081,10 @@ export type GateInConfirmIn = {
  * GateInStage
  *
  * Giai đoạn gate-in của lượt cho G2 (AD-24): chờ bộ tối ưu, đang dùng luật dự
- * phòng, đã có ô, không còn ô.
+ * phòng, đã có ô (lấy hàng: đã có lệnh lấy ra), không còn ô, xe lấy hàng chờ ở làn
+ * vì container chưa đủ điều kiện giao (`HELD`, story 5.7 phần A).
  */
-export type GateInStage = 'WAITING_OPTIMIZER' | 'FALLBACK' | 'PLACED' | 'NO_FEASIBLE_SLOT';
+export type GateInStage = 'WAITING_OPTIMIZER' | 'FALLBACK' | 'PLACED' | 'NO_FEASIBLE_SLOT' | 'HELD';
 
 /**
  * GateInStatusOut
@@ -2096,9 +2101,13 @@ export type GateInStatusOut = {
     /**
      * Gated In At
      *
-     * Giờ CSDL lúc giữ được ô (UTC); chưa vào cổng: null.
+     * Giờ CSDL lúc vào cổng (UTC; hạ hàng: lúc giữ được ô); chưa vào cổng: null.
      */
     gated_in_at: string | null;
+    /**
+     * Loại giao dịch của lượt: EXPORT_DROP, EMPTY_DROP (hạ hàng), IMPORT_PICKUP, EMPTY_PICKUP (lấy hàng).
+     */
+    kind: TransactionKind;
     /**
      * Lane In
      *
@@ -2108,25 +2117,25 @@ export type GateInStatusOut = {
     /**
      * Order Code
      *
-     * Mã lệnh cổng `L-` đang xin ô; không còn lệnh: null.
+     * Hạ hàng: mã lệnh cổng `L-` đang xin ô; lấy hàng: mã lệnh lấy ra. Không có lệnh (chưa xác nhận lại, đang HELD): null.
      */
     order_code: string | null;
     /**
      * Rtg Code
      *
-     * Mã RTG của lệnh; chưa có: null.
+     * Mã RTG của lệnh; chưa có (vd. lệnh lấy ra còn chờ chuỗi đảo chuyển): null.
      */
     rtg_code: string | null;
     /**
-     * Ô đích của lệnh cổng (block, bay, row, tier); chưa có: null.
+     * Hạ hàng: ô đích của lệnh cổng (block, bay, row, tier); lấy hàng: ô container đang nằm. Chưa có, hoặc container đã nhấc khỏi bãi: null.
      */
     slot: SlotSchema | null;
     /**
-     * Nguồn ô: MIP (bộ tối ưu), FALLBACK (luật dự phòng), MANUAL (gán tay); chưa có ô: null.
+     * Nguồn ô của hạ hàng: MIP (bộ tối ưu), FALLBACK (luật dự phòng), MANUAL (gán tay); chưa có ô, hoặc lượt lấy hàng: null.
      */
     source: PlacementSource | null;
     /**
-     * WAITING_OPTIMIZER (đang chờ bộ tối ưu), FALLBACK (đang dùng luật dự phòng), PLACED (đã có ô, xe vào được), NO_FEASIBLE_SLOT (không còn ô: lệnh cổng đã hủy, lượt về APPROVED, xác nhận lại khi có chỗ).
+     * WAITING_OPTIMIZER (đang chờ bộ tối ưu), FALLBACK (đang dùng luật dự phòng), PLACED (hạ hàng: đã có ô, xe vào được; lấy hàng: đã có lệnh lấy ra, xe vào được), NO_FEASIBLE_SLOT (không còn ô: lệnh cổng đã hủy, lượt về APPROVED, xác nhận lại khi có chỗ), HELD (xe lấy hàng chờ ở làn: container chưa đủ điều kiện giao; lượt vẫn APPROVED, MIS tự cho vào cổng khi container đủ điều kiện).
      */
     stage: GateInStage;
     /**
@@ -2734,15 +2743,18 @@ export type LaneAndAlertAttentionOut = {
 /**
  * LaneAttemptKind
  *
- * Loại lần thử ở làn chưa xong (AD-24, "Xe đang chờ"). Story 5.4 phần A chỉ tạo
- * `NO_FEASIBLE_SLOT`; các loại khác ở story 5.5, 5.7, 5.8.
+ * Loại lần thử ở làn chưa xong (AD-24, "Xe đang chờ"): `NO_FEASIBLE_SLOT` (story
+ * 5.4), `SEAL_MISMATCH`/`CONTAINER_MISMATCH` (5.5), `HELD` (5.7: xe lấy hàng mà
+ * container chưa đủ điều kiện giao), `PICKUP_NOT_DONE` (5.8).
  */
 export type LaneAttemptKind = 'HELD' | 'SEAL_MISMATCH' | 'CONTAINER_MISMATCH' | 'NO_FEASIBLE_SLOT' | 'PICKUP_NOT_DONE';
 
 /**
  * LaneAttemptListOut
  *
- * Danh sách "Xe đang chờ" của làn đang chọn trong ca hiện tại, cũ nhất trước.
+ * Danh sách "Xe đang chờ" của làn đang chọn trong ca hiện tại: lần thử còn mở và
+ * dòng HELD vừa RESOLVED (xe lấy hàng vừa vào cổng, trong 10 phút gần nhất), xếp
+ * chung theo thời điểm mở, cũ nhất trước.
  */
 export type LaneAttemptListOut = {
     /**
@@ -2789,7 +2801,7 @@ export type LaneAttemptOut = {
      */
     id: number;
     /**
-     * Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô). HELD và PICKUP_NOT_DONE có trong enum cho xe lấy hàng (story sau).
+     * Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ container đủ điều kiện giao). PICKUP_NOT_DONE có trong enum cho gate-out (story 5.8).
      */
     kind: LaneAttemptKind;
     /**
@@ -2804,6 +2816,12 @@ export type LaneAttemptOut = {
      * Tên làn, vd. "Làn IN 3".
      */
     lane_label: string;
+    /**
+     * Order Code
+     *
+     * Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED (vd. lệnh lấy ra của xe HELD vừa vào cổng); còn lại null.
+     */
+    order_code: string | null;
     /**
      * OPEN (đang chờ), RESOLVED (đã vào cổng), DISMISSED (đã bỏ).
      */
@@ -2855,7 +2873,7 @@ export type LaneAttentionItemOut = {
      */
     id: number;
     /**
-     * Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô). HELD và PICKUP_NOT_DONE có trong enum cho xe lấy hàng (story sau).
+     * Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ container đủ điều kiện giao). PICKUP_NOT_DONE có trong enum cho gate-out (story 5.8).
      */
     kind: LaneAttemptKind;
     /**
@@ -2870,6 +2888,12 @@ export type LaneAttentionItemOut = {
      * Tên làn, vd. "Làn IN 3".
      */
     lane_label: string;
+    /**
+     * Order Code
+     *
+     * Mã lệnh cổng `L-` của lượt khi lần thử đã RESOLVED; mục ở đây luôn còn mở nên là null.
+     */
+    order_code: string | null;
     /**
      * Truck Visit Code
      *

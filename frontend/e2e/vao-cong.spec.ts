@@ -309,6 +309,7 @@ function truckVisitJson(): TruckVisitOut {
 function statusJson(extra: Partial<GateInStatusOut>): GateInStatusOut {
   return {
     code: MOCK_CODE,
+    kind: 'EXPORT_DROP',
     gated_in_at: null,
     lane_in: 'IN-1',
     order_code: null,
@@ -334,6 +335,7 @@ function attemptJson(id: number, kind: LaneAttemptOut['kind'], code = MOCK_CODE)
     truck_visit_code: code,
     container_number: MOCK_CONTAINER,
     container_number_display: 'TCXU 075954 3',
+    order_code: null,
   }
 }
 

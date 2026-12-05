@@ -23,7 +23,16 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    (block rồi Container); gỡ sai seal lúc xác nhận gate-in mở/gỡ Alert theo cùng cách
    sau khi đã tạo lệnh cổng (TruckVisit → GatePhoto → WorkOrder → OptimizationJob →
    block → Container; khóa lại block và dòng Container đã giữ thì không chờ).
-   "Bỏ khỏi danh sách" (`dismiss_lane_attempt_core`) khóa lượt rồi dòng LaneAttempt;
+   "Bỏ khỏi danh sách" (`dismiss_lane_attempt_core`) khóa lượt rồi dòng LaneAttempt.
+   Story 5.7 phần A, xe lấy hàng: xác nhận gate-in khóa lượt, ảnh, rồi block và dòng
+   Container (đọc điều kiện giao), rồi `operations.ensure_pickup_order` tạo lệnh mới
+   (lệnh mới chưa ai thấy) hoặc khóa lệnh `YARD_OUT` sẵn có bằng `NOWAIT`. Ngược thứ tự
+   có chủ ý: `gate.services.complete_pickup` (bước 4 của đổi dữ kiện container, đang
+   giữ block và Container) khóa các lượt `HELD` của container bằng `FOR UPDATE SKIP
+   LOCKED`. Lượt bận thì bị bỏ qua, không chờ, nên không có vòng chờ. Lượt bị một
+   thao tác khác khóa (xác nhận lại, tải ảnh, bỏ khỏi danh sách...) thì vẫn `HELD` tới
+   khi GATE xác nhận gate-in lại (lần đó đọc lại điều kiện giao sau khi lấy khóa
+   Container; READ COMMITTED thấy bản đã commit);
 1c. khóa dòng WorkOrder (`select_for_update`), nhiều dòng thì theo id tăng dần
    (`operations.services`, story 4.2 phần A; AD-28): trước khóa block. Lệnh mới tạo
    (chưa transaction nào khác thấy) không cần khóa. Lệnh có id chỉ biết sau khi kiểm

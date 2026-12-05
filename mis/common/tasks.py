@@ -84,9 +84,11 @@ def handler_for(kind: str) -> Handler | None:
     return _HANDLERS.get(kind)
 
 
-def _owner_id(actor: Actor) -> int | None:
+def owner_id(actor: Actor) -> int | None:
     """Id User mà task chạy thay mặt: người gọi (USER), hoặc người mà tác nhân đang
-    làm thay (`on_behalf_of`)."""
+    làm thay (`on_behalf_of`). Cũng dùng khi MIS ghi thay mặt người kích hoạt trong
+    cùng lời gọi (`system_actor_for(owner_id(actor))`, vd.
+    `gate.services.complete_pickup` của story 5.7)."""
     if actor.kind is ActorKind.USER:
         return actor.id
     return actor.on_behalf_of
@@ -108,7 +110,7 @@ def enqueue(kind: str, payload: dict[str, Any], actor: Actor) -> int:
     task = BackgroundTask.objects.create(
         kind=kind,
         payload=payload,
-        actor_id=_owner_id(actor),
+        actor_id=owner_id(actor),
     )
     return task.pk
 
@@ -165,5 +167,6 @@ class TaskContext:
 
 
 def system_actor_for(actor_id: int | None) -> Actor:
-    """Tác nhân của handler: SYSTEM thay mặt người đã xếp việc (AD-28)."""
+    """Tác nhân SYSTEM thay mặt User `actor_id` (AD-28): của handler (người đã xếp
+    việc), hoặc của bước MIS tự làm trong lời gọi của người dùng (story 5.7)."""
     return Actor(kind=ActorKind.SYSTEM, on_behalf_of=actor_id)

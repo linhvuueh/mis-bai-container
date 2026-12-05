@@ -81,6 +81,7 @@ ATTEMPT_FIELDS = {
     "truck_visit_code",
     "container_number",
     "container_number_display",
+    "order_code",
 }
 WAITING_URL = "/api/gate/lane-attempts/waiting"
 NOT_GATE = (Role.CUSTOMER, Role.MANAGER, Role.RTG_OPERATOR, Role.DISPATCHER_ADMIN)

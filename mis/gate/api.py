@@ -457,7 +457,8 @@ def delete_gate_photo(request, photo_id: PhotoIdPath):
 
 
 # ---------------------------------------------------------------------------
-# Gate-in xe hạ hàng (FR-07, FR-09, NFR-11; story 5.4 phần A).
+# Gate-in (FR-06, FR-07, FR-09, NFR-11; story 5.4 phần A: hạ hàng; story 5.7 phần A:
+# lấy hàng).
 # ---------------------------------------------------------------------------
 
 # Mã lượt nằm trong `request_hash` (GateInFingerprint), không trong `route`: `route`
@@ -482,22 +483,33 @@ def confirm_gate_in(
     payload: GateInConfirmIn,
     idempotency_key: IdempotencyKeyHeader,
 ):
-    """GATE xác nhận gate-in xe hạ hàng (EXPORT_DROP, EMPTY_DROP) ở làn IN đang chọn:
-    lượt sang GATE_IN_PENDING, MIS tạo lệnh hạ bãi và xin ô (bộ tối ưu, hết hạn thì
-    luật dự phòng). Trả `stage` (WAITING_OPTIMIZER); G2 hỏi lặp
-    GET /api/gate/truck-visits/{code}/gate-in tới khi PLACED hoặc NO_FEASIBLE_SLOT.
+    """GATE xác nhận gate-in ở làn IN đang chọn.
+
+    Xe hạ hàng (EXPORT_DROP, EMPTY_DROP): lượt sang GATE_IN_PENDING, MIS tạo lệnh hạ
+    bãi và xin ô (bộ tối ưu, hết hạn thì luật dự phòng). Trả `stage`
+    (WAITING_OPTIMIZER); G2 hỏi lặp GET /api/gate/truck-visits/{code}/gate-in tới khi
+    PLACED hoặc NO_FEASIBLE_SLOT. Thiếu `container_number`: 422 VALIDATION_ERROR.
+
+    Xe lấy hàng (IMPORT_PICKUP, EMPTY_PICKUP; xe vào rỗng): chỉ biển số, tên tài xế,
+    ảnh có tác dụng. Container đủ điều kiện giao: MIS tạo và phát hành lệnh lấy ra,
+    lượt GATED_IN, `stage` PLACED (kèm mã lệnh, ô container đang nằm, RTG; container
+    bị đè thì lệnh chờ chuỗi đảo chuyển, RTG null). Chưa đủ (chưa thông quan, cảnh báo
+    mở): `stage` HELD, lượt vẫn APPROVED, xe vào "Xe đang chờ"; khi G5/G6 làm container
+    đủ điều kiện, MIS tự cho xe vào cổng. Xác nhận lại khi HELD thì đánh giá lại điều
+    kiện.
 
     Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
     không tạo lệnh thứ hai (mã lượt so theo dạng chuẩn: khác hoa thường, khoảng trắng
     vẫn là cùng yêu cầu); cùng key, body khác: 422 IDEMPOTENCY_MISMATCH. Không có lượt:
-    404. Sai hình thức (biển số, tên tài xế, số container, seal): 422 VALIDATION_ERROR
-    kèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409 GATE_LANE_REQUIRED. Lượt không
-    phải hạ hàng hoặc không ở APPROVED: 409 TRUCK_VISIT_NOT_OPEN. Số container hoặc seal
-    lệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch); riêng khi chỉ seal
-    lệch, gửi `seal_override_reason` thì MIS gỡ cảnh báo sai seal kèm lý do đó và
-    gate-in tiếp (lý do rỗng: 422 REASON_REQUIRED). `photo_ids` rỗng hoặc
-    có ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Container đã
-    có lệnh đang hoạt động: 409 CONTAINER_HAS_ORDER. Chờ khóa quá
+    404. Sai hình thức biển số, tên tài xế (mọi loại), số container, seal (chỉ hạ
+    hàng): 422 VALIDATION_ERROR kèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409
+    GATE_LANE_REQUIRED. Lượt không ở APPROVED: 409 TRUCK_VISIT_NOT_OPEN. Chỉ hạ hàng:
+    số container hoặc seal lệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch);
+    riêng khi chỉ seal lệch, gửi `seal_override_reason` thì MIS gỡ cảnh báo sai seal
+    kèm lý do đó và gate-in tiếp (lý do rỗng: 422 REASON_REQUIRED). `photo_ids` rỗng
+    hoặc có ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Container
+    đã có lệnh khác đang hoạt động: 409 CONTAINER_HAS_ORDER. Lấy hàng mà container không
+    còn ở ô nào: 409 INVALID_TRANSITION. Chờ khóa quá
     MIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ chối thì không ghi gì.
     """
     reply = services.confirm_gate_in.idempotent(
@@ -531,7 +543,8 @@ def confirm_gate_in(
 )
 def get_gate_in_status(request, code: str):
     """Trạng thái gate-in của lượt xe (G2 hỏi lặp): `stage` WAITING_OPTIMIZER, FALLBACK,
-    PLACED (kèm ô, nguồn, RTG, mã lệnh, giờ vào cổng) hoặc NO_FEASIBLE_SLOT. Không có
+    PLACED (kèm ô, nguồn, RTG, mã lệnh, giờ vào cổng), NO_FEASIBLE_SLOT hoặc HELD (xe
+    lấy hàng chờ container đủ điều kiện giao). Không có
     lượt: 404. Lượt chưa từng xác nhận gate-in: 409 GATE_IN_NOT_STARTED. Chỉ đọc."""
     return services.gate_in_status(code)
 
@@ -605,7 +618,9 @@ def hold_at_lane(
 )
 def list_waiting_lane_attempts(request):
     """Danh sách "Xe đang chờ" của làn GATE đang chọn: lần thử ở làn còn mở, mở trong
-    ca hiện tại, cũ nhất trước. Chưa chọn làn: 409 GATE_LANE_REQUIRED. Chỉ đọc."""
+    ca hiện tại, cùng dòng HELD vừa RESOLVED (xe lấy hàng vừa vào cổng, trong 10 phút
+    gần nhất, kèm `order_code`), xếp chung theo thời điểm mở, cũ nhất trước. Chưa chọn
+    làn: 409 GATE_LANE_REQUIRED. Chỉ đọc."""
     lane = services.current_lane(request.session)
     return {"items": services.list_waiting_attempts(lane)}
 
