@@ -92,6 +92,7 @@
       "luot-xe": "Lượt xe",
       "import-co-hai-quan": "Import cờ hải quan",
       "vao-cong": "Vào cổng",
+      "ra-cong": "Ra cổng",
       "cho-duyet": "Chờ duyệt",
       "da-xu-ly": "Đã xử lý",
       "tra-cuu-container": "Container",
@@ -212,6 +213,7 @@
       "gatedInLane": "{{code}} đã gate-in ở {{lane}}. Xe ra ở làn OUT.",
       "gatedIn": "{{code}} đã gate-in. Xe ra ở làn OUT.",
       "gatedOut": "{{code}} đã gate-out.",
+      "gatedOutAt": "{{code}} đã gate-out lúc {{time}}.",
       "blocked": "Sửa mã lượt để tra lại.",
       "actions": {
         "openPending": "Mở Chờ duyệt",
@@ -347,6 +349,51 @@
       },
       "fallbackUsed": "Đã dùng luật dự phòng",
       "next": "Lượt xe tiếp theo"
+    }
+  },
+  "gateOut": {
+    "stepsLabel": "Các bước gate-out",
+    "wrongLane": "Chọn làn OUT để gate-out ở màn này.",
+    "profile": {
+      "heading": "Hồ sơ",
+      "container": "Số container",
+      "plateIn": "Biển số lúc gate-in",
+      "gatedInAtLane": "Gate-in {{time}} · làn {{lane}}",
+      "gatedInAt": "Gate-in {{time}}",
+      "gatedInLane": "Gate-in · làn {{lane}}",
+      "deliverOk": "Đủ điều kiện giao",
+      "held": "Bị giữ",
+      "orderDone": "Lệnh lấy ra {{order}} · Xong",
+      "orderNotDone": "Lệnh lấy ra {{order}} · Chưa xong",
+      "noOrder": "Chưa có lệnh lấy ra"
+    },
+    "check": {
+      "plateMismatch": "Khác biển số lúc gate-in",
+      "noExpectedSeal": "Container không có seal trong hồ sơ: nhập seal đọc được trên xe nếu có.",
+      "blocked": "Nhập biển số, số container và seal đúng để tiếp tục.",
+      "blockedDrop": "Nhập biển số để tiếp tục.",
+      "mismatchBlocked": "Biển số, số container và seal phải khớp lượt xe. Đọc lại rồi sửa ô lệch.",
+      "mismatchBlockedDrop": "Biển số phải khớp biển số lúc gate-in. Đọc lại rồi sửa ô."
+    },
+    "blocker": {
+      "pickupBlocked": "Lệnh lấy ra chưa xong. Cho xe chờ hoặc mở lượt xe tiếp theo.",
+      "heldBlocked": "Xe đang bị giữ. Cho xe chờ hoặc mở container để xem điều kiện giao."
+    },
+    "confirm": {
+      "submit": "Xác nhận gate-out",
+      "networkError": "Chưa gửi được xác nhận gate-out."
+    },
+    "result": {
+      "title": "Đã gate-out · {{code}} · {{time}}",
+      "dwell": "Thời gian trong cảng: {{duration}}"
+    },
+    "dwell": {
+      "minutes": "{{m}} phút",
+      "hours": "{{h}} giờ {{m}} phút",
+      "days": "{{d}} ngày {{h}} giờ"
+    },
+    "waitingList": {
+      "resolved": "Đã gate-out"
     }
   },
   "audit": {

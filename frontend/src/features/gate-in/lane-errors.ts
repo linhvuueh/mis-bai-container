@@ -1,6 +1,6 @@
 // Đường dẫn tương đối, chỉ nhập kiểu và hàm thuần: test đơn vị (tests/unit/gate-in.test.ts,
 // tests/unit/attention.test.ts) import file này.
-import type { LaneAttemptKind, LaneAttemptStatus, LaneRefOut, TruckVisitStatus } from '../../client/types.gen.ts'
+import type { LaneAttemptKind, LaneAttemptStatus, LaneDirection, LaneRefOut, TruckVisitStatus } from '../../client/types.gen.ts'
 import { isValidContainerNumber } from '../../lib/container-number.ts'
 import { containerMatches, sealMatches, type VisitProblem } from './rules.ts'
 
@@ -9,15 +9,17 @@ import { containerMatches, sealMatches, type VisitProblem } from './rules.ts'
 //
 // - Tra lượt không gate-in được: một dải (`lookupBanner`) với câu theo lý do, loại dải (cảnh báo/chặn) và
 //   các hành động ("Mở Chờ duyệt", "Xem lượt", "Lượt xe tiếp theo"). Lượt đã gate-in ghi giờ và làn vào
-//   (`lanePhrase`: "Làn IN 3" → "làn IN 3"), thiếu phần nào thì bỏ phần đó.
+//   (`lanePhrase`: "Làn IN 3" → "làn IN 3"), thiếu phần nào thì bỏ phần đó. Lượt đã gate-out ghi giờ ra
+//   khi có (story 5.8 phần B, câu chung với G4).
 // - Đối chiếu lệch hồ sơ (`checkMismatch`): container hợp lệ mà khác hồ sơ (ưu tiên), hoặc seal khác hồ
 //   sơ. Dải lệch (`mismatchBanner`) kèm chip ("Sai số container"/"Sai seal") và lối ra: "Cho xe chờ" (cả
 //   hai), "Gỡ cảnh báo" có lý do (chỉ khi chỉ seal lệch). Lý do gỡ lưu trong nháp, gửi khi xác nhận
 //   (`sealOverrideToSend`).
 // - "Xe đang chờ": chip theo loại lần thử (`attemptKindChip`, dùng lại ở D1), thứ tự ổn định khi focus
 //   đang ở trong danh sách (`stableWaitingOrder`). Dòng `RESOLVED` (xe lấy hàng bị giữ vừa vào cổng,
-//   story 5.7 phần B; UX-DR50) là dòng thành công: chip "Đã gate-in", dòng phụ lệnh lấy ra, không có nút
-//   bỏ (`waitingRowView`).
+//   story 5.7 phần B; UX-DR50) là dòng thành công: chip "Đã gate-in" (làn OUT: "Đã gate-out", story 5.8
+//   phần B), dòng phụ lệnh lấy ra, không có nút bỏ (`waitingRowView`). Dòng còn mở loại `PICKUP_NOT_DONE`
+//   (làn OUT) cũng có dòng phụ lệnh lấy ra.
 // - Xe lấy hàng bị giữ (`stage = HELD`, story 5.7 phần B; UX-DR47): dải chặn "Bị giữ · …" kèm "Cho xe
 //   chờ" và "Mở container" (`heldBanner`).
 
@@ -36,6 +38,8 @@ export const LOOKUP_ACTION_KEYS = {
 export interface LookupFacts {
   code: string
   gated_in_at: string | null
+  /** Giờ ra cổng (story 5.8 phần B); không có thì câu "đã gate-out" không ghi giờ. */
+  gated_out_at?: string | null
   lane_in: Pick<LaneRefOut, 'label'> | null
   transaction: { reject_reason: string | null }
 }
@@ -81,8 +85,14 @@ export function lookupBanner(problem: VisitProblem, visit: LookupFacts, formatTi
       if (lane) return { variant: 'warning', key: 'gateIn.lookup.gatedInLane', params: { code, lane }, actions }
       return { variant: 'warning', key: 'gateIn.lookup.gatedIn', params: { code }, actions }
     }
-    case 'gatedOut':
-      return { variant: 'warning', key: 'gateIn.lookup.gatedOut', params: { code }, actions: ['viewVisit', 'nextVisit'] }
+    case 'gatedOut': {
+      // Câu chung với G4 ("LX-0457 đã gate-out lúc 11:52.", EXPERIENCE.md "Mã lượt đã dùng").
+      const actions: LookupAction[] = ['viewVisit', 'nextVisit']
+      if (visit.gated_out_at) {
+        return { variant: 'warning', key: 'gateIn.lookup.gatedOutAt', params: { code, time: formatTime(visit.gated_out_at) }, actions }
+      }
+      return { variant: 'warning', key: 'gateIn.lookup.gatedOut', params: { code }, actions }
+    }
   }
 }
 
@@ -229,12 +239,13 @@ export function attemptKindChip(kind: LaneAttemptKind): AttemptKindChip {
 /** Chip của một dòng "Xe đang chờ": theo loại lần thử, hoặc thành công khi lần thử đã `RESOLVED`. */
 export interface WaitingChip {
   variant: AttemptKindChip['variant'] | 'success'
-  labelKey: AttemptKindChip['labelKey'] | 'gateIn.waitingList.resolved'
+  labelKey: AttemptKindChip['labelKey'] | 'gateIn.waitingList.resolved' | 'gateOut.waitingList.resolved'
 }
 
 export interface WaitingRowView {
   chip: WaitingChip
-  /** Dòng phụ "Lệnh lấy ra L-…" của dòng đã vào cổng; không có lệnh hay dòng còn mở: null. */
+  /** Dòng phụ "Lệnh lấy ra L-…" của dòng đã xong, hoặc dòng còn mở chờ lệnh lấy ra (`PICKUP_NOT_DONE`);
+   *  không có lệnh hay dòng khác: null. */
   orderLine: { key: 'gateIn.waitingList.order'; params: { order: string } } | null
   /** Có nút "Bỏ khỏi danh sách" (chỉ dòng còn mở). */
   dismissible: boolean
@@ -243,18 +254,34 @@ export interface WaitingRowView {
 }
 
 /** Cách hiện một dòng "Xe đang chờ". Dòng `RESOLVED` (UX-DR50: xe bị giữ vừa vào cổng khi container đủ
- *  điều kiện): chip thành công "Đã gate-in", dòng phụ lệnh lấy ra khi có `order_code`, không nút bỏ, không
- *  "Mở lượt". Dòng còn mở: chip theo loại lần thử ("Bị giữ" là chặn), có nút bỏ và "Mở lượt". */
-export function waitingRowView(row: { kind: LaneAttemptKind; status: LaneAttemptStatus; order_code: string | null }): WaitingRowView {
+ *  điều kiện; làn OUT: xe vừa ra cổng, story 5.8 phần B): chip thành công "Đã gate-in" (`lane_direction`
+ *  OUT: "Đã gate-out"; thiếu chiều làn thì như làn IN), dòng phụ lệnh lấy ra khi có `order_code`, không
+ *  nút bỏ, không "Mở lượt". Dòng còn mở: chip theo loại lần thử ("Bị giữ" là chặn), có nút bỏ và "Mở
+ *  lượt"; loại `PICKUP_NOT_DONE` có `order_code` thì thêm dòng phụ lệnh lấy ra. */
+export function waitingRowView(row: {
+  kind: LaneAttemptKind
+  status: LaneAttemptStatus
+  order_code: string | null
+  lane_direction?: LaneDirection
+}): WaitingRowView {
+  const orderLine = row.order_code ? ({ key: 'gateIn.waitingList.order', params: { order: row.order_code } } as const) : null
   if (row.status === 'RESOLVED') {
     return {
-      chip: { variant: 'success', labelKey: 'gateIn.waitingList.resolved' },
-      orderLine: row.order_code ? { key: 'gateIn.waitingList.order', params: { order: row.order_code } } : null,
+      chip: {
+        variant: 'success',
+        labelKey: row.lane_direction === 'OUT' ? 'gateOut.waitingList.resolved' : 'gateIn.waitingList.resolved',
+      },
+      orderLine,
       dismissible: false,
       openable: false,
     }
   }
-  return { chip: attemptKindChip(row.kind), orderLine: null, dismissible: true, openable: true }
+  return {
+    chip: attemptKindChip(row.kind),
+    orderLine: row.kind === 'PICKUP_NOT_DONE' ? orderLine : null,
+    dismissible: true,
+    openable: true,
+  }
 }
 
 /** Thứ tự dòng của "Xe đang chờ" (UX-DR28). Không giữ (`holding` false): đúng thứ tự máy chủ. Đang giữ

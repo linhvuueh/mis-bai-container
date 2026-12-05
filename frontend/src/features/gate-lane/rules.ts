@@ -14,11 +14,10 @@ import type { LaneDirection, LaneOut, Role } from '../../client/types.gen.ts'
 export const LANE_PICKER_PATH = '/chon-lan'
 
 /** Màn đầu của GATE trên điện thoại theo chiều làn đang chọn. Làn IN mở G2 · Vào cổng (gate-in, story
- *  5.4 phần B). Làn OUT sẽ mở G4 (gate-out, story 5.8); màn đó chưa có nên tạm trỏ G1 · Chờ duyệt
- *  (người dùng quyết 04/12/2026), 5.8 đổi đúng dòng của mình. */
+ *  5.4 phần B); làn OUT mở G4 · Ra cổng (gate-out, story 5.8 phần B). */
 export const GATE_LANE_HOMES = {
   IN: '/vao-cong',
-  OUT: '/cho-duyet',
+  OUT: '/ra-cong',
 } as const satisfies Record<LaneDirection, string>
 
 export type GateLaneHome = (typeof GATE_LANE_HOMES)[LaneDirection]
@@ -58,12 +57,12 @@ export function laneNextAfterPick(next: string | undefined, direction: LaneDirec
   return next.split(/[?#]/, 1)[0] === GATE_LANE_HOMES[direction] ? undefined : next
 }
 
-/** Màn chỉ làm được ở một chiều làn (G2 · Vào cổng chỉ ở làn IN). */
-const LANE_SCREENS: Readonly<Record<string, LaneDirection>> = { '/vao-cong': 'IN' }
+/** Màn chỉ làm được ở một chiều làn (G2 · Vào cổng chỉ ở làn IN, G4 · Ra cổng chỉ ở làn OUT). */
+const LANE_SCREENS: Readonly<Record<string, LaneDirection>> = { '/vao-cong': 'IN', '/ra-cong': 'OUT' }
 
 /** Màn `path` có làm được với làn đang chọn không: màn không gắn chiều làn thì luôn được; màn gắn chiều
  *  thì làn phải đúng chiều đó (chưa có làn, hay GATE trên máy tính, thì không). Header hiện trường ẩn mục
- *  của màn không làm được; G2 hiện dải "Chọn làn IN…" thay cho trình 4 bước. */
+ *  của màn không làm được; G2 hiện dải "Chọn làn IN…", G4 dải "Chọn làn OUT…", thay cho trình 4 bước. */
 export function laneAllowsScreen(path: string, lane: Pick<LaneOut, 'direction'> | null): boolean {
   const direction = LANE_SCREENS[path]
   return direction === undefined || lane?.direction === direction

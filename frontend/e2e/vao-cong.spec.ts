@@ -896,7 +896,8 @@ test('làn OUT: /vao-cong chỉ hiện dải "Chọn làn IN…" kèm "Đổi l�
   await expect(codeInput(page)).toHaveCount(0)
   const nav = page.getByRole('navigation', { name: common.shell.fieldMenu.nav })
   await expect(nav.getByRole('link', { name: screens['vao-cong'], exact: true })).toHaveCount(0)
-  await expect(nav.getByRole('link').first()).toContainText(screens['cho-duyet'])
+  // Làn OUT: mục đầu là G4 · Ra cổng (story 5.8 phần B).
+  await expect(nav.getByRole('link').first()).toContainText(screens['ra-cong'])
 
   await banner.getByRole('button', { name: common.gateLane.change, exact: true }).click()
   await expect(page).toHaveURL(/\/chon-lan$/)

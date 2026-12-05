@@ -14,9 +14,9 @@ import { formatTime } from '@/lib/format'
 import { usePolledQuery } from '@/lib/polled-query'
 import { loginTarget } from '@/lib/session'
 
-// "Xe đang chờ" ở bước Mã lượt của G2 (story 5.5 phần B; EXPERIENCE.md "Xe đang chờ", UX-DR28): các lần
-// thử ở làn còn mở của làn đang chọn trong ca hiện tại (GET /api/gate/lane-attempts/waiting), poll 3 giây
-// qua `usePolledQuery`. Tiêu đề "Xe đang chờ ({n})".
+// "Xe đang chờ" ở bước Mã lượt của G2 và G4 (story 5.5 phần B, 5.8 phần B; EXPERIENCE.md "Xe đang chờ",
+// UX-DR28): các lần thử ở làn còn mở của làn đang chọn trong ca hiện tại (GET
+// /api/gate/lane-attempts/waiting), poll 3 giây qua `usePolledQuery`. Tiêu đề "Xe đang chờ ({n})".
 //
 // - Mỗi dòng: mã lượt (mono), chip lý do theo loại lần thử, số container, giờ mở (HH:MM); hai nút "Mở
 //   lượt" (điền mã vào ô và tra luôn, `onOpen`) và "Bỏ khỏi danh sách" (POST …/dismiss qua `useAction`,
@@ -27,7 +27,10 @@ import { loginTarget } from '@/lib/session'
 //   bỏ (lane-errors.ts `stableWaitingOrder`).
 // - Dòng `RESOLVED` (story 5.7 phần B; UX-DR50: xe lấy hàng bị giữ vừa vào cổng, máy chủ giữ 10 phút):
 //   chip thành công "Đã gate-in", dòng phụ "Lệnh lấy ra L-…", không có "Mở lượt" hay "Bỏ khỏi danh sách"
-//   (lane-errors.ts `waitingRowView`), không tính vào số xe đang chờ. Thứ tự vẫn theo máy chủ.
+//   (lane-errors.ts `waitingRowView`), không tính vào số xe đang chờ. Thứ tự vẫn theo máy chủ. Ở làn OUT
+//   (G4, story 5.8 phần B; `lane_direction`): chip "Đã gate-out"; dòng còn mở loại "Lệnh lấy ra chưa xong"
+//   có dòng phụ "Lệnh lấy ra L-…".
+// - "Mở lượt" mở lượt ở màn chứa danh sách (G2 hay G4, qua `onOpen`).
 // - Trống: "Không có xe đang chờ.". Lần tải đầu: skeleton. Lỗi trước lần dữ liệu đầu: LoadError cỡ hiện
 //   trường kèm "Thử lại".
 

@@ -175,7 +175,7 @@ test.beforeAll(() => {
   expect(PASSWORD, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
 })
 
-test('lần đầu ở 390×844: vào /chon-lan, hai nhóm 4 làn; chọn "Làn OUT 2" gửi {lane_code: "OUT-2"}, "Đang lưu…", vào /cho-duyet, top bar "Làn OUT 2"', async ({
+test('lần đầu ở 390×844: vào /chon-lan, hai nhóm 4 làn; chọn "Làn OUT 2" gửi {lane_code: "OUT-2"}, "Đang lưu…", vào /ra-cong (G4), top bar "Làn OUT 2"', async ({
   browser,
 }) => {
   const { context, page, mock } = await openGate(browser)
@@ -218,7 +218,9 @@ test('lần đầu ở 390×844: vào /chon-lan, hai nhóm 4 làn; chọn "Làn 
   expect(during?.width).toBe(before?.width)
   release()
 
-  await expect(page).toHaveURL(/\/cho-duyet$/)
+  // Làn OUT mở G4 · Ra cổng (story 5.8 phần B).
+  await expect(page).toHaveURL(/\/ra-cong$/)
+  await expect(heading(page)).toHaveText(screens['ra-cong'])
   expect(mock.posts).toEqual([{ lane_code: 'OUT-2' }])
   await expect(headerTitle(page)).toHaveText('Làn OUT 2')
   await context.close()
@@ -256,9 +258,9 @@ test('link sâu khi chưa có làn: /tra-cuu-container → /chon-lan?next=/tra-c
   await expect(heading(page)).toHaveText(screens['tra-cuu-container'])
   expect(mock.posts).toEqual([{ lane_code: 'IN-3' }])
 
-  // Màn đầu của một chiều làn (/vao-cong của làn IN, story 5.4 phần B; /cho-duyet của làn OUT) cũng giữ
-  // next: hai chiều có màn đầu khác nhau. Link sâu tới G1 rồi chọn làn IN thì vẫn về G1 (không bị đưa
-  // sang /vao-cong); next đúng là màn đầu của chiều vừa chọn thì như không có next.
+  // Màn đầu của một chiều làn (/vao-cong của làn IN, story 5.4 phần B; /ra-cong của làn OUT, story 5.8
+  // phần B) cũng giữ next: hai chiều có màn đầu khác nhau. Link sâu tới G1 rồi chọn làn IN thì vẫn về G1
+  // (không bị đưa sang /vao-cong); next đúng là màn đầu của chiều vừa chọn thì như không có next.
   mock.lane = null
   await page.goto('/cho-duyet')
   await expect(page).toHaveURL(/\/chon-lan\?/)

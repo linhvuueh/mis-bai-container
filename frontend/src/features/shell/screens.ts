@@ -71,12 +71,16 @@ export const SCREENS = {
   // hay trên top bar máy tính (`narrowOnly`: GATE trên máy tính không có làn, máy chủ trả 409
   // GATE_LANE_REQUIRED).
   '/vao-cong': { titleKey: 'shell.screens.vao-cong', roles: ['GATE'], width: 'page', narrowOnly: true },
-  // G1 · Chờ duyệt (story 3.2 phần B), màn đầu của GATE dưới 1024px sau khi chọn làn OUT cho tới khi có
-  // G4 (5.8) (`GATE_LANE_HOMES`): cùng vai trò
-  // với các dòng `approve_gate_transaction`, `reject_gate_transaction` của ma trận quyền. Hồ sơ
-  // /cho-duyet/<id> là trang con (`nested`). Mục "Chờ duyệt (n)" ở header hiện trường
-  // (src/features/shell/field-header.tsx) và ở nav-pill của top bar khi GATE dùng máy tính (story 3.2
-  // phần C, src/features/shell/top-bar.tsx). `width` chỉ dùng ở khung máy tính.
+  // G4 · Ra cổng (story 5.8 phần B), màn đầu của GATE dưới 1024px khi đang trực làn OUT
+  // (`GATE_LANE_HOMES.OUT`): gate-out 4 bước, dải "Đã gate-out" là trạng thái cuối của chính màn này. Cùng
+  // vai trò với các dòng `get_gate_out_status`, `confirm_gate_out`, `hold_at_gate_out` của ma trận quyền.
+  // Mục menu đứng đầu header hiện trường khi đang trực làn OUT (G2 bị ẩn ở làn OUT), không có ở làn IN hay
+  // trên top bar máy tính (`narrowOnly`, như G2).
+  '/ra-cong': { titleKey: 'shell.screens.ra-cong', roles: ['GATE'], width: 'page', narrowOnly: true },
+  // G1 · Chờ duyệt (story 3.2 phần B): cùng vai trò với các dòng `approve_gate_transaction`,
+  // `reject_gate_transaction` của ma trận quyền. Hồ sơ /cho-duyet/<id> là trang con (`nested`). Mục "Chờ
+  // duyệt (n)" ở header hiện trường (src/features/shell/field-header.tsx) và ở nav-pill của top bar khi GATE
+  // dùng máy tính (story 3.2 phần C, src/features/shell/top-bar.tsx). `width` chỉ dùng ở khung máy tính.
   '/cho-duyet': { titleKey: 'shell.screens.cho-duyet', roles: ['GATE'], width: 'page', nested: true },
   // Đã xử lý (story 3.2 phần D), ngay sau "Chờ duyệt": GATE xem lại giao dịch đã duyệt hoặc từ chối,
   // mới xử lý trước, lọc "Của tôi / Tất cả" (`?loc=cua-toi`). Chỉ đọc `list_gate_transactions` (API còn
