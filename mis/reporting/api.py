@@ -132,6 +132,8 @@ def list_lane_and_alert_attention(request):
     """Mục "Cần xử lý" của D1 ngoài lệnh: mọi lần thử ở làn cổng còn mở (xe chờ ở cổng,
     mọi làn) và mọi cảnh báo đang mở của container, mỗi nhóm cũ nhất trước. Cảnh báo
     HC_VIOLATION có `resolvable=false`. `plan_items` (story 6.2): kế hoạch tàu chờ
-    duyệt, chờ lâu nhất trước; chỉ Điều độ/Quản trị nhận, Quản lý nhận danh sách rỗng.
-    Chỉ đọc; poll (`X-MIS-Poll: 1`) không gia hạn phiên."""
+    duyệt, chờ lâu nhất trước; `replacement_items` (story 6.6): kế hoạch thay thế
+    không có kết quả khi tàu đổi lịch (kế hoạch cũ vẫn chạy), cũ nhất trước; hai nhóm
+    kế hoạch chỉ Điều độ/Quản trị nhận, Quản lý nhận danh sách rỗng. Chỉ đọc; poll
+    (`X-MIS-Poll: 1`) không gia hạn phiên."""
     return services.list_lane_and_alert_attention(user_actor(request.user))

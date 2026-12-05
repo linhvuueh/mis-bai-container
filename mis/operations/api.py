@@ -1208,8 +1208,14 @@ def approve_vessel_plan(request, code: str, idempotency_key: IdempotencyKeyHeade
     khi sửa dòng). Không cần lý do. Trả 200 kèm chi tiết kế hoạch, số lệnh vừa phát hành
     và số dòng ở lại; ghi nhật ký.
 
+    Kế hoạch thay thế (tàu đổi lịch, `supersedes_code`): trong cùng lần ghi, MIS hủy các
+    lệnh chưa bắt đầu của kế hoạch cũ, giữ ô đề xuất của từng dòng (dòng vi phạm HC ở
+    lại kèm lý do; dòng có lệnh cũ đã bắt đầu bị hủy), kế hoạch cũ sang Đã thay thế, rồi
+    phát hành như trên.
+
     Bắt buộc header `Idempotency-Key`. Không có kế hoạch: 404. Kế hoạch đang tạo gợi ý,
-    đã hủy hoặc đã thay thế, hoặc không còn lệnh nào chờ phát hành: 409
+    đã hủy hoặc đã thay thế, đang có kế hoạch thay thế chờ duyệt, kế hoạch cũ của kế
+    hoạch thay thế không còn mở, hoặc không còn lệnh nào chờ phát hành: 409
     INVALID_TRANSITION.
     """
     reply = services.approve_vessel_plan.idempotent(

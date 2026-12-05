@@ -46,7 +46,11 @@ lên nó kèm lệnh đang lấy đi, bãi dự kiến của block) cho chuỗi 
   một block (dải bay D2) và mọi claim của một bay (mặt cắt D2);
 - `occupied_slots` (story 2.9): ô `OCCUPIED` hiện tại của nhiều lượt (tra cứu D7);
 - `projected_yard` (story 2.11 phần B): bãi dự kiến của cả bãi cho xem trước import tồn
-  bãi.
+  bãi; story 6.6 thêm `exclude_holder_order_ids` (bỏ claim `RESERVED` của các lệnh sẽ
+  bị thay) cho job của kế hoạch thay thế.
+
+`ProposalYard` (story 6.6 phần A): bãi dự kiến trong bộ nhớ (bỏ claim của lệnh cũ) để
+kiểm HC cộng dồn các ô đề xuất của kế hoạch thay thế, không ghi gì.
 """
 
 from __future__ import annotations
@@ -399,25 +403,87 @@ def _yard(block_ids: frozenset[int]) -> _Yard:
     return _yard_of(catalog_services.block_snapshots(block_ids))
 
 
-def projected_yard() -> hc.Projection:
+def projected_yard(*, exclude_holder_order_ids: Iterable[int] = ()) -> hc.Projection:
     """Bãi dự kiến của cả bãi (`hc.project`): bố cục mọi block và mọi claim `OCCUPIED`
     + `RESERVED`, cùng cách dựng với `place`/`move`/`remove`. Chỉ đọc, không khóa: bên
     gọi cần bãi không đổi tới hết transaction thì khóa block trước (`lock_blocks`).
 
     Xem trước và kiểm lại của import tồn bãi (story 2.11 phần B) duyệt các dòng trên bãi
     này bằng `hc.check` rồi `hc.apply`. Ba câu SQL (block, claim, dữ kiện container).
+
+    `exclude_holder_order_ids` (story 6.6 phần A, kế hoạch thay thế): bỏ các claim
+    `RESERVED` mà các lệnh này giữ (ô giữ chỗ của lệnh chưa bắt đầu thuộc kế hoạch bị
+    thay coi như trống).
     """
-    return _yard_of(catalog_services.block_snapshots(None)).projection
+    yard = _yard_of(
+        catalog_services.block_snapshots(None),
+        exclude_holder_order_ids=exclude_holder_order_ids,
+    )
+    return yard.projection
 
 
-def _yard_of(blocks: dict[int, catalog_services.BlockSnapshot]) -> _Yard:
+def _yard_of(
+    blocks: dict[int, catalog_services.BlockSnapshot],
+    *,
+    exclude_holder_order_ids: Iterable[int] = (),
+) -> _Yard:
     codes = {block_id: block.code for block_id, block in blocks.items()}
     rows = SlotClaim.objects.filter(block_id__in=list(blocks))
+    excluded = sorted(set(exclude_holder_order_ids))
+    if excluded:
+        rows = rows.exclude(
+            kind=hc.ClaimKind.RESERVED.value,
+            holder_order_id__in=excluded,
+        )
     projection = hc.project(
         {block.code: block.layout for block in blocks.values()},
         _claims(rows, codes),
     )
     return _Yard(projection=projection, blocks=blocks)
+
+
+class ProposalYard:
+    """Đánh giá cộng dồn các ô đề xuất của một lô container trên một bãi dự kiến trong
+    bộ nhớ (story 6.6 phần A: áp dụng job của kế hoạch thay thế; `operations` điều
+    phối). Không khóa, không ghi gì.
+
+    Lúc tạo đọc bãi dự kiến cả bãi (`projected_yard`, bỏ claim `RESERVED` của
+    `exclude_holder_order_ids`) và dữ kiện HC của các container. `accept(order_id,
+    container_id, slot)`: ô nằm trong bãi và `Place(RESERVED)` của container qua nhân HC
+    (`hc.check`) trên bãi đã cộng các đề xuất nhận trước thì cộng ô vào bãi trong bộ nhớ
+    (`hc.apply`) và trả True; không thì False, bãi không đổi. Container không thuộc lô:
+    False."""
+
+    def __init__(
+        self,
+        container_ids: Iterable[int],
+        *,
+        exclude_holder_order_ids: Iterable[int] = (),
+    ) -> None:
+        self._facts = containers_services.hc_facts_for(container_ids)
+        self._projection = projected_yard(
+            exclude_holder_order_ids=exclude_holder_order_ids,
+        )
+        claims = self._projection.claims.values()
+        self._seq = max((claim.seq or 0 for claim in claims), default=0) + 1
+
+    def accept(self, order_id: int, container_id: int, slot: Slot) -> bool:
+        facts = self._facts.get(container_id)
+        if facts is None or hc.slot_error(self._projection, slot) is not None:
+            return False
+        change = hc.Place(
+            target=slot,
+            container=facts,
+            kind=hc.ClaimKind.RESERVED,
+            holder_order_id=order_id,
+            seq=self._seq,
+        )
+        result = hc.check(self._projection, change, max_vgm_kg=settings.MIS_MAX_VGM_KG)
+        if result.violations:
+            return False
+        self._projection = hc.apply(self._projection, change)
+        self._seq += 1
+        return True
 
 
 def _check_slot(yard: _Yard, slot: Slot, field: str) -> None:
@@ -758,7 +824,11 @@ def _claim_block_ids(container_ids: list[int]) -> set[int]:
     return _occupied_block_ids(container_ids) | _reserved_block_ids(container_ids)
 
 
-def lock_containers_blocks(container_ids: Iterable[int]) -> None:
+def lock_containers_blocks(
+    container_ids: Iterable[int],
+    *,
+    extra_block_ids: Iterable[int] = (),
+) -> None:
     """Bản nhiều container của `lock_container_block` (hàm lõi; import cờ hải quan,
     story 3.5, qua `operations`): khóa block của claim `OCCUPIED` và mọi claim
     `RESERVED` (story 4.2 phần B: `revalidate` kiểm cả claim giữ chỗ) của mọi lượt
@@ -769,12 +839,16 @@ def lock_containers_blocks(container_ids: Iterable[int]) -> None:
     thì thử lại như `_lock`, khóa thêm block đó, tối đa `LOCK_ATTEMPTS` lần, rồi 409
     `CONFLICT_RETRY`. Khóa đã lấy giữ tới hết transaction (lần thử sau khóa block mới
     sau khóa dòng Container, có thể ngược thứ tự: PostgreSQL phát hiện deadlock và
-    `@entrypoint` chạy lại cả lời gọi). Id không có thì bỏ qua."""
+    `@entrypoint` chạy lại cả lời gọi). Id không có thì bỏ qua.
+
+    `extra_block_ids` (story 6.6 phần A: block của các ô đề xuất khi duyệt kế hoạch thay
+    thế): khóa thêm các block này cùng lượt khóa block, trước dòng Container."""
     require_transaction()
     ids = sorted(set(container_ids))
+    extra = set(extra_block_ids)
     held: set[int] = set()
     for _attempt in range(LOCK_ATTEMPTS):
-        wanted = _claim_block_ids(ids)
+        wanted = _claim_block_ids(ids) | extra
         lock_blocks(wanted - held)
         held |= wanted
         containers_services.lock_containers(ids)

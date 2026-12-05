@@ -116,7 +116,7 @@ def schedule_calls(monkeypatch) -> list[int]:
     monkeypatch.setattr(
         services,
         "after_vessel_schedule_change",
-        lambda visit_id, before, after: calls.append(visit_id),
+        lambda actor, visit_id, before, after, **_: calls.append(visit_id),
     )
     return calls
 

@@ -145,6 +145,10 @@ ORDER_DEPENDENCY_UNIQUE = "operations_orderdependency_unique"
 # Ô đích: block (khóa ngoại `target_block`) và ba cột `target_bay`, `target_row`,
 # `target_tier`, cùng có hoặc cùng trống. Chỉ `operations.services._set_target` ghi.
 ORDER_TARGET = SlotFields("target_", null=True, label="đích")
+# Ô đề xuất của dòng kế hoạch thay thế (story 6.6 phần A): block (`proposed_block`) và
+# ba cột `proposed_bay`, `proposed_row`, `proposed_tier`, cùng có hoặc cùng trống.
+# Không có claim: lúc duyệt kế hoạch thay thế mới thành ô đích (`_set_target`).
+ORDER_PROPOSED = SlotFields("proposed_", null=True, label="đề xuất")
 
 
 def _choices(values: tuple[str, ...]) -> list[tuple[str, str]]:
@@ -286,6 +290,27 @@ class WorkOrder(Model):
     # GATE_ORDER giữ được ô): hạng 2 của hàng đợi tác nghiệp xếp theo trường này. Null
     # với lệnh không đến từ cổng. Chỉ `operations.services.mark_gated_in_core` ghi.
     gated_in_at = DateTimeField("Thời điểm vào cổng", null=True, blank=True)
+    # Kế hoạch thay thế (story 6.6 phần A): ô gợi ý của bộ tối ưu cho dòng dỡ của kế
+    # hoạch thay thế chờ duyệt, chưa giữ chỗ (ngoại lệ duy nhất của luật "lệnh
+    # `PENDING_APPROVAL` có ô đích thì có claim"); và lệnh cũ của kế hoạch bị thay mà
+    # dòng này thay cho. Chỉ `operations.services` ghi.
+    proposed_block = ForeignKey(
+        "catalog.Block",
+        verbose_name="Block đề xuất",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    proposed = ORDER_PROPOSED
+    replaces = ForeignKey(
+        "self",
+        verbose_name="Thay cho lệnh",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="replacements",
+    )
 
     class Meta:
         verbose_name = "Lệnh tác nghiệp"
@@ -305,6 +330,12 @@ class WorkOrder(Model):
                 condition=(Q(target_block__isnull=True) & ORDER_TARGET.absent())
                 | (Q(target_block__isnull=False) & ORDER_TARGET.present()),
                 name="operations_workorder_target_block_with_slot",
+            ),
+            *ORDER_PROPOSED.constraints("operations_workorder"),
+            CheckConstraint(
+                condition=(Q(proposed_block__isnull=True) & ORDER_PROPOSED.absent())
+                | (Q(proposed_block__isnull=False) & ORDER_PROPOSED.present()),
+                name="operations_workorder_proposed_block_with_slot",
             ),
             CheckConstraint(
                 condition=Q(kind__in=ORDER_KINDS),
@@ -404,6 +435,8 @@ LIST_ITEM_KINDS = ("DISCHARGE", "LOAD")
 
 PLAN_CODE_UNIQUE = "operations_vesselplan_code_unique"
 PLAN_IMPORT_UNIQUE = "operations_vesselplan_import_task_unique"
+# Story 6.6: mỗi kế hoạch có tối đa một kế hoạch thay thế đang mở.
+PLAN_ONE_OPEN_REPLACEMENT = "operations_vesselplan_one_open_replacement"
 
 
 class VesselPlan(Model):
@@ -414,6 +447,10 @@ class VesselPlan(Model):
     của story 6.6). Trạng thái đổi theo bảng của `operations/rules/vessel_plan.py`.
     `current_job_id` là job `VESSEL_BATCH` hiện hành (id trơn, như
     `WorkOrder.current_job_id`). Chỉ `operations.services` ghi.
+
+    Kế hoạch thay thế (story 6.6 phần A): `supersedes` là kế hoạch mà kế hoạch này thay
+    khi lịch chuyến đổi (null với kế hoạch thường); `failure` là lý do job của kế hoạch
+    thay thế không có kết quả (`{code, message}`; `{}` khi không có).
     """
 
     code = CharField("Mã kế hoạch", max_length=20)
@@ -426,6 +463,15 @@ class VesselPlan(Model):
     status = CharField("Trạng thái", max_length=20, choices=_choices(PLAN_STATUSES))
     current_job_id = BigIntegerField("Job hiện hành (id)", null=True, blank=True)
     import_task_id = BigIntegerField("Lần import (id)", null=True, blank=True)
+    supersedes = ForeignKey(
+        "self",
+        verbose_name="Thay cho kế hoạch",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="replacements",
+    )
+    failure = JSONField("Lý do không có kết quả", default=dict, blank=True)
     # Người import; null khi tác nhân không thay mặt tài khoản nào, hoặc tài khoản bị
     # xóa (nhật ký kiểm toán vẫn giữ id).
     created_by = ForeignKey(
@@ -445,6 +491,11 @@ class VesselPlan(Model):
         constraints = [
             UniqueConstraint(fields=["code"], name=PLAN_CODE_UNIQUE),
             UniqueConstraint(fields=["import_task_id"], name=PLAN_IMPORT_UNIQUE),
+            UniqueConstraint(
+                fields=["supersedes"],
+                condition=Q(status__in=("COMPUTING", "PENDING_APPROVAL")),
+                name=PLAN_ONE_OPEN_REPLACEMENT,
+            ),
             CheckConstraint(
                 condition=Q(status__in=PLAN_STATUSES),
                 name="operations_vesselplan_status_valid",

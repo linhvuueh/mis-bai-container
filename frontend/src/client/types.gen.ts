@@ -2973,7 +2973,7 @@ export type InventoryCorrectionOut = {
 /**
  * LaneAndAlertAttentionOut
  *
- * Mục "Cần xử lý" của D1 ngoài lệnh: ba nhóm riêng, mỗi nhóm cũ nhất trước.
+ * Mục "Cần xử lý" của D1 ngoài lệnh: các nhóm riêng, mỗi nhóm cũ nhất trước.
  */
 export type LaneAndAlertAttentionOut = {
     /**
@@ -2994,6 +2994,12 @@ export type LaneAndAlertAttentionOut = {
      * Kế hoạch tàu chờ duyệt, chờ lâu nhất trước. Chỉ Điều độ/Quản trị nhận danh sách; Quản lý nhận danh sách rỗng.
      */
     plan_items: Array<PlanAttentionItemOut>;
+    /**
+     * Replacement Items
+     *
+     * Kế hoạch thay thế không có kết quả (job lỗi hay quá hạn khi tàu đổi lịch; kế hoạch cũ vẫn mở và chưa có kế hoạch thay thế mới hơn), cũ nhất trước. Chỉ Điều độ/Quản trị nhận danh sách; Quản lý nhận danh sách rỗng.
+     */
+    replacement_items: Array<ReplacementAttentionItemOut>;
 };
 
 /**
@@ -3753,6 +3759,57 @@ export type ReassignIn = {
      * `version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.
      */
     version: number;
+};
+
+/**
+ * ReplacementAttentionItemOut
+ *
+ * Một kế hoạch thay thế không có kết quả (D1: kế hoạch cũ vẫn chạy, chỉ báo Điều
+ * độ).
+ */
+export type ReplacementAttentionItemOut = {
+    /**
+     * Code
+     *
+     * Mã kế hoạch thay thế `KH-` (đã hủy).
+     */
+    code: string;
+    /**
+     * Failure Code
+     *
+     * EXPIRED (quá hạn), FAILED (bộ tối ưu báo lỗi) hay NO_RESULT (không gợi ý nào dùng được).
+     */
+    failure_code: 'EXPIRED' | 'FAILED' | 'NO_RESULT';
+    /**
+     * Message
+     *
+     * Câu lý do, vd. "Bộ tối ưu không trả kết quả; kế hoạch cũ giữ nguyên."
+     */
+    message: string;
+    /**
+     * Supersedes Code
+     *
+     * Mã kế hoạch cũ `KH-`, vẫn giữ nguyên và chạy theo lịch mới.
+     */
+    supersedes_code: string;
+    /**
+     * Updated At
+     *
+     * Lúc kế hoạch thay thế bị hủy, UTC.
+     */
+    updated_at: string;
+    /**
+     * Vessel Visit Id
+     *
+     * Id chuyến.
+     */
+    vessel_visit_id: number;
+    /**
+     * Visit Code
+     *
+     * Mã chuyến, vd. `MSC ANNA / 245N`.
+     */
+    visit_code: string;
 };
 
 /**
@@ -5019,7 +5076,7 @@ export type VesselPlanDetailOut = {
     /**
      * Approve Count
      *
-     * Số dòng mà duyệt lúc này sẽ xét (lệnh chưa phát hành: Đang lập, Chờ duyệt); 0 khi kế hoạch không Chờ duyệt hay Đã duyệt.
+     * Số dòng mà duyệt lúc này sẽ xét (lệnh chưa phát hành: Đang lập, Chờ duyệt); 0 khi kế hoạch không Chờ duyệt hay Đã duyệt, hoặc đang có kế hoạch thay thế chờ duyệt.
      */
     approve_count: number;
     /**
@@ -5044,6 +5101,10 @@ export type VesselPlanDetailOut = {
      * Số lệnh dỡ chưa hủy.
      */
     discharge_count: number;
+    /**
+     * Kế hoạch thay thế bị hủy vì bộ tối ưu không trả kết quả: mã và câu lý do; không có: null.
+     */
+    failure: VesselPlanFailureOut | null;
     /**
      * Fallback Used
      *
@@ -5072,6 +5133,12 @@ export type VesselPlanDetailOut = {
      * Số lệnh chưa hủy của kế hoạch.
      */
     order_count: number;
+    /**
+     * Replacement Code
+     *
+     * Mã kế hoạch thay thế đang mở (đang tạo gợi ý hay chờ duyệt) của kế hoạch này; khi có, sửa dòng, tính lại và duyệt kế hoạch này bị từ chối (409). Không có: null.
+     */
+    replacement_code: string | null;
     status: PlanStatus;
     /**
      * Status Label
@@ -5080,6 +5147,12 @@ export type VesselPlanDetailOut = {
      */
     status_label: string;
     summary: VesselPlanSummaryOut;
+    /**
+     * Supersedes Code
+     *
+     * Kế hoạch thay thế (tàu đổi lịch): mã kế hoạch mà kế hoạch này thay; kế hoạch thường: null.
+     */
+    supersedes_code: string | null;
     /**
      * Vessel Visit Id
      *
@@ -5092,6 +5165,26 @@ export type VesselPlanDetailOut = {
      * Mã chuyến cho người đọc, vd. `MSC ANNA / 245N`.
      */
     visit_code: string;
+};
+
+/**
+ * VesselPlanFailureOut
+ *
+ * Vì sao job của kế hoạch thay thế không có kết quả.
+ */
+export type VesselPlanFailureOut = {
+    /**
+     * Code
+     *
+     * EXPIRED (quá hạn), FAILED (bộ tối ưu báo lỗi) hay NO_RESULT (không gợi ý nào dùng được).
+     */
+    code: 'EXPIRED' | 'FAILED' | 'NO_RESULT';
+    /**
+     * Message
+     *
+     * Câu tiếng Việt, vd. "Bộ tối ưu không trả kết quả; kế hoạch cũ giữ nguyên."
+     */
+    message: string;
 };
 
 /**
@@ -5137,6 +5230,18 @@ export type VesselPlanItemOut = {
      * Nhãn loại lệnh, vd. "Dỡ tàu".
      */
     kind_label: string;
+    /**
+     * Proposed Target
+     *
+     * Dòng của kế hoạch thay thế: mã ô đề xuất (chưa giữ chỗ; duyệt thì thành ô đích), vd. F7-1-1-1; không có thì null.
+     */
+    proposed_target: string | null;
+    /**
+     * Replaces Code
+     *
+     * Dòng của kế hoạch thay thế: mã lệnh cũ mà dòng này thay cho; không có thì null.
+     */
+    replaces_code: string | null;
     /**
      * Rtg Code
      *
@@ -5245,6 +5350,12 @@ export type VesselPlanRowOut = {
      * Nhãn trạng thái, vd. "Chờ duyệt".
      */
     status_label: string;
+    /**
+     * Supersedes Code
+     *
+     * Kế hoạch thay thế (tàu đổi lịch): mã kế hoạch mà kế hoạch này thay; kế hoạch thường: null.
+     */
+    supersedes_code: string | null;
     /**
      * Vessel Visit Id
      *

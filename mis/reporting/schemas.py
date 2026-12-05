@@ -696,8 +696,32 @@ class PlanAttentionItemOut(Schema):
     )
 
 
+class ReplacementAttentionItemOut(Schema):
+    """Một kế hoạch thay thế không có kết quả (D1: kế hoạch cũ vẫn chạy, chỉ báo Điều
+    độ)."""
+
+    code: str = Field(description="Mã kế hoạch thay thế `KH-` (đã hủy).")
+    supersedes_code: str = Field(
+        description="Mã kế hoạch cũ `KH-`, vẫn giữ nguyên và chạy theo lịch mới.",
+    )
+    vessel_visit_id: int = Field(description="Id chuyến.")
+    visit_code: str = Field(description="Mã chuyến, vd. `MSC ANNA / 245N`.")
+    failure_code: Literal["EXPIRED", "FAILED", "NO_RESULT"] = Field(
+        description=(
+            "EXPIRED (quá hạn), FAILED (bộ tối ưu báo lỗi) hay NO_RESULT (không gợi ý "
+            "nào dùng được)."
+        ),
+    )
+    message: str = Field(
+        description=(
+            'Câu lý do, vd. "Bộ tối ưu không trả kết quả; kế hoạch cũ giữ nguyên."'
+        ),
+    )
+    updated_at: datetime = Field(description="Lúc kế hoạch thay thế bị hủy, UTC.")
+
+
 class LaneAndAlertAttentionOut(Schema):
-    """Mục "Cần xử lý" của D1 ngoài lệnh: ba nhóm riêng, mỗi nhóm cũ nhất trước."""
+    """Mục "Cần xử lý" của D1 ngoài lệnh: các nhóm riêng, mỗi nhóm cũ nhất trước."""
 
     lane_items: list[LaneAttentionItemOut] = Field(
         description="Mọi lần thử ở làn còn mở (mọi làn, không lọc ca).",
@@ -709,5 +733,12 @@ class LaneAndAlertAttentionOut(Schema):
         description=(
             "Kế hoạch tàu chờ duyệt, chờ lâu nhất trước. Chỉ Điều độ/Quản trị nhận "
             "danh sách; Quản lý nhận danh sách rỗng."
+        ),
+    )
+    replacement_items: list[ReplacementAttentionItemOut] = Field(
+        description=(
+            "Kế hoạch thay thế không có kết quả (job lỗi hay quá hạn khi tàu đổi lịch; "
+            "kế hoạch cũ vẫn mở và chưa có kế hoạch thay thế mới hơn), cũ nhất trước. "
+            "Chỉ Điều độ/Quản trị nhận danh sách; Quản lý nhận danh sách rỗng."
         ),
     )

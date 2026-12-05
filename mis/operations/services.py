@@ -113,6 +113,16 @@ hết vướng (lệnh không thuộc kế hoạch, hoặc kế hoạch `APPROVE
 (`YARD_IN`/`DISCHARGE`), và bước quét `sweep_held_loads` của `worker-realtime`. Gate-in
 được cho container có lệnh `LOAD` chưa phát hành mà chưa vào bãi; cabin hoàn thành lệnh
 `LOAD` qua `yard.remove(VESSEL)`; `load_order_summaries` cho D7.
+
+Kế hoạch thay thế khi tàu đổi lịch (story 6.6 phần A): `after_vessel_schedule_change`
+(ETA hay cut-off đổi, ở D4 hay import tàu/chuyến) sinh cho mỗi kế hoạch mở một kế hoạch
+thay thế (`supersedes`) với lệnh mới cho các lệnh chưa bắt đầu (`replaces`), không ô
+đích, không claim; job của nó áp dụng không dự phòng, chỉ ghi ô đề xuất (`proposed_*`),
+hết hạn hay lỗi thì kế hoạch thay thế bị hủy kèm `failure` (`failed_replacement_plans`
+cho D1). Duyệt (`approve_replacement_core`, rẽ nhánh từ `approve_plan_core`) hủy lệnh
+chưa bắt đầu của kế hoạch cũ, giữ ô đề xuất qua `_set_target`, kế hoạch cũ
+`SUPERSEDED`. Kế hoạch cũ có kế hoạch thay thế đang mở không sửa dòng, tính lại, duyệt
+được; hủy nó thì hủy luôn kế hoạch thay thế.
 """
 
 from __future__ import annotations
@@ -132,6 +142,7 @@ from django.db import DatabaseError
 from django.db import IntegrityError
 from django.db import transaction
 from django.db.models import Count
+from django.db.models import Max
 from django.db.models import Q
 from django.utils import timezone
 
@@ -165,6 +176,7 @@ from mis.containers.rules import iso6346
 from mis.containers.rules.visit import ExitVia
 from mis.containers.rules.visit import Stage
 from mis.identity import services as identity_services
+from mis.operations.models import ORDER_PROPOSED
 from mis.operations.models import ORDER_TARGET
 from mis.operations.models import SHIFT_RTG_UNIQUE
 from mis.operations.models import SHIFT_USER_UNIQUE
@@ -667,38 +679,138 @@ def create_vessel_visit(
     return create_vessel_visit_core(actor, new)
 
 
+def lock_vessel_visit_plans(visit_id: int) -> frozenset[int]:
+    """Khóa trước của sửa lịch chuyến (hàm lõi; story 6.6 phần A), qua
+    `prelock_visit_plans`. Thứ tự ở `common/locks.py`:
+    1. dòng VesselPlan còn sống của chuyến (`COMPUTING`, `PENDING_APPROVAL`,
+       `APPROVED`; gồm kế hoạch thay thế đang mở), id tăng;
+    2. dòng WorkOrder của các kế hoạch đó, id tăng;
+    3. block và dòng Container của các lệnh chưa bắt đầu (`plan_cancellable`) của
+       chúng (`yard.lock_containers_blocks`): sinh kế hoạch thay thế đọc điều kiện xếp
+       và chồng của container, hủy kế hoạch thay thế cũ nhả claim.
+    Trả id các kế hoạch đã khóa (rỗng: không khóa gì). Khóa lại trong cùng transaction
+    thì không chờ."""
+    require_transaction()
+    plans = frozenset(
+        VesselPlan.objects.select_for_update()
+        .filter(vessel_visit_id=visit_id, status__in=PLAN_LIVE_STATUSES)
+        .order_by("pk")
+        .values_list("pk", flat=True),
+    )
+    if not plans:
+        return plans
+    orders = list(
+        WorkOrder.objects.select_for_update()
+        .filter(vessel_plan_id__in=plans)
+        .order_by("pk"),
+    )
+    yard_services.lock_containers_blocks(
+        order.container_id for order in orders if _plan_cancellable(order)
+    )
+    return plans
+
+
+@dataclass(frozen=True, slots=True)
+class PlanPrelock:
+    """Kết quả khóa trước của một lần sửa chuyến: `plan_ids` là các kế hoạch đã khóa
+    (kèm lệnh, block, Container), None khi không khóa vì lần sửa không đổi ETA hay
+    cut-off (so với dòng chuyến đọc không khóa)."""
+
+    plan_ids: frozenset[int] | None
+
+
+def _changes_eta_or_cutoff(
+    current: visit_rules.VesselVisitData,
+    after: visit_rules.VesselVisitData,
+) -> bool:
+    return (after.eta, after.cutoff) != (current.eta, current.cutoff)
+
+
+def prelock_visit_plans(
+    visit_id: int,
+    changes: visit_rules.VesselVisitChanges,
+) -> PlanPrelock:
+    """Khóa trước của sửa chuyến (hàm lõi; story 6.6 phần A): đọc chuyến không khóa;
+    `changes` đổi ETA hay cut-off của nó thì khóa kế hoạch, lệnh, block, Container của
+    chuyến (`lock_vessel_visit_plans`), không thì không khóa gì (sửa tên, hãng, bến,
+    ETB, ETD không chạm kế hoạch). Gọi trước `catalog.lock_vessel_visit_row`;
+    `update_vessel_visit_core` kiểm lại trên dòng đã khóa."""
+    require_transaction()
+    try:
+        view = catalog_services.get_vessel_visit(visit_id)
+    except DomainError:
+        return PlanPrelock(plan_ids=None)
+    current = visit_rules.VesselVisitData(
+        **{name: getattr(view, name) for name in visit_rules.VISIT_FIELDS},
+    )
+    after, _ = visit_rules.apply_changes(current, changes)
+    if after is None or not _changes_eta_or_cutoff(current, after):
+        return PlanPrelock(plan_ids=None)
+    return PlanPrelock(plan_ids=lock_vessel_visit_plans(visit_id))
+
+
 def after_vessel_schedule_change(
+    actor: Actor,
     visit_id: int,
     before: visit_rules.VesselSchedule,
     after: visit_rules.VesselSchedule,
+    *,
+    locked_plan_ids: frozenset[int] = frozenset(),
 ) -> None:
-    """Chỗ gắn phản ứng của Epic 6 (story 6.6, FR-17) khi lịch một chuyến đổi.
+    """Phản ứng khi lịch một chuyến đổi (FR-17, AD-6; story 6.6 phần A).
 
     `update_vessel_visit_core` gọi hàm này sau khi đã ghi chuyến `visit_id`, cùng
     transaction, chỉ khi ETA, ETB, ETD hay cut-off đổi; `before`, `after` là lịch trước
-    và sau (UTC). Phản ứng của 6.6: sinh kế hoạch thay thế cho kế hoạch tàu của chuyến.
-    Ném DomainError thì cả lần sửa rollback.
+    và sau (UTC); `actor` là người sửa lịch. Ném DomainError thì cả lần sửa rollback.
+
+    Chỉ khi ETA hoặc cut-off đổi (ETB, ETD đổi thì không làm gì), theo id tăng, với các
+    kế hoạch của chuyến không phải kế hoạch thay thế đang mở (`_replacement_pending`):
+    - `PENDING_APPROVAL`/`APPROVED`: sinh một kế hoạch thay thế (`_spawn_replacement`)
+      cho các lệnh chưa bắt đầu;
+    - `COMPUTING`: job mới trên lịch mới (`_restart_plan_job`); job cũ áp dụng sau chỉ
+      là `SUPERSEDED_JOB`.
+    Hàng đợi đọc cut-off từ VesselVisit nên lệnh cũ tự sắp lại theo lịch mới.
 
     Khóa: lúc gọi hook, transaction đang giữ khóa dòng VesselVisit (bước khóa dòng
-    `catalog` trong thứ tự khóa ở `common/locks.py`). Khóa dòng VesselPlan, WorkOrder
-    đứng trước khóa dòng `catalog` (AD-28), nên story 6.6 phải lấy chúng trong
-    `update_vessel_visit_core`, trước `lock_vessel_visit_row`, KHÔNG lấy trong hook
-    (đảo thứ tự là deadlock); hook chỉ dùng các khóa đã có.
-
-    Story 2.3 chưa có kế hoạch tàu nên không làm gì: sửa lịch chỉ lưu lịch.
+    `catalog` trong thứ tự khóa ở `common/locks.py`). Khóa dòng VesselPlan, WorkOrder,
+    block và Container đứng trước khóa dòng `catalog` (AD-28), nên bên gọi lấy chúng
+    trước (`prelock_visit_plans`) và truyền `locked_plan_ids`; hook chỉ dùng các khóa
+    đó. Một kế hoạch còn sống của chuyến không nằm trong tập đã khóa (commit sau bước
+    khóa trước): 409 `CONFLICT_RETRY`, không ghi gì.
     """
+    if before.eta == after.eta and before.cutoff == after.cutoff:
+        return
+    plans = list(
+        VesselPlan.objects.filter(
+            vessel_visit_id=visit_id,
+            status__in=PLAN_LIVE_STATUSES,
+        ).order_by("pk"),
+    )
+    if any(plan.pk not in locked_plan_ids for plan in plans):
+        raise DomainError(ErrorCode.CONFLICT_RETRY)
+    for plan in plans:
+        if _replacement_pending(plan):
+            continue
+        if plan.status == plan_rules.PlanStatus.COMPUTING.value:
+            _restart_plan_job(actor, plan)
+        else:
+            _spawn_replacement(actor, plan)
 
 
 def update_vessel_visit_core(
     actor: Actor,
     visit_id: int,
     changes: visit_rules.VesselVisitChanges,
+    *,
+    prelocked: PlanPrelock | None = None,
 ) -> catalog_services.VesselVisitView:
     """Sửa một chuyến (kèm `version`): gửi các trường muốn đổi. Không cần lý do.
 
     Thứ tự:
-    1. khóa dòng VesselVisit (story 6.6 lấy khóa VesselPlan/WorkOrder trước bước này);
-       không có chuyến thì 404 `NOT_FOUND`;
+    1. khóa trước kế hoạch tàu, lệnh, block và Container của chuyến khi lần sửa đổi ETA
+       hay cut-off (`prelock_visit_plans`, story 6.6; import tàu/chuyến đã khóa trước
+       và truyền `prelocked`), rồi dòng VesselVisit; không có chuyến thì 404
+       `NOT_FOUND`;
     2. `version` khác bản hiện tại thì 409 `STALE_VERSION`;
     3. bản sau khi sửa thiếu trường, sai định dạng hay sai thứ tự thời gian thì 422
        `VALIDATION_ERROR` theo trường (lỗi thứ tự gắn vào trường đứng sau trong cặp so
@@ -707,14 +819,19 @@ def update_vessel_visit_core(
        giờ của cùng khoảnh khắc) thì trả chuyến như cũ: `version` giữ nguyên, không
        nhật ký;
     5. cặp (tên tàu, số chuyến) mới đã có ở chuyến khác thì 422 ở `voyage_no`;
+       ETA hay cut-off đổi so với dòng đã khóa mà bước 1 không khóa trước (dòng đổi
+       giữa lúc đọc và lúc khóa): 409 `CONFLICT_RETRY`;
     6. ghi qua `catalog.services`: `version` + 1, nhật ký `VESSEL_VISIT_UPDATE` với
        trước/sau các khóa đã đổi;
-    7. lịch (ETA, ETB, ETD, cut-off) đổi thì gọi `after_vessel_schedule_change`.
+    7. lịch (ETA, ETB, ETD, cut-off) đổi thì gọi `after_vessel_schedule_change`
+       (ETA hay cut-off đổi: kế hoạch thay thế, story 6.6).
 
     Hai lần sửa đồng thời cùng chuyến đi lần lượt nhờ khóa dòng: lần sau thấy version
     mới nên nhận 409 `STALE_VERSION`. Bị từ chối thì không ghi gì.
     """
     require_transaction()
+    if prelocked is None:
+        prelocked = prelock_visit_plans(visit_id, changes)
     visit = catalog_services.lock_vessel_visit_row(visit_id)
     if visit is None:
         raise DomainError(ErrorCode.NOT_FOUND)
@@ -725,12 +842,16 @@ def update_vessel_visit_core(
         raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
     if data != visit.data:
         _refuse_taken_visit(data, except_id=visit.id)
+        if prelocked.plan_ids is None and _changes_eta_or_cutoff(visit.data, data):
+            raise DomainError(ErrorCode.CONFLICT_RETRY)
         catalog_services.write_vessel_visit_core(actor, visit, data)
         if data.schedule != visit.data.schedule:
             after_vessel_schedule_change(
+                actor,
                 visit.id,
                 visit.data.schedule,
                 data.schedule,
+                locked_plan_ids=prelocked.plan_ids or frozenset(),
             )
     return catalog_services.get_vessel_visit(visit.id)
 
@@ -1483,6 +1604,7 @@ def _set_target(
       `RESERVED`); ngược lại `yard.release_reservation`. Ô đã bị giữ thì 409
       `SLOT_TAKEN`, vi phạm HC thì 409 `HC_VIOLATION`; block không có thì 422 ở
       `target`.
+    - Có ô thì xóa ô đề xuất (`proposed_*`, story 6.6) nếu còn.
     - Thay các cạnh `STACK` của lệnh bằng `rests_on` mới; ô đổi hoặc claim bị nhả thì
       xóa cạnh `STACK` của các lệnh đang tựa lên lệnh này.
     Trả id các lệnh có claim `RESERVED` vừa mất chỗ tựa (`orphaned`); bên gọi tạm dừng
@@ -1510,6 +1632,11 @@ def _set_target(
         order.target_version += 1
         fields.append("target_version")
     order.target_source = new_source
+    if slot is not None and order.proposed_block_id is not None:
+        # Story 6.6: ô thật thay ô đề xuất của dòng kế hoạch thay thế (dòng bị từ chối
+        # giữ ô đề xuất tới khi có ô thật, để D3 hiện ô đã đề xuất).
+        _clear_proposed(order)
+        fields += ["proposed_block", *ORDER_PROPOSED.columns]
     for name, value in job_fields.items():
         setattr(order, name, value)
     fields += list(job_fields)
@@ -2276,7 +2403,8 @@ def transition_core(
     chuyển trực tiếp của `operations.rules` (`direct_transition_error`; sai thì 409
     `INVALID_TRANSITION`): vào hay ra `SUSPENDED` chỉ qua `suspend_core` /
     `unsuspend_core`, vào `RELEASED` chỉ qua `release_core`, vào `IN_PROGRESS` / `DONE`
-    chỉ qua `start_core` / `complete_core` (story 4.5); ghi trạng thái, `version`
+    chỉ qua `start_core` / `complete_core` (story 4.5); lệnh của kế hoạch thay thế
+    đang mở (story 6.6) cũng 409 `INVALID_TRANSITION`; ghi trạng thái, `version`
     + 1, claim khớp trạng thái mới (`_set_target`), nhật ký `WORK_ORDER_STATUS` (kèm
     `reason` nếu có). `to = CANCELLED` đi qua `cancel_order_core` (bắt buộc lý do). Bị
     từ chối thì không ghi gì.
@@ -2289,6 +2417,8 @@ def transition_core(
     order = _lock_order(order_id)
     if order.version != version:
         raise DomainError(ErrorCode.STALE_VERSION)
+    if error := _replacement_order_error(order):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     if error := order_rules.direct_transition_error(
         order_rules.OrderStatus(order.status),
         to,
@@ -2535,8 +2665,9 @@ def release_core(actor: Actor, order_id: int, version: int) -> OrderOutcome:
 
     Thứ tự:
     1. khóa như `transition_core` (WorkOrder, block, Container); không có lệnh: 404;
-       `version` cũ: 409 `STALE_VERSION`; lệnh không ở `PLANNING`/`PENDING_APPROVAL`:
-       409 `INVALID_TRANSITION`; loại cần ô đích trong bãi (mọi loại trừ `LOAD`,
+       `version` cũ: 409 `STALE_VERSION`; lệnh của kế hoạch thay thế đang mở (story
+       6.6) hay không ở `PLANNING`/`PENDING_APPROVAL`: 409 `INVALID_TRANSITION`; loại
+       cần ô đích trong bãi (mọi loại trừ `LOAD`,
        `YARD_OUT`) mà chưa có ô đích: 422 `VALIDATION_ERROR` ở `target`; lệnh `LOAD`
        của container `IN_YARD` chưa gắn vào claim nguồn thì gắn trước
        (`_attach_load`: `yard.mark_leaving`, lệnh mất chỗ tựa bị tạm dừng `HC_2`),
@@ -2557,6 +2688,8 @@ def release_core(actor: Actor, order_id: int, version: int) -> OrderOutcome:
     order = _lock_order(order_id)
     if order.version != version:
         raise DomainError(ErrorCode.STALE_VERSION)
+    if error := _replacement_order_error(order):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     if error := order_rules.release_error(order_rules.OrderStatus(order.status)):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     if (
@@ -2631,14 +2764,17 @@ SKIPPABLE_SQLSTATES = RETRYABLE_SQLSTATES | {SERIALIZATION_FAILURE}
 
 
 def _unreleased_loads(container_id: int) -> list[WorkOrder]:
-    """Lệnh `LOAD` chưa phát hành (`PLANNING`/`PENDING_APPROVAL`) của lượt, id tăng.
-    Đọc không khóa."""
+    """Lệnh `LOAD` chưa phát hành (`PLANNING`/`PENDING_APPROVAL`) của lượt, id tăng,
+    trừ dòng của kế hoạch thay thế đang mở (story 6.6: chưa gắn claim nguồn tới lúc
+    duyệt). Đọc không khóa."""
     return list(
         WorkOrder.objects.filter(
             container_id=container_id,
             kind=order_rules.OrderKind.LOAD.value,
             status__in=[status.value for status in order_rules.UNRELEASED],
-        ).order_by("pk"),
+        )
+        .filter(_outside_open_replacements())
+        .order_by("pk"),
     )
 
 
@@ -2786,12 +2922,15 @@ def held_load_container_ids() -> list[int]:
     - container đang nằm trong bãi (claim `OCCUPIED`) mà claim chưa mang dấu rời của
       lệnh (cần gắn vào claim nguồn), hoặc
     - lệnh mang `HELD` và không thuộc kế hoạch hoặc kế hoạch `APPROVED`, hoặc
-    - lệnh mang `HELD` kèm `NOT_IN_YARD` mà container nay đã nằm trong bãi."""
+    - lệnh mang `HELD` kèm `NOT_IN_YARD` mà container nay đã nằm trong bãi.
+    Dòng của kế hoạch thay thế đang mở không tính (story 6.6)."""
     rows = list(
         WorkOrder.objects.filter(
             kind=order_rules.OrderKind.LOAD.value,
             status__in=[status.value for status in order_rules.UNRELEASED],
-        ).values_list(
+        )
+        .filter(_outside_open_replacements())
+        .values_list(
             "pk",
             "container_id",
             "vessel_plan_id",
@@ -2832,6 +2971,7 @@ def release_held_loads_of(container_id: int) -> tuple[int, ...]:
             kind=order_rules.OrderKind.LOAD.value,
             status__in=[status.value for status in order_rules.UNRELEASED],
         )
+        .filter(_outside_open_replacements())
         .order_by("pk")
         .only("pk"),
     )
@@ -3227,7 +3367,11 @@ def orders_for_bay(
     active_values = [status.value for status in order_rules.ACTIVE]
     rows = (
         WorkOrder.objects.filter(
-            Q(container_id__in=containers, status__in=active_values) | Q(pk__in=orders),
+            (
+                Q(container_id__in=containers, status__in=active_values)
+                & _outside_open_replacements()
+            )
+            | Q(pk__in=orders),
         )
         .order_by("pk")
         .values_list("pk", "code", "container_id", "status", "kind")
@@ -3265,17 +3409,22 @@ class LoadOrderSummary:
 
 def load_order_summaries(container_ids: Iterable[int]) -> dict[int, LoadOrderSummary]:
     """Lệnh `LOAD` còn hoạt động mới nhất (id lớn nhất, chưa `DONE`/`CANCELLED`) theo id
-    lượt; lượt không có thì không có trong kết quả. Một câu SQL dù bao nhiêu lượt, không
-    có id nào thì không truy vấn. Chỉ đọc, không khóa (`reporting` gọi trong snapshot
-    của nó)."""
+    lượt, trừ dòng của kế hoạch thay thế đang mở (story 6.6: lệnh cũ vẫn là lệnh xếp
+    của container tới lúc duyệt); lượt không có thì không có trong kết quả. Một câu SQL
+    dù bao nhiêu lượt, không có id nào thì không truy vấn. Chỉ đọc, không khóa
+    (`reporting` gọi trong snapshot của nó)."""
     ids = sorted(set(container_ids))
     if not ids:
         return {}
-    rows = WorkOrder.objects.filter(
-        container_id__in=ids,
-        kind=order_rules.OrderKind.LOAD.value,
-        status__in=[status.value for status in order_rules.ACTIVE],
-    ).order_by("container_id", "-pk")
+    rows = (
+        WorkOrder.objects.filter(
+            container_id__in=ids,
+            kind=order_rules.OrderKind.LOAD.value,
+            status__in=[status.value for status in order_rules.ACTIVE],
+        )
+        .filter(_outside_open_replacements())
+        .order_by("container_id", "-pk")
+    )
     result: dict[int, LoadOrderSummary] = {}
     for order in rows:
         if order.container_id in result:
@@ -3501,6 +3650,7 @@ def _sorted_active() -> tuple[dict[int, WorkOrder], list[queue_rules.QueueEntry]
     orders = {
         order.pk: order
         for order in WorkOrder.objects.filter(
+            _outside_open_replacements(),
             status__in=[status.value for status in order_rules.ACTIVE],
         ).order_by("pk")
     }
@@ -4885,6 +5035,7 @@ def _correction_order_ids(container_id: int, slot: Slot | None) -> set[int]:
     claim `RESERVED` ở ô đích sửa (`yard.reserved_holder_at`). Đọc không khóa."""
     ids = set(
         WorkOrder.objects.filter(
+            _outside_open_replacements(),
             container_id=container_id,
             status__in=[status.value for status in order_rules.ACTIVE],
         ).values_list("pk", flat=True),
@@ -5269,6 +5420,9 @@ class ApplyOutcome(StrEnum):
     # Job `VESSEL_BATCH` (story 6.2): đã giữ ô cho các dòng dỡ của kế hoạch, kế hoạch
     # sang `PENDING_APPROVAL` (`apply_result` kèm số dòng có ô / không có ô).
     PLAN_APPLIED = "PLAN_APPLIED"
+    # Job `VESSEL_BATCH` của kế hoạch thay thế (story 6.6) lỗi, quá hạn hay không có
+    # gợi ý nào: kế hoạch thay thế bị hủy, không dùng luật dự phòng.
+    REPLACEMENT_FAILED = "REPLACEMENT_FAILED"
 
 
 class FallbackReason(StrEnum):
@@ -5722,6 +5876,7 @@ def _above_order_code(above: Sequence[Claim]) -> str | None:
     không có. Đọc không khóa (block đã khóa)."""
     return (
         WorkOrder.objects.filter(
+            _outside_open_replacements(),
             container_id__in=[claim.container.container_id for claim in above],
             status__in=[status.value for status in order_rules.ACTIVE],
         )
@@ -6430,6 +6585,7 @@ def vessel_list_facts() -> VesselListFacts:
     active: dict[int, str] = {}
     rows = (
         WorkOrder.objects.filter(
+            _outside_open_replacements(),
             status__in=[status.value for status in order_rules.ACTIVE],
         )
         .order_by("pk")
@@ -6591,14 +6747,16 @@ class VesselVisitRowPage:
 
 def vessel_visit_order_counts(visit_ids: Iterable[int]) -> dict[int, int]:
     """Số lệnh chưa `CANCELLED` có `vessel_plan.vessel_visit` thuộc các chuyến, theo id
-    chuyến (chuyến không có lệnh thì không có khóa). Một câu SQL gộp; không có id nào
-    thì không truy vấn. Chỉ đọc."""
+    chuyến (chuyến không có lệnh thì không có khóa), trừ dòng của kế hoạch thay thế
+    đang mở (story 6.6: chúng thay lệnh cũ còn đếm ở kế hoạch bị thay). Một câu SQL
+    gộp; không có id nào thì không truy vấn. Chỉ đọc."""
     ids = sorted(set(visit_ids))
     if not ids:
         return {}
     rows = (
         WorkOrder.objects.filter(vessel_plan__vessel_visit_id__in=ids)
         .exclude(status=order_rules.OrderStatus.CANCELLED.value)
+        .filter(_outside_open_replacements())
         .order_by()
         .values("vessel_plan__vessel_visit_id")
         .annotate(count=Count("pk"))
@@ -7038,6 +7196,9 @@ def apply_vessel_plan_outcome(plan_id: int, job_id: int) -> PlanApplication | No
     5. Kế hoạch `PENDING_APPROVAL` (không còn lệnh nào chưa hủy: `CANCELLED`), nhật ký
        (`_finish_plan`), rồi `optimization.mark_applied` với `PLAN_APPLIED` và số dòng
        có ô / không có ô.
+    Kế hoạch thay thế đang mở (story 6.6, `_replacement_pending`) đi nhánh riêng
+    `_apply_replacement_outcome` thay cho bước 3-5: ô đề xuất, không claim, không
+    bao giờ dùng luật dự phòng.
     Ứng viên ở block khác lấy khóa block muộn: gặp deadlock thì `@entrypoint` chạy lại
     cả lần áp dụng, như `apply_job_outcome`.
     """
@@ -7066,6 +7227,10 @@ def apply_vessel_plan_outcome(plan_id: int, job_id: int) -> PlanApplication | No
         or plan.current_job_id != job.id
     ):
         result = PlanApplication(outcome=ApplyOutcome.SUPERSEDED_JOB, plan_id=plan_id)
+        optimization_services.mark_applied(job.id, result.to_json())
+        return result
+    if _replacement_pending(plan):
+        result = _apply_replacement_outcome(plan, orders, job)
         optimization_services.mark_applied(job.id, result.to_json())
         return result
     rows = _plan_rows(plan.pk, orders, job.id)
@@ -7123,7 +7288,8 @@ def apply_vessel_plan_job(job_id: int, plan_id: int) -> PlanApplication | None:
 @dataclass(frozen=True, slots=True)
 class VesselPlanRow:
     """Một kế hoạch tàu của danh sách D3: mã, chuyến, trạng thái, số lệnh chưa hủy
-    (tổng, dỡ, xếp)."""
+    (tổng, dỡ, xếp); `supersedes_code`: mã kế hoạch mà kế hoạch này thay (kế hoạch thay
+    thế, story 6.6), None với kế hoạch thường."""
 
     id: int
     code: str
@@ -7136,6 +7302,7 @@ class VesselPlanRow:
     load_count: int
     created_at: datetime
     updated_at: datetime
+    supersedes_code: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -7172,6 +7339,10 @@ class VesselPlanItem:
     version: int
     # Mã RTG nhận lệnh (story 6.4: hiện sau khi duyệt); None khi chưa gán.
     rtg_code: str | None
+    # Kế hoạch thay thế (story 6.6): mã ô đề xuất (chưa giữ chỗ) và mã lệnh cũ mà dòng
+    # thay cho; None khi không có.
+    proposed_target: str | None
+    replaces_code: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -7195,7 +7366,10 @@ class VesselPlanDetail(VesselPlanRow):
     lệnh. `cancel_count`: số lệnh mà hủy kế hoạch lúc này sẽ hủy (`plan_cancellable`;
     0 khi kế hoạch không còn hủy được; câu xác nhận của D3, story 6.3).
     `approve_count`: số dòng mà duyệt lúc này sẽ xét (`_approve_count`; 0 khi trạng
-    thái kế hoạch không cho duyệt; nút "Duyệt N lệnh" của D3, story 6.4)."""
+    thái kế hoạch không cho duyệt hay đang có kế hoạch thay thế mở; nút "Duyệt N lệnh"
+    của D3, story 6.4). `replacement_code`: kế hoạch thay thế đang mở của kế hoạch này
+    (story 6.6), None khi không có; `failure`: lý do job của kế hoạch thay thế không có
+    kết quả (None khi không có)."""
 
     job_deadline: datetime | None
     fallback_used: bool
@@ -7203,6 +7377,17 @@ class VesselPlanDetail(VesselPlanRow):
     items: list[VesselPlanItem]
     cancel_count: int
     approve_count: int
+    replacement_code: str | None
+    failure: PlanFailure | None
+
+
+@dataclass(frozen=True, slots=True)
+class PlanFailure:
+    """Vì sao job của kế hoạch thay thế không có kết quả (story 6.6): mã (trạng thái job
+    `EXPIRED`/`FAILED`, hay `NO_RESULT`) và câu tiếng Việt."""
+
+    code: str
+    message: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -7244,6 +7429,9 @@ def _plan_rows_of(plans: Sequence[VesselPlan]) -> list[VesselPlanRow]:
     không truy vấn theo từng kế hoạch)."""
     counts = _plan_counts(plan.pk for plan in plans)
     visits = catalog_services.vessel_visit_codes(plan.vessel_visit_id for plan in plans)
+    superseded = _plan_codes(
+        plan.supersedes_id for plan in plans if plan.supersedes_id is not None
+    )
     rows = []
     for plan in plans:
         status = plan_rules.PlanStatus(plan.status)
@@ -7261,9 +7449,24 @@ def _plan_rows_of(plans: Sequence[VesselPlan]) -> list[VesselPlanRow]:
                 load_count=count.load,
                 created_at=plan.created_at,
                 updated_at=plan.updated_at,
+                supersedes_code=(
+                    None
+                    if plan.supersedes_id is None
+                    else superseded.get(plan.supersedes_id)
+                ),
             ),
         )
     return rows
+
+
+def _plan_codes(plan_ids: Iterable[int]) -> dict[int, str]:
+    """Mã `KH-` theo id kế hoạch; một câu SQL, không có id nào thì không truy vấn."""
+    ids = sorted(set(plan_ids))
+    if not ids:
+        return {}
+    return dict(
+        VesselPlan.objects.filter(pk__in=ids).order_by().values_list("pk", "code"),
+    )
 
 
 def list_vessel_plans(
@@ -7285,11 +7488,19 @@ def list_vessel_plans(
 
 def pending_approval_plans() -> list[VesselPlanRow]:
     """Kế hoạch `PENDING_APPROVAL` cho mục "Kế hoạch chờ duyệt" của D1 (reporting gộp),
-    chờ lâu nhất trước (`updated_at` tăng). Chỉ đọc."""
+    chờ lâu nhất trước (`updated_at` tăng), trừ kế hoạch đang có kế hoạch thay thế mở
+    (story 6.6: duyệt nó là 409; kế hoạch thay thế được liệt kê thay nó). Chỉ đọc."""
     plans = list(
         VesselPlan.objects.filter(
             status=plan_rules.PlanStatus.PENDING_APPROVAL.value,
-        ).order_by("updated_at", "pk"),
+        )
+        .exclude(
+            pk__in=VesselPlan.objects.filter(
+                supersedes__isnull=False,
+                status__in=REPLACEMENT_OPEN_STATUSES,
+            ).values("supersedes_id"),
+        )
+        .order_by("updated_at", "pk"),
     )
     return _plan_rows_of(plans)
 
@@ -7306,11 +7517,17 @@ def _plan_items(orders: Sequence[WorkOrder]) -> list[VesselPlanItem]:
     (`catalog.equipment_by_ids`, như `_queue_rows`) nạp theo lô."""
     labels = containers_services.visit_labels(order.container_id for order in orders)
     target_blocks = {
-        order.target_block_id for order in orders if order.target_block_id is not None
+        block_id
+        for order in orders
+        for block_id in (order.target_block_id, order.proposed_block_id)
+        if block_id is not None
     }
     blocks = catalog_services.block_snapshots(target_blocks) if target_blocks else {}
     rtg_ids = {order.rtg_id for order in orders if order.rtg_id is not None}
     rtgs = catalog_services.equipment_by_ids(rtg_ids) if rtg_ids else {}
+    replaced = order_codes(
+        order.replaces_id for order in orders if order.replaces_id is not None
+    )
     items = []
     for order in orders:
         kind = order_rules.OrderKind(order.kind)
@@ -7342,6 +7559,21 @@ def _plan_items(orders: Sequence[WorkOrder]) -> list[VesselPlanItem]:
                 issue=_plan_issue(order),
                 version=order.version,
                 rtg_code=None if rtg is None else rtg.code,
+                proposed_target=(
+                    None
+                    if order.proposed_block_id is None
+                    else str(
+                        ORDER_PROPOSED.to_slot(
+                            order,
+                            blocks[order.proposed_block_id].code,
+                        ),
+                    )
+                ),
+                replaces_code=(
+                    None
+                    if order.replaces_id is None
+                    else replaced.get(order.replaces_id)
+                ),
             ),
         )
     return items
@@ -7368,6 +7600,8 @@ def get_vessel_plan(code: str) -> VesselPlanDetail:
     - `items`: mọi lệnh chưa hủy theo thứ tự kế hoạch (`VesselListItem.id`).
     - `cancel_count`: số lệnh hủy kế hoạch lúc này sẽ hủy (`_cancel_count`).
     - `approve_count`: số dòng duyệt lúc này sẽ xét (`_approve_count`).
+    - `supersedes_code`, `replacement_code` (kế hoạch thay thế đang mở), `failure`
+      (story 6.6); mỗi dòng thêm `proposed_target` và `replaces_code`.
     """
     plan = _plan_by_code(code)
     orders = list(
@@ -7394,6 +7628,19 @@ def get_vessel_plan(code: str) -> VesselPlanDetail:
         items=_plan_items(orders),
         cancel_count=_cancel_count(plan, orders),
         approve_count=_approve_count(plan, orders),
+        replacement_code=(
+            None
+            if (replacement := _open_replacement(plan)) is None
+            else replacement.code
+        ),
+        failure=(
+            PlanFailure(
+                code=str(plan.failure.get("code", "")),
+                message=str(plan.failure.get("message", "")),
+            )
+            if plan.failure
+            else None
+        ),
     )
 
 
@@ -7479,9 +7726,12 @@ def _plan_item_error(plan: VesselPlan, order: WorkOrder) -> str | None:
     """Dòng có sửa ô đích được không: kế hoạch `PENDING_APPROVAL` hoặc `APPROVED` (story
     6.4: dòng ở lại sau lần duyệt), lệnh `DISCHARGE` `PENDING_APPROVAL` (chưa phát
     hành); không thì câu 409 `INVALID_TRANSITION` (lệnh đã phát hành:
-    `PLAN_ITEM_RELEASED`)."""
+    `PLAN_ITEM_RELEASED`). Kế hoạch thay thế đang mở, hay kế hoạch đang có kế hoạch
+    thay thế mở (story 6.6): câu của `_replacement_error`."""
     if plan.status not in PLAN_OPEN_STATUSES:
         return PLAN_ITEM_PLAN_NOT_EDITABLE
+    if error := _replacement_error(plan):
+        return error
     if order.status in _PLAN_ITEM_RELEASED_STATUSES:
         return PLAN_ITEM_RELEASED
     if (
@@ -7654,7 +7904,8 @@ def recompute_plan_core(
     Lý do không bắt buộc (có thì kiểm như `clean_reason`, trước mọi khóa).
 
     1. Khóa kế hoạch (không có: 404), rồi mọi lệnh của nó (id tăng). Kế hoạch khác
-       `PENDING_APPROVAL`: 409 `INVALID_TRANSITION`.
+       `PENDING_APPROVAL`, kế hoạch thay thế đang mở hay kế hoạch đang có kế hoạch thay
+       thế mở (story 6.6, `_replacement_error`): 409 `INVALID_TRANSITION`.
     2. Dòng tính lại (`_recompute_rows`); không có dòng nào: 409 `INVALID_TRANSITION`,
        không ghi gì. Dòng sửa tay giữ nguyên ô.
     3. Khóa block và dòng Container của các dòng (`yard.lock_containers_blocks`); mỗi
@@ -7680,6 +7931,8 @@ def recompute_plan_core(
     if status is not plan_rules.PlanStatus.PENDING_APPROVAL:
         raise DomainError(ErrorCode.INVALID_TRANSITION, PLAN_RECOMPUTE_NOT_PENDING)
     if error := plan_rules.plan_transition_error(status, target):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    if error := _replacement_error(plan):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     rows = _recompute_rows(plan.pk, orders)
     if not rows:
@@ -7792,6 +8045,9 @@ def cancel_plan_core(actor: Actor, code: str, reason: str | None) -> VesselPlanD
 
     1. Khóa kế hoạch (không có: 404). Kế hoạch phải `COMPUTING` hoặc
        `PENDING_APPROVAL` (`PLAN_TRANSITIONS`); khác: 409 `INVALID_TRANSITION`.
+    1b. Story 6.6: khóa kế hoạch thay thế đang mở của kế hoạch (id tăng, sau kế hoạch),
+       rồi mọi lệnh của cả hai (id tăng), rồi block và Container của các lệnh sẽ hủy;
+       hủy kế hoạch thay thế trước (`_cancel_replacement`, người gọi, cùng lý do).
     2. Hủy lệnh theo luật AD-6 (`_cancel_plan_orders`, mỗi lệnh một nhật ký kèm lý do).
     3. Kế hoạch `→ CANCELLED`; nhật ký `VESSEL_PLAN_CANCEL` (người gọi): trạng thái
        trước/sau, số lệnh đã hủy, lý do. Job đang chạy (kế hoạch `COMPUTING`) khi áp
@@ -7804,6 +8060,9 @@ def cancel_plan_core(actor: Actor, code: str, reason: str | None) -> VesselPlanD
     target = plan_rules.PlanStatus.CANCELLED
     if error := plan_rules.plan_transition_error(status, target):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    replacements = _lock_open_replacements(plan)
+    for replacement in replacements:
+        _cancel_replacement(actor, replacement, clean)
     cancelled = _cancel_plan_orders(actor, plan, clean)
     plan.status = target.value
     plan.updated_at = timezone.now()
@@ -7869,8 +8128,9 @@ def _unreleased(orders: Iterable[WorkOrder]) -> list[WorkOrder]:
 
 def _approve_count(plan: VesselPlan, orders: Iterable[WorkOrder]) -> int:
     """Số dòng mà duyệt lúc này sẽ xét: 0 khi kế hoạch không `PENDING_APPROVAL` /
-    `APPROVED`, không thì số lệnh chưa phát hành (`_unreleased`)."""
-    if plan.status not in PLAN_APPROVABLE:
+    `APPROVED` hay đang có kế hoạch thay thế mở (story 6.6: duyệt bị từ chối), không
+    thì số lệnh chưa phát hành (`_unreleased`)."""
+    if plan.status not in PLAN_APPROVABLE or _open_replacement(plan) is not None:
         return 0
     return len(_unreleased(orders))
 
@@ -8045,14 +8305,28 @@ def approve_plan_core(actor: Actor, code: str) -> PlanApproval:
     5. Nhật ký `VESSEL_PLAN_APPROVE` (người gọi): trạng thái trước/sau, số lệnh phát
        hành, số dòng ở lại và danh sách dòng ở lại (`_kept_entries`: mã lý do, hay mã
        lỗi khi `release_core` ném lỗi). Ghi cả khi không lệnh nào phát hành.
-    Trả chi tiết kế hoạch kèm hai con số."""
+    Trả chi tiết kế hoạch kèm hai con số.
+
+    Story 6.6: kế hoạch thay thế đang mở (`_replacement_pending`, đọc không khóa) đi
+    `approve_replacement_core`; kế hoạch đang có kế hoạch thay thế mở (kiểm sau khi
+    khóa): 409 `INVALID_TRANSITION` nêu mã kế hoạch thay thế."""
     require_transaction()
+    seen = _plan_by_code(code)
+    if _replacement_pending(seen):
+        return _approve_replacement(actor, seen)
+    return _approve_plan(actor, code)
+
+
+def _approve_plan(actor: Actor, code: str) -> PlanApproval:
+    """Duyệt thường (bước 1-5 của `approve_plan_core`)."""
     plan = _plan_by_code(code, lock=True)
     status = plan_rules.PlanStatus(plan.status)
     approved = plan_rules.PlanStatus.APPROVED
     if status is not approved and (
         error := plan_rules.plan_transition_error(status, approved)
     ):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    if error := _replacement_error(plan):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     orders = list(
         WorkOrder.objects.select_for_update().filter(vessel_plan=plan).order_by("pk"),
@@ -8061,15 +8335,40 @@ def approve_plan_core(actor: Actor, code: str) -> PlanApproval:
     if not rows:
         raise DomainError(ErrorCode.INVALID_TRANSITION, PLAN_APPROVE_EMPTY)
     yard_services.lock_containers_blocks(order.container_id for order in rows)
-    kept: dict[int, str | None] = {}
+    return _release_plan_rows(actor, plan, rows, status)
+
+
+def _release_plan_rows(  # noqa: PLR0913, PLR0917 (bước chung của hai lõi duyệt)
+    actor: Actor,
+    plan: VesselPlan,
+    rows: Sequence[WorkOrder],
+    status: plan_rules.PlanStatus,
+    extra_after: Mapping[str, object] | None = None,
+    kept_before: Mapping[int, str | None] | None = None,
+    *,
+    approve_empty: bool = False,
+) -> PlanApproval:
+    """Bước 3-5 của `approve_plan_core` (cũng là bước 6-7 của
+    `approve_replacement_core`): phát hành từng dòng (`_approve_row`, thứ tự
+    `_approve_rows`; block và Container đã khóa), kế hoạch sang `APPROVED` theo luật
+    của bước 4, nhật ký `VESSEL_PLAN_APPROVE` (thêm `extra_after`). `status`: trạng thái
+    kế hoạch lúc bắt đầu lần duyệt. `kept_before`: dòng đã ở lại trước bước phát hành
+    (không nằm trong `rows`; duyệt kế hoạch thay thế: dòng có ô đề xuất vi phạm HC),
+    đếm và ghi nhật ký như dòng ở lại. `approve_empty` (duyệt kế hoạch thay thế mà mọi
+    dòng đã bị hủy): không còn dòng nào thì vẫn sang `APPROVED`."""
+    approved = plan_rules.PlanStatus.APPROVED
+    kept: dict[int, str | None] = dict(kept_before or {})
     for order in rows:
         released_row, error = _approve_row(actor, order.pk)
         if not released_row:
             kept[order.pk] = error
-    released = len(rows) - len(kept)
+    released = len(rows) + len(kept_before or {}) - len(kept)
     final = (
         approved
-        if released or status is approved or _any_held(kept)
+        if released
+        or status is approved
+        or _any_held(kept)
+        or (approve_empty and not kept)
         else status
     )
     plan.status = final.value
@@ -8087,6 +8386,7 @@ def approve_plan_core(actor: Actor, code: str) -> PlanApproval:
             PLAN_RELEASED_COUNT: released,
             PLAN_KEPT_COUNT: len(kept),
             PLAN_KEPT: _kept_entries(kept),
+            **(extra_after or {}),
         },
     )
     return PlanApproval(
@@ -8100,3 +8400,883 @@ def approve_plan_core(actor: Actor, code: str) -> PlanApproval:
 def approve_vessel_plan(actor: Actor, code: str) -> PlanApproval:
     """Vỏ `@entrypoint` của `approve_plan_core`."""
     return approve_plan_core(actor, code)
+
+
+# ---------------------------------------------------------------------------
+# Tàu đổi lịch: kế hoạch thay thế (FR-17, AD-6, AD-13; story 6.6 phần A). Đổi ETA hay
+# cut-off (D4, import tàu/chuyến) sinh, cho mỗi kế hoạch mở của chuyến, một kế hoạch
+# thay thế (`supersedes`) gồm lệnh mới cho các lệnh chưa bắt đầu: dòng giữ ô đề xuất
+# (`proposed_*`), không claim. Job của nó không bao giờ dùng luật dự phòng. Duyệt kế
+# hoạch thay thế hủy lệnh chưa bắt đầu của kế hoạch cũ, giữ ô đề xuất cộng dồn, kế hoạch
+# cũ `SUPERSEDED`, rồi phát hành như duyệt thường.
+# ---------------------------------------------------------------------------
+
+# Kế hoạch còn sống của chuyến (khóa trước khi sửa lịch): còn lệnh có thể đổi.
+PLAN_LIVE_STATUSES = frozenset(
+    {
+        plan_rules.PlanStatus.COMPUTING.value,
+        plan_rules.PlanStatus.PENDING_APPROVAL.value,
+        plan_rules.PlanStatus.APPROVED.value,
+    },
+)
+# Trạng thái của kế hoạch thay thế chưa duyệt (đang tính hay chờ duyệt).
+REPLACEMENT_OPEN_STATUSES = frozenset(
+    {
+        plan_rules.PlanStatus.COMPUTING.value,
+        plan_rules.PlanStatus.PENDING_APPROVAL.value,
+    },
+)
+# Kế hoạch bị thay sau khi duyệt kế hoạch thay thế (story 6.6).
+ACTION_VESSEL_PLAN_SUPERSEDE = "VESSEL_PLAN_SUPERSEDE"
+# Lý do tự sinh của nhật ký.
+SCHEDULE_CHANGE_REASON = "Lịch chuyến đổi (ETA hoặc cut-off)"
+REPLACED_AGAIN_REASON = "Lịch tàu đổi lần nữa"
+REPLACEMENT_NO_RESULT = "Bộ tối ưu không trả kết quả; kế hoạch cũ giữ nguyên."
+REPLACEMENT_NO_RESULT_CODE = "NO_RESULT"
+REPLACED_BY_REASON = "Thay bằng kế hoạch {code}"
+OLD_ORDER_STARTED_REASON = "Lệnh cũ đã bắt đầu"
+OLD_ORDER_CANCELLED_REASON = "Lệnh cũ đã hủy."
+# Câu 409.
+PLAN_HAS_REPLACEMENT = "Kế hoạch đang có kế hoạch thay thế chờ duyệt ({code})."
+PLAN_IS_REPLACEMENT = (
+    "Kế hoạch thay thế {code} chưa duyệt: không sửa dòng hay tính lại được. Duyệt hoặc "
+    "hủy kế hoạch này."
+)
+ORDER_IN_OPEN_REPLACEMENT = (
+    "Lệnh {code} thuộc kế hoạch thay thế {plan} chưa duyệt: chỉ phát hành được khi "
+    "duyệt kế hoạch đó."
+)
+REPLACEMENT_NOT_PENDING = (
+    "Kế hoạch thay thế {code} đang ở trạng thái {status}; chỉ duyệt được kế hoạch "
+    "thay thế đang chờ duyệt."
+)
+REPLACED_PLAN_CLOSED = (
+    "Kế hoạch cũ {code} đang ở trạng thái {status}, không còn thay được. Hủy kế hoạch "
+    "thay thế {replacement}."
+)
+# Khóa của `after` trong nhật ký.
+AUDIT_SUPERSEDES = "supersedes"
+AUDIT_REPLACES = "replaces"
+AUDIT_REPLACEMENT = "replacement"
+AUDIT_PROPOSED_TARGET = "proposed_target"
+AUDIT_MOVED = "moved"
+
+
+def _pending_replacement_plan_ids() -> Any:
+    """Truy vấn con (chưa chạy) id các kế hoạch thay thế đang mở: có `supersedes`, đang
+    `COMPUTING`/`PENDING_APPROVAL`, kế hoạch bị thay chưa `SUPERSEDED` (chưa duyệt kế
+    hoạch thay thế nào của nó). Dùng trong `exclude(vessel_plan_id__in=...)`."""
+    return (
+        VesselPlan.objects.filter(
+            supersedes__isnull=False,
+            status__in=REPLACEMENT_OPEN_STATUSES,
+        )
+        .exclude(supersedes__status=plan_rules.PlanStatus.SUPERSEDED.value)
+        .values("pk")
+    )
+
+
+def _outside_open_replacements() -> Q:
+    """Điều kiện lọc WorkOrder: không thuộc kế hoạch thay thế đang mở (story 6.6). Dòng
+    của kế hoạch thay thế chưa duyệt chưa là lệnh tác nghiệp: hàng đợi D5, sửa tồn bãi,
+    mặt cắt bay, chuỗi đảo chuyển, kiểm danh sách dỡ/xếp, lệnh xếp bị giữ, D7 và số
+    lệnh của D4 đều chỉ thấy lệnh cũ."""
+    return ~Q(vessel_plan_id__in=_pending_replacement_plan_ids())
+
+
+def _replacement_order_error(order: WorkOrder) -> str | None:
+    """Câu 409 khi phát hành hay đổi trạng thái một lệnh của kế hoạch thay thế đang mở
+    (story 6.6: lệnh chỉ thành lệnh tác nghiệp khi kế hoạch được duyệt); None khi
+    không. Hủy lệnh không bị chặn."""
+    if order.vessel_plan_id is None:
+        return None
+    plan_code = (
+        VesselPlan.objects.filter(pk=order.vessel_plan_id)
+        .filter(pk__in=_pending_replacement_plan_ids())
+        .values_list("code", flat=True)
+        .first()
+    )
+    if plan_code is None:
+        return None
+    return ORDER_IN_OPEN_REPLACEMENT.format(code=order.code, plan=plan_code)
+
+
+def _replacement_pending(plan: VesselPlan) -> bool:
+    """Kế hoạch là kế hoạch thay thế đang mở (chưa duyệt): có `supersedes`, đang
+    `COMPUTING`/`PENDING_APPROVAL`, và kế hoạch bị thay chưa `SUPERSEDED`. Kế hoạch thay
+    thế đã duyệt (kể cả lần duyệt không phát hành được dòng nào, vẫn `PENDING_APPROVAL`)
+    là kế hoạch thường. Đọc không khóa."""
+    if plan.supersedes_id is None or plan.status not in REPLACEMENT_OPEN_STATUSES:
+        return False
+    return (
+        VesselPlan.objects.filter(pk=plan.supersedes_id)
+        .exclude(status=plan_rules.PlanStatus.SUPERSEDED.value)
+        .exists()
+    )
+
+
+def _open_replacement(plan: VesselPlan) -> VesselPlan | None:
+    """Kế hoạch thay thế đang mở của `plan` (mới nhất), None khi không có hay `plan` đã
+    `SUPERSEDED`. Đọc không khóa."""
+    if plan.status == plan_rules.PlanStatus.SUPERSEDED.value:
+        return None
+    return (
+        VesselPlan.objects.filter(supersedes=plan, status__in=REPLACEMENT_OPEN_STATUSES)
+        .order_by("-pk")
+        .first()
+    )
+
+
+def _replacement_error(plan: VesselPlan) -> str | None:
+    """Câu 409 khi thao tác trên dòng, tính lại hay duyệt bị chặn vì kế hoạch thay thế:
+    `plan` là kế hoạch thay thế đang mở (`PLAN_IS_REPLACEMENT`; duyệt đi đường riêng),
+    hay `plan` đang có kế hoạch thay thế mở (`PLAN_HAS_REPLACEMENT`). None khi không."""
+    if _replacement_pending(plan):
+        return PLAN_IS_REPLACEMENT.format(code=plan.code)
+    if (replacement := _open_replacement(plan)) is not None:
+        return PLAN_HAS_REPLACEMENT.format(code=replacement.code)
+    return None
+
+
+def _lock_open_replacements(plan: VesselPlan) -> list[VesselPlan]:
+    """Khóa (`FOR UPDATE`, id tăng; sau dòng `plan` đã khóa: kế hoạch thay thế luôn có
+    id lớn hơn) các kế hoạch thay thế đang mở của `plan`, rồi mọi lệnh của `plan` và của
+    chúng (id tăng), rồi block và Container của các lệnh chưa bắt đầu. Không có kế hoạch
+    thay thế nào: không khóa gì, trả rỗng."""
+    if plan.status == plan_rules.PlanStatus.SUPERSEDED.value:
+        return []
+    replacements = list(
+        VesselPlan.objects.select_for_update()
+        .filter(supersedes=plan, status__in=REPLACEMENT_OPEN_STATUSES)
+        .order_by("pk"),
+    )
+    if not replacements:
+        return []
+    orders = list(
+        WorkOrder.objects.select_for_update()
+        .filter(vessel_plan_id__in=[plan.pk, *(r.pk for r in replacements)])
+        .order_by("pk"),
+    )
+    yard_services.lock_containers_blocks(
+        order.container_id for order in orders if _plan_cancellable(order)
+    )
+    return replacements
+
+
+def _cancel_replacement(actor: Actor, plan: VesselPlan, reason: str) -> None:
+    """Hủy một kế hoạch thay thế đang mở (đã khóa; lệnh, block, Container đã khóa): hủy
+    lệnh của nó (`_cancel_plan_orders`; không có claim nên không nhả gì), kế hoạch
+    `CANCELLED`, nhật ký `VESSEL_PLAN_CANCEL` của `actor` kèm lý do."""
+    status = plan_rules.PlanStatus(plan.status)
+    target = plan_rules.PlanStatus.CANCELLED
+    if error := plan_rules.plan_transition_error(status, target):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    cancelled = _cancel_plan_orders(actor, plan, reason)
+    plan.status = target.value
+    plan.updated_at = timezone.now()
+    plan.save(update_fields=["status", "updated_at"])
+    audit_services.record(
+        actor,
+        action=ACTION_VESSEL_PLAN_CANCEL,
+        object_type=AUDIT_OBJECT_VESSEL_PLAN,
+        object_id=plan.pk,
+        object_code=plan.code,
+        before={"status": status.value},
+        after={"status": target.value, PLAN_CANCELLED_COUNT: cancelled},
+        reason=reason,
+    )
+
+
+def _create_replacement_row(
+    actor: Actor,
+    plan: VesselPlan,
+    old: WorkOrder,
+    item: VesselListItem,
+) -> WorkOrder:
+    """Một dòng của kế hoạch thay thế `plan` cho lệnh cũ `old` (dòng danh sách `item`):
+    lệnh mới cùng loại, cùng container, `origin = PLAN`, `PENDING_APPROVAL`, không ô
+    đích, không claim, không đánh dấu lấy đi, `replaces = old`; kèm một VesselListItem
+    chép dòng cũ, gắn `plan`. Lệnh `LOAD` mang `blocked_reason` của kiểm phát hành chỉ
+    đọc (`_release_blocker`: chưa vào bãi, chưa đủ điều kiện xếp, bị đè), như lúc
+    import. Nhật ký `WORK_ORDER_CREATE` (`actor`) kèm mã kế hoạch và mã lệnh cũ. Không
+    qua `create_order_core` (kiểm `CONTAINER_HAS_ORDER`, claim)."""
+    order = WorkOrder.objects.create(
+        code=next_code(CodePrefix.L),
+        kind=old.kind,
+        container_id=old.container_id,
+        status=order_rules.OrderStatus.PENDING_APPROVAL.value,
+        origin=order_rules.OrderOrigin.PLAN.value,
+        vessel_plan_id=plan.pk,
+        replaces_id=old.pk,
+        created_by_id=_creator_id(actor),
+    )
+    if order.kind == order_rules.OrderKind.LOAD.value and (
+        blocked := _release_blocker(order)
+    ):
+        order.blocked_reason = order_rules.blocked_to_json(blocked)
+        _save(order, "blocked_reason")
+    VesselListItem.objects.create(
+        vessel_visit_id=item.vessel_visit_id,
+        container_id=item.container_id,
+        kind=item.kind,
+        plan_id=plan.pk,
+        work_order_id=order.pk,
+    )
+    audit_services.record(
+        actor,
+        action=ACTION_WORK_ORDER_CREATE,
+        object_type=AUDIT_OBJECT_WORK_ORDER,
+        object_id=order.pk,
+        object_code=order.code,
+        after={
+            **_audit_state(order),
+            AUDIT_PLAN_CODE: plan.code,
+            AUDIT_REPLACES: old.code,
+        },
+        reason=SCHEDULE_CHANGE_REASON,
+    )
+    return order
+
+
+def _spawn_replacement(actor: Actor, plan: VesselPlan) -> VesselPlan | None:
+    """Sinh kế hoạch thay thế cho kế hoạch mở `plan` (hàm lõi của
+    `after_vessel_schedule_change`; kế hoạch, lệnh, block, Container đã khóa). Trả kế
+    hoạch mới, None khi không sinh.
+
+    1. Kế hoạch thay thế đang mở cũ của `plan`: hủy (`_cancel_replacement`, SYSTEM, lý
+       do "Lịch tàu đổi lần nữa"); job của nó áp dụng sau chỉ là `SUPERSEDED_JOB`.
+    2. Lệnh chưa bắt đầu của `plan` (`plan_cancellable`), theo thứ tự kế hoạch. Không
+       còn lệnh nào: không sinh.
+    3. Kế hoạch mới `KH-…` cùng chuyến, `supersedes = plan`, `COMPUTING` khi có dòng
+       `DISCHARGE`, không thì `PENDING_APPROVAL` (luật 6.1); người tạo là người sửa
+       lịch. Mỗi lệnh cũ một dòng (`_create_replacement_row`).
+    4. Có dòng `DISCHARGE`: job `VESSEL_BATCH` chủ thể `VESSEL_PLAN` cho container của
+       các dòng dỡ (thứ tự kế hoạch); payload bỏ claim `RESERVED` của mọi lệnh chưa bắt
+       đầu của `plan` (ô của chúng sẽ được nhả khi duyệt). Job là job hiện hành của kế
+       hoạch mới và các dòng dỡ.
+    5. Nhật ký `VESSEL_PLAN_CREATE` (người sửa lịch): chuyến, trạng thái, số dòng dỡ /
+       xếp, `supersedes` (mã kế hoạch cũ), `job_code` khi có job."""
+    for old_replacement in VesselPlan.objects.filter(
+        supersedes=plan,
+        status__in=REPLACEMENT_OPEN_STATUSES,
+    ).order_by("pk"):
+        _cancel_replacement(SYSTEM, old_replacement, REPLACED_AGAIN_REASON)
+    pending = [
+        order
+        for order in _in_plan_order(
+            plan.pk,
+            WorkOrder.objects.filter(vessel_plan=plan).order_by("pk"),
+        )
+        if _plan_cancellable(order)
+    ]
+    items = {
+        item.work_order_id: item
+        for item in VesselListItem.objects.filter(plan=plan).order_by()
+    }
+    # Lệnh cũ không có dòng danh sách (không thể với lệnh của kế hoạch) thì bỏ qua: lệnh
+    # đó không có dòng thay, lúc duyệt được chuyển nguyên sang kế hoạch mới.
+    pending = [order for order in pending if order.pk in items]
+    if not pending:
+        return None
+    has_discharge = any(
+        order.kind == order_rules.OrderKind.DISCHARGE.value for order in pending
+    )
+    status = (
+        plan_rules.PlanStatus.COMPUTING
+        if has_discharge
+        else plan_rules.PlanStatus.PENDING_APPROVAL
+    )
+    replacement = VesselPlan.objects.create(
+        code=next_code(CodePrefix.KH),
+        vessel_visit_id=plan.vessel_visit_id,
+        status=status.value,
+        supersedes=plan,
+        created_by_id=_creator_id(actor),
+    )
+    rows = [
+        _create_replacement_row(actor, replacement, old, items[old.pk])
+        for old in pending
+    ]
+    discharge = [
+        row for row in rows if row.kind == order_rules.OrderKind.DISCHARGE.value
+    ]
+    job = None
+    if discharge:
+        job = optimization_services.create_job_core(
+            JobKind.VESSEL_BATCH,
+            SubjectKind.VESSEL_PLAN,
+            replacement.pk,
+            [row.container_id for row in discharge],
+            exclude_holder_order_ids=[order.pk for order in pending],
+        )
+        WorkOrder.objects.filter(pk__in=[row.pk for row in discharge]).update(
+            current_job_id=job.id,
+            updated_at=timezone.now(),
+        )
+        replacement.current_job_id = job.id
+        replacement.save(update_fields=["current_job_id"])
+    after: dict[str, object] = {
+        "vessel_visit_id": replacement.vessel_visit_id,
+        "status": replacement.status,
+        "discharge_count": len(discharge),
+        "load_count": len(rows) - len(discharge),
+        AUDIT_SUPERSEDES: plan.code,
+    }
+    if job is not None:
+        after["job_code"] = job.code
+    audit_services.record(
+        actor,
+        action=ACTION_VESSEL_PLAN_CREATE,
+        object_type=AUDIT_OBJECT_VESSEL_PLAN,
+        object_id=replacement.pk,
+        object_code=replacement.code,
+        after=after,
+        reason=SCHEDULE_CHANGE_REASON,
+    )
+    return replacement
+
+
+def _restart_plan_job(actor: Actor, plan: VesselPlan) -> None:
+    """Kế hoạch `COMPUTING` khi tàu đổi lịch (hàm lõi của
+    `after_vessel_schedule_change`; kế hoạch, lệnh, block, Container đã khóa): job
+    `VESSEL_BATCH` mới cho các dòng dỡ chưa có ô của job hiện hành (`_plan_rows`, thứ
+    tự kế hoạch), như tính lại; job mới là job hiện hành của các dòng và của kế
+    hoạch, job cũ áp dụng sau chỉ là `SUPERSEDED_JOB`. Nhật ký `VESSEL_PLAN_RECOMPUTE` (người sửa lịch, lý do "Lịch
+    chuyến đổi (ETA hoặc cut-off)"). Không có dòng nào: không làm gì."""
+    if plan.current_job_id is None:
+        return
+    orders = list(WorkOrder.objects.filter(vessel_plan=plan).order_by("pk"))
+    rows = _plan_rows(plan.pk, orders, plan.current_job_id)
+    if not rows:
+        return
+    job = optimization_services.create_job_core(
+        JobKind.VESSEL_BATCH,
+        SubjectKind.VESSEL_PLAN,
+        plan.pk,
+        [order.container_id for order in rows],
+    )
+    WorkOrder.objects.filter(pk__in=[order.pk for order in rows]).update(
+        current_job_id=job.id,
+        updated_at=timezone.now(),
+    )
+    plan.current_job_id = job.id
+    plan.updated_at = timezone.now()
+    plan.save(update_fields=["current_job_id", "updated_at"])
+    audit_services.record(
+        actor,
+        action=ACTION_VESSEL_PLAN_RECOMPUTE,
+        object_type=AUDIT_OBJECT_VESSEL_PLAN,
+        object_id=plan.pk,
+        object_code=plan.code,
+        before={"status": plan.status},
+        after={
+            "status": plan.status,
+            "job_code": job.code,
+            PLAN_RECOMPUTE_COUNT: len(rows),
+        },
+        reason=SCHEDULE_CHANGE_REASON,
+    )
+
+
+def _unstarted_order_ids(plan_id: int) -> list[int]:
+    """Id các lệnh chưa bắt đầu (`plan_cancellable`) của kế hoạch, id tăng. Đọc không
+    khóa."""
+    return [
+        order.pk
+        for order in WorkOrder.objects.filter(vessel_plan_id=plan_id).order_by("pk")
+        if _plan_cancellable(order)
+    ]
+
+
+def _propose(
+    order: WorkOrder,
+    slot: Slot | None,
+    *,
+    plan_code: str,
+    job_code: str,
+) -> None:
+    """Ghi ô đề xuất cho một dòng dỡ của kế hoạch thay thế (dòng đã khóa), không claim,
+    không ô đích (`target_source` để trống tới lúc duyệt): có ô thì `proposed_*`, gỡ
+    `NO_FEASIBLE_SLOT`/HC; không có thì xóa `proposed_*`, `blocked_reason =
+    NO_FEASIBLE_SLOT`. `version` + 1, nhật ký `WORK_ORDER_PLAN_TARGET` (SYSTEM) kèm ô
+    đề xuất."""
+    before = _audit_state(order)
+    if slot is None:
+        order.proposed_block_id = None
+        order.blocked_reason = order_rules.blocked_to_json(
+            order_rules.Reason(
+                code=order_rules.ReasonCode.NO_FEASIBLE_SLOT,
+                root=order.pk,
+            ),
+        )
+    else:
+        order.proposed_block_id = catalog_services.find_block_id(slot.block_code)
+        _clear_plan_block(order)
+    for column, value in ORDER_PROPOSED.values(slot).items():
+        setattr(order, column, value)
+    order.version += 1
+    _save(
+        order,
+        "proposed_block",
+        *ORDER_PROPOSED.columns,
+        "blocked_reason",
+        "version",
+    )
+    audit_services.record(
+        SYSTEM,
+        action=ACTION_WORK_ORDER_PLAN_TARGET,
+        object_type=AUDIT_OBJECT_WORK_ORDER,
+        object_id=order.pk,
+        object_code=order.code,
+        before=before,
+        after={
+            **_audit_state(order),
+            AUDIT_PLAN_CODE: plan_code,
+            "job_code": job_code,
+            AUDIT_PROPOSED_TARGET: None if slot is None else str(slot),
+        },
+    )
+
+
+def _fail_replacement(
+    plan: VesselPlan,
+    job: JobState,
+    rows: Sequence[WorkOrder],
+) -> PlanApplication:
+    """Job của kế hoạch thay thế không có kết quả (`EXPIRED`, `FAILED`, hay
+    `SUCCEEDED` mà không có gợi ý MIP nào): không dùng luật dự phòng. Hủy lệnh của kế
+    hoạch thay thế (`_cancel_plan_orders`, SYSTEM), kế hoạch `CANCELLED` kèm `failure =
+    {code, message}`, nhật ký `VESSEL_PLAN_STATUS` (SYSTEM). Kế hoạch cũ giữ nguyên;
+    mục "Kế hoạch thay thế không có kết quả" của D1 (`failed_replacement_plans`)."""
+    code = (
+        job.status.value
+        if job.status in _STATUS_FALLBACK_REASONS
+        else REPLACEMENT_NO_RESULT_CODE
+    )
+    failure = {"code": code, "message": REPLACEMENT_NO_RESULT}
+    current = plan_rules.PlanStatus(plan.status)
+    target = plan_rules.PlanStatus.CANCELLED
+    if error := plan_rules.plan_transition_error(current, target):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    _cancel_plan_orders(SYSTEM, plan, REPLACEMENT_NO_RESULT)
+    plan.status = target.value
+    plan.failure = failure
+    plan.updated_at = timezone.now()
+    plan.save(update_fields=["status", "failure", "updated_at"])
+    audit_services.record(
+        SYSTEM,
+        action=ACTION_VESSEL_PLAN_STATUS,
+        object_type=AUDIT_OBJECT_VESSEL_PLAN,
+        object_id=plan.pk,
+        object_code=plan.code,
+        before={"status": current.value},
+        after={"status": target.value, "job_code": job.code, "failure": failure},
+    )
+    return PlanApplication(
+        outcome=ApplyOutcome.REPLACEMENT_FAILED,
+        plan_id=plan.pk,
+        unplaced_count=len(rows),
+    )
+
+
+def _apply_replacement_outcome(
+    plan: VesselPlan,
+    orders: Sequence[WorkOrder],
+    job: JobState,
+) -> PlanApplication:
+    """Nhánh áp dụng job của kế hoạch thay thế đang mở (`apply_vessel_plan_outcome`
+    bước 3-5; kế hoạch, lệnh, job đã khóa). Không `_set_target`, không claim, không bao
+    giờ dùng luật dự phòng.
+
+    - Dòng xét: dòng dỡ có job hiện hành là job này (`_plan_rows`), thứ tự kế hoạch.
+    - Bãi dự kiến trong bộ nhớ bỏ claim `RESERVED` của các lệnh chưa bắt đầu của kế
+      hoạch bị thay (`yard.ProposalYard`, nhân HC thuần), cộng dần các đề xuất đã
+      nhận; gợi ý MIP của dòng qua HC thì được nhận.
+    - Job không `SUCCEEDED`, hay không gợi ý MIP nào được nhận (không có, hay đều vi
+      phạm): `_fail_replacement` (mã `NO_RESULT` khi job đã `SUCCEEDED`).
+    - Còn lại: dòng có gợi ý được nhận thành ô đề xuất (`_propose`); dòng thiếu gợi ý
+      hay vi phạm: không đề xuất, `NO_FEASIBLE_SLOT`. Kế hoạch sang `PENDING_APPROVAL`
+      (`_finish_plan`, không nhật ký dự phòng)."""
+    rows = _plan_rows(plan.pk, orders, job.id)
+    if plan.supersedes_id is None:
+        msg = f"Kế hoạch {plan.code} không phải kế hoạch thay thế."
+        raise ValueError(msg)
+    accepted: dict[int, Slot] = {}
+    if job.status is JobStatus.SUCCEEDED:
+        board = yard_services.ProposalYard(
+            [order.container_id for order in rows],
+            exclude_holder_order_ids=_unstarted_order_ids(plan.supersedes_id),
+        )
+        for order in rows:
+            mip = optimization_services.find_suggestion(
+                job.id,
+                order.container_id,
+                SuggestionSource.MIP,
+            )
+            if mip is not None and board.accept(
+                order.pk,
+                order.container_id,
+                mip.slot,
+            ):
+                accepted[order.pk] = mip.slot
+    if not accepted:
+        return _fail_replacement(plan, job, rows)
+    for order in rows:
+        _propose(
+            order,
+            accepted.get(order.pk),
+            plan_code=plan.code,
+            job_code=job.code,
+        )
+    placed = len(accepted)
+    result = PlanApplication(
+        outcome=ApplyOutcome.PLAN_APPLIED,
+        plan_id=plan.pk,
+        placed_count=placed,
+        unplaced_count=len(rows) - placed,
+    )
+    _finish_plan(
+        plan,
+        job,
+        result,
+        target=plan_rules.PlanStatus.PENDING_APPROVAL,
+        reason=None,
+    )
+    return result
+
+
+@dataclass(frozen=True, slots=True)
+class ReplacementFailure:
+    """Một kế hoạch thay thế không có kết quả cho D1 "Cần xử lý" (story 6.6): mã kế
+    hoạch thay thế, mã kế hoạch cũ (vẫn chạy), chuyến, mã lý do (`EXPIRED`, `FAILED`,
+    `NO_RESULT`) và câu lý do, lúc hủy."""
+
+    code: str
+    supersedes_code: str
+    vessel_visit_id: int
+    visit_code: str
+    failure_code: str
+    message: str
+    updated_at: datetime
+
+
+def failed_replacement_plans() -> list[ReplacementFailure]:
+    """Kế hoạch thay thế `CANCELLED` có `failure` mà kế hoạch cũ vẫn mở
+    (`PENDING_APPROVAL`/`APPROVED`) và kế hoạch cũ chưa có kế hoạch thay thế nào mới
+    hơn, cũ nhất trước (`updated_at` tăng); cho mục "Kế hoạch thay thế không có kết
+    quả" của D1 (reporting gộp). Ba câu SQL. Chỉ đọc."""
+    failed = list(
+        VesselPlan.objects.filter(
+            status=plan_rules.PlanStatus.CANCELLED.value,
+            supersedes__status__in=PLAN_OPEN_STATUSES,
+        )
+        .exclude(failure={})
+        .select_related("supersedes")
+        .order_by("updated_at", "pk"),
+    )
+    if not failed:
+        return []
+    latest = dict(
+        VesselPlan.objects.filter(
+            supersedes_id__in={plan.supersedes_id for plan in failed},
+        )
+        .order_by()
+        .values("supersedes_id")
+        .annotate(latest=Max("pk"))
+        .values_list("supersedes_id", "latest"),
+    )
+    visits = catalog_services.vessel_visit_codes(
+        plan.vessel_visit_id for plan in failed
+    )
+    result = []
+    for plan in failed:
+        if plan.supersedes is None or latest.get(plan.supersedes.pk) != plan.pk:
+            continue
+        result.append(
+            ReplacementFailure(
+                code=plan.code,
+                supersedes_code=plan.supersedes.code,
+                vessel_visit_id=plan.vessel_visit_id,
+                visit_code=visits.get(plan.vessel_visit_id, ""),
+                failure_code=str(plan.failure.get("code", "")),
+                message=str(plan.failure.get("message", "")),
+                updated_at=plan.updated_at,
+            ),
+        )
+    return result
+
+
+def _proposed_slot(order: WorkOrder) -> Slot | None:
+    """Ô đề xuất đang lưu của dòng kế hoạch thay thế (None khi không có)."""
+    if order.proposed_block_id is None:
+        return None
+    block = catalog_services.block_snapshots([order.proposed_block_id])[
+        order.proposed_block_id
+    ]
+    return ORDER_PROPOSED.to_slot(order, block.code)
+
+
+def _clear_proposed(order: WorkOrder) -> None:
+    """Xóa ô đề xuất của dòng (chưa lưu)."""
+    order.proposed_block_id = None
+    for column, value in ORDER_PROPOSED.values(None).items():
+        setattr(order, column, value)
+
+
+def _proposal_violations(order: WorkOrder, slot: Slot) -> list[Any] | None:
+    """Vi phạm HC của ô đề xuất trên bãi thật (`yard.reservation_violations`); None khi
+    chính bước kiểm từ chối (DomainError, vd. bố cục block đã thu nhỏ, ô nằm ngoài
+    block)."""
+    try:
+        return list(
+            yard_services.reservation_violations(order.pk, order.container_id, slot),
+        )
+    except DomainError:
+        return None
+
+
+def _place_proposed(order_id: int, *, plan_code: str, job_code: str) -> bool:
+    """Bước 4 của `approve_replacement_core` cho một dòng dỡ có ô đề xuất (dòng, block
+    của ô và Container đã khóa): kiểm HC trên bãi thật (`_proposal_violations`, ô đã có
+    claim khác là HC-1). Đạt: `_set_target(ô đề xuất, SUGGESTION)` trong một savepoint
+    (giữ claim `RESERVED`, xóa ô đề xuất, kế hoạch vẫn chờ phát hành), `version` + 1,
+    nhật ký `WORK_ORDER_PLAN_TARGET` (SYSTEM). Vi phạm: dòng ở lại `PENDING_APPROVAL`,
+    không ô đích, giữ ô đề xuất (D3 hiện ô đã đề xuất), `blocked_reason` mã HC tương
+    ứng (`order_rules.hc_reason_code`); bước kiểm hay `_set_target` từ chối mà không
+    có vi phạm nào: `NO_FEASIBLE_SLOT`. Hai trường hợp ở lại: `version` + 1, nhật ký
+    `WORK_ORDER_BLOCK` (SYSTEM). Không bao giờ ném DomainError (một dòng không làm hỏng
+    cả lần duyệt). Trả True khi dòng giữ được ô."""
+    order = WorkOrder.objects.get(pk=order_id)
+    slot = _proposed_slot(order)
+    violations = None if slot is None else _proposal_violations(order, slot)
+    if slot is not None and violations == []:
+        try:
+            with transaction.atomic():
+                before = _audit_state(order)
+                orphaned = _set_target(
+                    order,
+                    slot,
+                    order_rules.TargetSource.SUGGESTION,
+                )
+                _clear_plan_block(order)
+                order.version += 1
+                _save(order, "blocked_reason", "version")
+                _record_plan_target(
+                    SYSTEM,
+                    order,
+                    before,
+                    plan_code=plan_code,
+                    job_code=job_code,
+                )
+                _suspend_orphaned(SYSTEM, order, orphaned)
+        except DomainError:
+            order = WorkOrder.objects.get(pk=order_id)
+            violations = _proposal_violations(order, slot)
+        else:
+            return True
+    if violations:
+        reason = order_rules.Reason(
+            code=order_rules.hc_reason_code(violations[0].code),
+            params={"message": violations[0].message, "slot": str(slot)},
+            root=order.pk,
+        )
+    else:
+        reason = order_rules.Reason(
+            code=order_rules.ReasonCode.NO_FEASIBLE_SLOT,
+            root=order.pk,
+        )
+    _keep_blocked(SYSTEM, order, reason)
+    return False
+
+
+def _attach_replacement_load(order_id: int) -> None:
+    """Bước 4 của `approve_replacement_core` cho dòng `LOAD`: gắn vào claim nguồn khi
+    container trong bãi (`_attach_load`, SYSTEM) trong một savepoint; claim đã do lệnh
+    khác đánh dấu (409 `CONTAINER_HAS_ORDER`) thì bỏ qua (lúc phát hành `release_core`
+    thử lại)."""
+    order = WorkOrder.objects.get(pk=order_id)
+    try:
+        with transaction.atomic():
+            _attach_load(SYSTEM, order)
+    except DomainError:
+        return
+
+
+def approve_replacement_core(actor: Actor, code: str) -> PlanApproval:
+    """Duyệt kế hoạch thay thế (hàm lõi; POST /api/vessel-plans/{code}/approve qua
+    `approve_plan_core`, rẽ nhánh khi kế hoạch là kế hoạch thay thế đang mở). Xem
+    `_approve_replacement`."""
+    require_transaction()
+    return _approve_replacement(actor, _plan_by_code(code))
+
+
+def _approve_replacement(actor: Actor, seen: VesselPlan) -> PlanApproval:  # noqa: C901, PLR0912, PLR0915 (các bước của một lần duyệt thay thế)
+    """Duyệt kế hoạch thay thế `seen` (đọc không khóa). Một transaction:
+
+    1. Khóa kế hoạch cũ và kế hoạch thay thế (id tăng), rồi mọi lệnh của cả hai (id
+       tăng), rồi block của mọi claim của các container liên quan cùng block của các ô
+       đề xuất, rồi dòng Container (`yard.lock_containers_blocks`).
+    2. Kế hoạch thay thế phải `PENDING_APPROVAL`; khác: 409 `INVALID_TRANSITION`
+       (`REPLACEMENT_NOT_PENDING`). Kế hoạch cũ đã `SUPERSEDED` (một lần duyệt khác
+       của kế hoạch thay thế đã xong, kế hoạch này nay là kế hoạch thường): duyệt
+       thường (`_approve_plan`). Kế hoạch cũ không `PENDING_APPROVAL`/`APPROVED`: 409.
+    3. Hủy các lệnh chưa bắt đầu của kế hoạch cũ có dòng thay (`replaces`;
+       `cancel_order_core`, SYSTEM, lý do "Thay bằng kế hoạch {mã}": nhả claim, gỡ dấu
+       rời, nhật ký `WORK_ORDER_CANCEL`). Lệnh chưa bắt đầu không có dòng thay (lúc
+       sinh nó đang làm, sau đó quay lại) được chuyển nguyên sang kế hoạch thay thế
+       (giữ ô đích, claim, trạng thái; cùng dòng danh sách). Lệnh đang làm hay đã xong
+       không đổi.
+    4. Từng dòng của kế hoạch thay thế (id tăng): lệnh cũ không còn chưa bắt đầu lúc
+       duyệt thì hủy dòng (SYSTEM, "Lệnh cũ đã bắt đầu", hay "Lệnh cũ đã hủy." khi lệnh
+       cũ đã bị hủy); dòng có ô đề xuất thì `_place_proposed` (kiểm HC trên bãi thật,
+       giữ ô cộng dồn hay ở lại kèm mã); dòng `LOAD` gắn claim nguồn
+       (`_attach_replacement_load`).
+    5. Kế hoạch cũ `SUPERSEDED`; nhật ký `VESSEL_PLAN_SUPERSEDE` (người gọi) kèm mã kế
+       hoạch thay thế và mã các lệnh chuyển sang.
+    6. Phát hành các dòng như `approve_plan_core` (`_approve_rows`: thứ tự tier,
+       CASCADE, `_any_held`); kế hoạch thay thế sang `APPROVED` theo đúng luật đó, và
+       cũng sang `APPROVED` khi sau bước 4 không còn dòng nào chờ phát hành (mọi dòng
+       bị hủy: việc thay đã xong).
+    7. Nhật ký `VESSEL_PLAN_APPROVE` (thêm `supersedes`). Trả như duyệt thường.
+    Dòng có ô đề xuất bị từ chối ở bước 4 không qua bước 6 (giữ mã), được đếm là ở
+    lại."""
+    if seen.supersedes_id is None:
+        return _approve_plan(actor, seen.code)
+    plans = {
+        plan.pk: plan
+        for plan in VesselPlan.objects.select_for_update()
+        .filter(pk__in=[seen.pk, seen.supersedes_id])
+        .order_by("pk")
+    }
+    plan = plans[seen.pk]
+    old_plan = plans[seen.supersedes_id]
+    orders = list(
+        WorkOrder.objects.select_for_update()
+        .filter(vessel_plan_id__in=[plan.pk, old_plan.pk])
+        .order_by("pk"),
+    )
+    status = plan_rules.PlanStatus(plan.status)
+    if status is not plan_rules.PlanStatus.PENDING_APPROVAL:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            REPLACEMENT_NOT_PENDING.format(code=plan.code, status=status.label),
+        )
+    old_status = plan_rules.PlanStatus(old_plan.status)
+    if old_status is plan_rules.PlanStatus.SUPERSEDED:
+        return _approve_plan(actor, plan.code)
+    if old_plan.status not in PLAN_OPEN_STATUSES:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            REPLACED_PLAN_CLOSED.format(
+                code=old_plan.code,
+                status=old_status.label,
+                replacement=plan.code,
+            ),
+        )
+    if error := plan_rules.plan_transition_error(
+        old_status,
+        plan_rules.PlanStatus.SUPERSEDED,
+    ):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    rows = [
+        order
+        for order in orders
+        if order.vessel_plan_id == plan.pk
+        and order.status != order_rules.OrderStatus.CANCELLED.value
+    ]
+    proposed_blocks = {
+        order.proposed_block_id for order in rows if order.proposed_block_id is not None
+    }
+    yard_services.lock_containers_blocks(
+        {
+            order.container_id
+            for order in orders
+            if order.vessel_plan_id == plan.pk or _plan_cancellable(order)
+        },
+        extra_block_ids=proposed_blocks,
+    )
+    covered = {order.replaces_id for order in rows if order.replaces_id is not None}
+    old_orders = [order for order in orders if order.vessel_plan_id == old_plan.pk]
+    unstarted = {order.pk for order in old_orders if _plan_cancellable(order)}
+    moved: list[str] = []
+    replaced_by = REPLACED_BY_REASON.format(code=plan.code)
+    for old in old_orders:
+        # Đọc lại: hủy lệnh trước có thể đã tạm dừng lệnh này (`version` tăng).
+        current = WorkOrder.objects.get(pk=old.pk)
+        if not _plan_cancellable(current):
+            continue
+        if current.pk in covered:
+            cancel_order_core(SYSTEM, current.pk, current.version, replaced_by)
+            continue
+        WorkOrder.objects.filter(pk=current.pk).update(
+            vessel_plan_id=plan.pk,
+            updated_at=timezone.now(),
+        )
+        VesselListItem.objects.filter(work_order_id=current.pk).update(plan_id=plan.pk)
+        moved.append(current.code)
+    old_status_of = {order.pk: order.status for order in old_orders}
+    job = (
+        None
+        if plan.current_job_id is None
+        else optimization_services.find_job(plan.current_job_id)
+    )
+    refused: dict[int, str | None] = {}
+    for row in rows:
+        current = WorkOrder.objects.get(pk=row.pk)
+        if order_rules.OrderStatus(current.status) not in order_rules.UNRELEASED:
+            continue
+        if current.replaces_id is not None and current.replaces_id not in unstarted:
+            cancel_order_core(
+                SYSTEM,
+                current.pk,
+                current.version,
+                (
+                    OLD_ORDER_CANCELLED_REASON
+                    if old_status_of.get(current.replaces_id)
+                    == order_rules.OrderStatus.CANCELLED.value
+                    else OLD_ORDER_STARTED_REASON
+                ),
+            )
+            continue
+        if current.proposed_block_id is not None:
+            if not _place_proposed(
+                current.pk,
+                plan_code=plan.code,
+                job_code="" if job is None else job.code,
+            ):
+                refused[current.pk] = None
+        elif current.kind == order_rules.OrderKind.LOAD.value:
+            _attach_replacement_load(current.pk)
+    old_plan.status = plan_rules.PlanStatus.SUPERSEDED.value
+    old_plan.updated_at = timezone.now()
+    old_plan.save(update_fields=["status", "updated_at"])
+    superseded_after: dict[str, object] = {
+        "status": plan_rules.PlanStatus.SUPERSEDED.value,
+        AUDIT_REPLACEMENT: plan.code,
+    }
+    if moved:
+        superseded_after[AUDIT_MOVED] = moved
+    audit_services.record(
+        actor,
+        action=ACTION_VESSEL_PLAN_SUPERSEDE,
+        object_type=AUDIT_OBJECT_VESSEL_PLAN,
+        object_id=old_plan.pk,
+        object_code=old_plan.code,
+        before={"status": old_status.value},
+        after=superseded_after,
+    )
+    current_rows = [
+        order
+        for order in WorkOrder.objects.filter(vessel_plan_id=plan.pk).order_by("pk")
+        if order.pk not in refused
+    ]
+    to_release = _approve_rows(plan.pk, current_rows)
+    return _release_plan_rows(
+        actor,
+        plan,
+        to_release,
+        status,
+        extra_after={AUDIT_SUPERSEDES: old_plan.code},
+        kept_before=refused,
+        approve_empty=not to_release and not refused,
+    )

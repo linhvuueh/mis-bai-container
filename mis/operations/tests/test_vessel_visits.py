@@ -47,6 +47,8 @@ from mis.operations.tests.helpers import client_for
 if TYPE_CHECKING:
     from django.test import Client
 
+    from mis.common.actors import Actor
+
 pytestmark = pytest.mark.django_db
 
 URL = "/api/vessel-visits"
@@ -159,7 +161,13 @@ def schedule_calls(monkeypatch) -> list[tuple[int, VesselSchedule, VesselSchedul
     """Ghi lại mỗi lần `after_vessel_schedule_change` (hook của Epic 6) được gọi."""
     calls: list[tuple[int, VesselSchedule, VesselSchedule]] = []
 
-    def record(visit_id: int, before: VesselSchedule, after: VesselSchedule) -> None:
+    def record(
+        actor: Actor,
+        visit_id: int,
+        before: VesselSchedule,
+        after: VesselSchedule,
+        **_: object,
+    ) -> None:
         calls.append((visit_id, before, after))
 
     monkeypatch.setattr(services, "after_vessel_schedule_change", record)
@@ -754,7 +762,13 @@ def test_schedule_hook_runs_after_the_write_in_the_same_transaction(
     visit = create_vessel_visit()
     seen: list[Any] = []
 
-    def hook(visit_id: int, before: VesselSchedule, after: VesselSchedule) -> None:
+    def hook(
+        actor: Actor,
+        visit_id: int,
+        before: VesselSchedule,
+        after: VesselSchedule,
+        **_: object,
+    ) -> None:
         row = VesselVisit.objects.get(pk=visit_id)
         seen.append(
             (
@@ -784,7 +798,13 @@ def test_schedule_hook_refusal_saves_nothing(admin, monkeypatch):
     before = visit_state()
     message = "Kế hoạch tàu đang chờ duyệt."
 
-    def refuse(visit_id: int, before: VesselSchedule, after: VesselSchedule) -> None:
+    def refuse(
+        actor: Actor,
+        visit_id: int,
+        before: VesselSchedule,
+        after: VesselSchedule,
+        **_: object,
+    ) -> None:
         raise DomainError(ErrorCode.INVALID_TRANSITION, message=message)
 
     monkeypatch.setattr(services, "after_vessel_schedule_change", refuse)

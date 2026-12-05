@@ -1,7 +1,12 @@
 """Handler import tàu/chuyến `VESSEL_VISITS` (FR-25, FR-01; story 2.10 phần B).
 
 Đăng ký vào pipeline import chung (`mis.common.imports`) từ `OperationsConfig.ready()`.
-Không chạm `yard`, nên cả lần ghi chạy trong một transaction (mỗi dòng một savepoint).
+Cả lần ghi chạy trong một transaction (mỗi dòng một savepoint). Story 6.6: dòng đổi ETA
+hay cut-off của chuyến có kế hoạch tàu sinh kế hoạch thay thế, nên dòng sửa đổi ETA hay
+cut-off khóa trước kế hoạch, lệnh, block và Container của chuyến
+(`prelock_visit_plans`) rồi mới khóa dòng chuyến; dòng chỉ đổi trường khác không khóa
+thêm gì. Nhiều dòng như vậy trong cùng transaction có thể khóa block sau Container của
+dòng trước (deadlock thì `@entrypoint` chạy lại cả lần ghi).
 
 - Cột: Tên tàu, Số chuyến, Hãng tàu, Bến, ETA, ETB, ETD, Cut-off (đều bắt buộc).
 - Kiểm bằng `visit_rules.new_visit` (cùng luật, cùng câu với form của story 2.3); ghi
@@ -146,14 +151,24 @@ def commit_row(actor: Actor, row: ImportRow, visits: VisitSnapshot) -> RowAction
     if visit_id is None:
         services.create_vessel_visit_core(actor, new)
         return RowAction.CREATE
+    fields = {name: getattr(new, name) for name in visit_rules.VISIT_FIELDS}
+    # Thứ tự khóa (`common/locks.py`, story 6.6): dòng đổi ETA hay cut-off khóa kế hoạch
+    # tàu, lệnh, block, Container của chuyến trước dòng VesselVisit (`version` chưa
+    # dùng ở bước này); `update_vessel_visit_core` dùng đúng tập đã khóa.
+    prelock = services.prelock_visit_plans(
+        visit_id,
+        visit_rules.VesselVisitChanges(version=0, **fields),
+    )
     locked = catalog_services.lock_vessel_visit_row(visit_id)
     if locked is None:
         raise DomainError(ErrorCode.NOT_FOUND)
-    changes = visit_rules.VesselVisitChanges(
-        version=locked.version,
-        **{name: getattr(new, name) for name in visit_rules.VISIT_FIELDS},
+    changes = visit_rules.VesselVisitChanges(version=locked.version, **fields)
+    view = services.update_vessel_visit_core(
+        actor,
+        visit_id,
+        changes,
+        prelocked=prelock,
     )
-    view = services.update_vessel_visit_core(actor, visit_id, changes)
     return RowAction.UNCHANGED if view.version == locked.version else RowAction.UPDATE
 
 

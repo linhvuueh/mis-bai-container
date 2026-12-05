@@ -10,6 +10,7 @@ services; lỗi theo tên trường. Schema ra của thiết bị và chuyến n
 import datetime as dt
 from typing import Annotated
 from typing import Any
+from typing import Literal
 
 from ninja import Field
 from ninja import P
@@ -1078,6 +1079,12 @@ class VesselPlanRowOut(Schema):
     discharge_count: int = Field(description="Số lệnh dỡ chưa hủy.")
     load_count: int = Field(description="Số lệnh xếp chưa hủy.")
     created_at: dt.datetime
+    supersedes_code: str | None = Field(
+        description=(
+            "Kế hoạch thay thế (tàu đổi lịch): mã kế hoạch mà kế hoạch này thay; kế "
+            "hoạch thường: null."
+        ),
+    )
 
 
 class VesselPlanPageOut(Schema):
@@ -1133,6 +1140,18 @@ class VesselPlanItemOut(Schema):
             "thì null."
         ),
     )
+    proposed_target: str | None = Field(
+        description=(
+            "Dòng của kế hoạch thay thế: mã ô đề xuất (chưa giữ chỗ; duyệt thì thành ô "
+            "đích), vd. F7-1-1-1; không có thì null."
+        ),
+    )
+    replaces_code: str | None = Field(
+        description=(
+            "Dòng của kế hoạch thay thế: mã lệnh cũ mà dòng này thay cho; không có thì "
+            "null."
+        ),
+    )
 
 
 class VesselPlanSummaryOut(Schema):
@@ -1142,6 +1161,21 @@ class VesselPlanSummaryOut(Schema):
     edited_count: int = Field(description="Số dòng sửa tay (nguồn MANUAL).")
     fallback_count: int = Field(description="Số dòng theo luật dự phòng (FALLBACK).")
     warning_count: int = Field(description="Số lệnh chưa hủy có vấn đề (`issue`).")
+
+
+class VesselPlanFailureOut(Schema):
+    """Vì sao job của kế hoạch thay thế không có kết quả."""
+
+    code: Literal["EXPIRED", "FAILED", "NO_RESULT"] = Field(
+        description=(
+            "EXPIRED (quá hạn), FAILED (bộ tối ưu báo lỗi) hay NO_RESULT (không gợi ý "
+            "nào dùng được)."
+        ),
+    )
+    message: str = Field(
+        description='Câu tiếng Việt, vd. "Bộ tối ưu không trả kết quả; kế hoạch cũ giữ '
+        'nguyên."',
+    )
 
 
 class VesselPlanDetailOut(VesselPlanRowOut):
@@ -1171,7 +1205,21 @@ class VesselPlanDetailOut(VesselPlanRowOut):
     approve_count: int = Field(
         description=(
             "Số dòng mà duyệt lúc này sẽ xét (lệnh chưa phát hành: Đang lập, Chờ "
-            "duyệt); 0 khi kế hoạch không Chờ duyệt hay Đã duyệt."
+            "duyệt); 0 khi kế hoạch không Chờ duyệt hay Đã duyệt, hoặc đang có kế "
+            "hoạch thay thế chờ duyệt."
+        ),
+    )
+    replacement_code: str | None = Field(
+        description=(
+            "Mã kế hoạch thay thế đang mở (đang tạo gợi ý hay chờ duyệt) của kế hoạch "
+            "này; khi có, sửa dòng, tính lại và duyệt kế hoạch này bị từ chối (409). "
+            "Không có: null."
+        ),
+    )
+    failure: VesselPlanFailureOut | None = Field(
+        description=(
+            "Kế hoạch thay thế bị hủy vì bộ tối ưu không trả kết quả: mã và câu lý do; "
+            "không có: null."
         ),
     )
 

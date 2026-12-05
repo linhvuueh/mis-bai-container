@@ -4303,7 +4303,7 @@
         "type": "object"
       },
       "LaneAndAlertAttentionOut": {
-        "description": "Mục \"Cần xử lý\" của D1 ngoài lệnh: ba nhóm riêng, mỗi nhóm cũ nhất trước.",
+        "description": "Mục \"Cần xử lý\" của D1 ngoài lệnh: các nhóm riêng, mỗi nhóm cũ nhất trước.",
         "properties": {
           "alert_items": {
             "description": "Mọi cảnh báo đang mở.",
@@ -4328,12 +4328,21 @@
             },
             "title": "Plan Items",
             "type": "array"
+          },
+          "replacement_items": {
+            "description": "Kế hoạch thay thế không có kết quả (job lỗi hay quá hạn khi tàu đổi lịch; kế hoạch cũ vẫn mở và chưa có kế hoạch thay thế mới hơn), cũ nhất trước. Chỉ Điều độ/Quản trị nhận danh sách; Quản lý nhận danh sách rỗng.",
+            "items": {
+              "$ref": "#/components/schemas/ReplacementAttentionItemOut"
+            },
+            "title": "Replacement Items",
+            "type": "array"
           }
         },
         "required": [
           "lane_items",
           "alert_items",
-          "plan_items"
+          "plan_items",
+          "replacement_items"
         ],
         "title": "LaneAndAlertAttentionOut",
         "type": "object"
@@ -5306,6 +5315,63 @@
           "version"
         ],
         "title": "ReassignIn",
+        "type": "object"
+      },
+      "ReplacementAttentionItemOut": {
+        "description": "Một kế hoạch thay thế không có kết quả (D1: kế hoạch cũ vẫn chạy, chỉ báo Điều\nđộ).",
+        "properties": {
+          "code": {
+            "description": "Mã kế hoạch thay thế `KH-` (đã hủy).",
+            "title": "Code",
+            "type": "string"
+          },
+          "failure_code": {
+            "description": "EXPIRED (quá hạn), FAILED (bộ tối ưu báo lỗi) hay NO_RESULT (không gợi ý nào dùng được).",
+            "enum": [
+              "EXPIRED",
+              "FAILED",
+              "NO_RESULT"
+            ],
+            "title": "Failure Code",
+            "type": "string"
+          },
+          "message": {
+            "description": "Câu lý do, vd. \"Bộ tối ưu không trả kết quả; kế hoạch cũ giữ nguyên.\"",
+            "title": "Message",
+            "type": "string"
+          },
+          "supersedes_code": {
+            "description": "Mã kế hoạch cũ `KH-`, vẫn giữ nguyên và chạy theo lịch mới.",
+            "title": "Supersedes Code",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "Lúc kế hoạch thay thế bị hủy, UTC.",
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "vessel_visit_id": {
+            "description": "Id chuyến.",
+            "title": "Vessel Visit Id",
+            "type": "integer"
+          },
+          "visit_code": {
+            "description": "Mã chuyến, vd. `MSC ANNA / 245N`.",
+            "title": "Visit Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "supersedes_code",
+          "vessel_visit_id",
+          "visit_code",
+          "failure_code",
+          "message",
+          "updated_at"
+        ],
+        "title": "ReplacementAttentionItemOut",
         "type": "object"
       },
       "RetargetIn": {
@@ -7160,7 +7226,7 @@
         "description": "Chi tiết kế hoạch tàu: phần đầu như dòng danh sách, kèm tóm tắt và các lệnh.",
         "properties": {
           "approve_count": {
-            "description": "Số dòng mà duyệt lúc này sẽ xét (lệnh chưa phát hành: Đang lập, Chờ duyệt); 0 khi kế hoạch không Chờ duyệt hay Đã duyệt.",
+            "description": "Số dòng mà duyệt lúc này sẽ xét (lệnh chưa phát hành: Đang lập, Chờ duyệt); 0 khi kế hoạch không Chờ duyệt hay Đã duyệt, hoặc đang có kế hoạch thay thế chờ duyệt.",
             "title": "Approve Count",
             "type": "integer"
           },
@@ -7183,6 +7249,17 @@
             "description": "Số lệnh dỡ chưa hủy.",
             "title": "Discharge Count",
             "type": "integer"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VesselPlanFailureOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kế hoạch thay thế bị hủy vì bộ tối ưu không trả kết quả: mã và câu lý do; không có: null."
           },
           "fallback_used": {
             "description": "Kế hoạch dùng luật dự phòng: job hiện hành đã áp dụng và kết thúc ở EXPIRED hoặc FAILED.",
@@ -7219,6 +7296,18 @@
             "title": "Order Count",
             "type": "integer"
           },
+          "replacement_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã kế hoạch thay thế đang mở (đang tạo gợi ý hay chờ duyệt) của kế hoạch này; khi có, sửa dòng, tính lại và duyệt kế hoạch này bị từ chối (409). Không có: null.",
+            "title": "Replacement Code"
+          },
           "status": {
             "$ref": "#/components/schemas/PlanStatus"
           },
@@ -7229,6 +7318,18 @@
           },
           "summary": {
             "$ref": "#/components/schemas/VesselPlanSummaryOut"
+          },
+          "supersedes_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kế hoạch thay thế (tàu đổi lịch): mã kế hoạch mà kế hoạch này thay; kế hoạch thường: null.",
+            "title": "Supersedes Code"
           },
           "vessel_visit_id": {
             "description": "Id chuyến của kế hoạch.",
@@ -7251,14 +7352,43 @@
           "discharge_count",
           "load_count",
           "created_at",
+          "supersedes_code",
           "job_deadline",
           "fallback_used",
           "summary",
           "items",
           "cancel_count",
-          "approve_count"
+          "approve_count",
+          "replacement_code",
+          "failure"
         ],
         "title": "VesselPlanDetailOut",
+        "type": "object"
+      },
+      "VesselPlanFailureOut": {
+        "description": "Vì sao job của kế hoạch thay thế không có kết quả.",
+        "properties": {
+          "code": {
+            "description": "EXPIRED (quá hạn), FAILED (bộ tối ưu báo lỗi) hay NO_RESULT (không gợi ý nào dùng được).",
+            "enum": [
+              "EXPIRED",
+              "FAILED",
+              "NO_RESULT"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "description": "Câu tiếng Việt, vd. \"Bộ tối ưu không trả kết quả; kế hoạch cũ giữ nguyên.\"",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "VesselPlanFailureOut",
         "type": "object"
       },
       "VesselPlanIssueOut": {
@@ -7313,6 +7443,30 @@
             "description": "Nhãn loại lệnh, vd. \"Dỡ tàu\".",
             "title": "Kind Label",
             "type": "string"
+          },
+          "proposed_target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dòng của kế hoạch thay thế: mã ô đề xuất (chưa giữ chỗ; duyệt thì thành ô đích), vd. F7-1-1-1; không có thì null.",
+            "title": "Proposed Target"
+          },
+          "replaces_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dòng của kế hoạch thay thế: mã lệnh cũ mà dòng này thay cho; không có thì null.",
+            "title": "Replaces Code"
           },
           "rtg_code": {
             "anyOf": [
@@ -7374,7 +7528,9 @@
           "target_source",
           "issue",
           "version",
-          "rtg_code"
+          "rtg_code",
+          "proposed_target",
+          "replaces_code"
         ],
         "title": "VesselPlanItemOut",
         "type": "object"
@@ -7470,6 +7626,18 @@
             "title": "Status Label",
             "type": "string"
           },
+          "supersedes_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kế hoạch thay thế (tàu đổi lịch): mã kế hoạch mà kế hoạch này thay; kế hoạch thường: null.",
+            "title": "Supersedes Code"
+          },
           "vessel_visit_id": {
             "description": "Id chuyến của kế hoạch.",
             "title": "Vessel Visit Id",
@@ -7490,7 +7658,8 @@
           "order_count",
           "discharge_count",
           "load_count",
-          "created_at"
+          "created_at",
+          "supersedes_code"
         ],
         "title": "VesselPlanRowOut",
         "type": "object"
@@ -8991,7 +9160,7 @@
     },
     "/api/attention/lane-and-alerts": {
       "get": {
-        "description": "Mục \"Cần xử lý\" của D1 ngoài lệnh: mọi lần thử ở làn cổng còn mở (xe chờ ở cổng,\nmọi làn) và mọi cảnh báo đang mở của container, mỗi nhóm cũ nhất trước. Cảnh báo\nHC_VIOLATION có `resolvable=false`. `plan_items` (story 6.2): kế hoạch tàu chờ\nduyệt, chờ lâu nhất trước; chỉ Điều độ/Quản trị nhận, Quản lý nhận danh sách rỗng.\nChỉ đọc; poll (`X-MIS-Poll: 1`) không gia hạn phiên.",
+        "description": "Mục \"Cần xử lý\" của D1 ngoài lệnh: mọi lần thử ở làn cổng còn mở (xe chờ ở cổng,\nmọi làn) và mọi cảnh báo đang mở của container, mỗi nhóm cũ nhất trước. Cảnh báo\nHC_VIOLATION có `resolvable=false`. `plan_items` (story 6.2): kế hoạch tàu chờ\nduyệt, chờ lâu nhất trước; `replacement_items` (story 6.6): kế hoạch thay thế\nkhông có kết quả khi tàu đổi lịch (kế hoạch cũ vẫn chạy), cũ nhất trước; hai nhóm\nkế hoạch chỉ Điều độ/Quản trị nhận, Quản lý nhận danh sách rỗng. Chỉ đọc; poll\n(`X-MIS-Poll: 1`) không gia hạn phiên.",
         "operationId": "list_lane_and_alert_attention",
         "parameters": [],
         "responses": {
@@ -11798,7 +11967,7 @@
     },
     "/api/vessel-plans/{code}/approve": {
       "post": {
-        "description": "Duyệt kế hoạch Chờ duyệt: phát hành từng lệnh chưa phát hành, mỗi lệnh kiểm lại\nHC của ô đích, điều kiện xếp và bị đè; lệnh đạt tới cabin của RTG phụ trách block.\nDòng không đạt (hay chưa có ô đích, hay lệnh xếp có container chưa vào bãi hoặc bị\ngiữ, hay tựa lên một dòng ở lại) ở lại Chờ duyệt kèm lý do; các dòng khác vẫn phát\nhành. Kế hoạch sang Đã duyệt khi có lệnh phát hành; không lệnh nào phát hành thì vẫn\nChờ duyệt. Gọi lại trên kế hoạch Đã duyệt thì phát hành tiếp các dòng còn lại (sau\nkhi sửa dòng). Không cần lý do. Trả 200 kèm chi tiết kế hoạch, số lệnh vừa phát hành\nvà số dòng ở lại; ghi nhật ký.\n\nBắt buộc header `Idempotency-Key`. Không có kế hoạch: 404. Kế hoạch đang tạo gợi ý,\nđã hủy hoặc đã thay thế, hoặc không còn lệnh nào chờ phát hành: 409\nINVALID_TRANSITION.",
+        "description": "Duyệt kế hoạch Chờ duyệt: phát hành từng lệnh chưa phát hành, mỗi lệnh kiểm lại\nHC của ô đích, điều kiện xếp và bị đè; lệnh đạt tới cabin của RTG phụ trách block.\nDòng không đạt (hay chưa có ô đích, hay lệnh xếp có container chưa vào bãi hoặc bị\ngiữ, hay tựa lên một dòng ở lại) ở lại Chờ duyệt kèm lý do; các dòng khác vẫn phát\nhành. Kế hoạch sang Đã duyệt khi có lệnh phát hành; không lệnh nào phát hành thì vẫn\nChờ duyệt. Gọi lại trên kế hoạch Đã duyệt thì phát hành tiếp các dòng còn lại (sau\nkhi sửa dòng). Không cần lý do. Trả 200 kèm chi tiết kế hoạch, số lệnh vừa phát hành\nvà số dòng ở lại; ghi nhật ký.\n\nKế hoạch thay thế (tàu đổi lịch, `supersedes_code`): trong cùng lần ghi, MIS hủy các\nlệnh chưa bắt đầu của kế hoạch cũ, giữ ô đề xuất của từng dòng (dòng vi phạm HC ở\nlại kèm lý do; dòng có lệnh cũ đã bắt đầu bị hủy), kế hoạch cũ sang Đã thay thế, rồi\nphát hành như trên.\n\nBắt buộc header `Idempotency-Key`. Không có kế hoạch: 404. Kế hoạch đang tạo gợi ý,\nđã hủy hoặc đã thay thế, đang có kế hoạch thay thế chờ duyệt, kế hoạch cũ của kế\nhoạch thay thế không còn mở, hoặc không còn lệnh nào chờ phát hành: 409\nINVALID_TRANSITION.",
         "operationId": "approve_vessel_plan",
         "parameters": [
           {

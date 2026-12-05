@@ -686,10 +686,26 @@ class PlanAttentionItem:
 
 
 @dataclass(frozen=True, slots=True)
+class ReplacementAttentionItem:
+    """Một kế hoạch thay thế không có kết quả cho D1 (story 6.6 phần A): mã kế hoạch
+    thay thế (đã hủy), mã kế hoạch cũ (vẫn chạy), chuyến (id, mã), mã và câu lý do, lúc
+    hủy."""
+
+    code: str
+    supersedes_code: str
+    vessel_visit_id: int
+    visit_code: str
+    failure_code: str
+    message: str
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class LaneAndAlertAttention:
     lane_items: list[gate_services.LaneAttemptView]
     alert_items: list[AlertAttentionItem]
     plan_items: list[PlanAttentionItem]
+    replacement_items: list[ReplacementAttentionItem]
 
 
 # Vai trò nhận mục "Kế hoạch chờ duyệt": vai trò được mở D3 (dòng `list_vessel_plans`
@@ -702,16 +718,31 @@ def list_lane_and_alert_attention(actor: Actor) -> LaneAndAlertAttention:
     thử ở làn còn mở (`gate.services.list_open_lane_attempts`, mọi làn, không lọc ca),
     mọi cảnh báo mở (`containers.services.list_open_alerts`), mỗi nhóm cũ nhất trước,
     và kế hoạch tàu chờ duyệt (`operations.services.pending_approval_plans`, chờ lâu
-    nhất trước; story 6.2). Chỉ vai trò được mở D3 (ma trận quyền, Điều độ/Quản trị)
-    nhận kế hoạch (vai trò đọc lại từ `identity`); vai trò khác nhận danh sách rỗng.
-    Chỉ đọc, trong một snapshot."""
+    nhất trước; story 6.2), kế hoạch thay thế không có kết quả
+    (`operations.services.failed_replacement_plans`, cũ nhất trước; story 6.6). Chỉ vai
+    trò được mở D3 (ma trận quyền, Điều độ/Quản trị) nhận hai nhóm kế hoạch (vai trò
+    đọc lại từ `identity`); vai trò khác nhận danh sách rỗng. Chỉ đọc, trong một
+    snapshot."""
     brief = identity_services.user_brief(actor.id)
     sees_plans = brief is not None and allowed(PLAN_ATTENTION_OPERATION, brief.role)
     with _snapshot():
         lanes = gate_services.list_open_lane_attempts()
         alerts = containers_services.list_open_alerts()
         plans = operations_services.pending_approval_plans() if sees_plans else []
+        failures = operations_services.failed_replacement_plans() if sees_plans else []
     return LaneAndAlertAttention(
+        replacement_items=[
+            ReplacementAttentionItem(
+                code=failure.code,
+                supersedes_code=failure.supersedes_code,
+                vessel_visit_id=failure.vessel_visit_id,
+                visit_code=failure.visit_code,
+                failure_code=failure.failure_code,
+                message=failure.message,
+                updated_at=failure.updated_at,
+            )
+            for failure in failures
+        ],
         plan_items=[
             PlanAttentionItem(
                 code=plan.code,

@@ -177,19 +177,26 @@ def build_payload(
     container_ids: Sequence[int],
     taken_at: datetime,
     retrieve_id: int | None = None,
+    *,
+    exclude_holder_order_ids: Sequence[int] = (),
 ) -> dict:
     """Payload của job cho các container cần xếp (thứ tự giữ nguyên), trên bãi dự
     kiến cả bãi lúc này. `retrieve_id` (job `RESHUFFLE`, story 5.6): container cần lấy,
     thêm `request.retrieve` và chỉ đưa block của nó vào `snapshot.blocks`. Chỉ đọc,
     không khóa: bốn câu SQL của `projected_yard` và dữ kiện container, thêm một câu cho
-    số container và chuyến tàu. Lượt không có: `NOT_FOUND`."""
+    số container và chuyến tàu. Lượt không có: `NOT_FOUND`.
+
+    `exclude_holder_order_ids` (story 6.6 phần A, job của kế hoạch thay thế): bãi dự
+    kiến bỏ claim `RESERVED` của các lệnh này (`yard.projected_yard`)."""
     wanted = [*container_ids, *([] if retrieve_id is None else [retrieve_id])]
     facts = containers_services.hc_facts_for(wanted)
     if any(container_id not in facts for container_id in wanted):
         raise DomainError(ErrorCode.NOT_FOUND)
     place = [facts[container_id] for container_id in container_ids]
     retrieve = None if retrieve_id is None else facts[retrieve_id]
-    projection = yard_services.projected_yard()
+    projection = yard_services.projected_yard(
+        exclude_holder_order_ids=exclude_holder_order_ids,
+    )
     included = set(snapshot_rules.payload_block_codes(projection, place, retrieve))
     claim_ids = {
         claim.container.container_id
@@ -206,13 +213,14 @@ def build_payload(
     )
 
 
-def create_job_core(
+def create_job_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     kind: JobKind,
     subject_kind: SubjectKind,
     subject_id: int,
     container_ids: Sequence[int],
     *,
     retrieve_id: int | None = None,
+    exclude_holder_order_ids: Sequence[int] = (),
 ) -> JobState:
     """Tạo job `NEW` cho chủ thể, hỏi ô cho `container_ids` (hàm lõi).
 
@@ -221,6 +229,8 @@ def create_job_core(
     được với loại chủ thể (`rules.job.subject_problem`), hay `retrieve_id` với loại khác
     `RESHUFFLE`, là ValueError (lỗi của service gọi). Bãi dự kiến đọc không khóa:
     payload là ảnh chụp, kết quả của bộ tối ưu luôn được kiểm lại trên bãi lúc áp dụng.
+    `exclude_holder_order_ids` (story 6.6 phần A): payload bỏ claim `RESERVED` của các
+    lệnh này (`build_payload`).
     """
     require_transaction()
     kind = JobKind(kind)
@@ -234,7 +244,12 @@ def create_job_core(
         msg = f"Chỉ job RESHUFFLE có container cần lấy, không phải job {kind}."
         raise ValueError(msg)
     now = _db_now()
-    payload = build_payload(list(container_ids), now, retrieve_id)
+    payload = build_payload(
+        list(container_ids),
+        now,
+        retrieve_id,
+        exclude_holder_order_ids=exclude_holder_order_ids,
+    )
     job = OptimizationJob.objects.create(
         code=next_code(CodePrefix.J),
         kind=kind.value,

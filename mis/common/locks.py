@@ -100,9 +100,21 @@ VesselPlan, WorkOrder. Cần các khóa đó thì lấy trong hàm lõi, trướ
     không khóa gì sau đó; phát hành và "Chuyển RTG" chỉ khóa `FOR SHARE` một RTG, và
     `FOR SHARE` không chặn `FOR SHARE`. Đường mới nào khóa `FOR UPDATE` Equipment rồi
     chờ khóa khác mà không lấy `(RTG_ASSIGNMENT, 0)` thì phải xét lại điều này;
-- `operations.services.after_vessel_schedule_change` (story 6.6): khóa VesselPlan,
-  WorkOrder trong `update_vessel_visit_core`, trước
-  `catalog.services.lock_vessel_visit_row`.
+- `operations.services.after_vessel_schedule_change` (story 6.6 phần A, kế hoạch thay
+  thế): hook chạy dưới khóa dòng VesselVisit nhưng cần VesselPlan, WorkOrder, block và
+  Container. Vì vậy `update_vessel_visit_core` (D4) và `commit_row` của import tàu/
+  chuyến, khi lần sửa đổi ETA hay cut-off (so với dòng chuyến đọc không khóa), khóa
+  trước theo đúng thứ tự trên qua `operations.prelock_visit_plans`: các kế hoạch còn
+  sống của chuyến (id tăng), mọi WorkOrder của chúng (id tăng), rồi block và dòng
+  Container của các lệnh chưa bắt đầu (`yard.lock_containers_blocks`), rồi mới tới
+  `catalog.services.lock_vessel_visit_row`. Sửa trường khác không khóa thêm gì. Dòng
+  chuyến đã khóa cho thấy ETA/cut-off đổi mà chưa khóa trước, hay hook thấy một kế
+  hoạch còn sống ngoài tập đã khóa: 409 `CONFLICT_RETRY`. Duyệt kế hoạch thay thế
+  (`operations.approve_replacement_core`) khóa kế hoạch cũ và kế hoạch thay thế (id
+  tăng), rồi mọi WorkOrder của cả hai (id tăng), rồi block (kể cả block của ô đề xuất)
+  và dòng Container. Import tàu/chuyến ghi mọi dòng trong một transaction nên dòng sau
+  có thể khóa block sau Container của dòng trước; vòng chờ (nếu có) thì PostgreSQL báo
+  deadlock và `@entrypoint` chạy lại cả lần ghi.
 
 Hai ngoại lệ có chủ ý:
 - bản ghi `IdempotencyRecord` (AD-26) được giành bằng câu lệnh đầu tiên của

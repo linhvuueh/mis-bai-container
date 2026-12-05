@@ -161,8 +161,10 @@ export const unlockAccount = <ThrowOnError extends boolean = false>(options: Opt
  * Mục "Cần xử lý" của D1 ngoài lệnh: mọi lần thử ở làn cổng còn mở (xe chờ ở cổng,
  * mọi làn) và mọi cảnh báo đang mở của container, mỗi nhóm cũ nhất trước. Cảnh báo
  * HC_VIOLATION có `resolvable=false`. `plan_items` (story 6.2): kế hoạch tàu chờ
- * duyệt, chờ lâu nhất trước; chỉ Điều độ/Quản trị nhận, Quản lý nhận danh sách rỗng.
- * Chỉ đọc; poll (`X-MIS-Poll: 1`) không gia hạn phiên.
+ * duyệt, chờ lâu nhất trước; `replacement_items` (story 6.6): kế hoạch thay thế
+ * không có kết quả khi tàu đổi lịch (kế hoạch cũ vẫn chạy), cũ nhất trước; hai nhóm
+ * kế hoạch chỉ Điều độ/Quản trị nhận, Quản lý nhận danh sách rỗng. Chỉ đọc; poll
+ * (`X-MIS-Poll: 1`) không gia hạn phiên.
  */
 export const listLaneAndAlertAttention = <ThrowOnError extends boolean = false>(options?: Options<ListLaneAndAlertAttentionData, ThrowOnError>): RequestResult<ListLaneAndAlertAttentionResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListLaneAndAlertAttentionResponses, unknown, ThrowOnError>({
     security: [{
@@ -1349,8 +1351,14 @@ export const getVesselPlan = <ThrowOnError extends boolean = false>(options: Opt
  * khi sửa dòng). Không cần lý do. Trả 200 kèm chi tiết kế hoạch, số lệnh vừa phát hành
  * và số dòng ở lại; ghi nhật ký.
  *
+ * Kế hoạch thay thế (tàu đổi lịch, `supersedes_code`): trong cùng lần ghi, MIS hủy các
+ * lệnh chưa bắt đầu của kế hoạch cũ, giữ ô đề xuất của từng dòng (dòng vi phạm HC ở
+ * lại kèm lý do; dòng có lệnh cũ đã bắt đầu bị hủy), kế hoạch cũ sang Đã thay thế, rồi
+ * phát hành như trên.
+ *
  * Bắt buộc header `Idempotency-Key`. Không có kế hoạch: 404. Kế hoạch đang tạo gợi ý,
- * đã hủy hoặc đã thay thế, hoặc không còn lệnh nào chờ phát hành: 409
+ * đã hủy hoặc đã thay thế, đang có kế hoạch thay thế chờ duyệt, kế hoạch cũ của kế
+ * hoạch thay thế không còn mở, hoặc không còn lệnh nào chờ phát hành: 409
  * INVALID_TRANSITION.
  */
 export const approveVesselPlan = <ThrowOnError extends boolean = false>(options: Options<ApproveVesselPlanData, ThrowOnError>): RequestResult<ApproveVesselPlanResponses, unknown, ThrowOnError> => (options.client ?? client).post<ApproveVesselPlanResponses, unknown, ThrowOnError>({
