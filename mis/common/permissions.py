@@ -238,6 +238,9 @@ PERMISSIONS: dict[str, Rule] = {
     "retarget_vessel_plan_item": frozenset({Role.DISPATCHER_ADMIN}),
     "recompute_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
     "cancel_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-14 (story 6.4 phần A): duyệt kế hoạch tàu (phát hành từng lệnh), chỉ Điều
+    # độ/Quản trị.
+    "approve_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

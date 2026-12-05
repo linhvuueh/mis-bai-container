@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AckTargetChangeData, AckTargetChangeResponses, ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, AssignShiftData, AssignShiftResponses, CancelVesselPlanData, CancelVesselPlanResponses, CancelWorkOrderData, CancelWorkOrderResponses, CheckPlanItemSlotData, CheckPlanItemSlotResponses, CheckTargetSlotData, CheckTargetSlotResponses, CheckTransferSlotData, CheckTransferSlotResponses, CommitImportData, CommitImportResponses, CompleteWorkOrderData, CompleteWorkOrderResponses, ConfirmGateInData, ConfirmGateInResponses, ConfirmGateOutData, ConfirmGateOutResponses, CorrectInventoryData, CorrectInventoryResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateTransferData, CreateTransferResponses, CreateVesselVisitData, CreateVesselVisitResponses, DeleteGatePhotoData, DeleteGatePhotoResponses, DismissLaneAttemptData, DismissLaneAttemptResponses, DownloadGatePhotoData, DownloadGatePhotoResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetEquipmentData, GetEquipmentResponses, GetGateInStatusData, GetGateInStatusResponses, GetGateOutStatusData, GetGateOutStatusResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitMonitorData, GetTruckVisitMonitorResponses, GetTruckVisitResponses, GetVesselPlanData, GetVesselPlanResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, HoldAtGateOutData, HoldAtGateOutResponses, HoldAtLaneData, HoldAtLaneResponses, ListAccountsData, ListAccountsResponses, ListAttentionData, ListAttentionResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListCabinOrdersData, ListCabinOrdersResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateLanesData, ListGateLanesResponses, ListGatePhotosData, ListGatePhotosResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListLaneAndAlertAttentionData, ListLaneAndAlertAttentionResponses, ListPlanItemSlotsData, ListPlanItemSlotsResponses, ListShiftAssignmentsData, ListShiftAssignmentsResponses, ListTargetSlotsData, ListTargetSlotsResponses, ListTransferSlotsData, ListTransferSlotsResponses, ListTruckVisitsMonitorData, ListTruckVisitsMonitorResponses, ListVesselPlansData, ListVesselPlansResponses, ListVesselVisitsData, ListVesselVisitsResponses, ListWaitingLaneAttemptsData, ListWaitingLaneAttemptsResponses, ListWorkOrderQueueData, ListWorkOrderQueueResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ReassignWorkOrderData, ReassignWorkOrderResponses, RecomputeVesselPlanData, RecomputeVesselPlanResponses, RejectGateTransactionData, RejectGateTransactionResponses, RemoveShiftAssignmentData, RemoveShiftAssignmentResponses, ReportIncidentData, ReportIncidentResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, RetargetVesselPlanItemData, RetargetVesselPlanItemResponses, RetargetWorkOrderData, RetargetWorkOrderResponses, SelectGateLaneData, SelectGateLaneResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, StartWorkOrderData, StartWorkOrderResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses, UploadGatePhotoData, UploadGatePhotoResponses } from './types.gen';
+import type { AckTargetChangeData, AckTargetChangeResponses, ApproveGateTransactionData, ApproveGateTransactionResponses, ApproveVesselPlanData, ApproveVesselPlanResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, AssignShiftData, AssignShiftResponses, CancelVesselPlanData, CancelVesselPlanResponses, CancelWorkOrderData, CancelWorkOrderResponses, CheckPlanItemSlotData, CheckPlanItemSlotResponses, CheckTargetSlotData, CheckTargetSlotResponses, CheckTransferSlotData, CheckTransferSlotResponses, CommitImportData, CommitImportResponses, CompleteWorkOrderData, CompleteWorkOrderResponses, ConfirmGateInData, ConfirmGateInResponses, ConfirmGateOutData, ConfirmGateOutResponses, CorrectInventoryData, CorrectInventoryResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateTransferData, CreateTransferResponses, CreateVesselVisitData, CreateVesselVisitResponses, DeleteGatePhotoData, DeleteGatePhotoResponses, DismissLaneAttemptData, DismissLaneAttemptResponses, DownloadGatePhotoData, DownloadGatePhotoResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetEquipmentData, GetEquipmentResponses, GetGateInStatusData, GetGateInStatusResponses, GetGateOutStatusData, GetGateOutStatusResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitMonitorData, GetTruckVisitMonitorResponses, GetTruckVisitResponses, GetVesselPlanData, GetVesselPlanResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, HoldAtGateOutData, HoldAtGateOutResponses, HoldAtLaneData, HoldAtLaneResponses, ListAccountsData, ListAccountsResponses, ListAttentionData, ListAttentionResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListCabinOrdersData, ListCabinOrdersResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateLanesData, ListGateLanesResponses, ListGatePhotosData, ListGatePhotosResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListLaneAndAlertAttentionData, ListLaneAndAlertAttentionResponses, ListPlanItemSlotsData, ListPlanItemSlotsResponses, ListShiftAssignmentsData, ListShiftAssignmentsResponses, ListTargetSlotsData, ListTargetSlotsResponses, ListTransferSlotsData, ListTransferSlotsResponses, ListTruckVisitsMonitorData, ListTruckVisitsMonitorResponses, ListVesselPlansData, ListVesselPlansResponses, ListVesselVisitsData, ListVesselVisitsResponses, ListWaitingLaneAttemptsData, ListWaitingLaneAttemptsResponses, ListWorkOrderQueueData, ListWorkOrderQueueResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ReassignWorkOrderData, ReassignWorkOrderResponses, RecomputeVesselPlanData, RecomputeVesselPlanResponses, RejectGateTransactionData, RejectGateTransactionResponses, RemoveShiftAssignmentData, RemoveShiftAssignmentResponses, ReportIncidentData, ReportIncidentResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, RetargetVesselPlanItemData, RetargetVesselPlanItemResponses, RetargetWorkOrderData, RetargetWorkOrderResponses, SelectGateLaneData, SelectGateLaneResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, StartWorkOrderData, StartWorkOrderResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses, UploadGatePhotoData, UploadGatePhotoResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -1338,6 +1338,32 @@ export const getVesselPlan = <ThrowOnError extends boolean = false>(options: Opt
 });
 
 /**
+ * Approve Vessel Plan
+ *
+ * Duyệt kế hoạch Chờ duyệt: phát hành từng lệnh chưa phát hành, mỗi lệnh kiểm lại
+ * HC của ô đích, điều kiện xếp và bị đè; lệnh đạt tới cabin của RTG phụ trách block.
+ * Dòng không đạt (hay chưa có ô đích, hay lệnh xếp có container chưa vào bãi hoặc bị
+ * giữ, hay tựa lên một dòng ở lại) ở lại Chờ duyệt kèm lý do; các dòng khác vẫn phát
+ * hành. Kế hoạch sang Đã duyệt khi có lệnh phát hành; không lệnh nào phát hành thì vẫn
+ * Chờ duyệt. Gọi lại trên kế hoạch Đã duyệt thì phát hành tiếp các dòng còn lại (sau
+ * khi sửa dòng). Không cần lý do. Trả 200 kèm chi tiết kế hoạch, số lệnh vừa phát hành
+ * và số dòng ở lại; ghi nhật ký.
+ *
+ * Bắt buộc header `Idempotency-Key`. Không có kế hoạch: 404. Kế hoạch đang tạo gợi ý,
+ * đã hủy hoặc đã thay thế, hoặc không còn lệnh nào chờ phát hành: 409
+ * INVALID_TRANSITION.
+ */
+export const approveVesselPlan = <ThrowOnError extends boolean = false>(options: Options<ApproveVesselPlanData, ThrowOnError>): RequestResult<ApproveVesselPlanResponses, unknown, ThrowOnError> => (options.client ?? client).post<ApproveVesselPlanResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/vessel-plans/{code}/approve',
+    ...options
+});
+
+/**
  * Cancel Vessel Plan
  *
  * Hủy kế hoạch Đang tạo gợi ý hoặc Chờ duyệt, kèm lý do. Các lệnh chưa bắt đầu
@@ -1365,14 +1391,15 @@ export const cancelVesselPlan = <ThrowOnError extends boolean = false>(options: 
 /**
  * Retarget Vessel Plan Item
  *
- * Sửa ô đích của một dòng dỡ trong kế hoạch Chờ duyệt, kèm `version` và lý do. Ô
- * giữ chỗ chuyển sang ô mới; nguồn ô thành MANUAL (lần tính lại sau không đổi ô của
- * dòng này); cảnh báo "không còn ô hợp lệ" của dòng được gỡ. Trả 200 kèm dòng; ghi
- * nhật ký kèm lý do và mã kế hoạch.
+ * Sửa ô đích của một dòng dỡ chưa phát hành trong kế hoạch Chờ duyệt hoặc Đã duyệt,
+ * kèm `version` và lý do. Sửa dòng không phát hành lệnh: dòng của kế hoạch Đã duyệt
+ * được phát hành ở lần duyệt lại. Ô giữ chỗ chuyển sang ô mới; nguồn ô thành MANUAL
+ * (lần tính lại sau không đổi ô của dòng này); cảnh báo "không còn ô hợp lệ" của dòng
+ * được gỡ. Trả 200 kèm dòng; ghi nhật ký kèm lý do và mã kế hoạch.
  *
  * Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422
  * ở `target`. Không có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404.
- * Kế hoạch không Chờ duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409
+ * Kế hoạch không Chờ duyệt hay Đã duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409
  * INVALID_TRANSITION. `version` cũ: 409 STALE_VERSION. Ô vừa bị giữ: 409 SLOT_TAKEN.
  * Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang tạm dừng:
  * 409 ORDER_BLOCKED.
@@ -1399,7 +1426,8 @@ export const retargetVesselPlanItem = <ThrowOnError extends boolean = false>(opt
  * coi như trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.
  *
  * Không có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404. Kế hoạch
- * không Chờ duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.
+ * không Chờ duyệt hay Đã duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409
+ * INVALID_TRANSITION.
  * Block không có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.
  */
 export const listPlanItemSlots = <ThrowOnError extends boolean = false>(options: Options<ListPlanItemSlotsData, ThrowOnError>): RequestResult<ListPlanItemSlotsResponses, unknown, ThrowOnError> => (options.client ?? client).get<ListPlanItemSlotsResponses, unknown, ThrowOnError>({
@@ -1418,8 +1446,8 @@ export const listPlanItemSlots = <ThrowOnError extends boolean = false>(options:
  * Đánh giá một mã ô gõ tay như một ô của bộ chọn ô dòng kế hoạch. Chỉ đọc.
  *
  * Mã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không
- * có kế hoạch hay lệnh của kế hoạch: 404. Kế hoạch không Chờ duyệt, hoặc dòng không
- * phải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.
+ * có kế hoạch hay lệnh của kế hoạch: 404. Kế hoạch không Chờ duyệt hay Đã duyệt, hoặc
+ * dòng không phải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.
  */
 export const checkPlanItemSlot = <ThrowOnError extends boolean = false>(options: Options<CheckPlanItemSlotData, ThrowOnError>): RequestResult<CheckPlanItemSlotResponses, unknown, ThrowOnError> => (options.client ?? client).get<CheckPlanItemSlotResponses, unknown, ThrowOnError>({
     security: [{

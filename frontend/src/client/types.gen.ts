@@ -4950,11 +4950,38 @@ export type UserRefOut = {
 };
 
 /**
+ * VesselPlanApproveOut
+ *
+ * Kết quả duyệt kế hoạch: chi tiết kế hoạch sau khi duyệt và hai con số.
+ */
+export type VesselPlanApproveOut = {
+    /**
+     * Kept Count
+     *
+     * Số dòng ở lại chưa phát hành (bị chặn kèm lý do, không có ô đích, hay lỗi khác); xem `issue` của từng dòng.
+     */
+    kept_count: number;
+    plan: VesselPlanDetailOut;
+    /**
+     * Released Count
+     *
+     * Số lệnh vừa phát hành ở lần duyệt này.
+     */
+    released_count: number;
+};
+
+/**
  * VesselPlanDetailOut
  *
  * Chi tiết kế hoạch tàu: phần đầu như dòng danh sách, kèm tóm tắt và các lệnh.
  */
 export type VesselPlanDetailOut = {
+    /**
+     * Approve Count
+     *
+     * Số dòng mà duyệt lúc này sẽ xét (lệnh chưa phát hành: Đang lập, Chờ duyệt); 0 khi kế hoạch không Chờ duyệt hay Đã duyệt.
+     */
+    approve_count: number;
     /**
      * Cancel Count
      *
@@ -5070,6 +5097,12 @@ export type VesselPlanItemOut = {
      * Nhãn loại lệnh, vd. "Dỡ tàu".
      */
     kind_label: string;
+    /**
+     * Rtg Code
+     *
+     * Mã RTG nhận lệnh, vd. RTG-07 (có sau khi duyệt phát hành lệnh); chưa gán thì null.
+     */
+    rtg_code: string | null;
     status: OrderStatus;
     /**
      * Status Label
@@ -7536,6 +7569,35 @@ export type GetVesselPlanResponses = {
 };
 
 export type GetVesselPlanResponse = GetVesselPlanResponses[keyof GetVesselPlanResponses];
+
+export type ApproveVesselPlanData = {
+    body?: never;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/vessel-plans/{code}/approve';
+};
+
+export type ApproveVesselPlanResponses = {
+    /**
+     * OK
+     */
+    200: VesselPlanApproveOut;
+};
+
+export type ApproveVesselPlanResponse = ApproveVesselPlanResponses[keyof ApproveVesselPlanResponses];
 
 export type CancelVesselPlanData = {
     body: PlanCancelIn;

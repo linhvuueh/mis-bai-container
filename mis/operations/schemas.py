@@ -1119,6 +1119,12 @@ class VesselPlanItemOut(Schema):
             "STALE_VERSION)."
         ),
     )
+    rtg_code: str | None = Field(
+        description=(
+            "Mã RTG nhận lệnh, vd. RTG-07 (có sau khi duyệt phát hành lệnh); chưa gán "
+            "thì null."
+        ),
+    )
 
 
 class VesselPlanSummaryOut(Schema):
@@ -1152,6 +1158,12 @@ class VesselPlanDetailOut(VesselPlanRowOut):
             "Số lệnh sẽ bị hủy nếu hủy kế hoạch lúc này (lệnh chưa bắt đầu: Đang lập, "
             "Chờ duyệt, Đã phát hành, Tạm dừng khi chưa làm); 0 khi kế hoạch không còn "
             "hủy được."
+        ),
+    )
+    approve_count: int = Field(
+        description=(
+            "Số dòng mà duyệt lúc này sẽ xét (lệnh chưa phát hành: Đang lập, Chờ "
+            "duyệt); 0 khi kế hoạch không Chờ duyệt hay Đã duyệt."
         ),
     )
 
@@ -1196,3 +1208,21 @@ class PlanCancelIn(Schema):
     # Không đặt ràng buộc ở schema: thiếu hay rỗng là 422 REASON_REQUIRED, quá dài là
     # 422 VALIDATION_ERROR ở `reason`, cả hai do services kiểm.
     reason: str | None = Field(None, description=REASON_DESCRIPTION)
+
+
+# ---------------------------------------------------------------------------
+# Duyệt kế hoạch tàu (story 6.4 phần A).
+# ---------------------------------------------------------------------------
+
+
+class VesselPlanApproveOut(Schema):
+    """Kết quả duyệt kế hoạch: chi tiết kế hoạch sau khi duyệt và hai con số."""
+
+    plan: VesselPlanDetailOut
+    released_count: int = Field(description="Số lệnh vừa phát hành ở lần duyệt này.")
+    kept_count: int = Field(
+        description=(
+            "Số dòng ở lại chưa phát hành (bị chặn kèm lý do, không có ô đích, hay lỗi "
+            "khác); xem `issue` của từng dòng."
+        ),
+    )

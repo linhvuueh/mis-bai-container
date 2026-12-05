@@ -7079,9 +7079,39 @@
         "title": "UserRefOut",
         "type": "object"
       },
+      "VesselPlanApproveOut": {
+        "description": "Kết quả duyệt kế hoạch: chi tiết kế hoạch sau khi duyệt và hai con số.",
+        "properties": {
+          "kept_count": {
+            "description": "Số dòng ở lại chưa phát hành (bị chặn kèm lý do, không có ô đích, hay lỗi khác); xem `issue` của từng dòng.",
+            "title": "Kept Count",
+            "type": "integer"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/VesselPlanDetailOut"
+          },
+          "released_count": {
+            "description": "Số lệnh vừa phát hành ở lần duyệt này.",
+            "title": "Released Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plan",
+          "released_count",
+          "kept_count"
+        ],
+        "title": "VesselPlanApproveOut",
+        "type": "object"
+      },
       "VesselPlanDetailOut": {
         "description": "Chi tiết kế hoạch tàu: phần đầu như dòng danh sách, kèm tóm tắt và các lệnh.",
         "properties": {
+          "approve_count": {
+            "description": "Số dòng mà duyệt lúc này sẽ xét (lệnh chưa phát hành: Đang lập, Chờ duyệt); 0 khi kế hoạch không Chờ duyệt hay Đã duyệt.",
+            "title": "Approve Count",
+            "type": "integer"
+          },
           "cancel_count": {
             "description": "Số lệnh sẽ bị hủy nếu hủy kế hoạch lúc này (lệnh chưa bắt đầu: Đang lập, Chờ duyệt, Đã phát hành, Tạm dừng khi chưa làm); 0 khi kế hoạch không còn hủy được.",
             "title": "Cancel Count",
@@ -7173,7 +7203,8 @@
           "fallback_used",
           "summary",
           "items",
-          "cancel_count"
+          "cancel_count",
+          "approve_count"
         ],
         "title": "VesselPlanDetailOut",
         "type": "object"
@@ -7231,6 +7262,18 @@
             "title": "Kind Label",
             "type": "string"
           },
+          "rtg_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã RTG nhận lệnh, vd. RTG-07 (có sau khi duyệt phát hành lệnh); chưa gán thì null.",
+            "title": "Rtg Code"
+          },
           "status": {
             "$ref": "#/components/schemas/OrderStatus"
           },
@@ -7278,7 +7321,8 @@
           "target",
           "target_source",
           "issue",
-          "version"
+          "version",
+          "rtg_code"
         ],
         "title": "VesselPlanItemOut",
         "type": "object"
@@ -11694,6 +11738,56 @@
         ]
       }
     },
+    "/api/vessel-plans/{code}/approve": {
+      "post": {
+        "description": "Duyệt kế hoạch Chờ duyệt: phát hành từng lệnh chưa phát hành, mỗi lệnh kiểm lại\nHC của ô đích, điều kiện xếp và bị đè; lệnh đạt tới cabin của RTG phụ trách block.\nDòng không đạt (hay chưa có ô đích, hay lệnh xếp có container chưa vào bãi hoặc bị\ngiữ, hay tựa lên một dòng ở lại) ở lại Chờ duyệt kèm lý do; các dòng khác vẫn phát\nhành. Kế hoạch sang Đã duyệt khi có lệnh phát hành; không lệnh nào phát hành thì vẫn\nChờ duyệt. Gọi lại trên kế hoạch Đã duyệt thì phát hành tiếp các dòng còn lại (sau\nkhi sửa dòng). Không cần lý do. Trả 200 kèm chi tiết kế hoạch, số lệnh vừa phát hành\nvà số dòng ở lại; ghi nhật ký.\n\nBắt buộc header `Idempotency-Key`. Không có kế hoạch: 404. Kế hoạch đang tạo gợi ý,\nđã hủy hoặc đã thay thế, hoặc không còn lệnh nào chờ phát hành: 409\nINVALID_TRANSITION.",
+        "operationId": "approve_vessel_plan",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VesselPlanApproveOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Approve Vessel Plan",
+        "tags": [
+          "vessel-plans"
+        ]
+      }
+    },
     "/api/vessel-plans/{code}/cancel": {
       "post": {
         "description": "Hủy kế hoạch Đang tạo gợi ý hoặc Chờ duyệt, kèm lý do. Các lệnh chưa bắt đầu\n(Đang lập, Chờ duyệt, Đã phát hành, Tạm dừng khi chưa làm) bị hủy và nhả ô giữ chỗ;\nlệnh Đang làm giữ nguyên. Trả 200 kèm chi tiết kế hoạch (Đã hủy); ghi nhật ký cho\nkế hoạch và từng lệnh kèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có kế\nhoạch: 404. Kế hoạch đã duyệt, đã hủy hoặc đã thay thế: 409 INVALID_TRANSITION.",
@@ -11756,7 +11850,7 @@
     },
     "/api/vessel-plans/{code}/items/{order_id}/retarget": {
       "post": {
-        "description": "Sửa ô đích của một dòng dỡ trong kế hoạch Chờ duyệt, kèm `version` và lý do. Ô\ngiữ chỗ chuyển sang ô mới; nguồn ô thành MANUAL (lần tính lại sau không đổi ô của\ndòng này); cảnh báo \"không còn ô hợp lệ\" của dòng được gỡ. Trả 200 kèm dòng; ghi\nnhật ký kèm lý do và mã kế hoạch.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422\nở `target`. Không có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404.\nKế hoạch không Chờ duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409\nINVALID_TRANSITION. `version` cũ: 409 STALE_VERSION. Ô vừa bị giữ: 409 SLOT_TAKEN.\nVi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang tạm dừng:\n409 ORDER_BLOCKED.",
+        "description": "Sửa ô đích của một dòng dỡ chưa phát hành trong kế hoạch Chờ duyệt hoặc Đã duyệt,\nkèm `version` và lý do. Sửa dòng không phát hành lệnh: dòng của kế hoạch Đã duyệt\nđược phát hành ở lần duyệt lại. Ô giữ chỗ chuyển sang ô mới; nguồn ô thành MANUAL\n(lần tính lại sau không đổi ô của dòng này); cảnh báo \"không còn ô hợp lệ\" của dòng\nđược gỡ. Trả 200 kèm dòng; ghi nhật ký kèm lý do và mã kế hoạch.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422\nở `target`. Không có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404.\nKế hoạch không Chờ duyệt hay Đã duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409\nINVALID_TRANSITION. `version` cũ: 409 STALE_VERSION. Ô vừa bị giữ: 409 SLOT_TAKEN.\nVi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang tạm dừng:\n409 ORDER_BLOCKED.",
         "operationId": "retarget_vessel_plan_item",
         "parameters": [
           {
@@ -11827,7 +11921,7 @@
     },
     "/api/vessel-plans/{code}/items/{order_id}/target-slots": {
       "get": {
-        "description": "Bộ chọn ô của dòng dỡ trong kế hoạch tàu: đánh giá mọi ô của một bay làm ô đích\nmới cho dòng (container còn trên tàu, không có ô nguồn). Ô giữ chỗ của chính lệnh\ncoi như trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.\n\nKhông có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404. Kế hoạch\nkhông Chờ duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.\nBlock không có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.",
+        "description": "Bộ chọn ô của dòng dỡ trong kế hoạch tàu: đánh giá mọi ô của một bay làm ô đích\nmới cho dòng (container còn trên tàu, không có ô nguồn). Ô giữ chỗ của chính lệnh\ncoi như trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.\n\nKhông có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404. Kế hoạch\nkhông Chờ duyệt hay Đã duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409\nINVALID_TRANSITION.\nBlock không có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.",
         "operationId": "list_plan_item_slots",
         "parameters": [
           {
@@ -11902,7 +11996,7 @@
     },
     "/api/vessel-plans/{code}/items/{order_id}/target-slots/check": {
       "get": {
-        "description": "Đánh giá một mã ô gõ tay như một ô của bộ chọn ô dòng kế hoạch. Chỉ đọc.\n\nMã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không\ncó kế hoạch hay lệnh của kế hoạch: 404. Kế hoạch không Chờ duyệt, hoặc dòng không\nphải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.",
+        "description": "Đánh giá một mã ô gõ tay như một ô của bộ chọn ô dòng kế hoạch. Chỉ đọc.\n\nMã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không\ncó kế hoạch hay lệnh của kế hoạch: 404. Kế hoạch không Chờ duyệt hay Đã duyệt, hoặc\ndòng không phải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.",
         "operationId": "check_plan_item_slot",
         "parameters": [
           {

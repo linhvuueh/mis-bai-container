@@ -59,6 +59,7 @@ from mis.operations.schemas import TransferSlotCheckQuery
 from mis.operations.schemas import TransferSlotOut
 from mis.operations.schemas import TransferSlotsOut
 from mis.operations.schemas import TransferSlotsQuery
+from mis.operations.schemas import VesselPlanApproveOut
 from mis.operations.schemas import VesselPlanDetailOut
 from mis.operations.schemas import VesselPlanItemOut
 from mis.operations.schemas import VesselPlanListQuery
@@ -78,6 +79,7 @@ if TYPE_CHECKING:
     from mis.operations.services import CabinActionResult
     from mis.operations.services import IncidentResult
     from mis.operations.services import InventoryCorrection
+    from mis.operations.services import PlanApproval
     from mis.operations.services import ShiftAssignmentView
     from mis.operations.services import VesselPlanDetail
     from mis.operations.services import VesselPlanItem
@@ -962,7 +964,8 @@ def correct_inventory(
 
 # ---------------------------------------------------------------------------
 # Kế hoạch tàu D3 (FR-14, AD-13; story 6.2 phần A): danh sách và chi tiết, chỉ Điều
-# độ/Quản trị (ma trận quyền). Sửa dòng, tính lại, hủy: story 6.3 (dưới); duyệt ở 6.4.
+# độ/Quản trị (ma trận quyền). Sửa dòng, tính lại, hủy: story 6.3 (dưới); duyệt: story
+# 6.4 (cuối).
 # ---------------------------------------------------------------------------
 
 
@@ -1031,7 +1034,8 @@ def list_plan_item_slots(
     coi như trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.
 
     Không có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404. Kế hoạch
-    không Chờ duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.
+    không Chờ duyệt hay Đã duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409
+    INVALID_TRANSITION.
     Block không có: 422 ở `block`. Bay ngoài block: 422 ở `bay`.
     """
     return services.list_plan_item_slots(code, order_id, query.block, query.bay)
@@ -1052,8 +1056,8 @@ def check_plan_item_slot(
     """Đánh giá một mã ô gõ tay như một ô của bộ chọn ô dòng kế hoạch. Chỉ đọc.
 
     Mã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không
-    có kế hoạch hay lệnh của kế hoạch: 404. Kế hoạch không Chờ duyệt, hoặc dòng không
-    phải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.
+    có kế hoạch hay lệnh của kế hoạch: 404. Kế hoạch không Chờ duyệt hay Đã duyệt, hoặc
+    dòng không phải lệnh dỡ Chờ duyệt: 409 INVALID_TRANSITION.
     """
     return services.check_plan_item_slot(code, order_id, query.slot)
 
@@ -1071,14 +1075,15 @@ def retarget_vessel_plan_item(
     idempotency_key: IdempotencyKeyHeader,
     payload: RetargetIn,
 ):
-    """Sửa ô đích của một dòng dỡ trong kế hoạch Chờ duyệt, kèm `version` và lý do. Ô
-    giữ chỗ chuyển sang ô mới; nguồn ô thành MANUAL (lần tính lại sau không đổi ô của
-    dòng này); cảnh báo "không còn ô hợp lệ" của dòng được gỡ. Trả 200 kèm dòng; ghi
-    nhật ký kèm lý do và mã kế hoạch.
+    """Sửa ô đích của một dòng dỡ chưa phát hành trong kế hoạch Chờ duyệt hoặc Đã duyệt,
+    kèm `version` và lý do. Sửa dòng không phát hành lệnh: dòng của kế hoạch Đã duyệt
+    được phát hành ở lần duyệt lại. Ô giữ chỗ chuyển sang ô mới; nguồn ô thành MANUAL
+    (lần tính lại sau không đổi ô của dòng này); cảnh báo "không còn ô hợp lệ" của dòng
+    được gỡ. Trả 200 kèm dòng; ghi nhật ký kèm lý do và mã kế hoạch.
 
     Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422
     ở `target`. Không có kế hoạch, không có lệnh, hoặc lệnh không thuộc kế hoạch: 404.
-    Kế hoạch không Chờ duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409
+    Kế hoạch không Chờ duyệt hay Đã duyệt, hoặc dòng không phải lệnh dỡ Chờ duyệt: 409
     INVALID_TRANSITION. `version` cũ: 409 STALE_VERSION. Ô vừa bị giữ: 409 SLOT_TAKEN.
     Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang tạm dừng:
     409 ORDER_BLOCKED.
@@ -1168,5 +1173,54 @@ def cancel_vessel_plan(
         user_actor(request.user),
         code,
         payload.reason,
+    )
+    return Status(reply.status, reply.body)
+
+
+# ---------------------------------------------------------------------------
+# Duyệt kế hoạch tàu (FR-14, AD-13, NFR-08; story 6.4 phần A): chỉ Điều độ/Quản trị
+# (ma trận quyền), bắt buộc `Idempotency-Key`.
+# ---------------------------------------------------------------------------
+
+
+def _plan_approve_body(approval: PlanApproval) -> dict[str, Any]:
+    """Body JSON của `VesselPlanApproveOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return VesselPlanApproveOut(
+        plan=VesselPlanDetailOut.model_validate(approval.detail),
+        released_count=approval.released_count,
+        kept_count=approval.kept_count,
+    ).model_dump(mode="json")
+
+
+@router.post(
+    "/vessel-plans/{code}/approve",
+    response=VesselPlanApproveOut,
+    operation_id="approve_vessel_plan",
+    tags=["vessel-plans"],
+)
+def approve_vessel_plan(request, code: str, idempotency_key: IdempotencyKeyHeader):
+    """Duyệt kế hoạch Chờ duyệt: phát hành từng lệnh chưa phát hành, mỗi lệnh kiểm lại
+    HC của ô đích, điều kiện xếp và bị đè; lệnh đạt tới cabin của RTG phụ trách block.
+    Dòng không đạt (hay chưa có ô đích, hay lệnh xếp có container chưa vào bãi hoặc bị
+    giữ, hay tựa lên một dòng ở lại) ở lại Chờ duyệt kèm lý do; các dòng khác vẫn phát
+    hành. Kế hoạch sang Đã duyệt khi có lệnh phát hành; không lệnh nào phát hành thì vẫn
+    Chờ duyệt. Gọi lại trên kế hoạch Đã duyệt thì phát hành tiếp các dòng còn lại (sau
+    khi sửa dòng). Không cần lý do. Trả 200 kèm chi tiết kế hoạch, số lệnh vừa phát hành
+    và số dòng ở lại; ghi nhật ký.
+
+    Bắt buộc header `Idempotency-Key`. Không có kế hoạch: 404. Kế hoạch đang tạo gợi ý,
+    đã hủy hoặc đã thay thế, hoặc không còn lệnh nào chờ phát hành: 409
+    INVALID_TRANSITION.
+    """
+    reply = services.approve_vessel_plan.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            None,
+            target=services.vessel_plan_id(code),
+            body=_plan_approve_body,
+        ),
+        user_actor(request.user),
+        code,
     )
     return Status(reply.status, reply.body)

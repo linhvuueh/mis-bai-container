@@ -21,6 +21,7 @@ from mis.audit.rules.events import YardExit
 from mis.catalog.models import Equipment
 from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_equipment
+from mis.catalog.tests.factories import create_vessel_visit
 from mis.common.actors import SYSTEM
 from mis.common.actors import user_actor
 from mis.common.errors import ErrorCode
@@ -46,6 +47,8 @@ from mis.operations.tests.orders import run
 from mis.operations.tests.orders import suspend
 from mis.operations.tests.orders import unsuspend
 from mis.operations.tests.orders import view
+from mis.operations.tests.plans import make_plan
+from mis.operations.tests.plans import plan_orders
 from mis.yard import services as yard_services
 
 if TYPE_CHECKING:
@@ -226,6 +229,34 @@ def test_eligible_load_order_releases(actor):
     order = create(actor, box, None, kind=OrderKind.LOAD).order
 
     assert release(actor, order).released is True
+
+
+def test_load_order_of_a_container_not_in_the_yard_is_held(actor):
+    """Story 6.4: lệnh `LOAD` mà container chưa vào bãi (đã thông quan, đủ điều kiện
+    xếp) không phát hành: `HELD` kèm `NOT_IN_YARD`, trước khi xét điều kiện xếp."""
+    voyage = create_vessel_visit("SONGHAU", "2611W")
+    box = create_container(
+        container_number(1),
+        vessel_visit=voyage,
+        vgm_kg=20_000,
+        seal_no="SL-01",
+        customs_status="CLEARED",
+    )
+    [order] = plan_orders(make_plan(voyage, [], load=[box]))
+    # Bỏ lý do lúc tạo: kiểm phát hành tự kiểm lại container đã vào bãi chưa.
+    WorkOrder.objects.filter(pk=order.pk).update(blocked_reason={})
+
+    outcome = services.release_order(actor, order.pk, order.version)
+
+    assert outcome.released is False
+    assert outcome.order.status is OrderStatus.PENDING_APPROVAL
+    blocked = outcome.order.blocked_reason
+    assert blocked.code is ReasonCode.HELD
+    assert blocked.root == order.pk
+    assert [item["code"] for item in blocked.params["held_reasons"]] == [
+        "NOT_IN_YARD",
+    ]
+    assert last_action(order.pk).action == "WORK_ORDER_BLOCK"
 
 
 def test_yard_out_needs_delivery_eligibility(actor):

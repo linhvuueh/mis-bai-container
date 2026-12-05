@@ -281,7 +281,9 @@ def test_io_retarget_of_a_computing_plan_is_refused(voyage, admin):
 
     body = refused(retarget_item(admin, plan, row), ErrorCode.INVALID_TRANSITION)
 
-    assert body["message"] == "Chỉ sửa được dòng của kế hoạch đang chờ duyệt."
+    assert body["message"] == (
+        "Chỉ sửa được dòng của kế hoạch đang chờ duyệt hoặc đã duyệt."
+    )
     assert written() == before
 
 

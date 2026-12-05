@@ -63,6 +63,7 @@ DETAIL_FIELDS = ROW_FIELDS | {
     "summary",
     "items",
     "cancel_count",
+    "approve_count",
 }
 ITEM_FIELDS = {
     "id",
@@ -76,6 +77,7 @@ ITEM_FIELDS = {
     "target_source",
     "issue",
     "version",
+    "rtg_code",
 }
 OTHER_ROLES = [Role.MANAGER, Role.GATE, Role.RTG_OPERATOR, Role.CUSTOMER]
 
@@ -195,6 +197,7 @@ def test_detail_lists_each_order_with_target_source_issue_and_summary(voyage):
     assert body["code"] == plan.code
     assert body["job_deadline"] is None
     assert body["fallback_used"] is True
+    assert body["approve_count"] == 3  # noqa: PLR2004
     assert body["summary"] == {
         "order_count": 3,
         "edited_count": 0,
@@ -230,6 +233,7 @@ def test_detail_lists_each_order_with_target_source_issue_and_summary(voyage):
         "target_source": "FALLBACK",
         "issue": None,
         "version": first.version,
+        "rtg_code": None,
     }
     last = body["items"][-1]
     assert (last["kind"], last["target"], last["target_source"]) == ("LOAD", None, None)

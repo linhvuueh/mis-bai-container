@@ -18,7 +18,10 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    mọi WorkOrder của kế hoạch (id tăng), rồi dòng OptimizationJob, rồi block và dòng
    Container theo từng dòng của kế hoạch. Sửa dòng, tính lại, hủy kế hoạch (story 6.3
    phần A) khóa VesselPlan, rồi WorkOrder (id tăng), rồi block và dòng Container
-   (`yard.lock_containers_blocks` cho cả lô dòng tính lại / lệnh bị hủy);
+   (`yard.lock_containers_blocks` cho cả lô dòng tính lại / lệnh bị hủy). Duyệt kế
+   hoạch (story 6.4 phần A) khóa cùng thứ tự cho cả lô dòng chưa phát hành, rồi phát
+   hành từng dòng qua `release_core` (khóa lại các block và dòng Container đã giữ thì
+   không chờ; chọn RTG khóa Equipment `FOR SHARE`, bước 4);
 1b'. khóa dòng TruckVisit của `gate` (`select_for_update`; story 5.4 phần A): trước
    khóa dòng WorkOrder. Xác nhận gate-in (`gate.services.confirm_gate_in_core`) khóa
    lượt rồi khóa các ảnh GatePhoto của lượt, rồi mới tạo lệnh cổng; áp dụng job

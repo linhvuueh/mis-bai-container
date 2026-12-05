@@ -233,6 +233,7 @@ def test_current_rows():
         "retarget_vessel_plan_item": frozenset({Role.DISPATCHER_ADMIN}),
         "recompute_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
         "cancel_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
+        "approve_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -988,6 +989,13 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "post",
         "/api/vessel-plans/KH-999999/cancel",
         {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Duyệt kế hoạch (story 6.4 phần A): không gửi Idempotency-Key: 422, không ghi gì.
+    "approve_vessel_plan": (
+        "post",
+        "/api/vessel-plans/KH-999999/approve",
+        None,
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
 }
