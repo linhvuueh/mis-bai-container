@@ -2615,6 +2615,17 @@
             "title": "Load Eligible",
             "type": "boolean"
           },
+          "load_order": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoadOrderOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lệnh xếp tàu còn hoạt động mới nhất của lượt (chưa DONE/CANCELLED); không có thì null."
+          },
           "number": {
             "description": "Số container dạng lưu: liền, chữ hoa.",
             "title": "Number",
@@ -4682,6 +4693,47 @@
           "lane_code"
         ],
         "title": "LaneSelectIn",
+        "type": "object"
+      },
+      "LoadOrderOut": {
+        "description": "Lệnh xếp tàu còn hoạt động mới nhất của lượt (story 6.5 phần A).",
+        "properties": {
+          "code": {
+            "description": "Mã lệnh, vd. L-0931.",
+            "title": "Code",
+            "type": "string"
+          },
+          "held": {
+            "description": "Lệnh chưa phát hành đang bị giữ (chờ container vào bãi hoặc đủ điều kiện xếp); tự phát hành khi hết vướng nếu kế hoạch đã duyệt.",
+            "title": "Held",
+            "type": "boolean"
+          },
+          "reasons": {
+            "description": "Các câu lý do (giữ, bị chặn, tạm dừng), vd. `Container chưa vào bãi.`; rỗng khi không có.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "status": {
+            "$ref": "#/components/schemas/OrderStatus",
+            "description": "Trạng thái hiện tại của lệnh LOAD mới nhất còn hoạt động; bất kỳ trạng thái nào chưa kết thúc (chưa DONE/CANCELLED)."
+          },
+          "status_label": {
+            "description": "Nhãn tiếng Việt của trạng thái.",
+            "title": "Status Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "status",
+          "status_label",
+          "held",
+          "reasons"
+        ],
+        "title": "LoadOrderOut",
         "type": "object"
       },
       "MeOut": {

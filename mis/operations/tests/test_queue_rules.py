@@ -17,6 +17,7 @@ from mis.operations.rules.queue import duration_text
 from mis.operations.rules.queue import issue_text
 from mis.operations.rules.queue import order_queue
 from mis.operations.rules.queue import priority_of
+from mis.operations.rules.queue import reason_sentences
 from mis.operations.rules.queue import reason_text
 from mis.operations.rules.work_order import KIND_LABELS
 from mis.operations.rules.work_order import OrderKind
@@ -409,3 +410,37 @@ def test_a_sentence_with_and_without_a_period_is_one_sentence():
 
     assert issue_text(with_period, [without]) == "Sai khu."
     assert issue_text(None, [without]) == "Sai khu."
+
+
+def test_reason_sentences_split_held_reasons_one_sentence_each():
+    """Story 6.5 phần A (D7): mục `HELD` tách thành từng câu của `held_reasons`, các
+    lý do khác một câu mỗi mục; câu trùng bị bỏ, rỗng khi không có lý do."""
+    held = Reason(
+        code=ReasonCode.HELD,
+        params={
+            "held_reasons": [
+                {"code": "NOT_CLEARED", "message": "Chưa thông quan"},
+                {"code": "VGM_MISSING", "message": "Thiếu VGM."},
+            ],
+        },
+    )
+
+    assert reason_sentences(held, [cascade(7, "L-0931")]) == [
+        "Chưa thông quan.",
+        "Thiếu VGM.",
+        "Chờ lệnh L-0931.",
+    ]
+    assert reason_sentences(None, [cascade(7, "L-0931"), cascade(7, "L-0931")]) == [
+        "Chờ lệnh L-0931.",
+    ]
+    assert reason_sentences(None, []) == []
+    bare = Reason(code=ReasonCode.HELD, params={"message": "Bị giữ"})
+    assert reason_sentences(bare, []) == ["Bị giữ."]
+
+
+def test_reason_sentences_accept_a_str_code():
+    held = Reason(
+        code="HELD",
+        params={"held_reasons": [{"code": "NOT_IN_YARD", "message": "Chưa vào bãi."}]},
+    )
+    assert reason_sentences(held, []) == ["Chưa vào bãi."]

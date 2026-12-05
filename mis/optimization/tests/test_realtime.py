@@ -3,8 +3,8 @@ phối theo `subject_kind` và lệnh `manage.py worker_realtime`.
 
 Phủ: một vòng `--once` làm đủ bốn việc (đánh dấu `EXPIRED`, ghi gợi ý tính sẵn, áp dụng,
 heartbeat có trên `/api/health`); bước lỗi hay job lỗi không chặn bước sau và vòng sau;
-mỗi tiến trình chỉ tính sẵn mỗi job một lần; heartbeat theo nhịp; setting không dương;
-SIGTERM; không nhận BackgroundTask.
+mỗi tiến trình chỉ tính sẵn mỗi job một lần; heartbeat theo nhịp; bước quét lỗi; setting
+không dương; SIGTERM; không nhận BackgroundTask.
 
 Ca dùng bảng điều phối thật dùng `operations.services.apply_job` (chủ thể `ORDER`, đăng
 ký ở `operations/apps.py`). Ca kiểm cơ chế của vòng thay bảng điều phối bằng `Applier`
@@ -553,15 +553,56 @@ def test_heartbeat_is_written_in_the_loop_every_heartbeat_interval(
     assert loop.cycle().beat is True
 
 
+def test_a_failing_sweep_is_recorded_and_the_loop_goes_on(
+    blocks,
+    fake_registry,
+    monkeypatch,
+    settings,
+    caplog,
+):
+    """Story 6.5 phần A: bước quét lỗi được ghi vào `sweep_failed`, heartbeat vẫn
+    ghi (chạy trước bước quét), vòng sau vẫn chạy; tới hạn lại thì quét lại."""
+    calls: list[str] = []
+
+    def broken() -> int:
+        calls.append("broken")
+        msg = "quét hỏng"
+        raise RuntimeError(msg)
+
+    settings.MIS_TEST_SWEEP_SECONDS = 60
+    monkeypatch.setattr(realtime, "_SWEEPS", {})
+    realtime.register_sweep("broken", broken, "MIS_TEST_SWEEP_SECONDS")
+    loop = _loop()
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        first = loop.cycle()
+        second = loop.cycle()
+
+    assert first.sweep_failed == ["broken"]
+    assert first.swept == {}
+    assert first.beat is True
+    assert first.step_errors == 0
+    # Chưa tới hạn: vòng sau không quét lại, nhưng vẫn chạy.
+    assert second.sweep_failed == []
+    assert calls == ["broken"]
+    assert "bước quét broken lỗi" in caplog.text
+    loop.next_sweep["broken"] -= settings.MIS_TEST_SWEEP_SECONDS
+    assert loop.cycle().sweep_failed == ["broken"]
+    assert calls == ["broken", "broken"]
+
+
 def test_run_refuses_non_positive_settings(settings):
     settings.MIS_REALTIME_POLL_SECONDS = 0
     settings.MIS_JOB_APPLY_LEASE_SECONDS = -1
+    # Setting chu kỳ của bước quét đã đăng ký (`operations`, story 6.5 phần A).
+    settings.MIS_HELD_RELEASE_SWEEP_SECONDS = 0
 
     with pytest.raises(ImproperlyConfigured) as caught:
         realtime.run(once=True)
 
     assert "MIS_REALTIME_POLL_SECONDS" in str(caught.value)
     assert "MIS_JOB_APPLY_LEASE_SECONDS" in str(caught.value)
+    assert "MIS_HELD_RELEASE_SWEEP_SECONDS" in str(caught.value)
     assert not WorkerHeartbeat.objects.exists()
 
 

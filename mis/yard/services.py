@@ -1141,6 +1141,30 @@ def clear_leaving(order_id: int, container_id: int) -> None:
     ).update(leaving_order_id=None)
 
 
+def leaving_order_of(container_id: int) -> int | None:
+    """Lệnh đang đánh dấu lấy đi trên claim `OCCUPIED` của lượt (`leaving_order_id`);
+    None khi chưa có ai đánh dấu hoặc lượt không nằm trong bãi. Chỉ đọc; bên gọi cần
+    kết luận đứng vững thì đã khóa block của claim và dòng Container (story 6.5 phần A:
+    lệnh xếp tàu bị giữ gắn vào claim nguồn khi container vừa vào bãi)."""
+    claim = _occupied_claim(container_id)
+    return None if claim is None else claim.leaving_order_id
+
+
+def leaving_orders(container_ids: Iterable[int]) -> dict[int, int | None]:
+    """Như `leaving_order_of` cho nhiều lượt trong một truy vấn: `{container_id:
+    leaving_order_id hoặc None}` cho các lượt có claim `OCCUPIED`; lượt không nằm trong
+    bãi thì vắng mặt. Danh sách rỗng thì không truy vấn. Chỉ đọc."""
+    ids = list(container_ids)
+    if not ids:
+        return {}
+    return dict(
+        SlotClaim.objects.filter(
+            container_id__in=ids,
+            kind=hc.ClaimKind.OCCUPIED.value,
+        ).values_list("container_id", "leaving_order_id"),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Kiểm lúc phát hành lệnh và block bận (story 4.2 phần B, qua `operations`). Chỉ đọc.
 # ---------------------------------------------------------------------------

@@ -524,6 +524,8 @@ class ContainerVisit:
     held_reasons: tuple[HoldReason, ...]
     open_alerts: tuple[containers_services.OpenAlert, ...]
     events: list[audit_services.ContainerEvent]
+    # Lệnh xếp tàu còn hoạt động mới nhất của lượt (story 6.5 phần A); không có: None.
+    load_order: operations_services.LoadOrderSummary | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -596,7 +598,9 @@ def list_containers(  # noqa: PLR0913 (bộ lọc của danh sách, gọi bằng
 
 def get_container(number: str) -> ContainerLookup:
     """Mọi lượt của một số container cho GET /api/containers/{number}, lượt mới nhất
-    trước, mỗi lượt kèm ô hiện tại và vòng đời (mọi OperationEvent theo `id`).
+    trước, mỗi lượt kèm ô hiện tại, vòng đời (mọi OperationEvent theo `id`) và lệnh
+    xếp tàu còn hoạt động mới nhất (`operations.services.load_order_summaries`, story
+    6.5 phần A: bị giữ hay không, kèm câu lý do).
 
     `number` chuẩn hóa qua `containers.rules.iso6346` (nhận khoảng trắng, chữ thường);
     sai mẫu hoặc sai chữ số kiểm tra thì 422 `VALIDATION_ERROR` ở trường `number`, chưa
@@ -613,6 +617,7 @@ def get_container(number: str) -> ContainerLookup:
         ids = [visit.id for visit in visits]
         slots = yard_services.occupied_slots(ids)
         events = audit_services.events_for_containers(ids)
+        load_orders = operations_services.load_order_summaries(ids)
     return ContainerLookup(
         number=normalized,
         number_display=iso6346.format_number_display(normalized),
@@ -639,6 +644,7 @@ def get_container(number: str) -> ContainerLookup:
                 held_reasons=visit.held_reasons,
                 open_alerts=visit.open_alerts,
                 events=events.get(visit.id, []),
+                load_order=load_orders.get(visit.id),
             )
             for visit in visits
         ],

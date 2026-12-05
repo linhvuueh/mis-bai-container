@@ -38,3 +38,9 @@ class OperationsConfig(AppConfig):
                 apply=services.apply_vessel_plan_job,
             ),
         )
+        # Story 6.5 phần A: quét định kỳ lệnh xếp tàu bị giữ đã hết vướng.
+        realtime.register_sweep(
+            services.HELD_LOADS_SWEEP,
+            services.sweep_held_loads,
+            "MIS_HELD_RELEASE_SWEEP_SECONDS",
+        )

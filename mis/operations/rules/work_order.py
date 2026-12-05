@@ -501,14 +501,15 @@ def direct_transition_error(
 ORDER_WAITING_MESSAGE = "Chờ lệnh {code} hoàn thành trước."
 # 409 `INVALID_TRANSITION`: RTG đang làm một lệnh khác (mỗi RTG một lệnh Đang làm).
 RTG_BUSY_MESSAGE = "{rtg} đang làm lệnh {code}. Hoàn thành lệnh đó trước."
-# 409 `INVALID_TRANSITION`: loại lệnh chưa hoàn thành được ở cabin.
+# 409 `INVALID_TRANSITION`: loại lệnh chưa hoàn thành được ở cabin; `{kinds}` là nhãn
+# các loại trong `COMPLETABLE_KINDS` (`complete_kind_error` dựng, theo thứ tự `OrderKind`).
 COMPLETE_KIND_UNSUPPORTED = (
-    "Lệnh {kind} chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời container, Hạ "
-    "bãi, Đảo chuyển, Lấy ra và Dỡ tàu."
+    "Lệnh {kind} chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh {kinds}."
 )
 # Loại lệnh hoàn thành được ở cabin: dời container (Epic 4), hạ bãi từ cổng (story 5.4
 # phần A), đảo chuyển (story 5.6 phần A), lấy ra cho xe lấy hàng (story 5.7 phần A), dỡ
-# tàu (story 6.4 phần A). Xếp tàu: story 6.5.
+# tàu (story 6.4 phần A), xếp tàu (story 6.5 phần A). Từ story 6.5 mọi loại lệnh đều
+# hoàn thành được; câu 409 ở trên giữ cho loại lệnh thêm sau này.
 COMPLETABLE_KINDS: frozenset[OrderKind] = frozenset(
     {
         OrderKind.TRANSFER,
@@ -516,6 +517,7 @@ COMPLETABLE_KINDS: frozenset[OrderKind] = frozenset(
         OrderKind.RESHUFFLE,
         OrderKind.YARD_OUT,
         OrderKind.DISCHARGE,
+        OrderKind.LOAD,
     },
 )
 # Trạng thái của lệnh hiện ở cabin (R1).
@@ -577,7 +579,11 @@ def complete_kind_error(kind: OrderKind) -> str | None:
     kind = OrderKind(kind)
     if kind in COMPLETABLE_KINDS:
         return None
-    return COMPLETE_KIND_UNSUPPORTED.format(kind=kind.label)
+    labels = [item.label for item in OrderKind if item in COMPLETABLE_KINDS]
+    kinds = (
+        f"{', '.join(labels[:-1])} và {labels[-1]}" if len(labels) > 1 else "".join(labels)
+    )
+    return COMPLETE_KIND_UNSUPPORTED.format(kind=kind.label, kinds=kinds)
 
 
 def cabin_current_index(

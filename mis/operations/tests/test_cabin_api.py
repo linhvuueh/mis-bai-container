@@ -42,6 +42,7 @@ from mis.operations import services
 from mis.operations.models import OrderDependency
 from mis.operations.models import ShiftAssignment
 from mis.operations.models import WorkOrder
+from mis.operations.rules import work_order as work_order_rules
 from mis.operations.rules.work_order import CabinGuard
 from mis.operations.rules.work_order import CabinOutcome
 from mis.operations.rules.work_order import OrderKind
@@ -807,8 +808,14 @@ def test_reshuffle_completes_at_the_cabin_with_a_move_event(operator, actor, rtg
     assert_claims_match_orders()
 
 
-def test_unsupported_kind_does_not_complete_at_the_cabin(operator, actor):
-    """Loại ngoài `COMPLETABLE_KINDS` (vd. Xếp tàu): 409, không ghi gì."""
+def test_unsupported_kind_does_not_complete_at_the_cabin(operator, actor, monkeypatch):
+    """Loại ngoài `COMPLETABLE_KINDS`: 409, không ghi gì. Từ story 6.5 mọi loại đều
+    hoàn thành được, nên test bỏ Xếp tàu khỏi tập để thử câu 409."""
+    monkeypatch.setattr(
+        work_order_rules,
+        "COMPLETABLE_KINDS",
+        work_order_rules.COMPLETABLE_KINDS - {OrderKind.LOAD},
+    )
     client, _ = operator
     box = placed(1, "F5-31-2-1", seal_no="SL-01", customs_status="CLEARED")
     order = move_to(actor, create(actor, box, None, OrderKind.LOAD).order, RELEASED)
@@ -818,8 +825,8 @@ def test_unsupported_kind_does_not_complete_at_the_cabin(operator, actor):
     body = refused(act(client, order, "complete"), ErrorCode.INVALID_TRANSITION)
 
     assert body["message"] == (
-        "Lệnh Xếp tàu chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời "
-        "container, Hạ bãi, Đảo chuyển, Lấy ra và Dỡ tàu."
+        "Lệnh Xếp tàu chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dỡ tàu, "
+        "Hạ bãi, Lấy ra, Đảo chuyển và Dời container."
     )
     assert written() == before
 

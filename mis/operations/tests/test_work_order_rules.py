@@ -9,6 +9,7 @@ import itertools
 import pytest
 
 from mis.catalog.rules.equipment import EquipmentStatus
+from mis.operations.rules import work_order as work_order_rules
 from mis.operations.rules.work_order import ACTIVE
 from mis.operations.rules.work_order import HOLDS_TARGET
 from mis.operations.rules.work_order import LEAVING_KINDS
@@ -286,22 +287,31 @@ def test_complete_only_from_in_progress():
 
 
 @pytest.mark.parametrize("kind", list(OrderKind), ids=str)
-def test_only_supported_kinds_complete_at_the_cabin(kind):
-    error = complete_kind_error(kind)
+def test_every_kind_completes_at_the_cabin(kind):
+    """Story 6.5 phần A: thêm Xếp tàu, nay mọi loại lệnh hoàn thành được ở cabin."""
+    assert complete_kind_error(kind) is None
 
-    if kind in {
-        OrderKind.TRANSFER,
-        OrderKind.YARD_IN,
-        OrderKind.RESHUFFLE,
-        OrderKind.YARD_OUT,
-        OrderKind.DISCHARGE,
-    }:
-        assert error is None
-    else:
-        assert error == (
-            f"Lệnh {kind.label} chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh "
-            "Dời container, Hạ bãi, Đảo chuyển, Lấy ra và Dỡ tàu."
-        )
+
+def test_a_kind_outside_completable_kinds_gets_the_unsupported_message(monkeypatch):
+    """Câu 409 giữ cho loại lệnh thêm sau này (thử bằng cách bỏ Xếp tàu khỏi tập)."""
+    monkeypatch.setattr(
+        work_order_rules,
+        "COMPLETABLE_KINDS",
+        work_order_rules.COMPLETABLE_KINDS - {OrderKind.LOAD},
+    )
+
+    assert complete_kind_error(OrderKind.LOAD) == (
+        "Lệnh Xếp tàu chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dỡ tàu, "
+        "Hạ bãi, Lấy ra, Đảo chuyển và Dời container."
+    )
+    monkeypatch.setattr(
+        work_order_rules,
+        "COMPLETABLE_KINDS",
+        frozenset({OrderKind.TRANSFER}),
+    )
+    assert complete_kind_error(OrderKind.LOAD) == (
+        "Lệnh Xếp tàu chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời container."
+    )
 
 
 def test_direct_transition_out_of_suspended_only_cancels():

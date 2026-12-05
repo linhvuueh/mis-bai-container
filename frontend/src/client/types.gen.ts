@@ -1821,6 +1821,10 @@ export type ContainerVisitOut = {
      */
     load_eligible: boolean;
     /**
+     * Lệnh xếp tàu còn hoạt động mới nhất của lượt (chưa DONE/CANCELLED); không có thì null.
+     */
+    load_order?: LoadOrderOut | null;
+    /**
      * Number
      *
      * Số container dạng lưu: liền, chữ hoa.
@@ -3287,6 +3291,42 @@ export type LaneSelectIn = {
      * Mã làn, vd. `IN-3`, `OUT-1`. Bỏ khoảng trắng đầu/cuối, không phân biệt hoa thường (`in-3` như `IN-3`). Rỗng hoặc không có làn này: 422 VALIDATION_ERROR ở `lane_code`, làn đang chọn giữ nguyên.
      */
     lane_code: string;
+};
+
+/**
+ * LoadOrderOut
+ *
+ * Lệnh xếp tàu còn hoạt động mới nhất của lượt (story 6.5 phần A).
+ */
+export type LoadOrderOut = {
+    /**
+     * Code
+     *
+     * Mã lệnh, vd. L-0931.
+     */
+    code: string;
+    /**
+     * Held
+     *
+     * Lệnh chưa phát hành đang bị giữ (chờ container vào bãi hoặc đủ điều kiện xếp); tự phát hành khi hết vướng nếu kế hoạch đã duyệt.
+     */
+    held: boolean;
+    /**
+     * Reasons
+     *
+     * Các câu lý do (giữ, bị chặn, tạm dừng), vd. `Container chưa vào bãi.`; rỗng khi không có.
+     */
+    reasons: Array<string>;
+    /**
+     * Trạng thái hiện tại của lệnh LOAD mới nhất còn hoạt động; bất kỳ trạng thái nào chưa kết thúc (chưa DONE/CANCELLED).
+     */
+    status: OrderStatus;
+    /**
+     * Status Label
+     *
+     * Nhãn tiếng Việt của trạng thái.
+     */
+    status_label: string;
 };
 
 /**

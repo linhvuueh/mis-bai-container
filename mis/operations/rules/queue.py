@@ -328,6 +328,29 @@ def issue_text(blocked: Reason | None, suspended: Sequence[Reason]) -> str | Non
     return " ".join(texts) if texts else None
 
 
+def reason_sentences(blocked: Reason | None, suspended: Sequence[Reason]) -> list[str]:
+    """Các câu lý do của một lệnh, từng câu một (D7, tóm tắt lệnh xếp; story 6.5 phần
+    A): như `issue_text` nhưng không nối, và mục `HELD` tách thành từng câu của
+    `held_reasons` (vd. "Container chưa vào bãi.", lý do hải quan). Câu chuẩn hóa kết
+    thúc bằng dấu chấm, bỏ câu trùng; rỗng khi không có lý do."""
+    reasons = ([] if blocked is None else [blocked]) + list(suspended)
+    texts: list[str] = []
+    for reason in reasons:
+        parts = [reason_text(reason)]
+        if ReasonCode(reason.code) is ReasonCode.HELD:
+            held = [
+                str(entry.get("message") or "").strip()
+                for entry in reason.params.get("held_reasons") or ()
+                if isinstance(entry, Mapping)
+            ]
+            parts = [message for message in held if message] or parts
+        for part in parts:
+            text = _sentence(part.strip())
+            if text not in texts:
+                texts.append(text)
+    return texts
+
+
 def attention_text(attention: Attention) -> str:
     """Câu lý do của một mục "Cần xử lý" (story 4.7): các lý do của mục (lý do quyết
     định hành động đứng đầu) nối như `issue_text`; mục `NO_RTG` là "Lệnh chưa có

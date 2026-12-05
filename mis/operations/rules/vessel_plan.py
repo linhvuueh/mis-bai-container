@@ -15,6 +15,7 @@ Python thuần: không import django.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import StrEnum
 
 from mis.common.rules.reason import REASON_MAX_LENGTH
@@ -112,6 +113,17 @@ def held_reason(order_id: int, items: list[tuple[str, str]]) -> Reason:
 def not_in_yard_reason(order_id: int) -> Reason:
     """Mục `HELD` kèm `NOT_IN_YARD` "Container chưa vào bãi." của lệnh `order_id`."""
     return held_reason(order_id, [(NOT_IN_YARD_CODE, NOT_IN_YARD_MESSAGE)])
+
+
+def is_not_in_yard(reason: Reason | None) -> bool:
+    """Lý do là mục `HELD` có `NOT_IN_YARD` trong `held_reasons` (lệnh `LOAD` chờ
+    container vào bãi; story 6.5 phần A, quét định kỳ của `worker-realtime`)."""
+    if reason is None or ReasonCode(reason.code) is not ReasonCode.HELD:
+        return False
+    return any(
+        isinstance(item, Mapping) and item.get("code") == NOT_IN_YARD_CODE
+        for item in reason.params.get("held_reasons") or ()
+    )
 
 
 # ---------------------------------------------------------------------------

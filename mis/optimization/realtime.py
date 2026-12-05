@@ -15,7 +15,14 @@ vòng, mỗi bước một transaction ngắn riêng (vỏ `@entrypoint`):
    chủ thể, một transaction mỗi job);
 5. ghi heartbeat `worker-realtime` (`common.worker.beat`) ít nhất mỗi
    `MIS_WORKER_HEARTBEAT_SECONDS`, ngay trong vòng (không có thread nhịp): vòng treo thì
-   heartbeat cũ đi và `/api/health` báo `STALE`.
+   heartbeat cũ đi và `/api/health` báo `STALE`. Ghi trước bước quét: bước quét chậm
+   không làm heartbeat trễ;
+6. quét định kỳ (story 6.5 phần A): mỗi hàm module chủ thể đăng ký (`register_sweep`)
+   chạy khi tới hạn, mỗi `settings.<interval_setting>` giây của bước đó (đọc lại mỗi
+   lần tới hạn) theo đồng hồ đơn điệu (lần đầu ngay vòng đầu). `operations` đăng ký
+   bước phát hành lệnh xếp tàu bị giữ đã hết vướng (`MIS_HELD_RELEASE_SWEEP_SECONDS`;
+   lưới an toàn của phản ứng gắn vào thao tác gốc). Hàm tự mở transaction (vỏ
+   `@entrypoint`), trả số việc đã làm để ghi log; hàm lỗi thì ghi log, đi tiếp.
 Một bước hay một job lỗi thì ghi log (`logger.exception`), bỏ kết nối có thể đã hỏng,
 rồi đi tiếp; vòng không chết. Job áp dụng lỗi đã rollback (`applied_at` vẫn rỗng): vòng
 sau nhận lại khi quyền áp dụng hết hạn.
@@ -25,7 +32,8 @@ sau nhận lại khi quyền áp dụng hết hạn.
 Bảng điều phối theo `subject_kind`: module chủ thể đăng ký một `Applier` lúc khởi động
 (`register`, trong `AppConfig.ready()`): `operations` đăng ký `ORDER` và `VESSEL_PLAN`
 (story 6.2); `GATE_ORDER` (story 5.4) đăng ký qua `operations` từ `gate`.
-`optimization` không import `operations` hay `gate` (AD-4): chiều gọi đi qua bảng này.
+`optimization` không import `operations` hay `gate` (AD-4): chiều gọi đi qua bảng này,
+và qua bảng bước quét (`register_sweep`).
 """
 
 from __future__ import annotations
@@ -53,7 +61,8 @@ logger = logging.getLogger(__name__)
 DEFAULT_NAME = "worker-realtime"
 # Số job tối đa mỗi vòng ở bước tính sẵn và bước nhận quyền áp dụng.
 BATCH_SIZE = 20
-# Setting thời gian của vòng; số không dương thì worker dừng lúc khởi động.
+# Setting thời gian của vòng; số không dương thì worker dừng lúc khởi động (cùng
+# setting chu kỳ của các bước quét đã đăng ký, `check_settings`).
 TIMING_SETTINGS = (
     "MIS_REALTIME_POLL_SECONDS",
     "MIS_JOB_APPLY_LEASE_SECONDS",
@@ -109,15 +118,56 @@ def registered_kinds() -> tuple[SubjectKind, ...]:
 
 
 # ------------------------------------------------------------------------------------
+# Bước quét định kỳ (story 6.5 phần A).
+# ------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Sweep:
+    """Một bước quét: hàm và tên setting chu kỳ (giây) của nó."""
+
+    fn: Callable[[], object]
+    interval_setting: str
+
+
+_SWEEPS: dict[str, Sweep] = {}
+
+
+def register_sweep(name: str, fn: Callable[[], object], interval_setting: str) -> None:
+    """Đăng ký một bước quét định kỳ (gọi trong `AppConfig.ready()`): `fn()` không
+    tham số, tự mở transaction, trả số việc đã làm (ghi log khi khác 0); chạy mỗi
+    `settings.<interval_setting>` giây (đọc lại mỗi lần tới hạn; không dương thì
+    `check_settings` dừng worker). Đăng ký lại đúng hàm và setting cũ thì bỏ qua; tên
+    đã có cách khác là ValueError."""
+    sweep = Sweep(fn=fn, interval_setting=interval_setting)
+    existing = _SWEEPS.get(name)
+    if existing == sweep:
+        return
+    if existing is not None:
+        msg = f"Bước quét {name} đã có hàm khác."
+        raise ValueError(msg)
+    _SWEEPS[name] = sweep
+
+
+def registered_sweeps() -> tuple[str, ...]:
+    """Tên các bước quét đã đăng ký, theo thứ tự chạy (tên tăng)."""
+    return tuple(sorted(_SWEEPS))
+
+
+# ------------------------------------------------------------------------------------
 # Vòng worker.
 # ------------------------------------------------------------------------------------
 
 
 def check_settings() -> None:
-    """Dừng worker khi một setting thời gian của vòng không dương."""
+    """Dừng worker khi một setting thời gian của vòng (`TIMING_SETTINGS`, setting chu
+    kỳ của các bước quét đã đăng ký) không dương."""
+    names = dict.fromkeys(
+        [*TIMING_SETTINGS, *(sweep.interval_setting for sweep in _SWEEPS.values())],
+    )
     problems = [
         f"{name} phải dương (đang là {getattr(settings, name)!r})."
-        for name in TIMING_SETTINGS
+        for name in names
         if not getattr(settings, name) > 0
     ]
     if problems:
@@ -137,12 +187,15 @@ def _drop_connection() -> None:
 class Cycle:
     """Việc của một vòng: id job vừa `EXPIRED`, vừa được ghi gợi ý dự phòng tính sẵn,
     vừa áp dụng xong (kể cả lần gọi không phải ghi gì vì job đã áp dụng), áp dụng lỗi;
+    kết quả của các bước quét vừa chạy (tên → giá trị trả về) và tên bước quét lỗi;
     vòng có ghi heartbeat không; số bước lỗi."""
 
     expired: list[int] = field(default_factory=list)
     precomputed: list[int] = field(default_factory=list)
     applied: list[int] = field(default_factory=list)
     failed: list[int] = field(default_factory=list)
+    swept: dict[str, object] = field(default_factory=dict)
+    sweep_failed: list[str] = field(default_factory=list)
     beat: bool = False
     step_errors: int = 0
 
@@ -167,13 +220,15 @@ class Totals:
 
 class Loop:
     """Trạng thái trong bộ nhớ của một tiến trình `worker-realtime`: tên heartbeat, các
-    job đã thử tính sẵn, lần ghi heartbeat gần nhất (đồng hồ đơn điệu)."""
+    job đã thử tính sẵn, lần ghi heartbeat gần nhất và lần tới hạn của từng bước quét
+    (đồng hồ đơn điệu)."""
 
     def __init__(self, name: str, instance: str) -> None:
         self.name = name
         self.instance = instance
         self.attempted: set[int] = set()
         self.last_beat: float | None = None
+        self.next_sweep: dict[str, float] = {}
 
     def cycle(self) -> Cycle:
         """Một vòng (docstring module), các bước theo thứ tự; bước lỗi không chặn bước
@@ -183,6 +238,7 @@ class Loop:
         self._step(cycle, "tính sẵn gợi ý dự phòng", lambda: self._precompute(cycle))
         self._step(cycle, "áp dụng job", lambda: self._apply(cycle))
         self._step(cycle, "ghi heartbeat", lambda: self._beat(cycle))
+        self._step(cycle, "quét định kỳ", lambda: self._sweep(cycle))
         return cycle
 
     def _step(self, cycle: Cycle, label: str, body: Callable[[], None]) -> None:
@@ -248,6 +304,29 @@ class Loop:
                 cycle.failed.append(job.id)
                 continue
             cycle.applied.append(job.id)
+
+    def _sweep(self, cycle: Cycle) -> None:
+        for name in registered_sweeps():
+            now = time.monotonic()
+            due = self.next_sweep.get(name)
+            if due is not None and now < due:
+                continue
+            sweep = _SWEEPS[name]
+            self.next_sweep[name] = now + getattr(settings, sweep.interval_setting)
+            try:
+                result = sweep.fn()
+            except Exception:
+                logger.exception(
+                    "%s: bước quét %s lỗi, thử lại ở lần tới hạn sau.",
+                    self.instance,
+                    name,
+                )
+                _drop_connection()
+                cycle.sweep_failed.append(name)
+                continue
+            cycle.swept[name] = result
+            if result:
+                logger.info("%s: bước quét %s: %s.", self.instance, name, result)
 
     def _beat(self, cycle: Cycle) -> None:
         now = time.monotonic()

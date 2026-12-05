@@ -90,3 +90,18 @@ def test_import_reason_cuts_a_long_file_name_to_fit_the_reason_limit():
     assert len(reason) == REASON_MAX_LENGTH
     assert reason.startswith("Import danh sách xếp từ file xxx")
     assert reason.endswith("… (lần import #99)")
+
+
+def test_is_not_in_yard_reads_the_held_reasons():
+    """Story 6.5 phần A: quét định kỳ nhận ra lệnh `LOAD` chờ container vào bãi."""
+    assert plan_rules.is_not_in_yard(plan_rules.not_in_yard_reason(7)) is True
+    cleared = plan_rules.held_reason(7, [("NOT_CLEARED", "Chưa thông quan.")])
+    assert plan_rules.is_not_in_yard(cleared) is False
+    assert plan_rules.is_not_in_yard(None) is False
+
+
+def test_is_not_in_yard_accepts_a_str_code():
+    """Mã lý do dạng chuỗi (như đọc từ JSON) và dạng enum cho cùng kết quả."""
+    reason = plan_rules.not_in_yard_reason(7)
+    as_str = plan_rules.Reason(code="HELD", params=dict(reason.params), root=7)
+    assert plan_rules.is_not_in_yard(as_str) is True

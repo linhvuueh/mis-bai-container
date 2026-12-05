@@ -64,9 +64,10 @@ SNAPSHOT_SQL = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
 # Số câu SQL tối đa của một lần poll (`X-MIS-Poll: 1`, không lưu phiên), không phụ
 # thuộc số lượt hay số sự kiện. Danh sách: phiên, người dùng; BEGIN, `SET TRANSACTION`;
 # đếm, trang (kèm chuyến, số Alert mở); claim OCCUPIED, mã block; COMMIT. Chi tiết:
-# lượt (kèm chuyến), Alert mở, claim, mã block, sự kiện thay cho đếm và trang.
+# lượt (kèm chuyến), Alert mở, claim, mã block, sự kiện, lệnh xếp tàu (story 6.5) thay
+# cho đếm và trang.
 MAX_LIST_QUERIES = 9
-MAX_DETAIL_QUERIES = 10
+MAX_DETAIL_QUERIES = 11
 ROW_KEYS = {
     "id",
     "number",
@@ -92,6 +93,7 @@ VISIT_KEYS = (ROW_KEYS - {"open_alert_count"}) | {
     "held_reasons",
     "open_alerts",
     "events",
+    "load_order",
 }
 EVENT_KEYS = {
     "id",
@@ -243,6 +245,7 @@ def test_visit_fields_without_seal_or_personal_data():
         "held_reasons": [],
         "open_alerts": [],
         "events": [],
+        "load_order": None,
     }
     assert "SEAL0001" not in str(item)
 

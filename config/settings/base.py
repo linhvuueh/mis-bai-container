@@ -429,6 +429,13 @@ MIS_EXPECTED_WORKERS = ("worker-tasks", "worker-realtime")
 # thử lại khi hết hạn. Số không dương thì worker dừng lúc khởi động.
 MIS_REALTIME_POLL_SECONDS = 1
 MIS_JOB_APPLY_LEASE_SECONDS = 30
+# Bước quét định kỳ của `worker-realtime` (story 6.5 phần A; `realtime.register_sweep`):
+# mỗi chừng này giây quét lệnh xếp tàu bị giữ đã hết vướng mà phản ứng gắn vào thao tác
+# gốc bỏ qua (dòng bận), rồi phát hành. Số không dương thì worker dừng lúc khởi động.
+MIS_HELD_RELEASE_SWEEP_SECONDS = 30
+# Số lượt tối đa mỗi lần quét lệnh xếp tàu bị giữ (`sweep_held_loads`, id lượt tăng);
+# lượt còn lại để lần quét sau.
+MIS_HELD_RELEASE_SWEEP_BATCH = 200
 # Xác nhận gate-in (story 5.4 phần A; mis/gate/services.py `confirm_gate_in_core`) chạy
 # dưới `SET LOCAL lock_timeout` chừng này mili giây: chờ khóa lâu hơn thì PostgreSQL bỏ
 # câu lệnh (55P03), `@entrypoint` thử lại một lần rồi trả 409 CONFLICT_RETRY. GATE thấy

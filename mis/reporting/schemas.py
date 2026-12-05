@@ -36,6 +36,7 @@ from mis.gate.rules.gate_in import LaneAttemptKind
 from mis.gate.schemas import LANE_ATTEMPT_KIND_DESCRIPTION
 from mis.gate.schemas import LANE_DIRECTION_DESCRIPTION
 from mis.gate.schemas import LaneOut
+from mis.operations.rules.work_order import OrderStatus
 from mis.yard.rules.hc import ClaimKind
 
 
@@ -545,6 +546,31 @@ class ContainerEventOut(Schema):
     occurred_at: datetime = Field(description="Thời điểm ghi sự kiện (giờ máy chủ).")
 
 
+class LoadOrderOut(Schema):
+    """Lệnh xếp tàu còn hoạt động mới nhất của lượt (story 6.5 phần A)."""
+
+    code: str = Field(description="Mã lệnh, vd. L-0931.")
+    status: OrderStatus = Field(
+        description=(
+            "Trạng thái hiện tại của lệnh LOAD mới nhất còn hoạt động; bất kỳ trạng "
+            "thái nào chưa kết thúc (chưa DONE/CANCELLED)."
+        ),
+    )
+    status_label: str = Field(description="Nhãn tiếng Việt của trạng thái.")
+    held: bool = Field(
+        description=(
+            "Lệnh chưa phát hành đang bị giữ (chờ container vào bãi hoặc đủ điều kiện "
+            "xếp); tự phát hành khi hết vướng nếu kế hoạch đã duyệt."
+        ),
+    )
+    reasons: list[str] = Field(
+        description=(
+            "Các câu lý do (giữ, bị chặn, tạm dừng), vd. `Container chưa vào bãi.`; "
+            "rỗng khi không có."
+        ),
+    )
+
+
 class ContainerVisitOut(Schema):
     """Một lượt vào cảng của số container, kèm vòng đời."""
 
@@ -589,6 +615,13 @@ class ContainerVisitOut(Schema):
     )
     events: list[ContainerEventOut] = Field(
         description="Mọi sự kiện vị trí của lượt, theo thứ tự ghi (id tăng dần).",
+    )
+    load_order: LoadOrderOut | None = Field(
+        default=None,
+        description=(
+            "Lệnh xếp tàu còn hoạt động mới nhất của lượt (chưa DONE/CANCELLED); "
+            "không có thì null."
+        ),
     )
 
 
