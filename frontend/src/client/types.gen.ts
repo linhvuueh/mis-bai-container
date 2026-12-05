@@ -4488,6 +4488,252 @@ export type TransferSlotsQuery = {
 };
 
 /**
+ * TruckVisitLaneAttemptRefOut
+ *
+ * Một lần thử ở làn của lượt (không dữ liệu cá nhân).
+ */
+export type TruckVisitLaneAttemptRefOut = {
+    /**
+     * Closed At
+     *
+     * Thời điểm đóng (UTC); null khi còn OPEN.
+     */
+    closed_at: string | null;
+    /**
+     * Created At
+     *
+     * Thời điểm mở (UTC).
+     */
+    created_at: string;
+    /**
+     * Id
+     *
+     * Id lần thử.
+     */
+    id: number;
+    /**
+     * Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ container đủ điều kiện giao, ở làn IN hoặc làn OUT), PICKUP_NOT_DONE (xe lấy hàng chờ ở làn OUT vì lệnh lấy ra chưa xong).
+     */
+    kind: LaneAttemptKind;
+    /**
+     * Lane
+     *
+     * Mã làn, vd. `IN-3`.
+     */
+    lane: string;
+    /**
+     * Chiều của làn: IN (làn vào: dòng RESOLVED là "Đã gate-in"), OUT (làn ra: dòng RESOLVED là "Đã gate-out").
+     */
+    lane_direction: LaneDirection;
+    /**
+     * Lane Label
+     *
+     * Tên làn, vd. "Làn IN 3".
+     */
+    lane_label: string;
+    /**
+     * OPEN (đang chờ), RESOLVED (đã vào cổng ở làn IN, đã ra cổng ở làn OUT), DISMISSED (đã bỏ).
+     */
+    status: LaneAttemptStatus;
+};
+
+/**
+ * TruckVisitMonitorItemOut
+ *
+ * Một dòng danh sách lượt xe (D6). Không có biển số, tên tài xế hay ảnh: giống
+ * nhau ở mọi vai trò.
+ */
+export type TruckVisitMonitorItemOut = {
+    /**
+     * Code
+     *
+     * Mã lượt xe `LX-`.
+     */
+    code: string;
+    /**
+     * Company Name
+     *
+     * Tên doanh nghiệp đăng ký giao dịch.
+     */
+    company_name: string;
+    /**
+     * Container Number
+     *
+     * Số container dạng lưu: liền, chữ hoa.
+     */
+    container_number: string;
+    /**
+     * Container Number Display
+     *
+     * Dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    container_number_display: string;
+    /**
+     * Gated In At
+     *
+     * Giờ xe vào cổng (UTC); chưa vào: null.
+     */
+    gated_in_at: string | null;
+    /**
+     * Gated Out At
+     *
+     * Giờ xe ra cổng (UTC); chưa ra: null.
+     */
+    gated_out_at: string | null;
+    /**
+     * Loại giao dịch của lượt.
+     */
+    kind: TransactionKind;
+    /**
+     * Làn vào lúc xác nhận gate-in; chưa xác nhận: null.
+     */
+    lane_in: LaneRefOut | null;
+    /**
+     * Làn ra lúc xác nhận gate-out; chưa ra: null.
+     */
+    lane_out: LaneRefOut | null;
+    /**
+     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng).
+     */
+    status: TruckVisitStatus;
+    /**
+     * Waiting
+     *
+     * Lượt có lần thử ở làn đang mở (OPEN, "Xe đang chờ").
+     */
+    waiting: boolean;
+};
+
+/**
+ * TruckVisitMonitorOut
+ *
+ * Chi tiết lượt xe (D6): đủ trường của lượt xe, thêm dữ liệu cá nhân theo vai trò
+ * và các lần thử ở làn. Điều độ/Quản trị nhận đầy đủ (lần mở không phải poll ghi
+ * nhật ký TRUCK_VISIT_VIEW_FULL); Quản lý nhận biển số đã che, không tên tài xế,
+ * không ảnh.
+ */
+export type TruckVisitMonitorOut = {
+    /**
+     * Code
+     *
+     * Mã lượt xe `LX-`, vd. `LX-000457`.
+     */
+    code: string;
+    /**
+     * Created At
+     *
+     * Thời điểm cấp mã lượt (UTC).
+     */
+    created_at: string;
+    /**
+     * Driver Name
+     *
+     * Tên tài xế; Quản lý hoặc chưa nhập: null.
+     */
+    driver_name: string | null;
+    /**
+     * Gated In At
+     *
+     * Giờ xe vào cổng (UTC, giờ CSDL lúc giữ được ô); chưa vào: null.
+     */
+    gated_in_at: string | null;
+    /**
+     * Gated Out At
+     *
+     * Giờ xe ra cổng (UTC, giờ CSDL lúc xác nhận gate-out); chưa ra: null.
+     */
+    gated_out_at: string | null;
+    /**
+     * Lane Attempts
+     *
+     * Mọi lần thử ở làn của lượt, mới nhất trước.
+     */
+    lane_attempts: Array<TruckVisitLaneAttemptRefOut>;
+    /**
+     * Làn vào lúc xác nhận gate-in; chưa xác nhận: null.
+     */
+    lane_in: LaneRefOut | null;
+    /**
+     * Làn ra lúc xác nhận gate-out; chưa ra: null.
+     */
+    lane_out: LaneRefOut | null;
+    /**
+     * Personal Data Hidden
+     *
+     * Dữ liệu cá nhân bị ẩn hoặc che theo vai trò (Quản lý: true).
+     */
+    personal_data_hidden: boolean;
+    /**
+     * Photos
+     *
+     * Ảnh đã xác nhận của lượt, cũ nhất trước; Quản lý: null.
+     */
+    photos: Array<TruckVisitPhotoRefOut> | null;
+    /**
+     * Plate Masked
+     *
+     * `plate_no` là bản che.
+     */
+    plate_masked: boolean;
+    /**
+     * Plate No
+     *
+     * Biển số: đầy đủ với Điều độ/Quản trị, bản che (vd. `51C-***.45`) với Quản lý. Chưa nhập: null.
+     */
+    plate_no: string | null;
+    /**
+     * Block-bay xe cần tới, chỉ khi GATED_IN (như `transaction.visit.slot`); còn lại null.
+     */
+    slot: BlockBayOut | null;
+    /**
+     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng).
+     */
+    status: TruckVisitStatus;
+    /**
+     * Giao dịch của lượt xe.
+     */
+    transaction: TransactionOut;
+};
+
+/**
+ * TruckVisitMonitorPageOut
+ *
+ * Một trang lượt xe, mới nhất trước.
+ */
+export type TruckVisitMonitorPageOut = {
+    /**
+     * Count
+     *
+     * Tổng số lượt khớp lọc (mọi trang).
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<TruckVisitMonitorItemOut>;
+};
+
+/**
+ * TruckVisitMonitorQuery
+ *
+ * Tham số query của `GET /api/truck-visits/monitor`.
+ */
+export type TruckVisitMonitorQuery = {
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Offset
+     */
+    offset?: number;
+    /**
+     * Chỉ lượt ở trạng thái này; không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.
+     */
+    status?: TruckVisitStatus | null;
+};
+
+/**
  * TruckVisitOut
  *
  * Một lượt xe (story 3.3): tạo khi GATE duyệt giao dịch; tài xế đọc mã ở cổng.
@@ -4530,7 +4776,7 @@ export type TruckVisitOut = {
      */
     slot: BlockBayOut | null;
     /**
-     * APPROVED (đã duyệt, chờ xe tới); GATE_IN_PENDING, GATED_IN, GATED_OUT do Epic 5 thêm.
+     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng).
      */
     status: TruckVisitStatus;
     /**
@@ -4540,10 +4786,36 @@ export type TruckVisitOut = {
 };
 
 /**
+ * TruckVisitPhotoRefOut
+ *
+ * Một ảnh đã xác nhận của lượt. Nội dung tải qua GET /api/gate/photos/{id}/file
+ * (ghi nhật ký "xem đầy đủ").
+ */
+export type TruckVisitPhotoRefOut = {
+    /**
+     * Captured At
+     *
+     * Giờ máy chủ lúc nhận ảnh (UTC).
+     */
+    captured_at: string;
+    /**
+     * Id
+     *
+     * Id ảnh.
+     */
+    id: number;
+    /**
+     * CAMERA (chụp bằng camera), LIBRARY (chọn từ thư viện ảnh).
+     */
+    source: PhotoSource;
+};
+
+/**
  * TruckVisitStatus
  *
  * Trạng thái lượt xe (spine): `APPROVED → GATE_IN_PENDING → GATED_IN →
- * GATED_OUT`. Story 3.2 chỉ tạo `APPROVED`; các bước sau ở Epic 5.
+ * GATED_OUT`: chờ xe tới, đang xin ô, xe trong cảng, xe đã ra cổng. Luật chuyển ở
+ * `gate/rules/gate_in.py`.
  */
 export type TruckVisitStatus = 'APPROVED' | 'GATE_IN_PENDING' | 'GATED_IN' | 'GATED_OUT';
 
@@ -6685,6 +6957,35 @@ export type RemoveShiftAssignmentResponses = {
 
 export type RemoveShiftAssignmentResponse = RemoveShiftAssignmentResponses[keyof RemoveShiftAssignmentResponses];
 
+export type ListTruckVisitsMonitorData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Chỉ lượt ở trạng thái này; không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.
+         */
+        status?: TruckVisitStatus | null;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+    };
+    url: '/api/truck-visits/monitor';
+};
+
+export type ListTruckVisitsMonitorResponses = {
+    /**
+     * OK
+     */
+    200: TruckVisitMonitorPageOut;
+};
+
+export type ListTruckVisitsMonitorResponse = ListTruckVisitsMonitorResponses[keyof ListTruckVisitsMonitorResponses];
+
 export type GetTruckVisitData = {
     body?: never;
     path: {
@@ -6705,6 +7006,27 @@ export type GetTruckVisitResponses = {
 };
 
 export type GetTruckVisitResponse = GetTruckVisitResponses[keyof GetTruckVisitResponses];
+
+export type GetTruckVisitMonitorData = {
+    body?: never;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/truck-visits/{code}/monitor';
+};
+
+export type GetTruckVisitMonitorResponses = {
+    /**
+     * OK
+     */
+    200: TruckVisitMonitorOut;
+};
+
+export type GetTruckVisitMonitorResponse = GetTruckVisitMonitorResponses[keyof GetTruckVisitMonitorResponses];
 
 export type ListVesselVisitsData = {
     body?: never;

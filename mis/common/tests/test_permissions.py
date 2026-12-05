@@ -222,6 +222,10 @@ def test_current_rows():
         "get_gate_out_status": frozenset({Role.GATE}),
         "confirm_gate_out": frozenset({Role.GATE}),
         "hold_at_gate_out": frozenset({Role.GATE}),
+        "list_truck_visits_monitor": frozenset(
+            {Role.DISPATCHER_ADMIN, Role.MANAGER},
+        ),
+        "get_truck_visit_monitor": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -920,6 +924,20 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "/api/gate/truck-visits/LX-999999/gate-out/hold",
         None,
         HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Lượt xe D6 (story 5.10 phần A). Danh sách: 200 (chỉ đọc). Chi tiết của lượt không
+    # có: 404, không ghi nhật ký.
+    "list_truck_visits_monitor": (
+        "get",
+        "/api/truck-visits/monitor",
+        None,
+        HTTPStatus.OK,
+    ),
+    "get_truck_visit_monitor": (
+        "get",
+        "/api/truck-visits/LX-999999/monitor",
+        None,
+        HTTPStatus.NOT_FOUND,
     ),
 }
 

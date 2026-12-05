@@ -33,6 +33,30 @@ MAX_REQUEUES = 1
 # tên worker vẫn được `/api/health` báo nhờ `MIS_EXPECTED_WORKERS`).
 HEARTBEAT_RETENTION = timedelta(days=1)
 
+# File kết quả của task (story 5.10 phần A): tên trong `STORAGES["private"]` luôn bắt
+# đầu bằng tiền tố này (quy ước `result["file"]` ở `mis/common/models.py`).
+TASK_FILE_PREFIX = "task-files/"
+# Khóa của `result` mang tên file, và cờ "file đã bị dọn" (`worker.purge_task_files`).
+TASK_FILE_KEY = "file"
+TASK_FILE_PURGED_KEY = "file_purged"
+
+
+def is_task_file(name: object) -> bool:
+    """`name` là tên file kết quả task được phép xóa: chuỗi dưới `TASK_FILE_PREFIX`,
+    không có đoạn `..`, `.` hay rỗng (không trỏ ra ngoài thư mục `task-files/` của kho
+    riêng, vd. sang ảnh gate)."""
+    if not isinstance(name, str) or not name.startswith(TASK_FILE_PREFIX):
+        return False
+    rest = name.removeprefix(TASK_FILE_PREFIX)
+    parts = rest.replace("\\", "/").split("/")
+    return all(part not in {"", ".", ".."} for part in parts)
+
+
+def purged_task_result(result: dict[str, object]) -> dict[str, object]:
+    """`result` sau khi file kết quả đã bị dọn: `file` None, `file_purged` True, các
+    khóa khác giữ nguyên."""
+    return {**result, TASK_FILE_KEY: None, TASK_FILE_PURGED_KEY: True}
+
 
 def expired_lease_outcome(requeue_count: int) -> TaskStatus:
     """Trạng thái mới của một task `RUNNING` đã hết lease, theo số lần đã bị xếp lại.

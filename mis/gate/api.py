@@ -19,6 +19,7 @@ from ninja import UploadedFile
 from mis.common.actors import user_actor
 from mis.common.api import IdempotencyKeyHeader
 from mis.common.api import idempotency
+from mis.common.middleware import is_poll_request
 from mis.gate import services
 from mis.gate.rules.facts import ResolveAlert
 from mis.gate.rules.facts import SetCustoms
@@ -60,6 +61,9 @@ from mis.gate.schemas import TransactionListQuery
 from mis.gate.schemas import TransactionOut
 from mis.gate.schemas import TransactionPageOut
 from mis.gate.schemas import TransactionRejectIn
+from mis.gate.schemas import TruckVisitMonitorOut
+from mis.gate.schemas import TruckVisitMonitorPageOut
+from mis.gate.schemas import TruckVisitMonitorQuery
 from mis.gate.schemas import TruckVisitOut
 
 if TYPE_CHECKING:
@@ -216,6 +220,44 @@ def reject_gate_transaction(
         None if payload is None else payload.reason,
     )
     return Status(reply.status, reply.body)
+
+
+# Đăng ký trước `/truck-visits/{code}` để "monitor" không bị bắt nhầm làm mã lượt.
+@router.get(
+    "/truck-visits/monitor",
+    response=TruckVisitMonitorPageOut,
+    operation_id="list_truck_visits_monitor",
+    tags=["truck-visits"],
+)
+def list_truck_visits_monitor(request, query: Query[TruckVisitMonitorQuery]):
+    """Danh sách lượt xe (D6) của mọi doanh nghiệp, mới nhất trước; lọc theo một
+    trạng thái (`status`). Dòng không có biển số, tên tài xế hay ảnh nên giống nhau ở
+    mọi vai trò. Chỉ đọc, không ghi nhật ký."""
+    return services.list_truck_visits_monitor(
+        status=query.status,
+        limit=query.limit,
+        offset=query.offset,
+    )
+
+
+@router.get(
+    "/truck-visits/{code}/monitor",
+    response=TruckVisitMonitorOut,
+    operation_id="get_truck_visit_monitor",
+    tags=["truck-visits"],
+)
+def get_truck_visit_monitor(request, code: str):
+    """Chi tiết lượt xe (D6): như GET /api/truck-visits/{code}, thêm biển số, tên tài
+    xế, ảnh đã xác nhận và các lần thử ở làn. Điều độ/Quản trị nhận đầy đủ và lần mở
+    (không mang `X-MIS-Poll: 1`) ghi nhật ký "xem đầy đủ" (TRUCK_VISIT_VIEW_FULL); Quản
+    lý nhận biển số đã che, không tên tài xế, không ảnh, không ghi nhật ký. Mã như
+    GET /api/truck-visits/{code}; không có: 404 NOT_FOUND."""
+    return services.get_truck_visit_monitor(
+        user_actor(request.user),
+        code,
+        role=getattr(request.user, "role", None),
+        poll=is_poll_request(request),
+    )
 
 
 @router.get(

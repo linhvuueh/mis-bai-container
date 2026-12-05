@@ -584,7 +584,7 @@ def test_purge_removes_unconfirmed_photos_older_than_the_ttl(
     with django_capture_on_commit_callbacks(execute=True):
         purged = worker.purge_expired()
 
-    assert purged.registered == {PHOTO_PURGE: 1}
+    assert purged.registered[PHOTO_PURGE] == 1
     assert sorted(GatePhoto.objects.values_list("pk", flat=True)) == sorted(
         [recent["id"], confirmed["id"]],
     )
@@ -604,5 +604,5 @@ def test_purge_follows_the_ttl_setting(settings, django_capture_on_commit_callba
     with django_capture_on_commit_callbacks(execute=True):
         purged = worker.purge_expired()
 
-    assert purged.registered == {PHOTO_PURGE: 0}
+    assert purged.registered[PHOTO_PURGE] == 0
     assert GatePhoto.objects.filter(pk=body["id"]).exists()

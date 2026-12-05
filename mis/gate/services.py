@@ -117,6 +117,17 @@ Gate-out (story 5.8 phần A; AD-8, FR-07, FR-08):
 - K3: `TransactionView.visit` và `TruckVisitView` mang giờ vào/ra cổng và block-bay xe
   cần tới (`operations.gate_order_slots`, đọc theo lô).
 
+Lượt xe D6 và dữ liệu cá nhân (story 5.10 phần A; AD-10, AD-18, AD-21, NFR-17):
+- `list_truck_visits_monitor` (Điều độ/Quản trị, Quản lý): danh sách lượt xe mọi doanh
+  nghiệp, không biển số, tên tài xế hay ảnh; chỉ đọc.
+- `get_truck_visit_monitor` (lõi `get_truck_visit_monitor_core`): chi tiết lượt xe;
+  dữ liệu cá nhân theo vai trò (`gate/rules/personal_data.py`): Điều độ/Quản trị nhận
+  đầy đủ và lần mở không phải poll ghi nhật ký `TRUCK_VISIT_VIEW_FULL`; Quản lý nhận
+  biển số đã che, không tên tài xế, không ảnh. `get_truck_visit` (K3) không đổi.
+- `purge_personal_data` (hàm lõi): `worker-tasks` xóa biển số, tên tài xế, seal nhập và
+  ảnh của lượt quá `MIS_GATE_PERSONAL_DATA_RETENTION_DAYS` ngày (đăng ký qua
+  `common.purges`).
+
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
 """
@@ -144,10 +155,13 @@ from django.db import IntegrityError
 from django.db import connection
 from django.db import transaction
 from django.db.models import DateTimeField
+from django.db.models import Exists
 from django.db.models import ExpressionWrapper
 from django.db.models import F
+from django.db.models import OuterRef
 from django.db.models import Q
 from django.db.models import Value
+from django.db.models.functions import Coalesce
 from django.db.models.functions import Now
 from django.utils import timezone
 
@@ -188,6 +202,7 @@ from mis.gate.models import TruckVisit
 from mis.gate.rules import facts as facts_rules
 from mis.gate.rules import gate_in as gate_in_rules
 from mis.gate.rules import gate_out as gate_out_rules
+from mis.gate.rules import personal_data as personal_data_rules
 from mis.gate.rules import photos as photo_rules
 from mis.gate.rules import transaction as rules
 from mis.gate.rules.facts import OpenAlert
@@ -618,6 +633,12 @@ def get_truck_visit(actor: Actor, code: str) -> TruckVisitView:
     qua `_scoped`, như `get_transaction`). Mã bỏ khoảng trắng đầu/cuối, không phân biệt
     hoa thường. Không có lượt, hoặc lượt của doanh nghiệp khác (Khách hàng), là 404
     `NOT_FOUND` như nhau. Chỉ đọc."""
+    return _scoped_truck_visit(actor, code)[0]
+
+
+def _scoped_truck_visit(actor: Actor, code: str) -> tuple[TruckVisitView, TruckVisit]:
+    """Lượt xe theo mã `LX-` trong phạm vi "(r)" của tác nhân (404 như
+    `get_truck_visit`): view cho API và dòng TruckVisit đã nạp (không khóa)."""
     wanted = rules.normalize_truck_visit_code(code)
     scope = _scoped(actor)
     row = scope.queryset.filter(truck_visit__code=wanted).first()
@@ -625,7 +646,7 @@ def get_truck_visit(actor: Actor, code: str) -> TruckVisitView:
         raise DomainError(ErrorCode.NOT_FOUND)
     visit = row.truck_visit
     transaction_view = _views([row], show_decider=not scope.customer)[0]
-    return TruckVisitView(
+    view = TruckVisitView(
         code=visit.code,
         status=TruckVisitStatus(visit.status),
         created_at=visit.created_at,
@@ -636,6 +657,7 @@ def get_truck_visit(actor: Actor, code: str) -> TruckVisitView:
         lane_out=_lane_ref(visit.lane_out),
         slot=None if transaction_view.visit is None else transaction_view.visit.slot,
     )
+    return view, visit
 
 
 # ---------------------------------------------------------------------------
@@ -3132,3 +3154,339 @@ def hold_at_gate_out(
 ) -> GateOutHoldView:
     """Vỏ `@entrypoint` của `hold_at_gate_out_core`."""
     return hold_at_gate_out_core(actor, code, lane)
+
+
+# ---------------------------------------------------------------------------
+# Lượt xe cho Điều độ/Quản trị và Quản lý (D6), che dữ liệu cá nhân theo vai trò, dọn
+# dữ liệu cá nhân quá hạn (AD-10, AD-18, AD-21, NFR-17; story 5.10 phần A).
+# ---------------------------------------------------------------------------
+
+ACTION_TRUCK_VISIT_VIEW_FULL = "TRUCK_VISIT_VIEW_FULL"
+# Mỗi lần dọn dữ liệu cá nhân xét tối đa chừng này lượt; phần còn lại để lần sau.
+PERSONAL_DATA_PURGE_BATCH = 500
+
+
+@dataclass(frozen=True, slots=True)
+class TruckVisitMonitorItem:
+    """Một dòng danh sách lượt xe D6. Không biển số, tên tài xế hay ảnh nên giống nhau
+    ở mọi vai trò. `waiting`: lượt có lần thử ở làn `OPEN` ("Xe đang chờ")."""
+
+    code: str
+    status: TruckVisitStatus
+    kind: TransactionKind
+    container_number: str
+    container_number_display: str
+    company_name: str
+    lane_in: LaneRef | None
+    lane_out: LaneRef | None
+    gated_in_at: datetime | None
+    gated_out_at: datetime | None
+    waiting: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TruckVisitMonitorPage:
+    items: list[TruckVisitMonitorItem]
+    # Tổng số lượt khớp lọc (mọi trang).
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class TruckVisitPhotoRef:
+    """Một ảnh đã xác nhận của lượt cho D6: chỉ id, nguồn, giờ nhận (file tải qua
+    `open_photo_file`, có nhật ký "xem đầy đủ" riêng)."""
+
+    id: int
+    source: PhotoSource
+    captured_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TruckVisitLaneAttemptRef:
+    """Một lần thử ở làn của lượt cho D6 (không dữ liệu cá nhân)."""
+
+    id: int
+    kind: LaneAttemptKind
+    status: LaneAttemptStatus
+    lane: str
+    lane_label: str
+    lane_direction: lane_rules.LaneDirection
+    created_at: datetime
+    closed_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class TruckVisitMonitorView:
+    """Chi tiết lượt xe D6: đủ trường của `TruckVisitView`, thêm dữ liệu cá nhân theo
+    vai trò và các lần thử ở làn.
+
+    Điều độ/Quản trị (`personal_data_hidden` False): `plate_no` đầy đủ, `driver_name`,
+    `photos` (ảnh đã xác nhận, cũ nhất trước). Quản lý (`personal_data_hidden` True):
+    `plate_no` bản che (`plate_masked` True), `driver_name` và `photos` None. Chưa nhập
+    biển số / tên tài xế thì None (và `plate_masked` False)."""
+
+    code: str
+    status: TruckVisitStatus
+    created_at: datetime
+    transaction: TransactionView
+    gated_in_at: datetime | None
+    lane_in: LaneRef | None
+    gated_out_at: datetime | None
+    lane_out: LaneRef | None
+    slot: BlockBay | None
+    plate_no: str | None
+    plate_masked: bool
+    driver_name: str | None
+    photos: list[TruckVisitPhotoRef] | None
+    personal_data_hidden: bool
+    lane_attempts: list[TruckVisitLaneAttemptRef]
+
+
+def list_truck_visits_monitor(
+    *,
+    status: TruckVisitStatus | None = None,
+    limit: int,
+    offset: int = 0,
+) -> TruckVisitMonitorPage:
+    """Một trang lượt xe D6 (GET /api/truck-visits/monitor), mọi doanh nghiệp, mới nhất
+    trước (`created_at` rồi `id` giảm); `status` None thì mọi trạng thái. Hai câu SQL
+    dù bao nhiêu dòng (trang kèm giao dịch, doanh nghiệp, container qua join và cờ
+    "đang chờ" qua EXISTS; đếm). Chỉ đọc, không ghi nhật ký (dòng không có dữ liệu cá
+    nhân).
+
+    `limit` (>= 1) và `offset` (>= 0) đã được schema kiểm; giá trị ngoài khoảng là lỗi
+    lập trình.
+    """
+    if limit < 1 or offset < 0:
+        msg = f"limit phải >= 1 và offset >= 0, nhận {limit}, {offset}."
+        raise ValueError(msg)
+    queryset = TruckVisit.objects.all()
+    if status is not None:
+        queryset = queryset.filter(status=TruckVisitStatus(status).value)
+    waiting = Exists(
+        LaneAttempt.objects.filter(
+            truck_visit=OuterRef("pk"),
+            status=LaneAttemptStatus.OPEN.value,
+        ),
+    )
+    rows = list(
+        queryset.select_related("transaction__company", "transaction__container")
+        .annotate(waiting=waiting)
+        .order_by("-created_at", "-id")[offset : offset + limit],
+    )
+    return TruckVisitMonitorPage(
+        items=[_monitor_item(row) for row in rows],
+        count=queryset.count(),
+    )
+
+
+def _monitor_item(visit: TruckVisit) -> TruckVisitMonitorItem:
+    """`visit` đã nạp `transaction__company`, `transaction__container` và chú thích
+    `waiting`."""
+    row = visit.transaction
+    number = row.container.number
+    return TruckVisitMonitorItem(
+        code=visit.code,
+        status=TruckVisitStatus(visit.status),
+        kind=TransactionKind(row.kind),
+        container_number=number,
+        container_number_display=format_number_display(number),
+        company_name=row.company.name,
+        lane_in=_lane_ref(visit.lane_in),
+        lane_out=_lane_ref(visit.lane_out),
+        gated_in_at=visit.gated_in_at,
+        gated_out_at=visit.gated_out_at,
+        waiting=bool(visit.waiting),  # type: ignore[attr-defined]
+    )
+
+
+def _monitor_attempts(visit: TruckVisit) -> list[TruckVisitLaneAttemptRef]:
+    """Mọi lần thử ở làn của lượt, mới nhất trước."""
+    attempts = LaneAttempt.objects.filter(truck_visit=visit).order_by(
+        "-created_at",
+        "-id",
+    )
+    return [
+        TruckVisitLaneAttemptRef(
+            id=attempt.pk,
+            kind=LaneAttemptKind(attempt.kind),
+            status=LaneAttemptStatus(attempt.status),
+            lane=attempt.lane,
+            lane_label=lane_rules.lane_label(attempt.lane),
+            lane_direction=lane_rules.lane_direction(attempt.lane),
+            created_at=attempt.created_at,
+            closed_at=attempt.closed_at,
+        )
+        for attempt in attempts
+    ]
+
+
+def _confirmed_photos(visit: TruckVisit) -> list[TruckVisitPhotoRef]:
+    """Ảnh đã xác nhận của lượt (ảnh nháp chưa là ảnh của lượt), cũ nhất trước."""
+    photos = GatePhoto.objects.filter(
+        truck_visit=visit,
+        confirmed_at__isnull=False,
+    ).order_by("captured_at", "id")
+    return [
+        TruckVisitPhotoRef(
+            id=photo.pk,
+            source=PhotoSource(photo.source),
+            captured_at=photo.captured_at,
+        )
+        for photo in photos
+    ]
+
+
+def get_truck_visit_monitor_core(
+    actor: Actor,
+    code: str,
+    *,
+    role: object,
+    poll: bool,
+) -> TruckVisitMonitorView:
+    """Chi tiết lượt xe D6 (GET /api/truck-visits/{code}/monitor). Mã như
+    `get_truck_visit` (bỏ khoảng trắng, không phân biệt hoa thường); không có: 404
+    `NOT_FOUND`.
+
+    Dữ liệu cá nhân theo `role` (`personal_data_rules.shows_personal_data`): Điều
+    độ/Quản trị (và GATE, dù ma trận quyền chưa cho GATE gọi D6) nhận biển số, tên tài
+    xế, ảnh đã xác nhận đầy đủ; vai trò khác (Quản lý) nhận biển số đã che
+    (`mask_plate`), không tên tài xế, không ảnh.
+
+    Trả dữ liệu đầy đủ, request không phải poll (`poll` False: lần mở chi tiết, không
+    phải lần tự cập nhật mang `X-MIS-Poll: 1`) và có ít nhất một trường cá nhân thật sự
+    trả (biển số, tên tài xế, ảnh đã xác nhận) thì ghi nhật ký `TRUCK_VISIT_VIEW_FULL`
+    trong transaction của request; `after.fields` chỉ tên các trường đó, không giá trị.
+    Bản che, poll và lượt chưa có (hoặc đã bị dọn) dữ liệu cá nhân không ghi gì.
+    """
+    require_transaction()
+    view, visit = _scoped_truck_visit(actor, code)
+    full = personal_data_rules.shows_personal_data(role)
+    plate = visit.plate_no or None
+    if plate is not None and not full:
+        plate = personal_data_rules.mask_plate(plate)
+    driver = (visit.driver_name or None) if full else None
+    photos = _confirmed_photos(visit) if full else None
+    returned = [
+        name
+        for name, value in (
+            ("plate_no", plate),
+            ("driver_name", driver),
+            ("photos", photos),
+        )
+        if value
+    ]
+    if full and not poll and returned:
+        audit_services.record(
+            actor,
+            action=ACTION_TRUCK_VISIT_VIEW_FULL,
+            object_type=AUDIT_OBJECT_TRUCK_VISIT,
+            object_id=visit.pk,
+            object_code=visit.code,
+            after=personal_data_rules.view_full_audit(returned),
+        )
+    return TruckVisitMonitorView(
+        code=view.code,
+        status=view.status,
+        created_at=view.created_at,
+        transaction=view.transaction,
+        gated_in_at=view.gated_in_at,
+        lane_in=view.lane_in,
+        gated_out_at=view.gated_out_at,
+        lane_out=view.lane_out,
+        slot=view.slot,
+        plate_no=plate,
+        plate_masked=plate is not None and not full,
+        driver_name=driver,
+        photos=photos,
+        personal_data_hidden=not full,
+        lane_attempts=_monitor_attempts(visit),
+    )
+
+
+@entrypoint
+def get_truck_visit_monitor(
+    actor: Actor,
+    code: str,
+    *,
+    role: object,
+    poll: bool,
+) -> TruckVisitMonitorView:
+    """Vỏ `@entrypoint` của `get_truck_visit_monitor_core` (GET có thể ghi nhật ký)."""
+    return get_truck_visit_monitor_core(actor, code, role=role, poll=poll)
+
+
+def personal_data_retention_days() -> int:
+    """`MIS_GATE_PERSONAL_DATA_RETENTION_DAYS` đã kiểm. Không phải số nguyên ≥ 1 (0 hay
+    số âm sẽ xóa sạch dữ liệu cá nhân ở lần dọn sau, không lấy lại được):
+    `ImproperlyConfigured`, không dọn gì."""
+    days = settings.MIS_GATE_PERSONAL_DATA_RETENTION_DAYS
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        msg = (
+            "MIS_GATE_PERSONAL_DATA_RETENTION_DAYS phải là số nguyên ≥ 1 (ngày), "
+            f"đang là {days!r}."
+        )
+        raise ImproperlyConfigured(msg)
+    return days
+
+
+def purge_personal_data() -> int:
+    """Dọn dữ liệu cá nhân của lượt xe quá `MIS_GATE_PERSONAL_DATA_RETENTION_DAYS` ngày
+    (AD-21, NFR-17): xóa ảnh đã xác nhận (dòng xóa trong transaction của người gọi, file
+    xóa sau commit), đặt `plate_no`, `driver_name`, `seal_observed` về "". Trả số lượt
+    đã dọn. Ảnh nháp (chưa xác nhận) không đụng tới: xe có thể đang ở làn với ảnh vừa
+    chụp; ảnh nháp có hạn riêng (`purge_unconfirmed_photos`). Setting không phải số
+    nguyên ≥ 1: `ImproperlyConfigured` (`personal_data_retention_days`).
+
+    Chọn lượt có `coalesce(gated_out_at, updated_at)` cũ hơn hạn (so bằng giờ CSDL) mà
+    còn biển số, tên tài xế, seal nhập hoặc ảnh đã xác nhận. `updated_at` đóng vai
+    `last_activity_at` của AD-21: services đặt tay ở mỗi lần chuyển trạng thái của lượt
+    (không thêm cột), nên lượt kẹt `GATED_IN` lâu không hoạt động cũng bị dọn. Không đổi
+    `updated_at`, làn hay giờ gate (giữ các CheckConstraint của lượt).
+
+    Hàm lõi: `worker-tasks` gọi trong `common.worker.purge_expired` (đăng ký ở
+    `GateConfig.ready()` qua `common.purges`). Mỗi lần tối đa
+    `PERSONAL_DATA_PURGE_BATCH` lượt, cũ nhất trước; phần còn lại để lần sau. Thứ tự
+    khóa TruckVisit → GatePhoto; bỏ qua lượt đang bị khóa (`SKIP LOCKED`, vd. đang
+    gate-out): lần dọn sau xét lại.
+    """
+    require_transaction()
+    retention = timedelta(days=personal_data_retention_days())
+    confirmed_photos = GatePhoto.objects.filter(confirmed_at__isnull=False)
+    has_personal_data = (
+        ~Q(plate_no="")
+        | ~Q(driver_name="")
+        | ~Q(seal_observed="")
+        | Exists(confirmed_photos.filter(truck_visit=OuterRef("pk")))
+    )
+    visit_ids = list(
+        TruckVisit.objects.select_for_update(skip_locked=True)
+        .annotate(last_activity_at=Coalesce("gated_out_at", "updated_at"))
+        .filter(
+            has_personal_data,
+            last_activity_at__lt=ExpressionWrapper(
+                Now() - Value(retention),
+                output_field=DateTimeField(),
+            ),
+        )
+        .order_by("last_activity_at", "pk")
+        .values_list("pk", flat=True)[:PERSONAL_DATA_PURGE_BATCH],
+    )
+    if not visit_ids:
+        return 0
+    photos = list(
+        confirmed_photos.select_for_update()
+        .filter(truck_visit_id__in=visit_ids)
+        .order_by("pk")
+        .values_list("pk", "storage_name"),
+    )
+    if photos:
+        GatePhoto.objects.filter(pk__in=[pk for pk, _ in photos]).delete()
+    TruckVisit.objects.filter(pk__in=visit_ids).update(
+        plate_no="",
+        driver_name="",
+        seal_observed="",
+    )
+    for _, storage_name in photos:
+        _remove_file_on_commit(storage_name)
+    return len(visit_ids)

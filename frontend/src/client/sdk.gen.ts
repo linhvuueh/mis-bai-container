@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AckTargetChangeData, AckTargetChangeResponses, ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, AssignShiftData, AssignShiftResponses, CancelWorkOrderData, CancelWorkOrderResponses, CheckTargetSlotData, CheckTargetSlotResponses, CheckTransferSlotData, CheckTransferSlotResponses, CommitImportData, CommitImportResponses, CompleteWorkOrderData, CompleteWorkOrderResponses, ConfirmGateInData, ConfirmGateInResponses, ConfirmGateOutData, ConfirmGateOutResponses, CorrectInventoryData, CorrectInventoryResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateTransferData, CreateTransferResponses, CreateVesselVisitData, CreateVesselVisitResponses, DeleteGatePhotoData, DeleteGatePhotoResponses, DismissLaneAttemptData, DismissLaneAttemptResponses, DownloadGatePhotoData, DownloadGatePhotoResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetEquipmentData, GetEquipmentResponses, GetGateInStatusData, GetGateInStatusResponses, GetGateOutStatusData, GetGateOutStatusResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, HoldAtGateOutData, HoldAtGateOutResponses, HoldAtLaneData, HoldAtLaneResponses, ListAccountsData, ListAccountsResponses, ListAttentionData, ListAttentionResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListCabinOrdersData, ListCabinOrdersResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateLanesData, ListGateLanesResponses, ListGatePhotosData, ListGatePhotosResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListLaneAndAlertAttentionData, ListLaneAndAlertAttentionResponses, ListShiftAssignmentsData, ListShiftAssignmentsResponses, ListTargetSlotsData, ListTargetSlotsResponses, ListTransferSlotsData, ListTransferSlotsResponses, ListVesselVisitsData, ListVesselVisitsResponses, ListWaitingLaneAttemptsData, ListWaitingLaneAttemptsResponses, ListWorkOrderQueueData, ListWorkOrderQueueResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ReassignWorkOrderData, ReassignWorkOrderResponses, RejectGateTransactionData, RejectGateTransactionResponses, RemoveShiftAssignmentData, RemoveShiftAssignmentResponses, ReportIncidentData, ReportIncidentResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, RetargetWorkOrderData, RetargetWorkOrderResponses, SelectGateLaneData, SelectGateLaneResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, StartWorkOrderData, StartWorkOrderResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses, UploadGatePhotoData, UploadGatePhotoResponses } from './types.gen';
+import type { AckTargetChangeData, AckTargetChangeResponses, ApproveGateTransactionData, ApproveGateTransactionResponses, AssignRtgBlocksData, AssignRtgBlocksResponses, AssignShiftData, AssignShiftResponses, CancelWorkOrderData, CancelWorkOrderResponses, CheckTargetSlotData, CheckTargetSlotResponses, CheckTransferSlotData, CheckTransferSlotResponses, CommitImportData, CommitImportResponses, CompleteWorkOrderData, CompleteWorkOrderResponses, ConfirmGateInData, ConfirmGateInResponses, ConfirmGateOutData, ConfirmGateOutResponses, CorrectInventoryData, CorrectInventoryResponses, CreateAccountData, CreateAccountResponses, CreateEquipmentData, CreateEquipmentResponses, CreateGateTransactionData, CreateGateTransactionResponses, CreateTransferData, CreateTransferResponses, CreateVesselVisitData, CreateVesselVisitResponses, DeleteGatePhotoData, DeleteGatePhotoResponses, DismissLaneAttemptData, DismissLaneAttemptResponses, DownloadGatePhotoData, DownloadGatePhotoResponses, DownloadImportErrorsData, DownloadImportErrorsResponses, DownloadImportTemplateData, DownloadImportTemplateResponses, ExtendSessionData, ExtendSessionResponses, GetAccountData, GetAccountResponses, GetContainerData, GetContainerResponses, GetEquipmentData, GetEquipmentResponses, GetGateInStatusData, GetGateInStatusResponses, GetGateOutStatusData, GetGateOutStatusResponses, GetGateTransactionData, GetGateTransactionResponses, GetHealthData, GetHealthErrors, GetHealthResponses, GetImportData, GetImportResponses, GetMeData, GetMeResponses, GetMetaData, GetMetaResponses, GetSessionData, GetSessionResponses, GetTruckVisitData, GetTruckVisitMonitorData, GetTruckVisitMonitorResponses, GetTruckVisitResponses, GetYardBayData, GetYardBayResponses, GetYardBlockData, GetYardBlockResponses, GetYardOverviewData, GetYardOverviewResponses, HoldAtGateOutData, HoldAtGateOutResponses, HoldAtLaneData, HoldAtLaneResponses, ListAccountsData, ListAccountsResponses, ListAttentionData, ListAttentionResponses, ListAuditEntriesData, ListAuditEntriesResponses, ListBlocksData, ListBlocksResponses, ListCabinOrdersData, ListCabinOrdersResponses, ListContainersData, ListContainersResponses, ListEquipmentData, ListEquipmentResponses, ListGateLanesData, ListGateLanesResponses, ListGatePhotosData, ListGatePhotosResponses, ListGateTransactionsData, ListGateTransactionsResponses, ListImportKindsData, ListImportKindsResponses, ListLaneAndAlertAttentionData, ListLaneAndAlertAttentionResponses, ListShiftAssignmentsData, ListShiftAssignmentsResponses, ListTargetSlotsData, ListTargetSlotsResponses, ListTransferSlotsData, ListTransferSlotsResponses, ListTruckVisitsMonitorData, ListTruckVisitsMonitorResponses, ListVesselVisitsData, ListVesselVisitsResponses, ListWaitingLaneAttemptsData, ListWaitingLaneAttemptsResponses, ListWorkOrderQueueData, ListWorkOrderQueueResponses, LoadDefaultBlocksData, LoadDefaultBlocksResponses, LockAccountData, LockAccountResponses, ReassignWorkOrderData, ReassignWorkOrderResponses, RejectGateTransactionData, RejectGateTransactionResponses, RemoveShiftAssignmentData, RemoveShiftAssignmentResponses, ReportIncidentData, ReportIncidentResponses, ResetAccountPasswordData, ResetAccountPasswordResponses, ResolveContainerAlertData, ResolveContainerAlertResponses, RetargetWorkOrderData, RetargetWorkOrderResponses, SelectGateLaneData, SelectGateLaneResponses, SetCustomsStatusData, SetCustomsStatusResponses, SetEquipmentStatusData, SetEquipmentStatusResponses, SetInitialPasswordData, SetInitialPasswordResponses, StartImportData, StartImportResponses, StartWorkOrderData, StartWorkOrderResponses, UnlockAccountData, UnlockAccountResponses, UpdateAccountData, UpdateAccountResponses, UpdateBlockLayoutData, UpdateBlockLayoutResponses, UpdateEquipmentData, UpdateEquipmentResponses, UpdateVesselVisitData, UpdateVesselVisitResponses, UploadGatePhotoData, UploadGatePhotoResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -1248,6 +1248,23 @@ export const removeShiftAssignment = <ThrowOnError extends boolean = false>(opti
 });
 
 /**
+ * List Truck Visits Monitor
+ *
+ * Danh sách lượt xe (D6) của mọi doanh nghiệp, mới nhất trước; lọc theo một
+ * trạng thái (`status`). Dòng không có biển số, tên tài xế hay ảnh nên giống nhau ở
+ * mọi vai trò. Chỉ đọc, không ghi nhật ký.
+ */
+export const listTruckVisitsMonitor = <ThrowOnError extends boolean = false>(options?: Options<ListTruckVisitsMonitorData, ThrowOnError>): RequestResult<ListTruckVisitsMonitorResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListTruckVisitsMonitorResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/truck-visits/monitor',
+    ...options
+});
+
+/**
  * Get Truck Visit
  *
  * Một lượt xe theo mã `LX-` (bỏ khoảng trắng đầu/cuối, không phân biệt hoa
@@ -1261,6 +1278,25 @@ export const getTruckVisit = <ThrowOnError extends boolean = false>(options: Opt
             type: 'apiKey'
         }],
     url: '/api/truck-visits/{code}',
+    ...options
+});
+
+/**
+ * Get Truck Visit Monitor
+ *
+ * Chi tiết lượt xe (D6): như GET /api/truck-visits/{code}, thêm biển số, tên tài
+ * xế, ảnh đã xác nhận và các lần thử ở làn. Điều độ/Quản trị nhận đầy đủ và lần mở
+ * (không mang `X-MIS-Poll: 1`) ghi nhật ký "xem đầy đủ" (TRUCK_VISIT_VIEW_FULL); Quản
+ * lý nhận biển số đã che, không tên tài xế, không ảnh, không ghi nhật ký. Mã như
+ * GET /api/truck-visits/{code}; không có: 404 NOT_FOUND.
+ */
+export const getTruckVisitMonitor = <ThrowOnError extends boolean = false>(options: Options<GetTruckVisitMonitorData, ThrowOnError>): RequestResult<GetTruckVisitMonitorResponses, unknown, ThrowOnError> => (options.client ?? client).get<GetTruckVisitMonitorResponses, unknown, ThrowOnError>({
+    security: [{
+            in: 'cookie',
+            name: 'sessionid',
+            type: 'apiKey'
+        }],
+    url: '/api/truck-visits/{code}/monitor',
     ...options
 });
 

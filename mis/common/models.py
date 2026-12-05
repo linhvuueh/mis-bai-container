@@ -76,6 +76,15 @@ class BackgroundTask(models.Model):
     nghiệp vụ); tiến trình `worker-tasks` (`mis/common/worker.py`) lấy việc, chạy
     handler đã đăng ký cho `kind`, rồi ghi kết quả. Chỉ hai nơi đó ghi bảng này.
     Vòng đời ở `mis/common/rules/tasks.py`.
+
+    Quy ước file kết quả (story 5.10 phần A; AD-21; xuất báo cáo story 8.x dùng): task
+    tạo ra file thì ghi file vào kho riêng `STORAGES["private"]` dưới tiền tố
+    `task-files/` (`rules.tasks.TASK_FILE_PREFIX`, vd.
+    `task-files/2026/12/<uuid4>.xlsx`) và trả tên đó ở `result["file"]`. Task đã kết
+    thúc (`finished_at`) quá `MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS` ngày thì
+    `worker-tasks` xóa file (sau commit) và đặt `result["file"] = None`,
+    `result["file_purged"] = True` (`worker.purge_task_files`, đăng ký qua
+    `common.purges`). Tên không dưới `task-files/` thì không bao giờ bị xóa.
     """
 
     # Loại việc, khớp tên handler đã đăng ký bằng `tasks.register(kind)`, vd. IMPORT.
@@ -94,7 +103,8 @@ class BackgroundTask(models.Model):
     # Tiến độ do handler báo bằng `ctx.report_progress(done, total)`.
     progress_done = models.PositiveIntegerField("Đã xong", default=0)
     progress_total = models.PositiveIntegerField("Tổng", null=True, blank=True)
-    # Dict handler trả về khi `SUCCEEDED`.
+    # Dict handler trả về khi `SUCCEEDED`. Có file kết quả thì `file` là tên file trong
+    # kho riêng dưới `task-files/` (quy ước ở docstring).
     result = models.JSONField("Kết quả", null=True, blank=True)
     # `{code, message}` khi `FAILED` (mã trong `ErrorCode`); không chứa traceback.
     error = models.JSONField("Lỗi", null=True, blank=True)

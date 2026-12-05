@@ -249,6 +249,12 @@ class ContainerConditionOut(Schema):
     )
 
 
+TRUCK_VISIT_STATUS_DESCRIPTION = (
+    "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), "
+    "GATED_OUT (xe đã ra cổng)."
+)
+
+
 class BlockBayOut(Schema):
     """Block-bay xe cần tới (K3)."""
 
@@ -259,12 +265,7 @@ class BlockBayOut(Schema):
 class TransactionVisitOut(Schema):
     """Lượt xe của giao dịch cho K3 (story 5.8 phần A). Không có biển số, tên tài xế."""
 
-    status: TruckVisitStatus = Field(
-        description=(
-            "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong "
-            "cảng), GATED_OUT (xe đã ra cổng)."
-        ),
-    )
+    status: TruckVisitStatus = Field(description=TRUCK_VISIT_STATUS_DESCRIPTION)
     gated_in_at: datetime | None = Field(
         description="Giờ xe vào cổng (UTC); chưa vào: null.",
     )
@@ -347,12 +348,7 @@ class TruckVisitOut(Schema):
     """Một lượt xe (story 3.3): tạo khi GATE duyệt giao dịch; tài xế đọc mã ở cổng."""
 
     code: str = Field(description="Mã lượt xe `LX-`, vd. `LX-000457`.")
-    status: TruckVisitStatus = Field(
-        description=(
-            "APPROVED (đã duyệt, chờ xe tới); GATE_IN_PENDING, GATED_IN, GATED_OUT "
-            "do Epic 5 thêm."
-        ),
-    )
+    status: TruckVisitStatus = Field(description=TRUCK_VISIT_STATUS_DESCRIPTION)
     created_at: datetime = Field(description="Thời điểm cấp mã lượt (UTC).")
     transaction: TransactionOut = Field(description="Giao dịch của lượt xe.")
     gated_in_at: datetime | None = Field(
@@ -913,3 +909,117 @@ class GateOutHoldOut(Schema):
         ),
     )
     lane: str = Field(description="Mã làn đang chờ, vd. `OUT-1`.")
+
+
+# ---------------------------------------------------------------------------
+# Lượt xe D6 cho Điều độ/Quản trị và Quản lý (story 5.10 phần A):
+# /api/truck-visits/monitor và /api/truck-visits/{code}/monitor.
+# ---------------------------------------------------------------------------
+
+
+class TruckVisitMonitorQuery(Schema):
+    """Tham số query của `GET /api/truck-visits/monitor`."""
+
+    status: TruckVisitStatus | None = Field(
+        None,
+        description=(
+            "Chỉ lượt ở trạng thái này; không truyền thì mọi trạng thái. Giá trị lạ: "
+            "422 ở `status`."
+        ),
+    )
+    limit: int = Field(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT)
+    offset: int = Field(0, ge=0, le=MAX_OFFSET)
+
+
+class TruckVisitMonitorItemOut(Schema):
+    """Một dòng danh sách lượt xe (D6). Không có biển số, tên tài xế hay ảnh: giống
+    nhau ở mọi vai trò."""
+
+    code: str = Field(description="Mã lượt xe `LX-`.")
+    status: TruckVisitStatus = Field(description=TRUCK_VISIT_STATUS_DESCRIPTION)
+    kind: TransactionKind = Field(description="Loại giao dịch của lượt.")
+    container_number: str = Field(description="Số container dạng lưu: liền, chữ hoa.")
+    container_number_display: str = Field(
+        description="Dạng hiển thị, vd. `TCXU 075954 3`.",
+    )
+    company_name: str = Field(description="Tên doanh nghiệp đăng ký giao dịch.")
+    lane_in: LaneRefOut | None = Field(
+        description="Làn vào lúc xác nhận gate-in; chưa xác nhận: null.",
+    )
+    lane_out: LaneRefOut | None = Field(
+        description="Làn ra lúc xác nhận gate-out; chưa ra: null.",
+    )
+    gated_in_at: datetime | None = Field(
+        description="Giờ xe vào cổng (UTC); chưa vào: null.",
+    )
+    gated_out_at: datetime | None = Field(
+        description="Giờ xe ra cổng (UTC); chưa ra: null.",
+    )
+    waiting: bool = Field(
+        description='Lượt có lần thử ở làn đang mở (OPEN, "Xe đang chờ").',
+    )
+
+
+class TruckVisitMonitorPageOut(Schema):
+    """Một trang lượt xe, mới nhất trước."""
+
+    items: list[TruckVisitMonitorItemOut]
+    count: int = Field(description="Tổng số lượt khớp lọc (mọi trang).")
+
+
+class TruckVisitPhotoRefOut(Schema):
+    """Một ảnh đã xác nhận của lượt. Nội dung tải qua GET /api/gate/photos/{id}/file
+    (ghi nhật ký "xem đầy đủ")."""
+
+    id: int = Field(description="Id ảnh.")
+    source: PhotoSource = Field(
+        description="CAMERA (chụp bằng camera), LIBRARY (chọn từ thư viện ảnh).",
+    )
+    captured_at: datetime = Field(description="Giờ máy chủ lúc nhận ảnh (UTC).")
+
+
+class TruckVisitLaneAttemptRefOut(Schema):
+    """Một lần thử ở làn của lượt (không dữ liệu cá nhân)."""
+
+    id: int = Field(description="Id lần thử.")
+    kind: LaneAttemptKind = Field(description=LANE_ATTEMPT_KIND_DESCRIPTION)
+    status: LaneAttemptStatus = Field(
+        description=(
+            "OPEN (đang chờ), RESOLVED (đã vào cổng ở làn IN, đã ra cổng ở làn OUT), "
+            "DISMISSED (đã bỏ)."
+        ),
+    )
+    lane: str = Field(description="Mã làn, vd. `IN-3`.")
+    lane_label: str = Field(description='Tên làn, vd. "Làn IN 3".')
+    lane_direction: LaneDirection = Field(description=LANE_DIRECTION_DESCRIPTION)
+    created_at: datetime = Field(description="Thời điểm mở (UTC).")
+    closed_at: datetime | None = Field(
+        description="Thời điểm đóng (UTC); null khi còn OPEN.",
+    )
+
+
+class TruckVisitMonitorOut(TruckVisitOut):
+    """Chi tiết lượt xe (D6): đủ trường của lượt xe, thêm dữ liệu cá nhân theo vai trò
+    và các lần thử ở làn. Điều độ/Quản trị nhận đầy đủ (lần mở không phải poll ghi
+    nhật ký TRUCK_VISIT_VIEW_FULL); Quản lý nhận biển số đã che, không tên tài xế,
+    không ảnh."""
+
+    plate_no: str | None = Field(
+        description=(
+            "Biển số: đầy đủ với Điều độ/Quản trị, bản che (vd. `51C-***.45`) với Quản "
+            "lý. Chưa nhập: null."
+        ),
+    )
+    plate_masked: bool = Field(description="`plate_no` là bản che.")
+    driver_name: str | None = Field(
+        description="Tên tài xế; Quản lý hoặc chưa nhập: null.",
+    )
+    photos: list[TruckVisitPhotoRefOut] | None = Field(
+        description="Ảnh đã xác nhận của lượt, cũ nhất trước; Quản lý: null.",
+    )
+    personal_data_hidden: bool = Field(
+        description="Dữ liệu cá nhân bị ẩn hoặc che theo vai trò (Quản lý: true).",
+    )
+    lane_attempts: list[TruckVisitLaneAttemptRefOut] = Field(
+        description="Mọi lần thử ở làn của lượt, mới nhất trước.",
+    )

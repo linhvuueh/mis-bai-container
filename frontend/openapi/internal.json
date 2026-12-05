@@ -6406,6 +6406,384 @@
         "title": "TransferSlotsQuery",
         "type": "object"
       },
+      "TruckVisitLaneAttemptRefOut": {
+        "description": "Một lần thử ở làn của lượt (không dữ liệu cá nhân).",
+        "properties": {
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Thời điểm đóng (UTC); null khi còn OPEN.",
+            "title": "Closed At"
+          },
+          "created_at": {
+            "description": "Thời điểm mở (UTC).",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id lần thử.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LaneAttemptKind",
+            "description": "Loại lần thử: SEAL_MISMATCH (sai seal), CONTAINER_MISMATCH (sai số container), NO_FEASIBLE_SLOT (không còn ô), HELD (xe lấy hàng chờ container đủ điều kiện giao, ở làn IN hoặc làn OUT), PICKUP_NOT_DONE (xe lấy hàng chờ ở làn OUT vì lệnh lấy ra chưa xong)."
+          },
+          "lane": {
+            "description": "Mã làn, vd. `IN-3`.",
+            "title": "Lane",
+            "type": "string"
+          },
+          "lane_direction": {
+            "$ref": "#/components/schemas/LaneDirection",
+            "description": "Chiều của làn: IN (làn vào: dòng RESOLVED là \"Đã gate-in\"), OUT (làn ra: dòng RESOLVED là \"Đã gate-out\")."
+          },
+          "lane_label": {
+            "description": "Tên làn, vd. \"Làn IN 3\".",
+            "title": "Lane Label",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LaneAttemptStatus",
+            "description": "OPEN (đang chờ), RESOLVED (đã vào cổng ở làn IN, đã ra cổng ở làn OUT), DISMISSED (đã bỏ)."
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "status",
+          "lane",
+          "lane_label",
+          "lane_direction",
+          "created_at",
+          "closed_at"
+        ],
+        "title": "TruckVisitLaneAttemptRefOut",
+        "type": "object"
+      },
+      "TruckVisitMonitorItemOut": {
+        "description": "Một dòng danh sách lượt xe (D6). Không có biển số, tên tài xế hay ảnh: giống\nnhau ở mọi vai trò.",
+        "properties": {
+          "code": {
+            "description": "Mã lượt xe `LX-`.",
+            "title": "Code",
+            "type": "string"
+          },
+          "company_name": {
+            "description": "Tên doanh nghiệp đăng ký giao dịch.",
+            "title": "Company Name",
+            "type": "string"
+          },
+          "container_number": {
+            "description": "Số container dạng lưu: liền, chữ hoa.",
+            "title": "Container Number",
+            "type": "string"
+          },
+          "container_number_display": {
+            "description": "Dạng hiển thị, vd. `TCXU 075954 3`.",
+            "title": "Container Number Display",
+            "type": "string"
+          },
+          "gated_in_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Giờ xe vào cổng (UTC); chưa vào: null.",
+            "title": "Gated In At"
+          },
+          "gated_out_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Giờ xe ra cổng (UTC); chưa ra: null.",
+            "title": "Gated Out At"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/TransactionKind",
+            "description": "Loại giao dịch của lượt."
+          },
+          "lane_in": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LaneRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Làn vào lúc xác nhận gate-in; chưa xác nhận: null."
+          },
+          "lane_out": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LaneRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Làn ra lúc xác nhận gate-out; chưa ra: null."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TruckVisitStatus",
+            "description": "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng)."
+          },
+          "waiting": {
+            "description": "Lượt có lần thử ở làn đang mở (OPEN, \"Xe đang chờ\").",
+            "title": "Waiting",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "status",
+          "kind",
+          "container_number",
+          "container_number_display",
+          "company_name",
+          "lane_in",
+          "lane_out",
+          "gated_in_at",
+          "gated_out_at",
+          "waiting"
+        ],
+        "title": "TruckVisitMonitorItemOut",
+        "type": "object"
+      },
+      "TruckVisitMonitorOut": {
+        "description": "Chi tiết lượt xe (D6): đủ trường của lượt xe, thêm dữ liệu cá nhân theo vai trò\nvà các lần thử ở làn. Điều độ/Quản trị nhận đầy đủ (lần mở không phải poll ghi\nnhật ký TRUCK_VISIT_VIEW_FULL); Quản lý nhận biển số đã che, không tên tài xế,\nkhông ảnh.",
+        "properties": {
+          "code": {
+            "description": "Mã lượt xe `LX-`, vd. `LX-000457`.",
+            "title": "Code",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "Thời điểm cấp mã lượt (UTC).",
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "driver_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tên tài xế; Quản lý hoặc chưa nhập: null.",
+            "title": "Driver Name"
+          },
+          "gated_in_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Giờ xe vào cổng (UTC, giờ CSDL lúc giữ được ô); chưa vào: null.",
+            "title": "Gated In At"
+          },
+          "gated_out_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Giờ xe ra cổng (UTC, giờ CSDL lúc xác nhận gate-out); chưa ra: null.",
+            "title": "Gated Out At"
+          },
+          "lane_attempts": {
+            "description": "Mọi lần thử ở làn của lượt, mới nhất trước.",
+            "items": {
+              "$ref": "#/components/schemas/TruckVisitLaneAttemptRefOut"
+            },
+            "title": "Lane Attempts",
+            "type": "array"
+          },
+          "lane_in": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LaneRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Làn vào lúc xác nhận gate-in; chưa xác nhận: null."
+          },
+          "lane_out": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LaneRefOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Làn ra lúc xác nhận gate-out; chưa ra: null."
+          },
+          "personal_data_hidden": {
+            "description": "Dữ liệu cá nhân bị ẩn hoặc che theo vai trò (Quản lý: true).",
+            "title": "Personal Data Hidden",
+            "type": "boolean"
+          },
+          "photos": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TruckVisitPhotoRefOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ảnh đã xác nhận của lượt, cũ nhất trước; Quản lý: null.",
+            "title": "Photos"
+          },
+          "plate_masked": {
+            "description": "`plate_no` là bản che.",
+            "title": "Plate Masked",
+            "type": "boolean"
+          },
+          "plate_no": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Biển số: đầy đủ với Điều độ/Quản trị, bản che (vd. `51C-***.45`) với Quản lý. Chưa nhập: null.",
+            "title": "Plate No"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BlockBayOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Block-bay xe cần tới, chỉ khi GATED_IN (như `transaction.visit.slot`); còn lại null."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TruckVisitStatus",
+            "description": "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng)."
+          },
+          "transaction": {
+            "$ref": "#/components/schemas/TransactionOut",
+            "description": "Giao dịch của lượt xe."
+          }
+        },
+        "required": [
+          "code",
+          "status",
+          "created_at",
+          "transaction",
+          "gated_in_at",
+          "lane_in",
+          "gated_out_at",
+          "lane_out",
+          "slot",
+          "plate_no",
+          "plate_masked",
+          "driver_name",
+          "photos",
+          "personal_data_hidden",
+          "lane_attempts"
+        ],
+        "title": "TruckVisitMonitorOut",
+        "type": "object"
+      },
+      "TruckVisitMonitorPageOut": {
+        "description": "Một trang lượt xe, mới nhất trước.",
+        "properties": {
+          "count": {
+            "description": "Tổng số lượt khớp lọc (mọi trang).",
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TruckVisitMonitorItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "TruckVisitMonitorPageOut",
+        "type": "object"
+      },
+      "TruckVisitMonitorQuery": {
+        "description": "Tham số query của `GET /api/truck-visits/monitor`.",
+        "properties": {
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "default": 0,
+            "maximum": 9223372036854775607,
+            "minimum": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TruckVisitStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chỉ lượt ở trạng thái này; không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`."
+          }
+        },
+        "title": "TruckVisitMonitorQuery",
+        "type": "object"
+      },
       "TruckVisitOut": {
         "description": "Một lượt xe (story 3.3): tạo khi GATE duyệt giao dịch; tài xế đọc mã ở cổng.",
         "properties": {
@@ -6481,7 +6859,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/TruckVisitStatus",
-            "description": "APPROVED (đã duyệt, chờ xe tới); GATE_IN_PENDING, GATED_IN, GATED_OUT do Epic 5 thêm."
+            "description": "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng)."
           },
           "transaction": {
             "$ref": "#/components/schemas/TransactionOut",
@@ -6502,8 +6880,35 @@
         "title": "TruckVisitOut",
         "type": "object"
       },
+      "TruckVisitPhotoRefOut": {
+        "description": "Một ảnh đã xác nhận của lượt. Nội dung tải qua GET /api/gate/photos/{id}/file\n(ghi nhật ký \"xem đầy đủ\").",
+        "properties": {
+          "captured_at": {
+            "description": "Giờ máy chủ lúc nhận ảnh (UTC).",
+            "format": "date-time",
+            "title": "Captured At",
+            "type": "string"
+          },
+          "id": {
+            "description": "Id ảnh.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PhotoSource",
+            "description": "CAMERA (chụp bằng camera), LIBRARY (chọn từ thư viện ảnh)."
+          }
+        },
+        "required": [
+          "id",
+          "source",
+          "captured_at"
+        ],
+        "title": "TruckVisitPhotoRefOut",
+        "type": "object"
+      },
       "TruckVisitStatus": {
-        "description": "Trạng thái lượt xe (spine): `APPROVED → GATE_IN_PENDING → GATED_IN →\nGATED_OUT`. Story 3.2 chỉ tạo `APPROVED`; các bước sau ở Epic 5.",
+        "description": "Trạng thái lượt xe (spine): `APPROVED → GATE_IN_PENDING → GATED_IN →\nGATED_OUT`: chờ xe tới, đang xin ô, xe trong cảng, xe đã ra cổng. Luật chuyển ở\n`gate/rules/gate_in.py`.",
         "enum": [
           "APPROVED",
           "GATE_IN_PENDING",
@@ -10454,6 +10859,76 @@
         ]
       }
     },
+    "/api/truck-visits/monitor": {
+      "get": {
+        "description": "Danh sách lượt xe (D6) của mọi doanh nghiệp, mới nhất trước; lọc theo một\ntrạng thái (`status`). Dòng không có biển số, tên tài xế hay ảnh nên giống nhau ở\nmọi vai trò. Chỉ đọc, không ghi nhật ký.",
+        "operationId": "list_truck_visits_monitor",
+        "parameters": [
+          {
+            "description": "Chỉ lượt ở trạng thái này; không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TruckVisitStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Chỉ lượt ở trạng thái này; không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`."
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 9223372036854775607,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TruckVisitMonitorPageOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Truck Visits Monitor",
+        "tags": [
+          "truck-visits"
+        ]
+      }
+    },
     "/api/truck-visits/{code}": {
       "get": {
         "description": "Một lượt xe theo mã `LX-` (bỏ khoảng trắng đầu/cuối, không phân biệt hoa\nthường: `lx-000001` như `LX-000001`), kèm giao dịch của lượt. Không có, hoặc là\nlượt của doanh nghiệp khác (với Khách hàng): 404 NOT_FOUND như nhau. Chỉ đọc.",
@@ -10487,6 +10962,44 @@
           }
         ],
         "summary": "Get Truck Visit",
+        "tags": [
+          "truck-visits"
+        ]
+      }
+    },
+    "/api/truck-visits/{code}/monitor": {
+      "get": {
+        "description": "Chi tiết lượt xe (D6): như GET /api/truck-visits/{code}, thêm biển số, tên tài\nxế, ảnh đã xác nhận và các lần thử ở làn. Điều độ/Quản trị nhận đầy đủ và lần mở\n(không mang `X-MIS-Poll: 1`) ghi nhật ký \"xem đầy đủ\" (TRUCK_VISIT_VIEW_FULL); Quản\nlý nhận biển số đã che, không tên tài xế, không ảnh, không ghi nhật ký. Mã như\nGET /api/truck-visits/{code}; không có: 404 NOT_FOUND.",
+        "operationId": "get_truck_visit_monitor",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TruckVisitMonitorOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Truck Visit Monitor",
         "tags": [
           "truck-visits"
         ]

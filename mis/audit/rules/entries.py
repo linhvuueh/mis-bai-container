@@ -63,9 +63,12 @@ FORBIDDEN_KEYS = frozenset(
         "cmnd",
         "ho_ten",
         "so_dien_thoai",
-        # Xe và tài xế (NFR-17).
+        # Xe và tài xế (NFR-17). `plate_no`, `driver`: tên trường biển số và tài xế
+        # của lượt xe (story 5.10 phần A).
         "plate",
+        "plate_no",
         "plate_number",
+        "driver",
         "bien_so",
         "driver_id_number",
         # Ảnh.

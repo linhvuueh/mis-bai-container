@@ -29,20 +29,24 @@ import time
 from dataclasses import dataclass
 from dataclasses import field
 from datetime import timedelta
+from functools import partial
 from typing import TYPE_CHECKING
 from typing import Any
 from uuid import uuid4
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.core.files.storage import storages
 from django.db import connection
 from django.db import models
+from django.db import transaction
 from django.db.models.functions import Now
 
 from mis.common import purges
 from mis.common import tasks
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import in_transaction
+from mis.common.entrypoint import require_transaction
 from mis.common.errors import ERROR_MESSAGES
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
@@ -59,6 +63,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 DEFAULT_NAME = "worker-tasks"
+# Tên việc dọn file kết quả của việc nền trong `common.purges` (story 5.10 phần A).
+TASK_FILE_PURGE = "background_task_files"
+PRIVATE_STORAGE = "private"
+# Mỗi lần dọn file kết quả xét tối đa chừng này task; phần còn lại để lần sau.
+TASK_FILE_PURGE_BATCH = 500
 
 
 def _db_now_plus(delta: timedelta) -> models.Expression:
@@ -242,7 +251,8 @@ class Purged:
     idempotency_records: int
     heartbeats: int
     # Việc dọn module khác đăng ký qua `common.purges` (story 5.3 phần A, vd.
-    # "gate_photos": ảnh gate chưa xác nhận quá hạn): tên -> số dòng đã xóa.
+    # "gate_photos": ảnh gate chưa xác nhận quá hạn): tên -> số dòng đã dọn. Dọn là
+    # xóa dòng, hoặc xóa dữ liệu trong dòng (lượt xe, task có file).
     registered: dict[str, int] = field(default_factory=dict)
 
 
@@ -262,6 +272,74 @@ def purge_expired() -> Purged:
         heartbeats=heartbeats,
         registered=purges.run_registered(),
     )
+
+
+def _remove_task_file(name: str) -> None:
+    """Xóa một file kết quả task trong kho riêng; file không còn thì thôi. Lỗi chỉ ghi
+    log (không kèm tên file), không ném: commit đã xong."""
+    try:
+        storages[PRIVATE_STORAGE].delete(name)
+    except OSError:
+        logger.exception("Không xóa được một file kết quả việc nền trong kho riêng.")
+
+
+def task_file_retention_days() -> int:
+    """`MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS` đã kiểm. Không phải số nguyên ≥ 1 (0
+    hay số âm sẽ xóa mọi file kết quả ở lần dọn sau): `ImproperlyConfigured`, không dọn
+    gì."""
+    days = settings.MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        msg = (
+            "MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS phải là số nguyên ≥ 1 (ngày), "
+            f"đang là {days!r}."
+        )
+        raise ImproperlyConfigured(msg)
+    return days
+
+
+def purge_task_files() -> int:
+    """Dọn file kết quả của việc nền đã kết thúc (`finished_at`) quá
+    `MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS` ngày (theo giờ CSDL) mà `result["file"]`
+    còn tên file dưới `task-files/` (quy ước ở `BackgroundTask`): file xóa sau commit,
+    `result["file"]` None, `result["file_purged"]` True. Trả số task đã dọn.
+
+    Tên không bắt đầu bằng `task-files/` thì không đụng tới. Tên bắt đầu bằng
+    `task-files/` mà không hợp lệ (vd. có đoạn `..`, trỏ ra ngoài thư mục) thì vẫn đặt
+    `file` None, `file_purged` True nhưng không xóa file nào, và ghi cảnh báo chỉ kèm id
+    task (không kèm tên file). Mỗi lần tối đa `TASK_FILE_PURGE_BATCH` task, cũ nhất
+    trước. Bỏ qua dòng đang bị khóa (`SKIP LOCKED`): lần dọn sau xét lại. Setting không
+    phải số nguyên ≥ 1: `ImproperlyConfigured` (`task_file_retention_days`). Hàm lõi:
+    chạy trong `purge_expired` (đăng ký ở `CommonConfig.ready()` qua `common.purges`).
+    """
+    require_transaction()
+    retention = timedelta(days=task_file_retention_days())
+    expired = list(
+        BackgroundTask.objects.select_for_update(skip_locked=True)
+        .filter(
+            finished_at__lt=_db_now_plus(-retention),
+            **{f"result__{rules.TASK_FILE_KEY}__startswith": rules.TASK_FILE_PREFIX},
+        )
+        .order_by("finished_at", "pk")
+        .values_list("pk", "result")[:TASK_FILE_PURGE_BATCH],
+    )
+    purged = 0
+    for pk, result in expired:
+        if not isinstance(result, dict):
+            continue
+        name = result.get(rules.TASK_FILE_KEY)
+        BackgroundTask.objects.filter(pk=pk).update(
+            result=rules.purged_task_result(result),
+        )
+        if isinstance(name, str) and rules.is_task_file(name):
+            transaction.on_commit(partial(_remove_task_file, name), robust=True)
+        else:
+            logger.warning(
+                "Task %s có tên file kết quả không hợp lệ: chỉ đánh dấu đã dọn, không "
+                "xóa file nào.",
+                pk,
+            )
+        purged += 1
+    return purged
 
 
 # ------------------------------------------------------------------------------------
@@ -419,7 +497,7 @@ def run(
                     purged.heartbeats,
                 )
                 for purge_name, count in purged.registered.items():
-                    logger.info("Việc dọn %s: đã xóa %s dòng.", purge_name, count)
+                    logger.info("Việc dọn %s: đã dọn %s dòng.", purge_name, count)
                 next_purge = time.monotonic() + settings.MIS_PURGE_INTERVAL_SECONDS
             reap_expired()
             claimed = claim_next(instance)

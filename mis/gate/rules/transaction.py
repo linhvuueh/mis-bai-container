@@ -68,7 +68,8 @@ class TransactionStatus(StrEnum):
 
 class TruckVisitStatus(StrEnum):
     """Trạng thái lượt xe (spine): `APPROVED → GATE_IN_PENDING → GATED_IN →
-    GATED_OUT`. Story 3.2 chỉ tạo `APPROVED`; các bước sau ở Epic 5."""
+    GATED_OUT`: chờ xe tới, đang xin ô, xe trong cảng, xe đã ra cổng. Luật chuyển ở
+    `gate/rules/gate_in.py`."""
 
     APPROVED = "APPROVED"
     GATE_IN_PENDING = "GATE_IN_PENDING"

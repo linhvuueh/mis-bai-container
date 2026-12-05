@@ -435,6 +435,7 @@
       "GATE_PHOTO_UPLOAD": "Tải ảnh gate",
       "GATE_PHOTO_DELETE": "Xóa ảnh gate",
       "GATE_PHOTO_VIEW_FULL": "Xem ảnh gate",
+      "TRUCK_VISIT_VIEW_FULL": "Xem lượt xe đầy đủ",
       "GATE_IN_CONFIRM": "Xác nhận gate-in",
       "GATE_IN_COMPLETE": "Xe vào cổng (MIS phát hành lệnh cổng)",
       "GATE_IN_NO_FEASIBLE_SLOT": "Không còn ô cho xe vào cổng",

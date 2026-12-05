@@ -216,10 +216,17 @@ PERMISSIONS: dict[str, Rule] = {
     ),
     # FR-07, FR-08 (PRD §6; story 5.8 phần A): gate-out chỉ GATE. Màn G4 đọc biển số
     # lúc gate-in (dữ liệu cá nhân, NFR-17), xác nhận gate-out và "Cho xe chờ" ở làn
-    # OUT. Điều độ/Quản trị, Quản lý xem lượt xe ở D6 (story 5.10), không qua đây.
+    # OUT. Điều độ/Quản trị, Quản lý xem lượt xe ở D6 (hai dòng `..._monitor` bên dưới,
+    # story 5.10), không qua đây.
     "get_gate_out_status": frozenset({Role.GATE}),
     "confirm_gate_out": frozenset({Role.GATE}),
     "hold_at_gate_out": frozenset({Role.GATE}),
+    # FR-07, NFR-17 (PRD §6; story 5.10 phần A): lượt xe D6, Điều độ/Quản trị và Quản
+    # lý. Danh sách không có dữ liệu cá nhân; chi tiết che biển số, ẩn tên tài xế và
+    # ảnh với Quản lý (services che theo vai trò), Điều độ/Quản trị nhận đầy đủ và lần
+    # mở ghi nhật ký "xem đầy đủ".
+    "list_truck_visits_monitor": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    "get_truck_visit_monitor": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
 }
 
 

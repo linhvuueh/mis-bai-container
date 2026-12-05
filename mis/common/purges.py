@@ -8,7 +8,8 @@ từ `AppConfig.ready()` (cùng cách với `mis/common/tasks.py`):
 purges.register("gate_photos")(services.purge_unconfirmed_photos)
 ```
 
-Việc dọn là một hàm lõi không tham số, trả số dòng đã xóa: chạy trong transaction của
+Việc dọn là một hàm lõi không tham số, trả số dòng đã dọn (xóa hoặc xóa dữ liệu bên
+trong, vd. số lượt xe đã xóa dữ liệu cá nhân): chạy trong transaction của
 `mis.common.worker.purge_expired` (`require_transaction()` ở đầu), file hay thứ khác
 ngoài CSDL chỉ xóa sau commit (`transaction.on_commit`). Worker ghi số dòng của từng
 việc vào log, theo tên đăng ký.
@@ -56,6 +57,6 @@ def register(name: str) -> Callable[[Purge], Purge]:
 
 def run_registered() -> dict[str, int]:
     """Chạy mọi việc dọn đã đăng ký theo thứ tự tên, trong transaction của người gọi;
-    trả tên -> số dòng đã xóa."""
+    trả tên -> số dòng đã dọn."""
     require_transaction()
     return {name: _PURGES[name]() for name in sorted(_PURGES)}
