@@ -1,15 +1,17 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { OctagonX } from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
+  approveVesselPlan,
   cancelVesselPlan,
   checkPlanItemSlot,
   listBlocks,
   listPlanItemSlots,
   recomputeVesselPlan,
   retargetVesselPlanItem,
+  type VesselPlanApproveOut,
   type VesselPlanDetailOut,
   type VesselPlanItemOut,
 } from '@/client'
@@ -19,12 +21,16 @@ import { blockKeys } from '@/features/blocks/queries'
 import { submitBlock } from '@/features/retarget/retarget'
 import { reloadPlan } from '@/features/vessel-plans/queries'
 import {
+  approveBlock,
+  approveOutcome,
   cancelPlanQuestion,
   isPlanItemGone,
+  missingReasonCount,
   needsBlockList,
   pickerStartOf,
   planActionFailure,
   recomputeBlock,
+  type ApproveActionInfo,
   type PlanDraft,
 } from '@/features/vessel-plans/rules'
 import { FailureAlert, PanelActions, PanelFrame } from '@/features/work-orders/action-panel'
@@ -52,6 +58,10 @@ import { formatInteger } from '@/lib/format'
 // - "Hủy kế hoạch" (`CancelPlanPanel`, mở ngay dưới đầu trang): câu hỏi nêu mã và số lệnh bị hủy
 //   (`cancel_count`); ô lý do bắt buộc; [Hủy kế hoạch] (nút ngoại lệ, `aria-disabled` kèm "Cần lý do để
 //   hủy") [Giữ kế hoạch]; gửi POST …/cancel `{reason}`.
+// - "Duyệt N lệnh" / "Phát hành N lệnh còn lại" (`ApproveAction`, story 6.4 phần B): một lần bấm gửi POST
+//   …/approve (không body), không hỏi xác nhận (hành động chính của màn; UX-DR34 chỉ xác nhận thao tác phá
+//   hủy). `aria-disabled` kèm câu khi còn dòng sửa thiếu lý do ("Còn n dòng sửa thiếu lý do") hay còn
+//   dòng đang sửa. Toast theo `released_count`/`kept_count` của phản hồi.
 //
 // Mọi POST mang Idempotency-Key (`useAction`). Lỗi theo `planActionFailure` (rules.ts): 409 về ô thì bỏ ô
 // đã chọn và đánh giá lại bay; 409 dữ liệu cũ (`STALE_VERSION`, `INVALID_TRANSITION`; với tính lại và hủy
@@ -332,6 +342,134 @@ export function RecomputeAction({
       {block !== null && (
         <span id={noteId} data-slot="plan-recompute-block" className="body-sm text-pretty text-slate">
           {block === 'manualOnly' ? t('vesselPlans.actions.recompute.manualOnly') : t('vesselPlans.actions.recompute.drafts')}
+        </span>
+      )}
+      <FailureAlert panel={panel} submitRef={submitRef} />
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------------------
+// Duyệt kế hoạch (story 6.4 phần B)
+// ---------------------------------------------------------------------------------------
+
+interface ApproveVars {
+  kind: ApproveActionInfo['kind']
+}
+
+/** Nút "Duyệt N lệnh" (nút chính, kế hoạch chờ duyệt) hay "Phát hành N lệnh còn lại" (nút phụ, kế hoạch đã
+ *  duyệt) của vùng thao tác đầu trang, kèm câu khi chưa bấm được và alert lỗi. */
+export function ApproveAction({
+  plan,
+  action,
+  drafts,
+  locked,
+  onDone,
+  onStale,
+  onPendingChange,
+  onFailureChange,
+}: {
+  plan: VesselPlanDetailOut
+  /** Loại nút và số dòng (`approveAction` của rules.ts). */
+  action: ApproveActionInfo
+  /** Bản nháp "Sửa dòng" đang mở. */
+  drafts: readonly PlanDraft[]
+  /** Một thao tác ghi khác trên kế hoạch đang chạy (hay vừa xong, chưa đọc lại): `aria-disabled`, bấm không
+   *  gửi. */
+  locked: boolean
+  /** Alert lỗi đang hiện hay đã hết: màn giữ nút (và alert) tới khi lỗi được bỏ, kể cả khi poll vừa làm
+   *  kế hoạch hết dòng để duyệt. Tham chiếu không đổi giữa các lần render. */
+  onFailureChange: (failed: boolean) => void
+} & Omit<PanelCallbacks, 'onReload'>) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const noteId = useId()
+  const submitRef = useRef<HTMLButtonElement>(null)
+  const code = plan.code
+  // Nút lúc bấm (loại, số dòng): poll trong lúc chờ có thể đổi kế hoạch (vd. vừa sang Đã duyệt), câu toast
+  // và chữ "Đang …" vẫn theo lần bấm.
+  const [sent, setSent] = useState<ApproveActionInfo>(action)
+  const panel = usePanelAction<ApproveVars, VesselPlanApproveOut>({
+    // Không body: `kind` chỉ để chọn câu toast.
+    call: (_vars, options) => approveVesselPlan({ path: { code }, ...options }),
+    toast: (result, vars) => {
+      const again = vars.kind === 'reapprove'
+      const values = {
+        code: result.plan.code,
+        released: formatInteger(result.released_count),
+        kept: formatInteger(result.kept_count),
+      }
+      switch (approveOutcome(result)) {
+        case 'none':
+          return t('vesselPlans.actions.approve.none')
+        case 'partial':
+          return t(again ? 'vesselPlans.actions.approve.reapprovePartial' : 'vesselPlans.actions.approve.donePartial', values)
+        case 'all':
+          return t(again ? 'vesselPlans.actions.approve.reapproveDone' : 'vesselPlans.actions.approve.done', values)
+      }
+    },
+    props: { onDone, onStale, onPendingChange, onReload: () => reloadPlan(queryClient, code) },
+    classify: (error) => planActionFailure(error, 'plan'),
+    goneMessage: t('vesselPlans.actions.approve.gone'),
+  })
+  const busy = panel.action.pending
+  const block = approveBlock(drafts)
+  const blocked = locked && !busy
+  const count = formatInteger(action.count)
+  const again = (busy ? sent.kind : action.kind) === 'reapprove'
+
+  const failed = panel.failure !== null
+  useEffect(() => {
+    onFailureChange(failed)
+  }, [failed, onFailureChange])
+  useEffect(() => () => onFailureChange(false), [onFailureChange])
+
+  function submit() {
+    if (busy || blocked || block !== null) return
+    const changed = sent.kind !== action.kind || sent.count !== action.count
+    setSent(action)
+    // Sau lỗi mạng/5xx mà kế hoạch đã đổi (poll): lần bấm này là một yêu cầu mới (key mới), không gửi lại
+    // key cũ (máy chủ sẽ trả kết quả đã lưu của lần trước).
+    if (panel.action.retryable && changed) {
+      panel.clearAttempt()
+      panel.action.run({ kind: action.kind })
+      return
+    }
+    panel.submit({ kind: action.kind })
+  }
+
+  let label: string
+  if (busy) label = again ? t('vesselPlans.actions.approve.reapproving') : t('vesselPlans.actions.approve.submitting')
+  else label = again ? t('vesselPlans.actions.approve.reapprove', { count }) : t('vesselPlans.actions.approve.submit', { count })
+
+  return (
+    <div data-slot="plan-approve" data-kind={action.kind} className="flex max-w-md flex-col items-start gap-1">
+      <Button
+        ref={submitRef}
+        type="button"
+        variant={again ? 'secondary' : 'primary'}
+        size="row"
+        pending={busy}
+        aria-disabled={block !== null || blocked || undefined}
+        aria-describedby={block !== null ? noteId : undefined}
+        onClick={submit}
+      >
+        {label}
+      </Button>
+      {block !== null && (
+        <span
+          id={noteId}
+          data-slot="plan-approve-block"
+          data-reason={block}
+          className={
+            block === 'missingReason'
+              ? 'body-sm text-pretty font-medium text-status-warning-text'
+              : 'body-sm text-pretty text-slate'
+          }
+        >
+          {block === 'missingReason'
+            ? t('vesselPlans.actions.approve.missingReason', { count: formatInteger(missingReasonCount(drafts)) })
+            : t('vesselPlans.actions.approve.drafts')}
         </span>
       )}
       <FailureAlert panel={panel} submitRef={submitRef} />

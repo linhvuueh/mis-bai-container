@@ -14,10 +14,11 @@ import { LoadError } from '@/components/ui/load-error'
 import { useToast } from '@/components/ui/toast'
 import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS, screenWidth } from '@/features/shell/screens'
-import { CancelPlanPanel, EditRowPanel, RecomputeAction } from '@/features/vessel-plans/plan-actions'
+import { ApproveAction, CancelPlanPanel, EditRowPanel, RecomputeAction } from '@/features/vessel-plans/plan-actions'
 import { usePlanDrafts, type PlanDrafts } from '@/features/vessel-plans/plan-drafts'
 import { forgetPlanForMap, refreshAfterPlanWrite, reloadPlan, reloadPlanData, vesselPlanKeys } from '@/features/vessel-plans/queries'
 import {
+  approveAction,
   canCancelPlan,
   canDo,
   canEditRow,
@@ -28,6 +29,8 @@ import {
   missingReasonCount,
   planStatusChip,
   reasonNote,
+  showRtgColumn,
+  type ApproveActionInfo,
   type PlanStatusFilter,
 } from '@/features/vessel-plans/rules'
 import { sourceChip, statusChip } from '@/features/work-orders/queue'
@@ -41,7 +44,7 @@ import { useServerNow } from '@/lib/server-clock'
 
 // D3 · Kế hoạch tàu, chi tiết (/ke-hoach-tau/<mã KH>; FR-12(a), FR-10, UX-DR8/24/52/53/54; story 6.2 phần
 // B), trang con của D3. Câu hỏi chính (EXPERIENCE.md): duyệt được cả lô chưa, dòng nào cần sửa? Khối lớn
-// nhất là bảng lệnh. Sửa dòng, tính lại, hủy ở story 6.3 phần B (xem dưới); duyệt ở story 6.4.
+// nhất là bảng lệnh. Sửa dòng, tính lại, hủy ở story 6.3 phần B; duyệt ở story 6.4 phần B (xem dưới).
 //
 // - Đầu trang: mã (h1 `font-mono`), chuyến, trạng thái. Đang COMPUTING: chip `in-progress` "Đang tạo gợi ý
 //   vị trí…" kèm dòng "Tối đa 120 giây"; quá hạn job (`job_deadline` trước giờ máy chủ) thì dòng đổi thành
@@ -63,22 +66,29 @@ import { useServerNow } from '@/lib/server-clock'
 // Thao tác (story 6.3 phần B; panel và nút ở plan-actions.tsx), mỗi nút chỉ hiện khi `me.permissions` có
 // đúng operation id của nó:
 // - "Sửa dòng" (`retarget_vessel_plan_item`): cột "Thao tác" cuối bảng, chỉ ở dòng dỡ chờ duyệt của kế
-//   hoạch chờ duyệt; bấm mở panel ngay dưới dòng (bấm lại thì đóng), mở được nhiều dòng cùng lúc. Mỗi panel
-//   đang mở là một bản nháp (plan-drafts.ts) giữ ở màn: poll không xóa; dòng không còn sửa được thì panel
-//   đóng (trừ khi đang gửi).
+//   hoạch chờ duyệt hay đã duyệt (dòng ở lại sau khi duyệt); bấm mở panel ngay dưới dòng (bấm lại thì
+//   đóng), mở được nhiều dòng cùng lúc. Mỗi panel đang mở là một bản nháp (plan-drafts.ts) giữ ở màn: poll
+//   không xóa; dòng không còn sửa được thì panel đóng (trừ khi đang gửi).
 // - Thanh tóm tắt: dưới "Đã sửa tay" thêm "Còn n dòng sửa thiếu lý do" (bản nháp đã chọn ô mà lý do
 //   trống), không thiếu mà đã có dòng sửa tay thì "đủ lý do".
-// - Vùng thao tác đầu trang: "Yêu cầu tính lại" (`recompute_vessel_plan`, kế hoạch chờ duyệt) và "Hủy kế
+// - Vùng thao tác đầu trang: trước hết nút duyệt (`approve_vessel_plan`, story 6.4 phần B): nút chính
+//   "Duyệt N lệnh" (kế hoạch chờ duyệt) hay nút phụ "Phát hành N lệnh còn lại" (kế hoạch đã duyệt), chỉ khi
+//   `approve_count > 0`; `aria-disabled` kèm "Còn n dòng sửa thiếu lý do" hay "Lưu hoặc bỏ các dòng đang
+//   sửa trước khi duyệt."; rồi "Yêu cầu tính lại" (`recompute_vessel_plan`, kế hoạch chờ duyệt) và "Hủy kế
 //   hoạch" (`cancel_vessel_plan`, kế hoạch đang tạo gợi ý hay chờ duyệt; mở panel xác nhận ngay dưới đầu
 //   trang).
-// - Mỗi lúc một thao tác ghi: đang gửi tính lại, hủy hay lưu một dòng (và sau khi tính lại/hủy thành công,
-//   tới khi đọc lại xong) thì mọi nút thao tác khác `aria-disabled`, bấm không làm gì.
+// - Cột "RTG" (RTG nhận lệnh, sau cột trạng thái) khi có dòng đã có RTG hay kế hoạch đã duyệt.
+// - Mỗi lúc một thao tác ghi: đang gửi duyệt, tính lại, hủy hay lưu một dòng (và sau khi duyệt/tính lại/hủy
+//   thành công, tới khi đọc lại xong) thì mọi nút thao tác khác `aria-disabled`, bấm không làm gì.
 // - Lưu dòng gửi `version` ghi lúc mở panel (bản nháp), nên dòng bị người khác sửa trong lúc mở thì máy chủ
 //   trả 409 STALE_VERSION; "Tải lại" nhận `version` mới.
 // - Panel đóng vì kế hoạch hay dòng đã đổi (không do người dùng): một toast nói lý do. Panel đang gửi thì
 //   giữ tới khi có phản hồi.
 // - Sau mỗi lần ghi: toast, làm mới D3, D2 (bỏ bản tô kế hoạch, đọc lại ô giữ chỗ) và D1
-//   (`refreshAfterPlanWrite`). Tính lại/hủy xong thì focus về vùng thông tin kế hoạch (nút vừa bấm sắp mất).
+//   (`refreshAfterPlanWrite`). Duyệt/tính lại/hủy xong thì focus về vùng thông tin kế hoạch (chỗ đứng cố
+//   định sau mọi lần ghi trên cả kế hoạch, dù nút vừa bấm còn hay mất).
+// - Nút duyệt giữ tới khi có phản hồi và tới khi alert lỗi của nó được bỏ, kể cả khi poll vừa làm kế hoạch
+//   hết dòng để duyệt; lúc nút mất mà focus đang ở trong nút (hay alert) thì focus về vùng thông tin.
 
 export function VesselPlanDetailScreen({ me, code, filter }: { me: Me; code: string; filter: PlanStatusFilter | undefined }) {
   const { t } = useTranslation()
@@ -174,6 +184,7 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
   const showRecompute = canDo(me.permissions, 'recompute') && canRecomputePlan(plan.status)
   const showCancel = canDo(me.permissions, 'cancel') && canCancelPlan(plan.status)
   const canEdit = canDo(me.permissions, 'retarget')
+  const approve = approveAction(plan, me.permissions)
 
   // Câu báo người dùng vì sao panel tự đóng (kế hoạch hay dòng đã đổi); toast ở effect dưới (không gọi toast
   // lúc render). `seq` tăng mỗi lần.
@@ -202,15 +213,33 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
   const [cancelOpen, setCancelOpen] = useState(false)
   const [cancelPending, setCancelPending] = useState(false)
   const [recomputePending, setRecomputePending] = useState(false)
+  const [approvePending, setApprovePending] = useState(false)
+  const [approveFailed, setApproveFailed] = useState(false)
+  // Nút duyệt lần cuối hiện: poll trong lúc đang gửi (hay lúc alert lỗi đang hiện) có thể làm `approve`
+  // thành null (vd. mọi dòng vừa phát hành), nút vẫn giữ tới khi có phản hồi (phản hồi phải về tới nút để
+  // toast và làm mới) và tới khi alert lỗi được bỏ (người dùng phải đọc được câu lỗi).
+  const [lastApprove, setLastApprove] = useState<ApproveActionInfo | null>(approve)
+  if (approve !== null && (approve.kind !== lastApprove?.kind || approve.count !== lastApprove.count)) setLastApprove(approve)
+  const shownApprove = approve ?? (approvePending || approveFailed ? lastApprove : null)
+  // Focus đang ở trong nút duyệt hay alert của nó: nút mất thì focus về vùng thông tin kế hoạch (không rơi
+  // về body). Bỏ khi focus sang chỗ khác ngoài nút.
+  const approveFocused = useRef(false)
+  const approveShown = shownApprove !== null
+  useEffect(() => {
+    if (approveShown || !approveFocused.current) return
+    approveFocused.current = false
+    const active = document.activeElement
+    if (active === null || active === document.body) headerRef.current?.focus()
+  }, [approveShown])
   if (cancelOpen && !showCancel && !cancelPending) {
     setCancelOpen(false)
     announce(t('vesselPlans.actions.cancel.planChanged'))
   }
 
-  // Tính lại/hủy vừa xong mà chi tiết chưa đọc lại: vẫn khóa (bấm lại lúc này chỉ nhận 409).
+  // Duyệt/tính lại/hủy vừa xong mà chi tiết chưa đọc lại: vẫn khóa (bấm lại lúc này chỉ nhận 409).
   const [settling, setSettling] = useState(0)
   // Một thao tác ghi đang chạy: mọi nút thao tác khác khóa.
-  const writing = drafts.pending.size > 0 || recomputePending || cancelPending || settling > 0
+  const writing = drafts.pending.size > 0 || recomputePending || cancelPending || approvePending || settling > 0
 
   const code = plan.code
   const afterWrite = useCallback(
@@ -220,7 +249,8 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
     },
     [toast, queryClient, code],
   )
-  /** Sau tính lại/hủy: nút vừa bấm sắp mất, focus về vùng thông tin kế hoạch; khóa tới khi đọc lại xong. */
+  /** Sau duyệt/tính lại/hủy: focus về vùng thông tin kế hoạch (chỗ đứng cố định sau mọi lần ghi trên cả kế
+   *  hoạch, dù nút vừa bấm còn hay mất); khóa tới khi đọc lại xong. */
   function afterPlanWrite(text: string) {
     headerRef.current?.focus()
     toast(text)
@@ -302,13 +332,37 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
               </Button>
             )}
           </div>
-          {(showRecompute || showCancel) && (
+          {(shownApprove !== null || showRecompute || showCancel) && (
             <div
               role="group"
               aria-label={t('vesselPlans.actions.headerLabel')}
               data-slot="plan-actions"
               className="flex flex-wrap items-start justify-end gap-x-3 gap-y-2"
             >
+              {shownApprove !== null && (
+                <div
+                  className="contents"
+                  onFocus={() => {
+                    approveFocused.current = true
+                  }}
+                  onBlur={(event) => {
+                    // Phần tử có focus bị gỡ khỏi DOM: `relatedTarget` null, vẫn coi là ở trong nút.
+                    const next = event.relatedTarget
+                    if (next instanceof Node && !event.currentTarget.contains(next)) approveFocused.current = false
+                  }}
+                >
+                  <ApproveAction
+                    plan={plan}
+                    action={shownApprove}
+                    drafts={drafts.drafts}
+                    locked={writing}
+                    onDone={afterPlanWrite}
+                    onStale={reloadDetail}
+                    onPendingChange={setApprovePending}
+                    onFailureChange={setApproveFailed}
+                  />
+                </div>
+              )}
               {showRecompute && (
                 <RecomputeAction
                   plan={plan}
@@ -370,6 +424,7 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
       <ItemsTable
         planCode={plan.code}
         items={plan.items}
+        showRtg={showRtgColumn(plan.status, plan.items)}
         edit={
           canEdit
             ? {
@@ -457,7 +512,18 @@ interface ItemsTableEdit {
   onReload: (orderId: number) => Promise<boolean>
 }
 
-function ItemsTable({ planCode, items, edit }: { planCode: string; items: readonly VesselPlanItemOut[]; edit?: ItemsTableEdit }) {
+function ItemsTable({
+  planCode,
+  items,
+  showRtg,
+  edit,
+}: {
+  planCode: string
+  items: readonly VesselPlanItemOut[]
+  /** Có cột "RTG" (RTG nhận lệnh): ít nhất một dòng đã có RTG, hay kế hoạch đã duyệt. */
+  showRtg: boolean
+  edit?: ItemsTableEdit
+}) {
   const { t } = useTranslation()
   if (items.length === 0) {
     return (
@@ -527,6 +593,25 @@ function ItemsTable({ planCode, items, edit }: { planCode: string; items: readon
         </span>
       ),
     },
+    ...(showRtg
+      ? [
+          {
+            id: 'rtg',
+            header: t('vesselPlans.items.columns.rtg'),
+            className: 'whitespace-nowrap',
+            cell: (row: VesselPlanItemOut) =>
+              row.rtg_code ? (
+                <span data-slot="item-rtg" className="mono-id text-ink">
+                  {row.rtg_code}
+                </span>
+              ) : (
+                <span data-slot="item-rtg" className="text-slate">
+                  {t('vesselPlans.dash')}
+                </span>
+              ),
+          },
+        ]
+      : []),
     {
       id: 'issue',
       header: t('vesselPlans.items.columns.issue'),

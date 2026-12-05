@@ -5,6 +5,10 @@ import { describe, test } from 'node:test'
 import type { OrderKind, OrderStatus, PlanStatus, TargetSource } from '../../src/client/types.gen.ts'
 import {
   adoptVersion,
+  APPROVE_VESSEL_PLAN,
+  approveAction,
+  approveBlock,
+  approveOutcome,
   CANCEL_VESSEL_PLAN,
   canCancelPlan,
   canDo,
@@ -41,6 +45,7 @@ import {
   RECOMPUTE_VESSEL_PLAN,
   recomputeBlock,
   RETARGET_VESSEL_PLAN_ITEM,
+  showRtgColumn,
   updateDraft,
   validateVesselPlanSearch,
   type PlanActionRow,
@@ -235,11 +240,15 @@ describe('quyền và điều kiện hiện nút', () => {
     assert.equal(canDo(['retarget_work_order', 'cancel_work_order'], 'retarget'), false)
   })
 
-  test('"Sửa dòng" chỉ ở dòng dỡ chờ duyệt của kế hoạch chờ duyệt', () => {
+  test('"Sửa dòng" chỉ ở dòng dỡ chờ duyệt của kế hoạch chờ duyệt hay đã duyệt (story 6.4: dòng ở lại sau khi duyệt)', () => {
     const discharge = actionRow('DISCHARGE', 'PENDING_APPROVAL', 'SUGGESTION')
     for (const status of ALL_PLAN_STATUSES) {
-      assert.equal(canEditRow(status, discharge), status === 'PENDING_APPROVAL', status)
+      assert.equal(canEditRow(status, discharge), status === 'PENDING_APPROVAL' || status === 'APPROVED', status)
     }
+    // Kế hoạch đã duyệt: dòng đã phát hành, lệnh xếp còn lại không sửa được.
+    assert.equal(canEditRow('APPROVED', actionRow('DISCHARGE', 'RELEASED', 'SUGGESTION')), false)
+    assert.equal(canEditRow('APPROVED', actionRow('LOAD', 'PENDING_APPROVAL', null)), false)
+    assert.equal(canEditRow('APPROVED', actionRow('DISCHARGE', 'PENDING_APPROVAL', null)), true)
     assert.equal(canEditRow('PENDING_APPROVAL', actionRow('LOAD', 'PENDING_APPROVAL', null)), false)
     assert.equal(canEditRow('PENDING_APPROVAL', actionRow('DISCHARGE', 'PLANNING', null)), false)
     assert.equal(canEditRow('PENDING_APPROVAL', actionRow('DISCHARGE', 'CANCELLED', 'MANUAL')), false)
@@ -330,6 +339,9 @@ describe('bản nháp sửa dòng và "thiếu lý do"', () => {
     assert.deepEqual(keepEditableDrafts(drafts, 'PENDING_APPROVAL', items, new Set()), [drafts[0]])
     assert.deepEqual(keepEditableDrafts(drafts, 'PENDING_APPROVAL', items, new Set([3])), [drafts[0], drafts[2]])
     assert.deepEqual(keepEditableDrafts(drafts, 'COMPUTING', items, new Set()), [])
+    // Kế hoạch vừa duyệt: bản nháp của dòng còn chờ duyệt giữ lại; dòng vừa phát hành thì bỏ.
+    assert.deepEqual(keepEditableDrafts(drafts, 'APPROVED', items, new Set()), [drafts[0]])
+    assert.deepEqual(keepEditableDrafts(drafts, 'CANCELLED', items, new Set()), [])
     const kept = [drafts[0]]
     assert.equal(keepEditableDrafts(kept, 'PENDING_APPROVAL', items, new Set()), kept)
   })
@@ -403,10 +415,78 @@ describe('lỗi của sửa dòng, tính lại, hủy', () => {
   })
 })
 
+// ---------------------------------------------------------------------------------------
+// Story 6.4 phần B: duyệt kế hoạch, cột RTG
+// ---------------------------------------------------------------------------------------
+
+describe('"Duyệt N lệnh" / "Phát hành N lệnh còn lại"', () => {
+  const perms = ['get_vessel_plan', 'approve_vessel_plan']
+  const draft = (orderId: number, target: string | null, reason: string): PlanDraft => ({ orderId, target, reason, version: 1 })
+
+  test('nút cần approve_vessel_plan; chờ duyệt là "approve", đã duyệt là "reapprove"; approve_count 0 hay trạng thái khác thì không có nút', () => {
+    assert.equal(APPROVE_VESSEL_PLAN, 'approve_vessel_plan')
+    assert.equal(canDo(perms, 'approve'), true)
+    assert.deepEqual(approveAction({ status: 'PENDING_APPROVAL', approve_count: 3 }, perms), { kind: 'approve', count: 3 })
+    assert.deepEqual(approveAction({ status: 'APPROVED', approve_count: 1 }, perms), { kind: 'reapprove', count: 1 })
+    assert.equal(approveAction({ status: 'APPROVED', approve_count: 0 }, perms), null)
+    assert.equal(approveAction({ status: 'PENDING_APPROVAL', approve_count: 0 }, perms), null)
+    for (const status of ['COMPUTING', 'CANCELLED', 'SUPERSEDED'] as PlanStatus[]) {
+      assert.equal(approveAction({ status, approve_count: 4 }, perms), null, status)
+    }
+    // Không quyền (vd. quyền tính lại, hủy) thì không có nút.
+    assert.equal(approveAction({ status: 'PENDING_APPROVAL', approve_count: 3 }, ['recompute_vessel_plan', 'cancel_vessel_plan']), null)
+  })
+
+  test('bị chặn khi còn dòng sửa thiếu lý do (trước), rồi khi còn bản nháp đang mở; không bản nháp thì bấm được', () => {
+    assert.equal(approveBlock([]), null)
+    assert.equal(approveBlock([draft(1, 'F5-31-2-1', '  ')]), 'missingReason')
+    assert.equal(approveBlock([draft(1, 'F5-31-2-1', 'Sát lối đi'), draft(2, 'F5-31-3-1', '')]), 'missingReason')
+    // Panel mở chưa chọn ô, hay đã đủ lý do mà chưa lưu.
+    assert.equal(approveBlock([draft(1, null, '')]), 'drafts')
+    assert.equal(approveBlock([draft(1, 'F5-31-2-1', 'Sát lối đi')]), 'drafts')
+    assert.equal(text('vesselPlans.actions.approve.missingReason'), 'Còn {{count}} dòng sửa thiếu lý do')
+    assert.equal(text('vesselPlans.actions.approve.drafts'), 'Lưu hoặc bỏ các dòng đang sửa trước khi duyệt.')
+  })
+
+  test('câu kết quả theo released_count/kept_count', () => {
+    assert.equal(approveOutcome({ released_count: 3, kept_count: 0 }), 'all')
+    assert.equal(approveOutcome({ released_count: 2, kept_count: 1 }), 'partial')
+    assert.equal(approveOutcome({ released_count: 0, kept_count: 3 }), 'none')
+    assert.equal(text('vesselPlans.actions.approve.submit'), 'Duyệt {{count}} lệnh')
+    assert.equal(text('vesselPlans.actions.approve.reapprove'), 'Phát hành {{count}} lệnh còn lại')
+    assert.equal(text('vesselPlans.actions.approve.done'), 'Đã duyệt {{code}}: phát hành {{released}} lệnh.')
+    assert.equal(
+      text('vesselPlans.actions.approve.donePartial'),
+      'Đã duyệt {{code}}: phát hành {{released}} lệnh, {{kept}} lệnh ở lại chờ xử lý.',
+    )
+    assert.equal(text('vesselPlans.actions.approve.none'), 'Chưa phát hành được lệnh nào; xem cảnh báo từng dòng.')
+    assert.match(text('vesselPlans.actions.approve.reapproveDone'), /^Đã phát hành thêm {{released}} lệnh/)
+    assert.match(text('vesselPlans.actions.approve.reapprovePartial'), /{{kept}} lệnh ở lại chờ xử lý\.$/)
+  })
+
+  test('cột RTG khi có dòng đã có RTG (mọi trạng thái kế hoạch) hay kế hoạch đã duyệt', () => {
+    assert.equal(showRtgColumn('PENDING_APPROVAL', [{ rtg_code: null }]), false)
+    assert.equal(showRtgColumn('PENDING_APPROVAL', [{ rtg_code: null }, { rtg_code: 'RTG-07' }]), true)
+    assert.equal(showRtgColumn('APPROVED', [{ rtg_code: null }]), true)
+    assert.equal(showRtgColumn('APPROVED', []), true)
+    assert.equal(showRtgColumn('CANCELLED', [{ rtg_code: null }]), false)
+    // Dòng đã phát hành giữ RTG kể cả khi kế hoạch đã hủy/đã thay: vẫn có cột.
+    assert.equal(showRtgColumn('CANCELLED', [{ rtg_code: null }, { rtg_code: 'RTG-07' }]), true)
+    assert.equal(showRtgColumn('SUPERSEDED', [{ rtg_code: 'RTG-07' }]), true)
+    // Mã rỗng coi như chưa có RTG.
+    assert.equal(showRtgColumn('PENDING_APPROVAL', [{ rtg_code: '' }, { rtg_code: null }]), false)
+    assert.equal(text('vesselPlans.items.columns.rtg'), 'RTG')
+  })
+})
+
 describe('nhãn nhật ký của story 6.3', () => {
   test('ba action mới có nhãn tiếng Việt', () => {
     assert.equal(text('audit.actions.VESSEL_PLAN_RECOMPUTE'), 'Yêu cầu tính lại kế hoạch tàu')
     assert.equal(text('audit.actions.VESSEL_PLAN_CANCEL'), 'Hủy kế hoạch tàu')
     assert.equal(text('audit.actions.WORK_ORDER_PLAN_TARGET'), 'Đổi ô đích theo kế hoạch')
+  })
+
+  test('story 6.4: nhãn duyệt kế hoạch', () => {
+    assert.equal(text('audit.actions.VESSEL_PLAN_APPROVE'), 'Duyệt kế hoạch tàu')
   })
 })

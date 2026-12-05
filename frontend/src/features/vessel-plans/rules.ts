@@ -7,7 +7,9 @@ import type { ActionFailure } from '../work-orders/queue-actions.ts'
 // chỗ ở D2 (`?ke-hoach=`): bộ lọc trạng thái trong URL, số dòng nạp ("Xem thêm"), chip theo trạng thái
 // kế hoạch, lúc thôi poll, chọn block cho "Xem trên sơ đồ bãi", tập bay và ô cần tô. Story 6.3 phần B
 // thêm luật của "Sửa dòng", bản nháp sửa dòng và số dòng thiếu lý do, "Yêu cầu tính lại", "Hủy kế
-// hoạch", cách xử lý lỗi của ba thao tác đó. Không gọi API, không đọc i18n.
+// hoạch", cách xử lý lỗi của ba thao tác đó. Story 6.4 phần B thêm luật của "Duyệt N lệnh" / "Phát
+// hành N lệnh còn lại", câu kết quả duyệt và cột RTG; "Sửa dòng" mở thêm cho kế hoạch đã duyệt. Không gọi
+// API, không đọc i18n.
 
 // ---------------------------------------------------------------------------------------
 // Bộ lọc trạng thái (`?trang-thai=`)
@@ -199,18 +201,20 @@ export function otherPlanBlocks(items: readonly PlanTargetRow[], block: string):
 // Thao tác trên kế hoạch (story 6.3 phần B): quyền, điều kiện hiện nút
 // ---------------------------------------------------------------------------------------
 
-/** operation id của ma trận quyền (`me.permissions`) cho ba thao tác của D3. */
+/** operation id của ma trận quyền (`me.permissions`) cho các thao tác của D3. */
 export const RETARGET_VESSEL_PLAN_ITEM = 'retarget_vessel_plan_item'
 export const RECOMPUTE_VESSEL_PLAN = 'recompute_vessel_plan'
 export const CANCEL_VESSEL_PLAN = 'cancel_vessel_plan'
+export const APPROVE_VESSEL_PLAN = 'approve_vessel_plan'
 
-export type PlanActionKind = 'retarget' | 'recompute' | 'cancel'
+export type PlanActionKind = 'retarget' | 'recompute' | 'cancel' | 'approve'
 
 /** Quyền của từng thao tác; nút chỉ hiện khi `me.permissions` có đúng operation id này. */
 export const PLAN_ACTION_PERMISSIONS: Record<PlanActionKind, string> = {
   retarget: RETARGET_VESSEL_PLAN_ITEM,
   recompute: RECOMPUTE_VESSEL_PLAN,
   cancel: CANCEL_VESSEL_PLAN,
+  approve: APPROVE_VESSEL_PLAN,
 }
 
 /** Người dùng được làm thao tác `kind` (theo quyền). */
@@ -225,9 +229,15 @@ export interface PlanActionRow {
   target_source: TargetSource | null
 }
 
-/** "Sửa dòng" có ở dòng này: dòng dỡ chờ duyệt của kế hoạch đang chờ duyệt (máy chủ cũng chỉ nhận như vậy). */
+/** "Sửa dòng" có ở dòng này: dòng dỡ còn chờ duyệt (chưa phát hành) của kế hoạch đang chờ duyệt hay đã
+ *  duyệt (story 6.4: dòng ở lại sau khi duyệt được sửa rồi "Phát hành N lệnh còn lại"; máy chủ cũng chỉ
+ *  nhận như vậy). */
 export function canEditRow(planStatus: PlanStatus, row: Pick<PlanActionRow, 'kind' | 'status'>): boolean {
-  return planStatus === 'PENDING_APPROVAL' && row.kind === 'DISCHARGE' && row.status === 'PENDING_APPROVAL'
+  return (
+    (planStatus === 'PENDING_APPROVAL' || planStatus === 'APPROVED') &&
+    row.kind === 'DISCHARGE' &&
+    row.status === 'PENDING_APPROVAL'
+  )
 }
 
 /** Dòng được tính lại: dòng dỡ chờ duyệt chưa sửa tay (kể cả dòng chưa có ô, như "không còn ô hợp lệ"). */
@@ -263,6 +273,56 @@ export function cancelPlanQuestion(
   words: (code: string, count: number) => string,
 ): string {
   return words(plan.code, plan.cancel_count)
+}
+
+// ---------------------------------------------------------------------------------------
+// Duyệt kế hoạch (story 6.4 phần B)
+// ---------------------------------------------------------------------------------------
+
+/** Nút duyệt của vùng thao tác đầu trang: `approve` là nút chính "Duyệt {{count}} lệnh" (kế hoạch chờ
+ *  duyệt), `reapprove` là nút phụ "Phát hành {{count}} lệnh còn lại" (kế hoạch đã duyệt còn dòng chưa phát
+ *  hành). `count` là `approve_count` của máy chủ: số dòng lần duyệt này sẽ xét (dòng bị chặn vẫn ở lại). */
+export interface ApproveActionInfo {
+  kind: 'approve' | 'reapprove'
+  count: number
+}
+
+/** Nút duyệt hiện khi người dùng có `approve_vessel_plan` và còn dòng để xét (`approve_count > 0`): kế
+ *  hoạch chờ duyệt thì "Duyệt", đã duyệt thì "Phát hành … còn lại"; trạng thái khác không có nút. */
+export function approveAction(
+  plan: { status: PlanStatus; approve_count: number },
+  permissions: readonly string[],
+): ApproveActionInfo | null {
+  if (!canDo(permissions, 'approve') || !(plan.approve_count > 0)) return null
+  if (plan.status === 'PENDING_APPROVAL') return { kind: 'approve', count: plan.approve_count }
+  if (plan.status === 'APPROVED') return { kind: 'reapprove', count: plan.approve_count }
+  return null
+}
+
+/** Vì sao nút duyệt chưa bấm được (`aria-disabled` kèm câu), theo thứ tự: còn dòng sửa thiếu lý do (bản
+ *  nháp đã chọn ô mà lý do trống; câu nêu số dòng, `missingReasonCount`), rồi còn dòng đang sửa (bản nháp
+ *  đang mở, đã chọn ô hay chưa). Bấm được thì null. Cờ "đang ghi" của màn khóa nút riêng (không có câu). */
+export type ApproveBlock = 'missingReason' | 'drafts' | null
+
+export function approveBlock(drafts: readonly PlanDraft[]): ApproveBlock {
+  if (missingReasonCount(drafts) > 0) return 'missingReason'
+  if (drafts.length > 0) return 'drafts'
+  return null
+}
+
+/** Câu toast sau khi duyệt, theo số máy chủ trả: không phát hành được lệnh nào (`none`), phát hành hết
+ *  (`all`), phát hành một phần, còn dòng ở lại (`partial`). Lần đầu ("Đã duyệt…") hay duyệt lại ("Đã phát
+ *  hành thêm…") do `kind` của nút. */
+export type ApproveOutcome = 'none' | 'all' | 'partial'
+
+export function approveOutcome(result: { released_count: number; kept_count: number }): ApproveOutcome {
+  if (result.released_count === 0) return 'none'
+  return result.kept_count > 0 ? 'partial' : 'all'
+}
+
+/** Cột "RTG" (RTG nhận lệnh) có khi ít nhất một dòng đã có RTG, hay kế hoạch đã duyệt. */
+export function showRtgColumn(planStatus: PlanStatus, items: readonly { rtg_code: string | null }[]): boolean {
+  return planStatus === 'APPROVED' || items.some((item) => item.rtg_code !== null && item.rtg_code !== '')
 }
 
 // ---------------------------------------------------------------------------------------
@@ -308,9 +368,9 @@ export function adoptVersion(drafts: readonly PlanDraft[], orderId: number, vers
   return drafts.map((draft, at) => (at === index ? { ...draft, version } : draft))
 }
 
-/** Bỏ các bản nháp của dòng không còn sửa được (dòng đã rời kế hoạch, kế hoạch hết chờ duyệt, lệnh đã đổi
- *  trạng thái), trừ dòng đang gửi (phản hồi phải về tới panel). Bản nháp giữ lại không đổi (kể cả
- *  `version`). Không bỏ gì thì trả lại đúng mảng cũ. */
+/** Bỏ các bản nháp của dòng không còn sửa được theo `canEditRow` (dòng đã rời kế hoạch, kế hoạch không còn
+ *  chờ duyệt hay đã duyệt, lệnh đã đổi trạng thái, vd. vừa phát hành), trừ dòng đang gửi (phản hồi phải về
+ *  tới panel). Bản nháp giữ lại không đổi (kể cả `version`). Không bỏ gì thì trả lại đúng mảng cũ. */
 export function keepEditableDrafts(
   drafts: readonly PlanDraft[],
   planStatus: PlanStatus,

@@ -16,6 +16,10 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 // (…/target-slots, …/check) và GET /api/blocks đều giả; người không có quyền thì sửa GET /api/me thật
 // (bỏ operation id) để thấy nút ẩn.
 //
+// Story 6.4 phần B (cuối file): "Duyệt N lệnh" / "Phát hành N lệnh còn lại" (POST …/approve giả, mặc định
+// phát hành mọi dòng dỡ chờ duyệt có ô đích cho RTG-07, dòng không ô và lệnh xếp ở lại), cột "RTG", "Sửa
+// dòng" ở kế hoạch đã duyệt.
+//
 // Chữ giao diện đọc từ file dịch; câu của máy chủ (nhãn trạng thái, loại lệnh, vấn đề) ghi thẳng ở đây.
 test.describe.configure({ mode: 'serial' })
 
@@ -46,9 +50,10 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     showMore: string
     filter: LabelMap
     pause: string
+    dash: string
     detail: LabelMap
     summary: LabelMap
-    items: { tableLabel: string; empty: string }
+    items: { tableLabel: string; empty: string; columns: LabelMap }
     actions: {
       headerLabel: string
       column: string
@@ -57,6 +62,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       retarget: LabelMap
       recompute: LabelMap
       cancel: LabelMap
+      approve: LabelMap
     }
   }
 }
@@ -156,6 +162,7 @@ interface ItemJson {
   target_source: string | null
   issue: { reason_code: string; message: string } | null
   version: number
+  rtg_code: string | null
 }
 
 function itemJson(id: number, extra: Partial<ItemJson> = {}): ItemJson {
@@ -171,6 +178,7 @@ function itemJson(id: number, extra: Partial<ItemJson> = {}): ItemJson {
     target_source: null,
     issue: null,
     version: 1,
+    rtg_code: null,
     ...extra,
   }
 }
@@ -203,6 +211,7 @@ type PlanJson = ReturnType<typeof rowJson> & {
   summary: { order_count: number; edited_count: number; fallback_count: number; warning_count: number }
   items: ItemJson[]
   cancel_count: number
+  approve_count: number
 }
 
 function detailJson(extra: Partial<PlanJson> = {}): PlanJson {
@@ -213,6 +222,8 @@ function detailJson(extra: Partial<PlanJson> = {}): PlanJson {
     summary: { order_count: 8, edited_count: 1, fallback_count: 3, warning_count: 1 },
     items: ITEMS,
     cancel_count: 8,
+    // Mọi dòng còn chờ duyệt (kể cả dòng không ô và lệnh xếp): lần duyệt sẽ xét cả 8.
+    approve_count: 8,
     ...extra,
   }
 }
@@ -567,8 +578,11 @@ test('kế hoạch dùng dự phòng: banner info đúng câu, thanh tóm tắt,
   await expect(noSlot.locator('[data-slot=item-issue]')).toHaveAttribute('data-reason', 'NO_FEASIBLE_SLOT')
   await expect(itemRow(page, 'L-000936')).toContainText('Xếp tàu')
 
-  // Chưa có nút duyệt (story 6.4).
-  await expect(page.getByRole('main').getByRole('button', { name: /Duyệt/ })).toHaveCount(0)
+  // Nút duyệt (story 6.4) là nút chính, nêu approve_count; chưa có dòng nào có RTG: không có cột "RTG".
+  const approveMain = page.locator('[data-slot=plan-approve] [data-slot=button]')
+  await expect(approveMain).toHaveText(fill(vp.actions.approve.submit, { count: 8 }))
+  await expect(approveMain).toHaveAttribute('data-variant', 'primary')
+  await expect(itemsTable(page).getByRole('columnheader', { name: vp.items.columns.rtg, exact: true })).toHaveCount(0)
 
   // F5 có 5 ô đích, F6 có 1.
   await expect(page.getByRole('link', { name: vp.detail.viewOnMap, exact: true })).toHaveAttribute('href', '/bai/F5?ke-hoach=KH-000012')
@@ -761,11 +775,11 @@ const qa = vp.actions
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const BLOCK_LIST_PATH = '/api/blocks'
 const ITEM_SLOTS_PATH = /^\/api\/vessel-plans\/([^/]+)\/items\/(\d+)\/target-slots(\/check)?$/
-const ACTION_PATH = /^\/api\/vessel-plans\/([^/]+)\/(recompute|cancel|items\/(\d+)\/retarget)$/
+const ACTION_PATH = /^\/api\/vessel-plans\/([^/]+)\/(recompute|cancel|approve|items\/(\d+)\/retarget)$/
 const PICK_TIERS = 4
 
 type Answer = { status?: number; json?: unknown }
-type PlanActionName = 'retarget' | 'recompute' | 'cancel'
+type PlanActionName = 'retarget' | 'recompute' | 'cancel' | 'approve'
 
 function conflict(code: string, message: string): Answer {
   return { status: 409, json: { code, message, fields: {} } }
@@ -819,17 +833,48 @@ interface PlanActionMock {
   answer?: Partial<Record<PlanActionName, (request: Request, attempt: number) => Answer | undefined>>
   /** Ô vừa bị giữ (đánh giá lại sau 409). */
   held?: () => readonly string[]
+  /** Giữ POST lại (chưa trả lời) tới khi promise xong; câu trả lời tính sau khi thả. */
+  hold?: Partial<Record<PlanActionName, Promise<void>>>
 }
 
-/** Giả GET chi tiết (đọc `server.plan`), GET /api/blocks, bộ chọn ô của dòng và ba POST. Mặc định POST đổi
- *  `server.plan` như máy chủ thật (đọc lại chi tiết thấy thay đổi). */
-async function mockPlanActions(page: Page, server: PlanServer, { answer = {}, held = () => [] }: PlanActionMock = {}) {
+/** Dòng "duyệt sẽ xét" của kế hoạch giả: lệnh chưa phát hành (Đang lập, Chờ duyệt), như `approve_count` của
+ *  máy chủ. */
+function unreleasedCount(items: readonly ItemJson[]): number {
+  return items.filter((item) => item.status === 'PENDING_APPROVAL' || item.status === 'PLANNING').length
+}
+
+/** Dòng duyệt giả phát hành được: dòng dỡ chờ duyệt có ô đích, không mang vi phạm HC (máy chủ kiểm lại HC và
+ *  giữ dòng đó lại). */
+function releasable(item: ItemJson): boolean {
+  return (
+    item.status === 'PENDING_APPROVAL' &&
+    item.kind === 'DISCHARGE' &&
+    item.target !== null &&
+    !(item.issue?.reason_code.startsWith('HC_') ?? false)
+  )
+}
+
+/** Tạo một promise thả được bằng tay (giữ POST trong `PlanActionMock.hold`). */
+function gate(): { promise: Promise<void>; release: () => void } {
+  let release = () => {}
+  const promise = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  return { promise, release }
+}
+
+/** Giả GET chi tiết (đọc `server.plan`), GET /api/blocks, bộ chọn ô của dòng và bốn POST. Mặc định POST đổi
+ *  `server.plan` như máy chủ thật (đọc lại chi tiết thấy thay đổi). Duyệt: dòng dỡ chờ duyệt có ô đích được
+ *  phát hành cho RTG-07; dòng không ô, dòng mang vi phạm HC và lệnh xếp (container chưa vào bãi) ở lại; kế
+ *  hoạch sang Đã duyệt khi có lệnh phát hành; không còn dòng nào chưa phát hành thì 409. */
+async function mockPlanActions(page: Page, server: PlanServer, { answer = {}, held = () => [], hold = {} }: PlanActionMock = {}) {
   const requests = {
     detail: await mockPlan(page, () => ({ json: server.plan })),
     slots: [] as URL[],
     retarget: [] as Request[],
     recompute: [] as Request[],
     cancel: [] as Request[],
+    approve: [] as Request[],
   }
   const rowById = (id: number) => server.plan.items.find((row) => row.id === id)!
   await page.route(
@@ -860,9 +905,11 @@ async function mockPlanActions(page: Page, server: PlanServer, { answer = {}, he
     (url) => ACTION_PATH.test(url.pathname),
     async (route) => {
       const [, , action, id] = ACTION_PATH.exec(new URL(route.request().url()).pathname)!
-      const name: PlanActionName = action === 'recompute' || action === 'cancel' ? action : 'retarget'
+      const name: PlanActionName = action === 'recompute' || action === 'cancel' || action === 'approve' ? action : 'retarget'
       requests[name].push(route.request())
-      const given = answer[name]?.(route.request(), requests[name].length)
+      const attempt = requests[name].length
+      await hold[name]
+      const given = answer[name]?.(route.request(), attempt)
       if (given) return route.fulfill({ status: given.status ?? 200, json: given.json })
       const plan = server.plan
       if (name === 'retarget') {
@@ -877,14 +924,30 @@ async function mockPlanActions(page: Page, server: PlanServer, { answer = {}, he
         }
         return route.fulfill({ json: changed })
       }
+      if (name === 'approve') {
+        if (unreleasedCount(plan.items) === 0) return route.fulfill(conflict('INVALID_TRANSITION', 'Không còn lệnh nào chờ phát hành.'))
+        let released = 0
+        const items = plan.items.map((entry) => {
+          if (!releasable(entry)) return entry
+          released += 1
+          return { ...entry, status: 'RELEASED', status_label: 'Đã phát hành', rtg_code: 'RTG-07', issue: null, version: entry.version + 1 }
+        })
+        const kept = unreleasedCount(items)
+        const status = released > 0 ? 'APPROVED' : plan.status
+        // Đã duyệt thì không còn hủy được (cancel_count 0); vẫn chờ duyệt thì giữ nguyên.
+        const cancelCount = status === 'APPROVED' ? 0 : plan.cancel_count
+        server.plan = { ...plan, status, status_label: STATUS_LABELS[status], items, approve_count: kept, cancel_count: cancelCount }
+        return route.fulfill({ json: { plan: server.plan, released_count: released, kept_count: kept } })
+      }
       server.plan =
         name === 'recompute'
-          ? { ...plan, status: 'COMPUTING', status_label: STATUS_LABELS.COMPUTING, job_deadline: '2099-01-01T00:00:00Z' }
+          ? { ...plan, status: 'COMPUTING', status_label: STATUS_LABELS.COMPUTING, job_deadline: '2099-01-01T00:00:00Z', approve_count: 0 }
           : {
               ...plan,
               status: 'CANCELLED',
               status_label: STATUS_LABELS.CANCELLED,
               cancel_count: 0,
+              approve_count: 0,
               items: plan.items.map((entry) => ({ ...entry, status: 'CANCELLED', status_label: 'Đã hủy' })),
             }
       return route.fulfill({ json: server.plan })
@@ -1147,21 +1210,40 @@ test('"Hủy kế hoạch": panel trong luồng nêu số lệnh bị hủy, foc
   await context.close()
 })
 
-test('kế hoạch đã duyệt, đã hủy, đã được thay thế: không có nút nào trong ba nút', async ({ browser }) => {
+test('kế hoạch đã duyệt hết, đã hủy, đã được thay thế: không có nút thao tác nào (kể cả nút duyệt), không có "Sửa dòng"', async ({
+  browser,
+}) => {
   for (const status of ['APPROVED', 'CANCELLED', 'SUPERSEDED'] as const) {
-    const { context, page } = await openPlanActions(browser, {}, detailJson({ status, status_label: status, cancel_count: 0 }))
+    // Đã duyệt hết: mọi lệnh đã phát hành (hay ở trạng thái không còn chờ duyệt), approve_count 0.
+    const items = ITEMS.map((item) => ({
+      ...item,
+      status: status === 'APPROVED' ? 'RELEASED' : 'CANCELLED',
+      status_label: status === 'APPROVED' ? 'Đã phát hành' : 'Đã hủy',
+    }))
+    const { context, page } = await openPlanActions(
+      browser,
+      {},
+      detailJson({ status, status_label: status, cancel_count: 0, approve_count: 0, items }),
+    )
     await expect(page.locator('[data-slot=plan-status]'), status).toHaveAttribute('data-status', status)
     await expect(actionsGroup(page), status).toHaveCount(0)
     await expect(itemsTable(page).locator('[data-slot=item-edit]'), status).toHaveCount(0)
     await expect(itemsTable(page).getByRole('columnheader', { name: qa.column, exact: true }), status).toHaveCount(0)
+    // Cột "RTG" có ở kế hoạch đã duyệt (dòng chưa có RTG hiện "—"). Kế hoạch đã hủy/đã thay ở đây không dòng
+    // nào có RTG nên không có cột (dòng đã phát hành giữ RTG thì vẫn có cột, xem test đơn vị showRtgColumn).
+    await expect(itemsTable(page).getByRole('columnheader', { name: vp.items.columns.rtg, exact: true }), status).toHaveCount(
+      status === 'APPROVED' ? 1 : 0,
+    )
     await context.close()
   }
 })
 
 test('không có operation id trong me.permissions thì nút tương ứng không hiện', async ({ browser }) => {
   const cases = [
-    { drop: ['retarget_vessel_plan_item'], edit: 0, recompute: 1, cancel: 1 },
-    { drop: ['recompute_vessel_plan', 'cancel_vessel_plan'], edit: 1, recompute: 0, cancel: 0 },
+    { drop: ['retarget_vessel_plan_item'], edit: 0, recompute: 1, cancel: 1, approve: 1 },
+    { drop: ['recompute_vessel_plan', 'cancel_vessel_plan'], edit: 1, recompute: 0, cancel: 0, approve: 1 },
+    // Story 6.4: không có approve_vessel_plan thì không có nút duyệt; các nút khác vẫn có.
+    { drop: ['approve_vessel_plan'], edit: 1, recompute: 1, cancel: 1, approve: 0 },
   ]
   for (const entry of cases) {
     const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
@@ -1181,6 +1263,7 @@ test('không có operation id trong me.permissions thì nút tương ứng khôn
     await expect(itemsTable(page).locator('[data-slot=item-edit]'), label).toHaveCount(entry.edit === 0 ? 0 : editable)
     await expect(page.locator('[data-slot=plan-recompute]'), label).toHaveCount(entry.recompute)
     await expect(cancelOpener(page), label).toHaveCount(entry.cancel)
+    await expect(page.locator('[data-slot=plan-approve]'), label).toHaveCount(entry.approve)
     await context.close()
   }
 })
@@ -1257,5 +1340,247 @@ test('Sửa dòng: máy chủ trả 404 thì câu "Dòng này không còn trong 
   await panelButton(panel, qa.retarget.submit).click()
   await expect(panelError(panel)).toContainText(qa.retarget.gone)
   await expect(toasts(page)).toHaveCount(0)
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Story 6.4 phần B: duyệt kế hoạch, cột RTG, sửa dòng sau khi duyệt
+// ---------------------------------------------------------------------------------------
+
+const approveBox = (page: Page) => actionsGroup(page).locator('[data-slot=plan-approve]')
+const approveButton = (page: Page) => approveBox(page).locator('[data-slot=button]')
+const rtgHeader = (page: Page) => itemsTable(page).getByRole('columnheader', { name: vp.items.columns.rtg, exact: true })
+
+/** Kế hoạch chờ duyệt ba dòng dỡ đều có ô đích (approve_count 3). */
+function threeRowPlan(extra: Partial<PlanJson> = {}): PlanJson {
+  const items = [ITEMS[0], ITEMS[1], ITEMS[3]]
+  return detailJson({
+    order_count: 3,
+    discharge_count: 3,
+    load_count: 0,
+    summary: { order_count: 3, edited_count: 0, fallback_count: 2, warning_count: 0 },
+    items,
+    cancel_count: 3,
+    approve_count: 3,
+    ...extra,
+  })
+}
+
+test('"Duyệt 3 lệnh": nút chính đầu vùng thao tác; một lần bấm gửi POST …/approve không body kèm Idempotency-Key, không hỏi xác nhận; toast; sau làm mới cột "RTG" hiện mã, chip "Đã duyệt", hết nút duyệt', async ({
+  browser,
+}) => {
+  const { context, page, requests } = await openPlanActions(browser, {}, threeRowPlan())
+  await expect(approveButton(page)).toHaveText(fill(qa.approve.submit, { count: 3 }))
+  await expect(approveButton(page)).toHaveAttribute('data-variant', 'primary')
+  await expect(approveButton(page)).not.toHaveAttribute('aria-disabled', 'true')
+  // Nút duyệt đứng trước các nút khác của vùng thao tác.
+  await expect(actionsGroup(page).locator('[data-slot=button]').first()).toHaveText(fill(qa.approve.submit, { count: 3 }))
+  await expect(rtgHeader(page)).toHaveCount(0)
+
+  await approveButton(page).click()
+  await expect(toasts(page)).toHaveText(fill(qa.approve.done, { code: 'KH-000012', released: 3 }))
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(requests.approve).toHaveLength(1)
+  expect(new URL(requests.approve[0].url()).pathname).toBe('/api/vessel-plans/KH-000012/approve')
+  expect(requests.approve[0].method()).toBe('POST')
+  expect(requests.approve[0].headers()['idempotency-key']).toMatch(UUID)
+  expect(requests.approve[0].postData()).toBeNull()
+
+  await expect(page.locator('[data-slot=plan-status]')).toHaveText(STATUS_LABELS.APPROVED)
+  await expect(rtgHeader(page)).toBeVisible()
+  for (const code of ['L-000931', 'L-000932', 'L-000934']) {
+    await expect(itemRow(page, code).locator('[data-slot=item-rtg]'), code).toHaveText('RTG-07')
+    await expect(itemRow(page, code).locator('[data-slot=item-status]'), code).toHaveText('Đã phát hành')
+  }
+  // Duyệt hết: không còn nút duyệt, không còn "Sửa dòng"; focus về vùng thông tin kế hoạch.
+  await expect(approveBox(page)).toHaveCount(0)
+  await expect(itemsTable(page).locator('[data-slot=item-edit]')).toHaveCount(0)
+  await expect(page.locator('[data-slot=plan-header]')).toBeFocused()
+  await context.close()
+})
+
+test('nút duyệt bị chặn: panel "Sửa dòng" mở chưa chọn ô thì "Lưu hoặc bỏ…"; đã chọn ô mà thiếu lý do thì "Còn 1 dòng sửa thiếu lý do" cạnh nút; bấm không gửi', async ({
+  browser,
+}) => {
+  const { context, page, requests } = await openPlanActions(browser)
+  await editButton(page, 'L-000932').click()
+  const panel = editPanel(page, 'L-000932')
+  await expect(approveButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(approveButton(page)).toHaveAccessibleDescription(qa.approve.drafts)
+
+  await pickCell(panel, 2, 1).click()
+  await expect(approveButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(approveButton(page)).toHaveAccessibleDescription(fill(qa.approve.missingReason, { count: 1 }))
+  await expect(approveBox(page).locator('[data-slot=plan-approve-block]')).toHaveText(fill(qa.approve.missingReason, { count: 1 }))
+  await approveButton(page).click({ force: true })
+  expect(requests.approve).toHaveLength(0)
+
+  // Đóng panel thì bấm được.
+  await panelButton(panel, qa.retarget.close).click()
+  await expect(approveButton(page)).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(approveBox(page).locator('[data-slot=plan-approve-block]')).toHaveCount(0)
+  await context.close()
+})
+
+test('duyệt mà có dòng ở lại: toast nêu số phát hành và số ở lại; còn dòng thì nút đổi thành "Phát hành 1 lệnh còn lại"', async ({
+  browser,
+}) => {
+  // Dòng thứ ba không còn ô: ở lại (released 2, kept 1).
+  const plan = threeRowPlan({
+    items: [ITEMS[0], ITEMS[1], ITEMS[4]],
+  })
+  const { context, page } = await openPlanActions(browser, {}, plan)
+  await approveButton(page).click()
+  await expect(toasts(page)).toHaveText(fill(qa.approve.donePartial, { code: 'KH-000012', released: 2, kept: 1 }))
+  await expect(page.locator('[data-slot=plan-status]')).toHaveText(STATUS_LABELS.APPROVED)
+  await expect(approveButton(page)).toHaveText(fill(qa.approve.reapprove, { count: 1 }))
+  await expect(approveButton(page)).toHaveAttribute('data-variant', 'secondary')
+  await expect(itemRow(page, 'L-000935').locator('[data-slot=item-rtg]')).toHaveText(vp.dash)
+  await context.close()
+})
+
+test('duyệt mà không phát hành được lệnh nào: toast "Chưa phát hành được lệnh nào…", kế hoạch vẫn chờ duyệt, vẫn tính lại và hủy được', async ({
+  browser,
+}) => {
+  const plan = threeRowPlan({ items: [ITEMS[4]], approve_count: 1 })
+  const { context, page } = await openPlanActions(browser, {}, plan)
+  await approveButton(page).click()
+  await expect(toasts(page)).toHaveText(qa.approve.none)
+  await expect(page.locator('[data-slot=plan-status]')).toHaveText(STATUS_LABELS.PENDING_APPROVAL)
+  await expect(approveButton(page)).toHaveText(fill(qa.approve.submit, { count: 1 }))
+  // Kế hoạch vẫn chờ duyệt: "Yêu cầu tính lại" và "Hủy kế hoạch" vẫn còn.
+  await expect(recomputeButton(page)).toBeVisible()
+  await expect(cancelOpener(page)).toBeVisible()
+  await context.close()
+})
+
+test('duyệt mà một dòng vi phạm HC: dòng đó ở lại, toast nêu số ở lại, dòng vẫn hiện câu vấn đề', async ({ browser }) => {
+  const hcMessage = 'Ô F5-31-5-4 đã có container.'
+  const plan = threeRowPlan({
+    approve_count: 2,
+    items: [ITEMS[0], { ...ITEMS[1], issue: { reason_code: 'HC_1', message: hcMessage } }],
+  })
+  const { context, page } = await openPlanActions(browser, {}, plan)
+  await approveButton(page).click()
+  await expect(toasts(page)).toHaveText(fill(qa.approve.donePartial, { code: 'KH-000012', released: 1, kept: 1 }))
+  await expect(itemRow(page, 'L-000931').locator('[data-slot=item-rtg]')).toHaveText('RTG-07')
+  const kept = itemRow(page, 'L-000932')
+  await expect(kept.locator('[data-slot=item-status]')).toHaveText('Chờ duyệt')
+  await expect(kept.locator('[data-slot=item-issue]')).toHaveText(hcMessage)
+  await expect(kept.locator('[data-slot=item-rtg]')).toHaveText(vp.dash)
+  await expect(approveButton(page)).toHaveText(fill(qa.approve.reapprove, { count: 1 }))
+  await context.close()
+})
+
+test('kế hoạch đã duyệt còn 2 dòng: nút "Phát hành 2 lệnh còn lại" và "Sửa dòng" ở đúng hai dòng đó; cột RTG; bấm thì toast "Đã phát hành thêm…" nêu dòng ở lại', async ({
+  browser,
+}) => {
+  const released = (item: ItemJson): ItemJson => ({ ...item, status: 'RELEASED', status_label: 'Đã phát hành', rtg_code: 'RTG-07' })
+  // L-000934 đã được Điều độ sửa (hết vi phạm); L-000935 vẫn chưa có ô.
+  const plan = threeRowPlan({
+    status: 'APPROVED',
+    status_label: STATUS_LABELS.APPROVED,
+    cancel_count: 0,
+    approve_count: 2,
+    items: [released(ITEMS[0]), released(ITEMS[1]), { ...ITEMS[3], issue: null }, ITEMS[4]],
+  })
+  const { context, page, requests } = await openPlanActions(browser, {}, plan)
+  await expect(approveButton(page)).toHaveText(fill(qa.approve.reapprove, { count: 2 }))
+  await expect(approveButton(page)).toHaveAttribute('data-variant', 'secondary')
+  // Kế hoạch đã duyệt: không còn "Yêu cầu tính lại", "Hủy kế hoạch".
+  await expect(page.locator('[data-slot=plan-recompute]')).toHaveCount(0)
+  await expect(cancelOpener(page)).toHaveCount(0)
+  await expect(itemsTable(page).locator('[data-slot=item-edit]')).toHaveCount(2)
+  await expect(editButton(page, 'L-000934')).toBeVisible()
+  await expect(editButton(page, 'L-000935')).toBeVisible()
+  await expect(rtgHeader(page)).toBeVisible()
+  await expect(itemRow(page, 'L-000931').locator('[data-slot=item-rtg]')).toHaveText('RTG-07')
+  await expect(itemRow(page, 'L-000934').locator('[data-slot=item-rtg]')).toHaveText(vp.dash)
+
+  await approveButton(page).click()
+  await expect(toasts(page)).toHaveText(fill(qa.approve.reapprovePartial, { code: 'KH-000012', released: 1, kept: 1 }))
+  expect(requests.approve).toHaveLength(1)
+  await expect(itemRow(page, 'L-000934').locator('[data-slot=item-rtg]')).toHaveText('RTG-07')
+  await expect(approveButton(page)).toHaveText(fill(qa.approve.reapprove, { count: 1 }))
+  await expect(itemsTable(page).locator('[data-slot=item-edit]')).toHaveCount(1)
+  await context.close()
+})
+
+test('duyệt bị 409: câu của máy chủ trong alert cạnh nút, kèm "Tải lại"; không toast; poll làm kế hoạch hết dòng thì alert vẫn còn; "Tải lại" thì alert và nút mất, focus về vùng thông tin', async ({
+  browser,
+}) => {
+  const message = 'Không còn lệnh nào chờ phát hành.'
+  const { context, page, server, requests } = await openPlanActions(browser, {
+    answer: { approve: () => conflict('INVALID_TRANSITION', message) },
+  })
+  await approveButton(page).click()
+  const alert = approveBox(page).locator('[data-slot="queue-action-error"]')
+  await expect(alert).toHaveAttribute('role', 'alert')
+  await expect(alert).toContainText(message)
+  await expect(toasts(page)).toHaveCount(0)
+  expect(requests.approve).toHaveLength(1)
+
+  // Người khác đã phát hành hết: chi tiết đọc lại có approve_count 0. Alert vẫn hiện qua lần poll.
+  server.plan = { ...server.plan, approve_count: 0 }
+  const before = requests.detail.length
+  await expect.poll(() => requests.detail.length, { timeout: 10_000 }).toBeGreaterThan(before)
+  await expect(alert).toContainText(message)
+
+  await alert.getByRole('button', { name: common.queue.actions.reload, exact: true }).click()
+  await expect(alert).toHaveCount(0)
+  await expect(approveBox(page)).toHaveCount(0)
+  await expect(page.locator('[data-slot=plan-header]')).toBeFocused()
+  await context.close()
+})
+
+test('đang gửi duyệt: các thao tác khác aria-disabled, bấm không gửi; poll làm kế hoạch hết dòng trong lúc chờ thì nút vẫn giữ tới khi có phản hồi, toast vẫn hiện', async ({
+  browser,
+}) => {
+  const held = gate()
+  const approved: PlanJson = threeRowPlan({
+    status: 'APPROVED',
+    status_label: STATUS_LABELS.APPROVED,
+    cancel_count: 0,
+    approve_count: 0,
+    items: [ITEMS[0], ITEMS[1], ITEMS[3]].map((item) => ({
+      ...item,
+      status: 'RELEASED',
+      status_label: 'Đã phát hành',
+      rtg_code: 'RTG-07',
+    })),
+  })
+  const { context, page, server, requests } = await openPlanActions(
+    browser,
+    {
+      hold: { approve: held.promise },
+      answer: { approve: () => ({ json: { plan: approved, released_count: 3, kept_count: 0 } }) },
+    },
+    threeRowPlan(),
+  )
+  await approveButton(page).click()
+  await expect(approveButton(page)).toHaveText(qa.approve.submitting)
+  await expect.poll(() => requests.approve.length).toBe(1)
+
+  // Khóa ghi: tính lại, hủy, "Sửa dòng" đều aria-disabled; bấm không gửi, không mở gì.
+  await expect(recomputeButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(cancelOpener(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(editButton(page, 'L-000931')).toHaveAttribute('aria-disabled', 'true')
+  await recomputeButton(page).click({ force: true })
+  await cancelOpener(page).click({ force: true })
+  await editButton(page, 'L-000931').click({ force: true })
+  expect(requests.recompute).toHaveLength(0)
+  expect(requests.cancel).toHaveLength(0)
+  await expect(cancelPanel(page)).toHaveCount(0)
+  await expect(editPanel(page, 'L-000931')).toHaveCount(0)
+
+  // Trong lúc chờ, poll đọc kế hoạch đã duyệt hết (approve_count 0): nút vẫn giữ, chữ "Đang duyệt…".
+  server.plan = approved
+  await expect(page.locator('[data-slot=plan-status]')).toHaveText(STATUS_LABELS.APPROVED, { timeout: 10_000 })
+  await expect(approveButton(page)).toHaveText(qa.approve.submitting)
+
+  held.release()
+  await expect(toasts(page)).toHaveText(fill(qa.approve.done, { code: 'KH-000012', released: 3 }))
+  await expect(approveBox(page)).toHaveCount(0)
+  expect(requests.approve).toHaveLength(1)
   await context.close()
 })

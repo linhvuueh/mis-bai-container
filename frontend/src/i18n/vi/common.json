@@ -433,6 +433,7 @@
       "VESSEL_PLAN_STATUS": "Đổi trạng thái kế hoạch tàu",
       "VESSEL_PLAN_RECOMPUTE": "Yêu cầu tính lại kế hoạch tàu",
       "VESSEL_PLAN_CANCEL": "Hủy kế hoạch tàu",
+      "VESSEL_PLAN_APPROVE": "Duyệt kế hoạch tàu",
       "WORK_ORDER_PLAN_TARGET": "Đổi ô đích theo kế hoạch",
       "SHIFT_ASSIGNMENT_CREATE": "Gán RTG theo ca",
       "SHIFT_ASSIGNMENT_DELETE": "Bỏ gán RTG theo ca",
@@ -981,6 +982,7 @@
         "target": "Ô đích",
         "source": "Nguồn",
         "status": "Trạng thái lệnh",
+        "rtg": "RTG",
         "issue": "Vấn đề"
       },
       "empty": "Kế hoạch chưa có lệnh nào."
@@ -1028,6 +1030,20 @@
         "done": "Đã hủy kế hoạch {{code}}.",
         "gone": "Không tìm thấy kế hoạch này.",
         "planChanged": "Kế hoạch đã đổi trạng thái."
+      },
+      "approve": {
+        "submit": "Duyệt {{count}} lệnh",
+        "submitting": "Đang duyệt…",
+        "reapprove": "Phát hành {{count}} lệnh còn lại",
+        "reapproving": "Đang phát hành…",
+        "missingReason": "Còn {{count}} dòng sửa thiếu lý do",
+        "drafts": "Lưu hoặc bỏ các dòng đang sửa trước khi duyệt.",
+        "done": "Đã duyệt {{code}}: phát hành {{released}} lệnh.",
+        "donePartial": "Đã duyệt {{code}}: phát hành {{released}} lệnh, {{kept}} lệnh ở lại chờ xử lý.",
+        "reapproveDone": "Đã phát hành thêm {{released}} lệnh của {{code}}.",
+        "reapprovePartial": "Đã phát hành thêm {{released}} lệnh của {{code}}, {{kept}} lệnh ở lại chờ xử lý.",
+        "none": "Chưa phát hành được lệnh nào; xem cảnh báo từng dòng.",
+        "gone": "Không tìm thấy kế hoạch này."
       }
     }
   },
