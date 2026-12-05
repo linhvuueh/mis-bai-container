@@ -57,6 +57,8 @@ import {
   currentOrder,
   outcomeAnnouncement,
   primaryButton,
+  reshuffledLine,
+  reshuffleLine,
   startsCooldown,
   type ActionErrorView,
   type CabinActionKind,
@@ -187,6 +189,12 @@ import { useWakeLock } from '@/lib/wake-lock'
 // `aria-live="assertive"` riêng (`cabin-target-changed`) đọc "Ô đích L-… đổi: {from} → {ô mới}." đúng một lần,
 // kèm rung 200ms nếu trình duyệt hỗ trợ (rung không bao giờ là tín hiệu duy nhất); lần tải đầu (và đổi RTG)
 // không đọc. Đổi nội dung dòng áp ngay (cabin-live.ts), kể cả khi đang chạm.
+//
+// Chuỗi đảo (story 5.6 phần B; UX-DR19, UX-DR51; luật thuần `reshuffleLine`/`reshuffledLine` ở
+// cabin-orders.ts): lệnh đảo (`reshuffle` của máy chủ) mang dòng "Đảo 1/2 cho L-0931" ngay dưới dòng đầu của
+// thẻ; trong lệnh kế tiếp, chữ đó thay nhãn loại ("Đảo 2/2 cho L-0931 · L-0942 · …"). Lệnh được phục vụ khi
+// cả chuỗi đã xong (`reshuffled`) mang dòng "Đã đảo 2/2 · container ở tier trên cùng". Client không tự tính
+// chuỗi; lệnh đảo đi qua đúng "Bắt đầu"/"Hoàn thành" như mọi lệnh, không có nút hay dải riêng.
 //
 // Xoay ngang: nội dung bên trái, nút ở cột phải (FieldActions). Khối co theo bề rộng, chữ xuống dòng,
 // nên 320px không cuộn ngang; khoảng trống cuối nội dung bằng chiều cao thanh đáy.
@@ -1074,7 +1082,14 @@ function CabinOrders({
       {liveMessage}
     </Banner>
   )
-  const preview = <OrderPreviewList orders={next} newIds={newIds} />
+  // Chuỗi đảo (story 5.6 phần B): chữ đã dịch của `reshuffle`/`reshuffled` do máy chủ trả.
+  const reshuffleText = (order: CabinOrderOut): string | null => {
+    const line = reshuffleLine(order)
+    return line ? t(line.key, line.values) : null
+  }
+  const reshuffled = reshuffledLine(current)
+  const chainLine = reshuffleText(current) ?? (reshuffled ? t(reshuffled.key, reshuffled.values) : null)
+  const preview = <OrderPreviewList orders={next} newIds={newIds} chainLineOf={reshuffleText} />
 
   // Máy tính: lưới hai cột (trái 2/3, phải 1/3), bốn hàng: thẻ, bước hai, hàng nút, phần còn lại. Khối nội
   // dung của FieldActions và vùng lệnh là `display: contents` nên thẻ, bước hai, hàng nút và cột phải là ô
@@ -1104,6 +1119,7 @@ function CabinOrders({
           warningHours={meta.data?.cutoff_warning_hours}
           newIds={newIds}
           ack={ackArea}
+          chainLine={chainLine}
           className={field ? undefined : 'col-start-1 row-start-1'}
         />
         {reporting && (

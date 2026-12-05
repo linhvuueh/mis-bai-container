@@ -11,6 +11,7 @@ import { statusChip, type QueueStatusChip } from '../work-orders/queue.ts'
 // Luật thuần của R1 · Cabin RTG, phần lệnh (story 4.5 phần B; FR-13, FR-14, UX-DR6, UX-DR19): nút chính
 // của thanh đáy, câu thông báo sau một thao tác, nội dung dòng xem trước của lệnh kế tiếp, ánh xạ lỗi
 // của "Bắt đầu"/"Hoàn thành", và dữ liệu cabin ngay sau khi máy chủ trả kết quả (trước lần đọc lại).
+// Story 5.6 phần B thêm dòng chuỗi đảo ("Đảo 1/2 cho L-…", "Đã đảo 2/2 · …") từ `reshuffle`/`reshuffled`.
 // Không gọi API, không đọc i18n: trả khóa dịch kèm giá trị, màn tự dịch.
 //
 // Thứ tự lệnh, nhãn loại, nhãn trạng thái, dòng lý do và câu sự cố đều do máy chủ trả; ở đây không sắp.
@@ -189,10 +190,17 @@ export interface PreviewLine {
 }
 
 /** Nội dung một dòng xem trước. Chưa có ô đích thì `dash`. `pausedLabel`: chữ chip của lệnh Tạm dừng
- *  (`statusLabel`); thiếu thì nhãn trạng thái của máy chủ. */
-export function previewLine(order: CabinOrderOut, dash: string, pausedLabel?: string): PreviewLine {
+ *  (`statusLabel`); thiếu thì nhãn trạng thái của máy chủ. `chainLabel` (story 5.6 phần B): chữ đã dịch
+ *  của `reshuffleLine` ("Đảo 2/2 cho L-0931"); lệnh đảo có chữ này thì nó thay nhãn loại, để Lái RTG thấy
+ *  thứ tự chuỗi. Lệnh khác (hay thiếu chữ) giữ `kind_label` của máy chủ. */
+export function previewLine(
+  order: CabinOrderOut,
+  dash: string,
+  pausedLabel?: string,
+  chainLabel?: string | null,
+): PreviewLine {
   return {
-    kind: order.kind_label,
+    kind: order.reshuffle && chainLabel ? chainLabel : order.kind_label,
     code: order.code,
     container: order.container.number_display,
     target: order.target?.code ?? dash,
@@ -209,6 +217,36 @@ export function statusLabel(order: Pick<CabinOrderOut, 'status' | 'status_label'
 
 /** Phần chữ thường của dòng xem trước (trước số container), nối bằng " · ". */
 export const PREVIEW_SEPARATOR = ' · '
+
+// ---------------------------------------------------------------------------------------
+// Chuỗi đảo (story 5.6 phần B; UX-DR19, DESIGN.md order-card)
+// ---------------------------------------------------------------------------------------
+
+export interface ReshuffleLine {
+  key: 'cabin.card.reshuffle'
+  values: { step: number; total: number; code: string }
+}
+
+export interface ReshuffledLine {
+  key: 'cabin.card.reshuffled'
+  values: { total: number }
+}
+
+/** Dòng "Đảo {step}/{total} cho {mã lệnh được phục vụ}" của lệnh đảo, đúng như `reshuffle` của máy chủ
+ *  (client không tự tính chuỗi). Lệnh không phải lệnh đảo (`reshuffle` null) thì null. */
+export function reshuffleLine(order: Pick<CabinOrderOut, 'reshuffle'>): ReshuffleLine | null {
+  const chain = order.reshuffle
+  if (!chain) return null
+  return { key: 'cabin.card.reshuffle', values: { step: chain.step, total: chain.total, code: chain.serves_code } }
+}
+
+/** Dòng "Đã đảo {total}/{total} · container ở tier trên cùng" của lệnh được phục vụ khi cả chuỗi đảo đã
+ *  xong (`reshuffled` của máy chủ). Không có thì null. */
+export function reshuffledLine(order: Pick<CabinOrderOut, 'reshuffled'>): ReshuffledLine | null {
+  const done = order.reshuffled
+  if (!done) return null
+  return { key: 'cabin.card.reshuffled', values: { total: done.total } }
+}
 
 // ---------------------------------------------------------------------------------------
 // Cut-off

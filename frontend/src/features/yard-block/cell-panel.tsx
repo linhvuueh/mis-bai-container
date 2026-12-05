@@ -23,11 +23,12 @@ import type { Me } from '@/lib/me'
 // "Xem container" sang D7 (/container/<số>, story 2.9; router Link, không tải lại trang).
 //
 // Ô có container có nút "Dời container" (story 4.3 phần B, FR-10, UX-DR23) khi `me.permissions` có
-// `create_transfer` (Điều độ/Quản trị; Quản lý không thấy nút). Container bị đè hay đã có lệnh đang
-// hoạt động thì nút `aria-disabled` kèm câu lý do (`aria-describedby`). Bấm thì bộ chọn ô
-// (transfer-picker.tsx) thay phần chi tiết container ngay trong panel; "Hủy", Esc hay tạo lệnh xong thì
-// đóng bộ chọn và trả focus về nút. Máy chủ trả 409 `CONTAINER_BURIED`/`CONTAINER_HAS_ORDER` lúc tạo
-// lệnh: bộ chọn đóng, câu của máy chủ hiện dưới nút, D2 tải lại.
+// `create_transfer` (Điều độ/Quản trị; Quản lý không thấy nút). Container đã có lệnh đang hoạt động thì
+// nút `aria-disabled` kèm câu lý do (`aria-describedby`). Container bị đè vẫn dời được (story 5.6 phần B):
+// máy chủ tạo lệnh dời ở trạng thái Đang lập và tự dựng chuỗi lệnh đảo cho container phía trên
+// (transfer-picker.tsx báo bằng toast). Bấm thì bộ chọn ô (transfer-picker.tsx) thay phần chi tiết
+// container ngay trong panel; "Hủy", Esc hay tạo lệnh xong thì đóng bộ chọn và trả focus về nút. Máy chủ
+// trả 409 `CONTAINER_HAS_ORDER` lúc tạo lệnh: bộ chọn đóng, câu của máy chủ hiện dưới nút, D2 tải lại.
 //
 // Nút "Sửa tồn bãi" (story 4.9 phần B, FR-15, UX-DR53, UX-DR16) khi `me.permissions` có `correct_inventory`
 // (Điều độ/Quản trị; Quản lý không thấy nút): ở ô có container (cạnh "Dời container"), ô trống và ô giữ
@@ -286,7 +287,6 @@ function CellDetails({
                   transfer={
                     canTransfer
                       ? {
-                          buried: cell.buried,
                           activeOrder: cell.activeOrder?.code ?? null,
                           notice,
                           onOpen: () => open('transfer'),
@@ -312,9 +312,10 @@ function CellDetails({
 
 /** Hàng nút của panel ô: "Dời container" rồi "Sửa tồn bãi" (cả hai dáng nút phụ), các câu bên dưới.
  *
- *  - "Dời container": container đã có lệnh đang hoạt động (nêu mã lệnh), hay bị đè, thì nút `aria-disabled`
- *    kèm câu lý do nối bằng `aria-describedby`. `notice`: câu của máy chủ khi bộ chọn vừa đóng vì lỗi của
- *    container (bị đè, đã có lệnh, không còn trong bãi); câu lý do đã nói đúng câu đó thì không lặp lại.
+ *  - "Dời container": container đã có lệnh đang hoạt động (nêu mã lệnh) thì nút `aria-disabled` kèm câu lý
+ *    do nối bằng `aria-describedby`; container bị đè vẫn bấm được (story 5.6 phần B: máy chủ dựng chuỗi đảo).
+ *    `notice`: câu của máy chủ khi bộ chọn vừa đóng vì lỗi của container (đã có lệnh, không còn trong bãi);
+ *    câu lý do đã nói đúng câu đó thì không lặp lại.
  *  - "Sửa tồn bãi": `notice` là câu của máy chủ khi khối sửa vừa đóng vì vị trí đã đổi. */
 function CellActions({
   transfer,
@@ -323,7 +324,6 @@ function CellActions({
   correctionRef,
 }: {
   transfer: {
-    buried: boolean
     activeOrder: string | null
     notice: string | null
     onOpen: () => void
@@ -336,13 +336,9 @@ function CellActions({
   const noteId = useId()
   if (transfer === null && correction === null) return null
   const blocked =
-    transfer === null
+    transfer === null || transfer.activeOrder === null
       ? null
-      : transfer.activeOrder !== null
-        ? t('yardBlock.transfer.hasOrder', { code: transfer.activeOrder })
-        : transfer.buried
-          ? t('yardBlock.transfer.buried')
-          : null
+      : t('yardBlock.transfer.hasOrder', { code: transfer.activeOrder })
 
   return (
     <div className="flex flex-col items-start gap-2" data-slot="cell-actions">

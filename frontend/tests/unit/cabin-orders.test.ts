@@ -13,6 +13,8 @@ import {
   outcomeAnnouncement,
   previewLine,
   primaryButton,
+  reshuffledLine,
+  reshuffleLine,
   startsCooldown,
   statusLabel,
 } from '../../src/features/cabin/cabin-orders.ts'
@@ -331,6 +333,61 @@ describe('previewLine: dòng xem trước của lệnh kế tiếp', () => {
     assert.deepEqual(previewLine(order(933, 'SUSPENDED'), '—', paused).chip, { variant: 'paused', label: paused })
     assert.deepEqual(previewLine(order(934, 'IN_PROGRESS'), '—', paused).chip, { variant: 'in-progress', label: 'Đang làm' })
     assert.equal(previewLine(order(935), '—', paused).chip, null)
+  })
+})
+
+describe('story 5.6 phần B: dòng chuỗi đảo', () => {
+  const chain = { step: 1, total: 2, serves_code: 'L-0931' }
+
+  test('reshuffleLine: lệnh đảo có `reshuffle` thì khóa kèm bước, tổng và mã lệnh được phục vụ', () => {
+    assert.deepEqual(reshuffleLine(order(941, 'RELEASED', { kind: 'RESHUFFLE', reshuffle: chain })), {
+      key: 'cabin.card.reshuffle',
+      values: { step: 1, total: 2, code: 'L-0931' },
+    })
+    assert.deepEqual(reshuffleLine(order(942, 'RELEASED', { reshuffle: { ...chain, step: 2 } }))?.values, {
+      step: 2,
+      total: 2,
+      code: 'L-0931',
+    })
+  })
+
+  test('reshuffleLine: không có `reshuffle` (lệnh thường, lệnh được phục vụ) thì null', () => {
+    assert.equal(reshuffleLine(order(1)), null)
+    assert.equal(reshuffleLine(order(931, 'RELEASED', { reshuffled: { total: 2 } })), null)
+  })
+
+  test('reshuffledLine: chuỗi đã xong (`reshuffled`) thì khóa kèm tổng', () => {
+    assert.deepEqual(reshuffledLine(order(931, 'RELEASED', { reshuffled: { total: 2 } })), {
+      key: 'cabin.card.reshuffled',
+      values: { total: 2 },
+    })
+    assert.deepEqual(reshuffledLine(order(931, 'IN_PROGRESS', { reshuffled: { total: 1 } }))?.values, { total: 1 })
+  })
+
+  test('reshuffledLine: không có `reshuffled` (lệnh thường, lệnh đảo) thì null', () => {
+    assert.equal(reshuffledLine(order(1)), null)
+    assert.equal(reshuffledLine(order(941, 'RELEASED', { reshuffle: chain })), null)
+  })
+
+  test('chuỗi i18n: "Đảo 1/2 cho L-0931", "Đã đảo 2/2 · container ở tier trên cùng"', () => {
+    const common = JSON.parse(readFileSync(new URL('../../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
+      cabin: { card: Record<'reshuffle' | 'reshuffled', string> }
+    }
+    const fill = (template: string, values: Record<string, string | number>) =>
+      template.replace(/\{\{(\w+)\}\}/g, (_, name: string) => String(values[name]))
+    const line = reshuffleLine(order(941, 'RELEASED', { reshuffle: chain }))
+    const done = reshuffledLine(order(931, 'RELEASED', { reshuffled: { total: 2 } }))
+    assert.ok(line && done)
+    assert.equal(fill(common.cabin.card.reshuffle, line.values), 'Đảo 1/2 cho L-0931')
+    assert.equal(fill(common.cabin.card.reshuffled, done.values), 'Đã đảo 2/2 · container ở tier trên cùng')
+  })
+
+  test('previewLine: lệnh đảo có chữ chuỗi thì chữ đó thay nhãn loại; lệnh khác giữ nhãn loại', () => {
+    const reshuffle = order(942, 'RELEASED', { kind: 'RESHUFFLE', kind_label: 'Đảo chuyển', reshuffle: { ...chain, step: 2 } })
+    assert.equal(previewLine(reshuffle, '—', undefined, 'Đảo 2/2 cho L-0931').kind, 'Đảo 2/2 cho L-0931')
+    assert.equal(previewLine(reshuffle, '—').kind, 'Đảo chuyển')
+    assert.equal(previewLine(reshuffle, '—', undefined, null).kind, 'Đảo chuyển')
+    assert.equal(previewLine(order(932), '—', undefined, 'Đảo 2/2 cho L-0931').kind, 'Dời container')
   })
 })
 

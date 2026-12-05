@@ -32,12 +32,34 @@ import { cn } from '@/lib/utils'
 // {from} → {ô hiện tại} · {by}", rồi phần `ack` của màn (nút "Đã xem", dòng lỗi). Dòng xem trước có
 // `target_change` mang chip nhỏ "Đã đổi" (không có nút). `target_change` null: DOM như trước 4.8C.
 //
-// Chưa có ở story này: "Đảo 1/2 cho L-…" (Epic 5). Nhãn loại, nhãn trạng thái, dòng lý do và câu sự cố là
-// chữ của máy chủ.
+// Chuỗi đảo (story 5.6 phần B; DESIGN.md order-card "Lệnh đảo ghi "Đảo 1/2 cho L-…" ngay dưới dòng đầu"): màn
+// truyền chữ đã dịch qua `chainLine` (luật thuần `reshuffleLine`/`reshuffledLine` ở cabin-orders.ts), để thẻ
+// dùng chung không tự đọc chuỗi của cabin. Thẻ đặt chữ đó ngay dưới dòng đầu, trước số container, chữ
+// `body-field`; mã lệnh được phục vụ trong câu dùng chữ mono như mã lệnh ở dòng đầu. Lệnh đảo (`reshuffle`)
+// mang `data-slot="order-reshuffle"` ("Đảo 1/2 cho L-0931"); lệnh được phục vụ khi cả chuỗi xong
+// (`reshuffled`) mang `data-slot="order-reshuffled"` ("Đã đảo 2/2 · container ở tier trên cùng"). Máy chủ
+// không bao giờ trả cả hai cho cùng một lệnh. Dòng xem trước của lệnh đảo nhận chữ qua `chainLineOf`: chữ đó
+// thay nhãn loại ("Đảo 2/2 cho L-0931 · L-0941 · …"); lệnh khác giữ nhãn loại.
+//
+// Nhãn loại, nhãn trạng thái, dòng lý do và câu sự cố là chữ của máy chủ.
 
 /** Mã định danh trong dòng chữ hiện trường: JetBrains Mono theo cỡ của dòng (`mono-id` 13px nhỏ hơn
  *  sàn chữ hiện trường; DESIGN.md input-field cũng phóng mã định danh theo ô). */
 const MONO_INLINE = 'font-mono font-medium tracking-[0.01em]'
+
+/** Câu chuỗi đảo với mã lệnh được phục vụ (`code`) bằng chữ mono; câu không chứa mã đó (hay không có mã)
+ *  thì giữ nguyên câu. */
+function withMonoCode(text: string, code: string | undefined): ReactNode {
+  const at = code ? text.indexOf(code) : -1
+  if (!code || at < 0) return text
+  return (
+    <>
+      {text.slice(0, at)}
+      <span className={cn(MONO_INLINE, 'whitespace-nowrap')}>{code}</span>
+      {text.slice(at + code.length)}
+    </>
+  )
+}
 
 interface OrderCardProps {
   order: CabinOrderOut
@@ -50,6 +72,9 @@ interface OrderCardProps {
   /** Phần của màn đặt ngay dưới dòng "Ô đích đổi" (nút "Đã xem", dòng lỗi); chỉ hiện khi lệnh có
    *  `target_change`. */
   ack?: ReactNode
+  /** Dòng chuỗi đảo đã dịch (story 5.6 phần B): "Đảo 1/2 cho L-0931" với lệnh đảo, "Đã đảo 2/2 · container
+   *  ở tier trên cùng" với lệnh được phục vụ khi chuỗi xong; không có thì không hiện. */
+  chainLine?: string | null
   className?: string
 }
 
@@ -63,9 +88,10 @@ function NewChip() {
   )
 }
 
-function OrderCard({ order, now, warningHours, newIds, ack, className }: OrderCardProps) {
+function OrderCard({ order, now, warningHours, newIds, ack, chainLine, className }: OrderCardProps) {
   const { t } = useTranslation()
   const headingId = useId()
+  const chainId = useId()
   const dash = t('queue.dash')
   const { from, to } = routeParts(order, dash)
   const change = targetChangeLine(order, dash)
@@ -80,6 +106,7 @@ function OrderCard({ order, now, warningHours, newIds, ack, className }: OrderCa
   return (
     <article
       aria-labelledby={headingId}
+      aria-describedby={chainLine ? chainId : undefined}
       data-slot="order-card"
       data-order-id={order.id}
       data-status={order.status}
@@ -101,6 +128,16 @@ function OrderCard({ order, now, warningHours, newIds, ack, className }: OrderCa
           </Chip>
         </span>
       </div>
+
+      {chainLine && (
+        <p
+          id={chainId}
+          data-slot={order.reshuffle ? 'order-reshuffle' : order.reshuffled ? 'order-reshuffled' : undefined}
+          className="body-field break-words"
+        >
+          {withMonoCode(chainLine, order.reshuffle?.serves_code)}
+        </p>
+      )}
 
       <p data-slot="order-container" className="mono-key [overflow-wrap:anywhere]">
         {order.container.number_display}
@@ -193,11 +230,14 @@ interface OrderPreviewListProps {
   orders: readonly CabinOrderOut[]
   /** Id các lệnh mới (chip "Mới"); mặc định không có. */
   newIds?: readonly number[]
+  /** Chữ đã dịch "Đảo 2/2 cho L-0931" của một lệnh đảo (story 5.6 phần B), thay nhãn loại trong dòng; null
+   *  hoặc không truyền thì nhãn loại của máy chủ. */
+  chainLineOf?: (order: CabinOrderOut) => string | null
   className?: string
 }
 
 /** Tối đa 3 lệnh kế tiếp (máy chủ đã cắt); không có lệnh nào thì không hiện gì. */
-function OrderPreviewList({ orders, newIds, className }: OrderPreviewListProps) {
+function OrderPreviewList({ orders, newIds, chainLineOf, className }: OrderPreviewListProps) {
   const { t } = useTranslation()
   const headingId = useId()
   if (orders.length === 0) return null
@@ -211,7 +251,7 @@ function OrderPreviewList({ orders, newIds, className }: OrderPreviewListProps) 
       </h2>
       <ul className="flex flex-col">
         {orders.map((order) => {
-          const line = previewLine(order, dash, paused)
+          const line = previewLine(order, dash, paused, chainLineOf?.(order))
           const isNew = newIds?.includes(order.id) ?? false
           const changed = targetChangeLine(order, dash) !== null
           return (
@@ -223,7 +263,7 @@ function OrderPreviewList({ orders, newIds, className }: OrderPreviewListProps) 
               className="body-field flex min-h-12 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line py-2 text-ink"
             >
               <span className="min-w-0 break-words">
-                {line.kind}
+                {order.reshuffle ? withMonoCode(line.kind, order.reshuffle.serves_code) : line.kind}
                 {PREVIEW_SEPARATOR}
                 <span className={cn(MONO_INLINE, 'whitespace-nowrap')}>{line.code}</span>
                 {PREVIEW_SEPARATOR}

@@ -71,6 +71,11 @@ import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK, RTG_SHIFT_LOCK } 
 // khi xem (409 TARGET_CHANGED), 403 và lỗi mạng/5xx của "Đã xem", mất kết nối, lần đầu (không đọc), dòng xem
 // trước (chip "Đã đổi"), máy chủ chặn "Hoàn thành" (409 TARGET_NOT_ACKED); ở 390×844, thêm một ca ở 1440×900.
 //
+// I/O Matrix story 5.6 phần B (giả, không ghi CSDL): lệnh đảo hiện tại bước 1/2 ("Đảo 1/2 cho L-0931" ngay
+// dưới dòng đầu, mã lệnh chữ mono), dòng xem trước của lệnh đảo bước 2/2 (chữ chuỗi thay nhãn loại), lệnh
+// được phục vụ khi chuỗi xong ("Đã đảo 2/2 · container ở tier trên cùng"), lệnh thường không có dòng đảo; khung
+// 320 có lệnh đảo.
+//
 // Mỗi vai trò đăng nhập một lần mỗi worker (`sessionOf`). Chữ giao diện đọc từ file dịch.
 
 const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
@@ -84,7 +89,16 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     unassigned: string
     maintenance: string
     ordersError: string
-    card: { from: string; to: string; sts: string; cutoff: string; next: string; noNext: string }
+    card: {
+      from: string
+      to: string
+      sts: string
+      cutoff: string
+      next: string
+      noNext: string
+      reshuffle: string
+      reshuffled: string
+    }
     action: {
       start: string
       starting: string
@@ -2188,6 +2202,95 @@ test('lệnh đang làm: báo sự cố được; máy chủ giữ lệnh ở v�
       body: { kind: 'WRONG_POSITION', note: null, target_version: 1, rtg_id: MOCK_RTG_ID },
     },
   ])
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Chuỗi đảo (story 5.6 phần B)
+// ---------------------------------------------------------------------------------------
+
+const reshuffleRow = (page: Page) => card(page).locator('[data-slot=order-reshuffle]')
+const reshuffledRow = (page: Page) => card(page).locator('[data-slot=order-reshuffled]')
+
+/** Lệnh đảo bước `step`/2 phục vụ L-0931 (id 940 + step). */
+function reshuffleJson(step: number, status: OrderStatus = 'RELEASED'): CabinOrderOut {
+  return orderJson(940 + step, status, {
+    kind: 'RESHUFFLE',
+    kind_label: 'Đảo chuyển',
+    target_source: 'FALLBACK',
+    reshuffle: { step, total: 2, serves_code: 'L-0931' },
+  })
+}
+
+test('chuỗi đảo: thẻ lệnh đảo bước 1/2 ghi "Đảo 1/2 cho L-0931" ngay dưới dòng đầu; dòng xem trước của bước 2/2 ghi "Đảo 2/2 cho L-0931" thay nhãn loại; chuỗi xong thì lệnh chính ghi "Đã đảo 2/2 · container ở tier trên cùng"; lệnh thường không có dòng nào', async ({
+  browser,
+}) => {
+  const current = reshuffleJson(1)
+  const second = reshuffleJson(2)
+  const served = orderJson(931)
+  const plain = orderJson(935)
+  const { context, page, mock } = await openCabin(browser, ordersJson(current, [second, served, plain]))
+
+  // Thẻ hiện tại: dòng đầu là nhãn loại của máy chủ, dòng đảo ngay dưới, trước số container.
+  await expect(card(page)).toHaveAttribute('data-order-id', '941')
+  await expect(card(page).getByRole('heading', { level: 2 })).toHaveText('Đảo chuyển · L-0941')
+  await expect(reshuffleRow(page)).toHaveText(fill(cab.card.reshuffle, { step: 1, total: 2, code: 'L-0931' }))
+  await expect(reshuffleRow(page)).toHaveText('Đảo 1/2 cho L-0931')
+  await expect(reshuffleRow(page).getByText('L-0931', { exact: true })).toHaveCSS('font-family', /JetBrains Mono/)
+  await expect(reshuffledRow(page)).toHaveCount(0)
+  const heading = await box(card(page).getByRole('heading', { level: 2 }))
+  const row = await box(reshuffleRow(page))
+  const container = await box(card(page).locator('[data-slot=order-container]'))
+  expect(row.y, 'dòng đảo dưới dòng đầu').toBeGreaterThanOrEqual(heading.y + heading.height - 0.5)
+  expect(row.y + row.height, 'dòng đảo trên số container').toBeLessThanOrEqual(container.y + 0.5)
+
+  // Lệnh kế tiếp: lệnh đảo bước 2/2 ghi chữ chuỗi thay nhãn loại; lệnh chính và lệnh thường giữ nhãn loại.
+  await expect(previews(page)).toHaveCount(3)
+  await expect(previews(page).nth(0)).toContainText(
+    `${fill(cab.card.reshuffle, { step: 2, total: 2, code: 'L-0931' })} · ${second.code} · ${second.container.number_display} → ${cab.card.to} ${second.target!.code}`,
+  )
+  await expect(previews(page).nth(0)).not.toContainText(second.kind_label)
+  await expect(previews(page).nth(0).getByText('L-0931', { exact: true })).toHaveCSS('font-family', /JetBrains Mono/)
+  for (const [index, order] of [served, plain].entries()) {
+    await expect(previews(page).nth(index + 1)).toContainText(
+      `${order.kind_label} · ${order.code} · ${order.container.number_display}`,
+    )
+    await expect(previews(page).nth(index + 1)).not.toContainText('Đảo ')
+  }
+
+  // Cả chuỗi xong: lệnh chính lên đầu với `reshuffled {total: 2}`.
+  mock.data = ordersJson({ ...served, reshuffled: { total: 2 } }, [plain])
+  await expect(card(page)).toHaveAttribute('data-order-id', '931', FRESH)
+  await expect(card(page).getByRole('heading', { level: 2 })).toHaveText('Dời container · L-0931')
+  await expect(reshuffledRow(page)).toHaveText(fill(cab.card.reshuffled, { total: 2 }))
+  await expect(reshuffledRow(page)).toHaveText('Đã đảo 2/2 · container ở tier trên cùng')
+  await expect(reshuffleRow(page)).toHaveCount(0)
+  await expect(previews(page).nth(0)).toContainText(`${plain.kind_label} · ${plain.code}`)
+
+  // Lệnh thường: không có dòng đảo nào, thẻ như trước story 5.6.
+  mock.data = ordersJson(plain, [orderJson(936)])
+  await expect(card(page)).toHaveAttribute('data-order-id', '935', FRESH)
+  await expect(reshuffleRow(page)).toHaveCount(0)
+  await expect(reshuffledRow(page)).toHaveCount(0)
+  await expect(previews(page).nth(0)).not.toContainText('Đảo ')
+  expect(mock.calls).toEqual([])
+  await context.close()
+})
+
+test('khung 320 (cỡ hiển thị lớn), lệnh đảo: dòng "Đảo 1/2 cho L-0931" thấy được ngay dưới dòng đầu, nằm trong thẻ, không cuộn ngang', async ({
+  browser,
+}) => {
+  const viewport = { width: 320, height: 640 }
+  const { context, page } = await openCabin(browser, ordersJson(reshuffleJson(1), [reshuffleJson(2), orderJson(931)]), viewport)
+  await expect(reshuffleRow(page)).toHaveText('Đảo 1/2 cho L-0931')
+  await expect(reshuffleRow(page)).toBeInViewport()
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0)
+  const cardBox = await box(card(page))
+  const row = await box(reshuffleRow(page))
+  expect(row.x + row.width, 'dòng đảo trong thẻ').toBeLessThanOrEqual(cardBox.x + cardBox.width + 0.5)
+  await previews(page).nth(0).scrollIntoViewIfNeeded()
+  await expect(previews(page).nth(0)).toContainText('Đảo 2/2 cho L-0931')
+  expect((await box(previews(page).nth(0))).height).toBeGreaterThanOrEqual(48)
   await context.close()
 })
 

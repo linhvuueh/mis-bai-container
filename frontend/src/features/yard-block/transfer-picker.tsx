@@ -45,13 +45,17 @@ import { loginTarget } from '@/lib/session'
 //   dưới ô nhập. Ô đạt: chọn ô đó, lưới chuyển sang block/bay của nó.
 // - "Tạo lệnh dời" (POST /api/work-orders/transfers qua `useAction`, Idempotency-Key): chưa chọn ô thì
 //   `aria-disabled` kèm "Chọn ô đích trước.". Thành công: toast `role="status"` có mã lệnh, D2 đọc lại
-//   (ô đích thành "Giữ chỗ", nút "Dời container" ghi mã lệnh), rồi bộ chọn đóng. 409: câu của máy chủ
+//   (ô đích thành "Giữ chỗ", nút "Dời container" ghi mã lệnh), rồi bộ chọn đóng. Container bị đè (story
+//   5.6 phần B): máy chủ vẫn trả 201 nhưng lệnh ở trạng thái Đang lập (`PLANNING`, chưa giữ ô đích) và
+//   MIS tự dựng chuỗi lệnh đảo; toast thêm câu "Container đang bị đè: MIS đang tạo lệnh đảo cho container
+//   phía trên." (`createdBuried`). Ô đích chưa được giữ (không thành "Giữ chỗ") cho tới khi chuỗi đảo được
+//   áp dụng; D2 vẫn đọc lại (nút "Dời container" ghi mã lệnh) rồi bộ chọn đóng. 409: câu của máy chủ
 //   trong alert (HC_VIOLATION: mỗi vi phạm một dòng), bỏ ô đang chọn, tải lại lưới mọi bay của
 //   container. 422 ở `target`: câu trong alert, bỏ ô đang chọn. Mạng, 5xx: alert kèm "Thử lại" (bấm lại
 //   "Tạo lệnh dời" cũng vậy) gửi lại cùng key; chọn ô khác thì lần gửi sau là yêu cầu mới. Đang gửi thì
 //   không đổi ô, không "Kiểm"; kết quả "Kiểm" về muộn (sau khi đã chọn ô hay đổi bay) bị bỏ. 401: về
 //   đăng nhập.
-// - Lỗi của chính container (409 CONTAINER_BURIED, CONTAINER_HAS_ORDER, INVALID_TRANSITION, hay 404), dù
+// - Lỗi của chính container (409 CONTAINER_HAS_ORDER, INVALID_TRANSITION, hay 404), dù
 //   lúc mở, lúc "Kiểm" hay lúc tạo lệnh: bộ chọn đóng kiểu "gone" (panel hiện câu và làm mới D2). Lúc
 //   mở thì câu hiện trong bộ chọn trước, không vẽ lưới; "Hủy"/Esc mới đóng.
 //
@@ -60,9 +64,9 @@ import { loginTarget } from '@/lib/session'
 /** Bộ chọn đóng vì: người dùng hủy, đã tạo lệnh, hay container không dời được nữa (câu của máy chủ). */
 export type PickerClose = { kind: 'cancel' } | { kind: 'created' } | { kind: 'gone'; message: string }
 
-/** 409 do chính container (bị đè, đã có lệnh, không còn nằm trong bãi): bộ chọn không dùng được nữa. */
+/** 409 do chính container (đã có lệnh, không còn nằm trong bãi): bộ chọn không dùng được nữa. Container
+ *  bị đè không còn là lỗi (story 5.6: máy chủ dựng chuỗi đảo), nên `CONTAINER_BURIED` không có ở đây. */
 const CONTAINER_GONE: ReadonlySet<string> = new Set([
-  ErrorCode.CONTAINER_BURIED,
   ErrorCode.CONTAINER_HAS_ORDER,
   ErrorCode.INVALID_TRANSITION,
 ])
@@ -130,8 +134,9 @@ export function TransferPicker({ container, source, block, bay, onClose }: Trans
 
   async function finish(order: WorkOrderOut, slot: string) {
     setFinishing(true)
+    // Lệnh còn Đang lập: container bị đè, lệnh chờ chuỗi đảo mà máy chủ đang dựng.
     toast(
-      t('yardBlock.transfer.created', {
+      t(order.status === 'PLANNING' ? 'yardBlock.transfer.createdBuried' : 'yardBlock.transfer.created', {
         code: order.code,
         number: order.container.number_display,
         slot: order.target?.code ?? slot,

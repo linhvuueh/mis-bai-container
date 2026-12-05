@@ -1263,7 +1263,6 @@
     },
     "transfer": {
       "open": "Dời container",
-      "buried": "Container đang bị đè. Dời container phía trên trước.",
       "hasOrder": "Container đã có lệnh {{code}} đang hoạt động.",
       "heading": "Dời container",
       "intro": "Chọn ô đích cho {{number}}, đang ở {{slot}}. Máy chủ kiểm lại ô lúc tạo lệnh.",
@@ -1308,7 +1307,8 @@
       "submit": "Tạo lệnh dời",
       "submitting": "Đang tạo lệnh…",
       "cancel": "Hủy",
-      "created": "Đã tạo lệnh {{code}}: dời {{number}} sang {{slot}}."
+      "created": "Đã tạo lệnh {{code}}: dời {{number}} sang {{slot}}.",
+      "createdBuried": "Đã tạo lệnh {{code}}: dời {{number}} sang {{slot}}. Container đang bị đè: MIS đang tạo lệnh đảo cho container phía trên."
     },
     "correction": {
       "open": "Sửa tồn bãi",
@@ -1847,7 +1847,9 @@
       "sts": "STS",
       "cutoff": "Cut-off {{remaining}} · {{time}}",
       "next": "Lệnh kế tiếp",
-      "noNext": "Chưa có lệnh kế tiếp."
+      "noNext": "Chưa có lệnh kế tiếp.",
+      "reshuffle": "Đảo {{step}}/{{total}} cho {{code}}",
+      "reshuffled": "Đã đảo {{total}}/{{total}} · container ở tier trên cùng"
     },
     "status": {
       "IN_PROGRESS": "Đang làm",
