@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 import pytest
+from django.db import transaction
 from django.db.models.functions import Now
 
 from mis.audit.models import AuditEntry
@@ -154,7 +155,7 @@ def precompute(order: services.WorkOrderView, job: JobState) -> Suggestion:
 
 def apply(order: services.WorkOrderView, job: JobState) -> services.JobApplication:
     result = services.apply_job(job.id, order.id)
-    assert result is not None
+    assert isinstance(result, services.JobApplication)
     return result
 
 
@@ -645,7 +646,7 @@ def test_io_error_midway_rolls_everything_back(monkeypatch):
     assert [leased_job.id for leased_job in leased] == [job.id]
 
 
-def test_only_single_jobs_are_applied_to_an_order():
+def test_only_single_jobs_are_applied_by_the_single_path():
     order = planning_order(1)
     reshuffle = optimization_services.create_job(
         JobKind.RESHUFFLE,
@@ -656,9 +657,32 @@ def test_only_single_jobs_are_applied_to_an_order():
     WorkOrder.objects.filter(pk=order.id).update(current_job_id=reshuffle.id)
     expire(reshuffle)
 
-    with pytest.raises(ValueError, match="SINGLE"):
-        services.apply_job(reshuffle.id, order.id)
+    with pytest.raises(ValueError, match="SINGLE"), transaction.atomic():
+        services.apply_job_outcome(order.id, reshuffle.id)
     assert job_row(reshuffle).applied_at is None
+
+
+def test_reshuffle_job_of_an_order_not_waiting_for_it_is_superseded():
+    """Story 5.6: `apply_job` chuyển job `RESHUFFLE` sang `apply_reshuffle_outcome`;
+    lệnh không chờ đảo chuyển (không `BURIED`) chỉ đánh dấu job `SUPERSEDED_JOB`."""
+    order = planning_order(1)
+    reshuffle = optimization_services.create_job(
+        JobKind.RESHUFFLE,
+        SubjectKind.ORDER,
+        order.id,
+        [order.container_id],
+    )
+    WorkOrder.objects.filter(pk=order.id).update(current_job_id=reshuffle.id)
+    expire(reshuffle)
+
+    result = services.apply_job(reshuffle.id, order.id)
+
+    assert result is not None
+    assert result.outcome is services.ApplyOutcome.SUPERSEDED_JOB
+    stored = job_row(reshuffle)
+    assert stored.applied_at is not None
+    assert stored.apply_result["outcome"] == "SUPERSEDED_JOB"
+    assert view(order.id).status == OrderStatus.PLANNING
 
 
 def test_applying_an_open_job_is_a_value_error():

@@ -503,13 +503,13 @@ ORDER_WAITING_MESSAGE = "Chờ lệnh {code} hoàn thành trước."
 RTG_BUSY_MESSAGE = "{rtg} đang làm lệnh {code}. Hoàn thành lệnh đó trước."
 # 409 `INVALID_TRANSITION`: loại lệnh chưa hoàn thành được ở cabin.
 COMPLETE_KIND_UNSUPPORTED = (
-    "Lệnh {kind} chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời container và "
-    "Hạ bãi."
+    "Lệnh {kind} chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời container, Hạ "
+    "bãi và Đảo chuyển."
 )
 # Loại lệnh hoàn thành được ở cabin: dời container (Epic 4), hạ bãi từ cổng (story 5.4
-# phần A). Epic 5-6 thêm loại khác.
+# phần A), đảo chuyển (story 5.6 phần A). Epic 5-6 thêm loại khác.
 COMPLETABLE_KINDS: frozenset[OrderKind] = frozenset(
-    {OrderKind.TRANSFER, OrderKind.YARD_IN},
+    {OrderKind.TRANSFER, OrderKind.YARD_IN, OrderKind.RESHUFFLE},
 )
 # Trạng thái của lệnh hiện ở cabin (R1).
 CABIN_STATUSES: frozenset[OrderStatus] = frozenset(

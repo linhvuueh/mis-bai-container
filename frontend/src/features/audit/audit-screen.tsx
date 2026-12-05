@@ -209,11 +209,13 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
         fields: t('audit.laneFields', { returnObjects: true }) as LabelMap,
         values: { direction: t('gateLane.directions', { returnObjects: true }) as LabelMap },
       },
-      // Nhật ký dùng luật dự phòng của job tối ưu (story 5.2 phần B): lý do và kết quả là mã.
+      // Nhật ký dùng luật dự phòng của job tối ưu (story 5.2 phần B): lý do và kết quả là mã. Áp
+      // dụng job đảo chuyển (story 5.6 phần A) ghi lý do ở `fallback_reason`.
       OptimizationJob: {
         fields: t('audit.optimizationJobFields', { returnObjects: true }) as LabelMap,
         values: {
           reason: t('audit.fallbackReasons', { returnObjects: true }) as LabelMap,
+          fallback_reason: t('audit.fallbackReasons', { returnObjects: true }) as LabelMap,
           outcome: t('audit.applyOutcomes', { returnObjects: true }) as LabelMap,
         },
       },

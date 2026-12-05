@@ -444,8 +444,9 @@ class TransferCreateIn(Schema):
         description=(
             "Mã ô đích (vd. F6-12-3-1). Sai dạng hoặc block không có: 422 ở `target`. "
             "Máy chủ kiểm lại lúc ghi: ô vừa bị giữ: 409 SLOT_TAKEN; vi phạm HC: 409 "
-            "HC_VIOLATION kèm `hc_violations`; container bị đè: 409 CONTAINER_BURIED; "
-            "ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED."
+            "HC_VIOLATION kèm `hc_violations`; ô phụ thuộc lệnh đang tạm dừng: 409 "
+            "ORDER_BLOCKED. Container bị đè: lệnh vẫn được tạo, ở Đang lập và chờ "
+            "chuỗi đảo chuyển."
         ),
     )
 
@@ -594,6 +595,20 @@ class WorkOrderQueueOut(Schema):
 WorkOrderIdPath = PathEx[int, P(ge=1, le=MAX_ID)]
 
 
+class CabinReshuffleOut(Schema):
+    """Vị trí của lệnh đảo chuyển trong chuỗi của nó (story 5.6)."""
+
+    step: int = Field(description="Bước thứ mấy của chuỗi, từ 1 (theo id tăng).")
+    total: int = Field(description="Số lệnh đảo chuyển không hủy của chuỗi.")
+    serves_code: str = Field(description="Mã lệnh mà chuỗi phục vụ, vd. L-0931.")
+
+
+class CabinReshuffledOut(Schema):
+    """Chuỗi đảo chuyển phục vụ lệnh đã xong (story 5.6)."""
+
+    total: int = Field(description="Số lệnh đảo chuyển không hủy đã hoàn thành.")
+
+
 class CabinOrderOut(Schema):
     """Một lệnh trên màn cabin, theo thứ tự hàng đợi."""
 
@@ -642,6 +657,18 @@ class CabinOrderOut(Schema):
         description=(
             "Ô đích đã đổi mà chưa bấm Đã xem (dòng Ô đích đổi: `from` → `target` · "
             "`by`); không có thì null. Còn thì Hoàn thành trả 409 TARGET_NOT_ACKED."
+        ),
+    )
+    reshuffle: CabinReshuffleOut | None = Field(
+        description=(
+            "Chỉ lệnh Đảo chuyển: vị trí trong chuỗi đảo chuyển (bước `step` trên "
+            "`total`, phục vụ lệnh `serves_code`); lệnh khác null."
+        ),
+    )
+    reshuffled: CabinReshuffledOut | None = Field(
+        description=(
+            "Lệnh có ít nhất một lệnh Đảo chuyển không hủy phục vụ nó và tất cả đã "
+            "Hoàn thành: số lệnh đó; còn lại null."
         ),
     )
 

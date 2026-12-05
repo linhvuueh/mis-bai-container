@@ -91,6 +91,14 @@ Lệnh cổng của gate-in hạ hàng (story 5.4 phần A): `gate` gọi `creat
 (`WorkOrder.gated_in_at`, hạng 2 của hàng đợi), `cancel_gate_order_core` (MIS hủy với
 lý do `NO_FEASIBLE_SLOT`), `gate_order_progress` (tiến độ job cho G2) và
 `register_gate_order_applier`. Cabin "Hoàn thành" lệnh `YARD_IN` gọi `yard.place`.
+
+Chuỗi đảo chuyển (story 5.6 phần A): phát hành hoặc "Bắt đầu" lệnh lấy một container còn
+bị đè yêu cầu job `RESHUFFLE` (`_request_reshuffle`); `apply_job` phân theo loại job,
+`apply_reshuffle_outcome` dựng chuỗi (MIP rồi luật dự phòng `plan_reshuffle`) thành các
+lệnh `RESHUFFLE` nối `depends_on`, phát hành chúng rồi gỡ `BURIED`. Container đang được
+chuỗi của cùng gốc lấy đi không tính là đè (`_blocking_above`). Cabin "Hoàn thành" lệnh
+`RESHUFFLE` gọi `yard.move`; `list_cabin_orders` trả vị trí trong chuỗi. "Dời container"
+không còn từ chối container bị đè.
 """
 
 from __future__ import annotations
@@ -99,6 +107,7 @@ from dataclasses import dataclass
 from dataclasses import replace
 from datetime import datetime
 from enum import StrEnum
+from itertools import pairwise
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -148,12 +157,14 @@ from mis.operations.rules import shift_assignment as assignment_rules
 from mis.operations.rules import work_order as order_rules
 from mis.optimization import realtime
 from mis.optimization import services as optimization_services
+from mis.optimization.rules import fallback as fallback_rules
 from mis.optimization.rules.fallback import FALLBACK_VERSION
 from mis.optimization.rules.job import JobKind
 from mis.optimization.rules.job import JobStatus
 from mis.optimization.rules.job import SubjectKind
 from mis.optimization.rules.job import SuggestionSource
 from mis.yard import services as yard_services
+from mis.yard.rules import hc as hc_rules
 from mis.yard.rules.hc import ClaimKind
 from mis.yard.rules.hc import HcCode
 
@@ -169,6 +180,7 @@ if TYPE_CHECKING:
     from mis.optimization.services import JobState
     from mis.optimization.services import Suggestion
     from mis.yard.rules.hc import Claim
+    from mis.yard.rules.hc import Projection
 
 # Key duy nhất của khóa `(RTG_ASSIGNMENT, key)`: mọi lần gán block chạy lần lượt.
 RTG_ASSIGNMENT_KEY = 0
@@ -1964,6 +1976,9 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
     origin: order_rules.OrderOrigin,
     target: Slot | None = None,
     source: order_rules.TargetSource | None = None,
+    *,
+    serves: int | None = None,
+    suggestion: Suggestion | None = None,
 ) -> OrderOutcome:
     """Tạo một lệnh ở `PLANNING`, mã `L-` (hàm lõi; story sau gọi). Không cần lý do.
 
@@ -1981,6 +1996,10 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
     6. lệnh mất chỗ tựa (`orphaned` của bước 3-4) bị tạm dừng với `HC_2`
        (`_suspend`, khóa NOWAIT).
     `target` có thì phải có `source` (ValueError). Bị từ chối thì không ghi gì.
+
+    Chuỗi đảo chuyển (story 5.6): `serves` là id lệnh được phục vụ (`WorkOrder.serves`),
+    `suggestion` là gợi ý vị trí của ô đích, chuyển cho `_set_target` (ô đích nguồn
+    `SUGGESTION`/`FALLBACK`).
     """
     require_transaction()
     kind = order_rules.OrderKind(kind)
@@ -2015,6 +2034,7 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
         container_id=container_id,
         status=order_rules.OrderStatus.PLANNING.value,
         origin=origin.value,
+        serves_id=serves,
         created_by_id=actor.id if actor.kind is ActorKind.USER else None,
     )
     leaving: tuple[int, ...] = ()
@@ -2034,7 +2054,7 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
                     code=other or error.order_id,
                 ),
             ) from error
-    orphaned = _merge(leaving, _set_target(order, target, source))
+    orphaned = _merge(leaving, _set_target(order, target, source, suggestion))
     audit_services.record(
         actor,
         action=ACTION_WORK_ORDER_CREATE,
@@ -2254,19 +2274,91 @@ def _held_blocker(order: WorkOrder) -> order_rules.Reason | None:
     )
 
 
+def _chain_root(order: WorkOrder) -> int:
+    """Gốc của chuỗi đảo chuyển mà lệnh thuộc về (story 5.6): lệnh được phục vụ với lệnh
+    `RESHUFFLE`, còn lại chính lệnh."""
+    if order.kind == order_rules.OrderKind.RESHUFFLE.value and order.serves_id:
+        return order.serves_id
+    return order.pk
+
+
+def _blocking_above(order: WorkOrder, above: Sequence[Claim]) -> list[Claim]:
+    """Các claim phía trên thật sự đè container của lệnh (story 5.6): bỏ container đang
+    được một lệnh `RESHUFFLE` còn hoạt động phục vụ cùng gốc (`_chain_root`) lấy đi,
+    vì thứ tự đã do `depends_on` của chuỗi bảo đảm. Container mang đánh dấu lấy đi của
+    lệnh khác vẫn đè. Giữ thứ tự đầu vào. Đọc không khóa (block đã khóa)."""
+    leaving = {
+        claim.leaving_order_id for claim in above if claim.leaving_order_id is not None
+    }
+    chain: set[int] = set()
+    if leaving:
+        chain = set(
+            WorkOrder.objects.filter(
+                pk__in=leaving,
+                kind=order_rules.OrderKind.RESHUFFLE.value,
+                serves_id=_chain_root(order),
+                status__in=[status.value for status in order_rules.ACTIVE],
+            ).values_list("pk", flat=True),
+        )
+    return [claim for claim in above if claim.leaving_order_id not in chain]
+
+
+def _buried_claims(order: WorkOrder) -> list[Claim]:
+    """Claim đè container của lệnh (`yard.buried_state` trong khóa block, rồi
+    `_blocking_above`), theo tier tăng; rỗng khi không bị đè hay không nằm trong bãi."""
+    state = yard_services.buried_state(order.container_id)
+    return [] if state is None else _blocking_above(order, state.above)
+
+
 def _buried_blocker(order: WorkOrder) -> order_rules.Reason | None:
     """Bước 3: loại lấy container đi mà container còn bị đè (claim `OCCUPIED` ở tier
-    trên, `yard.buried_by`)."""
+    trên, `_buried_claims`; container đang được chuỗi đảo chuyển của cùng gốc lấy đi
+    không tính, story 5.6)."""
     if order_rules.OrderKind(order.kind) not in order_rules.LEAVING_KINDS:
         return None
-    above = yard_services.buried_by(order.container_id)
+    above = _buried_claims(order)
     if not above:
         return None
     return order_rules.Reason(
         code=order_rules.ReasonCode.BURIED,
-        params={"above": [str(slot) for slot in above]},
+        params={"above": [str(claim.slot) for claim in above]},
         root=order.pk,
     )
+
+
+def _request_reshuffle(order: WorkOrder) -> JobState | None:
+    """Yêu cầu chuỗi đảo chuyển cho lệnh vừa bị chặn hay tạm dừng vì `BURIED` (hàm nội
+    bộ; `release_core` và `start_core` gọi trong cùng transaction, dòng lệnh đang khóa,
+    block đã khóa). Lệnh `RESHUFFLE` không yêu cầu (không bao giờ bị đè bởi chính chuỗi
+    của nó).
+
+    `current_job_id` trỏ tới một job `RESHUFFLE` chưa áp dụng thì giữ job đó (không tạo
+    job trùng). Ngược lại tạo job `RESHUFFLE` chủ thể `ORDER`: `request.place` là các
+    container phía trên (từ trên xuống), `request.retrieve` là container của lệnh, rồi
+    ghi `current_job_id`. Không còn gì phía trên: None, không ghi gì."""
+    if order.kind == order_rules.OrderKind.RESHUFFLE.value:
+        return None
+    if order.current_job_id is not None:
+        current = optimization_services.find_job(order.current_job_id)
+        if (
+            current is not None
+            and current.kind is JobKind.RESHUFFLE
+            and current.applied_at is None
+        ):
+            return current
+    above = sorted(_buried_claims(order), key=lambda claim: -claim.slot.tier)
+    if not above:
+        return None
+    job = optimization_services.create_job_core(
+        JobKind.RESHUFFLE,
+        SubjectKind.ORDER,
+        order.pk,
+        [claim.container.container_id for claim in above],
+        retrieve_id=order.container_id,
+    )
+    order.current_job_id = job.id
+    _save(order, "current_job_id")
+    return job
 
 
 def _release_blocker(order: WorkOrder) -> order_rules.Reason | None:
@@ -2343,7 +2435,9 @@ def release_core(actor: Actor, order_id: int, version: int) -> OrderOutcome:
        đích (ô đã có claim khác: `HC_1`), điều kiện (`HELD` kèm `held_reasons`), bị đè
        (`BURIED`);
     3. không đạt: lệnh ở lại trạng thái cũ, lưu `blocked_reason`, `version` + 1, nhật
-       ký `WORK_ORDER_BLOCK`; trả `released = False`, không ném lỗi;
+       ký `WORK_ORDER_BLOCK`; trả `released = False`, không ném lỗi. Bị chặn vì
+       `BURIED` thì yêu cầu chuỗi đảo chuyển (`_request_reshuffle`, story 5.6: job
+       `RESHUFFLE`, `current_job_id`);
     4. đạt: xóa `blocked_reason`, chọn RTG (`_pick_rtg`), `RELEASED`, `version` + 1,
        `_set_target` giữ claim `RESERVED`, nhật ký `WORK_ORDER_RELEASE`; lệnh mất chỗ
        tựa bị tạm dừng với `HC_2`; trả `released = True`.
@@ -2377,6 +2471,8 @@ def release_core(actor: Actor, order_id: int, version: int) -> OrderOutcome:
             before=before,
             after=_audit_state(order),
         )
+        if blocked.code is order_rules.ReasonCode.BURIED:
+            _request_reshuffle(order)
         return OrderOutcome(order=_view(order), released=False)
     order.blocked_reason = {}
     order.rtg_id = _pick_rtg(order)
@@ -2561,8 +2657,9 @@ def _paused_codes(
 
 def _refuse_unmovable(container_id: int) -> None:
     """Bộ chọn ô từ chối như lúc ghi khi mọi ô đều sẽ bị từ chối: container đã có lệnh
-    đang hoạt động (409 `CONTAINER_HAS_ORDER` nêu mã lệnh, như `create_order_core`),
-    hoặc đang bị đè (409 `CONTAINER_BURIED`). Chỉ đọc, không khóa."""
+    đang hoạt động (409 `CONTAINER_HAS_ORDER` nêu mã lệnh, như `create_order_core`).
+    Container bị đè không còn bị từ chối (story 5.6: lệnh được tạo và chờ chuỗi đảo
+    chuyển). Chỉ đọc, không khóa."""
     active = (
         WorkOrder.objects.filter(
             container_id=container_id,
@@ -2581,8 +2678,6 @@ def _refuse_unmovable(container_id: int) -> None:
                 code=active,
             ),
         )
-    if yard_services.buried_now(container_id):
-        raise DomainError(ErrorCode.CONTAINER_BURIED)
 
 
 def _with_paused_below(
@@ -2609,7 +2704,8 @@ def list_transfer_slots(
     mọi ô của một bay (`yard.evaluate_slots`, chỉ đọc, không khóa), cộng lý do "ô phía
     dưới đang giữ chỗ cho lệnh đang tạm dừng". Lượt không có: 404; không nằm trong bãi:
     409 `INVALID_TRANSITION`; đã có lệnh đang hoạt động: 409 `CONTAINER_HAS_ORDER`;
-    bị đè: 409 `CONTAINER_BURIED`; block hay bay sai: 422 ở `block`/`bay`."""
+    block hay bay sai: 422 ở `block`/`bay`. Container bị đè vẫn được đánh giá (story
+    5.6)."""
     _refuse_unmovable(container_id)
     evaluation = yard_services.evaluate_slots(container_id, block_code, bay)
     paused = _paused_codes(slot.rests_on for slot in evaluation.slots)
@@ -2632,8 +2728,9 @@ def check_transfer_slot(container_id: int, slot: str) -> yard_services.SlotEvalu
 def _transfer_refusal(order: WorkOrderView, slot: Slot) -> DomainError:
     """Lỗi 409 của lệnh dời container bị chặn lúc phát hành (`blocked_reason`): ô vừa bị
     lệnh khác giữ chỗ và chỉ vướng HC-1 (`SLOT_TAKEN`), vi phạm HC khác (`HC_VIOLATION`,
-    đủ `hc_violations` kiểm lại trong cùng transaction), bị đè (`CONTAINER_BURIED`),
-    phụ thuộc lệnh đang tạm dừng (`ORDER_BLOCKED`, nêu mã lệnh gốc)."""
+    đủ `hc_violations` kiểm lại trong cùng transaction), phụ thuộc lệnh đang tạm dừng
+    (`ORDER_BLOCKED`, nêu mã lệnh gốc). Bị đè (`BURIED`) không tới đây:
+    `create_transfer_core` trả lệnh `PLANNING` chờ chuỗi đảo chuyển (story 5.6)."""
     reason = order.blocked_reason
     if reason is None:
         return DomainError(ErrorCode.INVALID_TRANSITION, TRANSFER_NOT_RELEASED)
@@ -2659,8 +2756,6 @@ def _transfer_refusal(order: WorkOrderView, slot: Slot) -> DomainError:
                 for violation in violations
             ],
         )
-    if reason.code is order_rules.ReasonCode.BURIED:
-        return DomainError(ErrorCode.CONTAINER_BURIED)
     if reason.code is order_rules.ReasonCode.CASCADE:
         root_code = str(reason.params.get("root_code") or "") or (
             "" if reason.root is None else _order_code(reason.root)
@@ -2689,11 +2784,16 @@ def create_transfer_core(
     3. `release_core`: kiểm lệnh phía trên, HC của ô đích (bay, row ngoài block: 422 ở
        `target`), bị đè; chọn RTG theo block nguồn; giữ claim `RESERVED`; nhật ký
        `WORK_ORDER_RELEASE`;
-    4. phát hành bị chặn (`released = False`): ném lỗi 409 theo `blocked_reason`
+    4. bị chặn chỉ vì container bị đè (`BURIED`, story 5.6): trả lệnh `PLANNING` (201);
+       `release_core` đã yêu cầu job `RESHUFFLE`, lệnh phát hành khi chuỗi đảo chuyển
+       được áp dụng;
+    5. bị chặn vì lý do khác (`released = False`): ném lỗi 409 theo `blocked_reason`
        (`_transfer_refusal`), cả transaction rollback: không còn lệnh, claim hay dòng
        nhật ký nào.
     Hai yêu cầu cùng ô đích đi lần lượt nhờ khóa block đích: đúng một lệnh được tạo,
-    yêu cầu sau nhận 409 `SLOT_TAKEN` (NFR-05)."""
+    yêu cầu sau nhận 409 `SLOT_TAKEN` (NFR-05). Lệnh của container bị đè chưa giữ ô
+    đích cho tới khi chuỗi đảo chuyển được áp dụng (lần phát hành đó có thể bị chặn vì
+    HC/`SLOT_TAKEN`)."""
     require_transaction()
     slot = _parse_slot(target, TARGET_FIELD)
     yard_services.check_slot_in_yard(slot, TARGET_FIELD)
@@ -2706,9 +2806,17 @@ def create_transfer_core(
         order_rules.TargetSource.MANUAL,
     )
     outcome = release_core(actor, created.order.id, created.order.version)
-    if not outcome.released:
+    if not outcome.released and not _waits_for_reshuffle(outcome.order):
         raise _transfer_refusal(outcome.order, slot)
     return _summary(outcome.order)
+
+
+def _waits_for_reshuffle(order: WorkOrderView) -> bool:
+    """Lệnh chưa phát hành chỉ vì container bị đè (`blocked_reason` `BURIED`): lệnh ở
+    lại `PLANNING` và chờ chuỗi đảo chuyển (story 5.6; `release_core` đã yêu cầu
+    job)."""
+    reason = order.blocked_reason
+    return reason is not None and reason.code is order_rules.ReasonCode.BURIED
 
 
 @entrypoint
@@ -3024,10 +3132,29 @@ NOT_YOUR_ORDER = "Lệnh này không thuộc RTG của bạn trong ca hiện t�
 
 
 @dataclass(frozen=True, slots=True)
+class ReshuffleStep:
+    """Vị trí của một lệnh `RESHUFFLE` trong chuỗi đảo chuyển của nó (story 5.6): bước
+    thứ `step` (từ 1) trên `total` lệnh không hủy cùng phục vụ lệnh `serves_code`."""
+
+    step: int
+    total: int
+    serves_code: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReshuffleDone:
+    """Lệnh có chuỗi đảo chuyển đã xong (story 5.6): `total` lệnh `RESHUFFLE` không hủy
+    phục vụ nó, tất cả đã `DONE`."""
+
+    total: int
+
+
+@dataclass(frozen=True, slots=True)
 class CabinOrder:
     """Một lệnh của cabin (`CabinOrderOut`): như một dòng hàng đợi, thêm giá trị bảo vệ
-    (`target_version`, `rtg_id`), cut-off (chỉ `LOAD`), STS (luôn None ở Epic 4) và cờ
-    "chính người gọi đã bấm Bắt đầu"."""
+    (`target_version`, `rtg_id`), cut-off (chỉ `LOAD`), STS (luôn None ở Epic 4), cờ
+    "chính người gọi đã bấm Bắt đầu", và vị trí trong chuỗi đảo chuyển (`reshuffle`,
+    chỉ lệnh `RESHUFFLE`) hay chuỗi đảo chuyển đã xong (`reshuffled`), story 5.6."""
 
     id: int
     code: str
@@ -3049,6 +3176,8 @@ class CabinOrder:
     version: int
     # Lần đổi ô đích chưa bấm "Đã xem" (story 4.8); None khi không có.
     target_change: TargetChange | None = None
+    reshuffle: ReshuffleStep | None = None
+    reshuffled: ReshuffleDone | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3062,7 +3191,72 @@ class CabinOrders:
     count: int
 
 
-def _cabin_order(row: QueueRow, actor: Actor) -> CabinOrder:
+@dataclass(frozen=True, slots=True)
+class _ChainInfo:
+    """Chuỗi đảo chuyển của các lệnh hiện ở cabin: vị trí của lệnh `RESHUFFLE`, và lệnh
+    có chuỗi đã xong, theo id lệnh."""
+
+    steps: dict[int, ReshuffleStep]
+    done: dict[int, ReshuffleDone]
+
+
+def _chain_info(shown: Sequence[WorkOrder]) -> _ChainInfo:
+    """Chuỗi đảo chuyển của các lệnh `shown` (story 5.6): lệnh `RESHUFFLE` không hủy
+    cùng `serves_id` và cùng job đã tạo chúng (job của gợi ý đã áp dụng; một lệnh được
+    phục vụ có thể có chuỗi mới sau khi chuỗi cũ bị hủy một phần), theo id tăng.
+    `reshuffled` xét chuỗi mới nhất (job lớn nhất) của lệnh. Một câu SQL (kèm mã lệnh
+    được phục vụ và job)."""
+    reshuffle = order_rules.OrderKind.RESHUFFLE.value
+    roots = {order.pk for order in shown} | {
+        order.serves_id
+        for order in shown
+        if order.kind == reshuffle and order.serves_id is not None
+    }
+    # (serves_id, job_id) -> [(id lệnh, trạng thái)]; job None xếp trước mọi job.
+    chains: dict[tuple[int, int], list[tuple[int, str]]] = {}
+    member: dict[int, tuple[int, int]] = {}
+    codes: dict[int, str] = {}
+    rows = (
+        WorkOrder.objects.filter(kind=reshuffle, serves_id__in=roots)
+        .exclude(status=order_rules.OrderStatus.CANCELLED.value)
+        .order_by("pk")
+        .values_list(
+            "pk",
+            "serves_id",
+            "status",
+            "serves__code",
+            "applied_suggestion__job_id",
+        )
+    )
+    for pk, serves_id, status, serves_code, job_id in rows:
+        key = (serves_id, -1 if job_id is None else job_id)
+        chains.setdefault(key, []).append((pk, status))
+        member[pk] = key
+        codes[serves_id] = serves_code
+    latest: dict[int, tuple[int, int]] = {}
+    for key in chains:
+        served, job_id = key
+        if served not in latest or job_id > latest[served][1]:
+            latest[served] = key
+    steps: dict[int, ReshuffleStep] = {}
+    done: dict[int, ReshuffleDone] = {}
+    for order in shown:
+        if order.kind == reshuffle and (key := member.get(order.pk)) is not None:
+            ids = [pk for pk, _status in chains[key]]
+            steps[order.pk] = ReshuffleStep(
+                step=ids.index(order.pk) + 1,
+                total=len(ids),
+                serves_code=codes[key[0]],
+            )
+        own = chains[latest[order.pk]] if order.pk in latest else []
+        if own and all(
+            status == order_rules.OrderStatus.DONE.value for _pk, status in own
+        ):
+            done[order.pk] = ReshuffleDone(total=len(own))
+    return _ChainInfo(steps=steps, done=done)
+
+
+def _cabin_order(row: QueueRow, actor: Actor, chain: _ChainInfo) -> CabinOrder:
     return CabinOrder(
         id=row.id,
         code=row.code,
@@ -3088,6 +3282,8 @@ def _cabin_order(row: QueueRow, actor: Actor) -> CabinOrder:
         ),
         version=row.version,
         target_change=row.target_change,
+        reshuffle=chain.steps.get(row.id),
+        reshuffled=chain.done.get(row.id),
     )
 
 
@@ -3131,7 +3327,8 @@ def list_cabin_orders(actor: Actor) -> CabinOrders:
     )
     rest = [entry for position, entry in enumerate(mine) if position != index]
     shown = [mine[index], *rest[: order_rules.CABIN_NEXT_COUNT]]
-    cabin = [_cabin_order(row, actor) for row in _queue_rows(shown, orders)]
+    chain = _chain_info([orders[entry.item.id] for entry in shown])
+    cabin = [_cabin_order(row, actor, chain) for row in _queue_rows(shown, orders)]
     return CabinOrders(
         rtg_code=rtg.code,
         current=cabin[0],
@@ -3223,7 +3420,8 @@ def start_core(
        Epic 5) còn tạm dừng thì `CASCADE` (cạnh `depends_on` đã qua bước 6, lệnh đã
        kết thúc không lan lý do); rồi HC của ô đích, điều kiện, bị đè. Không đạt:
        `suspend_core` với lý do đầu tiên (lệnh `SUSPENDED`, lan `CASCADE` sang lệnh phụ
-       thuộc nó), trả `outcome = SUSPENDED` kèm lý do, không ném lỗi;
+       thuộc nó), trả `outcome = SUSPENDED` kèm lý do, không ném lỗi. Tạm dừng vì
+       `BURIED` thì yêu cầu chuỗi đảo chuyển (`_request_reshuffle`, story 5.6);
     8. đạt: `IN_PROGRESS`, `started_by`/`started_at`, `version` + 1, nhật ký
        `WORK_ORDER_START`; trả `outcome = STARTED`.
     Bị từ chối (bước 1-6) thì không ghi gì.
@@ -3251,6 +3449,8 @@ def start_core(
         suspend_core([order.pk], blocked, actor=actor)
         # `suspend_core` ghi trên object khác (khóa lại qua `_lock_orders_nowait`).
         order = WorkOrder.objects.get(pk=order.pk)
+        if blocked.code is order_rules.ReasonCode.BURIED:
+            _request_reshuffle(order)
         return CabinActionResult(
             outcome=order_rules.CabinOutcome.SUSPENDED,
             order=_summary(_view(order)),
@@ -3298,10 +3498,11 @@ def complete_core(
     4. giá trị bảo vệ lệch: 409 `TARGET_CHANGED`;
     4b. ô đích đã đổi mà Lái RTG chưa bấm "Đã xem" (`target_change` còn; story 4.8):
        409 `TARGET_NOT_ACKED`;
-    5. loại lệnh ngoài `COMPLETABLE_KINDS` (`TRANSFER`, `YARD_IN`): 409
+    5. loại lệnh ngoài `COMPLETABLE_KINDS` (`TRANSFER`, `YARD_IN`, `RESHUFFLE`): 409
        `INVALID_TRANSITION` kèm câu;
-    6. `TRANSFER`: `yard.move(holder_order_id=lệnh, cause=ORDER,
-       order=EventOrder(...))`; `YARD_IN` (story 5.4 phần A): `yard.place(...)` cùng
+    6. `TRANSFER`, `RESHUFFLE` (story 5.6): `yard.move(holder_order_id=lệnh,
+       cause=ORDER, order=EventOrder(...))`; `YARD_IN` (story 5.4 phần A):
+       `yard.place(...)` cùng
        tham số, container
        `EXPECTED` thành `IN_YARD`. Claim `RESERVED` ở ô đích thành `OCCUPIED`, đúng một
        OperationEvent (`MOVE` hay `PLACE`; `order_id`, `order_kind`, `equipment_id` là
@@ -4575,6 +4776,9 @@ def correct_inventory(  # noqa: PLR0913 (các trường của body, gọi bằng
 AUDIT_OBJECT_OPTIMIZATION_JOB = "OptimizationJob"
 # MIS tự dùng luật dự phòng cho một job (tác nhân SYSTEM).
 ACTION_OPTIMIZATION_JOB_FALLBACK = "OPTIMIZATION_JOB_FALLBACK"
+# MIS áp dụng một job `RESHUFFLE` mà không dùng luật dự phòng (story 5.6; tác nhân
+# SYSTEM): chuỗi theo bộ tối ưu, không còn bị đè, phía trên có lệnh khác.
+ACTION_OPTIMIZATION_JOB_APPLY = "OPTIMIZATION_JOB_APPLY"
 PLACEMENT_JOB_NOT_PLANNING = (
     "Lệnh {code} đang ở trạng thái {status}; chỉ lệnh Đang lập mới xin gợi ý vị trí."
 )
@@ -4592,6 +4796,12 @@ class ApplyOutcome(StrEnum):
     # Job không còn là job hiện hành của lệnh (đã gán tay, đã hủy, có job mới): lệnh
     # không đổi gì.
     SUPERSEDED_JOB = "SUPERSEDED_JOB"
+    # Job `RESHUFFLE` (story 5.6): đã tạo chuỗi lệnh đảo chuyển và gỡ `BURIED`.
+    CHAIN_CREATED = "CHAIN_CREATED"
+    # Job `RESHUFFLE`: lúc áp dụng container không còn bị đè, chỉ gỡ `BURIED`.
+    NOT_BURIED = "NOT_BURIED"
+    # Job `RESHUFFLE`: một container phía trên đang có lệnh khác, giữ `BURIED`.
+    ABOVE_HAS_ORDER = "ABOVE_HAS_ORDER"
 
 
 class FallbackReason(StrEnum):
@@ -4693,14 +4903,27 @@ def create_placement_job(
 
 
 def placement_containers(order_id: int) -> list[int]:
-    """Container cần xếp của lệnh (`Applier.containers` của chủ thể `ORDER`): container
-    của lệnh; rỗng khi không có lệnh. Chỉ đọc, không khóa."""
-    container_id = (
-        WorkOrder.objects.filter(pk=order_id)
-        .values_list("container_id", flat=True)
-        .first()
-    )
-    return [] if container_id is None else [container_id]
+    """Container của lệnh (`Applier.containers` của chủ thể `ORDER`): container của
+    lệnh; rỗng khi không có lệnh. Lệnh có job hiện hành `RESHUFFLE` (story 5.6): thêm
+    các container đang đè nó (theo `_blocking_above`, từ trên xuống), là các container
+    áp dụng job sẽ khóa và dời. Chỉ đọc, không khóa."""
+    order = WorkOrder.objects.filter(pk=order_id).first()
+    if order is None:
+        return []
+    if order.current_job_id is None:
+        return [order.container_id]
+    job = optimization_services.find_job(order.current_job_id)
+    if job is None or job.kind is not JobKind.RESHUFFLE:
+        return [order.container_id]
+    state = yard_services.buried_state_now(order.container_id)
+    above = [] if state is None else _blocking_above(order, state.above)
+    return [
+        order.container_id,
+        *(
+            claim.container.container_id
+            for claim in sorted(above, key=lambda claim: -claim.slot.tier)
+        ),
+    ]
 
 
 class _Rejected(Exception):  # noqa: N818 (tín hiệu nội bộ, không phải lỗi)
@@ -4810,10 +5033,15 @@ def _place_from_job(order: WorkOrder, job: JobState) -> JobApplication:
     )
 
 
-def _record_fallback(job: JobState, result: JobApplication) -> None:
+def _record_fallback(
+    job: JobState,
+    result: JobApplication | ReshuffleApplication,
+) -> None:
     """Nhật ký `OPTIMIZATION_JOB_FALLBACK` (tác nhân SYSTEM) khi lần áp dụng dùng luật
-    dự phòng: lý do, có tính lại không, ô (null khi hết ô), phiên bản luật."""
+    dự phòng: lý do, có tính lại không, ô (null khi hết ô, và với chuỗi đảo chuyển),
+    phiên bản luật; chuỗi đảo chuyển thêm mã các lệnh (`order_codes`, story 5.6)."""
     assert result.fallback_reason is not None
+    extra = result.audit_extra() if isinstance(result, ReshuffleApplication) else {}
     audit_services.record(
         SYSTEM,
         action=ACTION_OPTIMIZATION_JOB_FALLBACK,
@@ -4827,6 +5055,7 @@ def _record_fallback(job: JobState, result: JobApplication) -> None:
             "fallback_version": result.fallback_version,
             "outcome": result.outcome.value,
             "order_id": result.order_id,
+            **extra,
         },
     )
 
@@ -4895,10 +5124,439 @@ def apply_job_outcome(
 
 
 @entrypoint
-def apply_job(job_id: int, subject_id: int) -> JobApplication | None:
-    """Vỏ `@entrypoint` của `apply_job_outcome` (`Applier.apply` của chủ thể `ORDER`,
-    `subject_id` là id lệnh)."""
+def apply_job(
+    job_id: int,
+    subject_id: int,
+) -> JobApplication | ReshuffleApplication | None:
+    """`Applier.apply` của chủ thể `ORDER` (`subject_id` là id lệnh), phân theo loại job
+    (đọc không khóa; hàm lõi khóa và kiểm lại): `RESHUFFLE` đi qua
+    `apply_reshuffle_outcome` (story 5.6), còn lại qua `apply_job_outcome`. Job không
+    có: 404."""
+    job = optimization_services.get_job(job_id)
+    if job.kind is JobKind.RESHUFFLE:
+        return apply_reshuffle_outcome(subject_id, job_id)
     return apply_job_outcome(subject_id, job_id)
+
+
+# ---------------------------------------------------------------------------
+# Chuỗi đảo chuyển (FR-16, AD-9, AD-13; story 5.6 phần A): áp dụng job `RESHUFFLE` lên
+# lệnh lấy một container còn bị đè. Yêu cầu job ở `_request_reshuffle` (phát hành và
+# "Bắt đầu" gặp `BURIED`).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ChainStep:
+    """Một bước của chuỗi đã tạo: lệnh `RESHUFFLE`, container, ô nguồn, ô đích và gợi ý
+    vị trí của ô đích."""
+
+    order_id: int
+    order_code: str
+    container_id: int
+    source: Slot
+    target: Slot
+    suggestion_id: int
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "order_id": self.order_id,
+            "order_code": self.order_code,
+            "container_id": self.container_id,
+            "from": str(self.source),
+            "to": str(self.target),
+            "suggestion_id": self.suggestion_id,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ReshuffleApplication:
+    """Kết quả áp dụng một job `RESHUFFLE` lên lệnh được phục vụ. `to_json()` là
+    `apply_result` của job.
+
+    `steps`: các lệnh của chuỗi vừa tạo theo thứ tự (chỉ `CHAIN_CREATED`); `source`:
+    nguồn của chuỗi (`MIP`/`FALLBACK`); `above_order_code`: lệnh đang hoạt động của một
+    container phía trên (chỉ `ABOVE_HAS_ORDER`); `fallback_reason`, `recomputed`,
+    `fallback_version` như `JobApplication` (chỉ khi dùng luật dự phòng)."""
+
+    outcome: ApplyOutcome
+    order_id: int
+    steps: tuple[ChainStep, ...] = ()
+    source: SuggestionSource | None = None
+    above_order_code: str | None = None
+    fallback_reason: FallbackReason | None = None
+    recomputed: bool = False
+    fallback_version: int | None = None
+    # `JobApplication` có ô đích; chuỗi không có một ô duy nhất (nhật ký dự phòng).
+    slot: Slot | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "outcome": self.outcome.value,
+            "order_id": self.order_id,
+            "source": None if self.source is None else self.source.value,
+            "order_codes": [step.order_code for step in self.steps],
+            "steps": [step.to_json() for step in self.steps],
+            "above_order_code": self.above_order_code,
+            "fallback_reason": (
+                None if self.fallback_reason is None else self.fallback_reason.value
+            ),
+            "recomputed": self.recomputed,
+        }
+
+    def audit_extra(self) -> dict[str, Any]:
+        """Khóa thêm vào nhật ký dự phòng: mã các lệnh của chuỗi."""
+        return {"order_codes": [step.order_code for step in self.steps]}
+
+
+@dataclass(frozen=True, slots=True)
+class _PlannedStep:
+    """Một bước dự kiến của chuỗi: container dời từ `source` sang ô của `suggestion`."""
+
+    container_id: int
+    source: Slot
+    suggestion: Suggestion
+
+
+def _buried_root(order: WorkOrder) -> int | None:
+    """`root` của lý do `BURIED` mà lệnh đang chờ chuỗi đảo chuyển mang: trong
+    `blocked_reason` (lệnh chưa phát hành, `PLANNING` hay `PENDING_APPROVAL`) hoặc
+    `suspend_reasons` (lệnh `SUSPENDED`). None khi lệnh không chờ (job áp dụng chỉ
+    được đánh dấu `SUPERSEDED_JOB`)."""
+    buried = order_rules.ReasonCode.BURIED
+    status = order_rules.OrderStatus(order.status)
+    if status in order_rules.UNRELEASED:
+        blocked = order_rules.blocked_from_json(order.blocked_reason)
+        if blocked is not None and blocked.code is buried:
+            return blocked.root if blocked.root is not None else order.pk
+    elif status is order_rules.OrderStatus.SUSPENDED:
+        for reason in order_rules.reasons_from_json(order.suspend_reasons):
+            if reason.code is buried:
+                return reason.root if reason.root is not None else order.pk
+    return None
+
+
+def _lift_buried(order_id: int) -> None:
+    """Gỡ `BURIED` khỏi lệnh được phục vụ (dòng đã khóa): lệnh chưa phát hành
+    (`PLANNING` hay `PENDING_APPROVAL`) phát hành lại (`release_core(SYSTEM)`; có thể
+    vẫn bị chặn vì lý do khác, là kết quả hợp lệ); lệnh `SUSPENDED` gỡ mục `BURIED`
+    (`unsuspend_core`)."""
+    order = _lock_order_row(order_id)
+    root = _buried_root(order)
+    if root is None:
+        return
+    if order_rules.OrderStatus(order.status) in order_rules.UNRELEASED:
+        release_core(SYSTEM, order.pk, order.version)
+    else:
+        unsuspend_core(order.pk, order_rules.ReasonCode.BURIED, root)
+
+
+def _above_order_code(above: Sequence[Claim]) -> str | None:
+    """Mã lệnh đang hoạt động (id nhỏ nhất) của một container phía trên; None khi
+    không có. Đọc không khóa (block đã khóa)."""
+    return (
+        WorkOrder.objects.filter(
+            container_id__in=[claim.container.container_id for claim in above],
+            status__in=[status.value for status in order_rules.ACTIVE],
+        )
+        .order_by("pk")
+        .values_list("code", flat=True)
+        .first()
+    )
+
+
+def _top_down(above: Sequence[Claim]) -> list[Claim]:
+    return sorted(above, key=lambda claim: -claim.slot.tier)
+
+
+def _avoided_slots(order: WorkOrder) -> tuple[Slot, ...]:
+    """Ô chuỗi đảo chuyển không được dùng: ô đích của lệnh được phục vụ (lệnh chưa phát
+    hành chưa giữ claim nên bãi dự kiến không thấy ô đó)."""
+    target = _target_slot(order)
+    return () if target is None else (target,)
+
+
+def _mip_chain(
+    job: JobState,
+    above: Sequence[Claim],
+    projection: Projection,
+    avoid: Sequence[Slot],
+) -> tuple[list[_PlannedStep] | None, bool]:
+    """Chuỗi của bộ tối ưu: mọi container phía trên có gợi ý `MIP` của job, từ trên
+    xuống (`PlacementSuggestion` không có cột thứ tự). Trả (bước, đạt HC): bước None khi
+    thiếu gợi ý; đạt HC False khi một bước tới ô `avoid` (ô đích của lệnh được phục
+    vụ), hay `check_sequence` có một bước vi phạm (hay ô ngoài block của bãi dự kiến),
+    là loại cả chuỗi."""
+    steps: list[_PlannedStep] = []
+    for claim in _top_down(above):
+        container_id = claim.container.container_id
+        mip = optimization_services.find_suggestion(
+            job.id,
+            container_id,
+            SuggestionSource.MIP,
+        )
+        if mip is None:
+            return None, False
+        steps.append(
+            _PlannedStep(container_id=container_id, source=claim.slot, suggestion=mip),
+        )
+    if any(step.suggestion.slot in avoid for step in steps):
+        return steps, False
+    try:
+        violation = hc_rules.check_sequence(
+            projection,
+            [
+                hc_rules.Move(source=step.source, target=step.suggestion.slot)
+                for step in steps
+            ],
+            max_vgm_kg=settings.MIS_MAX_VGM_KG,
+        )
+    except ValueError:
+        return steps, False
+    return steps, violation is None
+
+
+def _fallback_chain(
+    order: WorkOrder,
+    job: JobState,
+) -> list[_PlannedStep] | None:
+    """Chuỗi dự phòng (`plan_reshuffle`) trên bãi dự kiến của block lúc này (đọc trong
+    khóa block), cho các container còn đè, tránh ô đích của lệnh (`_avoided_slots`);
+    mỗi bước ghi một gợi ý `FALLBACK` của job. Không còn ô cho một container: None
+    (không ghi gợi ý nào)."""
+    state = yard_services.buried_state(order.container_id)
+    if state is None:
+        return None
+    above = _blocking_above(order, state.above)
+    moves = fallback_rules.plan_reshuffle(
+        state.projection,
+        state.slot,
+        [claim.slot for claim in above],
+        max_vgm_kg=settings.MIS_MAX_VGM_KG,
+        avoid=_avoided_slots(order),
+    )
+    if moves is None:
+        return None
+    return [
+        _PlannedStep(
+            container_id=move.container_id,
+            source=move.source,
+            suggestion=optimization_services.record_suggestion_core(
+                move.container_id,
+                move.target,
+                SuggestionSource.FALLBACK,
+                job_id=job.id,
+            ),
+        )
+        for move in moves
+    ]
+
+
+def _write_chain(
+    order_id: int,
+    planned: Sequence[_PlannedStep],
+) -> list[ChainStep] | None:
+    """Ghi một chuỗi trong savepoint: mỗi bước một lệnh `RESHUFFLE` (`origin =
+    RESHUFFLE`, `serves`, ô đích theo gợi ý qua `_set_target`), lệnh bước i phụ thuộc
+    lệnh bước i-1 và lệnh được phục vụ phụ thuộc mọi lệnh của chuỗi (cause
+    `RESHUFFLE`), phát hành từng lệnh (`release_core(SYSTEM)`), rồi gỡ `BURIED` khỏi
+    lệnh được phục vụ (`_lift_buried`). Một lệnh không phát hành được, hoặc
+    `SLOT_TAKEN` / `HC_VIOLATION`: rollback savepoint, trả None (cả chuỗi vi
+    phạm)."""
+    reshuffle = order_rules.DependencyCause.RESHUFFLE.value
+    try:
+        with transaction.atomic():
+            created: list[OrderOutcome] = []
+            for step in planned:
+                source = SUGGESTION_TARGET_SOURCES[step.suggestion.source]
+                created.append(
+                    create_order_core(
+                        SYSTEM,
+                        order_rules.OrderKind.RESHUFFLE,
+                        step.container_id,
+                        order_rules.OrderOrigin.RESHUFFLE,
+                        step.suggestion.slot,
+                        source,
+                        serves=order_id,
+                        suggestion=step.suggestion,
+                    ),
+                )
+            ids = [outcome.order.id for outcome in created]
+            OrderDependency.objects.bulk_create(
+                [
+                    *(
+                        OrderDependency(
+                            order_id=later,
+                            depends_on_id=earlier,
+                            cause=reshuffle,
+                        )
+                        for earlier, later in pairwise(ids)
+                    ),
+                    *(
+                        OrderDependency(
+                            order_id=order_id,
+                            depends_on_id=chain_id,
+                            cause=reshuffle,
+                        )
+                        for chain_id in ids
+                    ),
+                ],
+            )
+            for outcome in created:
+                current = WorkOrder.objects.get(pk=outcome.order.id)
+                if not release_core(SYSTEM, current.pk, current.version).released:
+                    raise _Rejected  # noqa: TRY301 (rollback savepoint)
+            _lift_buried(order_id)
+    except _Rejected:
+        return None
+    except DomainError as error:
+        if error.code in {ErrorCode.SLOT_TAKEN, ErrorCode.HC_VIOLATION}:
+            return None
+        raise
+    return [
+        ChainStep(
+            order_id=outcome.order.id,
+            order_code=outcome.order.code,
+            container_id=step.container_id,
+            source=step.source,
+            target=step.suggestion.slot,
+            suggestion_id=step.suggestion.id,
+        )
+        for outcome, step in zip(created, planned, strict=True)
+    ]
+
+
+def _chain_from_job(
+    order: WorkOrder,
+    job: JobState,
+    above: Sequence[Claim],
+    projection: Projection,
+) -> ReshuffleApplication:
+    """Bước "còn lại" của `apply_reshuffle_outcome`: thử lần lượt chuỗi của bộ tối ưu
+    (job `SUCCEEDED`), chuỗi dự phòng trên bãi lúc này, rồi tính lại dự phòng một lần
+    sau khi rollback; mỗi chuỗi ghi trong một savepoint (`_write_chain`)."""
+    if job.status is JobStatus.SUCCEEDED:
+        mip, feasible = _mip_chain(job, above, projection, _avoided_slots(order))
+        if mip is None:
+            reason = FallbackReason.NO_MIP_RESULT
+        else:
+            if feasible and (steps := _write_chain(order.pk, mip)) is not None:
+                return ReshuffleApplication(
+                    outcome=ApplyOutcome.CHAIN_CREATED,
+                    order_id=order.pk,
+                    steps=tuple(steps),
+                    source=SuggestionSource.MIP,
+                )
+            reason = FallbackReason.MIP_REJECTED
+    else:
+        reason = _STATUS_FALLBACK_REASONS[job.status]
+    recomputed = False
+    planned = _fallback_chain(order, job)
+    while planned is not None:
+        if (steps := _write_chain(order.pk, planned)) is not None:
+            return ReshuffleApplication(
+                outcome=ApplyOutcome.CHAIN_CREATED,
+                order_id=order.pk,
+                steps=tuple(steps),
+                source=SuggestionSource.FALLBACK,
+                fallback_reason=reason,
+                recomputed=recomputed,
+                fallback_version=FALLBACK_VERSION,
+            )
+        if recomputed:
+            break
+        recomputed = True
+        planned = _fallback_chain(order, job)
+    return ReshuffleApplication(
+        outcome=ApplyOutcome.NO_FEASIBLE_SLOT,
+        order_id=order.pk,
+        fallback_reason=reason,
+        recomputed=recomputed,
+        fallback_version=FALLBACK_VERSION,
+    )
+
+
+def _record_reshuffle_apply(job: JobState, result: ReshuffleApplication) -> None:
+    """Nhật ký `OPTIMIZATION_JOB_APPLY` (tác nhân SYSTEM) của lần áp dụng job
+    `RESHUFFLE` không dùng luật dự phòng: `after` là `apply_result`."""
+    audit_services.record(
+        SYSTEM,
+        action=ACTION_OPTIMIZATION_JOB_APPLY,
+        object_type=AUDIT_OBJECT_OPTIMIZATION_JOB,
+        object_id=job.id,
+        object_code=job.code,
+        after=result.to_json(),
+    )
+
+
+def apply_reshuffle_outcome(order_id: int, job_id: int) -> ReshuffleApplication | None:
+    """Áp dụng kết quả của job `RESHUFFLE` lên lệnh được phục vụ (hàm lõi; vỏ là
+    `apply_job`). Trả None khi job đã áp dụng.
+
+    1. Khóa dòng lệnh, rồi dòng job (`optimization.lock_for_apply`), rồi block và
+       Container (`yard.lock_container_claim_blocks`; AD-28: WorkOrder → job → block →
+       Container). Job đã áp dụng: None, không ghi gì. Job không phải của lệnh (chủ thể
+       khác `ORDER` hay id khác) hoặc khác loại `RESHUFFLE`: ValueError.
+    2. Lệnh không còn chờ chuỗi này (không có; không ở `PLANNING`/`PENDING_APPROVAL`
+       với `blocked_reason` `BURIED`; không `SUSPENDED` với `BURIED` trong
+       `suspend_reasons`; hay `current_job_id` khác job): chỉ đánh dấu job
+       `SUPERSEDED_JOB`, không ghi gì khác.
+    3. Đọc các container còn đè dưới khóa block (`yard.buried_state`,
+       `_blocking_above`):
+       - không còn: gỡ `BURIED` (`_lift_buried`), `NOT_BURIED`;
+       - một container phía trên có lệnh đang hoạt động khác: giữ `BURIED`,
+         `ABOVE_HAS_ORDER` nêu mã lệnh đó;
+       - còn lại (`_chain_from_job`): chuỗi `MIP`, chuỗi dự phòng, tính lại dự phòng một
+         lần; đạt thì `CHAIN_CREATED` (mã các lệnh, nguồn), hết ứng viên thì
+         `NO_FEASIBLE_SLOT` (giữ `BURIED`).
+    4. Nhật ký tác nhân SYSTEM: `OPTIMIZATION_JOB_FALLBACK` (`_record_fallback`) khi
+       dùng luật dự phòng, không thì `OPTIMIZATION_JOB_APPLY`.
+    5. `optimization.mark_applied` trong cùng transaction, `apply_result` =
+       `ReshuffleApplication.to_json()`.
+    Không tự hủy chuỗi khi lệnh được phục vụ bị hủy hay đổi ô."""
+    require_transaction()
+    order = WorkOrder.objects.select_for_update().filter(pk=order_id).first()
+    job = optimization_services.lock_for_apply(job_id)
+    if job is None:
+        return None
+    if job.subject_id != order_id or job.subject_kind is not SubjectKind.ORDER:
+        msg = (
+            f"Job {job.code} thuộc {job.subject_kind} {job.subject_id}, "
+            f"không phải lệnh {order_id}."
+        )
+        raise ValueError(msg)
+    if job.kind is not JobKind.RESHUFFLE:
+        msg = f"Job {job.code} loại {job.kind}: không phải job RESHUFFLE."
+        raise ValueError(msg)
+    if order is None or order.current_job_id != job.id or _buried_root(order) is None:
+        result = ReshuffleApplication(
+            outcome=ApplyOutcome.SUPERSEDED_JOB,
+            order_id=order_id,
+        )
+        optimization_services.mark_applied(job.id, result.to_json())
+        return result
+    yard_services.lock_container_claim_blocks(order.container_id)
+    state = yard_services.buried_state(order.container_id)
+    above = [] if state is None else _blocking_above(order, state.above)
+    if state is None or not above:
+        _lift_buried(order.pk)
+        result = ReshuffleApplication(
+            outcome=ApplyOutcome.NOT_BURIED,
+            order_id=order.pk,
+        )
+    elif (busy := _above_order_code(above)) is not None:
+        result = ReshuffleApplication(
+            outcome=ApplyOutcome.ABOVE_HAS_ORDER,
+            order_id=order.pk,
+            above_order_code=busy,
+        )
+    else:
+        result = _chain_from_job(order, job, above, state.projection)
+    if result.fallback_reason is not None:
+        _record_fallback(job, result)
+    else:
+        _record_reshuffle_apply(job, result)
+    optimization_services.mark_applied(job.id, result.to_json())
+    return result
 
 
 # ---------------------------------------------------------------------------

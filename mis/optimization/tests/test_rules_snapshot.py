@@ -213,3 +213,72 @@ def test_same_input_same_payload():
     )
 
     assert first == second
+
+
+def test_payload_of_a_reshuffle_job_has_the_retrieve_and_only_its_block():
+    """Story 5.6: `request.place` là các container phía trên theo thứ tự hỏi (từ trên
+    xuống), `request.retrieve` là container cần lấy (không `pod`), `snapshot.blocks`
+    chỉ gồm block chứa nó."""
+    projection = yard(
+        [
+            occupied("F5-31-2-1", gp(1)),
+            occupied("F5-31-2-2", gp(2)),
+            occupied("F5-31-2-3", gp(3)),
+            occupied("F6-1-1-1", gp(4)),
+        ],
+    )
+    shipping = {
+        1: ship("TCXU0759543", visit=("SONGHAU", "2611W"), pod="SGSIN"),
+        2: ship("MSCU1234565"),
+        3: ship("TGHU0000013"),
+    }
+
+    payload = snapshot.build_payload(
+        projection,
+        place=[gp(3), gp(2)],
+        shipping=shipping,
+        taken_at=TAKEN_AT,
+        retrieve=gp(1),
+    )
+
+    assert [block["code"] for block in payload["snapshot"]["blocks"]] == ["F5"]
+    assert [claim["slot"]["code"] for claim in payload["snapshot"]["claims"]] == [
+        "F5-31-2-1",
+        "F5-31-2-2",
+        "F5-31-2-3",
+    ]
+    assert [entry["container_number"] for entry in payload["request"]["place"]] == [
+        "TGHU0000013",
+        "MSCU1234565",
+    ]
+    assert payload["request"]["retrieve"] == {
+        "container_number": "TCXU0759543",
+        "category": "GP",
+        "direction": "EXPORT",
+        "vgm_kg": 20_000,
+        "imdg_class": None,
+        "reefer": False,
+        "vessel_visit": "SONGHAU-2611W",
+    }
+
+
+def test_single_payload_has_no_retrieve():
+    payload = snapshot.build_payload(
+        yard(),
+        place=[gp(1)],
+        shipping={1: ship("TCXU0759543")},
+        taken_at=TAKEN_AT,
+    )
+
+    assert "retrieve" not in payload["request"]
+
+
+def test_retrieve_outside_the_projection_is_a_programming_error():
+    with pytest.raises(ValueError, match="không có ô trong bãi dự kiến"):
+        snapshot.build_payload(
+            yard(),
+            place=[gp(2)],
+            shipping={1: ship("TCXU0759543"), 2: ship("MSCU1234565")},
+            taken_at=TAKEN_AT,
+            retrieve=gp(1),
+        )

@@ -31,15 +31,20 @@ from django.db.models.functions import Now
 from mis.audit.models import AuditEntry
 from mis.catalog.tests.factories import create_default_blocks
 from mis.common.actors import SYSTEM
+from mis.common.actors import user_actor
 from mis.common.models import BackgroundTask
 from mis.common.models import WorkerHeartbeat
+from mis.common.roles import Role
 from mis.containers.tests.factories import container_number
 from mis.containers.tests.factories import create_container
 from mis.gate import services as gate_services
+from mis.identity.tests.factories import UserFactory
 from mis.operations import services as operations_services
 from mis.operations.models import WorkOrder
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderOrigin
+from mis.operations.tests.orders import create
+from mis.operations.tests.orders import placed
 from mis.optimization import realtime
 from mis.optimization import services
 from mis.optimization.models import OptimizationJob
@@ -230,6 +235,41 @@ def test_command_once_runs_one_cycle_with_all_four_steps(blocks, client: Client)
     assert entries["worker-realtime"]["stale"] is False
     assert "chạy một vòng" in out.getvalue()
     assert "đã chạy 1 vòng, áp dụng 2 job" in out.getvalue()
+
+
+def test_reshuffle_job_is_leased_and_applied_without_error(blocks):
+    """Story 5.6: job `RESHUFFLE` của lệnh bị đè không được tính sẵn dự phòng
+    (`jobs_needing_fallback` chỉ cho `SINGLE`); hết hạn thì vòng nhận và áp dụng nó
+    qua bảng điều phối thật: chuỗi lệnh `RESHUFFLE` được tạo."""
+    actor = user_actor(UserFactory.create(role=Role.DISPATCHER_ADMIN))
+    bottom = placed(1, "F5-31-2-1")
+    placed(2, "F5-31-2-2")
+    order = create(actor, bottom, "F6-12-3-1").order
+    assert not operations_services.release_order(
+        actor,
+        order.id,
+        order.version,
+    ).released
+    job_id = WorkOrder.objects.get(pk=order.id).current_job_id
+    assert _job(job_id).kind == "RESHUFFLE"
+    _far_deadline(job_id)
+
+    call_command("worker_realtime", "--once", stdout=StringIO())
+
+    assert not PlacementSuggestion.objects.filter(job=job_id).exists()
+    assert _job(job_id).applied_at is None
+
+    _overdue(job_id)
+    out = StringIO()
+    call_command("worker_realtime", "--once", stdout=out)
+
+    job = _job(job_id)
+    assert job.applied_at is not None
+    assert job.apply_result["outcome"] == "CHAIN_CREATED"
+    assert job.apply_result["fallback_reason"] == "EXPIRED"
+    assert WorkOrder.objects.filter(kind="RESHUFFLE", serves_id=order.id).count() == 1
+    assert WorkOrder.objects.get(pk=order.id).status == "RELEASED"
+    assert "áp dụng 1 job" in out.getvalue()
 
 
 def test_health_is_ok_once_both_workers_beat(blocks, client: Client):

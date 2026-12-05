@@ -8,6 +8,8 @@ Một nhân dùng chung cho mọi thao tác gán ô: `place`/`move`/`remove` c�
 - `check()` trả vi phạm HC của **trạng thái sau** một thay đổi (`Place`, `Move`,
   `Remove`) cùng các claim `orphaned`; `apply()` trả bãi dự kiến sau thay đổi đó (để
   đánh giá cộng dồn một lô ở các epic sau). Cả hai không sửa bãi dự kiến đầu vào.
+- `check_sequence()` (story 5.6) đánh giá một chuỗi thay đổi có thứ tự (chuỗi đảo
+  chuyển): `check()` rồi `apply()` từng bước, trả bước vi phạm đầu tiên.
 - `rests_on()` (story 4.2) trả lệnh giữ claim `RESERVED` ngay dưới một ô (claim giữ
   chỗ ở ô đó tựa lên claim kia); `buried_under()` (phần B) trả các ô `OCCUPIED` đang đè
   lên một ô.
@@ -285,6 +287,40 @@ def apply(projection: Projection, change: Change) -> Projection:
         claims[new_claim.slot] = new_claim
     # Bố cục không đổi: dùng chung mapping chỉ đọc của bãi đầu vào.
     return Projection(blocks=projection.blocks, claims=MappingProxyType(claims))
+
+
+@dataclass(frozen=True, slots=True)
+class SequenceViolation:
+    """Bước vi phạm đầu tiên của một chuỗi thay đổi có thứ tự (`check_sequence`):
+    vị trí (từ 0), thay đổi đó và các vi phạm HC của nó."""
+
+    index: int
+    change: Change
+    violations: tuple[HcViolation, ...]
+
+
+def check_sequence(
+    projection: Projection,
+    changes: Iterable[Change],
+    *,
+    max_vgm_kg: int,
+) -> SequenceViolation | None:
+    """Đánh giá một chuỗi thay đổi có thứ tự (chuỗi đảo chuyển, story 5.6; AD-13):
+    `check()` rồi `apply()` lần lượt từng bước trên bãi dự kiến đã cộng dồn các bước
+    trước. Trả bước vi phạm đầu tiên (một bước vi phạm là loại cả chuỗi); None khi mọi
+    bước đạt. Lỗi của người gọi ở một bước (ô ngoài block, ô nguồn không có claim) là
+    ValueError, như `check()`. Không sửa `projection`."""
+    current = projection
+    for index, change in enumerate(changes):
+        result = check(current, change, max_vgm_kg=max_vgm_kg)
+        if result.violations:
+            return SequenceViolation(
+                index=index,
+                change=change,
+                violations=result.violations,
+            )
+        current = apply(current, change)
+    return None
 
 
 def check(projection: Projection, change: Change, *, max_vgm_kg: int) -> CheckResult:

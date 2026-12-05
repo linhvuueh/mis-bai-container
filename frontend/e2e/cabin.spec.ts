@@ -278,6 +278,8 @@ function orderJson(
     started_by_me: false,
     version: 2,
     target_change: null,
+    reshuffle: null,
+    reshuffled: null,
     ...extra,
   }
 }

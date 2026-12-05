@@ -21,6 +21,10 @@ Luật (phiên bản 1), `suggest_slot`:
    claim giữ chỗ mang `seq` lớn hơn mọi `seq` đang có (như `yard.services.reserve`); ô
    đầu tiên đạt là kết quả. Không còn ô nào: None.
 
+Luật đảo chuyển (cùng phiên bản 1, story 5.6), `plan_reshuffle`: dời từng container phía
+trên container cần lấy, từ trên xuống, sang ô hợp lệ gần nhất trong cùng block (theo bay
+rồi row), ngoài chồng đang lấy. Chi tiết ở docstring hàm.
+
 Python thuần (AD-2): không django, không CSDL, không đọc giờ hay setting.
 """
 
@@ -37,6 +41,7 @@ from mis.optimization.rules.snapshot import block_order
 from mis.yard.rules import hc
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from collections.abc import Mapping
 
     from mis.catalog.rules.layout import BlockLayout
@@ -206,3 +211,114 @@ def suggest_slot(
         if result.ok:
             return slot
     return None
+
+
+# ---------------------------------------------------------------------------
+# Chuỗi đảo chuyển (FR-16, story 5.6 phần A) `[GIẢ ĐỊNH: chờ GVHD]`.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ChainMove:
+    """Một bước của chuỗi đảo chuyển: dời container `container_id` từ `source` sang
+    `target`."""
+
+    container_id: int
+    source: Slot
+    target: Slot
+
+
+def _reshuffle_candidates(
+    projection: hc.Projection,
+    retrieve_slot: Slot,
+    avoid: frozenset[Slot],
+) -> list[Slot]:
+    """Một ô ứng viên mỗi chồng của block chứa container cần lấy, trừ chồng của nó: tier
+    ngay trên claim cao nhất (tier 1 khi chồng trống), bỏ khi vượt giới hạn tier hay khi
+    nằm trong `avoid`. Sắp gần nhất theo bay rồi row: `(|bay - bay0|, |row - row0|,
+    bay, row)`."""
+    code = retrieve_slot.block_code
+    layout = projection.blocks[code]
+    heights: dict[tuple[int, int], int] = {}
+    for slot in projection.claims:
+        if slot.block_code == code:
+            stack = (slot.bay, slot.row)
+            heights[stack] = max(heights.get(stack, 0), slot.tier)
+    keyed: list[tuple[int, int, int, int, int]] = []
+    for bay in range(MIN_NUMBER, layout.bays + 1):
+        for row in range(MIN_NUMBER, layout.rows + 1):
+            if (bay, row) == (retrieve_slot.bay, retrieve_slot.row):
+                continue
+            tier = heights.get((bay, row), 0) + 1
+            if tier <= layout.tier_limit and Slot(code, bay, row, tier) not in avoid:
+                keyed.append(
+                    (
+                        abs(bay - retrieve_slot.bay),
+                        abs(row - retrieve_slot.row),
+                        bay,
+                        row,
+                        tier,
+                    ),
+                )
+    keyed.sort()
+    return [Slot(code, bay, row, tier) for _bay_gap, _row_gap, bay, row, tier in keyed]
+
+
+def plan_reshuffle(
+    projection: hc.Projection,
+    retrieve_slot: Slot,
+    above: Iterable[Slot],
+    *,
+    max_vgm_kg: int,
+    avoid: Iterable[Slot] = (),
+) -> tuple[ChainMove, ...] | None:
+    """Chuỗi đảo chuyển dự phòng cho container ở `retrieve_slot` (luật phiên bản 1, như
+    luật hạ hàng: cùng `FALLBACK_VERSION`).
+
+    - Duyệt các container phía trên (`above`: ô của chúng, cùng chồng với
+      `retrieve_slot`, tier cao hơn; thứ tự đầu vào không quan trọng) từ trên xuống.
+    - Ứng viên của mỗi container: mỗi chồng khác của cùng block cho đúng một ô (tier
+      ngay trên đỉnh chồng, trong giới hạn tier), sắp gần nhất theo bay rồi row
+      (`(|bay - bay0|, |row - row0|, bay, row)`).
+    - Chọn ứng viên đầu tiên đạt `hc.check(Move)` trên bãi dự kiến đã cộng dồn các bước
+      trước, rồi `hc.apply`.
+    - Bỏ các ô `avoid` (vd. ô đích của lệnh được phục vụ chưa giữ claim: chuỗi không
+      được lấp ô mà lệnh đó sắp cần).
+    - Có container không tìm được ô: None. Không có gì phía trên: chuỗi rỗng.
+    Ô `above` không thuộc chồng của `retrieve_slot`, hoặc không có claim, là ValueError
+    (lỗi của bên gọi). Tất định, không sửa `projection`."""
+    sources = sorted(set(above), key=lambda slot: slot.tier, reverse=True)
+    for source in sources:
+        same_stack = (
+            source.block_code == retrieve_slot.block_code
+            and (source.bay, source.row) == (retrieve_slot.bay, retrieve_slot.row)
+            and source.tier > retrieve_slot.tier
+        )
+        if not same_stack:
+            msg = f"Ô {source} không nằm trên ô {retrieve_slot} trong cùng chồng."
+            raise ValueError(msg)
+    avoided = frozenset(avoid)
+    current = projection
+    moves: list[ChainMove] = []
+    for source in sources:
+        claim = current.claims.get(source)
+        if claim is None:
+            msg = f"Ô {source} không có claim nào để dời."
+            raise ValueError(msg)
+        found: Slot | None = None
+        for target in _reshuffle_candidates(current, retrieve_slot, avoided):
+            change = hc.Move(source=source, target=target)
+            if hc.check(current, change, max_vgm_kg=max_vgm_kg).ok:
+                found = target
+                current = hc.apply(current, change)
+                break
+        if found is None:
+            return None
+        moves.append(
+            ChainMove(
+                container_id=claim.container.container_id,
+                source=source,
+                target=found,
+            ),
+        )
+    return tuple(moves)

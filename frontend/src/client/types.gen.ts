@@ -1006,6 +1006,14 @@ export type CabinOrderOut = {
      */
     priority_reason: string;
     /**
+     * Chỉ lệnh Đảo chuyển: vị trí trong chuỗi đảo chuyển (bước `step` trên `total`, phục vụ lệnh `serves_code`); lệnh khác null.
+     */
+    reshuffle: CabinReshuffleOut | null;
+    /**
+     * Lệnh có ít nhất một lệnh Đảo chuyển không hủy phục vụ nó và tất cả đã Hoàn thành: số lệnh đó; còn lại null.
+     */
+    reshuffled: CabinReshuffledOut | null;
+    /**
      * Rtg Id
      *
      * Id RTG của lệnh: gửi lại khi Bắt đầu/Hoàn thành (giá trị bảo vệ).
@@ -1110,6 +1118,46 @@ export type CabinReasonOut = {
      * Câu tiếng Việt của lý do.
      */
     message: string;
+};
+
+/**
+ * CabinReshuffleOut
+ *
+ * Vị trí của lệnh đảo chuyển trong chuỗi của nó (story 5.6).
+ */
+export type CabinReshuffleOut = {
+    /**
+     * Serves Code
+     *
+     * Mã lệnh mà chuỗi phục vụ, vd. L-0931.
+     */
+    serves_code: string;
+    /**
+     * Step
+     *
+     * Bước thứ mấy của chuỗi, từ 1 (theo id tăng).
+     */
+    step: number;
+    /**
+     * Total
+     *
+     * Số lệnh đảo chuyển không hủy của chuỗi.
+     */
+    total: number;
+};
+
+/**
+ * CabinReshuffledOut
+ *
+ * Chuỗi đảo chuyển phục vụ lệnh đã xong (story 5.6).
+ */
+export type CabinReshuffledOut = {
+    /**
+     * Total
+     *
+     * Số lệnh đảo chuyển không hủy đã hoàn thành.
+     */
+    total: number;
 };
 
 /**
@@ -4006,7 +4054,7 @@ export type TransferCreateIn = {
     /**
      * Target
      *
-     * Mã ô đích (vd. F6-12-3-1). Sai dạng hoặc block không có: 422 ở `target`. Máy chủ kiểm lại lúc ghi: ô vừa bị giữ: 409 SLOT_TAKEN; vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`; container bị đè: 409 CONTAINER_BURIED; ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED.
+     * Mã ô đích (vd. F6-12-3-1). Sai dạng hoặc block không có: 422 ở `target`. Máy chủ kiểm lại lúc ghi: ô vừa bị giữ: 409 SLOT_TAKEN; vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`; ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED. Container bị đè: lệnh vẫn được tạo, ở Đang lập và chờ chuỗi đảo chuyển.
      */
     target: string;
 };

@@ -289,3 +289,177 @@ def test_same_input_same_slot_whatever_the_claim_order(seed):
     # Bay cùng chuyến: F2-5 (container 101) và F3-7 (container 400); tier 1 thấp nhất,
     # F2 trước F3, row 3 là chồng trống đầu tiên của F2-5.
     assert first == second == third == S("F2-5-3-1")
+
+
+# ---------------------------------------------------------------------------
+# `plan_reshuffle`: chuỗi đảo chuyển dự phòng (story 5.6).
+# ---------------------------------------------------------------------------
+
+
+def reshuffle(projection, retrieve, *above):
+    return fallback.plan_reshuffle(
+        projection,
+        S(retrieve),
+        [S(code) for code in above],
+        max_vgm_kg=MAX_VGM_KG,
+    )
+
+
+def chain(*steps):
+    return tuple(
+        fallback.ChainMove(
+            container_id=container_id,
+            source=S(source),
+            target=S(target),
+        )
+        for container_id, source, target in steps
+    )
+
+
+def test_plan_reshuffle_moves_top_down_to_the_nearest_stack():
+    """Container cần lấy ở F5-31-2-1 dưới 2 container: container trên cùng đi trước,
+    sang chồng gần nhất (cùng bay, row kề, row nhỏ trước); container sau được xếp trên
+    bãi đã cộng dồn bước trước."""
+    projection = yard(fill_stack("F5", 31, 2, 3, 0))
+
+    plan = reshuffle(projection, "F5-31-2-1", "F5-31-2-2", "F5-31-2-3")
+
+    assert plan == chain(
+        (3, "F5-31-2-3", "F5-31-1-1"),
+        (2, "F5-31-2-2", "F5-31-1-2"),
+    )
+    steps = [hc.Move(source=step.source, target=step.target) for step in plan]
+    assert hc.check_sequence(projection, steps, max_vgm_kg=MAX_VGM_KG) is None
+
+
+def test_plan_reshuffle_input_order_does_not_matter_and_is_deterministic():
+    projection = yard(fill_stack("F5", 31, 2, 3, 0))
+    claims_before = dict(projection.claims)
+
+    first = reshuffle(projection, "F5-31-2-1", "F5-31-2-2", "F5-31-2-3")
+    second = reshuffle(projection, "F5-31-2-1", "F5-31-2-3", "F5-31-2-2")
+
+    assert first == second
+    assert dict(projection.claims) == claims_before
+
+
+def test_plan_reshuffle_orders_candidates_by_bay_then_row_within_the_tier_limit():
+    """Khoảng cách bay xét trước khoảng cách row: cùng bay, row 4 (cách 2) trước bay kề.
+    Mọi chồng khác của bay 31 đã đủ giới hạn tier (4): bỏ qua; kế đến là bay kề (cách
+    bay 1, row 0), bay nhỏ trước. Không bao giờ chọn chồng đang lấy."""
+    near = yard(
+        [
+            *fill_stack("F5", 31, 2, 2, 0),
+            *fill_stack("F5", 31, 1, 4, 10),
+            *fill_stack("F5", 31, 3, 4, 20),
+        ],
+    )
+    full_bay = yard(
+        [
+            *fill_stack("F5", 31, 2, 2, 0),
+            *(
+                claim
+                for row in (1, 3, 4, 5, 6)
+                for claim in fill_stack("F5", 31, row, 4, row * 10)
+            ),
+        ],
+    )
+
+    assert reshuffle(near, "F5-31-2-1", "F5-31-2-2") == chain(
+        (2, "F5-31-2-2", "F5-31-4-1"),
+    )
+    assert reshuffle(full_bay, "F5-31-2-1", "F5-31-2-2") == chain(
+        (2, "F5-31-2-2", "F5-30-2-1"),
+    )
+
+
+def test_plan_reshuffle_tie_on_distance_takes_the_smaller_bay_then_row():
+    """Ví dụ của spec: cần lấy ở F5-31-2-2; F5-31-1 và F5-31-3 cách row 1 trước
+    F5-30-2 / F5-32-2 cách bay 1; hòa thì row nhỏ trước."""
+    projection = yard(
+        [
+            *fill_stack("F5", 31, 2, 4, 0),
+            *fill_stack("F5", 31, 1, 4, 10),
+        ],
+    )
+
+    plan = reshuffle(projection, "F5-31-2-2", "F5-31-2-3", "F5-31-2-4")
+
+    assert plan == chain(
+        (4, "F5-31-2-4", "F5-31-3-1"),
+        (3, "F5-31-2-3", "F5-31-3-2"),
+    )
+
+
+def test_plan_reshuffle_skips_a_candidate_refused_by_hc():
+    """Đỉnh chồng F5-31-1 đang chờ rời (HC-2: không đặt lên container leaving): ứng
+    viên kế tiếp."""
+    projection = yard(
+        [
+            *fill_stack("F5", 31, 2, 2, 0),
+            occupied("F5-31-1-1", gp(10), leaving_order_id=7),
+        ],
+    )
+
+    plan = reshuffle(projection, "F5-31-2-1", "F5-31-2-2")
+
+    assert plan == chain((2, "F5-31-2-2", "F5-31-3-1"))
+
+
+def test_plan_reshuffle_without_a_slot_is_none():
+    """Block 1 bay x 2 row: chồng còn lại đã đủ giới hạn tier."""
+    layout = replace(LAYOUTS["F5"], rows=2, bays=1)
+    projection = yard(
+        [*fill_stack("F5", 1, 1, 2, 0), *fill_stack("F5", 1, 2, 4, 10)],
+        F5=layout,
+    )
+
+    assert reshuffle(projection, "F5-1-1-1", "F5-1-1-2") is None
+
+
+def test_plan_reshuffle_is_none_when_a_later_container_finds_no_slot():
+    """Bước 1 lấy chỗ trống cuối cùng (tier 4 của chồng kia): bước 2 hết ô."""
+    layout = replace(LAYOUTS["F5"], rows=2, bays=1)
+    projection = yard(
+        [*fill_stack("F5", 1, 1, 3, 0), *fill_stack("F5", 1, 2, 3, 10)],
+        F5=layout,
+    )
+
+    assert reshuffle(projection, "F5-1-1-1", "F5-1-1-2", "F5-1-1-3") is None
+
+
+def test_plan_reshuffle_with_nothing_above_is_an_empty_chain():
+    projection = yard(fill_stack("F5", 31, 2, 1, 0))
+
+    assert reshuffle(projection, "F5-31-2-1") == ()
+
+
+@pytest.mark.parametrize(
+    ("above", "message"),
+    [
+        ("F5-31-3-2", "không nằm trên ô F5-31-2-1"),
+        ("F5-31-2-1", "không nằm trên ô F5-31-2-1"),
+        ("F5-31-2-3", "không có claim"),
+    ],
+)
+def test_plan_reshuffle_caller_error_is_a_value_error(above, message):
+    projection = yard(fill_stack("F5", 31, 2, 2, 0))
+
+    with pytest.raises(ValueError, match=message):
+        reshuffle(projection, "F5-31-2-1", above)
+
+
+def test_plan_reshuffle_skips_an_avoided_slot():
+    """Ô đích của lệnh được phục vụ (chưa giữ claim) nằm đúng ứng viên gần nhất: bỏ
+    qua, sang ứng viên kế."""
+    projection = yard(fill_stack("F5", 31, 2, 2, 0))
+
+    plan = fallback.plan_reshuffle(
+        projection,
+        S("F5-31-2-1"),
+        [S("F5-31-2-2")],
+        max_vgm_kg=MAX_VGM_KG,
+        avoid=[S("F5-31-1-1")],
+    )
+
+    assert plan == chain((2, "F5-31-2-2", "F5-31-3-1"))

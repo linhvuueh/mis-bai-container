@@ -285,15 +285,15 @@ def test_complete_only_from_in_progress():
 
 
 @pytest.mark.parametrize("kind", list(OrderKind), ids=str)
-def test_only_transfer_and_yard_in_complete_at_the_cabin(kind):
+def test_only_transfer_yard_in_and_reshuffle_complete_at_the_cabin(kind):
     error = complete_kind_error(kind)
 
-    if kind in {OrderKind.TRANSFER, OrderKind.YARD_IN}:
+    if kind in {OrderKind.TRANSFER, OrderKind.YARD_IN, OrderKind.RESHUFFLE}:
         assert error is None
     else:
         assert error == (
             f"Lệnh {kind.label} chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh "
-            "Dời container và Hạ bãi."
+            "Dời container, Hạ bãi và Đảo chuyển."
         )
 
 

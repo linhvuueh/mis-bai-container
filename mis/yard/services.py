@@ -34,7 +34,8 @@ bị đè), `busy_blocks` (block có lệnh chưa xong, cho `BLOCKS_BUSY` của 
 giả lập đúng cái lúc ghi sẽ kiểm. Story 4.7: `evaluate_order_slots` và
 `evaluate_order_slot` cùng cách cho ô đích mới của lệnh có sẵn (bỏ claim `RESERVED` của
 chính lệnh). Story 4.9: `reserved_holder_at` (lệnh giữ claim `RESERVED` ở một ô, cho sửa
-tồn bãi).
+tồn bãi). Story 5.6: `buried_state`/`buried_state_now` (ô của container, các claim đè
+lên nó kèm lệnh đang lấy đi, bãi dự kiến của block) cho chuỗi đảo chuyển.
 
 Đọc (không cần transaction), cho `reporting`:
 - `occupancy_by_block` (story 2.7) đếm claim `OCCUPIED` theo block và theo bay cho
@@ -1214,19 +1215,49 @@ def reservation_rests_on(holder_order_id: int, slot: Slot) -> tuple[int, ...]:
     )
 
 
-def buried_by(container_id: int) -> tuple[Slot, ...]:
-    """Ô có container (`OCCUPIED`) đè lên container `container_id` (cùng chồng, tier cao
-    hơn; `rules.hc.buried_under`), sắp theo tier (hàm lõi; `operations` gọi lúc phát
-    hành lệnh lấy container đi). Rỗng khi không bị đè hoặc container không nằm trong
-    bãi. Bên gọi đã khóa block của claim; hàm khóa lại (đã giữ thì không chờ). Không
-    ghi gì."""
+@dataclass(frozen=True, slots=True)
+class BuriedState:
+    """Chồng của một container trong bãi (story 5.6, chuỗi đảo chuyển): ô của nó
+    (`slot`), các claim `OCCUPIED` đè lên nó (`above`, sắp theo tier tăng, kèm dữ kiện
+    container và `leaving_order_id`), và bãi dự kiến của block chứa nó
+    (`projection`)."""
+
+    slot: Slot
+    above: tuple[hc.Claim, ...]
+    projection: hc.Projection
+
+
+def _buried_state(yard: _Yard, claim: SlotClaim) -> BuriedState:
+    slot = _slot_of(claim, yard)
+    above = hc.buried_under(yard.projection, slot)
+    return BuriedState(
+        slot=slot,
+        above=tuple(yard.projection.claims[other] for other in above),
+        projection=yard.projection,
+    )
+
+
+def buried_state(container_id: int) -> BuriedState | None:
+    """Chồng của container `container_id` (`BuriedState`) đọc trong khóa block (hàm lõi;
+    `operations` gọi lúc phát hành lệnh lấy container đi và lúc áp dụng job chuỗi đảo
+    chuyển). None khi container không nằm trong bãi. Bên gọi đã khóa block của claim;
+    hàm khóa lại (đã giữ thì không chờ). Không ghi gì."""
     require_transaction()
     claim = _occupied_claim(container_id)
     if claim is None:
-        return ()
+        return None
     lock_blocks([claim.block_id])
     yard = _yard(frozenset({claim.block_id}))
-    return hc.buried_under(yard.projection, _slot_of(claim, yard))
+    return _buried_state(yard, claim)
+
+
+def buried_by(container_id: int) -> tuple[Slot, ...]:
+    """Ô có container (`OCCUPIED`) đè lên container `container_id` (cùng chồng, tier cao
+    hơn; `rules.hc.buried_under`), sắp theo tier (hàm lõi; `buried_state` rút gọn).
+    Rỗng khi không bị đè hoặc container không nằm trong bãi. Bên gọi đã khóa block của
+    claim; hàm khóa lại (đã giữ thì không chờ). Không ghi gì."""
+    state = buried_state(container_id)
+    return () if state is None else tuple(claim.slot for claim in state.above)
 
 
 def busy_blocks(block_ids: Iterable[int]) -> set[int]:
@@ -1554,16 +1585,22 @@ def evaluate_order_slot(
     return _evaluate(simulation, slot)
 
 
-def buried_now(container_id: int) -> tuple[Slot, ...]:
-    """Bản chỉ đọc, không khóa của `buried_by` (bộ chọn ô): ô có container đè lên
-    container `container_id`; rỗng khi không bị đè hoặc không nằm trong bãi."""
+def buried_state_now(container_id: int) -> BuriedState | None:
+    """Bản chỉ đọc, không khóa của `buried_state`; None khi không nằm trong bãi."""
     claim = _occupied_claim(container_id)
     if claim is None:
-        return ()
+        return None
     yard = _yard_of(catalog_services.block_snapshots([claim.block_id]))
     if claim.block_id not in yard.blocks:
-        return ()
-    return hc.buried_under(yard.projection, _slot_of(claim, yard))
+        return None
+    return _buried_state(yard, claim)
+
+
+def buried_now(container_id: int) -> tuple[Slot, ...]:
+    """Bản chỉ đọc, không khóa của `buried_by`: ô có container đè lên container
+    `container_id`; rỗng khi không bị đè hoặc không nằm trong bãi."""
+    state = buried_state_now(container_id)
+    return () if state is None else tuple(claim.slot for claim in state.above)
 
 
 def claim_kind_at(slot: Slot) -> hc.ClaimKind | None:

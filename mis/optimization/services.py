@@ -107,6 +107,9 @@ class JobState:
     claim_token: UUID | None
     lease_until: datetime | None
     late: bool = False
+    # Lúc job được áp dụng (story 5.6: yêu cầu chuỗi đảo chuyển giữ job chưa áp dụng);
+    # None khi chưa.
+    applied_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +151,7 @@ def _state(job: OptimizationJob, *, late: bool = False) -> JobState:
         claim_token=job.claim_token,
         lease_until=job.lease_until,
         late=late,
+        applied_at=job.applied_at,
     )
 
 
@@ -167,28 +171,36 @@ def _deadline(kind: JobKind) -> timedelta:
 # ---------------------------------------------------------------------------
 
 
-def build_payload(container_ids: Sequence[int], taken_at: datetime) -> dict:
+def build_payload(
+    container_ids: Sequence[int],
+    taken_at: datetime,
+    retrieve_id: int | None = None,
+) -> dict:
     """Payload của job cho các container cần xếp (thứ tự giữ nguyên), trên bãi dự
-    kiến cả bãi lúc này. Chỉ đọc, không khóa: bốn câu SQL của `projected_yard` và dữ
-    kiện container, thêm một câu cho số container và chuyến tàu. Lượt không có:
-    `NOT_FOUND`."""
-    facts = containers_services.hc_facts_for(container_ids)
-    if any(container_id not in facts for container_id in container_ids):
+    kiến cả bãi lúc này. `retrieve_id` (job `RESHUFFLE`, story 5.6): container cần lấy,
+    thêm `request.retrieve` và chỉ đưa block của nó vào `snapshot.blocks`. Chỉ đọc,
+    không khóa: bốn câu SQL của `projected_yard` và dữ kiện container, thêm một câu cho
+    số container và chuyến tàu. Lượt không có: `NOT_FOUND`."""
+    wanted = [*container_ids, *([] if retrieve_id is None else [retrieve_id])]
+    facts = containers_services.hc_facts_for(wanted)
+    if any(container_id not in facts for container_id in wanted):
         raise DomainError(ErrorCode.NOT_FOUND)
     place = [facts[container_id] for container_id in container_ids]
+    retrieve = None if retrieve_id is None else facts[retrieve_id]
     projection = yard_services.projected_yard()
-    included = set(snapshot_rules.relevant_block_codes(projection, place))
+    included = set(snapshot_rules.payload_block_codes(projection, place, retrieve))
     claim_ids = {
         claim.container.container_id
         for slot, claim in projection.claims.items()
         if slot.block_code in included
     }
-    shipping = containers_services.shipping_facts_for({*container_ids, *claim_ids})
+    shipping = containers_services.shipping_facts_for({*wanted, *claim_ids})
     return snapshot_rules.build_payload(
         projection,
         place=place,
         shipping=shipping,
         taken_at=taken_at,
+        retrieve=retrieve,
     )
 
 
@@ -197,12 +209,16 @@ def create_job_core(
     subject_kind: SubjectKind,
     subject_id: int,
     container_ids: Sequence[int],
+    *,
+    retrieve_id: int | None = None,
 ) -> JobState:
     """Tạo job `NEW` cho chủ thể, hỏi ô cho `container_ids` (hàm lõi).
 
-    Loại job không đi được với loại chủ thể (`rules.job.subject_problem`) là ValueError
-    (lỗi của service gọi). Bãi dự kiến đọc không khóa: payload là ảnh chụp, kết quả
-    của bộ tối ưu luôn được kiểm lại trên bãi lúc áp dụng.
+    Job `RESHUFFLE` của chuỗi đảo chuyển (story 5.6) truyền `retrieve_id` (container cần
+    lấy; `container_ids` là các container phía trên, từ trên xuống). Loại job không đi
+    được với loại chủ thể (`rules.job.subject_problem`), hay `retrieve_id` với loại khác
+    `RESHUFFLE`, là ValueError (lỗi của service gọi). Bãi dự kiến đọc không khóa:
+    payload là ảnh chụp, kết quả của bộ tối ưu luôn được kiểm lại trên bãi lúc áp dụng.
     """
     require_transaction()
     kind = JobKind(kind)
@@ -212,8 +228,11 @@ def create_job_core(
     if not container_ids:
         msg = "Job phải có ít nhất một container cần xếp."
         raise ValueError(msg)
+    if retrieve_id is not None and kind is not JobKind.RESHUFFLE:
+        msg = f"Chỉ job RESHUFFLE có container cần lấy, không phải job {kind}."
+        raise ValueError(msg)
     now = _db_now()
-    payload = build_payload(list(container_ids), now)
+    payload = build_payload(list(container_ids), now, retrieve_id)
     job = OptimizationJob.objects.create(
         code=next_code(CodePrefix.J),
         kind=kind.value,
@@ -233,8 +252,16 @@ def create_job(
     subject_kind: SubjectKind,
     subject_id: int,
     container_ids: Sequence[int],
+    *,
+    retrieve_id: int | None = None,
 ) -> JobState:
-    return create_job_core(kind, subject_kind, subject_id, container_ids)
+    return create_job_core(
+        kind,
+        subject_kind,
+        subject_id,
+        container_ids,
+        retrieve_id=retrieve_id,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -402,10 +429,17 @@ def expire_overdue_jobs() -> list[JobState]:
 
 def get_job(job_id: int) -> JobState:
     """Trạng thái hiện tại của một job, không khóa. Không có: `NOT_FOUND`."""
-    job = OptimizationJob.objects.filter(pk=job_id).first()
+    job = find_job(job_id)
     if job is None:
         raise DomainError(ErrorCode.NOT_FOUND)
-    return _state(job)
+    return job
+
+
+def find_job(job_id: int) -> JobState | None:
+    """Trạng thái hiện tại của một job, không khóa, không nạp payload; None khi không
+    có."""
+    job = OptimizationJob.objects.filter(pk=job_id).defer("payload").first()
+    return None if job is None else _state(job)
 
 
 # ---------------------------------------------------------------------------

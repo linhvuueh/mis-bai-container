@@ -149,6 +149,40 @@ def test_container_outside_the_yard_is_not_buried():
     assert run(lambda: services.buried_by(box.pk)) == ()
 
 
+def test_buried_state_reads_the_stack_with_the_block_projection():
+    """Story 5.6: ô của container, claim đè lên nó (tier tăng, kèm container và
+    `leaving_order_id`) và bãi dự kiến chỉ của block chứa nó."""
+    bottom = placed("F1-5-1-1", 1)
+    middle = placed("F1-5-1-2", 2)
+    top = placed("F1-5-1-3", 3)
+    placed("F2-5-1-1", 4)
+    SlotClaim.objects.filter(container=top).update(leaving_order_id=9)
+
+    state = run(lambda: services.buried_state(bottom.pk))
+    now = services.buried_state_now(bottom.pk)
+
+    assert state is not None
+    assert state == now
+    assert state.slot == S("F1-5-1-1")
+    assert [claim.slot for claim in state.above] == [S("F1-5-1-2"), S("F1-5-1-3")]
+    assert [claim.container.container_id for claim in state.above] == [
+        middle.pk,
+        top.pk,
+    ]
+    assert [claim.leaving_order_id for claim in state.above] == [None, 9]
+    assert set(state.projection.blocks) == {"F1"}
+    assert {slot.block_code for slot in state.projection.claims} == {"F1"}
+    assert run(lambda: services.buried_state(top.pk)).above == ()
+
+
+def test_buried_state_of_a_container_outside_the_yard_is_none():
+    box = create_container(container_number(1))
+
+    assert run(lambda: services.buried_state(box.pk)) is None
+    assert services.buried_state_now(box.pk) is None
+    assert services.buried_now(box.pk) == ()
+
+
 # ---------------------------------------------------------------------------
 # busy_blocks
 # ---------------------------------------------------------------------------

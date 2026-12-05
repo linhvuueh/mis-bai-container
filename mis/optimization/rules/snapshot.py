@@ -23,6 +23,10 @@ payload bằng `build_payload`. Payload là ảnh chụp lúc tạo job, lưu ng
   trừ `pod` (đúng ví dụ của hợp đồng).
 - `vessel_visit` = `"{vessel_name}-{voyage_no}"`, null khi lượt chưa gắn chuyến (bản
   0.2).
+- Job `RESHUFFLE` (story 5.6; hợp đồng 0.2 chưa định nghĩa request của chuỗi đảo
+  chuyển): `request.place` là các container phía trên container cần lấy, xếp từ trên
+  xuống; thêm `request.retrieve` (container cần lấy, cùng dạng phần tử của `place`);
+  `snapshot.blocks` chỉ gồm block đang chứa container cần lấy (`retrieve_block_codes`).
 - Thời điểm theo ISO-8601 UTC, hậu tố `Z`.
 
 Thứ tự ổn định để cùng đầu vào cho cùng payload: block theo sơ đồ (F1…F12, H1…H12),
@@ -92,6 +96,35 @@ def relevant_block_codes(
             key=block_order,
         ),
     )
+
+
+def retrieve_block_codes(
+    projection: Projection,
+    retrieve: ContainerFacts,
+) -> tuple[str, ...]:
+    """Block của job `RESHUFFLE` (story 5.6): chỉ block có claim `OCCUPIED` của
+    container cần lấy (chuỗi đảo chuyển chỉ dời trong block đó). Container không nằm
+    trong bãi dự kiến là ValueError (lỗi của bên gọi)."""
+    for slot, claim in projection.claims.items():
+        if (
+            claim.kind is ClaimKind.OCCUPIED
+            and claim.container.container_id == retrieve.container_id
+        ):
+            return (slot.block_code,)
+    msg = f"Lượt {retrieve.container_id} không có ô trong bãi dự kiến."
+    raise ValueError(msg)
+
+
+def payload_block_codes(
+    projection: Projection,
+    place: Sequence[ContainerFacts],
+    retrieve: ContainerFacts | None,
+) -> tuple[str, ...]:
+    """Block đưa vào `snapshot.blocks`: block của container cần lấy khi có `retrieve`
+    (job `RESHUFFLE`), không thì các block hợp khu với `place`."""
+    if retrieve is not None:
+        return retrieve_block_codes(projection, retrieve)
+    return relevant_block_codes(projection, place)
 
 
 def vessel_visit_label(vessel_name: str | None, voyage_no: str | None) -> str | None:
@@ -167,16 +200,19 @@ def build_payload(
     place: Sequence[ContainerFacts],
     shipping: Mapping[int, ShippingFacts],
     taken_at: datetime,
+    retrieve: ContainerFacts | None = None,
 ) -> dict[str, Any]:
     """Payload của job (xem docstring module) cho các container `place`.
 
-    `shipping` phải có mọi container của `place` và của claim trong các block hợp khu;
-    thiếu là ValueError. Không sửa `projection`.
+    `retrieve` (job `RESHUFFLE`): container cần lấy; thêm `request.retrieve` và chỉ đưa
+    block của nó vào `snapshot.blocks`. `shipping` phải có mọi container của `place`,
+    `retrieve` và của claim trong các block đưa vào; thiếu là ValueError. Không sửa
+    `projection`.
     """
     if not place:
         msg = "Job phải có ít nhất một container cần xếp."
         raise ValueError(msg)
-    codes = relevant_block_codes(projection, place)
+    codes = payload_block_codes(projection, place, retrieve)
     included = set(codes)
     claims = sorted(
         (
@@ -217,6 +253,22 @@ def build_payload(
         ),
         key=lambda entry: entry["container_number"],
     )
+    request: dict[str, Any] = {
+        "place": [
+            _container_json(
+                container,
+                _shipping_of(shipping, container.container_id),
+                with_pod=False,
+            )
+            for container in place
+        ],
+    }
+    if retrieve is not None:
+        request["retrieve"] = _container_json(
+            retrieve,
+            _shipping_of(shipping, retrieve.container_id),
+            with_pod=False,
+        )
     return {
         "snapshot": {
             "taken_at": iso_utc(taken_at),
@@ -224,14 +276,5 @@ def build_payload(
             "claims": claim_entries,
             "containers": containers,
         },
-        "request": {
-            "place": [
-                _container_json(
-                    container,
-                    _shipping_of(shipping, container.container_id),
-                    with_pod=False,
-                )
-                for container in place
-            ],
-        },
+        "request": request,
     }

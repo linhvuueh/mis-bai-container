@@ -1442,6 +1442,28 @@
             "title": "Priority Reason",
             "type": "string"
           },
+          "reshuffle": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CabinReshuffleOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chỉ lệnh Đảo chuyển: vị trí trong chuỗi đảo chuyển (bước `step` trên `total`, phục vụ lệnh `serves_code`); lệnh khác null."
+          },
+          "reshuffled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CabinReshuffledOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lệnh có ít nhất một lệnh Đảo chuyển không hủy phục vụ nó và tất cả đã Hoàn thành: số lệnh đó; còn lại null."
+          },
           "rtg_id": {
             "anyOf": [
               {
@@ -1552,7 +1574,9 @@
           "sts",
           "started_by_me",
           "version",
-          "target_change"
+          "target_change",
+          "reshuffle",
+          "reshuffled"
         ],
         "title": "CabinOrderOut",
         "type": "object"
@@ -1633,6 +1657,48 @@
           "message"
         ],
         "title": "CabinReasonOut",
+        "type": "object"
+      },
+      "CabinReshuffleOut": {
+        "description": "Vị trí của lệnh đảo chuyển trong chuỗi của nó (story 5.6).",
+        "properties": {
+          "serves_code": {
+            "description": "Mã lệnh mà chuỗi phục vụ, vd. L-0931.",
+            "title": "Serves Code",
+            "type": "string"
+          },
+          "step": {
+            "description": "Bước thứ mấy của chuỗi, từ 1 (theo id tăng).",
+            "title": "Step",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Số lệnh đảo chuyển không hủy của chuỗi.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "step",
+          "total",
+          "serves_code"
+        ],
+        "title": "CabinReshuffleOut",
+        "type": "object"
+      },
+      "CabinReshuffledOut": {
+        "description": "Chuỗi đảo chuyển phục vụ lệnh đã xong (story 5.6).",
+        "properties": {
+          "total": {
+            "description": "Số lệnh đảo chuyển không hủy đã hoàn thành.",
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total"
+        ],
+        "title": "CabinReshuffledOut",
         "type": "object"
       },
       "CancelIn": {
@@ -5722,7 +5788,7 @@
             "type": "integer"
           },
           "target": {
-            "description": "Mã ô đích (vd. F6-12-3-1). Sai dạng hoặc block không có: 422 ở `target`. Máy chủ kiểm lại lúc ghi: ô vừa bị giữ: 409 SLOT_TAKEN; vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`; container bị đè: 409 CONTAINER_BURIED; ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED.",
+            "description": "Mã ô đích (vd. F6-12-3-1). Sai dạng hoặc block không có: 422 ở `target`. Máy chủ kiểm lại lúc ghi: ô vừa bị giữ: 409 SLOT_TAKEN; vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`; ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED. Container bị đè: lệnh vẫn được tạo, ở Đang lập và chờ chuỗi đảo chuyển.",
             "maxLength": 32,
             "title": "Target",
             "type": "string"
@@ -10170,7 +10236,7 @@
     },
     "/api/work-orders/transfers": {
       "post": {
-        "description": "Tạo lệnh dời container (TRANSFER, nguồn ô đích MANUAL) và phát hành ngay; trả 201\nkèm lệnh (RELEASED, RTG theo block nguồn hoặc null). Không cần lý do; ghi nhật ký.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông tạo lần hai. Máy chủ kiểm lại lúc ghi; bị từ chối thì không tạo lệnh nào:\nô vừa bị lệnh khác giữ: 409 SLOT_TAKEN; vi phạm HC khác: 409 HC_VIOLATION kèm\n`hc_violations`; container bị đè: 409 CONTAINER_BURIED; ô phụ thuộc lệnh đang tạm\ndừng: 409 ORDER_BLOCKED nêu mã lệnh đó; container đã có lệnh đang hoạt động: 409\nCONTAINER_HAS_ORDER nêu mã lệnh; không nằm trong bãi: 409 INVALID_TRANSITION; không\ncó lượt: 404; mã ô sai: 422 ở `target`. Hai yêu cầu cùng ô đích: đúng một 201.",
+        "description": "Tạo lệnh dời container (TRANSFER, nguồn ô đích MANUAL) và phát hành ngay; trả 201\nkèm lệnh (RELEASED, RTG theo block nguồn hoặc null). Không cần lý do; ghi nhật ký.\nContainer bị đè (story 5.6): vẫn 201 nhưng lệnh ở PLANNING (chưa giữ ô đích); MIS\nđã yêu cầu chuỗi đảo chuyển, lệnh phát hành khi chuỗi được áp dụng.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông tạo lần hai. Máy chủ kiểm lại lúc ghi; bị từ chối thì không tạo lệnh nào:\nô vừa bị lệnh khác giữ: 409 SLOT_TAKEN; vi phạm HC khác: 409 HC_VIOLATION kèm\n`hc_violations`; ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED nêu mã lệnh đó;\ncontainer đã có lệnh đang hoạt động: 409 CONTAINER_HAS_ORDER nêu mã lệnh; không\nnằm trong bãi: 409 INVALID_TRANSITION; không có lượt: 404; mã ô sai: 422 ở\n`target`. Hai yêu cầu cùng ô đích: đúng một 201. Lệnh của container bị đè chưa giữ\nô đích cho tới khi chuỗi đảo chuyển được áp dụng (lần phát hành đó có thể bị chặn\nvì HC/SLOT_TAKEN).",
         "operationId": "create_transfer",
         "parameters": [
           {

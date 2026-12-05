@@ -372,6 +372,7 @@
       "SHIFT_ASSIGNMENT_DELETE": "Bỏ gán RTG theo ca",
       "LANE_CREATE": "Tạo làn cổng",
       "OPTIMIZATION_JOB_FALLBACK": "Dùng luật dự phòng",
+      "OPTIMIZATION_JOB_APPLY": "Áp dụng job đảo chuyển",
       "GATE_PHOTO_UPLOAD": "Tải ảnh gate",
       "GATE_PHOTO_DELETE": "Xóa ảnh gate",
       "GATE_PHOTO_VIEW_FULL": "Xem ảnh gate",
@@ -437,7 +438,12 @@
       "slot": "Ô đích",
       "fallback_version": "Phiên bản luật dự phòng",
       "outcome": "Kết quả",
-      "order_id": "Id lệnh"
+      "order_id": "Id lệnh",
+      "order_codes": "Lệnh đảo chuyển",
+      "steps": "Các bước",
+      "above_order_code": "Lệnh của container phía trên",
+      "fallback_reason": "Lý do dùng luật dự phòng",
+      "source": "Nguồn"
     },
     "truckVisitFields": {
       "status": "Trạng thái lượt",
@@ -484,7 +490,10 @@
       "PLACED": "Đã xếp ô và phát hành",
       "BLOCKED": "Có ô nhưng phát hành bị chặn",
       "NO_FEASIBLE_SLOT": "Không còn ô hợp lệ",
-      "SUPERSEDED_JOB": "Job không còn hiện hành"
+      "SUPERSEDED_JOB": "Job không còn hiện hành",
+      "CHAIN_CREATED": "Đã tạo chuỗi đảo chuyển",
+      "NOT_BURIED": "Container không còn bị đè",
+      "ABOVE_HAS_ORDER": "Container phía trên đang có lệnh khác"
     },
     "personalFields": {
       "name": "Họ tên",

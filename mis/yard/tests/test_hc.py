@@ -1037,3 +1037,82 @@ def test_check_and_apply_are_deterministic_and_leave_the_input_untouched():
     assert first.orphaned == (claims_before[S("F10-31-2-2")],)
     assert dict(projection.blocks) == blocks_before
     assert dict(projection.claims) == claims_before
+
+
+# ---------------------------------------------------------------------------
+# `check_sequence`: chuỗi thay đổi có thứ tự (chuỗi đảo chuyển, story 5.6).
+# ---------------------------------------------------------------------------
+
+
+def _stack_of_three() -> hc.Projection:
+    """F1-31-2: container 1 (tier 1), 2 (tier 2), 3 (tier 3)."""
+    return yard(
+        occupied("F1-31-2-1", gp(1)),
+        occupied("F1-31-2-2", gp(2)),
+        occupied("F1-31-2-3", gp(3)),
+    )
+
+
+def sequence(projection: hc.Projection, *changes: hc.Change):
+    return hc.check_sequence(projection, changes, max_vgm_kg=MAX_VGM_KG)
+
+
+def test_check_sequence_accepts_steps_that_are_valid_one_after_another():
+    """Bước 2 chỉ đạt sau bước 1 (dời từ trên xuống, HC-2): bước sau được kiểm trên
+    bãi đã cộng dồn bước trước."""
+    projection = _stack_of_three()
+    top_down = (move("F1-31-2-3", "F1-31-1-1"), move("F1-31-2-2", "F1-31-3-1"))
+
+    assert sequence(projection, *top_down) is None
+    # Từng bước riêng lẻ trên bãi gốc: bước 2 vi phạm.
+    assert codes(check(projection, top_down[1])) == [HcCode.HC_2]
+
+
+def test_check_sequence_returns_the_first_violating_step():
+    projection = _stack_of_three()
+    steps = (
+        move("F1-31-2-3", "F1-31-1-1"),
+        move("F1-31-2-1", "F1-31-3-1"),
+        move("F1-31-2-2", "F1-31-4-1"),
+    )
+
+    found = sequence(projection, *steps)
+
+    assert found is not None
+    assert found.index == 1
+    assert found.change == steps[1]
+    assert [violation.code for violation in found.violations] == [HcCode.HC_2]
+    assert (
+        found.violations == check(hc.apply(projection, steps[0]), steps[1]).violations
+    )
+
+
+def test_check_sequence_stops_at_the_first_step_and_ignores_the_rest():
+    projection = _stack_of_three()
+    first = move("F1-31-2-2", "F1-31-1-1")
+
+    found = sequence(projection, first, move("F1-31-2-3", "F1-31-3-1"))
+
+    assert found is not None
+    assert found.index == 0
+    assert found.change == first
+
+
+def test_check_sequence_of_no_steps_passes_and_leaves_the_input_untouched():
+    projection = _stack_of_three()
+    claims_before = dict(projection.claims)
+
+    assert sequence(projection) is None
+    assert sequence(projection, move("F1-31-2-3", "F1-31-1-1")) is None
+    assert dict(projection.claims) == claims_before
+
+
+def test_check_sequence_caller_error_is_a_value_error():
+    projection = _stack_of_three()
+
+    with pytest.raises(ValueError, match="F1-40-1-1"):
+        sequence(
+            projection,
+            move("F1-31-2-3", "F1-31-1-1"),
+            move("F1-40-1-1", "F1-31-3-1"),
+        )

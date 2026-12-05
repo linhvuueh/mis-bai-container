@@ -1326,14 +1326,18 @@ export const checkTransferSlot = <ThrowOnError extends boolean = false>(options:
  *
  * Tạo lệnh dời container (TRANSFER, nguồn ô đích MANUAL) và phát hành ngay; trả 201
  * kèm lệnh (RELEASED, RTG theo block nguồn hoặc null). Không cần lý do; ghi nhật ký.
+ * Container bị đè (story 5.6): vẫn 201 nhưng lệnh ở PLANNING (chưa giữ ô đích); MIS
+ * đã yêu cầu chuỗi đảo chuyển, lệnh phát hành khi chuỗi được áp dụng.
  *
  * Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
  * không tạo lần hai. Máy chủ kiểm lại lúc ghi; bị từ chối thì không tạo lệnh nào:
  * ô vừa bị lệnh khác giữ: 409 SLOT_TAKEN; vi phạm HC khác: 409 HC_VIOLATION kèm
- * `hc_violations`; container bị đè: 409 CONTAINER_BURIED; ô phụ thuộc lệnh đang tạm
- * dừng: 409 ORDER_BLOCKED nêu mã lệnh đó; container đã có lệnh đang hoạt động: 409
- * CONTAINER_HAS_ORDER nêu mã lệnh; không nằm trong bãi: 409 INVALID_TRANSITION; không
- * có lượt: 404; mã ô sai: 422 ở `target`. Hai yêu cầu cùng ô đích: đúng một 201.
+ * `hc_violations`; ô phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED nêu mã lệnh đó;
+ * container đã có lệnh đang hoạt động: 409 CONTAINER_HAS_ORDER nêu mã lệnh; không
+ * nằm trong bãi: 409 INVALID_TRANSITION; không có lượt: 404; mã ô sai: 422 ở
+ * `target`. Hai yêu cầu cùng ô đích: đúng một 201. Lệnh của container bị đè chưa giữ
+ * ô đích cho tới khi chuỗi đảo chuyển được áp dụng (lần phát hành đó có thể bị chặn
+ * vì HC/SLOT_TAKEN).
  */
 export const createTransfer = <ThrowOnError extends boolean = false>(options: Options<CreateTransferData, ThrowOnError>): RequestResult<CreateTransferResponses, unknown, ThrowOnError> => (options.client ?? client).post<CreateTransferResponses, unknown, ThrowOnError>({
     security: [{

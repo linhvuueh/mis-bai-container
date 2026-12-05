@@ -260,6 +260,8 @@ def test_io_cabin_reads_current_and_three_next_in_queue_order(operator, five):
         "started_by_me": False,
         "version": first.version,
         "target_change": None,
+        "reshuffle": None,
+        "reshuffled": None,
     }
     assert body["current"]["container"]["number_display"].startswith("TCXU 000001")
 
@@ -776,7 +778,9 @@ def test_complete_of_an_order_not_in_progress_is_invalid_transition(operator, ac
     assert written() == before
 
 
-def test_reshuffle_does_not_complete_at_the_cabin_yet(operator, actor):
+def test_reshuffle_completes_at_the_cabin_with_a_move_event(operator, actor, rtgs):
+    """Story 5.6: lệnh Đảo chuyển hoàn thành ở cabin qua `yard.move`, sự kiện `MOVE`
+    `cause = ORDER`, `order_kind = RESHUFFLE` (đếm được cho KPI)."""
     client, _ = operator
     order = move_to(
         actor,
@@ -784,13 +788,38 @@ def test_reshuffle_does_not_complete_at_the_cabin_yet(operator, actor):
         RELEASED,
     )
     order = started(client, order)
+
+    body = ok(act(client, order, "complete"))
+
+    assert body["outcome"] == "DONE"
+    assert row(order)["status"] == "DONE"
+    assert yard_services.occupied_slots([order.container_id]) == {
+        order.container_id: S("F5-41-1-1"),
+    }
+    event = OperationEvent.objects.latest("pk")
+    assert (event.kind, event.cause, event.order_id, event.order_kind) == (
+        "MOVE",
+        "ORDER",
+        order.id,
+        "RESHUFFLE",
+    )
+    assert event.equipment_id == rtgs["RTG-07"].pk
+    assert_claims_match_orders()
+
+
+def test_unsupported_kind_does_not_complete_at_the_cabin(operator, actor):
+    """Loại ngoài `COMPLETABLE_KINDS` (vd. Xếp tàu): 409, không ghi gì."""
+    client, _ = operator
+    box = placed(1, "F5-31-2-1", seal_no="SL-01", customs_status="CLEARED")
+    order = move_to(actor, create(actor, box, None, OrderKind.LOAD).order, RELEASED)
+    order = started(client, order)
     before = written()
 
     body = refused(act(client, order, "complete"), ErrorCode.INVALID_TRANSITION)
 
     assert body["message"] == (
-        "Lệnh Đảo chuyển chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời "
-        "container và Hạ bãi."
+        "Lệnh Xếp tàu chưa hoàn thành được ở cabin; hiện chỉ hỗ trợ lệnh Dời "
+        "container, Hạ bãi và Đảo chuyển."
     )
     assert written() == before
 

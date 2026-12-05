@@ -44,6 +44,7 @@ from mis.operations.tests.orders import move_to
 from mis.operations.tests.orders import placed
 from mis.operations.tests.orders import reserved_at
 from mis.operations.tests.orders import suspend
+from mis.optimization.models import OptimizationJob
 from mis.yard.models import SlotClaim
 
 if TYPE_CHECKING:
@@ -430,19 +431,46 @@ def test_io_hc_violation_lists_every_violation_and_writes_nothing(admin):
     assert written() == before
 
 
-def test_io_buried_container_is_container_buried_and_writes_nothing(admin):
+def test_io_buried_container_is_created_planning_with_a_reshuffle_job(admin):
+    """Story 5.6: "Dời container" không còn từ chối container bị đè. Lệnh được tạo ở
+    `PLANNING` (chưa giữ ô đích), bị chặn `BURIED`, và MIS đã yêu cầu job
+    `RESHUFFLE`."""
     bottom = placed(1, "F5-31-2-1")
-    placed(2, "F5-31-2-2")
+    top = placed(2, "F5-31-2-2")
+
+    response = post_transfer(admin, bottom, "F6-12-3-1")
+
+    assert response.status_code == HTTPStatus.CREATED, response.content
+    body = response.json()
+    assert body["status"] == "PLANNING"
+    assert body["target"]["code"] == "F6-12-3-1"
+    order = WorkOrder.objects.get(pk=body["id"])
+    assert order.blocked_reason["code"] == "BURIED"
+    assert leaving_of(bottom) == order.pk
+    assert reserved_at("F6-12-3-1") is None
+    job = OptimizationJob.objects.get(pk=order.current_job_id)
+    assert (job.kind, job.subject_kind, job.subject_id) == (
+        "RESHUFFLE",
+        "ORDER",
+        order.pk,
+    )
+    assert [entry["container_number"] for entry in job.payload["request"]["place"]] == [
+        top.number,
+    ]
+    assert job.payload["request"]["retrieve"]["container_number"] == bottom.number
+
+
+def test_buried_container_with_another_refusal_is_still_refused(admin):
+    """Lý do chặn khác (ô đích vi phạm HC, xét trước bị đè) vẫn 409 như cũ, không ghi
+    gì, không có job."""
+    bottom = placed(1, "H11-5-1-1", kind="RF", set_temperature_c=-18)
+    placed(2, "H11-5-1-2")
     before = written()
 
-    body = assert_refused(
-        post_transfer(admin, bottom, "F6-12-3-1"),
-        ErrorCode.CONTAINER_BURIED,
-    )
+    assert_refused(post_transfer(admin, bottom, "F6-12-3-1"), ErrorCode.HC_VIOLATION)
 
-    assert body["message"] == "Container đang bị đè. Dời container phía trên trước."
     assert written() == before
-    assert leaving_of(bottom) is None
+    assert not OptimizationJob.objects.exists()
 
 
 def test_resting_on_a_suspended_order_is_order_blocked_and_writes_nothing(
@@ -622,12 +650,6 @@ def test_every_slot_judged_eligible_is_accepted_at_write_time(actor):
     assert WorkOrder.objects.filter(container=moving).count() == 0
 
 
-def _buried(_actor: Actor) -> Container:
-    bottom = placed(11, "F5-31-2-1")
-    placed(12, "F5-31-2-2")
-    return bottom
-
-
 def _with_order(actor: Actor) -> Container:
     box = placed(11, "F5-31-2-1")
     move_to(actor, create(actor, box, "F6-13-1-1").order, RELEASED)
@@ -636,11 +658,8 @@ def _with_order(actor: Actor) -> Container:
 
 @pytest.mark.parametrize(
     ("setup", "code"),
-    [
-        (_buried, ErrorCode.CONTAINER_BURIED),
-        (_with_order, ErrorCode.CONTAINER_HAS_ORDER),
-    ],
-    ids=["buried", "has-order"],
+    [(_with_order, ErrorCode.CONTAINER_HAS_ORDER)],
+    ids=["has-order"],
 )
 def test_unmovable_container_is_refused_by_the_picker_as_at_write_time(
     admin,
@@ -648,8 +667,9 @@ def test_unmovable_container_is_refused_by_the_picker_as_at_write_time(
     setup,
     code,
 ):
-    """Container bị đè, hoặc đã có lệnh đang hoạt động: mọi POST đều 409, nên bộ chọn
-    ô cũng từ chối (cùng mã, cùng câu) thay vì cho ô nào là đạt."""
+    """Container đã có lệnh đang hoạt động: mọi POST đều 409, nên bộ chọn ô cũng từ
+    chối (cùng mã, cùng câu) thay vì cho ô nào là đạt. Container bị đè thì không còn bị
+    từ chối (story 5.6, `test_picker_evaluates_a_buried_container`)."""
     moving = setup(actor)
     before = written()
 
@@ -661,6 +681,20 @@ def test_unmovable_container_is_refused_by_the_picker_as_at_write_time(
     assert written() == before
     refused = [_writes_ok(actor, moving, f"F6-12-{row}-1") for row in range(1, 7)]
     assert refused == [False] * 6
+
+
+def test_picker_evaluates_a_buried_container(admin):
+    """Story 5.6: bộ chọn ô không còn từ chối container bị đè (409 CONTAINER_BURIED)."""
+    bottom = placed(11, "F5-31-2-1")
+    placed(12, "F5-31-2-2")
+
+    bay = list_slots(admin, bottom, "F6", 12)
+    one = check_slot(admin, bottom, "F6-12-3-1")
+
+    assert bay.status_code == HTTPStatus.OK, bay.content
+    assert cells(bay.json())["F6-12-3-1"]["eligible"] is True
+    assert one.status_code == HTTPStatus.OK, one.content
+    assert one.json()["eligible"] is True
 
 
 # ---------------------------------------------------------------------------

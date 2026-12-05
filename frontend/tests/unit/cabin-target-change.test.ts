@@ -56,6 +56,8 @@ function order(id: number, extra: Partial<CabinOrderOut> = {}, status: OrderStat
     started_by_me: false,
     version: 3,
     target_change: null,
+    reshuffle: null,
+    reshuffled: null,
     ...extra,
   }
 }

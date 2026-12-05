@@ -225,6 +225,46 @@ def test_core_requires_a_transaction(drop):
         services.create_job_core(SINGLE, GATE_ORDER, 1, [drop.pk])
 
 
+def test_reshuffle_job_payload_has_the_retrieve_container(blocks):
+    """Story 5.6: job `RESHUFFLE` truyền `retrieve_id`; payload thêm
+    `request.retrieve` và chỉ block chứa container cần lấy."""
+    bottom = create_container(container_number(1), vgm_kg=20_000)
+    top = create_container(container_number(2), vgm_kg=20_000)
+    create_claim(bottom, "F5-31-2-1")
+    create_claim(top, "F5-31-2-2")
+    create_claim(create_container(container_number(3)), "F6-1-1-1")
+
+    job = services.create_job(
+        JobKind.RESHUFFLE,
+        SubjectKind.ORDER,
+        7,
+        [top.pk],
+        retrieve_id=bottom.pk,
+    )
+
+    payload = OptimizationJob.objects.get(pk=job.id).payload
+    request = payload["request"]
+    assert [entry["container_number"] for entry in request["place"]] == [top.number]
+    assert request["retrieve"]["container_number"] == bottom.number
+    assert [block["code"] for block in payload["snapshot"]["blocks"]] == ["F5"]
+
+
+def test_retrieve_is_only_for_a_reshuffle_job(drop):
+    with pytest.raises(ValueError, match="RESHUFFLE"):
+        services.create_job(SINGLE, GATE_ORDER, 7, [drop.pk], retrieve_id=drop.pk)
+    assert not OptimizationJob.objects.exists()
+
+
+def test_find_job_reads_a_job_or_none(drop):
+    job = _create(drop)
+
+    found = services.find_job(job.id)
+
+    assert found == services.get_job(job.id)
+    assert found.applied_at is None
+    assert services.find_job(999_999) is None
+
+
 # ---------------------------------------------------------------------------
 # Vòng đời.
 # ---------------------------------------------------------------------------
