@@ -501,3 +501,19 @@ def test_back_to_active_only_takes_orders_without_rtg():
     assert _needs(BACK_ACTIVE, rtg_id=None) is True
     assert _needs(BACK_ACTIVE, rtg_id=8) is False
     assert _needs(BACK_ACTIVE, rtg_id=7) is False
+
+
+def test_is_held_unreleased_blocked_or_suspended_with_a_held_reason():
+    """Story 6.5 phần B: một luật "Bị giữ" cho D5 (`held`) và D7 (`load_order.held`)."""
+    held = Reason(code=ReasonCode.HELD, params={"held_reasons": []}, root=1)
+    hc = Reason(code=ReasonCode.HC_2, params={"message": "x"}, root=1)
+    is_held = work_order_rules.is_held
+    assert is_held(OrderStatus.PENDING_APPROVAL, held, ())
+    assert is_held(OrderStatus.PLANNING, held, ())
+    assert not is_held(OrderStatus.PENDING_APPROVAL, hc, ())
+    assert not is_held(OrderStatus.PENDING_APPROVAL, None, ())
+    assert is_held(OrderStatus.SUSPENDED, None, (hc, held))
+    assert not is_held(OrderStatus.SUSPENDED, None, (hc,))
+    # Đã phát hành, chưa tạm dừng: không bị giữ (kể cả `blocked_reason` cũ còn sót).
+    assert not is_held(OrderStatus.RELEASED, held, ())
+    assert not is_held(OrderStatus.IN_PROGRESS, None, (held,))

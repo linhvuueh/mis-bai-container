@@ -526,7 +526,7 @@ function QueueTable({ ref, rows, newIds, loading, busy, actions }: QueueTablePro
       id: 'route',
       header: t('queue.columns.route'),
       cell: (row) => {
-        const { from, to } = routeParts(row, dash)
+        const { from, to } = routeParts(row, dash, t('queue.loadTarget'))
         return (
           // Hẹp thì xuống dòng sau mũi tên, không cắt giữa mã ô.
           <span data-slot="order-route" className="mono-id">
@@ -593,6 +593,12 @@ function QueueTable({ ref, rows, newIds, loading, busy, actions }: QueueTablePro
       cell: (row) => (
         <span className="flex flex-col gap-0.5">
           <span data-slot="priority-reason">{row.priority_reason}</span>
+          {/* Story 6.5 phần B: lệnh chưa phát hành vì bị giữ (cờ `held` của máy chủ, không đoán từ câu). */}
+          {row.held && (
+            <Chip variant="blocked" data-slot="order-held" className="self-start">
+              {t('containers.detail.held')}
+            </Chip>
+          )}
           {row.issue && (
             <span data-slot="order-issue" className="flex items-start gap-1.5 text-status-warning-text">
               <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />

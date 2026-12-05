@@ -1,6 +1,6 @@
 // Đường dẫn tương đối, chỉ nhập kiểu: test đơn vị (tests/unit/queue.test.ts, tsconfig.node.json không
 // có alias `@/`) import file này.
-import type { OrderStatus, TargetSource, WorkOrderQueueItemOut } from '../../client/types.gen.ts'
+import type { OrderKind, OrderStatus, TargetSource, WorkOrderQueueItemOut } from '../../client/types.gen.ts'
 
 // Luật thuần của D5 · Hàng đợi (/hang-doi; FR-11, UX-DR27, UX-DR28, UX-DR56; story 4.4 phần B): đọc
 // search param lọc RTG, khóa react-query, ánh xạ chip trạng thái và chip nguồn, và "bảng đang hiện" của
@@ -99,12 +99,17 @@ export function sourceChip(source: TargetSource | null): SourceChip | null {
   return source === null ? null : SOURCE_CHIPS[source]
 }
 
-/** Cột "Từ → Đến": mã ô nguồn và ô đích, thiếu thì `dash`. */
+/** Cột "Từ → Đến": mã ô nguồn và ô đích, thiếu thì `dash`. `loadTarget` (D5 và thẻ cabin, story 6.5 phần
+ *  B; UX-DR19): chữ đích đã dịch "Làn xe · STS" (`queue.loadTarget`) cho lệnh xếp tàu (`kind` LOAD), vốn
+ *  không có ô đích trong bãi: lệnh `LOAD` chưa có `target` thì đích là chữ này thay cho `dash`. Không truyền
+ *  thì `dash`. */
 export function routeParts(
-  item: Pick<WorkOrderQueueItemOut, 'source' | 'target'>,
+  item: Pick<WorkOrderQueueItemOut, 'source' | 'target'> & { kind?: OrderKind },
   dash: string,
+  loadTarget?: string,
 ): { from: string; to: string } {
-  return { from: item.source?.code ?? dash, to: item.target?.code ?? dash }
+  const fallback = item.kind === 'LOAD' && loadTarget !== undefined ? loadTarget : dash
+  return { from: item.source?.code ?? dash, to: item.target?.code ?? fallback }
 }
 
 // ---------------------------------------------------------------------------------------

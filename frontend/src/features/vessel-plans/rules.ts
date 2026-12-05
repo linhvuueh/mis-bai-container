@@ -1,6 +1,13 @@
 // Đường dẫn tương đối, chỉ nhập kiểu: test đơn vị (tests/unit/vessel-plans.test.ts, tsconfig.node.json
 // không có alias `@/`) import file này.
-import type { OrderKind, OrderStatus, PlanStatus, SlotSchema, TargetSource } from '../../client/types.gen.ts'
+import type {
+  OrderKind,
+  OrderStatus,
+  PlanStatus,
+  SlotSchema,
+  TargetSource,
+  VesselPlanIssueOut,
+} from '../../client/types.gen.ts'
 import type { ActionFailure } from '../work-orders/queue-actions.ts'
 
 // Luật thuần của D3 · Kế hoạch tàu (/ke-hoach-tau; story 6.2 phần B; UX-DR52/53/54) và của phần tô ô giữ
@@ -8,8 +15,8 @@ import type { ActionFailure } from '../work-orders/queue-actions.ts'
 // kế hoạch, lúc thôi poll, chọn block cho "Xem trên sơ đồ bãi", tập bay và ô cần tô. Story 6.3 phần B
 // thêm luật của "Sửa dòng", bản nháp sửa dòng và số dòng thiếu lý do, "Yêu cầu tính lại", "Hủy kế
 // hoạch", cách xử lý lỗi của ba thao tác đó. Story 6.4 phần B thêm luật của "Duyệt N lệnh" / "Phát
-// hành N lệnh còn lại", câu kết quả duyệt và cột RTG; "Sửa dòng" mở thêm cho kế hoạch đã duyệt. Không gọi
-// API, không đọc i18n.
+// hành N lệnh còn lại", câu kết quả duyệt và cột RTG; "Sửa dòng" mở thêm cho kế hoạch đã duyệt. Story 6.5
+// phần B thêm cách hiện cột "Vấn đề" của dòng bị giữ ("Bị giữ" kèm lý do). Không gọi API, không đọc i18n.
 
 // ---------------------------------------------------------------------------------------
 // Bộ lọc trạng thái (`?trang-thai=`)
@@ -323,6 +330,26 @@ export function approveOutcome(result: { released_count: number; kept_count: num
 /** Cột "RTG" (RTG nhận lệnh) có khi ít nhất một dòng đã có RTG, hay kế hoạch đã duyệt. */
 export function showRtgColumn(planStatus: PlanStatus, items: readonly { rtg_code: string | null }[]): boolean {
   return planStatus === 'APPROVED' || items.some((item) => item.rtg_code !== null && item.rtg_code !== '')
+}
+
+// ---------------------------------------------------------------------------------------
+// Cột "Vấn đề" (story 6.5 phần B)
+// ---------------------------------------------------------------------------------------
+
+/** Cách hiện vấn đề của một dòng: chữ trong chip đỏ (`chipText`) và câu chữ thường cạnh chip (`detail`). */
+export interface IssueDisplay {
+  held: boolean
+  chipText: string
+  detail: string | null
+}
+
+/** Dòng bị giữ (`reason_code` HELD, vd. lệnh xếp tàu của container chưa vào bãi hay chưa thông quan): chip
+ *  ghi `heldLabel` ("Bị giữ", màn dịch sẵn) và câu lý do của máy chủ thành chữ thường cạnh chip (câu rỗng
+ *  thì không có câu cạnh chip). Mã khác: như trước, câu của máy chủ nằm trong chip, không có câu cạnh chip.
+ *  `held` thành `data-held` của chip. */
+export function issueDisplay(issue: VesselPlanIssueOut, heldLabel: string): IssueDisplay {
+  if (issue.reason_code === 'HELD') return { held: true, chipText: heldLabel, detail: issue.message.trim() || null }
+  return { held: false, chipText: issue.message, detail: null }
 }
 
 // ---------------------------------------------------------------------------------------

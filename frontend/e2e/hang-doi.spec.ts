@@ -32,6 +32,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   yardBlock: { transfer: { block: string } }
   shell: { mainNav: string; screens: LabelMap }
   x1: { forbidden: { heading: string } }
+  containers: { detail: { held: string } }
   queue: {
     error: string
     tableLabel: string
@@ -44,6 +45,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     noRtg: string
     dash: string
     new: string
+    loadTarget: string
     source: LabelMap
     filter: { label: string; all: string; none: string }
     pending: { new: string; update: string }
@@ -123,6 +125,7 @@ interface ItemJson {
   target_source: Source | null
   priority_reason: string
   issue: string | null
+  held: boolean
   created_at: string
   version: number
   target_change: { from: string; by: string; at: string } | null
@@ -157,6 +160,7 @@ function item(id: number, extra: Partial<ItemJson> = {}): ItemJson {
     target_source: 'MANUAL',
     priority_reason: `Tạo lúc 10:${String(id).padStart(2, '0')}`,
     issue: null,
+    held: false,
     created_at: '2026-11-29T03:00:00Z',
     version: 1,
     target_change: null,
@@ -391,6 +395,8 @@ test('mở màn: 3 lệnh đúng thứ tự máy chủ, đủ 8 cột; "Chưa c�
     'Vi phạm HC-2: ô F6-12-3-1 đang được giữ cho lệnh L-0930.',
   )
   await expect(load.locator('[data-slot="order-issue"]')).toHaveCount(0)
+  // Không `held`: không chip "Bị giữ" (kể cả dòng tạm dừng có câu sự cố).
+  await expect(table(page).locator('[data-slot="order-held"]')).toHaveCount(0)
 
   // Lập kế hoạch: chip pending (viền đứt); nguồn Dự phòng.
   await expect(planning.locator('[data-slot="chip"][data-variant="pending"]')).toHaveText(STATUS_LABELS.PLANNING)
@@ -401,6 +407,41 @@ test('mở màn: 3 lệnh đúng thứ tự máy chủ, đủ 8 cột; "Chưa c�
   await expect(page.locator('[data-slot="queue-count"]')).toHaveText(fill(q.total, { count: 3 }))
   await expect(announcement(page)).toHaveText('')
   await expect(table(page).locator('tr[data-new]')).toHaveCount(0)
+  await context.close()
+})
+
+test('story 6.5 phần B: lệnh xếp tàu bị giữ (`held`) có chip "Bị giữ" ngay trước câu lý do; câu giữ nguyên', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const heldLoad = item(34, {
+    kind: 'LOAD',
+    kind_label: 'Xếp tàu',
+    status: 'PENDING_APPROVAL',
+    status_label: STATUS_LABELS.PENDING_APPROVAL,
+    rtg_code: null,
+    target: null,
+    target_source: null,
+    priority_reason: 'Cut-off còn 4 giờ 20 phút',
+    issue: 'Chưa thông quan.',
+    held: true,
+  })
+  await mockQueue(page, { items: [heldLoad, ...sampleItems()] })
+  await page.goto('/hang-doi')
+  await expect(codes(page)).toHaveText(codesOf([heldLoad, ...sampleItems()]))
+
+  const held = rows(page).nth(0)
+  const chip = held.locator('[data-slot="order-held"]')
+  await expect(chip).toHaveText(common.containers.detail.held)
+  await expect(chip).toHaveAttribute('data-variant', 'blocked')
+  await expect(held.locator('[data-slot="order-issue"]')).toHaveText('Chưa thông quan.')
+  // Lệnh xếp không có ô đích: "Từ → Đến" ghi "Làn xe · STS" như thẻ cabin.
+  await expect(held.locator('[data-slot="order-route"]')).toHaveText(`F5-31-2-1 → ${q.loadTarget}`)
+  // Chip đứng ngay trước câu lý do, trong cột "Lý do", dưới dòng ưu tiên.
+  const reason = held.locator('td').nth(7)
+  await expect(reason.locator('[data-slot="priority-reason"] + [data-slot="order-held"] + [data-slot="order-issue"]')).toHaveCount(1)
+  // Dòng khác không có chip.
+  await expect(table(page).locator('[data-slot="order-held"]')).toHaveCount(1)
   await context.close()
 })
 

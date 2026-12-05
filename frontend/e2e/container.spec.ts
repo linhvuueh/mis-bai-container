@@ -29,6 +29,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   shell: { mainNav: string; screens: LabelMap; search: { label: string; placeholder: string } }
   x1: { forbidden: { heading: string } }
   audit: { history: string }
+  freshness: { refresh: string }
   yardOverview: { kinds: LabelMap }
   reasonField: { label: string; missing: string }
   yardBlock: { panel: { heading: string; viewContainer: string; causes: LabelMap }; alertKinds: LabelMap }
@@ -63,6 +64,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       visitSummary: string
       noVessel: string
       held: string
+      loadOrder: { heading: string }
       eligible: { load: string; deliver: string }
       condition: { load: string; deliver: string }
       timeline: LabelMap
@@ -713,6 +715,70 @@ test('nhiều lượt: lượt IN_YARD mới mở sẵn trước, lượt cũ g�
   // Lượt đã rời: không chip điều kiện, ghi "—" (máy chủ tính điều kiện không theo giai đoạn).
   await expect(older.locator('[data-slot="visit-condition"] [data-slot="chip"]')).toHaveCount(0)
   await expect(older.locator('[data-slot="condition-none"]')).toHaveText(c.dash)
+  await context.close()
+})
+
+test('story 6.5 phần B: khối "Lệnh xếp tàu": lệnh bị giữ có mã, trạng thái, chip "Bị giữ" và hai câu lý do; đã phát hành thì không chip; không có lệnh thì không khối', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'MANAGER')
+  const number = 'TCXU0759543'
+  let loadOrder: Record<string, unknown> | null = {
+    code: 'L-0931',
+    status: 'PENDING_APPROVAL',
+    status_label: 'Chờ duyệt',
+    held: true,
+    reasons: ['Container chưa vào bãi.', 'Chưa đủ điều kiện qua khu vực giám sát.'],
+  }
+  await mockContainers(page, {
+    lookup: (wanted) =>
+      wanted === number
+        ? {
+            json: {
+              number,
+              number_display: display(number),
+              visits: [
+                visitJson(number, {
+                  stage: 'EXPECTED',
+                  slot: null,
+                  events: [],
+                  customs_status: 'NOT_CLEARED',
+                  load_eligible: false,
+                  held: true,
+                  held_reasons: [{ code: 'NOT_CLEARED', message: 'Chưa đủ điều kiện qua khu vực giám sát.' }],
+                  load_order: loadOrder,
+                }),
+              ],
+            },
+          }
+        : NOT_FOUND,
+  })
+  await page.goto(`/container/${number}`)
+  await expect(heading(page)).toHaveText('TCXU 075954 3')
+
+  const block = visits(page).first().locator('[data-slot="visit-load-order"]')
+  await expect(block).toContainText(c.detail.loadOrder.heading)
+  await expect(block.locator('[data-slot="load-order-code"]')).toHaveText('L-0931')
+  await expect(block.locator('[data-slot="load-order-status"]')).toHaveText('Chờ duyệt')
+  const chip = block.locator('[data-slot="load-order-held"]')
+  await expect(chip).toHaveText(c.detail.held)
+  await expect(chip).toHaveAttribute('data-variant', 'blocked')
+  await expect(block.locator('[data-slot="load-order-reasons"] li')).toHaveText([
+    'Container chưa vào bãi.',
+    'Chưa đủ điều kiện qua khu vực giám sát.',
+  ])
+
+  // Lệnh đã phát hành (hết vướng): khối còn, không chip, không lý do. Đọc lại bằng "Làm mới".
+  loadOrder = { code: 'L-0931', status: 'RELEASED', status_label: 'Đã phát hành', held: false, reasons: [] }
+  await page.getByRole('button', { name: common.freshness.refresh, exact: true }).click()
+  await expect(block.locator('[data-slot="load-order-status"]')).toHaveText('Đã phát hành')
+  await expect(block.locator('[data-slot="load-order-held"]')).toHaveCount(0)
+  await expect(block.locator('[data-slot="load-order-reasons"]')).toHaveCount(0)
+
+  // Không còn lệnh xếp hoạt động (null): không khối.
+  loadOrder = null
+  await page.getByRole('button', { name: common.freshness.refresh, exact: true }).click()
+  await expect(visits(page).first().locator('[data-slot="visit-load-order"]')).toHaveCount(0)
   await context.close()
 })
 

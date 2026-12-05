@@ -592,6 +592,14 @@ class WorkOrderQueueItemOut(Schema):
             "giữ hoặc bị đè, chờ lệnh khác); không có thì null."
         ),
     )
+    held: bool = Field(
+        description=(
+            "Lệnh bị giữ vì container chưa đủ điều kiện: chưa phát hành mà "
+            "`blocked_reason` mã HELD (vd. lệnh xếp tàu của container chưa vào bãi hay "
+            "chưa thông quan), hoặc đang tạm dừng mà có lý do tạm dừng mã HELD. D5 hiện "
+            'chip "Bị giữ" trước câu `issue`.'
+        ),
+    )
     created_at: dt.datetime
     version: int
     target_change: TargetChangeOut | None = Field(

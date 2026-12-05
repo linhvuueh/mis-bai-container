@@ -1802,6 +1802,9 @@
         "deliver": "Đủ điều kiện giao"
       },
       "held": "Bị giữ",
+      "loadOrder": {
+        "heading": "Lệnh xếp tàu"
+      },
       "noAlerts": "Không có",
       "timeline": {
         "heading": "Vòng đời",
@@ -2274,6 +2277,7 @@
     "dash": "—",
     "noRtg": "Chưa có RTG",
     "new": "Mới",
+    "loadTarget": "Làn xe · STS",
     "source": {
       "MANUAL": "Thủ công",
       "SUGGESTION": "MIP",

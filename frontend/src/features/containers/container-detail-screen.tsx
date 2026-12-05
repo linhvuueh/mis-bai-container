@@ -15,7 +15,7 @@ import {
 } from '@/features/containers/container-facts-actions'
 import { canResolveAlerts, canSetCustoms } from '@/features/containers/facts'
 import { useContainerLookup } from '@/features/containers/queries'
-import { conditionKind, isClosedStage, removedByCorrection, timelineOf } from '@/features/containers/rules'
+import { conditionKind, isClosedStage, loadOrderBlock, removedByCorrection, timelineOf } from '@/features/containers/rules'
 import { useFactsBlocks } from '@/features/containers/use-facts-blocks'
 import { AppShell } from '@/features/shell/app-shell'
 import { screenWidth } from '@/features/shell/screens'
@@ -43,6 +43,11 @@ import { cn } from '@/lib/utils'
 // `resolve_container_alert`): Điều độ/Quản trị có nút, Quản lý không thấy nút (ẩn hẳn, không nút xám).
 // Thành công: dải `banner-success` ngay trên các lượt, tra cứu đọc lại nên chip, lý do bị giữ và cảnh
 // báo đổi theo máy chủ.
+//
+// Lệnh xếp tàu (story 6.5 phần B): lượt có `load_order` (lệnh LOAD còn hoạt động mới nhất) thì ngay dưới
+// khối điều kiện có khối "Lệnh xếp tàu": mã lệnh (mono), nhãn trạng thái, chip "Bị giữ" khi lệnh đang bị
+// giữ (chờ container vào bãi hay đủ điều kiện xếp) và các câu lý do. Không bị giữ thì không chip;
+// `load_order` null thì không khối.
 
 export function ContainerDetailScreen({ me, number: raw }: { me: Me; number: string }) {
   const { t } = useTranslation()
@@ -360,6 +365,8 @@ function VisitDetails({ me, visit, blocks }: { me: Me; visit: ContainerVisitOut;
           )}
         </div>
 
+        <LoadOrder visit={visit} />
+
         <div className="flex flex-col gap-1.5" data-slot="visit-alerts">
           <span className="label text-muted-foreground">{t('containers.detail.fields.alerts')}</span>
           {visit.open_alerts.length === 0 ? (
@@ -392,6 +399,39 @@ function VisitDetails({ me, visit, blocks }: { me: Me; visit: ContainerVisitOut;
       </div>
 
       <Timeline visit={visit} />
+    </div>
+  )
+}
+
+/** Khối "Lệnh xếp tàu" (story 6.5 phần B); lượt không có lệnh xếp còn hoạt động thì không hiện gì. */
+function LoadOrder({ visit }: { visit: ContainerVisitOut }) {
+  const { t } = useTranslation()
+  const order = loadOrderBlock(visit)
+  if (!order) return null
+
+  return (
+    <div className="flex flex-col gap-1.5" data-slot="visit-load-order" data-held={order.held || undefined}>
+      <span className="label text-muted-foreground">{t('containers.detail.loadOrder.heading')}</span>
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="mono-id text-ink" data-slot="load-order-code">
+          {order.code}
+        </span>
+        <span className="body-sm text-slate" data-slot="load-order-status">
+          {order.statusLabel}
+        </span>
+        {order.held && (
+          <Chip variant="blocked" data-slot="load-order-held">
+            {t('containers.detail.held')}
+          </Chip>
+        )}
+      </span>
+      {order.reasons.length > 0 && (
+        <ul className="body-sm flex list-disc flex-col gap-1 pl-5 text-ink" data-slot="load-order-reasons">
+          {order.reasons.map((reason, index) => (
+            <li key={`${index}-${reason}`}>{reason}</li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

@@ -83,7 +83,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   login: { username: string; password: string; submit: string }
   errors: { network: string; server: string }
   freshness: { stale: string; refresh: string }
-  queue: { source: Record<'MANUAL' | 'SUGGESTION' | 'FALLBACK', string> }
+  queue: { source: Record<'MANUAL' | 'SUGGESTION' | 'FALLBACK', string>; loadTarget: string }
   cabin: {
     idle: string
     unassigned: string
@@ -589,6 +589,45 @@ test('có lệnh: thẻ lệnh hiện tại (loại · mã, chip trạng thái, 
   await expect(card(page).locator('[data-slot=order-target-source]')).toHaveText(common.queue.source.SUGGESTION)
   await expect(card(page).locator('[data-slot=order-issue]')).toHaveText('VGM vượt giới hạn.')
   expect(mock.calls).toEqual([])
+  await context.close()
+})
+
+test('story 6.5 phần B: lệnh xếp tàu (LOAD, không ô đích): thẻ "Xếp tàu · L-…", từ ô trong bãi tới "Làn xe · STS", chip cut-off cảnh báo khi còn ≤ 6 giờ; dòng xem trước cũng ghi "Làn xe · STS"', async ({
+  browser,
+}) => {
+  // Cut-off còn 4 giờ 20 phút (trừ nửa phút: đếm ngược làm tròn lên, nên chip ghi 4 giờ 20 phút, hay 4
+  // giờ 19 phút nếu trang mở chậm).
+  const cutOff = new Date(Date.now() + (4 * 60 + 20) * 60_000 - 30_000).toISOString()
+  const loadOrder = (id: number) =>
+    orderJson(id, 'RELEASED', {
+      kind: 'LOAD',
+      kind_label: 'Xếp tàu',
+      source: slotJson('F6-20-1-1'),
+      target: null,
+      target_source: null,
+      cut_off: cutOff,
+      priority_reason: 'Cut-off còn 4 giờ 20 phút',
+    })
+  const current = loadOrder(941)
+  const next = [loadOrder(942), orderJson(943)]
+  const { context, page } = await openCabin(browser, ordersJson(current, next, 3))
+
+  await expect(card(page).getByRole('heading', { level: 2 })).toHaveText('Xếp tàu · L-0941')
+  await expect(card(page).locator('[data-slot=order-source]')).toHaveText('F6-20-1-1')
+  await expect(card(page).locator('[data-slot=order-target]')).toHaveText(common.queue.loadTarget)
+  await expect(card(page).locator('[data-slot=order-target]')).not.toHaveText('—')
+  const cutoff = card(page).locator('[data-slot=order-cutoff]')
+  await expect(cutoff).toHaveAttribute('data-variant', 'warning')
+  await expect(cutoff).toContainText(/^Cut-off còn 4 giờ (19|20) phút/)
+  // Chưa có STS thật: không có dòng STS; không ô đích nên không chip nguồn.
+  await expect(card(page).locator('[data-slot=order-sts]')).toHaveCount(0)
+  await expect(card(page).locator('[data-slot=order-target-source]')).toHaveCount(0)
+
+  await expect(previews(page).nth(0)).toContainText(
+    `Xếp tàu · L-0942 · ${next[0].container.number_display} → ${cab.card.to} ${common.queue.loadTarget}`,
+  )
+  // Lệnh khác vẫn ghi ô đích.
+  await expect(previews(page).nth(1)).toContainText(`→ ${cab.card.to} ${next[1].target!.code}`)
   await context.close()
 })
 

@@ -3308,7 +3308,7 @@ export type LoadOrderOut = {
     /**
      * Held
      *
-     * Lệnh chưa phát hành đang bị giữ (chờ container vào bãi hoặc đủ điều kiện xếp); tự phát hành khi hết vướng nếu kế hoạch đã duyệt.
+     * Lệnh đang bị giữ vì container chưa đủ điều kiện: chưa phát hành mà bị giữ (chờ container vào bãi hoặc đủ điều kiện xếp; tự phát hành khi hết vướng nếu kế hoạch đã duyệt), hoặc đã phát hành rồi tạm dừng vì container bị giữ.
      */
     held: boolean;
     /**
@@ -5719,6 +5719,12 @@ export type WorkOrderQueueItemOut = {
      * Created At
      */
     created_at: string;
+    /**
+     * Held
+     *
+     * Lệnh bị giữ vì container chưa đủ điều kiện: chưa phát hành mà `blocked_reason` mã HELD (vd. lệnh xếp tàu của container chưa vào bãi hay chưa thông quan), hoặc đang tạm dừng mà có lý do tạm dừng mã HELD. D5 hiện chip "Bị giữ" trước câu `issue`.
+     */
+    held: boolean;
     /**
      * Id
      */

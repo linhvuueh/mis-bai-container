@@ -423,6 +423,22 @@ UNRELEASED: frozenset[OrderStatus] = frozenset(
 )
 
 
+def is_held(
+    status: OrderStatus,
+    blocked: Reason | None,
+    suspended: Iterable[Reason],
+) -> bool:
+    """Lệnh đang "Bị giữ" vì container chưa đủ điều kiện (D5 `held`, D7
+    `load_order.held`; story 6.5): chưa phát hành mà `blocked_reason` mã `HELD`, hoặc
+    đang tạm dừng mà có mục `suspend_reasons` mã `HELD` (đã phát hành rồi container bị
+    giữ)."""
+    if status in UNRELEASED:
+        return blocked is not None and ReasonCode(blocked.code) is ReasonCode.HELD
+    if status is OrderStatus.SUSPENDED:
+        return any(ReasonCode(reason.code) is ReasonCode.HELD for reason in suspended)
+    return False
+
+
 class CascadeEffect(StrEnum):
     """Lệnh bị lan lý do nhận gì: mục trong `suspend_reasons`, `blocked_reason` (khi
     đang trống), hay không gì (lệnh đã kết thúc)."""

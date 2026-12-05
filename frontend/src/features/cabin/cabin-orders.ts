@@ -6,7 +6,7 @@ import type {
   CabinOrdersOut,
   OrderStatus,
 } from '../../client/types.gen.ts'
-import { statusChip, type QueueStatusChip } from '../work-orders/queue.ts'
+import { routeParts, statusChip, type QueueStatusChip } from '../work-orders/queue.ts'
 
 // Luật thuần của R1 · Cabin RTG, phần lệnh (story 4.5 phần B; FR-13, FR-14, UX-DR6, UX-DR19): nút chính
 // của thanh đáy, câu thông báo sau một thao tác, nội dung dòng xem trước của lệnh kế tiếp, ánh xạ lỗi
@@ -189,21 +189,28 @@ export interface PreviewLine {
   chip: { variant: QueueStatusChip; label: string } | null
 }
 
-/** Nội dung một dòng xem trước. Chưa có ô đích thì `dash`. `pausedLabel`: chữ chip của lệnh Tạm dừng
- *  (`statusLabel`); thiếu thì nhãn trạng thái của máy chủ. `chainLabel` (story 5.6 phần B): chữ đã dịch
- *  của `reshuffleLine` ("Đảo 2/2 cho L-0931"); lệnh đảo có chữ này thì nó thay nhãn loại, để Lái RTG thấy
- *  thứ tự chuỗi. Lệnh khác (hay thiếu chữ) giữ `kind_label` của máy chủ. */
+/** Chữ đã dịch tùy chọn của dòng xem trước (`previewLine`). */
+export interface PreviewLabels {
+  /** Chữ chip của lệnh Tạm dừng (`statusLabel`); thiếu thì nhãn trạng thái của máy chủ. */
+  pausedLabel?: string
+  /** Story 5.6 phần B: chữ của `reshuffleLine` ("Đảo 2/2 cho L-0931"); lệnh đảo có chữ này thì nó thay
+   *  nhãn loại, để Lái RTG thấy thứ tự chuỗi. Lệnh khác (hay thiếu chữ) giữ `kind_label` của máy chủ. */
+  chainLabel?: string | null
+  /** Story 6.5 phần B: chữ đích "Làn xe · STS" của lệnh xếp tàu chưa có ô đích, như thẻ (`routeParts`). */
+  loadTarget?: string
+}
+
+/** Nội dung một dòng xem trước. Chưa có ô đích thì `dash` (lệnh xếp tàu: `loadTarget` nếu có). */
 export function previewLine(
   order: CabinOrderOut,
   dash: string,
-  pausedLabel?: string,
-  chainLabel?: string | null,
+  { pausedLabel, chainLabel, loadTarget }: PreviewLabels = {},
 ): PreviewLine {
   return {
     kind: order.reshuffle && chainLabel ? chainLabel : order.kind_label,
     code: order.code,
     container: order.container.number_display,
-    target: order.target?.code ?? dash,
+    target: routeParts(order, dash, loadTarget).to,
     chip:
       order.status === 'RELEASED' ? null : { variant: statusChip(order.status), label: statusLabel(order, pausedLabel) },
   }

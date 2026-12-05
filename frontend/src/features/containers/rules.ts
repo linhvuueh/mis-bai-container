@@ -6,7 +6,8 @@ import type { BlockDirection, ContainerEventOut, ContainerVisitOut, Stage } from
 import { isOpenStage } from './facts.ts'
 
 // Luật hiển thị của D7 · Container (story 2.9), hàm thuần: điều kiện cần hiện của một lượt và dòng
-// thời gian vòng đời (mốc chữ, không chip). Số liệu do máy chủ tính; ở đây chỉ soạn chữ.
+// thời gian vòng đời (mốc chữ, không chip). Story 6.5 phần B thêm khối "Lệnh xếp tàu". Số liệu do máy chủ
+// tính; ở đây chỉ soạn chữ.
 
 /** Điều kiện cần hiện: hàng xuất xét "xếp", hàng nhập và rỗng xét "giao" (cùng luật "bị giữ" của
  *  máy chủ, `held`). */
@@ -81,4 +82,22 @@ function eventLabel(t: TFunction, event: ContainerEventOut): string {
     case 'GATE_OUT':
       return t('containers.detail.timeline.gateOut')
   }
+}
+
+/** Khối "Lệnh xếp tàu" của một lượt (story 6.5 phần B): mã lệnh, nhãn trạng thái, chip "Bị giữ" khi
+ *  `held` và các câu lý do của máy chủ. */
+export interface LoadOrderBlock {
+  code: string
+  statusLabel: string
+  held: boolean
+  reasons: string[]
+}
+
+/** Lượt có lệnh xếp tàu còn hoạt động (`load_order`) thì có khối; null hay thiếu (máy chủ cũ) thì không
+ *  khối. `held` do máy chủ tính (chưa phát hành mà bị giữ, hay đã phát hành rồi tạm dừng vì container bị
+ *  giữ); lý do hiện khi máy chủ trả câu. */
+export function loadOrderBlock(visit: Pick<ContainerVisitOut, 'load_order'>): LoadOrderBlock | null {
+  const order = visit.load_order
+  if (!order) return null
+  return { code: order.code, statusLabel: order.status_label, held: order.held, reasons: order.reasons }
 }

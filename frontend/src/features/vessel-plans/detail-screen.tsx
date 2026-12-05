@@ -25,6 +25,7 @@ import {
   canRecomputePlan,
   isPlanFinal,
   isPlanHighlightable,
+  issueDisplay,
   mapBlock,
   missingReasonCount,
   planStatusChip,
@@ -616,12 +617,30 @@ function ItemsTable({
       id: 'issue',
       header: t('vesselPlans.items.columns.issue'),
       className: 'max-xl:min-w-48',
-      cell: (row) =>
-        row.issue ? (
-          <Chip variant="blocked" data-slot="item-issue" data-reason={row.issue.reason_code}>
-            {row.issue.message}
+      cell: (row) => {
+        if (!row.issue) return null
+        // Story 6.5 phần B: dòng bị giữ ghi "Bị giữ" trong chip, câu lý do cạnh chip bằng chữ thường.
+        const issue = issueDisplay(row.issue, t('containers.detail.held'))
+        const chip = (
+          <Chip
+            variant="blocked"
+            data-slot="item-issue"
+            data-reason={row.issue.reason_code}
+            data-held={issue.held || undefined}
+          >
+            {issue.chipText}
           </Chip>
-        ) : null,
+        )
+        if (issue.detail === null) return chip
+        return (
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            {chip}
+            <span data-slot="item-issue-detail" className="body-sm whitespace-normal text-ink">
+              {issue.detail}
+            </span>
+          </span>
+        )
+      },
     },
   ]
 

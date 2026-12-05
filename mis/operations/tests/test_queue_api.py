@@ -242,6 +242,7 @@ def test_dispatcher_reads_active_orders_in_queue_order(admin, three):
         "target_source": "MANUAL",
         "priority_reason": "Tạo lúc 09:00",
         "issue": None,
+        "held": False,
         "created_at": late["created_at"],
         "version": three["late"].version,
         "target_change": None,
@@ -294,6 +295,8 @@ def test_suspended_order_shows_the_hc_sentence(admin, actor, rtgs):
     assert item["status"] == "SUSPENDED"
     assert item["status_label"] == "Tạm dừng"
     assert item["issue"] == message
+    # Tạm dừng vì vi phạm HC: không "Bị giữ".
+    assert item["held"] is False
 
 
 def test_held_order_shows_held_reasons(admin, actor, rtgs):
@@ -311,6 +314,9 @@ def test_held_order_shows_held_reasons(admin, actor, rtgs):
     (item,) = admin.get(QUEUE).json()["items"]
 
     assert item["issue"] == "Chưa có VGM."
+    # Lệnh đã phát hành rồi tạm dừng vì container bị giữ cũng là "Bị giữ".
+    assert item["status"] == "SUSPENDED"
+    assert item["held"] is True
 
 
 def test_reshuffle_goes_before_the_order_it_serves(admin, actor, rtgs):
@@ -340,6 +346,21 @@ def test_release_blocked_load_shows_the_blocked_sentence(admin, actor, rtgs):
 
     assert item["status"] == "PLANNING"
     assert item["issue"] == NOT_CLEARED
+    assert item["held"] is True
+
+
+def test_order_blocked_by_another_code_is_not_held(admin, actor, rtgs):
+    """Story 6.5 phần B: `held` chỉ đúng với `blocked_reason` mã HELD; lệnh bị chặn vì
+    vi phạm HC hiện câu lý do mà không "Bị giữ"."""
+    order = load(actor, 1, "F6-20-1-1", NOW + timedelta(hours=2), vn(29, 9))
+    message = "Ô phía dưới không còn container."
+    blocked = Reason(code=ReasonCode.HC_2, params={"message": message})
+    WorkOrder.objects.filter(pk=order.id).update(blocked_reason=blocked.to_json())
+
+    (item,) = admin.get(QUEUE).json()["items"]
+
+    assert item["issue"] == message
+    assert item["held"] is False
 
 
 def test_load_without_a_vessel_visit_ranks_by_created_time(admin, actor, rtgs):

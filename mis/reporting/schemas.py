@@ -559,8 +559,9 @@ class LoadOrderOut(Schema):
     status_label: str = Field(description="Nhãn tiếng Việt của trạng thái.")
     held: bool = Field(
         description=(
-            "Lệnh chưa phát hành đang bị giữ (chờ container vào bãi hoặc đủ điều kiện "
-            "xếp); tự phát hành khi hết vướng nếu kế hoạch đã duyệt."
+            "Lệnh đang bị giữ vì container chưa đủ điều kiện: chưa phát hành mà bị giữ "
+            "(chờ container vào bãi hoặc đủ điều kiện xếp; tự phát hành khi hết vướng "
+            "nếu kế hoạch đã duyệt), hoặc đã phát hành rồi tạm dừng vì container bị giữ."
         ),
     )
     reasons: list[str] = Field(

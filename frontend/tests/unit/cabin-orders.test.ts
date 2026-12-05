@@ -328,11 +328,19 @@ describe('previewLine: dòng xem trước của lệnh kế tiếp', () => {
     assert.equal(previewLine(order(935, 'RELEASED', { target: null }), '—').target, '—')
   })
 
+  test('story 6.5 phần B: lệnh xếp tàu chưa có ô đích ghi "Làn xe · STS"; lệnh khác vẫn dấu gạch', () => {
+    const load = order(936, 'RELEASED', { kind: 'LOAD', kind_label: 'Xếp tàu', target: null })
+    assert.equal(previewLine(load, '—', { loadTarget: 'Làn xe · STS' }).target, 'Làn xe · STS')
+    assert.equal(previewLine(load, '—').target, '—')
+    const other = order(937, 'RELEASED', { target: null })
+    assert.equal(previewLine(other, '—', { loadTarget: 'Làn xe · STS' }).target, '—')
+  })
+
   test('story 4.7 phần B: có chữ chip-paused thì lệnh Tạm dừng mang chữ đó; trạng thái khác giữ nhãn máy chủ', () => {
     const paused = 'Tạm dừng · chờ Điều độ chọn ô mới'
-    assert.deepEqual(previewLine(order(933, 'SUSPENDED'), '—', paused).chip, { variant: 'paused', label: paused })
-    assert.deepEqual(previewLine(order(934, 'IN_PROGRESS'), '—', paused).chip, { variant: 'in-progress', label: 'Đang làm' })
-    assert.equal(previewLine(order(935), '—', paused).chip, null)
+    assert.deepEqual(previewLine(order(933, 'SUSPENDED'), '—', { pausedLabel: paused }).chip, { variant: 'paused', label: paused })
+    assert.deepEqual(previewLine(order(934, 'IN_PROGRESS'), '—', { pausedLabel: paused }).chip, { variant: 'in-progress', label: 'Đang làm' })
+    assert.equal(previewLine(order(935), '—', { pausedLabel: paused }).chip, null)
   })
 })
 
@@ -384,10 +392,10 @@ describe('story 5.6 phần B: dòng chuỗi đảo', () => {
 
   test('previewLine: lệnh đảo có chữ chuỗi thì chữ đó thay nhãn loại; lệnh khác giữ nhãn loại', () => {
     const reshuffle = order(942, 'RELEASED', { kind: 'RESHUFFLE', kind_label: 'Đảo chuyển', reshuffle: { ...chain, step: 2 } })
-    assert.equal(previewLine(reshuffle, '—', undefined, 'Đảo 2/2 cho L-0931').kind, 'Đảo 2/2 cho L-0931')
+    assert.equal(previewLine(reshuffle, '—', { chainLabel: 'Đảo 2/2 cho L-0931' }).kind, 'Đảo 2/2 cho L-0931')
     assert.equal(previewLine(reshuffle, '—').kind, 'Đảo chuyển')
-    assert.equal(previewLine(reshuffle, '—', undefined, null).kind, 'Đảo chuyển')
-    assert.equal(previewLine(order(932), '—', undefined, 'Đảo 2/2 cho L-0931').kind, 'Dời container')
+    assert.equal(previewLine(reshuffle, '—', { chainLabel: null }).kind, 'Đảo chuyển')
+    assert.equal(previewLine(order(932), '—', { chainLabel: 'Đảo 2/2 cho L-0931' }).kind, 'Dời container')
   })
 })
 

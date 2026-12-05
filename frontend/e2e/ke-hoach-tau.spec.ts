@@ -32,6 +32,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   x1: { forbidden: { heading: string } }
   reasonField: { label: string; missing: string }
   queue: { source: LabelMap; actions: LabelMap }
+  containers: { detail: { held: string } }
   yardBlock: {
     strip: { label: string }
     viewTable: string
@@ -586,6 +587,34 @@ test('kế hoạch dùng dự phòng: banner info đúng câu, thanh tóm tắt,
 
   // F5 có 5 ô đích, F6 có 1.
   await expect(page.getByRole('link', { name: vp.detail.viewOnMap, exact: true })).toHaveAttribute('href', '/bai/F5?ke-hoach=KH-000012')
+  await context.close()
+})
+
+test('story 6.5 phần B: dòng xếp tàu bị giữ (HELD) có chip "Bị giữ" và câu lý do cạnh chip; mã khác giữ câu trong chip', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const heldMessage = 'Container chưa vào bãi.'
+  const items = ITEMS.map((item) =>
+    item.id === 936 ? { ...item, issue: { reason_code: 'HELD', message: heldMessage } } : item,
+  )
+  await mockPlan(page, () => ({ json: detailJson({ items }) }))
+  await page.goto('/ke-hoach-tau/KH-000012')
+  await expect(heading(page)).toHaveText('KH-000012')
+
+  const held = itemRow(page, 'L-000936')
+  await expect(held).toContainText('Xếp tàu')
+  const chip = held.locator('[data-slot=item-issue]')
+  await expect(chip).toHaveText(common.containers.detail.held)
+  await expect(chip).toHaveAttribute('data-held', 'true')
+  await expect(chip).toHaveAttribute('data-reason', 'HELD')
+  await expect(chip).toHaveAttribute('data-variant', 'blocked')
+  await expect(held.locator('[data-slot=item-issue-detail]')).toHaveText(heldMessage)
+
+  // Mã khác (NO_FEASIBLE_SLOT): câu nằm trong chip như cũ, không có câu cạnh chip.
+  const noSlot = itemRow(page, 'L-000935')
+  await expect(noSlot.locator('[data-slot=item-issue]')).toHaveText('Không còn ô hợp lệ cho container')
+  await expect(noSlot.locator('[data-slot=item-issue-detail]')).toHaveCount(0)
   await context.close()
 })
 

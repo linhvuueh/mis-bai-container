@@ -50,6 +50,9 @@ from mis.operations.tests.plans import plan_orders
 from mis.operations.tests.test_cabin_api import act
 from mis.operations.tests.test_cabin_api import login
 from mis.operations.tests.test_cabin_api import started
+from mis.operations.tests.test_held_load_release import expected
+from mis.operations.tests.test_held_load_release import held_codes
+from mis.operations.tests.test_held_load_release import yard_in_done
 from mis.operations.tests.test_vessel_plan_actions import NEW_SLOT
 from mis.operations.tests.test_vessel_plan_actions import cancel
 from mis.operations.tests.test_vessel_plan_actions import discharge_rows
@@ -420,8 +423,9 @@ def test_io_a_manual_row_whose_support_was_freed_is_kept_with_hc_2(voyage, admin
 
 
 def test_io_a_plan_with_no_row_released_stays_pending(voyage, admin, rtg):
-    """Duyệt mà không lệnh nào phát hành: kế hoạch vẫn chờ duyệt (còn hủy được), vẫn
-    ghi lý do của dòng và nhật ký duyệt với trạng thái không đổi."""
+    """Duyệt mà không lệnh nào phát hành và không dòng ở lại nào bị giữ (ở đây vi phạm
+    HC-8): kế hoạch vẫn chờ duyệt (còn hủy được), vẫn ghi lý do của dòng và nhật ký
+    duyệt với trạng thái không đổi."""
     plan = pending_plan(voyage, 1)
     [row] = discharge_rows(plan)
     Container.objects.filter(pk=row.container_id).update(vgm_kg=40_000)
@@ -439,6 +443,41 @@ def test_io_a_plan_with_no_row_released_stays_pending(voyage, admin, rtg):
     assert entry.after["released_count"] == 0
     # Còn hủy được, nên claim giữ chỗ không bị kẹt.
     assert ok(cancel(admin, plan))["status"] == "CANCELLED"
+
+
+def test_io_an_all_load_plan_of_containers_not_in_yard_is_approved_and_auto_released(
+    voyage,
+    admin,
+):
+    """Story 6.5: danh sách xếp import trước khi container tới. Không dòng nào phát
+    hành được, nhưng mọi dòng ở lại vì bị giữ (`HELD`/`NOT_IN_YARD`): kế hoạch vẫn sang
+    `APPROVED`, để khi container hạ bãi xong lệnh xếp tự phát hành."""
+    source_rtg = create_equipment("RTG-05", blocks=("F5",))
+    first = expected(31, voyage, customs_status="CLEARED")
+    second = expected(32, voyage, customs_status="CLEARED")
+    plan = make_plan(voyage, [], load=[first, second])
+    assert plan.status == "PENDING_APPROVAL"
+
+    body = ok(approve(admin, plan))
+
+    assert (body["released_count"], body["kept_count"]) == (0, 2)
+    assert body["plan"]["status"] == "APPROVED"
+    for order in plan_orders(plan):
+        assert order.status == "PENDING_APPROVAL"
+        assert held_codes(order) == ["NOT_IN_YARD"]
+    [entry] = entries("VESSEL_PLAN_APPROVE", plan.pk)
+    assert entry.after["status"] == "APPROVED"
+    assert entry.after["released_count"] == 0
+
+    # Gate-in, RTG hạ bãi: lệnh xếp của container đó tự phát hành (kế hoạch đã duyệt).
+    yard_in_done(first)
+
+    load = WorkOrder.objects.get(container=first, kind="LOAD")
+    assert load.status == "RELEASED"
+    assert load.rtg_id == source_rtg.pk
+    other = WorkOrder.objects.get(container=second, kind="LOAD")
+    assert other.status == "PENDING_APPROVAL"
+    assert held_codes(other) == ["NOT_IN_YARD"]
 
 
 def test_io_a_row_whose_release_raises_is_kept_unchanged(

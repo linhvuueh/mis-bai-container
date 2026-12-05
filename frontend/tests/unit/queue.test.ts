@@ -89,6 +89,23 @@ describe('chip', () => {
     })
     assert.deepEqual(routeParts({ source: null, target: null }, '—'), { from: '—', to: '—' })
   })
+
+  test('story 6.5 phần B: lệnh xếp tàu không có ô đích thì đích là chữ "Làn xe · STS" (D5 và thẻ cabin)', () => {
+    const slot = (code: string) => ({ code, block_code: code.split('-')[0], bay: 1, row: 1, tier: 1 })
+    const lane = 'Làn xe · STS'
+    assert.deepEqual(routeParts({ kind: 'LOAD', source: slot('F6-20-1-1'), target: null }, '—', lane), {
+      from: 'F6-20-1-1',
+      to: lane,
+    })
+    // Không truyền chữ: dấu gạch.
+    assert.deepEqual(routeParts({ kind: 'LOAD', source: slot('F6-20-1-1'), target: null }, '—'), {
+      from: 'F6-20-1-1',
+      to: '—',
+    })
+    // Lệnh khác không có ô đích vẫn là dấu gạch; lệnh LOAD có ô đích (không xảy ra) giữ mã ô.
+    assert.equal(routeParts({ kind: 'TRANSFER', source: null, target: null }, '—', lane).to, '—')
+    assert.equal(routeParts({ kind: 'LOAD', source: null, target: slot('F6-12-3-1') }, '—', lane).to, 'F6-12-3-1')
+  })
 })
 
 describe('diffQueue', () => {

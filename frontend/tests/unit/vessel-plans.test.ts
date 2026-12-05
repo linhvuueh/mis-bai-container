@@ -24,6 +24,7 @@ import {
   isPlanHighlightable,
   isPlanItemGone,
   isRecomputeRow,
+  issueDisplay,
   keepEditableDrafts,
   mapBlock,
   missingReasonCount,
@@ -488,5 +489,32 @@ describe('nhãn nhật ký của story 6.3', () => {
 
   test('story 6.4: nhãn duyệt kế hoạch', () => {
     assert.equal(text('audit.actions.VESSEL_PLAN_APPROVE'), 'Duyệt kế hoạch tàu')
+  })
+})
+
+describe('story 6.5 phần B: cột "Vấn đề" của dòng bị giữ', () => {
+  test('HELD: chip "Bị giữ", câu lý do cạnh chip', () => {
+    const held = text('containers.detail.held')
+    assert.equal(held, 'Bị giữ')
+    assert.deepEqual(issueDisplay({ reason_code: 'HELD', message: 'Container chưa vào bãi.' }, held), {
+      held: true,
+      chipText: 'Bị giữ',
+      detail: 'Container chưa vào bãi.',
+    })
+  })
+
+  test('mã khác: câu của máy chủ trong chip như cũ, không câu cạnh chip', () => {
+    assert.deepEqual(issueDisplay({ reason_code: 'NO_FEASIBLE_SLOT', message: 'Không còn ô hợp lệ cho container' }, 'Bị giữ'), {
+      held: false,
+      chipText: 'Không còn ô hợp lệ cho container',
+      detail: null,
+    })
+    assert.equal(issueDisplay({ reason_code: 'HC_2', message: 'Ô phía dưới trống.' }, 'Bị giữ').held, false)
+  })
+
+  test('HELD mà câu rỗng hay chỉ khoảng trắng: không có câu cạnh chip', () => {
+    assert.equal(issueDisplay({ reason_code: 'HELD', message: '' }, 'Bị giữ').detail, null)
+    assert.equal(issueDisplay({ reason_code: 'HELD', message: '   ' }, 'Bị giữ').detail, null)
+    assert.equal(issueDisplay({ reason_code: 'HELD', message: ' Chưa thông quan. ' }, 'Bị giữ').detail, 'Chưa thông quan.')
   })
 })

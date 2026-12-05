@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import type { TFunction } from 'i18next'
 
 import type { ContainerEventOut, ContainerVisitOut, SlotSchema } from '../../src/client/types.gen.ts'
-import { removedByCorrection, timelineOf } from '../../src/features/containers/rules.ts'
+import { loadOrderBlock, removedByCorrection, timelineOf } from '../../src/features/containers/rules.ts'
 
 // D7 · Container (story 2.9, story 4.9 phần B): dòng thời gian của một lượt. Sự kiện REMOVE do sửa tồn bãi
 // (nguồn CORRECTION) ghi "Gỡ khỏi bãi", và lượt đó không có mốc "Ra cổng"; lượt rời qua cổng thường vẫn có.
@@ -179,5 +179,52 @@ describe('removedByCorrection', () => {
   test('chỉ xét REMOVE cuối: dời do sửa tồn bãi rồi rời bằng lệnh thì không', () => {
     const moved = event(2, { kind: 'MOVE', cause: 'CORRECTION', src: slot('F5-31-2-3'), dst: slot('F6-12-3-1') })
     assert.equal(removedByCorrection(visit([PLACED, moved, event(3, { kind: 'REMOVE', cause: 'ORDER', exit_via: 'TRUCK' })])), false)
+  })
+})
+
+describe('story 6.5 phần B: khối "Lệnh xếp tàu"', () => {
+  test('lệnh xếp bị giữ: mã, trạng thái, bị giữ và các câu lý do', () => {
+    const block = loadOrderBlock({
+      load_order: {
+        code: 'L-0931',
+        status: 'PENDING_APPROVAL',
+        status_label: 'Chờ duyệt',
+        held: true,
+        reasons: ['Container chưa vào bãi.', 'Chưa thông quan.'],
+      },
+    })
+    assert.deepEqual(block, {
+      code: 'L-0931',
+      statusLabel: 'Chờ duyệt',
+      held: true,
+      reasons: ['Container chưa vào bãi.', 'Chưa thông quan.'],
+    })
+  })
+
+  test('đã phát hành rồi tạm dừng vì container bị giữ: máy chủ trả held, khối có chip và câu', () => {
+    const block = loadOrderBlock({
+      load_order: {
+        code: 'L-0931',
+        status: 'SUSPENDED',
+        status_label: 'Tạm dừng',
+        held: true,
+        reasons: ['Chưa đủ điều kiện qua khu vực giám sát.'],
+      },
+    })
+    assert.equal(block?.held, true)
+    assert.deepEqual(block?.reasons, ['Chưa đủ điều kiện qua khu vực giám sát.'])
+  })
+
+  test('đã phát hành, chưa tạm dừng: không bị giữ (không chip), không lý do', () => {
+    const block = loadOrderBlock({
+      load_order: { code: 'L-0931', status: 'RELEASED', status_label: 'Đã phát hành', held: false, reasons: [] },
+    })
+    assert.equal(block?.held, false)
+    assert.deepEqual(block?.reasons, [])
+  })
+
+  test('null hay thiếu: không khối', () => {
+    assert.equal(loadOrderBlock({ load_order: null }), null)
+    assert.equal(loadOrderBlock({}), null)
   })
 })

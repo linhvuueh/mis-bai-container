@@ -41,6 +41,10 @@ import { cn } from '@/lib/utils'
 // không bao giờ trả cả hai cho cùng một lệnh. Dòng xem trước của lệnh đảo nhận chữ qua `chainLineOf`: chữ đó
 // thay nhãn loại ("Đảo 2/2 cho L-0931 · L-0941 · …"); lệnh khác giữ nhãn loại.
 //
+// Xếp tàu (story 6.5 phần B; UX-DR19): lệnh `LOAD` không có ô đích trong bãi, nên "Đến" ghi "Làn xe · STS"
+// (`queue.loadTarget`, chung với D5; cả ở dòng xem trước) thay cho "—": container đi từ ô trong bãi ra làn xe tới STS.
+// Chưa có dữ liệu STS thật; khi có thì dòng cuối hiện `sts` riêng. Chip cut-off như mọi lệnh có `cut_off`.
+//
 // Nhãn loại, nhãn trạng thái, dòng lý do và câu sự cố là chữ của máy chủ.
 
 /** Mã định danh trong dòng chữ hiện trường: JetBrains Mono theo cỡ của dòng (`mono-id` 13px nhỏ hơn
@@ -93,7 +97,7 @@ function OrderCard({ order, now, warningHours, newIds, ack, chainLine, className
   const headingId = useId()
   const chainId = useId()
   const dash = t('queue.dash')
-  const { from, to } = routeParts(order, dash)
+  const { from, to } = routeParts(order, dash, t('queue.loadTarget'))
   const change = targetChangeLine(order, dash)
   const source = sourceChip(order.target_source)
   const cutoff =
@@ -243,6 +247,7 @@ function OrderPreviewList({ orders, newIds, chainLineOf, className }: OrderPrevi
   if (orders.length === 0) return null
   const dash = t('queue.dash')
   const paused = t('cabin.incident.paused')
+  const loadTarget = t('queue.loadTarget')
 
   return (
     <section aria-labelledby={headingId} data-slot="order-next" className={cn('flex min-w-0 flex-col', className)}>
@@ -251,7 +256,7 @@ function OrderPreviewList({ orders, newIds, chainLineOf, className }: OrderPrevi
       </h2>
       <ul className="flex flex-col">
         {orders.map((order) => {
-          const line = previewLine(order, dash, paused, chainLineOf?.(order))
+          const line = previewLine(order, dash, { pausedLabel: paused, chainLabel: chainLineOf?.(order), loadTarget })
           const isNew = newIds?.includes(order.id) ?? false
           const changed = targetChangeLine(order, dash) !== null
           return (

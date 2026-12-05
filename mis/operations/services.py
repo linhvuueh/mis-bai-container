@@ -3291,7 +3291,7 @@ def load_order_summaries(container_ids: Iterable[int]) -> dict[int, LoadOrderSum
             code=order.code,
             status=status,
             status_label=status.label,
-            held=blocked is not None and blocked.code is order_rules.ReasonCode.HELD,
+            held=order_rules.is_held(status, blocked, suspended),
             reasons=tuple(queue_rules.reason_sentences(blocked, suspended)),
         )
     return result
@@ -3338,6 +3338,8 @@ class QueueRow:
     # trả).
     rtg_pinned: bool = False
     target_change: TargetChange | None = None
+    # Story 6.5 phần B: lệnh bị giữ (`order_rules.is_held`; D5 hiện chip "Bị giữ").
+    held: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -3449,6 +3451,8 @@ def _queue_rows(
         label = labels[order.container_id]
         block = blocks.get(order.target_block_id)
         rtg = rtgs.get(order.rtg_id) if order.rtg_id is not None else None
+        blocked = order_rules.blocked_from_json(order.blocked_reason)
+        suspended = order_rules.reasons_from_json(order.suspend_reasons)
         rows.append(
             QueueRow(
                 id=order.pk,
@@ -3473,10 +3477,8 @@ def _queue_rows(
                     else order_rules.TargetSource(order.target_source)
                 ),
                 priority_reason=entry.reason,
-                issue=queue_rules.issue_text(
-                    order_rules.blocked_from_json(order.blocked_reason),
-                    order_rules.reasons_from_json(order.suspend_reasons),
-                ),
+                issue=queue_rules.issue_text(blocked, suspended),
+                held=order_rules.is_held(status, blocked, suspended),
                 created_at=order.created_at,
                 version=order.version,
                 cut_off=entry.item.cut_off,
@@ -8008,6 +8010,17 @@ def _kept_entries(errors: Mapping[int, str | None]) -> list[dict[str, object]]:
     return entries
 
 
+def _any_held(kept: Mapping[int, str | None]) -> bool:
+    """Có dòng ở lại (không lỗi) mang `blocked_reason` mã `HELD` không."""
+    held = order_rules.ReasonCode.HELD.value
+    return any(
+        (order.blocked_reason or {}).get("code") == held
+        for order in WorkOrder.objects.filter(
+            pk__in=[row_id for row_id, error in kept.items() if error is None],
+        )
+    )
+
+
 def approve_plan_core(actor: Actor, code: str) -> PlanApproval:
     """Duyệt kế hoạch tàu (hàm lõi; POST /api/vessel-plans/{code}/approve). Không cần lý
     do. Gọi lại trên kế hoạch `APPROVED` thì phát hành tiếp các dòng còn lại (sau khi
@@ -8023,9 +8036,12 @@ def approve_plan_core(actor: Actor, code: str) -> PlanApproval:
        mỗi dòng qua `_approve_row`: phát hành (`release_core`: RTG theo block làm việc,
        claim `RESERVED` giữ nguyên) hoặc ở lại kèm lý do (dòng tựa lên dòng ở lại:
        `CASCADE`).
-    4. Kế hoạch `PENDING_APPROVAL → APPROVED` khi có ít nhất một lệnh phát hành; không
-       lệnh nào phát hành thì giữ `PENDING_APPROVAL` (còn hủy, tính lại được). Đã
-       `APPROVED` thì giữ. `updated_at`.
+    4. Kế hoạch `PENDING_APPROVAL → APPROVED` khi có ít nhất một lệnh phát hành, hoặc
+       có ít nhất một dòng ở lại vì bị giữ (`blocked_reason` mã `HELD`, vd. lệnh xếp
+       của container chưa vào bãi hay chưa đủ điều kiện xếp; story 6.5: lệnh đó chỉ tự
+       phát hành khi kế hoạch đã `APPROVED`). Không lệnh nào phát hành và không dòng ở
+       lại nào bị giữ (chỉ thiếu ô, vi phạm HC, …) thì giữ `PENDING_APPROVAL` (còn hủy,
+       tính lại được). Đã `APPROVED` thì giữ. `updated_at`.
     5. Nhật ký `VESSEL_PLAN_APPROVE` (người gọi): trạng thái trước/sau, số lệnh phát
        hành, số dòng ở lại và danh sách dòng ở lại (`_kept_entries`: mã lý do, hay mã
        lỗi khi `release_core` ném lỗi). Ghi cả khi không lệnh nào phát hành.
@@ -8051,7 +8067,11 @@ def approve_plan_core(actor: Actor, code: str) -> PlanApproval:
         if not released_row:
             kept[order.pk] = error
     released = len(rows) - len(kept)
-    final = approved if released or status is approved else status
+    final = (
+        approved
+        if released or status is approved or _any_held(kept)
+        else status
+    )
     plan.status = final.value
     plan.updated_at = timezone.now()
     plan.save(update_fields=["status", "updated_at"])
