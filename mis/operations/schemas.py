@@ -35,6 +35,7 @@ from mis.common.rules.slot import MAX_NUMBER
 from mis.common.rules.slot import MIN_NUMBER
 from mis.common.schemas import SlotSchema
 from mis.operations.rules.inventory_correction import CorrectionKind
+from mis.operations.rules.vessel_plan import PlanStatus
 from mis.operations.rules.work_order import AttentionAction
 from mis.operations.rules.work_order import AttentionKind
 from mis.operations.rules.work_order import CabinOutcome
@@ -1037,3 +1038,106 @@ class InventoryCorrectionOut(Schema):
             "(chạy tiếp nếu không còn lý do khác)."
         ),
     )
+
+
+# ---------------------------------------------------------------------------
+# Kế hoạch tàu D3 (story 6.2 phần A).
+# ---------------------------------------------------------------------------
+
+
+class VesselPlanListQuery(Schema):
+    """Tham số query của `GET /api/vessel-plans`."""
+
+    status: PlanStatus | None = Field(
+        None,
+        description="Lọc theo trạng thái kế hoạch; rỗng: mọi trạng thái.",
+    )
+    limit: int = Field(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT)
+    offset: int = Field(0, ge=0, le=MAX_OFFSET)
+
+
+class VesselPlanRowOut(Schema):
+    """Một kế hoạch tàu của danh sách D3."""
+
+    code: str = Field(description="Mã kế hoạch, vd. KH-000012.")
+    vessel_visit_id: int = Field(description="Id chuyến của kế hoạch.")
+    visit_code: str = Field(
+        description="Mã chuyến cho người đọc, vd. `MSC ANNA / 245N`.",
+    )
+    status: PlanStatus
+    status_label: str = Field(description='Nhãn trạng thái, vd. "Chờ duyệt".')
+    order_count: int = Field(description="Số lệnh chưa hủy của kế hoạch.")
+    discharge_count: int = Field(description="Số lệnh dỡ chưa hủy.")
+    load_count: int = Field(description="Số lệnh xếp chưa hủy.")
+    created_at: dt.datetime
+
+
+class VesselPlanPageOut(Schema):
+    """Một trang kế hoạch tàu, mới nhất trước."""
+
+    items: list[VesselPlanRowOut]
+    count: int = Field(description="Tổng số kế hoạch (sau lọc), mọi trang.")
+
+
+class VesselPlanIssueOut(Schema):
+    """Vấn đề của một dòng kế hoạch (lý do lệnh bị chặn)."""
+
+    reason_code: ReasonCode
+    message: str = Field(
+        description='Câu tiếng Việt, vd. "Không còn ô hợp lệ cho container".',
+    )
+
+
+class VesselPlanItemOut(Schema):
+    """Một lệnh chưa hủy của kế hoạch, theo thứ tự kế hoạch (thứ tự file)."""
+
+    id: int
+    code: str = Field(description="Mã lệnh, vd. L-0931.")
+    kind: OrderKind
+    kind_label: str = Field(description='Nhãn loại lệnh, vd. "Dỡ tàu".')
+    container: WorkOrderContainerOut
+    status: OrderStatus
+    status_label: str = Field(description='Nhãn trạng thái lệnh, vd. "Chờ duyệt".')
+    target: SlotSchema | None = Field(
+        description="Ô đích (lệnh dỡ); chưa có ô hoặc lệnh xếp thì null.",
+    )
+    target_source: TargetSource | None = Field(
+        description=(
+            "Nguồn ô đích: SUGGESTION (bộ tối ưu, MIP), FALLBACK (luật dự phòng), "
+            "MANUAL (sửa tay); null khi không có ô đích."
+        ),
+    )
+    issue: VesselPlanIssueOut | None = Field(
+        description=(
+            "Vấn đề của dòng (vd. không còn ô hợp lệ, container bị giữ); không có thì "
+            "null."
+        ),
+    )
+
+
+class VesselPlanSummaryOut(Schema):
+    """Thanh tóm tắt của kế hoạch."""
+
+    order_count: int = Field(description="Số lệnh chưa hủy.")
+    edited_count: int = Field(description="Số dòng sửa tay (nguồn MANUAL).")
+    fallback_count: int = Field(description="Số dòng theo luật dự phòng (FALLBACK).")
+    warning_count: int = Field(description="Số lệnh chưa hủy có vấn đề (`issue`).")
+
+
+class VesselPlanDetailOut(VesselPlanRowOut):
+    """Chi tiết kế hoạch tàu: phần đầu như dòng danh sách, kèm tóm tắt và các lệnh."""
+
+    job_deadline: dt.datetime | None = Field(
+        description=(
+            "Hạn của job gợi ý vị trí hiện hành khi kế hoạch đang COMPUTING; trạng "
+            "thái khác: null."
+        ),
+    )
+    fallback_used: bool = Field(
+        description=(
+            "Kế hoạch dùng luật dự phòng: job hiện hành đã áp dụng và kết thúc ở "
+            "EXPIRED hoặc FAILED."
+        ),
+    )
+    summary: VesselPlanSummaryOut
+    items: list[VesselPlanItemOut]

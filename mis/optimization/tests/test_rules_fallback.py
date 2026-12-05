@@ -463,3 +463,52 @@ def test_plan_reshuffle_skips_an_avoided_slot():
     )
 
     assert plan == chain((2, "F5-31-2-2", "F5-31-3-1"))
+
+
+# ---------------------------------------------------------------------------
+# Cộng dồn một lô (story 6.2 phần A): `reserve_in`.
+# ---------------------------------------------------------------------------
+
+
+def test_reserve_in_adds_a_reserved_claim_above_every_seq_without_touching_input():
+    container = gp(2)
+    projection = yard([reserved("F1-1-1-1", gp(1), seq=41)])
+
+    after = fallback.reserve_in(projection, container, S("F1-1-1-2"))
+
+    claim = after.claims[S("F1-1-1-2")]
+    assert claim.kind is hc.ClaimKind.RESERVED
+    assert claim.container == container
+    assert claim.seq == 42  # noqa: PLR2004
+    assert S("F1-1-1-2") not in projection.claims
+    # Claim giữ chỗ mới tựa lên claim giữ chỗ cũ (seq lớn hơn): đạt HC-2.
+    assert hc.existing_violations(after, max_vgm_kg=MAX_VGM_KG) == {}
+
+
+def test_reserve_in_refuses_a_slot_that_already_has_a_claim():
+    projection = yard([occupied("F1-1-1-1", gp(1))])
+
+    with pytest.raises(ValueError, match="HC-1"):
+        fallback.reserve_in(projection, gp(2), S("F1-1-1-1"))
+
+
+def test_a_batch_in_order_never_gets_the_same_slot_twice():
+    """Ô của container trước cộng vào bãi trước khi tính container sau: mỗi container
+    một ô khác nhau, và mọi ô vẫn đạt HC trên bãi đã cộng dồn."""
+    voyage = 7
+    batch = [gp(container_id, IMPORT) for container_id in range(1, 6)]
+    visits = {container.container_id: voyage for container in batch}
+    projection = yard()
+    slots = []
+    for container in batch:
+        slot = suggest(projection, container, visit=voyage, visits=visits)
+        assert slot is not None
+        assert_passes_check(projection, container, slot)
+        slots.append(slot)
+        projection = fallback.reserve_in(projection, container, slot)
+
+    assert len(set(slots)) == len(batch)
+    # Không cộng dồn thì mọi container cùng nhận ô đầu tiên.
+    assert {suggest(yard(), container) for container in batch} == {S("F7-1-1-1")}
+    # Cùng chuyến: các container sau vào cùng bay với container đầu.
+    assert {(slot.block_code, slot.bay) for slot in slots} == {("F7", 1)}

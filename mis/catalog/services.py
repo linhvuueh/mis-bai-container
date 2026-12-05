@@ -1012,6 +1012,21 @@ def vessel_cutoffs(visit_ids: Iterable[int]) -> dict[int, datetime]:
     )
 
 
+def vessel_visit_codes(visit_ids: Iterable[int]) -> dict[int, str]:
+    """Mã chuyến cho người đọc (`MSC ANNA / 245N`, `visit_rules.visit_code`) theo id
+    chuyến (id không có thì không có khóa). Một câu SQL `values_list`, không có id nào
+    thì không truy vấn. Chỉ đọc; `operations` dùng cho kế hoạch tàu (story 6.2)."""
+    ids = sorted(set(visit_ids))
+    if not ids:
+        return {}
+    rows = (
+        VesselVisit.objects.filter(pk__in=ids)
+        .order_by()
+        .values_list("pk", "vessel_name", "voyage_no")
+    )
+    return {pk: visit_rules.visit_code(name, voyage) for pk, name, voyage in rows}
+
+
 def vessel_visit_taken(
     vessel_name: str,
     voyage_no: str,

@@ -29,3 +29,12 @@ class OperationsConfig(AppConfig):
                 apply=services.apply_job,
             ),
         )
+        # Story 6.2 phần A: job `VESSEL_BATCH` của kế hoạch tàu, qua
+        # `operations.services.apply_vessel_plan_job`.
+        realtime.register(
+            SubjectKind.VESSEL_PLAN,
+            realtime.Applier(
+                containers=services.vessel_plan_containers,
+                apply=services.apply_vessel_plan_job,
+            ),
+        )

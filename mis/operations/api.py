@@ -56,6 +56,9 @@ from mis.operations.schemas import TransferSlotCheckQuery
 from mis.operations.schemas import TransferSlotOut
 from mis.operations.schemas import TransferSlotsOut
 from mis.operations.schemas import TransferSlotsQuery
+from mis.operations.schemas import VesselPlanDetailOut
+from mis.operations.schemas import VesselPlanListQuery
+from mis.operations.schemas import VesselPlanPageOut
 from mis.operations.schemas import VesselVisitCreateIn
 from mis.operations.schemas import VesselVisitIdPath
 from mis.operations.schemas import VesselVisitListQuery
@@ -949,3 +952,41 @@ def correct_inventory(
         reason=payload.reason,
     )
     return Status(reply.status, reply.body)
+
+
+# ---------------------------------------------------------------------------
+# Kế hoạch tàu D3 (FR-14, AD-13; story 6.2 phần A): danh sách và chi tiết, chỉ Điều
+# độ/Quản trị (ma trận quyền). Sửa dòng, tính lại, hủy, duyệt ở story 6.3/6.4.
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/vessel-plans",
+    response=VesselPlanPageOut,
+    operation_id="list_vessel_plans",
+    tags=["vessel-plans"],
+)
+def list_vessel_plans(request, query: Query[VesselPlanListQuery]):
+    """Kế hoạch tàu, mới nhất trước; lọc tùy chọn theo `status`; phân trang
+    `limit`/`offset`. Mỗi dòng có mã, chuyến, trạng thái và số lệnh chưa hủy (tổng, dỡ,
+    xếp). Chỉ đọc; poll (`X-MIS-Poll: 1`) không gia hạn phiên."""
+    return services.list_vessel_plans(
+        status=query.status,
+        limit=query.limit,
+        offset=query.offset,
+    )
+
+
+@router.get(
+    "/vessel-plans/{code}",
+    response=VesselPlanDetailOut,
+    operation_id="get_vessel_plan",
+    tags=["vessel-plans"],
+)
+def get_vessel_plan(request, code: str):
+    """Chi tiết một kế hoạch tàu theo mã `KH-` (nhận chữ thường): phần đầu như dòng danh
+    sách, hạn của job gợi ý vị trí khi đang COMPUTING, đã dùng luật dự phòng chưa, thanh
+    tóm tắt (số lệnh, số dòng sửa tay, số dòng dự phòng, số cảnh báo) và mọi lệnh chưa
+    hủy theo thứ tự kế hoạch (ô đích, nguồn ô, vấn đề). Không có kế hoạch: 404
+    NOT_FOUND. Chỉ đọc; poll (`X-MIS-Poll: 1`) không gia hạn phiên."""
+    return services.get_vessel_plan(code)

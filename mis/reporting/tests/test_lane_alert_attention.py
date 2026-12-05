@@ -84,7 +84,7 @@ def test_io_lane_items_and_alert_items(role):
 
     assert response.status_code == HTTPStatus.OK, response.content
     payload = response.json()
-    assert set(payload) == {"lane_items", "alert_items"}
+    assert set(payload) == {"lane_items", "alert_items", "plan_items"}
     [lane_item] = payload["lane_items"]
     assert set(lane_item) == LANE_FIELDS
     number = TruckVisit.objects.get(code=code).transaction.container.number
@@ -149,7 +149,7 @@ def test_out_lane_pickup_not_done_item_has_its_direction_and_order():
 def test_empty_when_nothing_needs_attention():
     payload = client_for(Role.MANAGER).get(URL).json()
 
-    assert payload == {"lane_items": [], "alert_items": []}
+    assert payload == {"lane_items": [], "alert_items": [], "plan_items": []}
 
 
 @pytest.mark.parametrize("role", [Role.CUSTOMER, Role.GATE, Role.RTG_OPERATOR])

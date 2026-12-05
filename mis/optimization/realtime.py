@@ -23,9 +23,9 @@ sau nhận lại khi quyền áp dụng hết hạn.
 `worker-realtime` không bao giờ nhận BackgroundTask (việc của `worker-tasks`).
 
 Bảng điều phối theo `subject_kind`: module chủ thể đăng ký một `Applier` lúc khởi động
-(`register`, trong `AppConfig.ready()`): `operations` đăng ký `ORDER`; `GATE_ORDER`
-(story 5.4) và `VESSEL_PLAN` (story 6.2) gắn sau. `optimization` không import
-`operations` hay `gate` (AD-4): chiều gọi đi qua bảng này.
+(`register`, trong `AppConfig.ready()`): `operations` đăng ký `ORDER` và `VESSEL_PLAN`
+(story 6.2); `GATE_ORDER` (story 5.4) đăng ký qua `operations` từ `gate`.
+`optimization` không import `operations` hay `gate` (AD-4): chiều gọi đi qua bảng này.
 """
 
 from __future__ import annotations

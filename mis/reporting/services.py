@@ -31,6 +31,7 @@ from mis.audit.rules.events import EventSlot
 from mis.catalog import services as catalog_services
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
+from mis.common.permissions import allowed
 from mis.common.permissions import permissions_for
 from mis.common.roles import Role
 from mis.common.rules.slot import Slot
@@ -57,6 +58,7 @@ if TYPE_CHECKING:
 
     from mis.catalog.rules.layout import BlockDirection
     from mis.catalog.rules.layout import SpecialZone
+    from mis.common.actors import Actor
     from mis.containers.rules.eligibility import HoldReason
     from mis.containers.rules.facts import CargoKind
     from mis.containers.rules.visit import CustomsStatus
@@ -667,20 +669,52 @@ class AlertAttentionItem:
 
 
 @dataclass(frozen=True, slots=True)
+class PlanAttentionItem:
+    """Một kế hoạch tàu chờ duyệt cho D1 (story 6.2 phần A): mã `KH-`, mã chuyến, số
+    lệnh chưa hủy, lúc sửa gần nhất (vào `PENDING_APPROVAL`)."""
+
+    code: str
+    visit_code: str
+    order_count: int
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class LaneAndAlertAttention:
     lane_items: list[gate_services.LaneAttemptView]
     alert_items: list[AlertAttentionItem]
+    plan_items: list[PlanAttentionItem]
 
 
-def list_lane_and_alert_attention() -> LaneAndAlertAttention:
+# Vai trò nhận mục "Kế hoạch chờ duyệt": vai trò được mở D3 (dòng `list_vessel_plans`
+# của ma trận quyền); Quản lý nhận danh sách rỗng.
+PLAN_ATTENTION_OPERATION = "list_vessel_plans"
+
+
+def list_lane_and_alert_attention(actor: Actor) -> LaneAndAlertAttention:
     """Mục "Cần xử lý" của D1 ngoài lệnh (GET /api/attention/lane-and-alerts): mọi lần
-    thử ở làn còn mở (`gate.services.list_open_lane_attempts`, mọi làn, không lọc ca)
-    và mọi cảnh báo mở (`containers.services.list_open_alerts`), mỗi nhóm cũ nhất
-    trước. Chỉ đọc, trong một snapshot."""
+    thử ở làn còn mở (`gate.services.list_open_lane_attempts`, mọi làn, không lọc ca),
+    mọi cảnh báo mở (`containers.services.list_open_alerts`), mỗi nhóm cũ nhất trước,
+    và kế hoạch tàu chờ duyệt (`operations.services.pending_approval_plans`, chờ lâu
+    nhất trước; story 6.2). Chỉ vai trò được mở D3 (ma trận quyền, Điều độ/Quản trị)
+    nhận kế hoạch (vai trò đọc lại từ `identity`); vai trò khác nhận danh sách rỗng.
+    Chỉ đọc, trong một snapshot."""
+    brief = identity_services.user_brief(actor.id)
+    sees_plans = brief is not None and allowed(PLAN_ATTENTION_OPERATION, brief.role)
     with _snapshot():
         lanes = gate_services.list_open_lane_attempts()
         alerts = containers_services.list_open_alerts()
+        plans = operations_services.pending_approval_plans() if sees_plans else []
     return LaneAndAlertAttention(
+        plan_items=[
+            PlanAttentionItem(
+                code=plan.code,
+                visit_code=plan.visit_code,
+                order_count=plan.order_count,
+                updated_at=plan.updated_at,
+            )
+            for plan in plans
+        ],
         lane_items=lanes,
         alert_items=[
             AlertAttentionItem(

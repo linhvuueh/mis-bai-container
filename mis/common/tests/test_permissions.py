@@ -226,6 +226,8 @@ def test_current_rows():
             {Role.DISPATCHER_ADMIN, Role.MANAGER},
         ),
         "get_truck_visit_monitor": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "list_vessel_plans": frozenset({Role.DISPATCHER_ADMIN}),
+        "get_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -936,6 +938,15 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "get_truck_visit_monitor": (
         "get",
         "/api/truck-visits/LX-999999/monitor",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    # Kế hoạch tàu D3 (story 6.2 phần A). Danh sách: 200 (chỉ đọc). Chi tiết của mã
+    # không có: 404.
+    "list_vessel_plans": ("get", "/api/vessel-plans", None, HTTPStatus.OK),
+    "get_vessel_plan": (
+        "get",
+        "/api/vessel-plans/KH-999999",
         None,
         HTTPStatus.NOT_FOUND,
     ),

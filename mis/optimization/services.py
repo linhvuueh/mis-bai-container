@@ -28,6 +28,8 @@ Gợi ý vị trí (`PlacementSuggestion`):
   không khóa), gọi luật dự phòng (`rules/fallback.py`), ghi một gợi ý `FALLBACK`; không
   còn ô thì None, không ghi gì. Gợi ý không giữ ô: giữ ô (`yard.reserve`, phần B) kiểm
   lại HC trong khóa block.
+- `FallbackBatch` (story 6.2 phần A): gợi ý dự phòng cộng dồn cho một lô container theo
+  thứ tự, bãi dự kiến đọc một lần (job `VESSEL_BATCH` của kế hoạch tàu).
 
 Áp dụng job (story 5.2 phần B; vòng `worker-realtime` ở `realtime.py`, service điều
 phối theo `subject_kind` gọi các hàm khóa và ghi):
@@ -552,6 +554,77 @@ def suggest_fallback(
     job_id: int | None = None,
 ) -> Suggestion | None:
     return suggest_fallback_core(container_id, job_id=job_id)
+
+
+class FallbackBatch:
+    """Gợi ý dự phòng cộng dồn cho một lô container theo thứ tự (story 6.2 phần A: áp
+    dụng job `VESSEL_BATCH` của kế hoạch tàu; `operations` điều phối).
+
+    Đọc bãi dự kiến cả bãi (`yard.services.projected_yard()`, không khóa) một lần lúc
+    tạo, cùng dữ kiện HC của các container của lô và chuyến tàu của mọi container có
+    claim. Rồi với từng container:
+    - `suggest(container_id)`: ô của luật dự phòng (`rules.fallback.suggest_slot`) trên
+      bãi trong bộ nhớ, ghi một PlacementSuggestion `FALLBACK` gắn job như
+      `suggest_fallback_core` (hàm lõi: trong transaction). Không còn ô: None, không ghi
+      gì. Container không thuộc lô: `NOT_FOUND`;
+    - `accept(container_id, slot)`: ô đã giữ được (dự phòng hay MIP) cộng vào bãi trong
+      bộ nhớ (`rules.fallback.reserve_in`), để container sau thấy ô của container trước.
+      Ô đã có claim trong bộ nhớ, hay nằm ngoài bố cục đã đọc (bãi đã cũ), thì đọc lại
+      cả bãi;
+    - `refresh()`: đọc lại cả bãi (gồm các claim chính transaction vừa ghi), dùng khi ô
+      dự phòng bị từ chối lúc giữ trong khóa.
+    Bãi trong bộ nhớ chỉ để chọn ứng viên: `yard.reserve` vẫn kiểm HC trong khóa block.
+    Không đọc lại cả bãi cho từng container (O(N lần cả bãi) dễ vượt quyền áp dụng)."""
+
+    def __init__(self, container_ids: Iterable[int], *, job_id: int | None) -> None:
+        self._ids = tuple(dict.fromkeys(container_ids))
+        self._job_id = job_id
+        self._facts = containers_services.hc_facts_for(self._ids)
+        self._load()
+
+    def _load(self) -> None:
+        self._projection = yard_services.projected_yard()
+        claim_ids = {
+            claim.container.container_id for claim in self._projection.claims.values()
+        }
+        self._visits = containers_services.vessel_visit_ids({*self._ids, *claim_ids})
+
+    def suggest(self, container_id: int) -> Suggestion | None:
+        require_transaction()
+        facts = self._facts.get(container_id)
+        if facts is None:
+            raise DomainError(ErrorCode.NOT_FOUND)
+        slot = fallback_rules.suggest_slot(
+            self._projection,
+            facts,
+            vessel_visit_id=self._visits.get(container_id),
+            vessel_visits=self._visits,
+            max_vgm_kg=settings.MIS_MAX_VGM_KG,
+        )
+        if slot is None:
+            return None
+        return record_suggestion_core(
+            container_id,
+            slot,
+            SuggestionSource.FALLBACK,
+            job_id=self._job_id,
+        )
+
+    def accept(self, container_id: int, slot: Slot) -> None:
+        facts = self._facts.get(container_id)
+        if facts is None:
+            raise DomainError(ErrorCode.NOT_FOUND)
+        if slot in self._projection.claims:
+            self._load()
+            return
+        try:
+            self._projection = fallback_rules.reserve_in(self._projection, facts, slot)
+        except ValueError:
+            # Bãi trong bộ nhớ đã cũ (ô ngoài bố cục đã đọc): đọc lại, gồm ô vừa giữ.
+            self._load()
+
+    def refresh(self) -> None:
+        self._load()
 
 
 def _suggestion(row: PlacementSuggestion) -> Suggestion:

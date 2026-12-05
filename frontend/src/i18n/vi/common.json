@@ -429,6 +429,7 @@
       "VESSEL_VISIT_CREATE": "Thêm chuyến",
       "VESSEL_VISIT_UPDATE": "Sửa chuyến",
       "VESSEL_PLAN_CREATE": "Tạo kế hoạch tàu",
+      "VESSEL_PLAN_STATUS": "Đổi trạng thái kế hoạch tàu",
       "SHIFT_ASSIGNMENT_CREATE": "Gán RTG theo ca",
       "SHIFT_ASSIGNMENT_DELETE": "Bỏ gán RTG theo ca",
       "LANE_CREATE": "Tạo làn cổng",
@@ -512,7 +513,10 @@
       "steps": "Các bước",
       "above_order_code": "Lệnh của container phía trên",
       "fallback_reason": "Lý do dùng luật dự phòng",
-      "source": "Nguồn"
+      "source": "Nguồn",
+      "plan_code": "Mã kế hoạch",
+      "placed_count": "Số dòng có ô",
+      "unplaced_count": "Số dòng không còn ô"
     },
     "truckVisitFields": {
       "status": "Trạng thái lượt",
@@ -562,7 +566,8 @@
       "SUPERSEDED_JOB": "Job không còn hiện hành",
       "CHAIN_CREATED": "Đã tạo chuỗi đảo chuyển",
       "NOT_BURIED": "Container không còn bị đè",
-      "ABOVE_HAS_ORDER": "Container phía trên đang có lệnh khác"
+      "ABOVE_HAS_ORDER": "Container phía trên đang có lệnh khác",
+      "PLAN_APPLIED": "Đã giữ ô cho kế hoạch tàu"
     },
     "personalFields": {
       "name": "Họ tên",

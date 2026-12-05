@@ -25,6 +25,10 @@ Luật đảo chuyển (cùng phiên bản 1, story 5.6), `plan_reshuffle`: dờ
 trên container cần lấy, từ trên xuống, sang ô hợp lệ gần nhất trong cùng block (theo bay
 rồi row), ngoài chồng đang lấy. Chi tiết ở docstring hàm.
 
+Cộng dồn một lô (story 6.2 phần A, kế hoạch tàu), `reserve_in`: ô được nhận của
+container trước cộng vào bãi dự kiến (claim `RESERVED`) trước khi gọi `suggest_slot`
+cho container sau, nên hai container của lô không bao giờ nhận cùng một ô.
+
 Python thuần (AD-2): không django, không CSDL, không đọc giờ hay setting.
 """
 
@@ -211,6 +215,30 @@ def suggest_slot(
         if result.ok:
             return slot
     return None
+
+
+def reserve_in(
+    projection: hc.Projection,
+    container: ContainerFacts,
+    slot: Slot,
+) -> hc.Projection:
+    """Bãi dự kiến sau khi giữ `slot` cho `container` (claim `RESERVED`, `seq` lớn hơn
+    mọi `seq` đang có, như `yard.services.reserve`): đánh giá cộng dồn một lô theo thứ
+    tự (story 6.2 phần A, kế hoạch tàu). Gọi `suggest_slot` cho container sau trên bãi
+    trả về thì container đó thấy ô vừa giữ.
+
+    Không kiểm HC: ô đã được chọn bằng `suggest_slot` hoặc đã giữ được trong khóa. Ô đã
+    có claim là ValueError (`hc.apply`). Không sửa `projection`."""
+    seq = max((claim.seq or 0 for claim in projection.claims.values()), default=0) + 1
+    return hc.apply(
+        projection,
+        hc.Place(
+            target=slot,
+            container=container,
+            kind=hc.ClaimKind.RESERVED,
+            seq=seq,
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------

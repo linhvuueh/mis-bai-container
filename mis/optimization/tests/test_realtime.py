@@ -108,7 +108,21 @@ def test_operations_registers_the_order_applier():
     assert applier is not None
     assert applier.apply is operations_services.apply_job
     assert applier.containers is operations_services.placement_containers
-    assert realtime.registered_kinds() == (SubjectKind.GATE_ORDER, ORDER)
+    assert realtime.registered_kinds() == (
+        SubjectKind.GATE_ORDER,
+        ORDER,
+        SubjectKind.VESSEL_PLAN,
+    )
+
+
+def test_operations_registers_the_vessel_plan_applier():
+    """Story 6.2 phần A: job `VESSEL_BATCH` của kế hoạch tàu áp dụng qua
+    `operations.services.apply_vessel_plan_job`."""
+    applier = realtime.applier_for(SubjectKind.VESSEL_PLAN)
+
+    assert applier is not None
+    assert applier.apply is operations_services.apply_vessel_plan_job
+    assert applier.containers is operations_services.vessel_plan_containers
 
 
 def test_gate_registers_the_gate_order_applier_through_operations():

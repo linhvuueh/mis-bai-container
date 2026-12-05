@@ -2969,7 +2969,7 @@ export type InventoryCorrectionOut = {
 /**
  * LaneAndAlertAttentionOut
  *
- * Mục "Cần xử lý" của D1 ngoài lệnh: hai nhóm riêng, mỗi nhóm cũ nhất trước.
+ * Mục "Cần xử lý" của D1 ngoài lệnh: ba nhóm riêng, mỗi nhóm cũ nhất trước.
  */
 export type LaneAndAlertAttentionOut = {
     /**
@@ -2984,6 +2984,12 @@ export type LaneAndAlertAttentionOut = {
      * Mọi lần thử ở làn còn mở (mọi làn, không lọc ca).
      */
     lane_items: Array<LaneAttentionItemOut>;
+    /**
+     * Plan Items
+     *
+     * Kế hoạch tàu chờ duyệt, chờ lâu nhất trước. Chỉ Điều độ/Quản trị nhận danh sách; Quản lý nhận danh sách rỗng.
+     */
+    plan_items: Array<PlanAttentionItemOut>;
 };
 
 /**
@@ -3541,6 +3547,45 @@ export type PhotoSource = 'CAMERA' | 'LIBRARY';
  * Nguồn ô của lệnh cổng hiển thị ở G2: bộ tối ưu, luật dự phòng, gán tay.
  */
 export type PlacementSource = 'MIP' | 'FALLBACK' | 'MANUAL';
+
+/**
+ * PlanAttentionItemOut
+ *
+ * Một kế hoạch tàu chờ duyệt (D1: hành động duy nhất "Xem kế hoạch").
+ */
+export type PlanAttentionItemOut = {
+    /**
+     * Code
+     *
+     * Mã kế hoạch `KH-`.
+     */
+    code: string;
+    /**
+     * Order Count
+     *
+     * Số lệnh chưa hủy của kế hoạch.
+     */
+    order_count: number;
+    /**
+     * Updated At
+     *
+     * Lúc kế hoạch đổi gần nhất (vào Chờ duyệt), UTC.
+     */
+    updated_at: string;
+    /**
+     * Visit Code
+     *
+     * Mã chuyến, vd. `MSC ANNA / 245N`.
+     */
+    visit_code: string;
+};
+
+/**
+ * PlanStatus
+ *
+ * Trạng thái kế hoạch tàu (bảng VesselPlan của spine).
+ */
+export type PlanStatus = 'COMPUTING' | 'PENDING_APPROVAL' | 'APPROVED' | 'CANCELLED' | 'SUPERSEDED';
 
 /**
  * PositionOut
@@ -4833,6 +4878,263 @@ export type UserRefOut = {
      * Tên hiển thị của tài khoản.
      */
     label: string;
+};
+
+/**
+ * VesselPlanDetailOut
+ *
+ * Chi tiết kế hoạch tàu: phần đầu như dòng danh sách, kèm tóm tắt và các lệnh.
+ */
+export type VesselPlanDetailOut = {
+    /**
+     * Code
+     *
+     * Mã kế hoạch, vd. KH-000012.
+     */
+    code: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Discharge Count
+     *
+     * Số lệnh dỡ chưa hủy.
+     */
+    discharge_count: number;
+    /**
+     * Fallback Used
+     *
+     * Kế hoạch dùng luật dự phòng: job hiện hành đã áp dụng và kết thúc ở EXPIRED hoặc FAILED.
+     */
+    fallback_used: boolean;
+    /**
+     * Items
+     */
+    items: Array<VesselPlanItemOut>;
+    /**
+     * Job Deadline
+     *
+     * Hạn của job gợi ý vị trí hiện hành khi kế hoạch đang COMPUTING; trạng thái khác: null.
+     */
+    job_deadline: string | null;
+    /**
+     * Load Count
+     *
+     * Số lệnh xếp chưa hủy.
+     */
+    load_count: number;
+    /**
+     * Order Count
+     *
+     * Số lệnh chưa hủy của kế hoạch.
+     */
+    order_count: number;
+    status: PlanStatus;
+    /**
+     * Status Label
+     *
+     * Nhãn trạng thái, vd. "Chờ duyệt".
+     */
+    status_label: string;
+    summary: VesselPlanSummaryOut;
+    /**
+     * Vessel Visit Id
+     *
+     * Id chuyến của kế hoạch.
+     */
+    vessel_visit_id: number;
+    /**
+     * Visit Code
+     *
+     * Mã chuyến cho người đọc, vd. `MSC ANNA / 245N`.
+     */
+    visit_code: string;
+};
+
+/**
+ * VesselPlanIssueOut
+ *
+ * Vấn đề của một dòng kế hoạch (lý do lệnh bị chặn).
+ */
+export type VesselPlanIssueOut = {
+    /**
+     * Message
+     *
+     * Câu tiếng Việt, vd. "Không còn ô hợp lệ cho container".
+     */
+    message: string;
+    reason_code: ReasonCode;
+};
+
+/**
+ * VesselPlanItemOut
+ *
+ * Một lệnh chưa hủy của kế hoạch, theo thứ tự kế hoạch (thứ tự file).
+ */
+export type VesselPlanItemOut = {
+    /**
+     * Code
+     *
+     * Mã lệnh, vd. L-0931.
+     */
+    code: string;
+    container: WorkOrderContainerOut;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Vấn đề của dòng (vd. không còn ô hợp lệ, container bị giữ); không có thì null.
+     */
+    issue: VesselPlanIssueOut | null;
+    kind: OrderKind;
+    /**
+     * Kind Label
+     *
+     * Nhãn loại lệnh, vd. "Dỡ tàu".
+     */
+    kind_label: string;
+    status: OrderStatus;
+    /**
+     * Status Label
+     *
+     * Nhãn trạng thái lệnh, vd. "Chờ duyệt".
+     */
+    status_label: string;
+    /**
+     * Ô đích (lệnh dỡ); chưa có ô hoặc lệnh xếp thì null.
+     */
+    target: SlotSchema | null;
+    /**
+     * Nguồn ô đích: SUGGESTION (bộ tối ưu, MIP), FALLBACK (luật dự phòng), MANUAL (sửa tay); null khi không có ô đích.
+     */
+    target_source: TargetSource | null;
+};
+
+/**
+ * VesselPlanListQuery
+ *
+ * Tham số query của `GET /api/vessel-plans`.
+ */
+export type VesselPlanListQuery = {
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Offset
+     */
+    offset?: number;
+    /**
+     * Lọc theo trạng thái kế hoạch; rỗng: mọi trạng thái.
+     */
+    status?: PlanStatus | null;
+};
+
+/**
+ * VesselPlanPageOut
+ *
+ * Một trang kế hoạch tàu, mới nhất trước.
+ */
+export type VesselPlanPageOut = {
+    /**
+     * Count
+     *
+     * Tổng số kế hoạch (sau lọc), mọi trang.
+     */
+    count: number;
+    /**
+     * Items
+     */
+    items: Array<VesselPlanRowOut>;
+};
+
+/**
+ * VesselPlanRowOut
+ *
+ * Một kế hoạch tàu của danh sách D3.
+ */
+export type VesselPlanRowOut = {
+    /**
+     * Code
+     *
+     * Mã kế hoạch, vd. KH-000012.
+     */
+    code: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Discharge Count
+     *
+     * Số lệnh dỡ chưa hủy.
+     */
+    discharge_count: number;
+    /**
+     * Load Count
+     *
+     * Số lệnh xếp chưa hủy.
+     */
+    load_count: number;
+    /**
+     * Order Count
+     *
+     * Số lệnh chưa hủy của kế hoạch.
+     */
+    order_count: number;
+    status: PlanStatus;
+    /**
+     * Status Label
+     *
+     * Nhãn trạng thái, vd. "Chờ duyệt".
+     */
+    status_label: string;
+    /**
+     * Vessel Visit Id
+     *
+     * Id chuyến của kế hoạch.
+     */
+    vessel_visit_id: number;
+    /**
+     * Visit Code
+     *
+     * Mã chuyến cho người đọc, vd. `MSC ANNA / 245N`.
+     */
+    visit_code: string;
+};
+
+/**
+ * VesselPlanSummaryOut
+ *
+ * Thanh tóm tắt của kế hoạch.
+ */
+export type VesselPlanSummaryOut = {
+    /**
+     * Edited Count
+     *
+     * Số dòng sửa tay (nguồn MANUAL).
+     */
+    edited_count: number;
+    /**
+     * Fallback Count
+     *
+     * Số dòng theo luật dự phòng (FALLBACK).
+     */
+    fallback_count: number;
+    /**
+     * Order Count
+     *
+     * Số lệnh chưa hủy.
+     */
+    order_count: number;
+    /**
+     * Warning Count
+     *
+     * Số lệnh chưa hủy có vấn đề (`issue`).
+     */
+    warning_count: number;
 };
 
 /**
@@ -7103,6 +7405,56 @@ export type GetTruckVisitMonitorResponses = {
 };
 
 export type GetTruckVisitMonitorResponse = GetTruckVisitMonitorResponses[keyof GetTruckVisitMonitorResponses];
+
+export type ListVesselPlansData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Lọc theo trạng thái kế hoạch; rỗng: mọi trạng thái.
+         */
+        status?: PlanStatus | null;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Offset
+         */
+        offset?: number;
+    };
+    url: '/api/vessel-plans';
+};
+
+export type ListVesselPlansResponses = {
+    /**
+     * OK
+     */
+    200: VesselPlanPageOut;
+};
+
+export type ListVesselPlansResponse = ListVesselPlansResponses[keyof ListVesselPlansResponses];
+
+export type GetVesselPlanData = {
+    body?: never;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/vessel-plans/{code}';
+};
+
+export type GetVesselPlanResponses = {
+    /**
+     * OK
+     */
+    200: VesselPlanDetailOut;
+};
+
+export type GetVesselPlanResponse = GetVesselPlanResponses[keyof GetVesselPlanResponses];
 
 export type ListVesselVisitsData = {
     body?: never;

@@ -651,12 +651,29 @@ class AlertAttentionItemOut(Schema):
     )
 
 
+class PlanAttentionItemOut(Schema):
+    """Một kế hoạch tàu chờ duyệt (D1: hành động duy nhất "Xem kế hoạch")."""
+
+    code: str = Field(description="Mã kế hoạch `KH-`.")
+    visit_code: str = Field(description="Mã chuyến, vd. `MSC ANNA / 245N`.")
+    order_count: int = Field(description="Số lệnh chưa hủy của kế hoạch.")
+    updated_at: datetime = Field(
+        description="Lúc kế hoạch đổi gần nhất (vào Chờ duyệt), UTC.",
+    )
+
+
 class LaneAndAlertAttentionOut(Schema):
-    """Mục "Cần xử lý" của D1 ngoài lệnh: hai nhóm riêng, mỗi nhóm cũ nhất trước."""
+    """Mục "Cần xử lý" của D1 ngoài lệnh: ba nhóm riêng, mỗi nhóm cũ nhất trước."""
 
     lane_items: list[LaneAttentionItemOut] = Field(
         description="Mọi lần thử ở làn còn mở (mọi làn, không lọc ca).",
     )
     alert_items: list[AlertAttentionItemOut] = Field(
         description="Mọi cảnh báo đang mở.",
+    )
+    plan_items: list[PlanAttentionItemOut] = Field(
+        description=(
+            "Kế hoạch tàu chờ duyệt, chờ lâu nhất trước. Chỉ Điều độ/Quản trị nhận "
+            "danh sách; Quản lý nhận danh sách rỗng."
+        ),
     )

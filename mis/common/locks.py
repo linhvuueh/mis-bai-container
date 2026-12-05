@@ -13,7 +13,10 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    `commit_import` khóa dòng này, và cả ba không giữ khóa nào khác khi khóa nó. Lô ghi
    danh sách dỡ/xếp (story 6.1 phần A) khóa tiếp dòng VesselPlan của lần import
    (`batches.begin`), rồi block và dòng Container (`batches.lock`); hook kết thúc khóa
-   VesselPlan rồi các WorkOrder của nó (id tăng);
+   VesselPlan rồi các WorkOrder của nó (id tăng). Áp dụng job `VESSEL_BATCH` (story
+   6.2 phần A, `operations.services.apply_vessel_plan_outcome`) khóa VesselPlan, rồi
+   mọi WorkOrder của kế hoạch (id tăng), rồi dòng OptimizationJob, rồi block và dòng
+   Container theo từng dòng của kế hoạch;
 1b'. khóa dòng TruckVisit của `gate` (`select_for_update`; story 5.4 phần A): trước
    khóa dòng WorkOrder. Xác nhận gate-in (`gate.services.confirm_gate_in_core`) khóa
    lượt rồi khóa các ảnh GatePhoto của lượt, rồi mới tạo lệnh cổng; áp dụng job
