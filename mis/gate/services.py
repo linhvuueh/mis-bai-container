@@ -1869,7 +1869,6 @@ def _status_view(visit: TruckVisit) -> GateInStatusView:
     stage = gate_in_rules.gate_in_stage(
         status,
         job_gave_up=progress is not None and progress.job_gave_up,
-        fallback_ready=progress is not None and progress.fallback_ready,
         open_no_feasible_slot=LaneAttemptKind.NO_FEASIBLE_SLOT.value in open_kinds,
         open_held=pickup and LaneAttemptKind.HELD.value in open_kinds,
     )

@@ -717,7 +717,7 @@ def _orders_for(visit_id: int, statuses: list[str]) -> None:
         status="PENDING_APPROVAL",
     )
     for index, status in enumerate(statuses):
-        box = create_container(container_number(500 + visit_id * 10 + index, "EZZ"))
+        box = create_container(container_number((500 + visit_id * 10 + index) % 1_000_000, "EZZ"))
         WorkOrder.objects.create(
             code=f"L-8{visit_id:03d}{index:02d}",
             kind="LOAD",

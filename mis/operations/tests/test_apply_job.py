@@ -127,7 +127,7 @@ def succeed(job: JobState, mip: str | None = None) -> Suggestion | None:
             MIP,
             job_id=job.id,
         )
-    optimization_services.submit_result(job.id, token)
+    optimization_services.submit_result_by_id(job.id, token)
     return suggestion
 
 
@@ -141,7 +141,7 @@ def expire(job: JobState) -> None:
 def fail(job: JobState) -> None:
     token = optimization_services.claim_job(job.id).claim_token
     assert token is not None
-    optimization_services.fail_job(job.id, token)
+    optimization_services.fail_job_by_id(job.id, token)
 
 
 def precompute(order: services.WorkOrderView, job: JobState) -> Suggestion:

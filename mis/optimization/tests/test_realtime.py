@@ -209,7 +209,7 @@ def test_command_once_runs_one_cycle_with_all_four_steps(blocks, client: Client)
     new_order, new_job = yard_in_with_job(2)
     _far_deadline(new_job)
     done_order, done_job = yard_in_with_job(3)
-    services.fail_job(done_job, services.claim_job(done_job).claim_token)
+    services.fail_job_by_id(done_job, services.claim_job(done_job).claim_token)
     out = StringIO()
 
     call_command("worker_realtime", "--once", stdout=out)

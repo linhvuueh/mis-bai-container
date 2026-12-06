@@ -19,7 +19,18 @@ Job (`OptimizationJob`, luật ở `rules/job.py`):
   `JOB_TOKEN_INVALID`; job đã `EXPIRED` `JOB_EXPIRED`; còn lại `INVALID_TRANSITION`.
 - `expire_overdue_jobs_core`: mọi job `NEW`/`CLAIMED` quá hạn theo giờ CSDL thành
   `EXPIRED` (`FOR UPDATE SKIP LOCKED`, cho vòng của `worker-realtime` ở phần B).
-  Lưu nội dung kết quả của bộ tối ưu là việc của Epic 7.
+- Mọi chuyển vào trạng thái cuối đặt `finished_at` (giờ CSDL trong khóa).
+- `submit_result_by_id_core`, `fail_job_by_id_core`: đổi trạng thái theo id, không nhận
+  nội dung (test và đường nội bộ).
+
+Giao thức của bộ tối ưu qua `/api/ext/v1` (story 7.3 phần A; `ext_api.py`), theo mã job,
+tác nhân `API_KEY`:
+- `claim_next_job_core`: nhận job `NEW` còn hạn cũ nhất (`FOR UPDATE SKIP LOCKED`).
+- `submit_result_core`: lưu kết quả, idempotent theo digest; đúng hạn thì kiểm cấu trúc,
+  đánh giá HC (`rules/result.py`) và ghi gợi ý `MIP` trong cùng transaction với
+  `SUCCEEDED`; muộn thì lưu là kết quả muộn (`late`, lớp API trả 409 `JOB_EXPIRED`).
+- `fail_job_core`: lưu lý do; đúng hạn `FAILED`, muộn `EXPIRED`.
+- `rejections`: mã vi phạm của các đề xuất bị loại (cho áp dụng job).
 
 Gợi ý vị trí (`PlacementSuggestion`):
 - `record_suggestion_core`: ghi một gợi ý (`MIP` cần job, `MANUAL` không job,
@@ -48,6 +59,7 @@ trước khóa block. Các hàm ở đây chỉ khóa dòng job, không khóa bl
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -63,6 +75,7 @@ from django.db.models import Func
 from django.db.models import OuterRef
 from django.db.models import Q
 
+from mis.audit import services as audit_services
 from mis.catalog import services as catalog_services
 from mis.common.codes import CodePrefix
 from mis.common.codes import next_code
@@ -70,12 +83,14 @@ from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
+from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
 from mis.optimization.models import SUGGESTION_SLOT
 from mis.optimization.models import OptimizationJob
 from mis.optimization.models import PlacementSuggestion
 from mis.optimization.rules import fallback as fallback_rules
 from mis.optimization.rules import job as job_rules
+from mis.optimization.rules import result as result_rules
 from mis.optimization.rules import snapshot as snapshot_rules
 from mis.optimization.rules.job import JobKind
 from mis.optimization.rules.job import JobStatus
@@ -90,7 +105,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from datetime import datetime
 
-    from mis.common.rules.slot import Slot
+    from mis.common.actors import Actor
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +141,9 @@ class Suggestion:
     source: SuggestionSource
     fallback_version: int | None
     job_id: int | None
+    # Thứ tự bước của chuỗi `RESHUFFLE` từ bộ tối ưu (story 7.3 phần A); None với gợi ý
+    # khác.
+    seq: int | None = None
 
 
 def _db_now() -> datetime:
@@ -221,6 +241,7 @@ def create_job_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     *,
     retrieve_id: int | None = None,
     exclude_holder_order_ids: Sequence[int] = (),
+    avoid_slots: Sequence[Slot] = (),
 ) -> JobState:
     """Tạo job `NEW` cho chủ thể, hỏi ô cho `container_ids` (hàm lõi).
 
@@ -231,6 +252,11 @@ def create_job_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     payload là ảnh chụp, kết quả của bộ tối ưu luôn được kiểm lại trên bãi lúc áp dụng.
     `exclude_holder_order_ids` (story 6.6 phần A): payload bỏ claim `RESERVED` của các
     lệnh này (`build_payload`).
+
+    `context` (story 7.3 phần A; nội bộ, không trả ra API) giữ những gì đánh giá kết
+    quả lúc nộp cần: `exclude_holder_order_ids`, `container_ids` (số container -> id
+    của `request.place`), `retrieve_container_id` và `avoid_slots` (job `RESHUFFLE`: ô
+    đích của lệnh được phục vụ, chuỗi không được dùng).
     """
     require_transaction()
     kind = JobKind(kind)
@@ -250,6 +276,19 @@ def create_job_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
         retrieve_id,
         exclude_holder_order_ids=exclude_holder_order_ids,
     )
+    # `request.place` giữ thứ tự `container_ids` (`rules.snapshot.build_payload`).
+    place = payload["request"]["place"]
+    context: dict[str, Any] = {
+        "exclude_holder_order_ids": sorted(set(exclude_holder_order_ids)),
+        "container_ids": {
+            entry["container_number"]: container_id
+            for entry, container_id in zip(place, container_ids, strict=True)
+        },
+    }
+    if retrieve_id is not None:
+        context["retrieve_container_id"] = retrieve_id
+    if avoid_slots:
+        context["avoid_slots"] = [str(slot) for slot in avoid_slots]
     job = OptimizationJob.objects.create(
         code=next_code(CodePrefix.J),
         kind=kind.value,
@@ -257,6 +296,7 @@ def create_job_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
         subject_id=subject_id,
         status=JobStatus.NEW.value,
         payload=payload,
+        context=context,
         created_at=now,
         deadline_at=now + _deadline(kind),
     )
@@ -293,6 +333,17 @@ def _lock_job(job_id: int) -> OptimizationJob:
     return job
 
 
+def _lock_job_by_code(job_code: str) -> OptimizationJob:
+    job = (
+        OptimizationJob.objects.select_for_update()
+        .filter(code=str(job_code).strip().upper())
+        .first()
+    )
+    if job is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return job
+
+
 def _refusal_error(job: OptimizationJob, refusal: Refusal) -> DomainError:
     if refusal is Refusal.TOKEN_INVALID:
         return DomainError(ErrorCode.JOB_TOKEN_INVALID)
@@ -304,13 +355,18 @@ def _refusal_error(job: OptimizationJob, refusal: Refusal) -> DomainError:
 def _apply(
     job: OptimizationJob,
     decision: job_rules.Decision,
+    now: datetime,
     **changes: object,
 ) -> JobState:
-    """Ghi trạng thái mới của `decision` (từ chối thì `DomainError`, không ghi gì)."""
+    """Ghi trạng thái mới của `decision` (từ chối thì `DomainError`, không ghi gì).
+    Trạng thái mới là trạng thái cuối thì đặt `finished_at` = `now` (giờ CSDL trong
+    khóa) nếu chưa có."""
     if decision.refusal is not None:
         raise _refusal_error(job, decision.refusal)
     assert decision.status is not None
     job.status = decision.status.value
+    if decision.status in job_rules.TERMINAL_STATUSES and job.finished_at is None:
+        changes.setdefault("finished_at", now)
     for name, value in changes.items():
         setattr(job, name, value)
     job.save(update_fields=["status", *changes])
@@ -318,9 +374,10 @@ def _apply(
 
 
 def claim_job_core(job_id: int) -> JobState:
-    """Bộ tối ưu nhận job (hàm lõi): `NEW` còn hạn thành `CLAIMED` với `claim_token`
-    mới, giữ job (`lease_until`) tới hạn của job; `NEW` đã quá hạn thành `EXPIRED`
-    (`late`), không cấp token."""
+    """Nhận một job theo id (hàm lõi; test và đường nội bộ, bộ tối ưu dùng
+    `claim_next_job_core`): `NEW` còn hạn thành `CLAIMED` với `claim_token` mới, giữ
+    job (`lease_until`) tới hạn của job; `NEW` đã quá hạn thành `EXPIRED` (`late`),
+    không cấp token."""
     require_transaction()
     job = _lock_job(job_id)
     now = _db_now()
@@ -333,11 +390,12 @@ def claim_job_core(job_id: int) -> JobState:
         return _apply(
             job,
             decision,
+            now,
             claim_token=uuid4(),
             claimed_at=now,
             lease_until=job.deadline_at,
         )
-    return _apply(job, decision)
+    return _apply(job, decision, now)
 
 
 @entrypoint
@@ -354,42 +412,46 @@ def _token_matches(job: OptimizationJob, token: UUID | str) -> bool:
         return False
 
 
-def submit_result_core(job_id: int, claim_token: UUID | str) -> JobState:
-    """Bộ tối ưu nộp kết quả (hàm lõi): job `CLAIMED`, đúng token. Đúng hạn
-    `SUCCEEDED`; quá hạn theo giờ CSDL thì `EXPIRED` và `late` (kết quả không dùng)."""
+def submit_result_by_id_core(job_id: int, claim_token: UUID | str) -> JobState:
+    """Đổi trạng thái job như một lần nộp kết quả, theo id, không nhận nội dung (hàm
+    lõi; test và đường nội bộ, bộ tối ưu nộp qua `submit_result_core`): job `CLAIMED`,
+    đúng token. Đúng hạn `SUCCEEDED`; quá hạn theo giờ CSDL thì `EXPIRED` và `late`."""
     require_transaction()
     job = _lock_job(job_id)
+    now = _db_now()
     decision = job_rules.submit_decision(
         JobStatus(job.status),
         token_matches=_token_matches(job, claim_token),
-        now=_db_now(),
+        now=now,
         deadline_at=job.deadline_at,
     )
-    return _apply(job, decision)
+    return _apply(job, decision, now)
 
 
 @entrypoint
-def submit_result(job_id: int, claim_token: UUID | str) -> JobState:
-    return submit_result_core(job_id, claim_token)
+def submit_result_by_id(job_id: int, claim_token: UUID | str) -> JobState:
+    return submit_result_by_id_core(job_id, claim_token)
 
 
-def fail_job_core(job_id: int, claim_token: UUID | str) -> JobState:
-    """Bộ tối ưu báo không giải được (hàm lõi): job `CLAIMED`, đúng token. Đúng hạn
-    `FAILED` (dùng luật dự phòng ngay); quá hạn thì `EXPIRED` và `late`."""
+def fail_job_by_id_core(job_id: int, claim_token: UUID | str) -> JobState:
+    """Đổi trạng thái job như một lần báo lỗi, theo id, không lý do (hàm lõi; test và
+    đường nội bộ, bộ tối ưu báo qua `fail_job_core`): job `CLAIMED`, đúng token. Đúng
+    hạn `FAILED` (dùng luật dự phòng ngay); quá hạn thì `EXPIRED` và `late`."""
     require_transaction()
     job = _lock_job(job_id)
+    now = _db_now()
     decision = job_rules.fail_decision(
         JobStatus(job.status),
         token_matches=_token_matches(job, claim_token),
-        now=_db_now(),
+        now=now,
         deadline_at=job.deadline_at,
     )
-    return _apply(job, decision)
+    return _apply(job, decision, now)
 
 
 @entrypoint
-def fail_job(job_id: int, claim_token: UUID | str) -> JobState:
-    return fail_job_core(job_id, claim_token)
+def fail_job_by_id(job_id: int, claim_token: UUID | str) -> JobState:
+    return fail_job_by_id_core(job_id, claim_token)
 
 
 def expire_job_core(job_id: int) -> JobState:
@@ -397,12 +459,13 @@ def expire_job_core(job_id: int) -> JobState:
     thành `EXPIRED`. Chưa tới hạn hoặc đã ở trạng thái cuối: `DomainError`."""
     require_transaction()
     job = _lock_job(job_id)
+    now = _db_now()
     decision = job_rules.expire_decision(
         JobStatus(job.status),
-        now=_db_now(),
+        now=now,
         deadline_at=job.deadline_at,
     )
-    return _apply(job, decision)
+    return _apply(job, decision, now)
 
 
 @entrypoint
@@ -411,8 +474,9 @@ def expire_job(job_id: int) -> JobState:
 
 
 def expire_overdue_jobs_core() -> list[JobState]:
-    """Mọi job `NEW`/`CLAIMED` đã quá hạn theo giờ CSDL thành `EXPIRED` (hàm lõi). Job
-    đang bị transaction khác khóa thì để lần sau (`SKIP LOCKED`), không chờ."""
+    """Mọi job `NEW`/`CLAIMED` đã quá hạn theo giờ CSDL thành `EXPIRED` (hàm lõi), đặt
+    `finished_at`. Job đang bị transaction khác khóa thì để lần sau (`SKIP LOCKED`),
+    không chờ."""
     require_transaction()
     overdue = list(
         OptimizationJob.objects.select_for_update(skip_locked=True)
@@ -435,13 +499,391 @@ def expire_overdue_jobs_core() -> list[JobState]:
         )
         if decision.refused:
             continue
-        states.append(_apply(job, decision))
+        states.append(_apply(job, decision, now))
     return states
 
 
 @entrypoint
 def expire_overdue_jobs() -> list[JobState]:
     return expire_overdue_jobs_core()
+
+
+# ---------------------------------------------------------------------------
+# Giao thức job của bộ tối ưu qua `/api/ext/v1` (story 7.3 phần A): nhận job kế tiếp,
+# nộp kết quả, báo lỗi; theo mã job `J-…`, tác nhân `API_KEY`.
+# ---------------------------------------------------------------------------
+
+AUDIT_OBJECT_OPTIMIZATION_JOB = "OptimizationJob"
+# Bộ tối ưu nộp kết quả (đúng hạn hay muộn) cho một job.
+ACTION_OPTIMIZATION_JOB_RESULT = "OPTIMIZATION_JOB_RESULT"
+# Bộ tối ưu báo không giải được một job.
+ACTION_OPTIMIZATION_JOB_FAIL = "OPTIMIZATION_JOB_FAIL"
+# Độ dài tối đa của lý do báo lỗi (cột `fail_reason`).
+FAIL_REASON_MAX_LENGTH = 500
+FAIL_REASON_INVALID = (
+    f"Cần nêu lý do không giải được job (1 đến {FAIL_REASON_MAX_LENGTH} ký tự)."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimedJob:
+    """Job bộ tối ưu vừa nhận: mã, loại, hạn, mã nhận job, payload (`snapshot`,
+    `request`) đúng như đã lưu. Không mang id nội bộ hay `context`."""
+
+    code: str
+    kind: JobKind
+    deadline_at: datetime
+    claim_token: UUID
+    payload: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class SubmitOutcome:
+    """Kết quả một lần nộp hay báo lỗi. `late`: về sau hạn (đã lưu là kết quả muộn,
+    job `EXPIRED`; lớp API trả 409 `JOB_EXPIRED`). `evaluation`: `{accepted,
+    rejected}` của lần nộp đúng hạn (None khi muộn hay khi báo lỗi)."""
+
+    code: str
+    status: JobStatus
+    late: bool = False
+    evaluation: dict[str, Any] | None = None
+
+
+def claim_next_job_core(
+    actor: Actor,
+    kinds: Sequence[str] | None = None,
+) -> ClaimedJob | None:
+    """Bộ tối ưu nhận job kế tiếp (hàm lõi): job `NEW` còn hạn theo giờ CSDL, loại
+    thuộc `kinds` (None hay rỗng: mọi loại), cũ nhất trước (`created_at`, `id`). Khóa
+    `FOR UPDATE SKIP LOCKED`: hai lời gọi đồng thời không bao giờ nhận cùng job (job
+    đang bị lời gọi kia khóa thì bỏ qua). Chuyển sang `CLAIMED` như `claim_job_core`.
+    Không có job: None."""
+    require_transaction()
+    wanted = [JobKind(kind).value for kind in kinds or ()]
+    while True:
+        rows = OptimizationJob.objects.select_for_update(skip_locked=True).filter(
+            status=JobStatus.NEW.value,
+            deadline_at__gt=_statement_now(),
+        )
+        if wanted:
+            rows = rows.filter(kind__in=wanted)
+        job = rows.order_by("created_at", "id").first()
+        if job is None:
+            return None
+        now = _db_now()
+        decision = job_rules.claim_decision(
+            JobStatus(job.status),
+            now=now,
+            deadline_at=job.deadline_at,
+        )
+        if decision.status is not JobStatus.CLAIMED:
+            # Vừa quá hạn giữa hai câu lệnh: đánh dấu hết hạn, tìm job sau.
+            _apply(job, decision, now)
+            continue
+        token = uuid4()
+        _apply(
+            job,
+            decision,
+            now,
+            claim_token=token,
+            claimed_at=now,
+            lease_until=job.deadline_at,
+        )
+        logger.info("Bộ tối ưu (key %s) nhận job %s.", actor.id, job.code)
+        return ClaimedJob(
+            code=job.code,
+            kind=JobKind(job.kind),
+            deadline_at=job.deadline_at,
+            claim_token=token,
+            payload=job.payload,
+        )
+
+
+@entrypoint
+def claim_next_job(
+    actor: Actor,
+    kinds: Sequence[str] | None = None,
+) -> ClaimedJob | None:
+    return claim_next_job_core(actor, kinds)
+
+
+def _stored_outcome(job: OptimizationJob) -> SubmitOutcome:
+    return SubmitOutcome(
+        code=job.code,
+        status=JobStatus(job.status),
+        late=job.result_late,
+        evaluation=None if job.result_late else job.evaluation,
+    )
+
+
+def _is_late_finish(job: OptimizationJob, now: datetime) -> bool:
+    """Lần nộp/báo lỗi (token khớp, chưa có kết quả hay lý do) là muộn: job `CLAIMED`
+    đã quá hạn, hoặc đã `EXPIRED` (do quét hay do nhận job muộn)."""
+    status = JobStatus(job.status)
+    if status is JobStatus.EXPIRED:
+        return True
+    return status is JobStatus.CLAIMED and job_rules.is_late(now, job.deadline_at)
+
+
+def _record_job_audit(  # noqa: PLR0913 (đủ các phần của bản ghi, gọi bằng tên)
+    actor: Actor,
+    job: OptimizationJob,
+    action: str,
+    *,
+    before_status: str,
+    after: dict[str, Any],
+    reason: str = "",
+) -> None:
+    audit_services.record(
+        actor,
+        action=action,
+        object_type=AUDIT_OBJECT_OPTIMIZATION_JOB,
+        object_id=job.pk,
+        object_code=job.code,
+        before={"status": before_status},
+        after=after,
+        reason=reason,
+    )
+
+
+def _container_ids(job: OptimizationJob) -> dict[str, int]:
+    """Số container -> id của `request.place` (`context.container_ids`, ghi lúc tạo
+    job)."""
+    mapping = (job.context or {}).get("container_ids") or {}
+    return {str(number): int(container_id) for number, container_id in mapping.items()}
+
+
+def _evaluate(
+    job: OptimizationJob,
+    result: Mapping[str, Any],
+) -> result_rules.Evaluation:
+    """Kiểm cấu trúc (422 `VALIDATION_ERROR`, không ghi gì) rồi đánh giá HC trên bãi dự
+    kiến cả bãi lúc này (bỏ claim `RESERVED` của `context.exclude_holder_order_ids`)."""
+    context = job.context or {}
+    container_ids = _container_ids(job)
+    projection = yard_services.projected_yard(
+        exclude_holder_order_ids=context.get("exclude_holder_order_ids", ()),
+    )
+    kind = JobKind(job.kind)
+    errors = result_rules.structure_errors(
+        kind,
+        result,
+        place_numbers=container_ids.keys(),
+        projection=projection,
+    )
+    if errors:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    if kind is JobKind.RESHUFFLE:
+        retrieve_id = context.get("retrieve_container_id")
+        retrieve_slot = None
+        if retrieve_id is not None:
+            retrieve_slot = yard_services.occupied_slots([retrieve_id]).get(retrieve_id)
+        return result_rules.evaluate_moves(
+            projection,
+            result[result_rules.MOVES],
+            container_ids=container_ids,
+            retrieve_slot=retrieve_slot,
+            retrieve_missing=retrieve_id is not None and retrieve_slot is None,
+            avoid=[Slot.parse(code) for code in context.get("avoid_slots", ())],
+            max_vgm_kg=settings.MIS_MAX_VGM_KG,
+        )
+    return result_rules.evaluate_placements(
+        projection,
+        result[result_rules.PLACEMENTS],
+        container_ids=container_ids,
+        facts=containers_services.hc_facts_for(container_ids.values()),
+        max_vgm_kg=settings.MIS_MAX_VGM_KG,
+    )
+
+
+def submit_result_core(
+    actor: Actor,
+    job_code: str,
+    claim_token: UUID | str,
+    body: Mapping[str, Any],
+) -> SubmitOutcome:
+    """Bộ tối ưu nộp kết quả cho job `job_code` (hàm lõi).
+
+    Thứ tự xét, trong khóa dòng job, giờ CSDL đọc sau khi có khóa:
+    1. job không có: 404; sai token: `JOB_TOKEN_INVALID` (thắng muộn);
+    2. job đã có kết quả: cùng digest thì trả lại đúng kết quả đã lưu (kết quả muộn vẫn
+       `late`), khác digest thì 409 `JOB_PAYLOAD_MISMATCH`; job đã báo lỗi:
+       `JOB_PAYLOAD_MISMATCH`;
+    3. muộn (`CLAIMED` quá hạn, hay đã `EXPIRED`): lưu `result`, `result_digest`,
+       `result_late`, `EXPIRED`, `finished_at`; không đánh giá, không ghi gợi ý; log;
+       trả `late=True` (ghi thành công: lớp API đổi thành 409 `JOB_EXPIRED`);
+    4. đúng hạn (`CLAIMED`): kiểm cấu trúc (422, job giữ `CLAIMED`), đánh giá HC, ghi
+       gợi ý `MIP` cho mỗi đề xuất đạt (cùng transaction với `SUCCEEDED`), lưu
+       `result`, `result_digest`, `evaluation`, `SUCCEEDED`, `finished_at`.
+    Trạng thái khác: 409 `INVALID_TRANSITION`. Nhánh 3 và 4 ghi nhật ký
+    `OPTIMIZATION_JOB_RESULT` bằng `actor`."""
+    require_transaction()
+    job = _lock_job_by_code(job_code)
+    if not _token_matches(job, claim_token):
+        raise DomainError(ErrorCode.JOB_TOKEN_INVALID)
+    result = result_rules.normalize(body)
+    result_digest = result_rules.digest(result)
+    if job.result is not None:
+        if job.result_digest != result_digest:
+            raise DomainError(ErrorCode.JOB_PAYLOAD_MISMATCH)
+        return _stored_outcome(job)
+    if job.fail_reason is not None:
+        raise DomainError(ErrorCode.JOB_PAYLOAD_MISMATCH)
+    now = _db_now()
+    before_status = job.status
+    if _is_late_finish(job, now):
+        job.status = JobStatus.EXPIRED.value
+        job.result = result
+        job.result_digest = result_digest
+        job.result_late = True
+        job.finished_at = job.finished_at or now
+        job.save(
+            update_fields=[
+                "status",
+                "result",
+                "result_digest",
+                "result_late",
+                "finished_at",
+            ],
+        )
+        logger.info("Job %s: bộ tối ưu nộp kết quả muộn (đã lưu, không dùng).", job.code)
+        _record_job_audit(
+            actor,
+            job,
+            ACTION_OPTIMIZATION_JOB_RESULT,
+            before_status=before_status,
+            # Kết quả muộn không được đánh giá: không ghi số nhận/loại.
+            after={"status": job.status, "late": True},
+        )
+        return _stored_outcome(job)
+    if JobStatus(job.status) is not JobStatus.CLAIMED:
+        raise DomainError(ErrorCode.INVALID_TRANSITION)
+    evaluation = _evaluate(job, result)
+    for accepted in evaluation.accepted:
+        record_suggestion_core(
+            accepted.container_id,
+            accepted.slot,
+            SuggestionSource.MIP,
+            job_id=job.pk,
+            seq=accepted.seq,
+        )
+    job.status = JobStatus.SUCCEEDED.value
+    job.result = result
+    job.result_digest = result_digest
+    job.evaluation = evaluation.to_json()
+    job.finished_at = now
+    job.save(
+        update_fields=["status", "result", "result_digest", "evaluation", "finished_at"],
+    )
+    _record_job_audit(
+        actor,
+        job,
+        ACTION_OPTIMIZATION_JOB_RESULT,
+        before_status=JobStatus.CLAIMED.value,
+        after={
+            "status": job.status,
+            "late": False,
+            "accepted": len(evaluation.accepted_entries),
+            "rejected": len(evaluation.rejected_entries),
+        },
+    )
+    return _stored_outcome(job)
+
+
+@entrypoint
+def submit_result(
+    actor: Actor,
+    job_code: str,
+    claim_token: UUID | str,
+    body: Mapping[str, Any],
+) -> SubmitOutcome:
+    return submit_result_core(actor, job_code, claim_token, body)
+
+
+def fail_job_core(
+    actor: Actor,
+    job_code: str,
+    claim_token: UUID | str,
+    reason: str,
+) -> SubmitOutcome:
+    """Bộ tối ưu báo không giải được job `job_code` (hàm lõi).
+
+    Job không có: 404; sai token: `JOB_TOKEN_INVALID`; `reason` rỗng hay dài quá 500
+    ký tự: 422 `VALIDATION_ERROR` ở trường `reason`. Job đã có kết quả: `JOB_PAYLOAD_MISMATCH`; đã báo lỗi
+    thì cùng lý do trả lại kết quả cũ, khác lý do `JOB_PAYLOAD_MISMATCH`. Đúng hạn:
+    `FAILED`, `fail_reason`, `finished_at` (áp dụng job dùng luật dự phòng ngay). Muộn:
+    lưu `fail_reason`, `result_late`, `EXPIRED`, log, `late=True`. Trạng thái khác: 409
+    `INVALID_TRANSITION`. Nhật ký `OPTIMIZATION_JOB_FAIL` bằng `actor`, lý do là
+    `reason`."""
+    require_transaction()
+    job = _lock_job_by_code(job_code)
+    if not _token_matches(job, claim_token):
+        raise DomainError(ErrorCode.JOB_TOKEN_INVALID)
+    clean = (reason or "").strip() if isinstance(reason, str) else ""
+    if not clean or len(clean) > FAIL_REASON_MAX_LENGTH:
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={"reason": [FAIL_REASON_INVALID]},
+        )
+    if job.result is not None:
+        raise DomainError(ErrorCode.JOB_PAYLOAD_MISMATCH)
+    if job.fail_reason is not None:
+        if job.fail_reason != clean:
+            raise DomainError(ErrorCode.JOB_PAYLOAD_MISMATCH)
+        return _stored_outcome(job)
+    now = _db_now()
+    late = _is_late_finish(job, now)
+    if not late and JobStatus(job.status) is not JobStatus.CLAIMED:
+        raise DomainError(ErrorCode.INVALID_TRANSITION)
+    before_status = job.status
+    job.status = (JobStatus.EXPIRED if late else JobStatus.FAILED).value
+    job.fail_reason = clean
+    job.result_late = late
+    job.finished_at = job.finished_at or now
+    job.save(update_fields=["status", "fail_reason", "result_late", "finished_at"])
+    if late:
+        logger.info("Job %s: bộ tối ưu báo lỗi muộn (đã lưu, không dùng).", job.code)
+    _record_job_audit(
+        actor,
+        job,
+        ACTION_OPTIMIZATION_JOB_FAIL,
+        before_status=before_status,
+        after={"status": job.status, "late": late},
+        reason=clean,
+    )
+    return _stored_outcome(job)
+
+
+@entrypoint
+def fail_job(
+    actor: Actor,
+    job_code: str,
+    claim_token: UUID | str,
+    reason: str,
+) -> SubmitOutcome:
+    return fail_job_core(actor, job_code, claim_token, reason)
+
+
+def rejections(job_id: int) -> dict[int, list[str]]:
+    """Đề xuất bị loại trong `evaluation` của job: id container -> mã vi phạm (áp dụng
+    job ghi `fallback_reason = MIP_REJECTED` kèm `hc_codes`). Rỗng khi job không có
+    đánh giá. Một câu SQL, chỉ đọc."""
+    row = (
+        OptimizationJob.objects.filter(pk=job_id)
+        .values("evaluation", "context")
+        .first()
+    )
+    if row is None or not row["evaluation"]:
+        return {}
+    ids = (row["context"] or {}).get("container_ids") or {}
+    found: dict[int, list[str]] = {}
+    for entry in row["evaluation"].get("rejected", []):
+        container_id = ids.get(entry.get("container_number"))
+        if container_id is not None:
+            found[int(container_id)] = [
+                violation["code"] for violation in entry.get("hc_violations", [])
+            ]
+    return found
 
 
 def get_job(job_id: int) -> JobState:
@@ -470,10 +912,12 @@ def record_suggestion_core(
     source: SuggestionSource,
     *,
     job_id: int | None = None,
+    seq: int | None = None,
 ) -> Suggestion:
     """Ghi một gợi ý vị trí (hàm lõi). `MIP` phải có job, `MANUAL` không có job;
     `FALLBACK` mang `FALLBACK_VERSION` hiện hành. Sai các luật đó, hoặc block của ô
-    không có, là ValueError (lỗi của service gọi). Không kiểm HC: bên gọi đã kiểm."""
+    không có, là ValueError (lỗi của service gọi). Không kiểm HC: bên gọi đã kiểm.
+    `seq`: thứ tự bước của chuỗi `RESHUFFLE` từ bộ tối ưu (story 7.3 phần A)."""
     require_transaction()
     source = SuggestionSource(source)
     if source is SuggestionSource.MIP and job_id is None:
@@ -496,6 +940,7 @@ def record_suggestion_core(
         **SUGGESTION_SLOT.values(slot),
         source=source.value,
         fallback_version=version,
+        seq=seq,
     )
     return Suggestion(
         id=row.pk,
@@ -504,6 +949,7 @@ def record_suggestion_core(
         source=source,
         fallback_version=version,
         job_id=job_id,
+        seq=seq,
     )
 
 
@@ -653,6 +1099,7 @@ def _suggestion(row: PlacementSuggestion) -> Suggestion:
         source=SuggestionSource(row.source),
         fallback_version=row.fallback_version,
         job_id=row.job_id,
+        seq=row.seq,
     )
 
 

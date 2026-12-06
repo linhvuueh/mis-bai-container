@@ -149,7 +149,7 @@ def succeed(job: OptimizationJob, mip: dict[int, str]) -> None:
             SuggestionSource.MIP,
             job_id=job.pk,
         )
-    optimization_services.submit_result(job.pk, token)
+    optimization_services.submit_result_by_id(job.pk, token)
 
 
 def apply(order: services.WorkOrderView, job: OptimizationJob):
@@ -763,6 +763,20 @@ def test_fallback_chain_avoids_the_target_of_the_served_transfer(actor):
     main = view(order.id)
     assert main.status is RELEASED
     assert reserved_at("F5-31-1-1").holder_order_id == order.id
+
+
+def test_mip_chain_onto_the_retrieve_stack_is_rejected(actor):
+    bottom, top = stack(2)
+    order = create(actor, bottom, "F6-12-3-1").order
+    assert not services.release_order(actor, order.id, order.version).released
+    job = job_of(order)
+    succeed(job, {top.pk: "F5-31-2-3"})
+    apply(order, job)
+    (step,) = chain(order)
+    assert step.target != S("F5-31-2-3")
+    applied = assert_applied(job, "CHAIN_CREATED", FALLBACK_ACTION)
+    assert applied["fallback_reason"] == "MIP_REJECTED"
+    assert view(order.id).status is RELEASED
 
 
 def test_mip_chain_onto_the_target_of_the_served_transfer_is_rejected(actor):

@@ -3,6 +3,7 @@ PlacementSuggestion (story 5.2 phần A)."""
 
 from django.db.models import PROTECT
 from django.db.models import BigIntegerField
+from django.db.models import BooleanField
 from django.db.models import CharField
 from django.db.models import CheckConstraint
 from django.db.models import DateTimeField
@@ -52,6 +53,16 @@ class OptimizationJob(Model):
     `applied_at`, `apply_result`, `apply_lease_until`: lần áp dụng kết quả của
     `worker-realtime` (story 5.2 phần B).
 
+    Story 7.3 phần A:
+    - `context`: dữ liệu nội bộ, không trả ra API: `exclude_holder_order_ids` mà
+      `create_job_core` nhận, và `container_ids` (số container -> id, của
+      `request.place`);
+    - `result`, `result_digest`: body bộ tối ưu nộp (đã chuẩn hóa) và SHA-256 của JSON
+      chuẩn hóa, để so lần nộp lại; `result_late`: kết quả hay báo lỗi về muộn;
+    - `fail_reason`: lý do bộ tối ưu báo lỗi;
+    - `evaluation`: `{accepted: [...], rejected: [...]}` của lần đánh giá HC lúc nộp;
+    - `finished_at`: giờ CSDL lúc job vào trạng thái cuối (kể cả khi do quét).
+
     CSDL giữ phần không được sai dù ghi không qua service: mã duy nhất, enum,
     `RESHUFFLE` chỉ cho chủ thể `ORDER`, chủ thể `GATE_ORDER` chỉ có job `SINGLE`,
     job `CLAIMED` có token.
@@ -75,6 +86,14 @@ class OptimizationJob(Model):
     applied_at = DateTimeField("Thời điểm áp dụng", null=True, blank=True)
     apply_result = JSONField("Kết quả áp dụng", null=True, blank=True)
     apply_lease_until = DateTimeField("Giữ quyền áp dụng tới", null=True, blank=True)
+    # Story 7.3 phần A: dữ liệu nội bộ (không trả ra API) và kết quả của bộ tối ưu.
+    context = JSONField("Dữ liệu nội bộ", default=dict)
+    result = JSONField("Kết quả bộ tối ưu nộp", null=True, blank=True)
+    result_digest = CharField("Băm kết quả", max_length=64, null=True, blank=True)
+    result_late = BooleanField("Kết quả về muộn", default=False)
+    fail_reason = CharField("Lý do lỗi", max_length=500, null=True, blank=True)
+    evaluation = JSONField("Đánh giá kết quả", null=True, blank=True)
+    finished_at = DateTimeField("Thời điểm kết thúc", null=True, blank=True)
 
     class Meta:
         verbose_name = "Job tối ưu"
@@ -152,6 +171,9 @@ class PlacementSuggestion(Model):
         null=True,
         blank=True,
     )
+    # Thứ tự bước của chuỗi `RESHUFFLE` từ bộ tối ưu (story 7.3 phần A); None với gợi ý
+    # khác.
+    seq = PositiveSmallIntegerField("Thứ tự bước", null=True, blank=True)
     created_at = DateTimeField("Thời điểm tạo", db_default=_now())
 
     class Meta:

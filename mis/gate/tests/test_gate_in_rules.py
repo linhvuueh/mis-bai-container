@@ -186,23 +186,23 @@ def test_photos_problem(photo_ids, own, problem):
 
 
 @pytest.mark.parametrize(
-    ("status", "gave_up", "fallback", "open_attempt", "stage"),
+    ("status", "gave_up", "open_attempt", "stage"),
     [
-        (PENDING, False, False, False, GateInStage.WAITING_OPTIMIZER),
-        (PENDING, True, False, False, GateInStage.FALLBACK),
-        (PENDING, False, True, False, GateInStage.FALLBACK),
-        (GATED_IN, False, False, False, GateInStage.PLACED),
-        (GATED_OUT, False, False, False, GateInStage.PLACED),
-        (APPROVED, False, False, True, GateInStage.NO_FEASIBLE_SLOT),
-        (APPROVED, False, False, False, None),
+        (PENDING, False, False, GateInStage.WAITING_OPTIMIZER),
+        (PENDING, True, False, GateInStage.FALLBACK),
+        (GATED_IN, False, False, GateInStage.PLACED),
+        (GATED_OUT, False, False, GateInStage.PLACED),
+        (APPROVED, False, True, GateInStage.NO_FEASIBLE_SLOT),
+        (APPROVED, False, False, None),
     ],
 )
-def test_gate_in_stage(status, gave_up, fallback, open_attempt, stage):
+def test_gate_in_stage(status, gave_up, open_attempt, stage):
+    """Story 7.3 phần A: chỉ thôi chờ bộ tối ưu (`job_gave_up`) mới là `FALLBACK`; gợi
+    ý dự phòng tính sẵn không còn là tham số."""
     assert (
         rules.gate_in_stage(
             status,
             job_gave_up=gave_up,
-            fallback_ready=fallback,
             open_no_feasible_slot=open_attempt,
         )
         is stage
@@ -226,7 +226,6 @@ def test_gate_in_stage_of_a_pickup_visit(status, open_held, stage):
         rules.gate_in_stage(
             status,
             job_gave_up=False,
-            fallback_ready=False,
             open_no_feasible_slot=False,
             open_held=open_held,
         )

@@ -28,6 +28,381 @@
         ],
         "title": "ExtPingOut",
         "type": "object"
+      },
+      "JobKind": {
+        "description": "Loại job (hợp đồng EXT/V1 mục 3.2).",
+        "enum": [
+          "VESSEL_BATCH",
+          "SINGLE",
+          "RESHUFFLE"
+        ],
+        "title": "JobKind",
+        "type": "string"
+      },
+      "OptimizerAcceptedOut": {
+        "description": "Một đề xuất được nhận (MIS ghi gợi ý nguồn MIP).",
+        "properties": {
+          "container_number": {
+            "description": "Số container.",
+            "title": "Container Number",
+            "type": "string"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Thứ tự bước (job RESHUFFLE).",
+            "title": "Seq"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích (job SINGLE/VESSEL_BATCH).",
+            "title": "Slot"
+          },
+          "to_slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích của bước (job RESHUFFLE).",
+            "title": "To Slot"
+          }
+        },
+        "required": [
+          "container_number"
+        ],
+        "title": "OptimizerAcceptedOut",
+        "type": "object"
+      },
+      "OptimizerClaimOut": {
+        "description": "Job vừa nhận (200). Không có job: 204 không body.",
+        "properties": {
+          "claim_token": {
+            "description": "Mã nhận job (UUID), phải gửi kèm khi nộp kết quả hay báo lỗi.",
+            "title": "Claim Token",
+            "type": "string"
+          },
+          "deadline_at": {
+            "description": "Hạn nộp kết quả (UTC). Nộp sau hạn: 409 JOB_EXPIRED.",
+            "format": "date-time",
+            "title": "Deadline At",
+            "type": "string"
+          },
+          "job_code": {
+            "description": "Mã job dạng J-000123.",
+            "title": "Job Code",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/JobKind",
+            "description": "Loại job: SINGLE, VESSEL_BATCH hay RESHUFFLE."
+          },
+          "request": {
+            "additionalProperties": true,
+            "description": "Yêu cầu của job: `place` (container cần xếp, theo thứ tự) và `retrieve` (container cần lấy, chỉ job RESHUFFLE).",
+            "title": "Request",
+            "type": "object"
+          },
+          "snapshot": {
+            "additionalProperties": true,
+            "description": "Ảnh chụp bãi lúc tạo job: block, claim, container (hợp đồng mục 3).",
+            "title": "Snapshot",
+            "type": "object"
+          }
+        },
+        "required": [
+          "job_code",
+          "kind",
+          "deadline_at",
+          "claim_token",
+          "snapshot",
+          "request"
+        ],
+        "title": "OptimizerClaimOut",
+        "type": "object"
+      },
+      "OptimizerFailIn": {
+        "description": "Báo không giải được job.",
+        "properties": {
+          "claim_token": {
+            "description": "Mã nhận job (UUID) trả về lúc claim.",
+            "title": "Claim Token",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Lý do không giải được, 1 đến 500 ký tự.",
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "claim_token",
+          "reason"
+        ],
+        "title": "OptimizerFailIn",
+        "type": "object"
+      },
+      "OptimizerFailOut": {
+        "description": "Kết quả báo lỗi đúng hạn (200): MIS dùng luật dự phòng ngay.",
+        "properties": {
+          "status": {
+            "const": "FAILED",
+            "description": "Trạng thái job: FAILED.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "OptimizerFailOut",
+        "type": "object"
+      },
+      "OptimizerMoveIn": {
+        "description": "Một bước của chuỗi đảo chuyển (job RESHUFFLE).",
+        "properties": {
+          "container_number": {
+            "description": "Số container, phải thuộc request.place của job (mỗi số một lần).",
+            "title": "Container Number",
+            "type": "string"
+          },
+          "from_slot": {
+            "description": "Ô hiện tại của container (sau các bước trước), vd. F5-12-3-4.",
+            "title": "From Slot",
+            "type": "string"
+          },
+          "seq": {
+            "description": "Thứ tự bước, số nguyên dương (1 đến 32767), không trùng.",
+            "maximum": 32767,
+            "minimum": 1,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "to_slot": {
+            "description": "Ô đích của bước, vd. F5-13-1-2.",
+            "title": "To Slot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "container_number",
+          "from_slot",
+          "to_slot"
+        ],
+        "title": "OptimizerMoveIn",
+        "type": "object"
+      },
+      "OptimizerPlacementIn": {
+        "description": "Một đề xuất ô cho job SINGLE hay VESSEL_BATCH.",
+        "properties": {
+          "container_number": {
+            "description": "Số container, phải thuộc request.place của job (mỗi số một lần).",
+            "title": "Container Number",
+            "type": "string"
+          },
+          "slot": {
+            "description": "Mã ô đích dạng block-bay-row-tier, vd. F5-12-3-1.",
+            "title": "Slot",
+            "type": "string"
+          }
+        },
+        "required": [
+          "container_number",
+          "slot"
+        ],
+        "title": "OptimizerPlacementIn",
+        "type": "object"
+      },
+      "OptimizerRejectedOut": {
+        "description": "Một đề xuất bị loại: container đó dùng luật dự phòng.",
+        "properties": {
+          "container_number": {
+            "description": "Số container.",
+            "title": "Container Number",
+            "type": "string"
+          },
+          "hc_violations": {
+            "description": "Vi phạm của đề xuất (rỗng với bước khác của chuỗi bị loại vì một bước vi phạm).",
+            "items": {
+              "$ref": "#/components/schemas/OptimizerViolationOut"
+            },
+            "title": "Hc Violations",
+            "type": "array"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "chain_rejected: bước này bị loại vì một bước khác của chuỗi vi phạm.",
+            "title": "Note"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Thứ tự bước (job RESHUFFLE).",
+            "title": "Seq"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích (job SINGLE/VESSEL_BATCH).",
+            "title": "Slot"
+          },
+          "to_slot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích của bước (job RESHUFFLE).",
+            "title": "To Slot"
+          }
+        },
+        "required": [
+          "container_number",
+          "hc_violations"
+        ],
+        "title": "OptimizerRejectedOut",
+        "type": "object"
+      },
+      "OptimizerResultIn": {
+        "description": "Kết quả của job: `placements` cho SINGLE/VESSEL_BATCH, `moves` cho RESHUFFLE.",
+        "properties": {
+          "claim_token": {
+            "description": "Mã nhận job (UUID) trả về lúc claim.",
+            "title": "Claim Token",
+            "type": "string"
+          },
+          "moves": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OptimizerMoveIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chuỗi đảo chuyển cho job RESHUFFLE, đánh giá theo seq tăng dần; một bước vi phạm thì cả chuỗi bị loại.",
+            "title": "Moves"
+          },
+          "placements": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OptimizerPlacementIn"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Đề xuất ô cho job SINGLE/VESSEL_BATCH, đánh giá cộng dồn theo thứ tự gửi. Container không có đề xuất dùng luật dự phòng.",
+            "title": "Placements"
+          }
+        },
+        "required": [
+          "claim_token"
+        ],
+        "title": "OptimizerResultIn",
+        "type": "object"
+      },
+      "OptimizerResultOut": {
+        "description": "Kết quả nộp đúng hạn (200). Nộp lại cùng body trả lại đúng kết quả này.",
+        "properties": {
+          "accepted": {
+            "description": "Đề xuất đạt ràng buộc cứng, MIS dùng (nguồn MIP).",
+            "items": {
+              "$ref": "#/components/schemas/OptimizerAcceptedOut"
+            },
+            "title": "Accepted",
+            "type": "array"
+          },
+          "rejected": {
+            "description": "Đề xuất bị loại kèm vi phạm; container đó dùng luật dự phòng.",
+            "items": {
+              "$ref": "#/components/schemas/OptimizerRejectedOut"
+            },
+            "title": "Rejected",
+            "type": "array"
+          },
+          "status": {
+            "const": "SUCCEEDED",
+            "description": "Trạng thái job: SUCCEEDED.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "accepted",
+          "rejected"
+        ],
+        "title": "OptimizerResultOut",
+        "type": "object"
+      },
+      "OptimizerViolationOut": {
+        "description": "Một vi phạm của đề xuất bị loại.",
+        "properties": {
+          "code": {
+            "description": "Mã vi phạm: HC-1 … HC-8, hoặc mã riêng của chuỗi đảo chuyển (MOVE_SOURCE_MISMATCH, MOVE_INTO_RETRIEVE_STACK, MOVE_INTO_SERVED_TARGET).",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "description": "Câu giải thích tiếng Việt.",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "OptimizerViolationOut",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -71,6 +446,175 @@
           "ai"
         ],
         "x-mis-key-scope": "ai"
+      }
+    },
+    "/api/ext/v1/optimizer/jobs/claim": {
+      "post": {
+        "description": "Nhận job kế tiếp (claim nguyên tử: hai bộ tối ưu không nhận trùng job): job\n`NEW` còn hạn cũ nhất, loại thuộc `types` nếu có (body không bắt buộc). Trả 200\nkèm `claim_token`, `snapshot`, `request`; không có job thì 204 không body.",
+        "operationId": "claim_optimizer_job",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Body của claim (không bắt buộc): loại job bộ tối ưu nhận (bỏ trống: mọi loại).",
+                "properties": {
+                  "types": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "enum": [
+                            "SINGLE",
+                            "VESSEL_BATCH",
+                            "RESHUFFLE"
+                          ],
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Các loại job muốn nhận (SINGLE, VESSEL_BATCH, RESHUFFLE). Bỏ trống hoặc rỗng: nhận mọi loại.",
+                    "title": "Types"
+                  }
+                },
+                "title": "OptimizerClaimIn",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptimizerClaimOut"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "204": {
+            "description": "No Content"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Claim Optimizer Job",
+        "tags": [
+          "optimizer"
+        ],
+        "x-mis-key-scope": "optimizer"
+      }
+    },
+    "/api/ext/v1/optimizer/jobs/{job_code}/fail": {
+      "post": {
+        "description": "Báo không giải được job (kèm đúng `claim_token` và lý do): 200 `FAILED`, MIS dùng\nluật dự phòng ngay. Gửi lại cùng lý do trả lại kết quả cũ; khác lý do 409\nJOB_PAYLOAD_MISMATCH. Sau hạn: lý do được lưu và trả 409 JOB_EXPIRED.",
+        "operationId": "fail_optimizer_job",
+        "parameters": [
+          {
+            "description": "Mã job dạng J-000123 (trả về lúc claim).",
+            "in": "path",
+            "name": "job_code",
+            "required": true,
+            "schema": {
+              "description": "Mã job dạng J-000123 (trả về lúc claim).",
+              "title": "Job Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptimizerFailIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptimizerFailOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Fail Optimizer Job",
+        "tags": [
+          "optimizer"
+        ],
+        "x-mis-key-scope": "optimizer"
+      }
+    },
+    "/api/ext/v1/optimizer/jobs/{job_code}/result": {
+      "post": {
+        "description": "Nộp kết quả của job (kèm đúng `claim_token`). Đúng hạn: MIS đánh giá mọi đề xuất\nbằng ràng buộc cứng, trả 200 `{status, accepted, rejected}`. Nộp lại cùng body trả\nlại đúng kết quả cũ; khác body 409 JOB_PAYLOAD_MISMATCH. Sau hạn: kết quả được lưu\nlà kết quả muộn (không dùng) và trả 409 JOB_EXPIRED.",
+        "operationId": "submit_optimizer_result",
+        "parameters": [
+          {
+            "description": "Mã job dạng J-000123 (trả về lúc claim).",
+            "in": "path",
+            "name": "job_code",
+            "required": true,
+            "schema": {
+              "description": "Mã job dạng J-000123 (trả về lúc claim).",
+              "title": "Job Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OptimizerResultIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OptimizerResultOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Submit Optimizer Result",
+        "tags": [
+          "optimizer"
+        ],
+        "x-mis-key-scope": "optimizer"
       }
     },
     "/api/ext/v1/optimizer/ping": {

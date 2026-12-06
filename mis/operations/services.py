@@ -203,6 +203,7 @@ from mis.operations.rules import work_order as order_rules
 from mis.optimization import realtime
 from mis.optimization import services as optimization_services
 from mis.optimization.rules import fallback as fallback_rules
+from mis.optimization.rules import result as result_rules
 from mis.optimization.rules.fallback import FALLBACK_VERSION
 from mis.optimization.rules.job import JobKind
 from mis.optimization.rules.job import JobStatus
@@ -2623,6 +2624,8 @@ def _request_reshuffle(order: WorkOrder) -> JobState | None:
         order.pk,
         [claim.container.container_id for claim in above],
         retrieve_id=order.container_id,
+        # Đánh giá chuỗi lúc nộp (story 7.3 phần A) cùng luật với `_mip_chain`.
+        avoid_slots=_avoided_slots(order),
     )
     order.current_job_id = job.id
     _save(order, "current_job_id")
@@ -5495,9 +5498,12 @@ class JobApplication:
     fallback_reason: FallbackReason | None = None
     recomputed: bool = False
     fallback_version: int | None = None
+    # Mã vi phạm của đề xuất MIP bị loại lúc nộp (story 7.3 phần A; chỉ khi
+    # `fallback_reason = MIP_REJECTED` vì đề xuất bị loại): thêm vào `apply_result`.
+    hc_codes: tuple[str, ...] | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             "outcome": self.outcome.value,
             "order_id": self.order_id,
             "suggestion_id": self.suggestion_id,
@@ -5508,6 +5514,9 @@ class JobApplication:
             ),
             "recomputed": self.recomputed,
         }
+        if self.hc_codes is not None:
+            result["hc_codes"] = list(self.hc_codes)
+        return result
 
 
 def create_placement_job_core(
@@ -5621,6 +5630,7 @@ def _applied(
     *,
     reason: FallbackReason | None = None,
     recomputed: bool = False,
+    hc_codes: tuple[str, ...] | None = None,
 ) -> JobApplication:
     return JobApplication(
         outcome=ApplyOutcome.PLACED if outcome.released else ApplyOutcome.BLOCKED,
@@ -5631,14 +5641,18 @@ def _applied(
         fallback_reason=reason,
         recomputed=recomputed,
         fallback_version=suggestion.fallback_version,
+        hc_codes=hc_codes,
     )
 
 
 def _place_from_job(order: WorkOrder, job: JobState) -> JobApplication:
     """Bước 3-5 của `apply_job_outcome`: thử lần lượt gợi ý `MIP` (job `SUCCEEDED`),
     gợi ý `FALLBACK` tính sẵn (chưa có thì tính ngay), rồi tính lại dự phòng một lần
-    nếu gợi ý dự phòng bị từ chối."""
+    nếu gợi ý dự phòng bị từ chối. Job `SUCCEEDED` không có gợi ý `MIP` cho container:
+    đề xuất của container bị loại lúc nộp (`optimization.rejections`, story 7.3 phần
+    A) thì `MIP_REJECTED` kèm `hc_codes`, không có đề xuất thì `NO_MIP_RESULT`."""
     container_id = order.container_id
+    hc_codes: tuple[str, ...] | None = None
     if job.status is JobStatus.SUCCEEDED:
         mip = optimization_services.find_suggestion(
             job.id,
@@ -5646,7 +5660,12 @@ def _place_from_job(order: WorkOrder, job: JobState) -> JobApplication:
             SuggestionSource.MIP,
         )
         if mip is None:
-            reason = FallbackReason.NO_MIP_RESULT
+            codes = optimization_services.rejections(job.id).get(container_id)
+            if codes is None:
+                reason = FallbackReason.NO_MIP_RESULT
+            else:
+                reason = FallbackReason.MIP_REJECTED
+                hc_codes = tuple(codes)
         else:
             if (placed := _try_suggestion(order.pk, mip)) is not None:
                 return _applied(order.pk, placed, mip)
@@ -5667,6 +5686,7 @@ def _place_from_job(order: WorkOrder, job: JobState) -> JobApplication:
                 suggestion,
                 reason=reason,
                 recomputed=recomputed,
+                hc_codes=hc_codes,
             )
         if recomputed:
             break
@@ -5681,6 +5701,7 @@ def _place_from_job(order: WorkOrder, job: JobState) -> JobApplication:
         fallback_reason=reason,
         recomputed=recomputed,
         fallback_version=FALLBACK_VERSION,
+        hc_codes=hc_codes,
     )
 
 
@@ -5839,9 +5860,12 @@ class ReshuffleApplication:
     fallback_version: int | None = None
     # `JobApplication` có ô đích; chuỗi không có một ô duy nhất (nhật ký dự phòng).
     slot: Slot | None = None
+    # Mã vi phạm của chuỗi MIP bị loại lúc nộp (story 7.3 phần A): thêm vào
+    # `apply_result` khi có.
+    hc_codes: tuple[str, ...] | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             "outcome": self.outcome.value,
             "order_id": self.order_id,
             "source": None if self.source is None else self.source.value,
@@ -5853,6 +5877,9 @@ class ReshuffleApplication:
             ),
             "recomputed": self.recomputed,
         }
+        if self.hc_codes is not None:
+            result["hc_codes"] = list(self.hc_codes)
+        return result
 
     def audit_extra(self) -> dict[str, Any]:
         """Khóa thêm vào nhật ký dự phòng: mã các lệnh của chuỗi."""
@@ -5932,12 +5959,15 @@ def _mip_chain(
     above: Sequence[Claim],
     projection: Projection,
     avoid: Sequence[Slot],
+    retrieve_slot: Slot | None = None,
 ) -> tuple[list[_PlannedStep] | None, bool]:
-    """Chuỗi của bộ tối ưu: mọi container phía trên có gợi ý `MIP` của job, từ trên
-    xuống (`PlacementSuggestion` không có cột thứ tự). Trả (bước, đạt HC): bước None khi
-    thiếu gợi ý; đạt HC False khi một bước tới ô `avoid` (ô đích của lệnh được phục
-    vụ), hay `check_sequence` có một bước vi phạm (hay ô ngoài block của bãi dự kiến),
-    là loại cả chuỗi."""
+    """Chuỗi của bộ tối ưu: mọi container phía trên có gợi ý `MIP` của job. Gợi ý mang
+    `seq` (bộ tối ưu nộp qua API, story 7.3 phần A) thì theo `seq` tăng dần; không thì
+    từ trên xuống (dữ liệu cũ). Trả (bước, đạt HC): bước None khi thiếu gợi ý; đạt HC
+    False khi một bước phạm luật riêng của chuỗi (`rules.result.chain_target_problem`:
+    ô trên chồng của container cần lấy, hay ô `avoid`, ô đích của lệnh được phục vụ),
+    hay `check_sequence` có một bước vi phạm (hay ô ngoài block của bãi dự kiến), là
+    loại cả chuỗi."""
     steps: list[_PlannedStep] = []
     for claim in _top_down(above):
         container_id = claim.container.container_id
@@ -5951,7 +5981,17 @@ def _mip_chain(
         steps.append(
             _PlannedStep(container_id=container_id, source=claim.slot, suggestion=mip),
         )
-    if any(step.suggestion.slot in avoid for step in steps):
+    if all(step.suggestion.seq is not None for step in steps):
+        steps.sort(key=lambda step: step.suggestion.seq)
+    if any(
+        result_rules.chain_target_problem(
+            step.suggestion.slot,
+            retrieve_slot=retrieve_slot,
+            avoid=avoid,
+        )
+        is not None
+        for step in steps
+    ):
         return steps, False
     try:
         violation = hc_rules.check_sequence(
@@ -6082,13 +6122,29 @@ def _chain_from_job(
     job: JobState,
     above: Sequence[Claim],
     projection: Projection,
+    retrieve_slot: Slot | None = None,
 ) -> ReshuffleApplication:
     """Bước "còn lại" của `apply_reshuffle_outcome`: thử lần lượt chuỗi của bộ tối ưu
     (job `SUCCEEDED`), chuỗi dự phòng trên bãi lúc này, rồi tính lại dự phòng một lần
-    sau khi rollback; mỗi chuỗi ghi trong một savepoint (`_write_chain`)."""
+    sau khi rollback; mỗi chuỗi ghi trong một savepoint (`_write_chain`). Chuỗi bị
+    loại lúc nộp (`optimization.rejections`, story 7.3 phần A) không có gợi ý `MIP`:
+    `MIP_REJECTED` kèm `hc_codes`."""
+    hc_codes: tuple[str, ...] | None = None
     if job.status is JobStatus.SUCCEEDED:
-        mip, feasible = _mip_chain(job, above, projection, _avoided_slots(order))
-        if mip is None:
+        mip, feasible = _mip_chain(
+            job,
+            above,
+            projection,
+            _avoided_slots(order),
+            retrieve_slot,
+        )
+        rejected = optimization_services.rejections(job.id) if mip is None else {}
+        if rejected:
+            reason = FallbackReason.MIP_REJECTED
+            hc_codes = tuple(
+                dict.fromkeys(code for codes in rejected.values() for code in codes),
+            )
+        elif mip is None:
             reason = FallbackReason.NO_MIP_RESULT
         else:
             if feasible and (steps := _write_chain(order.pk, mip)) is not None:
@@ -6113,6 +6169,7 @@ def _chain_from_job(
                 fallback_reason=reason,
                 recomputed=recomputed,
                 fallback_version=FALLBACK_VERSION,
+                hc_codes=hc_codes,
             )
         if recomputed:
             break
@@ -6124,6 +6181,7 @@ def _chain_from_job(
         fallback_reason=reason,
         recomputed=recomputed,
         fallback_version=FALLBACK_VERSION,
+        hc_codes=hc_codes,
     )
 
 
@@ -6202,7 +6260,7 @@ def apply_reshuffle_outcome(order_id: int, job_id: int) -> ReshuffleApplication 
             above_order_code=busy,
         )
     else:
-        result = _chain_from_job(order, job, above, state.projection)
+        result = _chain_from_job(order, job, above, state.projection, state.slot)
     if result.fallback_reason is not None:
         _record_fallback(job, result)
     else:
@@ -6236,9 +6294,12 @@ class GateOrderStart:
 class GateOrderProgress:
     """Tiến độ của lệnh cổng cho endpoint trạng thái gate-in (chỉ đọc).
 
-    `job_gave_up`: job hiện hành đã quá hạn hoặc bộ tối ưu báo không giải được
-    (`EXPIRED`, `FAILED`); `fallback_ready`: job hiện hành đã có gợi ý dự phòng cho
-    container (cả hai False khi lệnh không còn job hiện hành); `target`, `source`,
+    `job_gave_up`: không còn chờ bộ tối ưu cho container (story 7.3 phần A): job hiện
+    hành đã quá hạn hoặc bộ tối ưu báo không giải được (`EXPIRED`, `FAILED`), hoặc
+    `SUCCEEDED` mà container không có gợi ý `MIP` (đề xuất bị loại hay không gửi);
+    `fallback_ready`: job hiện hành đã có gợi ý dự phòng tính sẵn cho container (chỉ
+    để tham khảo: không làm `stage` thành `FALLBACK`; cả hai False khi lệnh không còn
+    job hiện hành); `target`, `source`,
     `rtg_id`, `rtg_code`: ô đích, nguồn ô đích, RTG của lệnh (None khi chưa có).
     `origin_slot` (lệnh lấy container khỏi ô, vd. `YARD_OUT` của xe lấy hàng, story 5.7
     phần A): ô container đang nằm (claim `OCCUPIED`); None với loại khác hoặc khi
@@ -6327,7 +6388,15 @@ def gate_order_progress(order_id: int) -> GateOrderProgress | None:
     fallback_ready = False
     if order.current_job_id is not None:
         job = optimization_services.get_job(order.current_job_id)
-        job_gave_up = job.status in {JobStatus.EXPIRED, JobStatus.FAILED}
+        job_gave_up = job.status in {JobStatus.EXPIRED, JobStatus.FAILED} or (
+            job.status is JobStatus.SUCCEEDED
+            and optimization_services.find_suggestion(
+                job.id,
+                order.container_id,
+                SuggestionSource.MIP,
+            )
+            is None
+        )
         fallback_ready = (
             optimization_services.find_suggestion(
                 job.id,
@@ -6873,14 +6942,20 @@ class PlanApplication:
     plan_id: int
     placed_count: int = 0
     unplaced_count: int = 0
+    # Mã vi phạm (không trùng, theo thứ tự gặp) của các đề xuất MIP bị loại lúc nộp
+    # (story 7.3 phần A); None khi không có đề xuất nào bị loại.
+    hc_codes: tuple[str, ...] | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        result: dict[str, Any] = {
             "outcome": self.outcome.value,
             "plan_id": self.plan_id,
             PLAN_PLACED_COUNT: self.placed_count,
             PLAN_UNPLACED_COUNT: self.unplaced_count,
         }
+        if self.hc_codes is not None:
+            result["hc_codes"] = list(self.hc_codes)
+        return result
 
 
 def vessel_plan_containers(plan_id: int) -> list[int]:
@@ -7077,6 +7152,13 @@ class _PlanPlacer:
         self._batch: optimization_services.FallbackBatch | None = None
         self.used_fallback = False
         self.mip_rejected = False
+        # Đề xuất bị loại lúc nộp (story 7.3 phần A): container -> mã vi phạm.
+        self._rejections = (
+            optimization_services.rejections(job.id)
+            if job.status is JobStatus.SUCCEEDED
+            else {}
+        )
+        self._hc_codes: dict[str, None] = {}
 
     @property
     def batch(self) -> optimization_services.FallbackBatch:
@@ -7126,6 +7208,9 @@ class _PlanPlacer:
                     self._accept(container_id, mip)
                     return True
                 self.mip_rejected = True
+            elif (codes := self._rejections.get(container_id)) is not None:
+                self.mip_rejected = True
+                self._hc_codes.update(dict.fromkeys(codes))
         if self._fallback(order):
             return True
         _plan_row_without_slot(order.pk, self.plan_code, self.job.code)
@@ -7142,6 +7227,11 @@ class _PlanPlacer:
         if self.mip_rejected:
             return FallbackReason.MIP_REJECTED
         return FallbackReason.NO_MIP_RESULT
+
+    def hc_codes(self) -> tuple[str, ...] | None:
+        """Mã vi phạm của các đề xuất bị loại lúc nộp mà lần áp dụng gặp; None khi
+        không có."""
+        return tuple(self._hc_codes) or None
 
 
 def _plan_rows(
@@ -7299,6 +7389,7 @@ def apply_vessel_plan_outcome(plan_id: int, job_id: int) -> PlanApplication | No
         plan_id=plan.pk,
         placed_count=placed,
         unplaced_count=len(rows) + len(strays) - placed,
+        hc_codes=placer.hc_codes(),
     )
     alive = any(
         order.status != order_rules.OrderStatus.CANCELLED.value for order in orders

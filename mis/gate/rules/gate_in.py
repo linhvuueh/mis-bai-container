@@ -388,7 +388,6 @@ def gate_in_stage(
     status: TruckVisitStatus,
     *,
     job_gave_up: bool,
-    fallback_ready: bool,
     open_no_feasible_slot: bool,
     open_held: bool = False,
 ) -> GateInStage | None:
@@ -396,8 +395,11 @@ def gate_in_stage(
     `GATE_IN_NOT_STARTED`).
 
     - `GATED_IN`, `GATED_OUT`: `PLACED` (lấy hàng: đã có lệnh lấy ra);
-    - `GATE_IN_PENDING`: `FALLBACK` khi job đã quá hạn hoặc thất bại (`job_gave_up`)
-      hoặc đã có gợi ý dự phòng, không thì `WAITING_OPTIMIZER`;
+    - `GATE_IN_PENDING`: `FALLBACK` khi đã thôi chờ bộ tối ưu (`job_gave_up`: job quá
+      hạn, thất bại, hay `SUCCEEDED` mà container không có gợi ý MIP), không thì
+      `WAITING_OPTIMIZER` (story 7.3 phần A: gợi ý dự phòng tính sẵn không đủ để chuyển
+      `FALLBACK`, nên bộ tối ưu trả đúng hạn thì G2 đi thẳng `WAITING_OPTIMIZER →
+      PLACED`);
     - `APPROVED` có `LaneAttempt` `NO_FEASIBLE_SLOT` `OPEN`: `NO_FEASIBLE_SLOT`;
     - `APPROVED` có `LaneAttempt` `HELD` `OPEN` (xe lấy hàng chờ ở làn, story 5.7):
       `HELD`."""
@@ -405,7 +407,7 @@ def gate_in_stage(
     if status in {TruckVisitStatus.GATED_IN, TruckVisitStatus.GATED_OUT}:
         return GateInStage.PLACED
     if status is TruckVisitStatus.GATE_IN_PENDING:
-        if job_gave_up or fallback_ready:
+        if job_gave_up:
             return GateInStage.FALLBACK
         return GateInStage.WAITING_OPTIMIZER
     if open_no_feasible_slot:

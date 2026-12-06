@@ -309,7 +309,7 @@ def test_submit_in_time_succeeds(drop):
     job = _create(drop)
     token = services.claim_job(job.id).claim_token
 
-    result = services.submit_result(job.id, token)
+    result = services.submit_result_by_id(job.id, token)
 
     assert result.status is JobStatus.SUCCEEDED
     assert result.late is False
@@ -320,7 +320,7 @@ def test_submit_with_the_token_as_text(drop):
     job = _create(drop)
     token = services.claim_job(job.id).claim_token
 
-    assert services.submit_result(job.id, str(token)).status is JobStatus.SUCCEEDED
+    assert services.submit_result_by_id(job.id, str(token)).status is JobStatus.SUCCEEDED
 
 
 def test_late_submit_expires_the_job_and_reports_it(drop):
@@ -328,7 +328,7 @@ def test_late_submit_expires_the_job_and_reports_it(drop):
     token = services.claim_job(job.id).claim_token
     _overdue(job.id)
 
-    result = services.submit_result(job.id, token)
+    result = services.submit_result_by_id(job.id, token)
 
     assert result.status is JobStatus.EXPIRED
     assert result.late is True
@@ -341,14 +341,14 @@ def test_lateness_uses_the_database_clock_not_python(drop):
     token = services.claim_job(job.id).claim_token
     # Đồng hồ Python ở năm 2099: job vẫn đúng hạn theo giờ CSDL.
     with mock.patch("django.utils.timezone.now", return_value=FAR_FUTURE):
-        assert services.submit_result(job.id, token).status is JobStatus.SUCCEEDED
+        assert services.submit_result_by_id(job.id, token).status is JobStatus.SUCCEEDED
 
     late = _create(drop)
     late_token = services.claim_job(late.id).claim_token
     _overdue(late.id)
     # Đồng hồ Python ở năm 2000: job vẫn muộn theo giờ CSDL.
     with mock.patch("django.utils.timezone.now", return_value=FAR_PAST):
-        result = services.submit_result(late.id, late_token)
+        result = services.submit_result_by_id(late.id, late_token)
     assert result.status is JobStatus.EXPIRED
 
 
@@ -356,18 +356,18 @@ def test_wrong_token_is_refused_and_changes_nothing(drop):
     job = _create(drop)
     services.claim_job(job.id)
 
-    _refused(ErrorCode.JOB_TOKEN_INVALID, services.submit_result, job.id, uuid4())
-    _refused(ErrorCode.JOB_TOKEN_INVALID, services.submit_result, job.id, "not-a-uuid")
-    _refused(ErrorCode.JOB_TOKEN_INVALID, services.fail_job, job.id, uuid4())
+    _refused(ErrorCode.JOB_TOKEN_INVALID, services.submit_result_by_id, job.id, uuid4())
+    _refused(ErrorCode.JOB_TOKEN_INVALID, services.submit_result_by_id, job.id, "not-a-uuid")
+    _refused(ErrorCode.JOB_TOKEN_INVALID, services.fail_job_by_id, job.id, uuid4())
     _overdue(job.id)
-    _refused(ErrorCode.JOB_TOKEN_INVALID, services.submit_result, job.id, uuid4())
+    _refused(ErrorCode.JOB_TOKEN_INVALID, services.submit_result_by_id, job.id, uuid4())
     assert _status(job.id) == "CLAIMED"
 
 
 def test_submit_before_claim_is_refused(drop):
     job = _create(drop)
 
-    _refused(ErrorCode.INVALID_TRANSITION, services.submit_result, job.id, uuid4())
+    _refused(ErrorCode.INVALID_TRANSITION, services.submit_result_by_id, job.id, uuid4())
     assert _status(job.id) == "NEW"
 
 
@@ -375,12 +375,12 @@ def test_fail_in_time_and_late(drop):
     job = _create(drop)
     token = services.claim_job(job.id).claim_token
 
-    assert services.fail_job(job.id, token).status is JobStatus.FAILED
+    assert services.fail_job_by_id(job.id, token).status is JobStatus.FAILED
 
     late = _create(drop)
     late_token = services.claim_job(late.id).claim_token
     _overdue(late.id)
-    result = services.fail_job(late.id, late_token)
+    result = services.fail_job_by_id(late.id, late_token)
     assert result.status is JobStatus.EXPIRED
     assert result.late is True
 
@@ -411,7 +411,7 @@ def test_expire_overdue_jobs_takes_only_overdue_open_jobs(drop):
     services.claim_job(overdue_claimed.id)
     in_time = _create(drop)
     finished = _create(drop)
-    services.submit_result(finished.id, services.claim_job(finished.id).claim_token)
+    services.submit_result_by_id(finished.id, services.claim_job(finished.id).claim_token)
     for job in (overdue_new, overdue_claimed, finished):
         _overdue(job.id)
 
@@ -426,15 +426,15 @@ def test_expire_overdue_jobs_takes_only_overdue_open_jobs(drop):
 def test_terminal_statuses_never_change(drop):
     succeeded = _create(drop)
     token = services.claim_job(succeeded.id).claim_token
-    services.submit_result(succeeded.id, token)
+    services.submit_result_by_id(succeeded.id, token)
     expired = _create(drop)
     _overdue(expired.id)
     services.expire_job(expired.id)
 
     for call, args in [
         (services.claim_job, ()),
-        (services.submit_result, (token,)),
-        (services.fail_job, (token,)),
+        (services.submit_result_by_id, (token,)),
+        (services.fail_job_by_id, (token,)),
     ]:
         _refused(ErrorCode.INVALID_TRANSITION, call, succeeded.id, *args)
     _refused(ErrorCode.INVALID_TRANSITION, services.expire_job, succeeded.id)
@@ -447,8 +447,8 @@ def test_terminal_statuses_never_change(drop):
 def test_missing_job_is_404(blocks):
     for call, args in [
         (services.claim_job, ()),
-        (services.submit_result, (uuid4(),)),
-        (services.fail_job, (uuid4(),)),
+        (services.submit_result_by_id, (uuid4(),)),
+        (services.fail_job_by_id, (uuid4(),)),
         (services.expire_job, ()),
     ]:
         _refused(ErrorCode.NOT_FOUND, call, 999_999, *args)
@@ -486,7 +486,7 @@ def test_submit_locks_the_job_row_until_the_transaction_ends(drop):
 
     @entrypoint
     def submit() -> None:
-        services.submit_result_core(job.id, token)
+        services.submit_result_by_id_core(job.id, token)
         seen.append(other_connection_can_lock(job.id))
 
     submit()
@@ -546,7 +546,7 @@ def test_lateness_is_read_after_the_lock_is_taken(drop):
     )
     holder = hold_job_lock(job.id, seconds=1.5)
 
-    result = services.submit_result(job.id, token)
+    result = services.submit_result_by_id(job.id, token)
     holder.join(timeout=10)
 
     assert result.status is JobStatus.EXPIRED
@@ -666,7 +666,7 @@ def test_lease_takes_finished_unapplied_jobs_of_the_given_subjects(drop):
     open_job = _create(drop)
     expired = _expired(drop)
     failed = _create(drop)
-    services.fail_job(failed.id, services.claim_job(failed.id).claim_token)
+    services.fail_job_by_id(failed.id, services.claim_job(failed.id).claim_token)
     applied = _expired(drop)
     OptimizationJob.objects.filter(pk=applied).update(applied_at=Now())
     other_subject = services.create_job(SINGLE, SubjectKind.ORDER, 9, [drop.pk])

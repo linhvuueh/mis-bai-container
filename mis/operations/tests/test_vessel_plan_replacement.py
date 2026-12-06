@@ -743,7 +743,7 @@ def succeed_job_by_pk(job_id: int) -> int:
     """Bộ tối ưu nhận và nộp một job theo id (không gợi ý)."""
     token = optimization_services.claim_job(job_id).claim_token
     assert token is not None
-    optimization_services.submit_result(job_id, token)
+    optimization_services.submit_result_by_id(job_id, token)
     return job_id
 
 

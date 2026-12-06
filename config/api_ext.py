@@ -28,6 +28,7 @@ register_error_handlers(ext_api)
 # đúng một ext_router là lỗi cấu hình lúc dựng.
 register_ext_scopes(ext_api)
 
-ext_api.add_router("/optimizer", "mis.common.ext_api.optimizer_router")
+# Giao thức job của bộ tối ưu (story 7.3 phần A).
+ext_api.add_router("/optimizer", "mis.optimization.ext_api.optimizer_router")
 ext_api.add_router("/ai", "mis.common.ext_api.ai_router")
 ext_api.add_router("/unity", "mis.common.ext_api.unity_router")

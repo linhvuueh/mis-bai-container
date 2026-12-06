@@ -97,7 +97,7 @@ def fail_job(plan: VesselPlan) -> OptimizationJob:
     job = plan_job(plan)
     token = optimization_services.claim_job(job.pk).claim_token
     assert token is not None
-    optimization_services.fail_job(job.pk, token)
+    optimization_services.fail_job_by_id(job.pk, token)
     job.refresh_from_db()
     return job
 
@@ -117,7 +117,7 @@ def succeed_job(
             SuggestionSource.MIP,
             job_id=job.pk,
         )
-    optimization_services.submit_result(job.pk, token)
+    optimization_services.submit_result_by_id(job.pk, token)
     job.refresh_from_db()
     return job
 

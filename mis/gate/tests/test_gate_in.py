@@ -38,6 +38,8 @@ from mis.catalog.rules.lane import STANDARD_LANES
 from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_equipment
 from mis.common.actors import SYSTEM
+from mis.common.actors import Actor
+from mis.common.actors import ActorKind
 from mis.common.actors import user_actor
 from mis.common.entrypoint import entrypoint
 from mis.common.errors import ERROR_STATUS
@@ -75,8 +77,6 @@ from mis.yard.models import SlotClaim
 
 if TYPE_CHECKING:
     from django.test import Client
-
-    from mis.common.actors import Actor
 
 pytestmark = pytest.mark.django_db
 
@@ -791,7 +791,10 @@ def test_io_stage_waits_then_falls_back():
     assert ok(client.get(url(code)))["stage"] == "FALLBACK"
 
 
-def test_stage_is_fallback_once_a_fallback_suggestion_is_precomputed():
+def test_precomputed_fallback_does_not_switch_the_stage_while_the_job_is_open():
+    """Story 7.3 phần A: worker tính sẵn gợi ý dự phòng ngay sau khi tạo job, nhưng job
+    còn hạn thì G2 vẫn chờ bộ tối ưu (`WAITING_OPTIMIZER → PLACED` không qua
+    `FALLBACK` khi bộ tối ưu trả đúng hạn)."""
     client, code, _ = confirmed()
     order = gate_order(code)
     OptimizationJob.objects.filter(pk=order.current_job_id).update(
@@ -803,6 +806,79 @@ def test_stage_is_fallback_once_a_fallback_suggestion_is_precomputed():
     assert order.current_job_id in result.precomputed
     assert PlacementSuggestion.objects.filter(job_id=order.current_job_id).exists()
     assert job_of(order).status == "NEW"
+    assert ok(client.get(url(code)))["stage"] == "WAITING_OPTIMIZER"
+
+
+OPTIMIZER = Actor(kind=ActorKind.API_KEY, id=1, label="optimizer")
+
+
+def _submit_mip(job: OptimizationJob, slot: str) -> None:
+    """Bộ tối ưu nhận job rồi nộp đúng hạn một đề xuất (story 7.3 phần A)."""
+    claimed = optimization_services.claim_next_job(OPTIMIZER, ["SINGLE"])
+    assert claimed is not None
+    assert claimed.code == job.code
+    [place] = claimed.payload["request"]["place"]
+    outcome = optimization_services.submit_result(
+        OPTIMIZER,
+        job.code,
+        claimed.claim_token,
+        {"placements": [{"container_number": place["container_number"], "slot": slot}]},
+    )
+    assert outcome.late is False
+    assert outcome.evaluation is not None
+    assert outcome.evaluation["rejected"] == []
+
+
+def test_io_optimizer_in_time_goes_from_waiting_to_placed_without_fallback():
+    """Story 7.3 phần A: bộ tối ưu trả đúng hạn thì G2 đi `WAITING_OPTIMIZER →
+    PLACED` (nguồn MIP), kể cả khi worker đã tính sẵn gợi ý dự phòng."""
+    client, code, _ = confirmed()
+    order = gate_order(code)
+    job = job_of(order)
+    OptimizationJob.objects.filter(pk=job.pk).update(
+        deadline_at=Now() + timedelta(minutes=10),
+    )
+    stages = [ok(client.get(url(code)))["stage"]]
+    assert job.pk in cycle().precomputed
+    stages.append(ok(client.get(url(code)))["stage"])
+    fallback = PlacementSuggestion.objects.select_related("block").get(
+        job_id=job.pk,
+        source="FALLBACK",
+    )
+    slot = f"{fallback.block.code}-{fallback.bay}-{fallback.row}-{fallback.tier}"
+
+    _submit_mip(job, slot)
+    stages.append(ok(client.get(url(code)))["stage"])
+    assert job.pk in cycle().applied
+    payload = ok(client.get(url(code)))
+    stages.append(payload["stage"])
+
+    assert stages == [
+        "WAITING_OPTIMIZER",
+        "WAITING_OPTIMIZER",
+        "WAITING_OPTIMIZER",
+        "PLACED",
+    ]
+    assert payload["source"] == "MIP"
+    assert payload["slot"]["code"] == slot
+    assert visit(code).status == "GATED_IN"
+
+
+def test_stage_falls_back_once_the_job_succeeded_without_a_mip_for_the_container():
+    client, code, _ = confirmed()
+    order = gate_order(code)
+    job = job_of(order)
+    claimed = optimization_services.claim_next_job(OPTIMIZER)
+    assert claimed is not None
+
+    optimization_services.submit_result(
+        OPTIMIZER,
+        job.code,
+        claimed.claim_token,
+        {"placements": []},
+    )
+
+    assert job_of(order).status == "SUCCEEDED"
     assert ok(client.get(url(code)))["stage"] == "FALLBACK"
 
 

@@ -33,6 +33,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.cache import cache
+from django.utils import timezone
 from ninja import Router
 from ninja.constants import NOT_SET
 from ninja.errors import ConfigError
@@ -58,8 +59,20 @@ __all__ = [
     "ExtScope",
     "ResolvedApiKey",
     "ext_router",
+    "ping_payload",
     "register_ext_scopes",
 ]
+
+def ping_payload(request: HttpRequest) -> dict[str, Any]:
+    """Body của mọi endpoint kiểm kết nối `/ping` (ExtPingOut): phạm vi, prefix của key
+    vừa dùng, giờ máy chủ. Một chỗ cho cả ba phạm vi để chúng không lệch nhau."""
+    resolved = request.auth  # type: ignore[attr-defined]
+    return {
+        "scope": resolved.scope,
+        "key_prefix": resolved.prefix,
+        "server_time": timezone.now(),
+    }
+
 
 # Khóa mở rộng của OpenAPI mang phạm vi của một operation ngoài.
 SCOPE_EXTRA_KEY = "x-mis-key-scope"

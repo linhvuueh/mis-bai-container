@@ -443,6 +443,8 @@
       "LANE_CREATE": "Tạo làn cổng",
       "OPTIMIZATION_JOB_FALLBACK": "Dùng luật dự phòng",
       "OPTIMIZATION_JOB_APPLY": "Áp dụng job đảo chuyển",
+      "OPTIMIZATION_JOB_RESULT": "Bộ tối ưu nộp kết quả",
+      "OPTIMIZATION_JOB_FAIL": "Bộ tối ưu báo không giải được",
       "GATE_PHOTO_UPLOAD": "Tải ảnh gate",
       "GATE_PHOTO_DELETE": "Xóa ảnh gate",
       "GATE_PHOTO_VIEW_FULL": "Xem ảnh gate",
