@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
+import type { OptimizerInfoOut, OptimizerJobOut } from '../src/client/types.gen.ts'
+
 // I/O Matrix story 6.2 phần B: D3 · Kế hoạch tàu của Điều độ/Quản trị (danh sách /ke-hoach-tau, chi tiết
 // /ke-hoach-tau/<mã KH>) và phần tô ô giữ chỗ ở D2 (`/bai/<mã>?ke-hoach=KH-…`). Mục "Kế hoạch chờ duyệt"
 // của D1 nằm ở e2e/tong-quan-bai.spec.ts.
@@ -46,6 +48,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     transfer: { block: string }
   }
   audit: { actions: LabelMap }
+  optimizer: { short: LabelMap; status: LabelMap; planJob: string; planLate: string; planFailed: string; noReason: string }
   vesselPlans: {
     tableLabel: string
     empty: string
@@ -174,6 +177,8 @@ interface ItemJson {
   rtg_code: string | null
   proposed_target: string | null
   replaces_code: string | null
+  // Story 7.3 phần B: lý do qua bộ tối ưu; không có khóa hay null là dòng không qua bộ tối ưu.
+  optimizer?: OptimizerInfoOut | null
 }
 
 function itemJson(id: number, extra: Partial<ItemJson> = {}): ItemJson {
@@ -228,6 +233,7 @@ type PlanJson = ReturnType<typeof rowJson> & {
   replacement_code: string | null
   failure: { code: string; message: string } | null
   latest_replacement: { code: string; status: string; failure_code: string | null } | null
+  job?: OptimizerJobOut | null
 }
 
 function detailJson(extra: Partial<PlanJson> = {}): PlanJson {
@@ -407,6 +413,106 @@ const stripList = (page: Page, code = 'F5') => page.getByRole('list', { name: fi
 // ---------------------------------------------------------------------------------------
 // Danh sách
 // ---------------------------------------------------------------------------------------
+
+test('story 7.3 phần B: đầu trang có dòng job tối ưu kèm "Kết quả về muộn"; dòng LATE có dòng phụ "Kết quả về muộn" cạnh chip nguồn', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const late: OptimizerInfoOut = {
+    job_code: 'J-000777',
+    job_status: 'EXPIRED',
+    final_source: 'FALLBACK',
+    reason_kind: 'LATE',
+    hc_violations: [],
+    fail_reason: null,
+  }
+  const items = [
+    itemJson(941, { target: slot('F5-31-5-4'), target_source: 'FALLBACK', optimizer: late }),
+    itemJson(942, { kind: 'LOAD', kind_label: 'Xếp tàu' }),
+  ]
+  await mockPlan(page, () => ({
+    json: detailJson({
+      items,
+      fallback_used: true,
+      job: { code: 'J-000777', status: 'EXPIRED', late: true, fail_reason: null, finished_at: '2026-12-05T02:32:00Z' },
+    }),
+  }))
+  await page.goto('/ke-hoach-tau/KH-000012')
+
+  const jobLine = page.locator('[data-slot="plan-job"]')
+  await expect(jobLine.locator('[data-slot="plan-job-code"]')).toHaveText('J-000777')
+  await expect(jobLine.locator('[data-slot="plan-job-status"]')).toHaveText(common.optimizer.status.EXPIRED)
+  await expect(jobLine.locator('[data-slot="plan-job-late"]')).toHaveText(common.optimizer.planLate)
+  await expect(jobLine).toContainText(common.optimizer.planJob)
+
+  const note = itemRow(page, 'L-000941').locator('[data-slot="item-optimizer"]')
+  await expect(note).toHaveText(common.optimizer.short.LATE)
+  await expect(note).toHaveAttribute('data-reason', 'LATE')
+  await expect(itemRow(page, 'L-000941').locator('[data-slot="item-source"]')).toHaveText(common.queue.source.FALLBACK)
+  // Dòng không qua bộ tối ưu: không có dòng phụ. Banner dự phòng của 6.2 giữ nguyên.
+  await expect(itemRow(page, 'L-000942').locator('[data-slot="item-optimizer"]')).toHaveCount(0)
+  await expect(page.locator('[data-slot="plan-fallback"]')).toBeVisible()
+  await context.close()
+})
+
+test('story 7.3 phần B: dòng có đề xuất MIP bị loại hiện "Bị loại: HC-1"; mở bằng bàn phím thấy câu đầy đủ', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const hc1 = 'Vi phạm HC-1: ô F7-5-1-1 đã có container.'
+  const items = [
+    itemJson(951, {
+      target: slot('F5-31-5-4'),
+      target_source: 'FALLBACK',
+      optimizer: {
+        job_code: 'J-000778',
+        job_status: 'SUCCEEDED',
+        final_source: 'FALLBACK',
+        reason_kind: 'MIP_REJECTED',
+        hc_violations: [{ code: 'HC-1', message: hc1 }],
+        fail_reason: null,
+      },
+    }),
+  ]
+  await mockPlan(page, () => ({
+    json: detailJson({
+      items,
+      job: { code: 'J-000778', status: 'SUCCEEDED', late: false, fail_reason: null, finished_at: '2026-12-05T02:31:00Z' },
+    }),
+  }))
+  await page.goto('/ke-hoach-tau/KH-000012')
+
+  await expect(page.locator('[data-slot="plan-job-late"]')).toHaveCount(0)
+  const note = itemRow(page, 'L-000951').locator('[data-slot="item-optimizer"]')
+  const summary = note.locator('summary')
+  await expect(summary).toHaveText(fill(common.optimizer.short.rejected, { codes: 'HC-1' }))
+  await expect(note.locator('[data-slot="item-optimizer-violations"]')).toBeHidden()
+  await summary.focus()
+  await page.keyboard.press('Enter')
+  await expect(note.locator('[data-slot="item-optimizer-violations"] li')).toHaveText([`HC-1 — ${hc1}`])
+  await context.close()
+})
+
+test('story 7.3 phần B: job FAILED kèm lý do hiện "Bộ tối ưu báo lỗi: …"; lý do trống thì chữ thay thế', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  let job: OptimizerJobOut = {
+    code: 'J-000779',
+    status: 'FAILED',
+    late: false,
+    fail_reason: 'không giải được',
+    finished_at: '2026-12-05T02:31:00Z',
+  }
+  await mockPlan(page, () => ({ json: detailJson({ fallback_used: true, job }) }))
+  await page.goto('/ke-hoach-tau/KH-000012')
+
+  const failed = page.locator('[data-slot="plan-job-failed"]')
+  await expect(failed).toHaveText(fill(common.optimizer.planFailed, { reason: 'không giải được' }))
+
+  job = { ...job, fail_reason: '   ' }
+  await page.reload()
+  await expect(failed).toHaveText(fill(common.optimizer.planFailed, { reason: common.optimizer.noReason }))
+  await context.close()
+})
 
 test('Điều độ: mục "Kế hoạch tàu" ngay sau "Tổng quan bãi"; bảng mã, chuyến, trạng thái, số lệnh; lọc "Chờ duyệt" vào URL và gọi status=PENDING_APPROVAL; link mã giữ lọc', async ({
   browser,

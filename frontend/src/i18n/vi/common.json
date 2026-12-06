@@ -2515,5 +2515,44 @@
     "reloading": "Đang tải lại…",
     "done": "Đã chọn ô {{slot}} cho {{code}}.",
     "stillPaused": "Lệnh vẫn tạm dừng."
+  },
+  "optimizer": {
+    "toggle": "Chi tiết tối ưu",
+    "toggleLabel": "Chi tiết tối ưu {{code}}",
+    "panelLabel": "Chi tiết tối ưu của {{code}}",
+    "job": "Job",
+    "finalSource": "Nguồn cuối cùng",
+    "noSource": "Chưa có",
+    "reason": "Lý do",
+    "noReason": "không nêu lý do",
+    "reasons": {
+      "MIP_ACCEPTED": "Dùng đề xuất của bộ tối ưu.",
+      "MIP_REJECTED": "Đề xuất của bộ tối ưu bị loại:",
+      "MIP_REJECTED_AT_APPLY": "Đề xuất của bộ tối ưu bị loại: vi phạm ràng buộc lúc áp dụng.",
+      "LATE": "Kết quả về muộn — đã dùng luật dự phòng.",
+      "FAILED": "Bộ tối ưu báo lỗi: {{reason}}",
+      "EXPIRED": "Bộ tối ưu không trả kết quả trước hạn — đã dùng luật dự phòng.",
+      "NO_MIP_RESULT": "Bộ tối ưu không đề xuất cho container này — đã dùng luật dự phòng.",
+      "PENDING": "Đang chờ bộ tối ưu.",
+      "MANUAL_OVERRIDE": "Điều độ đã đổi vị trí bằng tay sau khi tối ưu."
+    },
+    "short": {
+      "rejected": "Bị loại: {{codes}}",
+      "MIP_REJECTED_AT_APPLY": "Bị loại lúc áp dụng",
+      "LATE": "Kết quả về muộn",
+      "FAILED": "Bộ tối ưu báo lỗi",
+      "EXPIRED": "Bộ tối ưu hết hạn",
+      "NO_MIP_RESULT": "Bộ tối ưu không đề xuất"
+    },
+    "status": {
+      "NEW": "Chờ bộ tối ưu nhận",
+      "CLAIMED": "Bộ tối ưu đang giải",
+      "SUCCEEDED": "Đã có kết quả",
+      "EXPIRED": "Hết hạn",
+      "FAILED": "Bộ tối ưu báo lỗi"
+    },
+    "planJob": "Job tối ưu:",
+    "planLate": "Kết quả về muộn",
+    "planFailed": "Bộ tối ưu báo lỗi: {{reason}}"
   }
 }

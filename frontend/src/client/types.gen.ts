@@ -3099,6 +3099,31 @@ export type InventoryCorrectionOut = {
 };
 
 /**
+ * JobStatus
+ */
+export type JobStatus = 'NEW' | 'CLAIMED' | 'SUCCEEDED' | 'EXPIRED' | 'FAILED';
+
+/**
+ * JobViolationOut
+ *
+ * Một vi phạm của đề xuất MIP bị loại.
+ */
+export type JobViolationOut = {
+    /**
+     * Code
+     *
+     * Mã vi phạm: HC-1 … HC-8, mã riêng của chuỗi đảo chuyển (vd. MOVE_SOURCE_MISMATCH), hoặc CHAIN_REJECTED (bước này bị loại vì bước khác của chuỗi vi phạm).
+     */
+    code: string;
+    /**
+     * Message
+     *
+     * Câu giải thích tiếng Việt.
+     */
+    message: string;
+};
+
+/**
  * LaneAndAlertAttentionOut
  *
  * Mục "Cần xử lý" của D1 ngoài lệnh: các nhóm riêng, mỗi nhóm cũ nhất trước.
@@ -3648,6 +3673,80 @@ export type OpenAlertOut = {
 };
 
 /**
+ * OptimizerInfoOut
+ *
+ * Job tối ưu của lệnh, nguồn cuối cùng và lý do (máy chủ phân loại).
+ */
+export type OptimizerInfoOut = {
+    /**
+     * Fail Reason
+     *
+     * Lý do bộ tối ưu báo không giải được; không có thì null.
+     */
+    fail_reason: string | null;
+    /**
+     * Nguồn cuối cùng của ô đích: MIP (bộ tối ưu), FALLBACK (luật dự phòng), MANUAL; null khi chưa có.
+     */
+    final_source: SuggestionSource | null;
+    /**
+     * Hc Violations
+     *
+     * Vi phạm của đề xuất bị loại (chỉ khi MIP_REJECTED); rỗng khi bị loại lúc áp dụng hay lý do khác.
+     */
+    hc_violations: Array<JobViolationOut>;
+    /**
+     * Job Code
+     *
+     * Mã job tối ưu, vd. J-000123.
+     */
+    job_code: string;
+    /**
+     * Trạng thái job: NEW, CLAIMED, SUCCEEDED, EXPIRED, FAILED.
+     */
+    job_status: JobStatus;
+    /**
+     * Lý do: MIP_ACCEPTED (dùng đề xuất), MIP_REJECTED (đề xuất bị loại, xem hc_violations), LATE (kết quả về muộn), FAILED (bộ tối ưu báo lỗi, xem fail_reason), EXPIRED (hết hạn, không có kết quả), NO_MIP_RESULT (không đề xuất cho container này), PENDING (đang chờ bộ tối ưu), MANUAL_OVERRIDE (Điều độ đã đặt ô tay sau khi tối ưu).
+     */
+    reason_kind: ReasonKind;
+};
+
+/**
+ * OptimizerJobOut
+ *
+ * Job tối ưu hiện hành của một kế hoạch tàu (đầu trang D3).
+ */
+export type OptimizerJobOut = {
+    /**
+     * Code
+     *
+     * Mã job tối ưu, vd. J-000123.
+     */
+    code: string;
+    /**
+     * Fail Reason
+     *
+     * Lý do bộ tối ưu báo không giải được; không có thì null.
+     */
+    fail_reason: string | null;
+    /**
+     * Finished At
+     *
+     * Lúc job vào trạng thái cuối; job còn mở thì null.
+     */
+    finished_at: string | null;
+    /**
+     * Late
+     *
+     * Kết quả (hay báo lỗi) của bộ tối ưu về sau hạn.
+     */
+    late: boolean;
+    /**
+     * Trạng thái job: NEW, CLAIMED, SUCCEEDED, EXPIRED, FAILED.
+     */
+    status: JobStatus;
+};
+
+/**
  * OrderKind
  *
  * Loại lệnh (Từ điển của spine).
@@ -3868,6 +3967,13 @@ export type PositionOut = {
  * lệnh cổng khi áp dụng job không giữ được ô).
  */
 export type ReasonCode = 'HELD' | 'BURIED' | 'CASCADE' | 'HC_1' | 'HC_2' | 'HC_3' | 'HC_4' | 'HC_5' | 'HC_6' | 'HC_7' | 'HC_8' | 'INCIDENT_SLOT_TAKEN' | 'INCIDENT_WRONG_POSITION' | 'INCIDENT_OTHER' | 'NO_FEASIBLE_SLOT';
+
+/**
+ * ReasonKind
+ *
+ * Lý do của nguồn cuối cùng một lệnh qua bộ tối ưu.
+ */
+export type ReasonKind = 'MIP_ACCEPTED' | 'MIP_REJECTED' | 'LATE' | 'FAILED' | 'EXPIRED' | 'NO_MIP_RESULT' | 'PENDING' | 'MANUAL_OVERRIDE';
 
 /**
  * ReassignIn
@@ -4244,6 +4350,13 @@ export type SpecialZone = 'NONE' | 'REEFER' | 'DG';
  * Giai đoạn của một lượt (AD-8).
  */
 export type Stage = 'EXPECTED' | 'IN_YARD' | 'ON_TRUCK' | 'DEPARTED' | 'VOID';
+
+/**
+ * SuggestionSource
+ *
+ * Nguồn của một gợi ý vị trí (PlacementSuggestion).
+ */
+export type SuggestionSource = 'MIP' | 'FALLBACK' | 'MANUAL';
 
 /**
  * TargetAckIn
@@ -5250,6 +5363,10 @@ export type VesselPlanDetailOut = {
      */
     items: Array<VesselPlanItemOut>;
     /**
+     * Job tối ưu hiện hành của kế hoạch (mã, trạng thái, về muộn, lý do lỗi, giờ kết thúc); kế hoạch chưa có job: null.
+     */
+    job: OptimizerJobOut | null;
+    /**
      * Job Deadline
      *
      * Hạn của job gợi ý vị trí hiện hành khi kế hoạch đang COMPUTING; trạng thái khác: null.
@@ -5368,6 +5485,10 @@ export type VesselPlanItemOut = {
      * Nhãn loại lệnh, vd. "Dỡ tàu".
      */
     kind_label: string;
+    /**
+     * Lệnh qua bộ tối ưu: job, nguồn cuối cùng và lý do (đề xuất bị loại kèm mã HC, kết quả về muộn, bộ tối ưu báo lỗi…); lệnh không qua bộ tối ưu (gán tay): null.
+     */
+    optimizer: OptimizerInfoOut | null;
     /**
      * Proposed Target
      *
@@ -6108,6 +6229,10 @@ export type WorkOrderQueueItemOut = {
      * Nhãn loại lệnh, vd. "Dời container".
      */
     kind_label: string;
+    /**
+     * Lệnh qua bộ tối ưu: job, nguồn cuối cùng và lý do (đề xuất bị loại kèm mã HC, kết quả về muộn, bộ tối ưu báo lỗi…); lệnh không qua bộ tối ưu (gán tay): null.
+     */
+    optimizer: OptimizerInfoOut | null;
     /**
      * Priority Reason
      *

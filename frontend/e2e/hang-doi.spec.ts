@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Page, type Request, type Response } from '@playwright/test'
 
+import type { OptimizerInfoOut } from '../src/client/types.gen.ts'
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
 
@@ -33,6 +34,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   shell: { mainNav: string; screens: LabelMap }
   x1: { forbidden: { heading: string } }
   containers: { detail: { held: string } }
+  optimizer: { toggle: string; toggleLabel: string; panelLabel: string; reasons: LabelMap }
   queue: {
     error: string
     tableLabel: string
@@ -129,6 +131,8 @@ interface ItemJson {
   created_at: string
   version: number
   target_change: { from: string; by: string; at: string } | null
+  // Story 7.3 phần B: job, nguồn cuối cùng và lý do qua bộ tối ưu; null khi lệnh không qua bộ tối ưu.
+  optimizer: OptimizerInfoOut | null
 }
 
 function slot(code: string) {
@@ -164,6 +168,7 @@ function item(id: number, extra: Partial<ItemJson> = {}): ItemJson {
     created_at: '2026-11-29T03:00:00Z',
     version: 1,
     target_change: null,
+    optimizer: null,
     ...extra,
   }
 }
@@ -442,6 +447,56 @@ test('story 6.5 phần B: lệnh xếp tàu bị giữ (`held`) có chip "Bị g
   await expect(reason.locator('[data-slot="priority-reason"] + [data-slot="order-held"] + [data-slot="order-issue"]')).toHaveCount(1)
   // Dòng khác không có chip.
   await expect(table(page).locator('[data-slot="order-held"]')).toHaveCount(1)
+  await context.close()
+})
+
+test('story 7.3 phần B: lệnh có đề xuất MIP bị loại mở "Chi tiết tối ưu" thấy job, nguồn cuối cùng, HC-1 và câu; lệnh gán tay không có nút', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const hc1 = 'Vi phạm HC-1: ô F2-5-1-1 đã có container.'
+  const rejected = item(35, {
+    kind: 'YARD_IN',
+    kind_label: 'Hạ bãi',
+    source: null,
+    target: slot('F1-1-1-1'),
+    target_source: 'FALLBACK',
+    optimizer: {
+      job_code: 'J-000123',
+      job_status: 'SUCCEEDED',
+      final_source: 'FALLBACK',
+      reason_kind: 'MIP_REJECTED',
+      hc_violations: [{ code: 'HC-1', message: hc1 }],
+      fail_reason: null,
+    },
+  })
+  const manual = item(36)
+  await mockQueue(page, { items: [rejected, manual] })
+  await page.goto('/hang-doi')
+  await expect(codes(page)).toHaveText(codesOf([rejected, manual]))
+
+  const toggle = rows(page).nth(0).getByRole('button', { name: fill(common.optimizer.toggleLabel, { code: rejected.code }), exact: true })
+  await expect(toggle).toHaveText(common.optimizer.toggle)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  // Lệnh gán tay không qua bộ tối ưu: không có nút.
+  await expect(table(page).locator('[data-slot="optimizer-toggle"]')).toHaveCount(1)
+
+  // Bàn phím: focus nút rồi Enter mở vùng ngay dưới hàng.
+  await toggle.focus()
+  await page.keyboard.press('Enter')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const panel = page.getByRole('region', { name: fill(common.optimizer.panelLabel, { code: rejected.code }), exact: true })
+  await expect(panel).toBeVisible()
+  await expect(toggle).toHaveAttribute('aria-controls', (await panel.getAttribute('id')) ?? '')
+  await expect(panel.locator('[data-slot="optimizer-job"]')).toHaveText('J-000123')
+  await expect(panel.locator('[data-slot="optimizer-final-source"]')).toHaveText(q.source.FALLBACK)
+  await expect(panel.locator('[data-slot="optimizer-reason"]')).toHaveText(common.optimizer.reasons.MIP_REJECTED)
+  await expect(panel.locator('[data-slot="optimizer-violations"] li')).toHaveText([`HC-1 — ${hc1}`])
+
+  // Bấm lại thì đóng.
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(panel).toHaveCount(0)
   await context.close()
 })
 

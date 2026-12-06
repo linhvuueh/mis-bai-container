@@ -45,6 +45,8 @@ from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderStatus
 from mis.operations.rules.work_order import ReasonCode
 from mis.operations.rules.work_order import TargetSource
+from mis.optimization.schemas import OptimizerInfoOut
+from mis.optimization.schemas import OptimizerJobOut
 from mis.yard.services import SlotState
 
 # Một mã block trong body gán block: chuỗi tối đa `BLOCK_CODE_MAX_LENGTH` ký tự.
@@ -609,6 +611,13 @@ class WorkOrderQueueItemOut(Schema):
             "`from` · `by`); không có thì null."
         ),
     )
+    optimizer: OptimizerInfoOut | None = Field(
+        description=(
+            "Lệnh qua bộ tối ưu: job, nguồn cuối cùng và lý do (đề xuất bị loại kèm mã "
+            "HC, kết quả về muộn, bộ tối ưu báo lỗi…); lệnh không qua bộ tối ưu (gán "
+            "tay): null."
+        ),
+    )
 
 
 class WorkOrderQueueOut(Schema):
@@ -1152,6 +1161,13 @@ class VesselPlanItemOut(Schema):
             "null."
         ),
     )
+    optimizer: OptimizerInfoOut | None = Field(
+        description=(
+            "Lệnh qua bộ tối ưu: job, nguồn cuối cùng và lý do (đề xuất bị loại kèm mã "
+            "HC, kết quả về muộn, bộ tối ưu báo lỗi…); lệnh không qua bộ tối ưu (gán "
+            "tay): null."
+        ),
+    )
 
 
 class VesselPlanSummaryOut(Schema):
@@ -1239,6 +1255,12 @@ class VesselPlanDetailOut(VesselPlanRowOut):
         description=(
             "Kế hoạch thay thế mới nhất của kế hoạch này (mọi trạng thái: đang mở, đã "
             "duyệt, bị hủy); chưa từng có: null."
+        ),
+    )
+    job: OptimizerJobOut | None = Field(
+        description=(
+            "Job tối ưu hiện hành của kế hoạch (mã, trạng thái, về muộn, lý do lỗi, "
+            "giờ kết thúc); kế hoạch chưa có job: null."
         ),
     )
 

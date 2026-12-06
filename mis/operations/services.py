@@ -224,6 +224,8 @@ if TYPE_CHECKING:
     from mis.common.actors import Actor
     from mis.containers.rules.visit import AlertKind
     from mis.optimization.services import JobState
+    from mis.optimization.services import JobSummary
+    from mis.optimization.services import OptimizerInfo
     from mis.optimization.services import Suggestion
     from mis.yard.rules.hc import Claim
     from mis.yard.rules.hc import Projection
@@ -3522,6 +3524,9 @@ class QueueRow:
     target_change: TargetChange | None = None
     # Story 6.5 phần B: lệnh bị giữ (`order_rules.is_held`; D5 hiện chip "Bị giữ").
     held: bool = False
+    # Story 7.3 phần B: job, nguồn cuối cùng và lý do qua bộ tối ưu (D5 "Chi tiết tối
+    # ưu"); None khi lệnh không qua bộ tối ưu (hay cabin, không nạp).
+    optimizer: OptimizerInfo | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3612,11 +3617,15 @@ def _queue_items(
 def _queue_rows(
     entries: Sequence[queue_rules.QueueEntry],
     orders: Mapping[int, WorkOrder],
+    *,
+    with_optimizer: bool = False,
 ) -> list[QueueRow]:
     """Dòng API của một trang hàng đợi, gom theo lô: nhãn container (một câu), ô nguồn
     (`yard.occupied_slots`, tối đa hai câu), mã block của ô đích (một câu), RTG
-    (`catalog.equipment_by_ids`, tối đa hai câu). Không truy vấn theo từng dòng."""
+    (`catalog.equipment_by_ids`, tối đa hai câu); `with_optimizer` (D5): job và lý do
+    qua bộ tối ưu (`_optimizer_infos`, tối đa ba câu). Không truy vấn theo từng dòng."""
     page = [orders[entry.item.id] for entry in entries]
+    optimizer = _optimizer_infos(page)[0] if with_optimizer else {}
     container_ids = [order.container_id for order in page]
     labels = containers_services.visit_labels(container_ids)
     sources = yard_services.occupied_slots(container_ids)
@@ -3669,9 +3678,72 @@ def _queue_rows(
                 started_by_id=order.started_by_id,
                 rtg_pinned=order.rtg_pinned,
                 target_change=_target_change(order.target_change),
+                optimizer=optimizer.get(order.pk),
             ),
         )
     return rows
+
+
+# Nguồn ô đích của lệnh -> nguồn gợi ý (nguồn cuối cùng của "Chi tiết tối ưu").
+TARGET_SUGGESTION_SOURCES: Mapping[order_rules.TargetSource, SuggestionSource] = {
+    order_rules.TargetSource.SUGGESTION: SuggestionSource.MIP,
+    order_rules.TargetSource.FALLBACK: SuggestionSource.FALLBACK,
+    order_rules.TargetSource.MANUAL: SuggestionSource.MANUAL,
+}
+
+
+def _order_jobs(orders: Sequence[WorkOrder]) -> dict[int, int]:
+    """Job của mỗi lệnh qua bộ tối ưu (id lệnh -> id job): `current_job_id`, không có
+    thì job của gợi ý đã áp dụng (lệnh của chuỗi đảo chuyển). Lệnh gán tay (hai trường
+    đều rỗng) không có. Tối đa một câu SQL."""
+    jobs = {
+        order.pk: order.current_job_id
+        for order in orders
+        if order.current_job_id is not None
+    }
+    missing = [
+        order.pk
+        for order in orders
+        if order.current_job_id is None and order.applied_suggestion_id is not None
+    ]
+    if missing:
+        jobs.update(
+            WorkOrder.objects.filter(
+                pk__in=missing,
+                applied_suggestion__job__isnull=False,
+            ).values_list("pk", "applied_suggestion__job_id"),
+        )
+    return jobs
+
+
+def _optimizer_infos(
+    orders: Sequence[WorkOrder],
+    extra_job_ids: Iterable[int] = (),
+) -> tuple[dict[int, OptimizerInfo], dict[int, JobSummary]]:
+    """Job, nguồn cuối cùng và lý do qua bộ tối ưu của từng lệnh (story 7.3 phần B;
+    `optimization.explain`), theo id lệnh; lệnh không qua bộ tối ưu không có. Kèm tóm
+    tắt các job đã nạp (gồm `extra_job_ids`, vd. job của kế hoạch). Tối đa ba câu SQL
+    dù bao nhiêu lệnh."""
+    jobs = _order_jobs(orders)
+    summaries = optimization_services.job_summaries({*jobs.values(), *extra_job_ids})
+    infos: dict[int, OptimizerInfo] = {}
+    for order in orders:
+        summary = summaries.get(jobs.get(order.pk, -1))
+        if summary is None:
+            continue
+        infos[order.pk] = optimization_services.explain(
+            summary,
+            order_id=order.pk,
+            container_id=order.container_id,
+            target_source=(
+                None
+                if order.target_source is None
+                else TARGET_SUGGESTION_SOURCES[
+                    order_rules.TargetSource(order.target_source)
+                ]
+            ),
+        )
+    return infos, summaries
 
 
 def _sorted_active() -> tuple[dict[int, WorkOrder], list[queue_rules.QueueEntry]]:
@@ -3723,7 +3795,11 @@ def list_work_order_queue(
     orders, ordered = _sorted_active()
     entries = [entry for entry in ordered if scope.keeps(orders[entry.item.id])]
     return WorkOrderQueue(
-        items=_queue_rows(entries[offset : offset + limit], orders),
+        items=_queue_rows(
+            entries[offset : offset + limit],
+            orders,
+            with_optimizer=True,
+        ),
         count=len(entries),
     )
 
@@ -7479,6 +7555,10 @@ class VesselPlanItem:
     # thay cho; None khi không có.
     proposed_target: str | None
     replaces_code: str | None
+    # Story 7.3 phần B: job, nguồn cuối cùng và lý do qua bộ tối ưu; None khi dòng không
+    # có job (lệnh xếp, hay sửa tay đã xóa `current_job_id` và gợi ý đã áp dụng). Dòng
+    # còn job mà ô đích nguồn MANUAL: lý do `MANUAL_OVERRIDE`.
+    optimizer: OptimizerInfo | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -7517,6 +7597,9 @@ class VesselPlanDetail(VesselPlanRow):
     replacement_code: str | None
     failure: PlanFailure | None
     latest_replacement: LatestReplacement | None
+    # Story 7.3 phần B: job tối ưu hiện hành của kế hoạch (mã, trạng thái, muộn, lý do
+    # lỗi, giờ kết thúc); None khi kế hoạch chưa có job.
+    job: JobSummary | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -7660,9 +7743,15 @@ def _plan_issue(order: WorkOrder) -> PlanIssue | None:
     return PlanIssue(reason_code=blocked.code, message=queue_rules.reason_text(blocked))
 
 
-def _plan_items(orders: Sequence[WorkOrder]) -> list[VesselPlanItem]:
+def _plan_items(
+    orders: Sequence[WorkOrder],
+    optimizer: Mapping[int, OptimizerInfo] | None = None,
+) -> list[VesselPlanItem]:
     """Dòng lệnh của chi tiết kế hoạch; nhãn container, block của ô đích và RTG
-    (`catalog.equipment_by_ids`, như `_queue_rows`) nạp theo lô."""
+    (`catalog.equipment_by_ids`, như `_queue_rows`) nạp theo lô; lý do qua bộ tối ưu
+    (`optimizer`, không truyền thì nạp bằng `_optimizer_infos`)."""
+    if optimizer is None:
+        optimizer = _optimizer_infos(orders)[0]
     labels = containers_services.visit_labels(order.container_id for order in orders)
     target_blocks = {
         block_id
@@ -7722,6 +7811,7 @@ def _plan_items(orders: Sequence[WorkOrder]) -> list[VesselPlanItem]:
                     if order.replaces_id is None
                     else replaced.get(order.replaces_id)
                 ),
+                optimizer=optimizer.get(order.pk),
             ),
         )
     return items
@@ -7751,6 +7841,8 @@ def get_vessel_plan(code: str) -> VesselPlanDetail:
     - `supersedes_code`, `replacement_code` (kế hoạch thay thế đang mở), `failure`,
       `latest_replacement` (kế hoạch thay thế mới nhất, mọi trạng thái) (story 6.6);
       mỗi dòng thêm `proposed_target` và `replaces_code`.
+    - `job` (job hiện hành của kế hoạch) và `optimizer` của mỗi dòng (job, nguồn cuối
+      cùng, lý do qua bộ tối ưu; story 7.3 phần B), nạp theo lô.
     """
     plan = _plan_by_code(code)
     orders = list(
@@ -7765,6 +7857,10 @@ def get_vessel_plan(code: str) -> VesselPlanDetail:
     )
     computing = plan.status == plan_rules.PlanStatus.COMPUTING.value
     [row] = _plan_rows_of([plan])
+    optimizer, summaries = _optimizer_infos(
+        orders,
+        () if plan.current_job_id is None else (plan.current_job_id,),
+    )
     return VesselPlanDetail(
         **{field.name: getattr(row, field.name) for field in dataclass_fields(row)},
         job_deadline=job.deadline_at if computing and job is not None else None,
@@ -7774,7 +7870,7 @@ def get_vessel_plan(code: str) -> VesselPlanDetail:
             and job.status in PLAN_FALLBACK_STATUSES
         ),
         summary=_plan_summary(orders),
-        items=_plan_items(orders),
+        items=_plan_items(orders, optimizer),
         cancel_count=_cancel_count(plan, orders),
         approve_count=_approve_count(plan, orders),
         replacement_code=(
@@ -7791,6 +7887,11 @@ def get_vessel_plan(code: str) -> VesselPlanDetail:
             else None
         ),
         latest_replacement=_latest_replacement(plan),
+        job=(
+            None
+            if plan.current_job_id is None
+            else summaries.get(plan.current_job_id)
+        ),
     )
 
 

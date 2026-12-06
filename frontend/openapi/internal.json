@@ -4503,6 +4503,38 @@
         "title": "InventoryCorrectionOut",
         "type": "object"
       },
+      "JobStatus": {
+        "enum": [
+          "NEW",
+          "CLAIMED",
+          "SUCCEEDED",
+          "EXPIRED",
+          "FAILED"
+        ],
+        "title": "JobStatus",
+        "type": "string"
+      },
+      "JobViolationOut": {
+        "description": "Một vi phạm của đề xuất MIP bị loại.",
+        "properties": {
+          "code": {
+            "description": "Mã vi phạm: HC-1 … HC-8, mã riêng của chuỗi đảo chuyển (vd. MOVE_SOURCE_MISMATCH), hoặc CHAIN_REJECTED (bước này bị loại vì bước khác của chuỗi vi phạm).",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "description": "Câu giải thích tiếng Việt.",
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "JobViolationOut",
+        "type": "object"
+      },
       "LaneAndAlertAttentionOut": {
         "description": "Mục \"Cần xử lý\" của D1 ngoài lệnh: các nhóm riêng, mỗi nhóm cũ nhất trước.",
         "properties": {
@@ -5180,6 +5212,118 @@
         "title": "OpenAlertOut",
         "type": "object"
       },
+      "OptimizerInfoOut": {
+        "description": "Job tối ưu của lệnh, nguồn cuối cùng và lý do (máy chủ phân loại).",
+        "properties": {
+          "fail_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do bộ tối ưu báo không giải được; không có thì null.",
+            "title": "Fail Reason"
+          },
+          "final_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SuggestionSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nguồn cuối cùng của ô đích: MIP (bộ tối ưu), FALLBACK (luật dự phòng), MANUAL; null khi chưa có."
+          },
+          "hc_violations": {
+            "description": "Vi phạm của đề xuất bị loại (chỉ khi MIP_REJECTED); rỗng khi bị loại lúc áp dụng hay lý do khác.",
+            "items": {
+              "$ref": "#/components/schemas/JobViolationOut"
+            },
+            "title": "Hc Violations",
+            "type": "array"
+          },
+          "job_code": {
+            "description": "Mã job tối ưu, vd. J-000123.",
+            "title": "Job Code",
+            "type": "string"
+          },
+          "job_status": {
+            "$ref": "#/components/schemas/JobStatus",
+            "description": "Trạng thái job: NEW, CLAIMED, SUCCEEDED, EXPIRED, FAILED."
+          },
+          "reason_kind": {
+            "$ref": "#/components/schemas/ReasonKind",
+            "description": "Lý do: MIP_ACCEPTED (dùng đề xuất), MIP_REJECTED (đề xuất bị loại, xem hc_violations), LATE (kết quả về muộn), FAILED (bộ tối ưu báo lỗi, xem fail_reason), EXPIRED (hết hạn, không có kết quả), NO_MIP_RESULT (không đề xuất cho container này), PENDING (đang chờ bộ tối ưu), MANUAL_OVERRIDE (Điều độ đã đặt ô tay sau khi tối ưu)."
+          }
+        },
+        "required": [
+          "job_code",
+          "job_status",
+          "final_source",
+          "reason_kind",
+          "hc_violations",
+          "fail_reason"
+        ],
+        "title": "OptimizerInfoOut",
+        "type": "object"
+      },
+      "OptimizerJobOut": {
+        "description": "Job tối ưu hiện hành của một kế hoạch tàu (đầu trang D3).",
+        "properties": {
+          "code": {
+            "description": "Mã job tối ưu, vd. J-000123.",
+            "title": "Code",
+            "type": "string"
+          },
+          "fail_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do bộ tối ưu báo không giải được; không có thì null.",
+            "title": "Fail Reason"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lúc job vào trạng thái cuối; job còn mở thì null.",
+            "title": "Finished At"
+          },
+          "late": {
+            "description": "Kết quả (hay báo lỗi) của bộ tối ưu về sau hạn.",
+            "title": "Late",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus",
+            "description": "Trạng thái job: NEW, CLAIMED, SUCCEEDED, EXPIRED, FAILED."
+          }
+        },
+        "required": [
+          "code",
+          "status",
+          "late",
+          "fail_reason",
+          "finished_at"
+        ],
+        "title": "OptimizerJobOut",
+        "type": "object"
+      },
       "OrderKind": {
         "description": "Loại lệnh (Từ điển của spine).",
         "enum": [
@@ -5494,6 +5638,21 @@
           "NO_FEASIBLE_SLOT"
         ],
         "title": "ReasonCode",
+        "type": "string"
+      },
+      "ReasonKind": {
+        "description": "Lý do của nguồn cuối cùng một lệnh qua bộ tối ưu.",
+        "enum": [
+          "MIP_ACCEPTED",
+          "MIP_REJECTED",
+          "LATE",
+          "FAILED",
+          "EXPIRED",
+          "NO_MIP_RESULT",
+          "PENDING",
+          "MANUAL_OVERRIDE"
+        ],
+        "title": "ReasonKind",
         "type": "string"
       },
       "ReassignIn": {
@@ -5962,6 +6121,16 @@
           "VOID"
         ],
         "title": "Stage",
+        "type": "string"
+      },
+      "SuggestionSource": {
+        "description": "Nguồn của một gợi ý vị trí (PlacementSuggestion).",
+        "enum": [
+          "MIP",
+          "FALLBACK",
+          "MANUAL"
+        ],
+        "title": "SuggestionSource",
         "type": "string"
       },
       "TargetAckIn": {
@@ -7487,6 +7656,17 @@
             "title": "Items",
             "type": "array"
           },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptimizerJobOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Job tối ưu hiện hành của kế hoạch (mã, trạng thái, về muộn, lý do lỗi, giờ kết thúc); kế hoạch chưa có job: null."
+          },
           "job_deadline": {
             "anyOf": [
               {
@@ -7586,7 +7766,8 @@
           "approve_count",
           "replacement_code",
           "failure",
-          "latest_replacement"
+          "latest_replacement",
+          "job"
         ],
         "title": "VesselPlanDetailOut",
         "type": "object"
@@ -7669,6 +7850,17 @@
             "description": "Nhãn loại lệnh, vd. \"Dỡ tàu\".",
             "title": "Kind Label",
             "type": "string"
+          },
+          "optimizer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptimizerInfoOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lệnh qua bộ tối ưu: job, nguồn cuối cùng và lý do (đề xuất bị loại kèm mã HC, kết quả về muộn, bộ tối ưu báo lỗi…); lệnh không qua bộ tối ưu (gán tay): null."
           },
           "proposed_target": {
             "anyOf": [
@@ -7756,7 +7948,8 @@
           "version",
           "rtg_code",
           "proposed_target",
-          "replaces_code"
+          "replaces_code",
+          "optimizer"
         ],
         "title": "VesselPlanItemOut",
         "type": "object"
@@ -8683,6 +8876,17 @@
             "title": "Kind Label",
             "type": "string"
           },
+          "optimizer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OptimizerInfoOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lệnh qua bộ tối ưu: job, nguồn cuối cùng và lý do (đề xuất bị loại kèm mã HC, kết quả về muộn, bộ tối ưu báo lỗi…); lệnh không qua bộ tối ưu (gán tay): null."
+          },
           "priority_reason": {
             "description": "Dòng lý do của vị trí trong hàng đợi, vd. \"Cut-off còn 4 giờ 20 phút\", \"Xe đã gate-in 10:38\" (từ Epic 5), \"Lệnh dỡ tàu\", \"Tạo lúc 10:38\", \"Đảo chuyển cho lệnh L-0931\". Frontend hiển thị nguyên văn.",
             "title": "Priority Reason",
@@ -8780,7 +8984,8 @@
           "held",
           "created_at",
           "version",
-          "target_change"
+          "target_change",
+          "optimizer"
         ],
         "title": "WorkOrderQueueItemOut",
         "type": "object"

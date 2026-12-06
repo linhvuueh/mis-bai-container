@@ -14,6 +14,9 @@ from ninja import Field
 from ninja import Schema
 
 from mis.optimization.rules.job import JobKind
+from mis.optimization.rules.job import JobStatus
+from mis.optimization.rules.job import SuggestionSource
+from mis.optimization.rules.outcome import ReasonKind
 
 CLAIM_TOKEN_DESCRIPTION = "Mã nhận job (UUID) trả về lúc claim."
 
@@ -172,3 +175,71 @@ class OptimizerFailOut(Schema):
     """Kết quả báo lỗi đúng hạn (200): MIS dùng luật dự phòng ngay."""
 
     status: Literal["FAILED"] = Field(description="Trạng thái job: FAILED.")
+
+
+# ---------------------------------------------------------------------------
+# API nội bộ (story 7.3 phần B): job, nguồn cuối cùng và lý do của một lệnh qua bộ tối
+# ưu, cho D5 (hàng đợi) và D3 (chi tiết kế hoạch tàu). `operations.schemas` dùng.
+# ---------------------------------------------------------------------------
+
+
+class JobViolationOut(Schema):
+    """Một vi phạm của đề xuất MIP bị loại."""
+
+    code: str = Field(
+        description=(
+            "Mã vi phạm: HC-1 … HC-8, mã riêng của chuỗi đảo chuyển (vd. "
+            "MOVE_SOURCE_MISMATCH), hoặc CHAIN_REJECTED (bước này bị loại vì bước "
+            "khác của chuỗi vi phạm)."
+        ),
+    )
+    message: str = Field(description="Câu giải thích tiếng Việt.")
+
+
+class OptimizerInfoOut(Schema):
+    """Job tối ưu của lệnh, nguồn cuối cùng và lý do (máy chủ phân loại)."""
+
+    job_code: str = Field(description="Mã job tối ưu, vd. J-000123.")
+    job_status: JobStatus = Field(
+        description="Trạng thái job: NEW, CLAIMED, SUCCEEDED, EXPIRED, FAILED.",
+    )
+    final_source: SuggestionSource | None = Field(
+        description=(
+            "Nguồn cuối cùng của ô đích: MIP (bộ tối ưu), FALLBACK (luật dự phòng), "
+            "MANUAL; null khi chưa có."
+        ),
+    )
+    reason_kind: ReasonKind = Field(
+        description=(
+            "Lý do: MIP_ACCEPTED (dùng đề xuất), MIP_REJECTED (đề xuất bị loại, xem "
+            "hc_violations), LATE (kết quả về muộn), FAILED (bộ tối ưu báo lỗi, xem "
+            "fail_reason), EXPIRED (hết hạn, không có kết quả), NO_MIP_RESULT (không "
+            "đề xuất cho container này), PENDING (đang chờ bộ tối ưu), MANUAL_OVERRIDE "
+            "(Điều độ đã đặt ô tay sau khi tối ưu)."
+        ),
+    )
+    hc_violations: list[JobViolationOut] = Field(
+        description=(
+            "Vi phạm của đề xuất bị loại (chỉ khi MIP_REJECTED); rỗng khi bị loại lúc "
+            "áp dụng hay lý do khác."
+        ),
+    )
+    fail_reason: str | None = Field(
+        description="Lý do bộ tối ưu báo không giải được; không có thì null.",
+    )
+
+
+class OptimizerJobOut(Schema):
+    """Job tối ưu hiện hành của một kế hoạch tàu (đầu trang D3)."""
+
+    code: str = Field(description="Mã job tối ưu, vd. J-000123.")
+    status: JobStatus = Field(
+        description="Trạng thái job: NEW, CLAIMED, SUCCEEDED, EXPIRED, FAILED.",
+    )
+    late: bool = Field(description="Kết quả (hay báo lỗi) của bộ tối ưu về sau hạn.")
+    fail_reason: str | None = Field(
+        description="Lý do bộ tối ưu báo không giải được; không có thì null.",
+    )
+    finished_at: datetime | None = Field(
+        description="Lúc job vào trạng thái cuối; job còn mở thì null.",
+    )

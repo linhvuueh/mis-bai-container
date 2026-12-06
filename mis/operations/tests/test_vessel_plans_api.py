@@ -68,6 +68,7 @@ DETAIL_FIELDS = ROW_FIELDS | {
     "replacement_code",
     "failure",
     "latest_replacement",
+    "job",
 }
 ITEM_FIELDS = {
     "id",
@@ -84,6 +85,7 @@ ITEM_FIELDS = {
     "rtg_code",
     "proposed_target",
     "replaces_code",
+    "optimizer",
 }
 OTHER_ROLES = [Role.MANAGER, Role.GATE, Role.RTG_OPERATOR, Role.CUSTOMER]
 
@@ -243,6 +245,15 @@ def test_detail_lists_each_order_with_target_source_issue_and_summary(voyage):
         "rtg_code": None,
         "proposed_target": None,
         "replaces_code": None,
+        # Job VESSEL_BATCH hết hạn, dòng dùng dự phòng (story 7.3 phần B).
+        "optimizer": {
+            "job_code": job.code,
+            "job_status": "EXPIRED",
+            "final_source": "FALLBACK",
+            "reason_kind": "EXPIRED",
+            "hc_violations": [],
+            "fail_reason": None,
+        },
     }
     last = body["items"][-1]
     assert (last["kind"], last["target"], last["target_source"]) == ("LOAD", None, None)

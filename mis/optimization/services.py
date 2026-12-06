@@ -32,6 +32,10 @@ tác nhân `API_KEY`:
 - `fail_job_core`: lưu lý do; đúng hạn `FAILED`, muộn `EXPIRED`.
 - `rejections`: mã vi phạm của các đề xuất bị loại (cho áp dụng job).
 
+Đọc cho giao diện (story 7.3 phần B): `job_summaries` (theo lô, hai câu SQL) và
+`explain` (job, nguồn cuối cùng, lý do của một lệnh; luật ở `rules/outcome.py`) cho D5
+và D3.
+
 Gợi ý vị trí (`PlacementSuggestion`):
 - `record_suggestion_core`: ghi một gợi ý (`MIP` cần job, `MANUAL` không job,
   `FALLBACK` mang `FALLBACK_VERSION`).
@@ -90,6 +94,7 @@ from mis.optimization.models import OptimizationJob
 from mis.optimization.models import PlacementSuggestion
 from mis.optimization.rules import fallback as fallback_rules
 from mis.optimization.rules import job as job_rules
+from mis.optimization.rules import outcome as outcome_rules
 from mis.optimization.rules import result as result_rules
 from mis.optimization.rules import snapshot as snapshot_rules
 from mis.optimization.rules.job import JobKind
@@ -884,6 +889,183 @@ def rejections(job_id: int) -> dict[int, list[str]]:
                 violation["code"] for violation in entry.get("hc_violations", [])
             ]
     return found
+
+
+# ---------------------------------------------------------------------------
+# Đọc kết quả bộ tối ưu cho giao diện (story 7.3 phần B: D5, D3).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class JobSummary:
+    """Tóm tắt một job cho phần "Chi tiết tối ưu" của D5/D3 (chỉ đọc).
+
+    `late`: kết quả hay báo lỗi về sau hạn (`result_late`). `applied`: đã áp dụng.
+    `apply_order_id`, `apply_source`, `fallback_reason`: phần của `apply_result` (job
+    áp dụng lên một lệnh: `SINGLE`, `RESHUFFLE`; None với job của kế hoạch).
+    `rejections`: id container -> vi phạm của đề xuất bị loại (`evaluation.rejected`,
+    qua `context.container_ids`). `mip_container_ids`: container có gợi ý `MIP` của job
+    (đề xuất đạt lúc nộp)."""
+
+    id: int
+    code: str
+    kind: JobKind
+    status: JobStatus
+    finished_at: datetime | None
+    late: bool
+    fail_reason: str | None
+    applied: bool
+    apply_order_id: int | None
+    apply_source: SuggestionSource | None
+    fallback_reason: str | None
+    rejections: Mapping[int, tuple[outcome_rules.Violation, ...]]
+    mip_container_ids: frozenset[int]
+
+
+@dataclass(frozen=True, slots=True)
+class OptimizerInfo:
+    """Job, nguồn cuối cùng và lý do của một lệnh qua bộ tối ưu (`OptimizerInfoOut`)."""
+
+    job_code: str
+    job_status: JobStatus
+    final_source: SuggestionSource | None
+    reason_kind: outcome_rules.ReasonKind
+    hc_violations: tuple[outcome_rules.Violation, ...]
+    fail_reason: str | None
+
+
+def _apply_source(value: object) -> SuggestionSource | None:
+    try:
+        return SuggestionSource(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def job_summaries(job_ids: Iterable[int]) -> dict[int, JobSummary]:
+    """Tóm tắt các job theo id (id không có thì bỏ). Hai câu SQL dù bao nhiêu job (job,
+    rồi gợi ý `MIP` của chúng); không có id nào thì không truy vấn. Chỉ đọc, không
+    khóa, không nạp payload hay kết quả thô."""
+    ids = {int(job_id) for job_id in job_ids}
+    if not ids:
+        return {}
+    rows = list(
+        OptimizationJob.objects.filter(pk__in=ids).values(
+            "pk",
+            "code",
+            "kind",
+            "status",
+            "finished_at",
+            "result_late",
+            "fail_reason",
+            "applied_at",
+            "apply_result",
+            "evaluation",
+            "context",
+        ),
+    )
+    mip: dict[int, set[int]] = {}
+    for job_id, container_id in PlacementSuggestion.objects.filter(
+        job_id__in=[row["pk"] for row in rows],
+        source=SuggestionSource.MIP.value,
+    ).values_list("job_id", "container_id"):
+        mip.setdefault(job_id, set()).add(container_id)
+    found: dict[int, JobSummary] = {}
+    for row in rows:
+        numbers = (row["context"] or {}).get("container_ids") or {}
+        rejections = {
+            int(numbers[number]): violations
+            for number, violations in outcome_rules.rejections_by_number(
+                row["evaluation"],
+            ).items()
+            if number in numbers
+        }
+        applied = row["apply_result"] if isinstance(row["apply_result"], dict) else {}
+        order_id = applied.get("order_id")
+        reason = applied.get("fallback_reason")
+        found[row["pk"]] = JobSummary(
+            id=row["pk"],
+            code=row["code"],
+            kind=JobKind(row["kind"]),
+            status=JobStatus(row["status"]),
+            finished_at=row["finished_at"],
+            late=row["result_late"],
+            fail_reason=row["fail_reason"],
+            applied=row["applied_at"] is not None,
+            apply_order_id=order_id if isinstance(order_id, int) else None,
+            apply_source=_apply_source(applied.get("source")),
+            fallback_reason=reason if isinstance(reason, str) else None,
+            rejections=rejections,
+            mip_container_ids=frozenset(mip.get(row["pk"], ())),
+        )
+    return found
+
+
+def explain(
+    summary: JobSummary,
+    *,
+    order_id: int,
+    container_id: int,
+    target_source: SuggestionSource | None,
+) -> OptimizerInfo:
+    """Job, nguồn cuối cùng và lý do của một lệnh (`order_id`, container `container_id`)
+    qua job `summary`. `target_source`: nguồn ô đích hiện tại của lệnh (None khi chưa có
+    ô). Luật phân loại ở `rules.outcome.reason_kind`.
+
+    - Nguồn cuối: nguồn ô đích của lệnh; lệnh được phục vụ của job `RESHUFFLE` (job áp
+      dụng lên chính lệnh này) lấy nguồn của chuỗi (`apply_result.source`): ô đích của
+      lệnh đó do Điều độ đặt tay (MANUAL) từ trước khi có job, nên không phải "đổi tay
+      sau khi tối ưu"; lệnh chưa có ô mà job áp dụng lên nó thì cũng lấy
+      `apply_result.source`. Nguồn cuối MANUAL: lý do `MANUAL_OVERRIDE`.
+    - Vi phạm: của container trong `evaluation.rejected`; lệnh được phục vụ của job
+      `RESHUFFLE` (container không có trong chuỗi) mang vi phạm thật của cả chuỗi khi
+      chuỗi bị loại.
+    - `fallback_reason`: của `apply_result` khi job áp dụng lên lệnh này; job của kế
+      hoạch (không có `apply_result` theo lệnh): `MIP_REJECTED` khi container có gợi ý
+      `MIP` mà nguồn cuối không phải `MIP` (bị loại lúc áp dụng).
+    """
+    own = summary.apply_order_id == order_id
+    final = target_source
+    if own and (summary.kind is JobKind.RESHUFFLE or final is None):
+        final = summary.apply_source
+    violations = summary.rejections.get(container_id)
+    if (
+        violations is None
+        and own
+        and summary.kind is JobKind.RESHUFFLE
+        and summary.rejections
+    ):
+        violations = outcome_rules.chain_violations(summary.rejections)
+    rejected = violations is not None
+    if own:
+        fallback_reason = summary.fallback_reason
+    elif (
+        container_id in summary.mip_container_ids
+        and summary.applied
+        and final is not SuggestionSource.MIP
+    ):
+        fallback_reason = outcome_rules.FALLBACK_MIP_REJECTED
+    else:
+        fallback_reason = None
+    kind = outcome_rules.reason_kind(
+        status=summary.status,
+        late=summary.late,
+        applied=summary.applied,
+        rejected=rejected,
+        final_source=final,
+        fallback_reason=fallback_reason,
+    )
+    return OptimizerInfo(
+        job_code=summary.code,
+        job_status=summary.status,
+        final_source=final,
+        reason_kind=kind,
+        hc_violations=(
+            (violations or ())
+            if kind is outcome_rules.ReasonKind.MIP_REJECTED
+            else ()
+        ),
+        fail_reason=summary.fail_reason,
+    )
 
 
 def get_job(job_id: int) -> JobState:

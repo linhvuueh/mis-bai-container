@@ -246,6 +246,8 @@ def test_dispatcher_reads_active_orders_in_queue_order(admin, three):
         "created_at": late["created_at"],
         "version": three["late"].version,
         "target_change": None,
+        # Lệnh gán tay không qua bộ tối ưu (story 7.3 phần B).
+        "optimizer": None,
     }
     assert late["container"]["number_display"].startswith("TCXU 000001")
 

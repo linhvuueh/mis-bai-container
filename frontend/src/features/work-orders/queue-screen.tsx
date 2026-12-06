@@ -51,6 +51,8 @@ import {
   type QueueSearch,
   type QueueView,
 } from '@/features/work-orders/queue'
+import { toggleExpanded } from '@/features/work-orders/optimizer'
+import { OptimizerPanel, OptimizerToggle } from '@/features/work-orders/optimizer-details'
 import { SOURCE_ICONS } from '@/features/work-orders/source-icons'
 import { yardBlockKeys } from '@/features/yard-block/queries'
 import { attentionKeys } from '@/features/yard-overview/attention'
@@ -88,6 +90,11 @@ import { usePolledQuery } from '@/lib/polled-query'
 // quan và D2; focus về nút của hàng (hàng đã rời thì về bảng). Quản lý không có cột này: bảng như cũ.
 // Mọi người thấy chip "Chờ lái xem ô mới" kèm "Ô cũ … · …" (lệnh có ô đích đổi mà Lái RTG chưa bấm "Đã
 // xem") và chữ "· gán tay" sau RTG do Điều độ gán tay.
+//
+// Chi tiết tối ưu (story 7.3 phần B; optimizer-details.tsx): dòng có khối `optimizer` (lệnh qua bộ tối ưu)
+// có nút "Chi tiết tối ưu" dưới chip nguồn, mở vùng ngay dưới hàng (job, nguồn cuối cùng, lý do kèm mã HC).
+// Mở được nhiều dòng, giữ qua các lần poll theo id lệnh; vùng nằm trên khối thao tác khi cả hai cùng mở.
+// Mở vùng không giữ thứ tự bảng (chỉ đọc), trừ khi focus hay con trỏ đang ở trong vùng bảng như mọi lúc.
 
 type Item = WorkOrderQueueItemOut
 
@@ -117,6 +124,8 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
   const [pointerInside, setPointerInside] = useState(false)
   // Khối điều chỉnh đang mở (mỗi lúc một khối); đang chờ máy chủ; lệnh của khối vừa rời hàng đợi (mã).
   const [open, setOpen] = useState<OpenPanel | null>(null)
+  // Dòng đang mở "Chi tiết tối ưu" (id lệnh).
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
   const [actionPending, setActionPending] = useState(false)
   // Kèm khóa lọc: đổi lọc (kể cả qua URL) thì câu không còn hiện.
   const [gone, setGone] = useState<{ code: string; key: string } | null>(null)
@@ -387,6 +396,7 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
               // Đổi lọc từ một lọc trống: chưa có dòng nào để giữ, hiện khung đang tải.
               loading={view === null || (switching && rows.length === 0)}
               busy={switching}
+              optimizer={{ expanded, onToggle: (id) => setExpanded((previous) => toggleExpanded(previous, id)) }}
               actions={
                 canAct
                   ? {
@@ -482,17 +492,24 @@ interface QueueTableActions {
   panel: (row: Item) => ReactNode
 }
 
+/** "Chi tiết tối ưu" theo dòng: các dòng đang mở và nút bật/tắt. */
+interface QueueTableOptimizer {
+  expanded: ReadonlySet<number>
+  onToggle: (orderId: number) => void
+}
+
 interface QueueTableProps {
   ref: Ref<HTMLDivElement>
   rows: readonly Item[]
   newIds: readonly number[]
   loading: boolean
   busy: boolean
+  optimizer: QueueTableOptimizer
   actions?: QueueTableActions
 }
 
 /** Bảng hàng đợi: 8 cột (Điều độ/Quản trị thêm cột 9 "Thao tác"), đúng thứ tự máy chủ trả. */
-function QueueTable({ ref, rows, newIds, loading, busy, actions }: QueueTableProps) {
+function QueueTable({ ref, rows, newIds, loading, busy, optimizer, actions }: QueueTableProps) {
   const { t } = useTranslation()
   const dash = t('queue.dash')
 
@@ -579,11 +596,24 @@ function QueueTable({ ref, rows, newIds, loading, busy, actions }: QueueTablePro
       className: 'whitespace-nowrap [overflow-wrap:normal]',
       cell: (row) => {
         const source = sourceChip(row.target_source)
-        if (!source) return <span className="text-slate">{dash}</span>
-        return (
+        const chip = source ? (
           <Chip variant="source" icon={SOURCE_ICONS[source.icon]}>
             {t(source.labelKey)}
           </Chip>
+        ) : (
+          <span className="text-slate">{dash}</span>
+        )
+        if (!row.optimizer) return chip
+        return (
+          <span className="flex flex-col items-start gap-1">
+            {chip}
+            <OptimizerToggle
+              orderId={row.id}
+              code={row.code}
+              open={optimizer.expanded.has(row.id)}
+              onToggle={() => optimizer.onToggle(row.id)}
+            />
+          </span>
         )
       },
     },
@@ -629,7 +659,17 @@ function QueueTable({ ref, rows, newIds, loading, busy, actions }: QueueTablePro
       rowKey={(row) => row.id}
       loading={loading}
       busy={busy}
-      expandedRow={actions?.panel}
+      expandedRow={(row) => {
+        const info = row.optimizer && optimizer.expanded.has(row.id) ? row.optimizer : null
+        const panel = actions?.panel(row) ?? null
+        if (info === null && panel === null) return null
+        return (
+          <div className="flex flex-col gap-2">
+            {info && <OptimizerPanel orderId={row.id} code={row.code} info={info} />}
+            {panel}
+          </div>
+        )
+      }}
       rowProps={(row) => (newIds.includes(row.id) ? { className: NEW_ROW_CLASS, 'data-new': 'true' } : undefined)}
     />
   )

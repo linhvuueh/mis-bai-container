@@ -41,6 +41,7 @@ import {
   type ApproveActionInfo,
   type PlanStatusFilter,
 } from '@/features/vessel-plans/rules'
+import { jobStatusKey, rowNote } from '@/features/work-orders/optimizer'
 import { sourceChip, statusChip } from '@/features/work-orders/queue'
 import { SOURCE_ICONS } from '@/features/work-orders/source-icons'
 import { unwrap } from '@/lib/api'
@@ -117,6 +118,13 @@ import { cn } from '@/lib/utils'
 // - Cột "Ô đích": ô đề xuất kèm nhãn "đề xuất" (chưa duyệt) hay "đề xuất không giữ được" (bị từ chối lúc
 //   duyệt) khi dòng chưa có ô đích; dòng hay kế hoạch đã hủy/đã bị thay thì gạch ngang; dòng thay lệnh cũ
 //   có dòng phụ "thay L-…" dưới mã lệnh.
+//
+// Lý do của bộ tối ưu (story 7.3 phần B; luật thuần ở features/work-orders/optimizer.ts):
+// - Đầu trang (khi kế hoạch có job): dòng "Job tối ưu: J-… · trạng thái", thêm "Kết quả về muộn" khi job về
+//   muộn và "Bộ tối ưu báo lỗi: …" khi job FAILED hay có lý do lỗi (báo lỗi muộn).
+// - Mỗi dòng có lý do MIP_REJECTED/NO_MIP_RESULT/LATE/FAILED/EXPIRED: dòng phụ ngắn dưới chip nguồn. Bị
+//   loại kèm vi phạm: "Bị loại: HC-1" là `<details>` gốc của trình duyệt (bấm hay Enter/Space mở câu đầy
+//   đủ từng vi phạm). Các banner thay thế của 6.6 không đổi.
 
 export function VesselPlanDetailScreen({ me, code, filter }: { me: Me; code: string; filter: PlanStatusFilter | undefined }) {
   const { t } = useTranslation()
@@ -354,6 +362,7 @@ function PlanDetail({
               />
             </p>
           )}
+          {plan.job && <PlanJobLine job={plan.job} />}
           {computing ? (
             <div data-slot="plan-computing" className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <Chip variant="in-progress">{t('vesselPlans.detail.computing')}</Chip>
@@ -563,6 +572,65 @@ function PlanDetail({
   )
 }
 
+/** Dòng job tối ưu ở đầu trang: mã, trạng thái; về muộn; lý do bộ tối ưu báo lỗi (job FAILED, hay có
+ *  lý do dù job EXPIRED vì báo lỗi muộn). */
+function PlanJobLine({ job }: { job: NonNullable<VesselPlanDetailOut['job']> }) {
+  const { t } = useTranslation()
+  return (
+    <p data-slot="plan-job" data-status={job.status} className="body-sm flex flex-wrap items-baseline gap-x-2 gap-y-1 text-slate">
+      <span>{t('optimizer.planJob')}</span>
+      <span data-slot="plan-job-code" className="mono-id text-ink">
+        {job.code}
+      </span>
+      <span aria-hidden="true">·</span>
+      <span data-slot="plan-job-status">{t(jobStatusKey(job.status))}</span>
+      {job.late && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span data-slot="plan-job-late" className="font-medium text-status-warning-text">
+            {t('optimizer.planLate')}
+          </span>
+        </>
+      )}
+      {/* Báo lỗi muộn được lưu EXPIRED kèm `late` và lý do: lý do hiện mọi khi có. */}
+      {(job.status === 'FAILED' || Boolean(job.fail_reason?.trim())) && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span data-slot="plan-job-failed" className="text-ink">
+            {t('optimizer.planFailed', { reason: job.fail_reason?.trim() || t('optimizer.noReason') })}
+          </span>
+        </>
+      )}
+    </p>
+  )
+}
+
+/** Dòng phụ dưới chip nguồn của một dòng D3: vì sao bộ tối ưu không đóng góp ô cho dòng này. */
+function ItemOptimizerNote({ row }: { row: VesselPlanItemOut }) {
+  const { t } = useTranslation()
+  const note = rowNote(row.optimizer)
+  if (note === null) return null
+  if (note.kind === 'text') {
+    return (
+      <span data-slot="item-optimizer" data-reason={row.optimizer?.reason_kind} className="body-sm whitespace-normal text-slate">
+        {t(note.key)}
+      </span>
+    )
+  }
+  return (
+    <details data-slot="item-optimizer" data-reason="MIP_REJECTED" className="body-sm whitespace-normal">
+      <summary className="cursor-pointer rounded-sm font-medium text-status-warning-text marker:text-slate">
+        {t('optimizer.short.rejected', { codes: note.codes })}
+      </summary>
+      <ul data-slot="item-optimizer-violations" className="mt-1 flex max-w-80 flex-col gap-0.5 text-ink">
+        {note.lines.map((line, index) => (
+          <li key={`${index}-${line}`}>{line}</li>
+        ))}
+      </ul>
+    </details>
+  )
+}
+
 /** Link mã kế hoạch (`font-mono`, gạch chân) tới chi tiết D3 của kế hoạch khác: kế hoạch cũ hay kế hoạch
  *  thay thế; giữ bộ lọc của danh sách (`?trang-thai=`) để link về danh sách ở trang đó vẫn đúng bộ lọc.
  *  Trong banner thì chữ cùng màu chữ của dải. `children` do `Trans` điền (mã kế hoạch). */
@@ -752,11 +820,17 @@ function ItemsTable({
       className: 'whitespace-nowrap [overflow-wrap:normal]',
       cell: (row) => {
         const source = sourceChip(row.target_source)
-        if (!source) return null
-        return (
+        const chip = source ? (
           <Chip variant="source" icon={SOURCE_ICONS[source.icon]} data-slot="item-source" data-source={row.target_source ?? undefined}>
             {t(source.labelKey)}
           </Chip>
+        ) : null
+        if (rowNote(row.optimizer) === null) return chip
+        return (
+          <span className="flex flex-col items-start gap-1">
+            {chip}
+            <ItemOptimizerNote row={row} />
+          </span>
         )
       },
     },
