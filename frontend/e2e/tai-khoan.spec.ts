@@ -164,7 +164,7 @@ function accountJson(patch: Partial<AccountJson> & Pick<AccountJson, 'id' | 'use
 const MOCK_PENDING = accountJson({
   id: 990101,
   username: 'cho-doi-mat-khau',
-  name: 'Nguyễn Văn Chờ',
+  name: 'Nguyễn Như Quỳnh',
   role: 'GATE',
   status: 'PENDING_PASSWORD_CHANGE',
 })
@@ -177,7 +177,7 @@ const MOCK_ACTIVE = accountJson({
   company: {
     name: 'Công ty TNHH Vận tải Minh Long',
     tax_code: '0312345678',
-    contact_person: 'Trần Thị Bình',
+    contact_person: 'Hoàng Hải Trang',
     contact_phone: '0901 234 567',
   },
   last_login: '2026-11-20T17:30:00Z',
@@ -327,7 +327,7 @@ async function accountIdOf(page: Page, username: string): Promise<number> {
 }
 
 /** Tạo tài khoản nhân viên qua D11 (máy chủ thật); dừng ở bảng có dải mật khẩu tạm. */
-async function createStaff(page: Page, role: RoleKey = 'GATE', name = 'Nguyễn Văn An'): Promise<Created> {
+async function createStaff(page: Page, role: RoleKey = 'GATE', name = 'Nguyễn Quang Minh'): Promise<Created> {
   const username = uniqueUsername()
   await page.goto('/quan-tri/tai-khoan/tao')
   await roleSelect(page).selectOption(role)
@@ -604,7 +604,7 @@ test('tạo nhân viên: "Vai trò" đứng đầu, gửi thì nút chờ; về 
   await expect(input(page, form.username)).toHaveAttribute('placeholder', /^Ví dụ: /)
 
   const username = uniqueUsername()
-  await input(page, form.name).fill('  Nguyễn Văn An  ')
+  await input(page, form.name).fill('  Nguyễn Quang Minh  ')
   await input(page, form.username).fill(username)
 
   // Gửi: nút chính "Đang tạo tài khoản…" (aria-busy), "Hủy" chờ; máy chủ trả lời xong mới về bảng.
@@ -615,7 +615,7 @@ test('tạo nhân viên: "Vai trò" đứng đầu, gửi thì nút chờ; về 
   })
   const post = page.waitForRequest((request) => isListRequest(new URL(request.url())) && request.method() === 'POST')
   await submitCreate(page).click()
-  expect((await post).postDataJSON()).toEqual({ username, role: 'GATE', name: 'Nguyễn Văn An' })
+  expect((await post).postDataJSON()).toEqual({ username, role: 'GATE', name: 'Nguyễn Quang Minh' })
   const pendingButton = page.getByRole('button', { name: form.submittingCreate, exact: true })
   await expect(pendingButton).toHaveAttribute('aria-busy', 'true')
   await expect(page.getByRole('button', { name: form.cancel, exact: true })).toHaveAttribute('aria-disabled', 'true')
@@ -653,7 +653,7 @@ test('tạo nhân viên: "Vai trò" đứng đầu, gửi thì nút chờ; về 
 
   // Dòng mới: tên, vai trò, không doanh nghiệp, "Chờ đổi mật khẩu", chưa đăng nhập.
   const cells = rowOf(page, username).locator('td')
-  await expect(cells.nth(0)).toHaveText(`Nguyễn Văn An${username}`)
+  await expect(cells.nth(0)).toHaveText(`Nguyễn Quang Minh${username}`)
   await expect(cells.nth(1)).toHaveText(common.roles.GATE)
   await expect(cells.nth(2)).toHaveText('—')
   await expect(cells.nth(3)).toHaveText(accounts.status.PENDING_PASSWORD_CHANGE)
@@ -745,14 +745,14 @@ test('tạo khách hàng: tên đăng nhập gợi ý từ tên doanh nghiệp, 
 
   const taxCode = uniqueTaxCode()
   await input(page, form.taxCode).fill(taxCode)
-  await input(page, form.contactPerson).fill('Trần Thị Bình')
+  await input(page, form.contactPerson).fill('Hoàng Hải Trang')
   await input(page, form.contactPhone).fill('0901 234 567')
   const post = page.waitForRequest((request) => isListRequest(new URL(request.url())) && request.method() === 'POST')
   await submitCreate(page).click()
   expect((await post).postDataJSON()).toEqual({
     username,
     role: 'CUSTOMER',
-    company: { name: companyName, tax_code: taxCode, contact_person: 'Trần Thị Bình', contact_phone: '0901 234 567' },
+    company: { name: companyName, tax_code: taxCode, contact_person: 'Hoàng Hải Trang', contact_phone: '0901 234 567' },
   })
 
   await expect(page).toHaveURL(LIST_URL)
@@ -785,7 +785,7 @@ test('lỗi máy chủ: tên đăng nhập hoặc mã số thuế trùng thì l�
   // Tên đăng nhập trùng (e2e-dieu-do có sẵn).
   await page.goto('/quan-tri/tai-khoan/tao')
   await roleSelect(page).selectOption('RTG_OPERATOR')
-  await input(page, form.name).fill('Lê Văn Trùng')
+  await input(page, form.name).fill('Trương Xuân Mạnh')
   await input(page, form.username).fill(SESSIONS.DISPATCHER_ADMIN.username)
   await submitCreate(page).click()
   await expect(summary(page)).toBeFocused()
@@ -794,7 +794,7 @@ test('lỗi máy chủ: tên đăng nhập hoặc mã số thuế trùng thì l�
   await expect(input(page, form.username)).toHaveAccessibleDescription(new RegExp(`^${USERNAME_TAKEN}`))
   await expect(input(page, form.name)).not.toHaveAttribute('aria-invalid', 'true')
   await expect(roleSelect(page)).toHaveValue('RTG_OPERATOR')
-  await expect(input(page, form.name)).toHaveValue('Lê Văn Trùng')
+  await expect(input(page, form.name)).toHaveValue('Trương Xuân Mạnh')
   await expect(input(page, form.username)).toHaveValue(SESSIONS.DISPATCHER_ADMIN.username)
   await expect(page).toHaveURL(CREATE_URL)
   // Link trong dòng tổng đưa focus tới ô lỗi; sửa ô thì lỗi của ô mất.
@@ -809,7 +809,7 @@ test('lỗi máy chủ: tên đăng nhập hoặc mã số thuế trùng thì l�
   const username = uniqueUsername()
   await input(page, form.companyName).fill('Công ty TNHH Trùng Mã')
   await input(page, form.taxCode).fill(customer!.taxCode)
-  await input(page, form.contactPerson).fill('Phạm Văn Một')
+  await input(page, form.contactPerson).fill('Nguyễn Phương Anh')
   await input(page, form.contactPhone).fill('+84 901.234.567')
   await input(page, form.username).fill(username)
   await submitCreate(page).click()
@@ -854,7 +854,7 @@ test('lỗi máy khách: bỏ trống ô bắt buộc, định dạng sai thì l
   await input(page, form.name).fill('A'.repeat(256))
   await input(page, form.name).blur()
   await expect(input(page, form.name)).toHaveAccessibleDescription(fill(errors.tooLong, { max: 255 }))
-  await input(page, form.name).fill('Võ Thị Hợp Lệ')
+  await input(page, form.name).fill('Võ Châu Anh')
   await input(page, form.name).blur()
   await expect(input(page, form.name)).not.toHaveAttribute('aria-invalid', 'true')
   // Tên đăng nhập sai luật (chữ hoa, có dấu, quá ngắn).
@@ -908,7 +908,7 @@ test('sao chép: mật khẩu vào clipboard, nút "Đã sao chép" rồi trở 
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN', { permissions: ['clipboard-read', 'clipboard-write'] })
-  const created = await createStaff(page, 'RTG_OPERATOR', 'Đỗ Văn Sao')
+  const created = await createStaff(page, 'RTG_OPERATOR', 'Đoàn Nguyễn Gia Kiệt')
   await expect(heading(page)).toBeFocused()
 
   // Tương phản (đo khi toast còn hiện, trước 5 giây): chữ của dải, mật khẩu, toast và chip ở
@@ -1026,9 +1026,9 @@ test('sửa: tên đăng nhập chỉ đọc, vai trò chỉ trong nhân viên; 
     common.roles.DISPATCHER_ADMIN,
     common.roles.MANAGER,
   ])
-  await expect(input(page, form.name)).toHaveValue('Nguyễn Văn An')
+  await expect(input(page, form.name)).toHaveValue('Nguyễn Quang Minh')
 
-  const newName = `Nguyễn Văn Sửa ${Math.random().toString(36).slice(2, 6)}`
+  const newName = `Nguyễn Lê Gia Bảo ${Math.random().toString(36).slice(2, 6)}`
   await input(page, form.name).fill(newName)
   await roleSelect(page).selectOption('MANAGER')
   const patch = page.waitForRequest((request) => isAccountsApi(request) && request.method() === 'PATCH')
@@ -1050,10 +1050,10 @@ test('sửa: tên đăng nhập chỉ đọc, vai trò chỉ trong nhân viên; 
   await expect(customerRole).toHaveAccessibleDescription(form.customerRoleFixed)
   await expect(input(page, form.companyName)).toHaveValue(customer!.companyName)
   await expect(input(page, form.taxCode)).toHaveValue(customer!.taxCode)
-  await input(page, form.contactPerson).fill('Hoàng Thị Mới')
+  await input(page, form.contactPerson).fill('Hoàng Anh Thư')
   const customerPatch = page.waitForRequest((request) => isAccountsApi(request) && request.method() === 'PATCH')
   await submitUpdate(page).click()
-  expect((await customerPatch).postDataJSON()).toEqual({ version: expect.any(Number), company: { contact_person: 'Hoàng Thị Mới' } })
+  expect((await customerPatch).postDataJSON()).toEqual({ version: expect.any(Number), company: { contact_person: 'Hoàng Anh Thư' } })
   await expect(page).toHaveURL(LIST_URL)
   await expect(toast(page, fill(accounts.toast.updated, { username: customer!.username }))).toBeVisible()
   await context.close()
@@ -1187,7 +1187,7 @@ test('hẹp: dưới 1024px subnav thành ô chọn ở đầu trang; bảng cu�
     username: 'a-ten-dang-nhap-dai-ba-muoi-k',
     name: longCompany,
     role: 'CUSTOMER',
-    company: { name: longCompany, tax_code: '0312345678-001', contact_person: 'Trần Thị Bình', contact_phone: '0901 234 567' },
+    company: { name: longCompany, tax_code: '0312345678-001', contact_person: 'Hoàng Hải Trang', contact_phone: '0901 234 567' },
     status: 'PENDING_PASSWORD_CHANGE',
   })
   await mockList(page, () => ({ json: { count: 4, items: [long, ...MOCK_ACCOUNTS] } }))
@@ -1368,7 +1368,7 @@ test('dải mật khẩu: về bảng trong lúc máy chủ chưa trả lời th
   await page.goto('/quan-tri/tai-khoan/tao')
   const username = uniqueUsername()
   await roleSelect(page).selectOption('GATE')
-  await input(page, form.name).fill('Phan Văn Chậm')
+  await input(page, form.name).fill('Võ Phan Thanh Hương')
   await input(page, form.username).fill(username)
   // POST chậm: máy chủ chỉ trả lời khi test cho phép.
   const gate = deferred()
@@ -1419,7 +1419,7 @@ test('dải mật khẩu: không về được bảng (bị chuyển hướng) t
   const username = uniqueUsername()
   await page.goto('/quan-tri/tai-khoan/tao')
   await roleSelect(page).selectOption('GATE')
-  await input(page, form.name).fill('Hồ Văn Lạc')
+  await input(page, form.name).fill('Huỳnh Trần Bảo Hương')
   await input(page, form.username).fill(username)
   await submitCreate(page).click()
   await expect(page).toHaveURL(new RegExp(`${SESSIONS.DISPATCHER_ADMIN.home}$`))
@@ -1438,7 +1438,7 @@ test('Điều độ/Quản trị tự đổi vai trò của mình sang Quản l�
 }) => {
   // Tài khoản Điều độ/Quản trị riêng của test (không đụng e2e-dieu-do).
   const creator = await openAs(browser, 'DISPATCHER_ADMIN')
-  const self = await createStaff(creator.page, 'DISPATCHER_ADMIN', 'Trương Văn Tự Hạ')
+  const self = await createStaff(creator.page, 'DISPATCHER_ADMIN', 'Trịnh Mai Khanh')
   await creator.context.close()
 
   const context = await browser.newContext({ viewport: DESKTOP })

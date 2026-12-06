@@ -87,7 +87,7 @@ def test_clean_entry_normalizes_every_field():
         container_number=" tcxu 075954 3 ",
         seal_no=" sl - 01 ",
         plate_no="  51c-123.45 ",
-        driver_name="  Nguyễn   Văn  Tài ",
+        driver_name="  Lê   Tấn  Dũng ",
     )
 
     assert errors == {}
@@ -95,7 +95,7 @@ def test_clean_entry_normalizes_every_field():
         container_number="TCXU0759543",
         seal_observed="SL-01",
         plate_no="51C-123.45",
-        driver_name="Nguyễn Văn Tài",
+        driver_name="Lê Tấn Dũng",
     )
 
 
@@ -107,7 +107,7 @@ def test_clean_entry_normalizes_every_field():
         ({"plate_no": "A" * 16}, "plate_no", "Tối đa 15 ký tự."),
         ({"driver_name": " "}, "driver_name", rules.REQUIRED),
         ({"driver_name": "A" * 101}, "driver_name", "Tối đa 100 ký tự."),
-        ({"driver_name": "Tài\u200bxế"}, "driver_name", rules.INVALID_CHARACTER),
+        ({"driver_name": "Tấn\u200bDũng"}, "driver_name", rules.INVALID_CHARACTER),
         ({"seal_no": "S" * 21}, "seal_no", "Tối đa 20 ký tự."),
     ],
 )
@@ -116,7 +116,7 @@ def test_clean_entry_reports_each_bad_field(values, field, message):
         "container_number": "TCXU0759543",
         "seal_no": None,
         "plate_no": "51C-12345",
-        "driver_name": "Tài",
+        "driver_name": "Dũng",
         **values,
     }
 
@@ -131,7 +131,7 @@ def _entry(number: str = "TCXU0759543", seal: str = "SL-01") -> rules.GateInEntr
         container_number=number,
         seal_observed=seal,
         plate_no="51C-12345",
-        driver_name="Tài",
+        driver_name="Dũng",
     )
 
 
@@ -237,11 +237,11 @@ def test_gate_in_stage_of_a_pickup_visit(status, open_held, stage):
 def test_clean_pickup_entry_normalizes_plate_and_driver():
     entry, errors = rules.clean_pickup_entry(
         plate_no=" 51c-123.45 ",
-        driver_name="  Nguyễn   Văn Tài ",
+        driver_name="  Lê   Tấn Dũng ",
     )
 
     assert errors == {}
-    assert entry == rules.PickupEntry(plate_no="51C-123.45", driver_name="Nguyễn Văn Tài")
+    assert entry == rules.PickupEntry(plate_no="51C-123.45", driver_name="Lê Tấn Dũng")
 
 
 def test_clean_pickup_entry_reports_each_bad_field():

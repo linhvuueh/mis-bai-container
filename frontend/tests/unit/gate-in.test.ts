@@ -229,7 +229,7 @@ describe('đối chiếu', () => {
   })
 
   test('"Tiếp tục" cần biển số, tên tài xế và số container đúng chữ số kiểm tra; seal không bắt buộc', () => {
-    const ok = { plate: '51C-123.45', driver: 'Nguyễn Văn An', container: 'TCXU0759543' }
+    const ok = { plate: '51C-123.45', driver: 'Nguyễn Quang Minh', container: 'TCXU0759543' }
     assert.deepEqual(checkProblems(ok), {})
     assert.equal(canLeaveCheck(ok), true)
     assert.deepEqual(checkProblems({ plate: ' ', driver: '', container: '' }), {
@@ -375,7 +375,7 @@ describe('nháp form G2', () => {
     digits: '000457',
     step: 3,
     plate: '51C-123.45',
-    driver: 'Nguyễn Văn An',
+    driver: 'Nguyễn Quang Minh',
     container: 'TCXU0759543',
     sealPrefix: 'VN',
     sealNumber: '88421',
@@ -687,7 +687,7 @@ describe('Xe đang chờ', () => {
 // ---------------------------------------------------------------------------------------------------
 
 describe('lấy hàng: bước Đối chiếu và body xác nhận', () => {
-  const entry = { plate: ' 51c-123.45 ', driver: ' Nguyễn Văn An ', container: '' }
+  const entry = { plate: ' 51c-123.45 ', driver: ' Nguyễn Quang Minh ', container: '' }
 
   test('lấy hàng chỉ cần biển số và tên tài xế (không ô số container)', () => {
     assert.deepEqual(checkProblems(entry, true), {})
@@ -705,7 +705,7 @@ describe('lấy hàng: bước Đối chiếu và body xác nhận', () => {
   test('body lấy hàng: không có container_number, seal_no, seal_override_reason', () => {
     for (const kind of ['IMPORT_PICKUP', 'EMPTY_PICKUP'] as const) {
       const body = confirmBody(kind, { ...entry, container: 'TCXU0759543' }, 'VN 1', [501, 502], 'Có biên bản')
-      assert.deepEqual(body, { plate_no: '51c-123.45', driver_name: 'Nguyễn Văn An', photo_ids: [501, 502] }, kind)
+      assert.deepEqual(body, { plate_no: '51c-123.45', driver_name: 'Nguyễn Quang Minh', photo_ids: [501, 502] }, kind)
       assert.equal('container_number' in body, false)
       assert.equal('seal_no' in body, false)
       assert.equal('seal_override_reason' in body, false)
@@ -717,7 +717,7 @@ describe('lấy hàng: bước Đối chiếu và body xác nhận', () => {
       container_number: 'TCXU0759543',
       seal_no: 'VN 88421',
       plate_no: '51c-123.45',
-      driver_name: 'Nguyễn Văn An',
+      driver_name: 'Nguyễn Quang Minh',
       photo_ids: [501],
       seal_override_reason: null,
     })

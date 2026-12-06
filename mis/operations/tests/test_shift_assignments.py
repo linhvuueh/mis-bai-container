@@ -66,7 +66,7 @@ def clock(monkeypatch) -> Clock:
 def an(db) -> User:
     return UserFactory.create(
         username="rtg001",
-        name="Nguyễn Văn An",
+        name="Nguyễn Quang Minh",
         role=Role.RTG_OPERATOR,
     )
 
@@ -75,7 +75,7 @@ def an(db) -> User:
 def binh(db) -> User:
     return UserFactory.create(
         username="rtg002",
-        name="Trần Văn Bình",
+        name="Nguyễn Quang Tùng",
         role=Role.RTG_OPERATOR,
     )
 
@@ -246,7 +246,7 @@ def test_rtg_taken_in_the_shift_is_409_naming_the_holder(admin, an, binh, rtg07)
     assert response.status_code == HTTPStatus.CONFLICT
     assert response.json() == {
         "code": "SHIFT_TAKEN",
-        "message": "RTG-07 đã có Nguyễn Văn An trong Ca ngày 21/11/2026.",
+        "message": "RTG-07 đã có Nguyễn Quang Minh trong Ca ngày 21/11/2026.",
         "fields": {},
     }
     assert rows() == before
@@ -267,7 +267,7 @@ def test_operator_taken_in_the_shift_is_409_naming_the_rtg(
     assert response.status_code == HTTPStatus.CONFLICT
     assert response.json() == {
         "code": "SHIFT_TAKEN",
-        "message": "Nguyễn Văn An đã được gán RTG-03 trong ca đó.",
+        "message": "Nguyễn Quang Minh đã được gán RTG-03 trong ca đó.",
         "fields": {},
     }
     assert rows() == before
@@ -327,8 +327,8 @@ def test_same_rtg_or_operator_in_another_shift_is_fine(admin, an, binh, rtg07):
 @pytest.mark.parametrize("same", ["rtg", "user"])
 def test_concurrent_duplicate_assignments_one_wins_other_is_409(same):
     dispatcher = UserFactory.create(username="dieu.do", role=Role.DISPATCHER_ADMIN)
-    an = UserFactory.create(username="rtg001", name="An", role=Role.RTG_OPERATOR)
-    binh = UserFactory.create(username="rtg002", name="Bình", role=Role.RTG_OPERATOR)
+    an = UserFactory.create(username="rtg001", name="Minh", role=Role.RTG_OPERATOR)
+    binh = UserFactory.create(username="rtg002", name="Tùng", role=Role.RTG_OPERATOR)
     create_equipment("RTG-07")
     create_equipment("RTG-03")
     actor = user_actor(dispatcher)

@@ -44,7 +44,7 @@ def account() -> User:
     return UserFactory.create(
         username=USERNAME,
         password=PASSWORD,
-        name="Nguyễn Văn Miko",
+        name="Vũ Minh Khôi",
         role=Role.GATE,
     )
 
@@ -79,7 +79,7 @@ def test_login_returns_user_with_role_and_display_name(client, account):
     assert response.status_code == HTTPStatus.OK
     user = response.json()["data"]["user"]
     assert user["username"] == USERNAME
-    assert user["display"] == "Nguyễn Văn Miko"
+    assert user["display"] == "Vũ Minh Khôi"
     assert user["role"] == "GATE"
     assert user["role_label"] == "Cổng"
 

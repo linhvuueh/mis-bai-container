@@ -395,7 +395,7 @@ def test_record_event_outside_an_entrypoint_is_an_assertion_error():
             {
                 "order": EventOrder(
                     order_id=1,
-                    order_kind="Nguyễn Văn A",
+                    order_kind="Nguyễn Thanh Trúc",
                     equipment_id=1,
                 ),
             },

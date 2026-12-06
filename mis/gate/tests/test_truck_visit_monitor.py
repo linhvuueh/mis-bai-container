@@ -43,7 +43,7 @@ pytestmark = pytest.mark.django_db
 LIST_URL = "/api/truck-visits/monitor"
 PLATE = "51C-123.45"
 PLATE_MASKED = "51C-***.45"
-DRIVER = "Nguyễn Văn Tài"
+DRIVER = "Lê Tấn Dũng"
 SEAL = "SL-77"
 DETAIL_EXTRA_FIELDS = {
     "plate_no",

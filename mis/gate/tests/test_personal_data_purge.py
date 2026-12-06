@@ -251,7 +251,7 @@ def test_personal_data_never_reaches_audit_events_or_logs(
     ]
     dumps.append(caplog.text)
     for text in dumps:
-        for secret in (PLATE, DRIVER, "Văn Tài", SEAL):
+        for secret in (PLATE, DRIVER, "Tấn Dũng", SEAL):
             assert secret not in text, text
 
 

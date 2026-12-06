@@ -545,7 +545,7 @@ def make_record(key: int, age: timedelta) -> None:
         key=f"00000000-0000-0000-0000-{key:012d}",
         request_hash="h",
         response_status=200,
-        response_body={"ho_ten": "Nguyễn Văn A"},
+        response_body={"ho_ten": "Nguyễn Thanh Trúc"},
     )
     IdempotencyRecord.objects.filter(route=f"lock_account/{key}").update(
         created_at=timezone.now() - age,

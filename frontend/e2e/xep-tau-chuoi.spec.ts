@@ -467,7 +467,7 @@ test('chuỗi xếp tàu: import danh sách xếp, duyệt ở D3 ("Bị giữ":
           container_number: number,
           seal_no: seal,
           plate_no: '51C-123.45',
-          driver_name: 'Nguyễn Văn Tài',
+          driver_name: 'Lê Tấn Dũng',
           photo_ids: [photo.id],
         },
       }),

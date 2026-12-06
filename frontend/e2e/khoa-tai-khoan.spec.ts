@@ -289,7 +289,7 @@ test('khóa: khối dưới hàng nêu tài khoản và hậu quả; gửi Idemp
   browser,
 }) => {
   const { context, page } = await openAdmin(browser)
-  const created = await createStaff(page, 'GATE', 'Lê Văn Khóa')
+  const created = await createStaff(page, 'GATE', 'Lê Tuấn Việt')
   const { username } = created
 
   // Cột cuối: "Sửa", "Khóa tài khoản", "Đặt lại mật khẩu"; tên đọc kèm tên đăng nhập.
@@ -465,7 +465,7 @@ test('AC, người bị khóa: tài khoản Cổng đang đăng nhập ở trìn
   browser,
 }) => {
   const { context, page } = await openAdmin(browser)
-  const created = await createStaff(page, 'GATE', 'Trần Văn Cổng')
+  const created = await createStaff(page, 'GATE', 'Bùi Minh Hoàng')
 
   // Người dùng Cổng đăng nhập ở trình duyệt khác và đang ở màn đầu (cỡ máy tính: G6, story 3.5 phần B).
   const user = await browser.newContext({ viewport: DESKTOP })
@@ -503,7 +503,7 @@ test('đặt lại: khối không có ô lý do, focus vào "Giữ nguyên"; g�
   browser,
 }) => {
   const { context, page } = await openAdmin(browser, DESKTOP)
-  const created = await createStaff(page, 'RTG_OPERATOR', 'Phạm Văn Quên')
+  const created = await createStaff(page, 'RTG_OPERATOR', 'Phạm Thanh Ngân')
   const user = await browser.newContext({ viewport: DESKTOP })
   const userPage = await user.newPage()
   const oldPassword = await activate(userPage, created.username, created.password, /\/cabin$/)

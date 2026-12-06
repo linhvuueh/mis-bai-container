@@ -83,8 +83,8 @@ pytestmark = pytest.mark.django_db
 CONTAINER = "tcxu 075954 3"  # TCXU0759543, như `export_body`
 PLATE = "51c-123.45"
 PLATE_STORED = "51C-123.45"
-DRIVER = "  Nguyễn   Văn Tài "
-DRIVER_STORED = "Nguyễn Văn Tài"
+DRIVER = "  Lê   Tấn Dũng "
+DRIVER_STORED = "Lê Tấn Dũng"
 SEAL_TYPED = " sl-01 "
 SEAL_STORED = "SL-01"
 STATUS_FIELDS = {
@@ -542,7 +542,7 @@ def test_unknown_visit_is_not_found():
         ({"plate_no": "   "}, "plate_no"),
         ({"plate_no": "X" * 16}, "plate_no"),
         ({"driver_name": ""}, "driver_name"),
-        ({"driver_name": "Tài\x00xế"}, "driver_name"),
+        ({"driver_name": "Tấn\x00Dũng"}, "driver_name"),
         ({"container_number": " "}, "container_number"),
     ],
 )
@@ -885,7 +885,7 @@ def test_personal_data_never_reaches_the_audit_log_or_the_event_log(settings):
 
     assert dumps
     for text in dumps:
-        for secret in (PLATE_STORED, PLATE, DRIVER_STORED, "Văn Tài", SEAL_STORED):
+        for secret in (PLATE_STORED, PLATE, DRIVER_STORED, "Tấn Dũng", SEAL_STORED):
             assert secret not in text, text
 
 

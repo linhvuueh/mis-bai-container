@@ -46,7 +46,7 @@ def _create(
             company=CompanyData(
                 name=f"Công ty {username}",
                 tax_code=tax_code,
-                contact_person="Nguyễn Văn A",
+                contact_person="Nguyễn Thanh Trúc",
                 contact_phone="0901234567",
             ),
         )

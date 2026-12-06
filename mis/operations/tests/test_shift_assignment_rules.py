@@ -108,15 +108,15 @@ def test_taken_messages_name_the_holder():
     assert (
         rules.rtg_taken_message(
             "RTG-07",
-            "Nguyễn Văn A",
+            "Nguyễn Thanh Trúc",
             date(2026, 11, 29),
             Shift.DAY,
         )
-        == "RTG-07 đã có Nguyễn Văn A trong Ca ngày 29/11/2026."
+        == "RTG-07 đã có Nguyễn Thanh Trúc trong Ca ngày 29/11/2026."
     )
     assert (
-        rules.user_taken_message("Nguyễn Văn A", "RTG-03")
-        == "Nguyễn Văn A đã được gán RTG-03 trong ca đó."
+        rules.user_taken_message("Nguyễn Thanh Trúc", "RTG-03")
+        == "Nguyễn Thanh Trúc đã được gán RTG-03 trong ca đó."
     )
 
 

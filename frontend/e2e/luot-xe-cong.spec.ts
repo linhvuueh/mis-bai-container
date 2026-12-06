@@ -186,7 +186,7 @@ function detailJson(extra: Record<string, unknown> = {}) {
     transaction: transactionJson(),
     plate_no: FULL_PLATE,
     plate_masked: false,
-    driver_name: 'Nguyễn Văn A',
+    driver_name: 'Nguyễn Thanh Trúc',
     personal_data_hidden: false,
     photos: [
       { id: 11, source: 'CAMERA', captured_at: '2026-12-05T03:37:00Z' },
@@ -456,7 +456,7 @@ test('Điều độ mở chi tiết: biển số, tài xế, 2 ảnh có "Xem �
   await expect(page.getByRole('link', { name: 'TCXU 075954 3', exact: true })).toHaveAttribute('href', '/container/TCXU0759543')
   await expect(page.locator('[data-slot=plate]')).toHaveText(FULL_PLATE)
   await expect(page.locator('[data-slot=plate-masked]')).toHaveCount(0)
-  await expect(page.locator('[data-slot=driver]')).toHaveText('Nguyễn Văn A')
+  await expect(page.locator('[data-slot=driver]')).toHaveText('Nguyễn Thanh Trúc')
   await expect(page.locator('[data-slot=lane-in]')).toHaveText('Làn IN 3')
   await expect(page.locator('[data-slot=lane-out]')).toHaveText('—')
   await expect(page.locator('[data-slot=dwell]')).toHaveText(fill(common.gateOut.dwell.hours, { h: 1, m: 14 }))

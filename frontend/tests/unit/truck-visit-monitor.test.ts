@@ -144,7 +144,7 @@ const FULL = {
   code: 'LX-000457',
   plate_no: '51C-123.45',
   plate_masked: false,
-  driver_name: 'Nguyễn Văn A',
+  driver_name: 'Nguyễn Thanh Trúc',
   photos: PHOTOS,
   personal_data_hidden: false,
 }
@@ -163,7 +163,7 @@ describe('personalView', () => {
     const view = personalView(FULL)
     assert.deepEqual(view.plate, { kind: 'value', value: '51C-123.45' })
     assert.equal(view.plateMasked, false)
-    assert.deepEqual(view.driver, { kind: 'value', value: 'Nguyễn Văn A' })
+    assert.deepEqual(view.driver, { kind: 'value', value: 'Nguyễn Thanh Trúc' })
     assert.equal(view.photos.kind, 'value')
     assert.deepEqual(
       view.photos.kind === 'value' ? view.photos.value.map((photo) => photo.id) : [],

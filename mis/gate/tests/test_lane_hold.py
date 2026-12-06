@@ -686,7 +686,7 @@ def test_personal_data_never_reaches_alerts_audit_or_logs(caplog):
         PLATE_STORED,
         DRIVER,
         DRIVER_STORED,
-        "Văn Tài",
+        "Tấn Dũng",
         SEAL_CARRIED,
         SEAL_CARRIED_STORED,
         OTHER_NUMBER,

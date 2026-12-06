@@ -97,8 +97,8 @@ async function openAs(browser: Browser, role: RoleKey, viewport: { width: number
 // Dữ liệu giả
 // ---------------------------------------------------------------------------------------
 
-const ME = { id: 41, label: 'Lê Văn Cổng' }
-const OTHER = { id: 42, label: 'Trần Thị Ca Sáng' }
+const ME = { id: 41, label: 'Bùi Minh Hải' }
+const OTHER = { id: 42, label: 'Trần Thị Ngọc Trâm' }
 
 function transactionJson(id: number, extra: Record<string, unknown> = {}) {
   return {

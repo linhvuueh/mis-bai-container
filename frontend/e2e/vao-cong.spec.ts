@@ -256,7 +256,7 @@ async function lookUp(page: Page, code: string) {
  *  rồi số); hai chip "Khớp" rồi "Tiếp tục". */
 async function check(page: Page, entry: { container: string; seal: string | null }) {
   await page.locator('#g2-bien-so').fill('51C-123.45')
-  await page.locator('#g2-tai-xe').fill('Nguyễn Văn An')
+  await page.locator('#g2-tai-xe').fill('Nguyễn Quang Minh')
   await page.locator('#g2-container').fill(entry.container)
   await expect(page.locator('[data-slot=match-container]')).toHaveText(gi.check.match)
   if (entry.seal) {
@@ -846,7 +846,7 @@ test('409 GATE_IN_MISMATCH: dải với câu của máy chủ; về Đối chi�
   await expect(page.getByText(MISMATCH.fields.container_number[0], { exact: true })).toBeVisible()
   await expect(page.locator('#g2-container')).toHaveValue(/^TCXU\s?075954\s?3$/)
   await expect(page.locator('#g2-bien-so')).toHaveValue('51C-123.45')
-  await expect(page.locator('#g2-tai-xe')).toHaveValue('Nguyễn Văn An')
+  await expect(page.locator('#g2-tai-xe')).toHaveValue('Nguyễn Quang Minh')
   await expect(page.locator('#g2-seal')).toHaveValue('VN')
   await expect(page.locator('#g2-seal-so')).toHaveValue('88412')
   await context.close()
@@ -864,7 +864,7 @@ test('tải lại trang ở bước Xác nhận (chưa xác nhận): cùng bư�
   await expect(summary).toContainText('TCXU 075954 3')
   await expect(summary).toContainText('VN 88412')
   await expect(summary).toContainText('51C-123.45')
-  await expect(summary).toContainText('Nguyễn Văn An')
+  await expect(summary).toContainText('Nguyễn Quang Minh')
   await expect(summary).toContainText(fill(gi.confirm.photoCount, { count: 1 }))
   expect(mock.confirms).toHaveLength(0)
 
@@ -947,7 +947,7 @@ async function openG2(browser: Browser, init: Partial<GateMock> = {}, viewport =
 /** Bước 2 với số container và seal tùy ý (biển số, tài xế đúng), rồi bấm "Tiếp tục". */
 async function checkWith(page: Page, entry: { container: string; prefix: string; digits: string }) {
   await page.locator('#g2-bien-so').fill('51C-123.45')
-  await page.locator('#g2-tai-xe').fill('Nguyễn Văn An')
+  await page.locator('#g2-tai-xe').fill('Nguyễn Quang Minh')
   await page.locator('#g2-container').fill(entry.container)
   await page.locator('#g2-seal').fill(entry.prefix)
   await page.locator('#g2-seal-so').fill(entry.digits)
@@ -1222,7 +1222,7 @@ async function checkPickup(page: Page) {
   await expect(page.locator('#g2-seal')).toHaveCount(0)
   await expect(page.locator('[data-slot=dossier-seal]')).toHaveCount(0)
   await page.locator('#g2-bien-so').fill('51C-123.45')
-  await page.locator('#g2-tai-xe').fill('Nguyễn Văn An')
+  await page.locator('#g2-tai-xe').fill('Nguyễn Quang Minh')
   await button(page, gi.check.continue).click()
   await expect(stepHeading(page)).toHaveText(position(3))
 }
@@ -1266,7 +1266,7 @@ test('lấy hàng đủ điều kiện: Đối chiếu chỉ biển số, tài x
 
   expect(mock.confirms).toHaveLength(1)
   const body = mock.confirms[0].postDataJSON() as Record<string, unknown>
-  expect(body).toEqual({ plate_no: '51C-123.45', driver_name: 'Nguyễn Văn An', photo_ids: [501] })
+  expect(body).toEqual({ plate_no: '51C-123.45', driver_name: 'Nguyễn Quang Minh', photo_ids: [501] })
   expect(body).not.toHaveProperty('container_number')
   expect(body).not.toHaveProperty('seal_no')
   expect(body).not.toHaveProperty('seal_override_reason')

@@ -176,7 +176,7 @@ def test_allowlist_is_explicit():
 @pytest.mark.parametrize(
     "after",
     [
-        {"driver": {"name": "Nguyễn Văn A"}},  # khóa lồng
+        {"driver": {"name": "Nguyễn Thanh Trúc"}},  # khóa lồng
         {"visits": [{"plate": "51C-123.45"}]},  # trong danh sách
     ],
     ids=["long-nhau", "trong-danh-sach"],

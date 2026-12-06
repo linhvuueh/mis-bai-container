@@ -359,7 +359,7 @@ def _confirmed_visit(
             container_number=EZG_1,
             seal_no=None,
             plate_no="51C-12345",
-            driver_name="Tài",
+            driver_name="Dũng",
             photo_ids=[confirmed_photo.pk],
         ),
     )
@@ -515,7 +515,7 @@ def test_clears_lane_alerts_of_e2e_visits_on_a_kept_container(
             container_number=EZG_1,
             seal_no="X-1",
             plate_no="51C-12345",
-            driver_name="Tài",
+            driver_name="Dũng",
             photo_ids=[_photo(visit, gate_user, private_files_root, "a.jpg").pk],
             seal_override_reason="Đã kiểm seal",
         ),

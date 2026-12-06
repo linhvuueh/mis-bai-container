@@ -56,11 +56,11 @@ LAST_ACTIVE_ADMIN = (
     "Đây là Điều độ/Quản trị cuối cùng còn hoạt động. Không đổi được vai trò."
 )
 
-STAFF_BODY = {"username": "an.cong", "role": "GATE", "name": "Nguyễn Văn An"}
+STAFF_BODY = {"username": "minh.cong", "role": "GATE", "name": "Nguyễn Quang Minh"}
 COMPANY_BODY = {
     "name": "Công ty Vận tải Minh Long",
     "tax_code": "0101234567",
-    "contact_person": "Trần Thị Mai",
+    "contact_person": "Nguyễn Mai Linh",
     "contact_phone": "0912 345 678",
 }
 CUSTOMER_BODY = {"username": "minhlong", "role": "CUSTOMER", "company": COMPANY_BODY}
@@ -133,7 +133,7 @@ def test_list_item_has_the_spec_fields(admin, dispatcher):
     company = CompanyFactory.create(
         name="Minh Long",
         tax_code="0101234567-001",
-        contact_person="Trần Thị Mai",
+        contact_person="Nguyễn Mai Linh",
         contact_phone="0912345678",
     )
     customer = UserFactory.create(
@@ -153,7 +153,7 @@ def test_list_item_has_the_spec_fields(admin, dispatcher):
         "company": {
             "name": "Minh Long",
             "tax_code": "0101234567-001",
-            "contact_person": "Trần Thị Mai",
+            "contact_person": "Nguyễn Mai Linh",
             "contact_phone": "0912345678",
         },
         "status": "ACTIVE",
@@ -324,11 +324,11 @@ def test_create_staff_returns_201_with_a_temporary_password(admin):
     assert response.status_code == HTTPStatus.CREATED
     body = response.json()
     password = body.pop("temporary_password")
-    user = User.objects.get(username="an.cong")
+    user = User.objects.get(username="minh.cong")
     assert body == {
         "id": user.pk,
-        "username": "an.cong",
-        "name": "Nguyễn Văn An",
+        "username": "minh.cong",
+        "name": "Nguyễn Quang Minh",
         "role": "GATE",
         "company": None,
         "status": "PENDING_PASSWORD_CHANGE",
@@ -349,7 +349,7 @@ def test_new_account_logs_in_with_the_temporary_password(admin):
 
     response = Client().post(
         LOGIN_URL,
-        data={"username": "an.cong", "password": password},
+        data={"username": "minh.cong", "password": password},
         content_type="application/json",
     )
 
@@ -369,7 +369,7 @@ def test_create_writes_one_user_create_entry_by_the_caller(admin, dispatcher):
     assert (entry.object_type, entry.object_id, entry.object_code) == (
         "User",
         body["id"],
-        "an.cong",
+        "minh.cong",
     )
     assert entry.before is None
     assert entry.after == {
@@ -384,7 +384,7 @@ def test_create_entry_has_no_password_nor_name(admin):
 
     stored = audit_json()
     user = User.objects.get(pk=body["id"])
-    for secret in (body["temporary_password"], user.password, "Nguyễn Văn An"):
+    for secret in (body["temporary_password"], user.password, "Nguyễn Quang Minh"):
         assert secret not in stored
 
 
@@ -401,9 +401,9 @@ def test_temporary_password_is_not_in_get(admin):
 
 
 def test_create_strips_surrounding_spaces_of_the_name(admin):
-    response = create(admin, {**STAFF_BODY, "name": "  Nguyễn Văn An  "})
+    response = create(admin, {**STAFF_BODY, "name": "  Nguyễn Quang Minh  "})
 
-    assert response.json()["name"] == "Nguyễn Văn An"
+    assert response.json()["name"] == "Nguyễn Quang Minh"
 
 
 # ---------------------------------------------------------------------------
@@ -501,7 +501,7 @@ def test_both_duplicates_are_reported_together(admin):
     ("body", "fields"),
     [
         (
-            {**STAFF_BODY, "username": "An Cong"},
+            {**STAFF_BODY, "username": "Minh Cong"},
             {"username": [accounts.USERNAME_INVALID]},
         ),
         (
@@ -521,7 +521,7 @@ def test_both_duplicates_are_reported_together(admin):
             {"company": [accounts.COMPANY_REQUIRED]},
         ),
         (
-            {"username": "an.cong", "role": "GATE"},
+            {"username": "minh.cong", "role": "GATE"},
             {"name": ["Bắt buộc nhập."]},
         ),
         (
@@ -558,7 +558,7 @@ def test_invalid_data_is_422_by_field_and_nothing_is_created(admin, body, fields
 @pytest.mark.parametrize(
     ("body", "fields"),
     [
-        ({"username": "an.cong", "name": "An"}, {"role": ["Bắt buộc nhập."]}),
+        ({"username": "minh.cong", "name": "Minh"}, {"role": ["Bắt buộc nhập."]}),
         (
             {**STAFF_BODY, "role": "ADMIN"},
             {"role": ["Giá trị không nằm trong danh sách cho phép."]},
@@ -587,24 +587,24 @@ def test_update_staff_name_and_role_bumps_version_and_logs_changed_keys(
     admin,
     dispatcher,
 ):
-    staff = UserFactory.create(username="an.cong", name="Nguyễn Văn An", role=Role.GATE)
+    staff = UserFactory.create(username="minh.cong", name="Nguyễn Quang Minh", role=Role.GATE)
 
     response = patch(
         admin,
         staff.pk,
-        {"version": 1, "name": "Nguyễn Văn Bình", "role": "RTG_OPERATOR"},
+        {"version": 1, "name": "Nguyễn Bá Hoàng", "role": "RTG_OPERATOR"},
     )
 
     assert response.status_code == HTTPStatus.OK
     body = response.json()
     assert (body["name"], body["role"], body["version"]) == (
-        "Nguyễn Văn Bình",
+        "Nguyễn Bá Hoàng",
         "RTG_OPERATOR",
         2,
     )
     staff.refresh_from_db()
     assert (staff.name, staff.role, staff.version) == (
-        "Nguyễn Văn Bình",
+        "Nguyễn Bá Hoàng",
         "RTG_OPERATOR",
         2,
     )
@@ -614,17 +614,18 @@ def test_update_staff_name_and_role_bumps_version_and_logs_changed_keys(
     assert (entry.object_type, entry.object_id, entry.object_code) == (
         "User",
         staff.pk,
-        "an.cong",
+        "minh.cong",
     )
     assert entry.before == {"role": "GATE"}
     assert entry.after == {"role": "RTG_OPERATOR", "changed_personal_fields": ["name"]}
-    assert "Nguyễn Văn" not in audit_json()
+    assert "Nguyễn Quang Minh" not in audit_json()
+    assert "Nguyễn Bá Hoàng" not in audit_json()
 
 
 def test_update_only_the_name_logs_only_the_field_name(admin):
-    staff = UserFactory.create(username="an.cong", name="Nguyễn Văn An", role=Role.GATE)
+    staff = UserFactory.create(username="minh.cong", name="Nguyễn Quang Minh", role=Role.GATE)
 
-    patch(admin, staff.pk, {"version": 1, "name": "Nguyễn Văn Bình"})
+    patch(admin, staff.pk, {"version": 1, "name": "Nguyễn Bá Hoàng"})
 
     entry = AuditEntry.objects.get()
     assert entry.before is None
@@ -654,7 +655,7 @@ def test_update_customer_company_bumps_version_and_renames_the_account(admin):
     assert body["company"] == {
         "name": "Công ty Minh Long Mới",
         "tax_code": "0101234567-001",
-        "contact_person": "Trần Thị Mai",
+        "contact_person": "Nguyễn Mai Linh",
         "contact_phone": "0987 654 321",
     }
     entry = AuditEntry.objects.get(action="USER_UPDATE")
@@ -676,14 +677,14 @@ def test_update_only_company_contact_still_bumps_version(admin):
     response = patch(
         admin,
         customer_id,
-        {"version": 1, "company": {"contact_person": "Lê Văn Cường"}},
+        {"version": 1, "company": {"contact_person": "Lê Thế Mạnh"}},
     )
 
     assert response.json()["version"] == 2  # noqa: PLR2004
     entry = AuditEntry.objects.get(action="USER_UPDATE")
     assert entry.before is None
     assert entry.after == {"changed_personal_fields": ["contact_person"]}
-    assert "Lê Văn Cường" not in audit_json()
+    assert "Lê Thế Mạnh" not in audit_json()
 
 
 def test_update_to_a_taken_tax_code_is_422(admin):
@@ -716,19 +717,19 @@ def test_update_invalid_company_field_is_422(admin):
 
 
 def test_update_cannot_change_the_username(admin):
-    staff = UserFactory.create(username="an.cong", name="An", role=Role.GATE)
+    staff = UserFactory.create(username="minh.cong", name="Minh", role=Role.GATE)
 
     response = patch(admin, staff.pk, {"version": 1, "username": "khac"})
 
     assert response.status_code == HTTPStatus.OK
-    assert response.json()["username"] == "an.cong"
+    assert response.json()["username"] == "minh.cong"
     staff.refresh_from_db()
-    assert staff.username == "an.cong"
+    assert staff.username == "minh.cong"
     assert staff.version == 1
 
 
 def test_update_staff_with_company_is_422(admin):
-    staff = UserFactory.create(username="an.cong", name="An", role=Role.GATE)
+    staff = UserFactory.create(username="minh.cong", name="Minh", role=Role.GATE)
 
     response = patch(admin, staff.pk, {"version": 1, "company": {"name": "X"}})
 
@@ -736,7 +737,7 @@ def test_update_staff_with_company_is_422(admin):
 
 
 def test_update_requires_version(admin):
-    staff = UserFactory.create(username="an.cong", name="An", role=Role.GATE)
+    staff = UserFactory.create(username="minh.cong", name="Minh", role=Role.GATE)
 
     response = patch(admin, staff.pk, {"name": "B"})
 
@@ -756,12 +757,12 @@ def test_update_missing_account_is_404(admin):
 
 
 def test_patch_with_the_same_values_keeps_version_and_logs_nothing(admin):
-    staff = UserFactory.create(username="an.cong", name="Nguyễn Văn An", role=Role.GATE)
+    staff = UserFactory.create(username="minh.cong", name="Nguyễn Quang Minh", role=Role.GATE)
 
     response = patch(
         admin,
         staff.pk,
-        {"version": 1, "name": " Nguyễn Văn An ", "role": "GATE"},
+        {"version": 1, "name": " Nguyễn Quang Minh ", "role": "GATE"},
     )
 
     assert response.status_code == HTTPStatus.OK
@@ -791,7 +792,7 @@ def test_patch_customer_with_the_same_values_keeps_version(admin):
 
 
 def test_patch_with_only_version_changes_nothing(admin):
-    staff = UserFactory.create(username="an.cong", name="An", role=Role.GATE)
+    staff = UserFactory.create(username="minh.cong", name="Minh", role=Role.GATE)
 
     response = patch(admin, staff.pk, {"version": 1})
 
@@ -806,11 +807,11 @@ def test_patch_with_only_version_changes_nothing(admin):
 
 
 def test_stale_version_is_409_and_nothing_is_saved(admin):
-    staff = UserFactory.create(username="an.cong", name="An", role=Role.GATE)
-    first = patch(admin, staff.pk, {"version": 1, "name": "Bình"})
+    staff = UserFactory.create(username="minh.cong", name="Minh", role=Role.GATE)
+    first = patch(admin, staff.pk, {"version": 1, "name": "Hoàng"})
     assert first.status_code == HTTPStatus.OK
 
-    response = patch(admin, staff.pk, {"version": 1, "name": "Cường"})
+    response = patch(admin, staff.pk, {"version": 1, "name": "Mạnh"})
 
     assert_conflict(
         response,
@@ -818,7 +819,7 @@ def test_stale_version_is_409_and_nothing_is_saved(admin):
         ERROR_MESSAGES[ErrorCode.STALE_VERSION],
     )
     staff.refresh_from_db()
-    assert (staff.name, staff.version) == ("Bình", 2)
+    assert (staff.name, staff.version) == ("Hoàng", 2)
     assert AuditEntry.objects.count() == 1
 
 
@@ -828,7 +829,7 @@ def test_stale_version_is_409_and_nothing_is_saved(admin):
 
 
 def test_staff_cannot_become_a_customer(admin):
-    staff = UserFactory.create(username="an.cong", name="An", role=Role.GATE)
+    staff = UserFactory.create(username="minh.cong", name="Minh", role=Role.GATE)
 
     response = patch(admin, staff.pk, {"version": 1, "role": "CUSTOMER"})
 
@@ -897,7 +898,7 @@ def test_last_admin_can_still_change_their_name(admin, dispatcher):
 
 
 def test_promoting_to_admin_needs_no_check(admin):
-    staff = UserFactory.create(username="an.cong", name="An", role=Role.GATE)
+    staff = UserFactory.create(username="minh.cong", name="Minh", role=Role.GATE)
 
     response = patch(admin, staff.pk, {"version": 1, "role": "DISPATCHER_ADMIN"})
 
@@ -917,7 +918,7 @@ def test_new_account_sets_its_password_and_becomes_active(admin, dispatcher):
 
     login = account.post(
         LOGIN_URL,
-        data={"username": "an.cong", "password": created["temporary_password"]},
+        data={"username": "minh.cong", "password": created["temporary_password"]},
         content_type="application/json",
     )
     assert login.status_code == HTTPStatus.OK
@@ -997,7 +998,7 @@ def company(tax_code: str) -> CompanyData:
     return CompanyData(
         name=f"Doanh nghiệp {tax_code}",
         tax_code=tax_code,
-        contact_person="Trần Thị Mai",
+        contact_person="Nguyễn Mai Linh",
         contact_phone="0912345678",
     )
 
@@ -1106,7 +1107,7 @@ def test_concurrent_updates_of_one_account_with_the_same_version_one_is_stale(
     luồng sau thấy `version` 2 và nhận STALE_VERSION. Bỏ khóa dòng thì cả hai cùng đọc
     `version` 1, cùng qua Barrier, cùng ghi: test fail."""
     actor = user_actor(UserFactory.create(username="dieu.do"))
-    staff = UserFactory.create(username="an.cong", name="An", role=Role.GATE)
+    staff = UserFactory.create(username="minh.cong", name="Minh", role=Role.GATE)
     barrier = threading.Barrier(2)
     original = accounts.normalize_changes
 
@@ -1122,7 +1123,7 @@ def test_concurrent_updates_of_one_account_with_the_same_version_one_is_stale(
             staff.pk,
             AccountChanges(version=1, name=name),
         )
-        for name in ("Bình", "Cường")
+        for name in ("Hoàng", "Mạnh")
     ]
 
     successes, errors = split_outcomes(run_together(*calls))

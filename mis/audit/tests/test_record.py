@@ -188,11 +188,11 @@ def test_record_in_a_plain_atomic_without_entrypoint_is_an_assertion_error():
     [
         {"after": {"password": "Mat-khau-goc-1"}},
         {"before": {"email": "milo@example.com"}},
-        {"after": {"driver": {"name": "Nguyễn Văn A"}}},
+        {"after": {"driver": {"name": "Nguyễn Thanh Trúc"}}},
         {"after": {"truck_plate": "51C-123.45"}},
         {"after": {"plate_no": "51C-123.45"}},
         {"before": {"plateNo": "51C-123.45"}},
-        {"after": {"driver": "Nguyễn Văn A"}},
+        {"after": {"driver": "Nguyễn Thanh Trúc"}},
         {"action": "user_create"},
         {"reason": "x" * 501},
         # Quá độ dài cột hoặc không mã hóa được JSON: ValueError trước INSERT, không

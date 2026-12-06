@@ -19,10 +19,10 @@ from mis.identity.rules.accounts import NewAccount
 COMPANY = CompanyData(
     name="Công ty Vận tải Minh Long",
     tax_code="0101234567",
-    contact_person="Trần Thị Mai",
+    contact_person="Nguyễn Mai Linh",
     contact_phone="0912 345 678",
 )
-STAFF = AccountSnapshot(name="Nguyễn Văn An", role=Role.GATE, company=None)
+STAFF = AccountSnapshot(name="Nguyễn Quang Minh", role=Role.GATE, company=None)
 CUSTOMER = AccountSnapshot(name=COMPANY.name, role=Role.CUSTOMER, company=COMPANY)
 
 
@@ -123,20 +123,20 @@ def test_text_is_required_and_bounded():
 
 def test_text_with_a_nul_character_is_invalid():
     """PostgreSQL không lưu được ký tự NUL: từ chối ở luật (422), không để ra 500."""
-    assert accounts.check_text("An\x00", max_length=255) == [
+    assert accounts.check_text("Minh\x00", max_length=255) == [
         accounts.INVALID_CHARACTER,
     ]
 
 
 def test_nul_character_is_refused_in_every_text_field_of_an_account():
-    staff = NewAccount(username="an.cong", role=Role.GATE, name="Nguyễn\x00An")
+    staff = NewAccount(username="minh.cong", role=Role.GATE, name="Quang\x00Minh")
     customer = NewAccount(
         username="minhlong",
         role=Role.CUSTOMER,
         company=CompanyData(
             name="Minh\x00Long",
             tax_code=COMPANY.tax_code,
-            contact_person="Trần\x00Mai",
+            contact_person="Mai\x00Linh",
             contact_phone=COMPANY.contact_phone,
         ),
     )
@@ -160,7 +160,7 @@ def test_nul_character_is_refused_in_every_text_field_of_an_account():
 
 
 def test_valid_staff_and_customer():
-    staff = NewAccount(username="an.nguyen", role=Role.GATE, name="Nguyễn Văn An")
+    staff = NewAccount(username="minh.nguyen", role=Role.GATE, name="Nguyễn Quang Minh")
     customer = NewAccount(username="minhlong", role=Role.CUSTOMER, company=COMPANY)
 
     assert accounts.check_new_account(staff) == {}
@@ -227,14 +227,14 @@ def test_normalize_strips_text_but_not_the_username():
     new = NewAccount(
         username=" an ",
         role=Role.GATE,
-        name="  Nguyễn Văn An ",
+        name="  Nguyễn Quang Minh ",
         company=CompanyData(" A ", " 0101234567 ", " B ", " 0912345678 "),
     )
 
     normalized = accounts.normalize_new_account(new)
 
     assert normalized.username == " an "
-    assert normalized.name == "Nguyễn Văn An"
+    assert normalized.name == "Nguyễn Quang Minh"
     assert normalized.company == CompanyData("A", "0101234567", "B", "0912345678")
 
 

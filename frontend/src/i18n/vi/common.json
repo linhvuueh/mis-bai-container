@@ -284,7 +284,7 @@
       "plate": "Biển số xe",
       "platePlaceholder": "Ví dụ: 51C-123.45",
       "driver": "Tên tài xế",
-      "driverPlaceholder": "Ví dụ: Nguyễn Văn An",
+      "driverPlaceholder": "Ví dụ: Nguyễn Quang Minh",
       "container": "Số container trên xe",
       "seal": "Seal trên container",
       "sealPrefix": "Tiền tố",
@@ -2114,11 +2114,11 @@
       "contactPerson": "Người liên hệ",
       "contactPhone": "Số điện thoại",
       "placeholders": {
-        "name": "Ví dụ: Nguyễn Văn An",
+        "name": "Ví dụ: Nguyễn Quang Minh",
         "username": "Ví dụ: nguyen-van-an",
         "companyName": "Ví dụ: Công ty TNHH Vận tải Minh Long",
         "taxCode": "Ví dụ: 0312345678",
-        "contactPerson": "Ví dụ: Trần Thị Bình",
+        "contactPerson": "Ví dụ: Hoàng Hải Trang",
         "contactPhone": "Ví dụ: 0901 234 567"
       },
       "usernameHint": "3 đến 30 ký tự: chữ thường không dấu, số, dấu chấm, gạch dưới, gạch ngang; bắt đầu bằng chữ.",

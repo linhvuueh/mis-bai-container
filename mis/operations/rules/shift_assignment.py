@@ -89,13 +89,13 @@ def check_assignment(
 
 
 def rtg_taken_message(rtg_code: str, holder: str, day: date, shift: Shift) -> str:
-    """409 khi RTG đã có người trong ca, vd. "RTG-07 đã có Nguyễn Văn A trong Ca ngày
+    """409 khi RTG đã có người trong ca, vd. "RTG-07 đã có Nguyễn Thanh Trúc trong Ca ngày
     29/11/2026."."""
     return RTG_TAKEN.format(rtg=rtg_code, user=holder, shift=shift_title(day, shift))
 
 
 def user_taken_message(user: str, rtg_code: str) -> str:
-    """409 khi người đã có RTG trong ca, vd. "Nguyễn Văn A đã được gán RTG-03 trong ca
+    """409 khi người đã có RTG trong ca, vd. "Nguyễn Thanh Trúc đã được gán RTG-03 trong ca
     đó."."""
     return USER_TAKEN.format(user=user, rtg=rtg_code)
 

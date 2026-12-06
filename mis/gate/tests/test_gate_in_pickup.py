@@ -89,8 +89,8 @@ pytestmark = pytest.mark.django_db
 SLOT = "F7-10-1-1"
 PLATE = "51c-123.45"
 PLATE_STORED = "51C-123.45"
-DRIVER = "  Trần   Văn Lấy "
-DRIVER_STORED = "Trần Văn Lấy"
+DRIVER = "  Vương   Minh Triết "
+DRIVER_STORED = "Vương Minh Triết"
 REASON = "Đã có tờ khai thông quan"
 WAITING_URL = "/api/gate/lane-attempts/waiting"
 # Loại lấy hàng → (hướng hàng của container, ô mặc định trong khu đúng hướng).

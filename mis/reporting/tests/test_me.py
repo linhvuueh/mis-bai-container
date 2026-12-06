@@ -69,7 +69,7 @@ def test_me_with_the_flag(client):
 def test_me_without_the_flag(client):
     user = UserFactory.create(
         username="miko.gate",
-        name="Nguyễn Văn Miko",
+        name="Vũ Minh Khôi",
         role=Role.GATE,
         must_change_password=False,
     )
@@ -80,7 +80,7 @@ def test_me_without_the_flag(client):
     assert response.status_code == HTTPStatus.OK
     assert response.json() == {
         "username": "miko.gate",
-        "display_name": "Nguyễn Văn Miko",
+        "display_name": "Vũ Minh Khôi",
         "role": "GATE",
         "role_label": "Cổng",
         "must_change_password": False,

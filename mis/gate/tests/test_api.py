@@ -944,7 +944,7 @@ def test_actor_without_a_company_cannot_create(actor):
 # ---------------------------------------------------------------------------
 
 
-def gate_user(name: str = "Lê Văn Cổng") -> tuple[Client, User]:
+def gate_user(name: str = "Bùi Minh Hải") -> tuple[Client, User]:
     user = UserFactory.create(role=Role.GATE, name=name)
     return logged_in(user), user
 
@@ -979,7 +979,7 @@ def pickups(count: int) -> tuple[Client, list[int]]:
 
 def test_staff_see_who_decided():
     _, (approved_id, rejected_id, pending_id) = pickups(3)
-    client_a, user_a = gate_user("Lê Văn Cổng")
+    client_a, user_a = gate_user("Bùi Minh Hải")
     client_b, user_b = gate_user("")
     decide(client_a, approved_id)
     decide(client_b, rejected_id, reason="Sai chứng từ")
@@ -988,7 +988,7 @@ def test_staff_see_who_decided():
         item["id"]: item for item in client_for(Role.MANAGER).get(URL).json()["items"]
     }
 
-    assert items[approved_id]["decided_by"] == {"id": user_a.pk, "label": "Lê Văn Cổng"}
+    assert items[approved_id]["decided_by"] == {"id": user_a.pk, "label": "Bùi Minh Hải"}
     # Chưa có tên thì tên đăng nhập (`display_name`).
     assert items[rejected_id]["decided_by"] == {
         "id": user_b.pk,
@@ -996,7 +996,7 @@ def test_staff_see_who_decided():
     }
     assert items[pending_id]["decided_by"] is None
     detail = client_a.get(f"{URL}/{approved_id}").json()
-    assert detail["decided_by"] == {"id": user_a.pk, "label": "Lê Văn Cổng"}
+    assert detail["decided_by"] == {"id": user_a.pk, "label": "Bùi Minh Hải"}
 
 
 def test_customer_never_sees_who_decided():
@@ -1114,7 +1114,7 @@ def test_deciders_are_read_in_one_batch():
 
 def test_approve_and_reject_responses_carry_the_calling_gate():
     _, (approved_id, rejected_id) = pickups(2)
-    client, user = gate_user("Lê Văn Cổng")
+    client, user = gate_user("Bùi Minh Hải")
     headers = {"Idempotency-Key": str(uuid4())}
 
     approved = client.post(f"{URL}/{approved_id}/approve", headers=headers)
@@ -1125,7 +1125,7 @@ def test_approve_and_reject_responses_carry_the_calling_gate():
         headers={"Idempotency-Key": str(uuid4())},
     )
 
-    expected = {"id": user.pk, "label": "Lê Văn Cổng"}
+    expected = {"id": user.pk, "label": "Bùi Minh Hải"}
     assert approved.status_code == rejected.status_code == HTTPStatus.OK
     assert approved.json()["decided_by"] == expected
     assert rejected.json()["decided_by"] == expected
