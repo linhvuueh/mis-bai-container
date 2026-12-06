@@ -195,6 +195,15 @@ export const SCREENS = {
     group: 'quan-tri',
     nested: true,
   },
+  // D12 · API key (story 7.1 phần B), mục cuối của Quản trị: cấp và thu hồi key cho hệ thống của nhóm
+  // (bộ tối ưu MIP, AI dự báo, Unity 3D). Cùng vai trò với các dòng `list_api_keys`, `issue_api_key`,
+  // `revoke_api_key` của ma trận quyền (chỉ Điều độ/Quản trị); vai trò khác mở URL thì thấy X1.
+  '/quan-tri/api-key': {
+    titleKey: 'shell.screens.api-key',
+    roles: ['DISPATCHER_ADMIN'],
+    width: 'full',
+    group: 'quan-tri',
+  },
 } as const satisfies Record<string, Screen>
 
 export type ScreenPath = keyof typeof SCREENS

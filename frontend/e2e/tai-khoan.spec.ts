@@ -403,8 +403,9 @@ test('mở Quản trị: /quan-tri/tai-khoan, h1 "Tài khoản" nhận focus, m�
     common.shell.screens['cau-hinh-bai'],
     common.shell.screens['thiet-bi'],
     common.shell.screens['tai-khoan'],
+    common.shell.screens['api-key'],
   ])
-  for (const index of [0, 1, 2, 3]) {
+  for (const index of [0, 1, 2, 3, 5]) {
     await expect(subnavItems.nth(index)).not.toHaveAttribute('aria-current', 'page')
   }
   const item = subnavItems.nth(4)

@@ -110,6 +110,7 @@
       "cau-hinh-bai": "Cấu hình bãi",
       "thiet-bi": "Thiết bị",
       "tai-khoan": "Tài khoản",
+      "api-key": "API key",
       "dang-ky-giao-dich": "Đăng ký giao dịch",
       "luot-xe-chi-tiet": "Theo dõi lượt xe",
       "chon-o": "Chọn ô mới",
@@ -453,7 +454,9 @@
       "LANE_ATTEMPT_DISMISS": "Bỏ xe khỏi danh sách chờ",
       "ALERT_OPEN": "Mở cảnh báo",
       "ALERT_RESOLVE": "Gỡ cảnh báo",
-      "VESSEL_PLAN_SUPERSEDE": "Thay kế hoạch tàu"
+      "VESSEL_PLAN_SUPERSEDE": "Thay kế hoạch tàu",
+      "API_KEY_ISSUE": "Cấp API key",
+      "API_KEY_REVOKE": "Thu hồi API key"
     },
     "objectTypes": {
       "User": "Tài khoản",
@@ -466,7 +469,8 @@
       "Lane": "Làn cổng",
       "OptimizationJob": "Job tối ưu",
       "GatePhoto": "Ảnh gate",
-      "TruckVisit": "Lượt xe"
+      "TruckVisit": "Lượt xe",
+      "ApiKey": "API key"
     },
     "fields": {
       "role": "Vai trò",
@@ -516,7 +520,9 @@
       "replaces": "Thay cho lệnh",
       "proposed_target": "Ô đề xuất",
       "moved": "Lệnh chuyển sang kế hoạch thay thế",
-      "failure": "Lý do không có kết quả"
+      "failure": "Lý do không có kết quả",
+      "scope": "Phạm vi",
+      "prefix": "Mã nhận diện"
     },
     "laneFields": {
       "direction": "Chiều"
@@ -2195,6 +2201,69 @@
       "retrying": "Đang thử lại…",
       "close": "Đóng"
     }
+  },
+  "apiKeys": {
+    "systems": {
+      "optimizer": "Bộ tối ưu MIP",
+      "ai": "AI dự báo",
+      "unity": "Unity 3D"
+    },
+    "tableLabel": "Danh sách API key",
+    "columns": {
+      "system": "Hệ thống",
+      "scope": "Phạm vi",
+      "prefix": "Mã nhận diện",
+      "issued": "Ngày cấp",
+      "lastUsed": "Lần dùng cuối",
+      "status": "Trạng thái",
+      "actions": "Thao tác"
+    },
+    "prefix": "{{prefix}}…",
+    "issuedBy": "bởi {{username}}",
+    "neverUsed": "Chưa dùng",
+    "status": {
+      "ACTIVE": "Đang hoạt động",
+      "REVOKED": "Đã thu hồi"
+    },
+    "revokedAt": "Thu hồi lúc {{at}}",
+    "empty": "Chưa cấp key nào. Bấm \"Cấp key\" ở hệ thống cần kết nối với MIS, rồi lưu chuỗi key vào biến môi trường của hệ thống đó.",
+    "issueHeading": "Cấp key",
+    "issueIntro": "Mỗi hệ thống có tối đa một key đang hoạt động. Muốn đổi key thì thu hồi key hiện tại rồi cấp key mới.",
+    "issue": "Cấp key",
+    "issueLabel": "Cấp key cho {{system}}",
+    "issuing": "Đang cấp key…",
+    "issueBlocked": "Thu hồi key hiện tại trước",
+    "issueSaveFirst": "Lưu key vừa cấp và bấm \"Đã lưu, ẩn key\" trước",
+    "issueError": "Chưa cấp được key cho {{system}}.",
+    "issued": {
+      "title": "Key mới của {{system}}",
+      "notice": "Key này chỉ hiện một lần. Hãy sao chép và lưu vào biến môi trường của hệ thống {{system}}, không commit vào git.",
+      "copy": "Sao chép",
+      "copied": "Đã sao chép",
+      "copyFailed": "Chưa sao chép được. Key đã được bôi chọn, hãy bấm Ctrl+C để sao chép.",
+      "hide": "Đã lưu, ẩn key"
+    },
+    "replayed": {
+      "title": "Key của {{system}} không hiện lại được",
+      "message": "Key {{prefix}}… đã được cấp nhưng không thể hiện lại. Thu hồi key này rồi cấp key mới.",
+      "close": "Đóng"
+    },
+    "revoke": "Thu hồi key",
+    "revokeLabel": "Thu hồi key {{prefix}}… của {{system}}",
+    "revokeFailed": "Chưa thu hồi được key.",
+    "revokeDialog": {
+      "title": "Thu hồi API key",
+      "question": "Thu hồi key {{prefix}}… của {{system}}? Hệ thống này sẽ bị từ chối ngay ở request kế tiếp cho tới khi được cấp key mới.",
+      "confirm": "Thu hồi key",
+      "confirming": "Đang thu hồi…",
+      "keep": "Giữ nguyên"
+    },
+    "toast": {
+      "revoked": "Đã thu hồi key {{prefix}}… của {{system}}."
+    },
+    "loading": "Đang tải danh sách key…",
+    "refreshing": "Đang cập nhật danh sách key…",
+    "error": "Không tải được danh sách API key."
   },
   "x1": {
     "forbidden": {

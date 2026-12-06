@@ -374,7 +374,7 @@ test('luồng thật: D4 "Import từ file" mở D8 (subnav sau Tàu/chuyến), 
   await expect(heading(page)).toHaveText(screens.import)
   await expect(page).toHaveTitle(fill(common.app.documentTitle, { page: screens.import }))
   const items = subnav(page).getByRole('link')
-  await expect(items).toHaveText([screens['tau-chuyen'], screens.import, screens['cau-hinh-bai'], screens['thiet-bi'], screens['tai-khoan']])
+  await expect(items).toHaveText([screens['tau-chuyen'], screens.import, screens['cau-hinh-bai'], screens['thiet-bi'], screens['tai-khoan'], screens['api-key']])
   await expect(items.nth(1)).toHaveAttribute('aria-current', 'page')
 
   // Bước chọn: loại chọn sẵn, file chưa chọn.

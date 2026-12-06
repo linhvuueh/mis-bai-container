@@ -354,9 +354,10 @@ test('mở D9: "Cấu hình bãi" là mục subnav thứ hai (sau "Tàu/chuyến
     screens['cau-hinh-bai'],
     screens['thiet-bi'],
     screens['tai-khoan'],
+    screens['api-key'],
   ])
   await expect(subnavItems.nth(2)).toHaveAttribute('aria-current', 'page')
-  for (const index of [0, 1, 3, 4]) {
+  for (const index of [0, 1, 3, 4, 5]) {
     await expect(subnavItems.nth(index)).not.toHaveAttribute('aria-current', 'page')
   }
 

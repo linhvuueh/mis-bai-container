@@ -37,6 +37,7 @@ import { Route as KeHoachTauCodeRouteImport } from './routes/ke-hoach-tau_.$code
 import { Route as LuotXeCongCodeRouteImport } from './routes/luot-xe-cong_.$code'
 import { Route as LuotXeCodeRouteImport } from './routes/luot-xe_.$code'
 import { Route as QuanTriIndexRouteImport } from './routes/quan-tri.index'
+import { Route as QuanTriApiKeyRouteImport } from './routes/quan-tri.api-key'
 import { Route as QuanTriCauHinhBaiRouteImport } from './routes/quan-tri.cau-hinh-bai'
 import { Route as QuanTriImportRouteImport } from './routes/quan-tri.import'
 import { Route as QuanTriTaiKhoanRouteImport } from './routes/quan-tri.tai-khoan'
@@ -194,6 +195,11 @@ const QuanTriIndexRoute = QuanTriIndexRouteImport.update({
   path: '/quan-tri/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const QuanTriApiKeyRoute = QuanTriApiKeyRouteImport.update({
+  id: '/quan-tri/api-key',
+  path: '/quan-tri/api-key',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const QuanTriCauHinhBaiRoute = QuanTriCauHinhBaiRouteImport.update({
   id: '/quan-tri/cau-hinh-bai',
   path: '/quan-tri/cau-hinh-bai',
@@ -304,6 +310,7 @@ export interface FileRoutesByFullPath {
   '/ke-hoach-tau/$code': typeof KeHoachTauCodeRoute
   '/luot-xe-cong/$code': typeof LuotXeCongCodeRoute
   '/luot-xe/$code': typeof LuotXeCodeRoute
+  '/quan-tri/api-key': typeof QuanTriApiKeyRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/import': typeof QuanTriImportRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -350,6 +357,7 @@ export interface FileRoutesByTo {
   '/ke-hoach-tau/$code': typeof KeHoachTauCodeRoute
   '/luot-xe-cong/$code': typeof LuotXeCongCodeRoute
   '/luot-xe/$code': typeof LuotXeCodeRoute
+  '/quan-tri/api-key': typeof QuanTriApiKeyRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/import': typeof QuanTriImportRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -397,6 +405,7 @@ export interface FileRoutesById {
   '/ke-hoach-tau_/$code': typeof KeHoachTauCodeRoute
   '/luot-xe-cong_/$code': typeof LuotXeCongCodeRoute
   '/luot-xe_/$code': typeof LuotXeCodeRoute
+  '/quan-tri/api-key': typeof QuanTriApiKeyRoute
   '/quan-tri/cau-hinh-bai': typeof QuanTriCauHinhBaiRoute
   '/quan-tri/import': typeof QuanTriImportRoute
   '/quan-tri/tai-khoan': typeof QuanTriTaiKhoanRoute
@@ -445,6 +454,7 @@ export interface FileRouteTypes {
     | '/ke-hoach-tau/$code'
     | '/luot-xe-cong/$code'
     | '/luot-xe/$code'
+    | '/quan-tri/api-key'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/import'
     | '/quan-tri/tai-khoan'
@@ -491,6 +501,7 @@ export interface FileRouteTypes {
     | '/ke-hoach-tau/$code'
     | '/luot-xe-cong/$code'
     | '/luot-xe/$code'
+    | '/quan-tri/api-key'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/import'
     | '/quan-tri/tai-khoan'
@@ -537,6 +548,7 @@ export interface FileRouteTypes {
     | '/ke-hoach-tau_/$code'
     | '/luot-xe-cong_/$code'
     | '/luot-xe_/$code'
+    | '/quan-tri/api-key'
     | '/quan-tri/cau-hinh-bai'
     | '/quan-tri/import'
     | '/quan-tri/tai-khoan'
@@ -584,6 +596,7 @@ export interface RootRouteChildren {
   KeHoachTauCodeRoute: typeof KeHoachTauCodeRoute
   LuotXeCongCodeRoute: typeof LuotXeCongCodeRoute
   LuotXeCodeRoute: typeof LuotXeCodeRoute
+  QuanTriApiKeyRoute: typeof QuanTriApiKeyRoute
   QuanTriCauHinhBaiRoute: typeof QuanTriCauHinhBaiRoute
   QuanTriImportRoute: typeof QuanTriImportRoute
   QuanTriTaiKhoanRoute: typeof QuanTriTaiKhoanRoute
@@ -801,6 +814,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof QuanTriIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/quan-tri/api-key': {
+      id: '/quan-tri/api-key'
+      path: '/quan-tri/api-key'
+      fullPath: '/quan-tri/api-key'
+      preLoaderRoute: typeof QuanTriApiKeyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/quan-tri/cau-hinh-bai': {
       id: '/quan-tri/cau-hinh-bai'
       path: '/quan-tri/cau-hinh-bai'
@@ -944,6 +964,7 @@ const rootRouteChildren: RootRouteChildren = {
   KeHoachTauCodeRoute: KeHoachTauCodeRoute,
   LuotXeCongCodeRoute: LuotXeCongCodeRoute,
   LuotXeCodeRoute: LuotXeCodeRoute,
+  QuanTriApiKeyRoute: QuanTriApiKeyRoute,
   QuanTriCauHinhBaiRoute: QuanTriCauHinhBaiRoute,
   QuanTriImportRoute: QuanTriImportRoute,
   QuanTriTaiKhoanRoute: QuanTriTaiKhoanRoute,
