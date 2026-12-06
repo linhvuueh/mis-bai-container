@@ -121,3 +121,29 @@ def test_production_django_mounts_a_named_volume_at_private_files():
         if target == PRIVATE_FILES_PATH and source in compose["volumes"]
     }
     assert named, "django production phải mount một volume tên tại /private_files"
+
+
+# Story 7.3 phần C: bộ tối ưu giả là dịch vụ tùy chọn (hồ sơ `optimizer-stub`), cùng
+# image với django, chỉ gọi /api/ext/v1 (không env CSDL, bỏ entrypoint chờ postgres).
+def test_optimizer_stub_runs_only_under_its_profile():
+    services = _services()
+    stub = services["optimizer-stub"]
+
+    assert stub["profiles"] == ["optimizer-stub"]
+    assert stub["image"] == services["django"]["image"]
+    assert stub["working_dir"] == _repo_mount_target(stub)
+    assert stub["command"] == "python -m tools.optimizer_stub"
+    assert stub["entrypoint"] == []
+    assert stub["depends_on"] == ["django"]
+    assert stub["environment"]["MIS_EXT_BASE_URL"] == "http://django:8000/api/ext/v1"
+    assert stub["environment"]["MIS_OPTIMIZER_KEY"] == "${MIS_OPTIMIZER_KEY:-}"
+    assert (
+        stub["environment"]["OPTIMIZER_STUB_MODE"] == "${OPTIMIZER_STUB_MODE:-correct}"
+    )
+    assert "env_file" not in stub
+    # Không dịch vụ nào khác phụ thuộc bộ tối ưu giả: tắt nó thì stack vẫn chạy.
+    assert all(
+        "optimizer-stub" not in (service.get("depends_on") or [])
+        for name, service in services.items()
+        if name != "optimizer-stub"
+    )

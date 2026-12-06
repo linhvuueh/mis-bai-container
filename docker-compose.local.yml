@@ -148,3 +148,27 @@ services:
       - ./frontend:/app:z
       - mis_local_frontend_node_modules:/app/node_modules
     command: npx playwright test
+
+  # Bộ tối ưu giả (story 7.3, tools/optimizer_stub/README.md), chỉ chạy khi bật hồ sơ:
+  #   MIS_OPTIMIZER_KEY=<key> dc --profile optimizer-stub up optimizer-stub
+  # Không bật thì không ai nhận job: job hết hạn và MIS dùng luật dự phòng. Cùng image
+  # với `django` (Python và mount /app). Chỉ gọi /api/ext/v1, không đọc CSDL, nên bỏ
+  # entrypoint của image (chờ postgres, cần env postgres) và không có env_file.
+  optimizer-stub:
+    build:
+      context: .
+      dockerfile: ./compose/local/django/Dockerfile
+    image: mis_local_django
+    profiles: ['optimizer-stub']
+    depends_on:
+      - django
+    volumes:
+      - .:/app:z
+    working_dir: /app
+    environment:
+      MIS_OPTIMIZER_KEY: ${MIS_OPTIMIZER_KEY:-}
+      OPTIMIZER_STUB_MODE: ${OPTIMIZER_STUB_MODE:-correct}
+      MIS_EXT_BASE_URL: http://django:8000/api/ext/v1
+      PYTHONUNBUFFERED: '1'
+    entrypoint: []
+    command: python -m tools.optimizer_stub
