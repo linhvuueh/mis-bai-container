@@ -8,7 +8,9 @@ import { selectGateLane } from './gate-lane.ts'
 // I/O Matrix story 2.7 phần B: D1 · Tổng quan bãi (/bai) và khung trang block (/bai/<mã>); story 4.7
 // phần C: cột "Cần xử lý" (GET /api/work-orders/attention giả, cuối file); story 5.5 phần B: hai nhóm
 // "Ở làn cổng" và "Cảnh báo mở" của cột (GET /api/attention/lane-and-alerts giả, cuối file); story 6.2
-// phần B: nhóm "Kế hoạch chờ duyệt" (`plan_items` của cùng API giả, cuối file).
+// phần B: nhóm "Kế hoạch chờ duyệt" (`plan_items` của cùng API giả, cuối file); story 6.6 phần C: nhóm
+// "Kế hoạch thay thế không có kết quả" (`replacement_items`) và dòng "Thay thế KH-…" của thẻ kế hoạch chờ
+// duyệt (cuối file).
 // Repo chưa có unit test frontend, nên luật bậc màu, tên đọc, lọc trong URL và vòng poll
 // (src/lib/polled-query.ts) được phủ ở đây.
 //
@@ -89,8 +91,13 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       laneError: string
       planGroup: string
       viewPlan: string
+      planSupersedes: string
+      replacementGroup: string
+      replacementKept: string
+      replacementViewOld: string
     }
   }
+  vesselPlans: { replacement: { failures: LabelMap } }
   gateIn: { attemptKinds: LabelMap }
   containerFacts: { alert: { open: string; submit: string; done: string } }
   loadError: { retry: string }
@@ -246,7 +253,7 @@ async function mockLaneAlerts(page: Page, respond: (request: Request) => Answer 
   )
 }
 
-const EMPTY_LANE_ALERTS = { lane_items: [], alert_items: [], plan_items: [] }
+const EMPTY_LANE_ALERTS = { lane_items: [], alert_items: [], plan_items: [], replacement_items: [] }
 
 /** Ghi lại mọi request GET /api/yard/overview của trang. */
 function recordOverviewRequests(page: Page): Request[] {
@@ -1587,7 +1594,9 @@ test('Cần xử lý (Điều độ): nhóm "Kế hoạch chờ duyệt" với m
   await mockLaneAlerts(page, () => ({
     json: {
       ...EMPTY_LANE_ALERTS,
-      plan_items: [{ code: 'KH-000012', visit_code: 'VAM CO / 1903N', order_count: 36, updated_at: '2026-12-05T03:40:00Z' }],
+      plan_items: [
+        { code: 'KH-000012', visit_code: 'VAM CO / 1903N', order_count: 36, updated_at: '2026-12-05T03:40:00Z', supersedes_code: null },
+      ],
     },
   }))
   await page.goto('/bai')
@@ -1603,6 +1612,8 @@ test('Cần xử lý (Điều độ): nhóm "Kế hoạch chờ duyệt" với m
   await expect(card.locator('[data-slot="attention-plan-orders"]')).toHaveText('36')
   // 03:40 UTC là 10:40 05/12 giờ Việt Nam (giờ kèm ngày: kế hoạch có thể chờ từ hôm trước).
   await expect(card.locator('[data-slot="attention-plan-time"]')).toHaveText('10:40 05/12')
+  // Kế hoạch thường: không có dòng "Thay thế …".
+  await expect(card.locator('[data-slot="attention-plan-supersedes"]')).toHaveCount(0)
   await expect(card.getByRole('link')).toHaveCount(1)
   await expect(card.locator('[data-slot="attention-action"]')).toHaveText(yo.attention.viewPlan)
   await expect(card.getByRole('link', { name: yo.attention.viewPlan })).toHaveAttribute('href', '/ke-hoach-tau/KH-000012')
@@ -1617,5 +1628,85 @@ test('Cần xử lý (Quản lý): máy chủ trả plan_items rỗng, không c�
   await page.goto('/bai')
   await expect(attentionPanel(page).getByText(yo.attention.empty, { exact: true })).toBeVisible()
   await expect(attentionPanel(page).locator('[data-slot="attention-plan-group"]')).toHaveCount(0)
+  await expect(attentionPanel(page).locator('[data-slot="attention-replacement-group"]')).toHaveCount(0)
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Kế hoạch thay thế (story 6.6 phần C)
+// ---------------------------------------------------------------------------------------
+
+const REPLACEMENT_ITEM = {
+  code: 'KH-000014',
+  supersedes_code: 'KH-000012',
+  vessel_visit_id: 7,
+  visit_code: 'VAM CO / 1903N',
+  failure_code: 'EXPIRED',
+  message: 'Bộ tối ưu không trả kết quả; kế hoạch cũ giữ nguyên.',
+  updated_at: '2026-12-05T03:40:00Z',
+}
+
+test('Cần xử lý (Điều độ): nhóm "Kế hoạch thay thế không có kết quả": mã · chuyến, nhãn quá hạn, "KH-… giữ nguyên", đúng một hành động "Xem kế hoạch cũ" tới kế hoạch cũ', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await mockAttention(page, () => ({ json: EMPTY_ATTENTION }))
+  await mockLaneAlerts(page, () => ({ json: { ...EMPTY_LANE_ALERTS, replacement_items: [REPLACEMENT_ITEM] } }))
+  await page.goto('/bai')
+
+  // Cột không còn "trống" khi chỉ có nhóm kế hoạch thay thế.
+  await expect(attentionPanel(page).getByText(yo.attention.empty, { exact: true })).toHaveCount(0)
+  const group = attentionPanel(page).locator('[data-slot="attention-replacement-group"]')
+  await expect(group.getByRole('heading', { name: yo.attention.replacementGroup, exact: true })).toBeVisible()
+  const card = group.locator('[data-slot="attention-replacement-item"]')
+  await expect(card).toHaveCount(1)
+  await expect(card).toHaveAttribute('data-key', 'replacement-KH-000014')
+  await expect(card).toHaveAttribute('data-plan', 'KH-000014')
+  await expect(card.locator('[data-slot="attention-replacement-title"]')).toHaveText('KH-000014 · VAM CO / 1903N')
+  await expect(card.locator('[data-slot="attention-replacement-failure"]')).toHaveText(common.vesselPlans.replacement.failures.EXPIRED)
+  await expect(card.locator('[data-slot="attention-replacement-message"]')).toHaveText(REPLACEMENT_ITEM.message)
+  await expect(card.locator('[data-slot="attention-replacement-kept"]')).toHaveText(fill(yo.attention.replacementKept, { code: 'KH-000012' }))
+  await expect(card.locator('[data-slot="attention-replacement-time"]')).toHaveText('10:40 05/12')
+  await expect(card.getByRole('link')).toHaveCount(1)
+  await expect(card.locator('[data-slot="attention-action"]')).toHaveText(yo.attention.replacementViewOld)
+  await expect(card.getByRole('link', { name: yo.attention.replacementViewOld })).toHaveAttribute('href', '/ke-hoach-tau/KH-000012')
+  // Không có nhóm "Kế hoạch chờ duyệt" khi máy chủ không trả mục nào.
+  await expect(attentionPanel(page).locator('[data-slot="attention-plan-group"]')).toHaveCount(0)
+  await context.close()
+})
+
+test('Cần xử lý (Điều độ): thẻ "Kế hoạch chờ duyệt" của kế hoạch thay thế có dòng "Thay thế KH-…"', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await mockAttention(page, () => ({ json: EMPTY_ATTENTION }))
+  await mockLaneAlerts(page, () => ({
+    json: {
+      ...EMPTY_LANE_ALERTS,
+      plan_items: [
+        { code: 'KH-000014', visit_code: 'VAM CO / 1903N', order_count: 3, updated_at: '2026-12-05T03:40:00Z', supersedes_code: 'KH-000012' },
+      ],
+    },
+  }))
+  await page.goto('/bai')
+
+  const card = attentionPanel(page).locator('[data-slot="attention-plan-item"]')
+  await expect(card).toHaveCount(1)
+  await expect(card.locator('[data-slot="attention-plan-supersedes"]')).toHaveText(fill(yo.attention.planSupersedes, { code: 'KH-000012' }))
+  await expect(card.getByRole('link', { name: yo.attention.viewPlan })).toHaveAttribute('href', '/ke-hoach-tau/KH-000014')
+  await context.close()
+})
+
+test('Cần xử lý (Quản lý): replacement_items rỗng, không có nhóm "Kế hoạch thay thế không có kết quả"; mock cũ thiếu trường cũng coi như rỗng', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'MANAGER')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  await mockAttention(page, () => ({ json: EMPTY_ATTENTION }))
+  // Bản cũ của API (chưa có `replacement_items`).
+  await mockLaneAlerts(page, () => ({ json: { lane_items: [], alert_items: [], plan_items: [] } }))
+  await page.goto('/bai')
+  await expect(attentionPanel(page).getByText(yo.attention.empty, { exact: true })).toBeVisible()
+  await expect(attentionPanel(page).locator('[data-slot="attention-replacement-group"]')).toHaveCount(0)
   await context.close()
 })

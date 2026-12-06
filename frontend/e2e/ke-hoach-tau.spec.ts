@@ -20,6 +20,11 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 // phát hành mọi dòng dỡ chờ duyệt có ô đích cho RTG-07, dòng không ô và lệnh xếp ở lại), cột "RTG", "Sửa
 // dòng" ở kế hoạch đã duyệt.
 //
+// Story 6.6 phần C (cuối file, describe "Kế hoạch thay thế"): liên kết kế hoạch cũ/mới ở danh sách và chi
+// tiết, ô đề xuất, "thay L-…", banner của kế hoạch cũ có kế hoạch thay thế mở, banner lỗi, câu quá hạn riêng;
+// sửa dòng và tính lại bị khóa trước. Mục D1 "Kế hoạch thay thế không có kết quả" nằm ở
+// e2e/tong-quan-bai.spec.ts.
+//
 // Chữ giao diện đọc từ file dịch; câu của máy chủ (nhãn trạng thái, loại lệnh, vấn đề) ghi thẳng ở đây.
 test.describe.configure({ mode: 'serial' })
 
@@ -54,7 +59,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     dash: string
     detail: LabelMap
     summary: LabelMap
-    items: { tableLabel: string; empty: string; columns: LabelMap }
+    items: { tableLabel: string; empty: string; columns: LabelMap; proposed: string; refused: string; replaces: string }
+    replacement: LabelMap & { failures: LabelMap }
     actions: {
       headerLabel: string
       column: string
@@ -123,6 +129,7 @@ const STATUS_LABELS: LabelMap = {
   PENDING_APPROVAL: 'Chờ duyệt',
   APPROVED: 'Đã duyệt',
   CANCELLED: 'Đã hủy',
+  SUPERSEDED: 'Đã thay thế',
 }
 
 function rowJson(code: string, status: string, extra: Record<string, unknown> = {}) {
@@ -136,6 +143,7 @@ function rowJson(code: string, status: string, extra: Record<string, unknown> = 
     discharge_count: 3,
     load_count: 1,
     created_at: '2026-12-05T02:30:00Z',
+    supersedes_code: null as string | null,
     ...extra,
   }
 }
@@ -164,6 +172,8 @@ interface ItemJson {
   issue: { reason_code: string; message: string } | null
   version: number
   rtg_code: string | null
+  proposed_target: string | null
+  replaces_code: string | null
 }
 
 function itemJson(id: number, extra: Partial<ItemJson> = {}): ItemJson {
@@ -180,6 +190,8 @@ function itemJson(id: number, extra: Partial<ItemJson> = {}): ItemJson {
     issue: null,
     version: 1,
     rtg_code: null,
+    proposed_target: null,
+    replaces_code: null,
     ...extra,
   }
 }
@@ -213,6 +225,9 @@ type PlanJson = ReturnType<typeof rowJson> & {
   items: ItemJson[]
   cancel_count: number
   approve_count: number
+  replacement_code: string | null
+  failure: { code: string; message: string } | null
+  latest_replacement: { code: string; status: string; failure_code: string | null } | null
 }
 
 function detailJson(extra: Partial<PlanJson> = {}): PlanJson {
@@ -225,6 +240,9 @@ function detailJson(extra: Partial<PlanJson> = {}): PlanJson {
     cancel_count: 8,
     // Mọi dòng còn chờ duyệt (kể cả dòng không ô và lệnh xếp): lần duyệt sẽ xét cả 8.
     approve_count: 8,
+    replacement_code: null,
+    failure: null,
+    latest_replacement: null,
     ...extra,
   }
 }
@@ -516,7 +534,7 @@ test('kế hoạch COMPUTING: chip "Đang tạo gợi ý vị trí…" kèm "T�
   await page.goto('/ke-hoach-tau/KH-000012')
   const computing = page.locator('[data-slot=plan-computing]')
   await expect(computing).toContainText(vp.detail.computing)
-  await expect(computing).toContainText(vp.detail.computingLimit)
+  await expect(computing).toContainText(fill(vp.detail.computingLimit, { n: 120 }))
   await expect(computing.locator('[data-variant]').first()).toHaveAttribute('data-variant', 'in-progress')
   await expect(itemRow(page, 'L-000932').locator('[data-slot=item-target]')).toHaveText('—')
   // Chưa có ô đích: không có "Xem trên sơ đồ bãi".
@@ -537,7 +555,7 @@ test('kế hoạch COMPUTING đã quá hạn job: dòng "Tối đa 120 giây" đ
     json: detailJson({ status: 'COMPUTING', status_label: STATUS_LABELS.COMPUTING, job_deadline: '2020-01-01T00:00:00Z' }),
   }))
   await page.goto('/ke-hoach-tau/KH-000012')
-  await expect(page.locator('[data-slot=plan-computing-limit]')).toHaveText(vp.detail.computingOverdue)
+  await expect(page.locator('[data-slot=plan-computing-limit]')).toHaveText(fill(vp.detail.computingOverdue, { n: 120 }))
   await context.close()
 })
 
@@ -1612,4 +1630,330 @@ test('đang gửi duyệt: các thao tác khác aria-disabled, bấm không gử
   await expect(approveBox(page)).toHaveCount(0)
   expect(requests.approve).toHaveLength(1)
   await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Story 6.6 phần C: kế hoạch thay thế
+// ---------------------------------------------------------------------------------------
+
+test.describe('Kế hoạch thay thế', () => {
+  const rp = vp.replacement
+  const NO_RESULT = 'Bộ tối ưu không trả kết quả; kế hoạch cũ giữ nguyên.'
+
+  /** Câu dịch có thẻ `<link>` (Trans): chữ người đọc thấy, bỏ thẻ. */
+  const plain = (template: string, values: Record<string, string | number>) => fill(template, values).replace(/<\/?link>/g, '')
+
+  /** Kế hoạch thay thế KH-000014 của KH-000012: hai dòng dỡ chưa có ô đích, có ô đề xuất và lệnh cũ được
+   *  thay (L-000931, L-000932). */
+  function replacementJson(extra: Partial<PlanJson> = {}): PlanJson {
+    const items = [
+      itemJson(951, { proposed_target: 'F7-1-1-1', replaces_code: 'L-000931', target_source: 'SUGGESTION' }),
+      itemJson(952, {
+        container: { id: 1452, number: 'MSCU1234565', number_display: 'MSCU 123456 5' },
+        proposed_target: 'F7-1-1-2',
+        replaces_code: 'L-000932',
+        target_source: 'SUGGESTION',
+      }),
+    ]
+    return detailJson({
+      ...rowJson('KH-000014', 'PENDING_APPROVAL', { order_count: 2, discharge_count: 2, load_count: 0, supersedes_code: 'KH-000012' }),
+      summary: { order_count: 2, edited_count: 0, fallback_count: 0, warning_count: 0 },
+      items,
+      cancel_count: 2,
+      approve_count: 2,
+      ...extra,
+    })
+  }
+
+  test('danh sách: kế hoạch thay thế có dòng phụ "Thay thế KH-…" dưới mã; kế hoạch thường không có', async ({ browser }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const rows = [rowJson('KH-000014', 'PENDING_APPROVAL', { supersedes_code: 'KH-000012' }), ...ROWS]
+    await mockList(page, () => ({ json: { items: rows, count: rows.length } }))
+    await page.goto('/ke-hoach-tau')
+
+    const first = listTable(page).locator('tbody tr').nth(0)
+    await expect(first.locator('[data-slot=plan-code]')).toHaveText('KH-000014')
+    await expect(first.locator('[data-slot=plan-supersedes]')).toHaveText(fill(rp.listSupersedes, { code: 'KH-000012' }))
+    await expect(listTable(page).locator('[data-slot=plan-supersedes]')).toHaveCount(1)
+    await context.close()
+  })
+
+  test('chi tiết kế hoạch thay thế chờ duyệt: link kế hoạch cũ, ô đề xuất, "thay L-…", banner ghi chú; không "Sửa dòng"/"Yêu cầu tính lại"; có "Duyệt 2 lệnh" và "Hủy kế hoạch"', async ({
+    browser,
+  }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    await mockPlan(page, () => ({ json: replacementJson() }))
+    await page.goto('/ke-hoach-tau/KH-000014')
+
+    await expect(heading(page)).toHaveText('KH-000014')
+    await expect(page.locator('[data-slot=plan-replacement-of]')).toHaveText(plain(rp.supersedes, { code: 'KH-000012' }))
+    const back = page.locator('[data-slot=plan-header] [data-slot=plan-supersedes-link]')
+    await expect(back).toHaveText('KH-000012')
+    await expect(back).toHaveAttribute('href', '/ke-hoach-tau/KH-000012')
+
+    const note = page.locator('[data-slot=plan-replacement-note]')
+    await expect(note).toHaveAttribute('data-variant', 'info')
+    await expect(note).toHaveText(fill(rp.note, { code: 'KH-000012' }))
+    await expect(page.locator('[data-slot=plan-replacement-open]')).toHaveCount(0)
+    await expect(page.locator('[data-slot=plan-fallback]')).toHaveCount(0)
+
+    const first = itemRow(page, 'L-000951')
+    await expect(first.locator('[data-slot=item-proposed]')).toHaveText('F7-1-1-1')
+    await expect(first.locator('[data-slot=item-proposed-label]')).toHaveText(vp.items.proposed)
+    await expect(first.locator('[data-slot=item-target]')).toHaveCount(0)
+    await expect(first.locator('[data-slot=item-replaces]')).toHaveText(fill(vp.items.replaces, { code: 'L-000931' }))
+    await expect(itemRow(page, 'L-000952').locator('[data-slot=item-proposed]')).toHaveText('F7-1-1-2')
+
+    await expect(itemsTable(page).locator('[data-slot=item-edit]')).toHaveCount(0)
+    await expect(itemsTable(page).getByRole('columnheader', { name: qa.column, exact: true })).toHaveCount(0)
+    await expect(recomputeButton(page)).toHaveCount(0)
+    await expect(approveButton(page)).toHaveText(fill(qa.approve.submit, { count: 2 }))
+    await expect(cancelOpener(page)).toBeVisible()
+    // Ô đề xuất chưa giữ chỗ: không có "Xem trên sơ đồ bãi".
+    await expect(page.locator('[data-slot=plan-map-link]')).toHaveCount(0)
+    // Hủy chính kế hoạch thay thế: câu riêng (ô đề xuất chưa giữ chỗ, kế hoạch cũ giữ nguyên).
+    await cancelOpener(page).click()
+    await expect(cancelPanel(page)).toContainText(
+      fill(qa.cancel.questionReplacement, { code: 'KH-000014', count: 2, old: 'KH-000012' }),
+    )
+    await context.close()
+  })
+
+  test('kế hoạch thay thế đã duyệt: đầu trang vẫn ghi "Kế hoạch thay thế cho …"; ô đích như thường; dòng bị từ chối hiện ô đề xuất kèm chip vấn đề', async ({
+    browser,
+  }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const approved = replacementJson({
+      status: 'APPROVED',
+      status_label: STATUS_LABELS.APPROVED,
+      approve_count: 1,
+      cancel_count: 0,
+      items: [
+        itemJson(951, {
+          target: slot('F7-1-1-1'),
+          target_source: 'SUGGESTION',
+          status: 'RELEASED',
+          status_label: 'Đã phát hành',
+          rtg_code: 'RTG-07',
+          replaces_code: 'L-000931',
+        }),
+        itemJson(952, {
+          proposed_target: 'F7-1-1-2',
+          replaces_code: 'L-000932',
+          issue: { reason_code: 'HC_2', message: 'Ô phía dưới trống.' },
+        }),
+      ],
+    })
+    await mockPlan(page, () => ({ json: approved }))
+    await page.goto('/ke-hoach-tau/KH-000014')
+
+    await expect(page.locator('[data-slot=plan-replacement-of]')).toHaveText(plain(rp.supersedes, { code: 'KH-000012' }))
+    await expect(page.locator('[data-slot=plan-replacement-note]')).toHaveCount(0)
+    await expect(itemRow(page, 'L-000951').locator('[data-slot=item-target]')).toHaveText('F7-1-1-1')
+    const refused = itemRow(page, 'L-000952')
+    await expect(refused.locator('[data-slot=item-proposed]')).toHaveText('F7-1-1-2')
+    await expect(refused.locator('[data-slot=item-refused-label]')).toHaveText(vp.items.refused)
+    await expect(refused.locator('[data-slot=item-proposed-label]')).toHaveCount(0)
+    await expect(refused.locator('[data-slot=item-issue]')).toHaveText('Ô phía dưới trống.')
+    // Thao tác như kế hoạch đã duyệt thường: dòng còn chờ duyệt sửa được.
+    await expect(refused.locator('[data-slot=item-edit]')).toHaveCount(1)
+    await context.close()
+  })
+
+  test('kế hoạch cũ có kế hoạch thay thế mở: banner link kế hoạch thay thế; không "Sửa dòng"/"Yêu cầu tính lại"/duyệt; câu hỏi hủy thêm vế kế hoạch thay thế', async ({
+    browser,
+  }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const open = (status: string) => ({ code: 'KH-000014', status, failure_code: null })
+    let old = detailJson({ replacement_code: 'KH-000014', approve_count: 0, latest_replacement: open('COMPUTING') })
+    const requests = await mockPlan(page, () => ({ json: old }))
+    await page.goto('/ke-hoach-tau/KH-000012')
+
+    const banner = page.locator('[data-slot=plan-replacement-open]')
+    await expect(banner).toHaveAttribute('data-variant', 'info')
+    // Kế hoạch thay thế còn đang tạo gợi ý.
+    await expect(banner).toHaveText(plain(rp.openComputing, { code: 'KH-000014' }))
+    const link = banner.locator('[data-slot=plan-replacement-link]')
+    await expect(link).toHaveText('KH-000014')
+    await expect(link).toHaveAttribute('href', '/ke-hoach-tau/KH-000014')
+    // Poll đọc kế hoạch cũ: kế hoạch thay thế mới nhất đã chờ duyệt, câu đổi.
+    old = { ...old, latest_replacement: open('PENDING_APPROVAL') }
+    await expect(banner).toHaveText(plain(rp.open, { code: 'KH-000014' }), { timeout: 10_000 })
+    // Banner đọc từ chi tiết kế hoạch cũ, không đọc chi tiết kế hoạch thay thế.
+    expect(requests.every((request) => new URL(request.url()).pathname.endsWith('/KH-000012'))).toBe(true)
+
+    await expect(page.locator('[data-slot=plan-replacement-of]')).toHaveCount(0)
+    await expect(itemsTable(page).locator('[data-slot=item-edit]')).toHaveCount(0)
+    await expect(recomputeButton(page)).toHaveCount(0)
+    await expect(approveBox(page)).toHaveCount(0)
+
+    await cancelOpener(page).click()
+    await expect(cancelPanel(page)).toContainText(
+      `${fill(qa.cancel.question, { code: 'KH-000012', count: 8 })} ${fill(qa.cancel.replacementToo, { code: 'KH-000014' })}`,
+    )
+    await context.close()
+  })
+
+  test('kế hoạch thay thế không có kết quả: banner cảnh báo kèm nhãn lỗi, câu của máy chủ, link kế hoạch cũ; không banner dự phòng; không thao tác', async ({
+    browser,
+  }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const failed = replacementJson({
+      status: 'CANCELLED',
+      status_label: STATUS_LABELS.CANCELLED,
+      fallback_used: true,
+      failure: { code: 'NO_RESULT', message: NO_RESULT },
+      items: [],
+      order_count: 0,
+      cancel_count: 0,
+      approve_count: 0,
+    })
+    await mockPlan(page, () => ({ json: failed }))
+    await page.goto('/ke-hoach-tau/KH-000014')
+
+    const banner = page.locator('[data-slot=plan-replacement-failure]')
+    await expect(banner).toHaveAttribute('data-variant', 'warning')
+    await expect(banner).toContainText(rp.failures.NO_RESULT)
+    await expect(banner.locator('[data-slot=plan-replacement-failure-message]')).toHaveText(NO_RESULT)
+    await expect(banner).toContainText(plain(rp.failureBack, { code: 'KH-000012' }))
+    await expect(banner.locator('[data-slot=plan-replacement-back]')).toHaveAttribute('href', '/ke-hoach-tau/KH-000012')
+    await expect(page.locator('[data-slot=plan-fallback]')).toHaveCount(0)
+    await expect(actionsGroup(page)).toHaveCount(0)
+    await context.close()
+  })
+
+  test('kế hoạch thay thế đang tạo gợi ý đã quá hạn: câu riêng, không nhắc "đang áp dụng luật dự phòng"', async ({ browser }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    await mockPlan(page, () => ({
+      json: replacementJson({
+        status: 'COMPUTING',
+        status_label: STATUS_LABELS.COMPUTING,
+        job_deadline: '2020-01-01T00:00:00Z',
+        approve_count: 0,
+      }),
+    }))
+    await page.goto('/ke-hoach-tau/KH-000014')
+
+    const limit = page.locator('[data-slot=plan-computing-limit]')
+    await expect(limit).toHaveText(fill(vp.detail.replacementComputingOverdue, { n: 120, code: 'KH-000012' }))
+    await expect(limit).not.toHaveText(fill(vp.detail.computingOverdue, { n: 120 }))
+    await expect(page.locator('[data-slot=plan-fallback]')).toHaveCount(0)
+    await expect(recomputeButton(page)).toHaveCount(0)
+    await context.close()
+  })
+
+  test('kế hoạch cũ đã duyệt có kế hoạch thay thế mở: không "Sửa dòng", không "Phát hành N lệnh còn lại"', async ({ browser }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const old = detailJson({
+      status: 'APPROVED',
+      status_label: STATUS_LABELS.APPROVED,
+      replacement_code: 'KH-000014',
+      approve_count: 0,
+      cancel_count: 0,
+      latest_replacement: { code: 'KH-000014', status: 'PENDING_APPROVAL', failure_code: null },
+    })
+    await mockPlan(page, () => ({ json: old }))
+    await page.goto('/ke-hoach-tau/KH-000012')
+
+    await expect(page.locator('[data-slot=plan-replacement-open]')).toHaveText(plain(rp.open, { code: 'KH-000014' }))
+    await expect(itemsTable(page).locator('[data-slot=item-edit]')).toHaveCount(0)
+    await expect(approveBox(page)).toHaveCount(0)
+    await expect(page.getByRole('button', { name: fill(qa.approve.reapprove, { count: 8 }) })).toHaveCount(0)
+    await context.close()
+  })
+
+  test('kế hoạch đã bị thay: dòng "Đã được thay bằng KH-…" link tới kế hoạch thay thế, giữ bộ lọc', async ({ browser }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const superseded = detailJson({
+      status: 'SUPERSEDED',
+      status_label: STATUS_LABELS.SUPERSEDED,
+      approve_count: 0,
+      cancel_count: 0,
+      latest_replacement: { code: 'KH-000014', status: 'APPROVED', failure_code: null },
+    })
+    await mockPlan(page, () => ({ json: superseded }))
+    await page.goto('/ke-hoach-tau/KH-000012?trang-thai=da-thay')
+
+    const line = page.locator('[data-slot=plan-superseded-by]')
+    await expect(line).toHaveText(plain(rp.supersededBy, { code: 'KH-000014' }))
+    await expect(line.locator('[data-slot=plan-superseded-by-link]')).toHaveAttribute('href', '/ke-hoach-tau/KH-000014?trang-thai=da-thay')
+    await expect(page.locator('[data-slot=plan-replacement-open]')).toHaveCount(0)
+    // Kế hoạch đã bị thay: ô đề xuất hay ô đích cũ đều không còn nghĩa, gạch ngang.
+    await expect(itemsTable(page).locator('[data-slot=item-proposed]')).toHaveCount(0)
+    await context.close()
+  })
+
+  test('kế hoạch cũ mà kế hoạch thay thế mới nhất không có kết quả: banner cảnh báo kèm nhãn lỗi và link kế hoạch thay thế', async ({
+    browser,
+  }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const old = detailJson({ latest_replacement: { code: 'KH-000014', status: 'CANCELLED', failure_code: 'EXPIRED' } })
+    await mockPlan(page, () => ({ json: old }))
+    await page.goto('/ke-hoach-tau/KH-000012')
+
+    const banner = page.locator('[data-slot=plan-latest-replacement-failed]')
+    await expect(banner).toHaveAttribute('data-variant', 'warning')
+    await expect(banner).toHaveText(plain(rp.latestFailed, { code: 'KH-000014', label: rp.failures.EXPIRED }))
+    await expect(banner.locator('[data-slot=plan-latest-replacement-link]')).toHaveAttribute('href', '/ke-hoach-tau/KH-000014')
+    // Kế hoạch cũ không còn bị khóa: thao tác như thường.
+    await expect(page.locator('[data-slot=plan-replacement-open]')).toHaveCount(0)
+    await expect(recomputeButton(page)).toBeVisible()
+    await context.close()
+  })
+
+  test('duyệt kế hoạch thay thế (giả): một lần bấm "Duyệt 2 lệnh" gửi POST, toast duyệt', async ({ browser }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const server: PlanServer = { plan: replacementJson() }
+    const approved = replacementJson({
+      status: 'APPROVED',
+      status_label: STATUS_LABELS.APPROVED,
+      approve_count: 0,
+      cancel_count: 0,
+      items: server.plan.items.map((item, index) => ({
+        ...item,
+        status: 'RELEASED',
+        status_label: 'Đã phát hành',
+        target: slot(index === 0 ? 'F7-1-1-1' : 'F7-1-1-2'),
+        proposed_target: null,
+        rtg_code: 'RTG-07',
+      })),
+    })
+    const requests = await mockPlanActions(page, server, {
+      answer: {
+        approve: () => {
+          server.plan = approved
+          return { json: { plan: approved, released_count: 2, kept_count: 0 } }
+        },
+      },
+    })
+    await page.goto('/ke-hoach-tau/KH-000014')
+
+    await expect(approveButton(page)).toHaveText(fill(qa.approve.submit, { count: 2 }))
+    await approveButton(page).click()
+    await expect(toasts(page)).toHaveText(fill(qa.approve.done, { code: 'KH-000014', released: 2 }))
+    expect(requests.approve).toHaveLength(1)
+    await expect(page.locator('[data-slot=plan-status]')).toHaveText(STATUS_LABELS.APPROVED)
+    await expect(itemRow(page, 'L-000951').locator('[data-slot=item-target]')).toHaveText('F7-1-1-1')
+    await expect(page.locator('[data-slot=plan-replacement-note]')).toHaveCount(0)
+    await context.close()
+  })
+
+  test('kế hoạch thay thế đã hủy: dòng còn ô đề xuất hiện gạch ngang, không có "đề xuất"', async ({ browser }) => {
+    const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+    const cancelled = replacementJson({
+      status: 'CANCELLED',
+      status_label: STATUS_LABELS.CANCELLED,
+      approve_count: 0,
+      cancel_count: 0,
+      items: replacementJson().items.map((item) => ({ ...item, status: 'CANCELLED', status_label: 'Đã hủy' })),
+    })
+    await mockPlan(page, () => ({ json: cancelled }))
+    await page.goto('/ke-hoach-tau/KH-000014')
+
+    const first = itemRow(page, 'L-000951')
+    await expect(first.locator('[data-slot=item-target]')).toHaveText(vp.dash)
+    await expect(itemsTable(page).locator('[data-slot=item-proposed]')).toHaveCount(0)
+    await expect(page.locator('[data-slot=plan-replacement-note]')).toHaveCount(0)
+    await context.close()
+  })
 })

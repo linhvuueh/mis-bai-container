@@ -8,6 +8,7 @@ import type {
   AttentionOrderOut,
   LaneAttentionItemOut,
   PlanAttentionItemOut,
+  ReplacementAttentionItemOut,
 } from '../../client/types.gen.ts'
 import { RESOLVE_CONTAINER_ALERT } from '../containers/facts.ts'
 import { attemptKindChip, type AttemptKindChip } from '../gate-in/lane-errors.ts'
@@ -28,6 +29,10 @@ import { NO_RTG, queueAnnouncement, type AnnouncementWords, type PendingButton, 
 //
 // Story 6.2 phần B: nhóm "Kế hoạch chờ duyệt" (`plan_items` của cùng API, chờ lâu nhất trước; Quản lý
 // nhận danh sách rỗng), đúng một hành động "Xem kế hoạch" tới chi tiết D3. Khóa dòng `plan-{mã}`.
+//
+// Story 6.6 phần C: nhóm "Kế hoạch thay thế không có kết quả" (`replacement_items`, cũ nhất trước; Quản lý
+// nhận danh sách rỗng; mock cũ thiếu trường thì coi như rỗng), hành động "Xem kế hoạch cũ" tới chi tiết D3
+// của kế hoạch cũ (việc Điều độ làm tiếp nằm ở đó). Khóa dòng `replacement-{mã}`.
 
 /** Quyền "Chọn ô mới" (operation_id trong `me.permissions`): chỉ Điều độ/Quản trị. */
 export const RETARGET_WORK_ORDER = 'retarget_work_order'
@@ -163,6 +168,13 @@ export function planAttentionRows(items: readonly PlanAttentionItemOut[]): PlanA
   return items.map((item) => ({ ...item, key: `plan-${item.code}` }))
 }
 
+/** Mục "Kế hoạch thay thế không có kết quả" kèm khóa dòng `replacement-{mã kế hoạch thay thế}`. */
+export type ReplacementAttentionRow = ReplacementAttentionItemOut & { key: string }
+
+export function replacementAttentionRows(items: readonly ReplacementAttentionItemOut[]): ReplacementAttentionRow[] {
+  return items.map((item) => ({ ...item, key: `replacement-${item.code}` }))
+}
+
 /** Chip loại của mục "Ở làn cổng" (cùng nhãn và màu với "Xe đang chờ" của G2). */
 export function laneKindChip(item: Pick<LaneAttentionItemOut, 'kind'>): AttemptKindChip {
   return attemptKindChip(item.kind)
@@ -180,8 +192,14 @@ export function alertAction(item: Pick<AlertAttentionItemOut, 'resolvable' | 'ki
   return item.resolvable && item.kind !== 'HC_VIOLATION' && permissions.includes(RESOLVE_CONTAINER_ALERT) ? 'resolve' : 'open'
 }
 
-/** Cột trống khi không có mục nào ở cả bốn nhóm (các nhóm của lane-and-alerts chưa tải hay lỗi coi như
+/** Cột trống khi không có mục nào ở cả năm nhóm (các nhóm của lane-and-alerts chưa tải hay lỗi coi như
  *  rỗng). */
-export function attentionEmpty(orderRows: number, laneRows: number, alertRows: number, planRows: number): boolean {
-  return orderRows === 0 && laneRows === 0 && alertRows === 0 && planRows === 0
+export function attentionEmpty(
+  orderRows: number,
+  laneRows: number,
+  alertRows: number,
+  planRows: number,
+  replacementRows: number,
+): boolean {
+  return orderRows === 0 && laneRows === 0 && alertRows === 0 && planRows === 0 && replacementRows === 0
 }

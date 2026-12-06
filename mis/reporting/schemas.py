@@ -694,6 +694,12 @@ class PlanAttentionItemOut(Schema):
     updated_at: datetime = Field(
         description="Lúc kế hoạch đổi gần nhất (vào Chờ duyệt), UTC.",
     )
+    supersedes_code: str | None = Field(
+        description=(
+            "Mã kế hoạch cũ `KH-` khi đây là kế hoạch thay thế (tàu đổi lịch); null "
+            "với kế hoạch thường."
+        ),
+    )
 
 
 class ReplacementAttentionItemOut(Schema):

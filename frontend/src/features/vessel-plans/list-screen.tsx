@@ -185,15 +185,23 @@ function PlansTable({ items, loading, busy, filter }: PlansTableProps) {
       header: t('vesselPlans.columns.code'),
       className: 'whitespace-nowrap',
       cell: (row) => (
-        <Link
-          to="/ke-hoach-tau/$code"
-          params={{ code: row.code }}
-          search={{ 'trang-thai': filter }}
-          data-slot="plan-code"
-          className="mono-id rounded-sm text-ink underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2"
-        >
-          {row.code}
-        </Link>
+        <span className="flex flex-col items-start">
+          <Link
+            to="/ke-hoach-tau/$code"
+            params={{ code: row.code }}
+            search={{ 'trang-thai': filter }}
+            data-slot="plan-code"
+            className="mono-id rounded-sm text-ink underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2"
+          >
+            {row.code}
+          </Link>
+          {/* Story 6.6 phần C: kế hoạch thay thế (tàu đổi lịch) ghi kế hoạch cũ mà nó thay. */}
+          {row.supersedes_code !== null && (
+            <span data-slot="plan-supersedes" className="body-sm text-slate">
+              {t('vesselPlans.replacement.listSupersedes', { code: row.supersedes_code })}
+            </span>
+          )}
+        </span>
       ),
     },
     {

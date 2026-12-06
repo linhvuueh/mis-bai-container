@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Box, ClipboardList, ListPlus, Map as MapIcon, Pause, Play, Plus, RefreshCw, Rows3, Truck } from 'lucide-react'
+import { ArrowRight, Box, ClipboardList, History, ListPlus, Map as MapIcon, Pause, Play, Plus, RefreshCw, Rows3, Truck } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -10,6 +10,7 @@ import { Freshness } from '@/components/ui/freshness'
 import { LoadError } from '@/components/ui/load-error'
 import { AlertResolveAction, FactsNoticeBanner } from '@/features/containers/container-facts-actions'
 import { useFactsBlocks, type FactsBlockControl } from '@/features/containers/use-facts-blocks'
+import { failureLabelKey } from '@/features/vessel-plans/rules'
 import {
   ATTENTION_VIEW_KEY,
   alertAction,
@@ -26,12 +27,14 @@ import {
   orderTitle,
   pendingLabel,
   planAttentionRows,
+  replacementAttentionRows,
   RETARGET_WORK_ORDER,
   type AlertAttentionRow,
   type AttentionLink,
   type AttentionRow,
   type LaneAttentionRow,
   type PlanAttentionRow,
+  type ReplacementAttentionRow,
   type Translate,
 } from '@/features/yard-overview/attention'
 import { useAttention, useLaneAndAlertAttention } from '@/features/yard-overview/queries'
@@ -65,7 +68,12 @@ import { cn } from '@/lib/utils'
 //     có quyền, còn lại "Mở container".
 //   - "Kế hoạch chờ duyệt" (story 6.2 phần B; Quản lý nhận danh sách rỗng): mã · chuyến, số lệnh, giờ cập
 //     nhật kèm ngày (kế hoạch có thể chờ từ hôm trước); "Xem kế hoạch" (chi tiết D3 /ke-hoach-tau/<mã KH>).
-//   Cột chỉ "trống" khi cả bốn nhóm đều không có mục.
+//   - "Kế hoạch thay thế không có kết quả" (story 6.6 phần C; Quản lý nhận danh sách rỗng): job của kế hoạch
+//     thay thế lỗi hay quá hạn khi tàu đổi lịch; kế hoạch thay thế đã bị hủy, kế hoạch cũ giữ nguyên. Thẻ:
+//     mã kế hoạch thay thế · chuyến, nhãn lỗi, câu của máy chủ, "KH-… giữ nguyên", giờ cập nhật; "Xem kế hoạch cũ" (chi tiết
+//     D3 của kế hoạch cũ: Điều độ tính lại hay sửa dòng theo lịch mới ở đó).
+//   - Thẻ "Kế hoạch chờ duyệt" của kế hoạch thay thế thêm dòng "Thay thế KH-…".
+//   Cột chỉ "trống" khi cả năm nhóm đều không có mục.
 
 /** Nền nổi của mục mới: mist nhạt dần 2 giây; giảm chuyển động thì giữ mist 2 giây rồi tắt. */
 const NEW_ITEM_CLASS = 'motion-safe:animate-row-arrive motion-reduce:animate-row-arrive-static'
@@ -82,6 +90,7 @@ export function AttentionPanel({ me }: { me: Me }) {
   const laneRows = laneAttentionRows(laneAlert.data?.lane_items ?? [])
   const alertRows = alertAttentionRows(laneAlert.data?.alert_items ?? [])
   const planRows = planAttentionRows(laneAlert.data?.plan_items ?? [])
+  const replacementRows = replacementAttentionRows(laneAlert.data?.replacement_items ?? [])
   const blocks = useFactsBlocks()
 
   /** Điều khiển khối "Gỡ cảnh báo" của một thẻ: gỡ xong (hay người khác vừa gỡ) thì tải lại hai nhóm. */
@@ -229,7 +238,7 @@ export function AttentionPanel({ me }: { me: Me }) {
           <FactsNoticeBanner notice={blocks.notice} />
           {view === null ? (
             <AttentionSkeleton />
-          ) : laneAlert.data !== undefined && attentionEmpty(rows.length, laneRows.length, alertRows.length, planRows.length) ? (
+          ) : laneAlert.data !== undefined && attentionEmpty(rows.length, laneRows.length, alertRows.length, planRows.length, replacementRows.length) ? (
             // Nhận focus (tabIndex -1) khi danh sách đang có focus thành câu trống.
             <p ref={emptyRef} tabIndex={-1} className="body-sm text-pretty text-slate">
               {t('yardOverview.attention.empty')}
@@ -267,6 +276,17 @@ export function AttentionPanel({ me }: { me: Me }) {
                 <AttentionGroup slot="attention-plan-group" heading={t('yardOverview.attention.planGroup')} listLabel={t('yardOverview.attention.planListLabel')}>
                   {planRows.map((row) => (
                     <PlanCard key={row.key} row={row} />
+                  ))}
+                </AttentionGroup>
+              )}
+              {replacementRows.length > 0 && (
+                <AttentionGroup
+                  slot="attention-replacement-group"
+                  heading={t('yardOverview.attention.replacementGroup')}
+                  listLabel={t('yardOverview.attention.replacementListLabel')}
+                >
+                  {replacementRows.map((row) => (
+                    <ReplacementCard key={row.key} row={row} />
                   ))}
                 </AttentionGroup>
               )}
@@ -455,7 +475,8 @@ function AlertCard({ row, permissions, control }: { row: AlertAttentionRow; perm
   )
 }
 
-/** Thẻ "Kế hoạch chờ duyệt": mã · chuyến, số lệnh, giờ và ngày cập nhật, "Xem kế hoạch". */
+/** Thẻ "Kế hoạch chờ duyệt": mã · chuyến, (kế hoạch thay thế) "Thay thế KH-…", số lệnh, giờ và ngày cập
+ *  nhật, "Xem kế hoạch". */
 function PlanCard({ row }: { row: PlanAttentionRow }) {
   const { t } = useTranslation()
   return (
@@ -463,6 +484,11 @@ function PlanCard({ row }: { row: PlanAttentionRow }) {
       <h4 data-slot="attention-plan-title" className="body font-semibold text-ink [overflow-wrap:anywhere]">
         <span className="mono-id">{row.code}</span> · {row.visit_code}
       </h4>
+      {row.supersedes_code != null && (
+        <p data-slot="attention-plan-supersedes" className="body-sm text-slate">
+          {t('yardOverview.attention.planSupersedes', { code: row.supersedes_code })}
+        </p>
+      )}
       <dl className="body-sm grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
         <dt className="text-slate">{t('yardOverview.attention.planOrders')}</dt>
         <dd data-slot="attention-plan-orders" className="tabular-nums">
@@ -476,6 +502,44 @@ function PlanCard({ row }: { row: PlanAttentionRow }) {
       <Link to="/ke-hoach-tau/$code" params={{ code: row.code }} data-slot="attention-action" className={TEXT_LINK}>
         <ClipboardList aria-hidden="true" className="size-4" />
         {t('yardOverview.attention.viewPlan')}
+      </Link>
+    </li>
+  )
+}
+
+/** Thẻ "Kế hoạch thay thế không có kết quả": mã kế hoạch thay thế · chuyến, nhãn lỗi (quá hạn, bộ tối ưu
+ *  báo lỗi, không có gợi ý dùng được), "KH-… giữ nguyên" (kế hoạch cũ), giờ và ngày cập nhật, "Xem kế
+ *  hoạch cũ" (chi tiết D3 của kế hoạch cũ). */
+function ReplacementCard({ row }: { row: ReplacementAttentionRow }) {
+  const { t } = useTranslation()
+  return (
+    <li
+      data-slot="attention-replacement-item"
+      data-key={row.key}
+      data-plan={row.code}
+      className="flex min-w-0 flex-col gap-2 py-3"
+    >
+      <h4 data-slot="attention-replacement-title" className="body font-semibold text-ink [overflow-wrap:anywhere]">
+        <span className="mono-id">{row.code}</span> · {row.visit_code}
+      </h4>
+      <p data-slot="attention-replacement-failure" data-failure={row.failure_code} className="body-sm font-medium text-pretty text-ink">
+        {t(failureLabelKey(row.failure_code))}
+      </p>
+      <p data-slot="attention-replacement-message" className="body-sm text-pretty break-words text-ink">
+        {row.message}
+      </p>
+      <p data-slot="attention-replacement-kept" className="body-sm text-pretty text-slate">
+        {t('yardOverview.attention.replacementKept', { code: row.supersedes_code })}
+      </p>
+      <dl className="body-sm grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
+        <dt className="text-slate">{t('yardOverview.attention.updatedAt')}</dt>
+        <dd data-slot="attention-replacement-time" className="tabular-nums">
+          {formatShortDateTime(row.updated_at)}
+        </dd>
+      </dl>
+      <Link to="/ke-hoach-tau/$code" params={{ code: row.supersedes_code }} data-slot="attention-action" className={TEXT_LINK}>
+        <History aria-hidden="true" className="size-4" />
+        {t('yardOverview.attention.replacementViewOld')}
       </Link>
     </li>
   )

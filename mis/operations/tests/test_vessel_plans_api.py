@@ -67,6 +67,7 @@ DETAIL_FIELDS = ROW_FIELDS | {
     "approve_count",
     "replacement_code",
     "failure",
+    "latest_replacement",
 }
 ITEM_FIELDS = {
     "id",
@@ -351,8 +352,16 @@ def test_plan_items_list_pending_plans_for_the_dispatcher_oldest_first(voyage):
 
     assert [item["code"] for item in body["plan_items"]] == [older.code, newer.code]
     item = body["plan_items"][1]
-    assert set(item) == {"code", "visit_code", "order_count", "updated_at"}
+    assert set(item) == {
+        "code",
+        "visit_code",
+        "order_count",
+        "updated_at",
+        "supersedes_code",
+    }
     assert (item["visit_code"], item["order_count"]) == ("SONGHAU / 2611W", 2)
+    # Kế hoạch thường: không thay kế hoạch nào.
+    assert item["supersedes_code"] is None
 
 
 def test_plan_items_are_empty_for_the_manager(voyage):

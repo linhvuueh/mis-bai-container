@@ -3613,6 +3613,12 @@ export type PlanAttentionItemOut = {
      */
     order_count: number;
     /**
+     * Supersedes Code
+     *
+     * Mã kế hoạch cũ `KH-` khi đây là kế hoạch thay thế (tàu đổi lịch); null với kế hoạch thường.
+     */
+    supersedes_code: string | null;
+    /**
      * Updated At
      *
      * Lúc kế hoạch đổi gần nhất (vào Chờ duyệt), UTC.
@@ -5122,6 +5128,10 @@ export type VesselPlanDetailOut = {
      */
     job_deadline: string | null;
     /**
+     * Kế hoạch thay thế mới nhất của kế hoạch này (mọi trạng thái: đang mở, đã duyệt, bị hủy); chưa từng có: null.
+     */
+    latest_replacement: VesselPlanLatestReplacementOut | null;
+    /**
      * Load Count
      *
      * Số lệnh xếp chưa hủy.
@@ -5269,6 +5279,27 @@ export type VesselPlanItemOut = {
      * Phiên bản của lệnh; sửa dòng gửi lại giá trị này (lệch thì 409 STALE_VERSION).
      */
     version: number;
+};
+
+/**
+ * VesselPlanLatestReplacementOut
+ *
+ * Kế hoạch thay thế mới nhất của một kế hoạch (mọi trạng thái).
+ */
+export type VesselPlanLatestReplacementOut = {
+    /**
+     * Code
+     *
+     * Mã kế hoạch thay thế `KH-`.
+     */
+    code: string;
+    /**
+     * Failure Code
+     *
+     * Kế hoạch thay thế bị hủy vì bộ tối ưu không trả kết quả: mã lý do; không có: null.
+     */
+    failure_code: 'EXPIRED' | 'FAILED' | 'NO_RESULT' | null;
+    status: PlanStatus;
 };
 
 /**

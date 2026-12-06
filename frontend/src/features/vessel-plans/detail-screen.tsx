@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ChevronLeft, Map as MapIcon, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { useTranslation } from 'react-i18next'
+import { Trans, useTranslation } from 'react-i18next'
 
 import { getVesselPlan, type VesselPlanDetailOut, type VesselPlanItemOut } from '@/client'
 import { Banner } from '@/components/ui/banner'
@@ -23,13 +23,20 @@ import {
   canDo,
   canEditRow,
   canRecomputePlan,
+  failureLabelKey,
+  hasOpenReplacement,
+  isOpenReplacement,
   isPlanFinal,
   isPlanHighlightable,
+  isReplacement,
   issueDisplay,
+  itemTargetDisplay,
   mapBlock,
   missingReasonCount,
+  PLAN_JOB_LIMIT_SECONDS,
   planStatusChip,
   reasonNote,
+  showFallbackBanner,
   showRtgColumn,
   type ApproveActionInfo,
   type PlanStatusFilter,
@@ -42,6 +49,7 @@ import { formatInteger } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { usePolledQuery } from '@/lib/polled-query'
 import { useServerNow } from '@/lib/server-clock'
+import { cn } from '@/lib/utils'
 
 // D3 · Kế hoạch tàu, chi tiết (/ke-hoach-tau/<mã KH>; FR-12(a), FR-10, UX-DR8/24/52/53/54; story 6.2 phần
 // B), trang con của D3. Câu hỏi chính (EXPERIENCE.md): duyệt được cả lô chưa, dòng nào cần sửa? Khối lớn
@@ -90,6 +98,25 @@ import { useServerNow } from '@/lib/server-clock'
 //   định sau mọi lần ghi trên cả kế hoạch, dù nút vừa bấm còn hay mất).
 // - Nút duyệt giữ tới khi có phản hồi và tới khi alert lỗi của nó được bỏ, kể cả khi poll vừa làm kế hoạch
 //   hết dòng để duyệt; lúc nút mất mà focus đang ở trong nút (hay alert) thì focus về vùng thông tin.
+//
+// Kế hoạch thay thế (tàu đổi lịch; story 6.6 phần C; luật ở rules.ts):
+// - Kế hoạch thay thế: đầu trang thêm "Kế hoạch thay thế cho KH-…" (link tới kế hoạch cũ). Còn mở (đang
+//   tạo gợi ý hay chờ duyệt): banner info nói ô đề xuất chưa giữ chỗ và điều xảy ra khi duyệt; không có
+//   "Sửa dòng"/"Yêu cầu tính lại" (máy chủ từ chối), vẫn có "Duyệt N lệnh" và "Hủy kế hoạch". Đang tạo gợi
+//   ý mà quá hạn: câu riêng (không dùng luật dự phòng; job không có kết quả thì kế hoạch này bị hủy). Bị
+//   hủy vì job không có kết quả (`failure`): banner cảnh báo kèm nhãn lỗi, câu của máy chủ và link về kế
+//   hoạch cũ. Không bao giờ có banner "dùng luật dự phòng".
+// - Kế hoạch cũ có kế hoạch thay thế mở (`replacement_code`, nguồn của khóa): banner info kèm link tới kế
+//   hoạch thay thế, câu "đang tạo gợi ý"/"đang chờ duyệt" theo `latest_replacement.status`; sửa dòng, tính
+//   lại bị khóa trước; duyệt không có (`approve_count` 0); câu hỏi hủy thêm vế kế hoạch thay thế cũng bị
+//   hủy. Kế hoạch đã bị thay (kế hoạch thay thế mới nhất đã duyệt): dòng "Đã được thay bằng KH-…". Kế
+//   hoạch còn chờ duyệt/đã duyệt mà kế hoạch thay thế mới nhất bị hủy vì không có kết quả: banner cảnh báo
+//   kèm link tới kế hoạch thay thế. Hủy chính kế hoạch thay thế đang mở: câu hỏi riêng (ô đề xuất chưa giữ
+//   chỗ, kế hoạch cũ giữ nguyên).
+// - Link sang kế hoạch khác giữ `?trang-thai=` của danh sách.
+// - Cột "Ô đích": ô đề xuất kèm nhãn "đề xuất" (chưa duyệt) hay "đề xuất không giữ được" (bị từ chối lúc
+//   duyệt) khi dòng chưa có ô đích; dòng hay kế hoạch đã hủy/đã bị thay thì gạch ngang; dòng thay lệnh cũ
+//   có dòng phụ "thay L-…" dưới mã lệnh.
 
 export function VesselPlanDetailScreen({ me, code, filter }: { me: Me; code: string; filter: PlanStatusFilter | undefined }) {
   const { t } = useTranslation()
@@ -125,6 +152,7 @@ export function VesselPlanDetailScreen({ me, code, filter }: { me: Me; code: str
         <PlanDetail
           me={me}
           plan={plan.data}
+          filter={filter}
           freshness={
             <Freshness
               updatedAt={plan.updatedAt}
@@ -171,7 +199,18 @@ function editPanelId(orderId: number): string {
 const CANCEL_OPENER_ID = 'ke-hoach-huy'
 const CANCEL_PANEL_ID = 'ke-hoach-huy-khoi'
 
-function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut; freshness: ReactNode }) {
+function PlanDetail({
+  me,
+  plan,
+  filter,
+  freshness,
+}: {
+  me: Me
+  plan: VesselPlanDetailOut
+  /** Bộ lọc của danh sách (`?trang-thai=`), giữ trên link sang kế hoạch khác. */
+  filter: PlanStatusFilter | undefined
+  freshness: ReactNode
+}) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const toast = useToast()
@@ -182,7 +221,11 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
   const overdue = computing && Number.isFinite(deadline) && deadline < now
   const block = isPlanHighlightable(plan.status) ? mapBlock(plan.items) : null
 
-  const showRecompute = canDo(me.permissions, 'recompute') && canRecomputePlan(plan.status)
+  const showRecompute = canDo(me.permissions, 'recompute') && canRecomputePlan(plan)
+  const replacement = isReplacement(plan)
+  const openReplacement = isOpenReplacement(plan)
+  const latest = plan.latest_replacement
+  const n = formatInteger(PLAN_JOB_LIMIT_SECONDS)
   const showCancel = canDo(me.permissions, 'cancel') && canCancelPlan(plan.status)
   const canEdit = canDo(me.permissions, 'retarget')
   const approve = approveAction(plan, me.permissions)
@@ -203,7 +246,7 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
   // Bản nháp "Sửa dòng": dòng không còn sửa được (kế hoạch hết chờ duyệt, dòng đã đổi) thì bỏ, trừ dòng
   // đang gửi; báo một câu.
   const drafts = usePlanDrafts()
-  const dropped = drafts.prune(plan.status, plan.items)
+  const dropped = drafts.prune(plan, plan.items)
   if (dropped.length > 0) {
     const codes = dropped.map((id) => plan.items.find((item) => item.id === id)?.code ?? `#${id}`)
     announce(t('vesselPlans.actions.retarget.dropped', { code: codes.join(', ') }))
@@ -302,11 +345,27 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
           <p data-slot="plan-visit" className="body font-medium text-ink">
             {t('vesselPlans.detail.visit', { visit: plan.visit_code })}
           </p>
+          {replacement && plan.supersedes_code !== null && (
+            <p data-slot="plan-replacement-of" className="body-sm text-slate">
+              <Trans
+                i18nKey="vesselPlans.replacement.supersedes"
+                values={{ code: plan.supersedes_code }}
+                components={{ link: <PlanLink code={plan.supersedes_code} slot="plan-supersedes-link" filter={filter} /> }}
+              />
+            </p>
+          )}
           {computing ? (
             <div data-slot="plan-computing" className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <Chip variant="in-progress">{t('vesselPlans.detail.computing')}</Chip>
-              <span data-slot="plan-computing-limit" className="body-sm text-slate">
-                {overdue ? t('vesselPlans.detail.computingOverdue') : t('vesselPlans.detail.computingLimit')}
+              <span data-slot="plan-computing-limit" className="body-sm text-pretty text-slate">
+                {!overdue
+                  ? t('vesselPlans.detail.computingLimit', { n })
+                  : replacement
+                    ? t('vesselPlans.detail.replacementComputingOverdue', {
+                        n,
+                        code: plan.supersedes_code ?? '',
+                      })
+                    : t('vesselPlans.detail.computingOverdue', { n })}
               </span>
             </div>
           ) : (
@@ -414,9 +473,63 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
         />
       )}
 
-      {plan.fallback_used && (
+      {hasOpenReplacement(plan) && plan.replacement_code !== null && (
+        <Banner variant="info" data-slot="plan-replacement-open" data-computing={latest?.status === 'COMPUTING' || undefined}>
+          <Trans
+            i18nKey={latest?.status === 'COMPUTING' ? 'vesselPlans.replacement.openComputing' : 'vesselPlans.replacement.open'}
+            values={{ code: plan.replacement_code }}
+            components={{ link: <PlanLink code={plan.replacement_code} slot="plan-replacement-link" filter={filter} inBanner /> }}
+          />
+        </Banner>
+      )}
+
+      {plan.status === 'SUPERSEDED' && latest?.status === 'APPROVED' && (
+        <Banner variant="info" data-slot="plan-superseded-by">
+          <Trans
+            i18nKey="vesselPlans.replacement.supersededBy"
+            values={{ code: latest.code }}
+            components={{ link: <PlanLink code={latest.code} slot="plan-superseded-by-link" filter={filter} inBanner /> }}
+          />
+        </Banner>
+      )}
+
+      {(plan.status === 'PENDING_APPROVAL' || plan.status === 'APPROVED') &&
+        latest?.status === 'CANCELLED' &&
+        latest.failure_code != null && (
+          <Banner variant="warning" data-slot="plan-latest-replacement-failed">
+            <Trans
+              i18nKey="vesselPlans.replacement.latestFailed"
+              values={{ code: latest.code, label: t(failureLabelKey(latest.failure_code)) }}
+              components={{ link: <PlanLink code={latest.code} slot="plan-latest-replacement-link" filter={filter} inBanner /> }}
+            />
+          </Banner>
+        )}
+
+      {openReplacement && plan.supersedes_code !== null && (
+        <Banner variant="info" data-slot="plan-replacement-note">
+          {t('vesselPlans.replacement.note', { code: plan.supersedes_code })}
+        </Banner>
+      )}
+
+      {plan.failure && (
+        <Banner variant="warning" data-slot="plan-replacement-failure" title={t(failureLabelKey(plan.failure.code))}>
+          <span data-slot="plan-replacement-failure-message">{plan.failure.message}</span>
+          {plan.supersedes_code !== null && (
+            <>
+              {' '}
+              <Trans
+                i18nKey="vesselPlans.replacement.failureBack"
+                values={{ code: plan.supersedes_code }}
+                components={{ link: <PlanLink code={plan.supersedes_code} slot="plan-replacement-back" filter={filter} inBanner /> }}
+              />
+            </>
+          )}
+        </Banner>
+      )}
+
+      {showFallbackBanner(plan) && (
         <Banner variant="info" data-slot="plan-fallback">
-          {t('vesselPlans.detail.fallback')}
+          {t('vesselPlans.detail.fallback', { n })}
         </Banner>
       )}
 
@@ -424,6 +537,7 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
 
       <ItemsTable
         planCode={plan.code}
+        planStatus={plan.status}
         items={plan.items}
         showRtg={showRtgColumn(plan.status, plan.items)}
         edit={
@@ -431,7 +545,7 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
             ? {
                 drafts,
                 locked: writing,
-                editable: (row) => canEditRow(plan.status, row),
+                editable: (row) => canEditRow(plan, row),
                 onToggle: toggleEdit,
                 onClose: closeEdit,
                 onDone: (orderId, text) => {
@@ -446,6 +560,38 @@ function PlanDetail({ me, plan, freshness }: { me: Me; plan: VesselPlanDetailOut
         }
       />
     </div>
+  )
+}
+
+/** Link mã kế hoạch (`font-mono`, gạch chân) tới chi tiết D3 của kế hoạch khác: kế hoạch cũ hay kế hoạch
+ *  thay thế; giữ bộ lọc của danh sách (`?trang-thai=`) để link về danh sách ở trang đó vẫn đúng bộ lọc.
+ *  Trong banner thì chữ cùng màu chữ của dải. `children` do `Trans` điền (mã kế hoạch). */
+function PlanLink({
+  code,
+  slot,
+  filter,
+  inBanner = false,
+  children,
+}: {
+  code: string
+  slot: string
+  filter: PlanStatusFilter | undefined
+  inBanner?: boolean
+  children?: ReactNode
+}) {
+  return (
+    <Link
+      to="/ke-hoach-tau/$code"
+      params={{ code }}
+      search={{ 'trang-thai': filter }}
+      data-slot={slot}
+      className={cn(
+        'mono-id rounded-sm underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2',
+        inBanner ? 'text-current' : 'text-ink',
+      )}
+    >
+      {children ?? code}
+    </Link>
   )
 }
 
@@ -515,11 +661,13 @@ interface ItemsTableEdit {
 
 function ItemsTable({
   planCode,
+  planStatus,
   items,
   showRtg,
   edit,
 }: {
   planCode: string
+  planStatus: VesselPlanDetailOut['status']
   items: readonly VesselPlanItemOut[]
   /** Có cột "RTG" (RTG nhận lệnh): ít nhất một dòng đã có RTG, hay kế hoạch đã duyệt. */
   showRtg: boolean
@@ -539,8 +687,15 @@ function ItemsTable({
       header: t('vesselPlans.items.columns.code'),
       className: 'whitespace-nowrap',
       cell: (row) => (
-        <span data-slot="item-code" className="mono-id text-ink">
-          {row.code}
+        <span className="flex flex-col">
+          <span data-slot="item-code" className="mono-id text-ink">
+            {row.code}
+          </span>
+          {row.replaces_code !== null && (
+            <span data-slot="item-replaces" className="body-sm text-slate">
+              {t('vesselPlans.items.replaces', { code: row.replaces_code })}
+            </span>
+          )}
         </span>
       ),
     },
@@ -559,16 +714,37 @@ function ItemsTable({
       id: 'target',
       header: t('vesselPlans.items.columns.target'),
       className: 'whitespace-nowrap',
-      cell: (row) =>
-        row.target ? (
-          <span data-slot="item-target" className="mono-id text-ink">
-            {row.target.code}
-          </span>
-        ) : (
+      cell: (row) => {
+        // Story 6.6 phần C: dòng chưa có ô đích mà có ô đề xuất hiện ô đề xuất kèm nhãn nhỏ: "đề xuất" (kế
+        // hoạch thay thế chưa duyệt, ô chưa giữ chỗ) hay "đề xuất không giữ được" (bị từ chối lúc duyệt).
+        // Dòng hay kế hoạch đã hủy/đã bị thay thì gạch ngang.
+        const display = itemTargetDisplay(row, planStatus)
+        if (display.kind === 'target') {
+          return (
+            <span data-slot="item-target" className="mono-id text-ink">
+              {display.code}
+            </span>
+          )
+        }
+        if (display.kind === 'proposed' || display.kind === 'refused') {
+          const refused = display.kind === 'refused'
+          return (
+            <span className="inline-flex items-baseline gap-1.5">
+              <span data-slot="item-proposed" className="mono-id">
+                {display.code}
+              </span>
+              <span data-slot={refused ? 'item-refused-label' : 'item-proposed-label'} className="label text-slate">
+                {t(refused ? 'vesselPlans.items.refused' : 'vesselPlans.items.proposed')}
+              </span>
+            </span>
+          )
+        }
+        return (
           <span data-slot="item-target" className="text-slate">
             {t('vesselPlans.dash')}
           </span>
-        ),
+        )
+      },
     },
     {
       id: 'source',

@@ -809,6 +809,48 @@ def run_refused(call: Any) -> DomainError:
     return caught.value
 
 
+@pytest.mark.usefixtures("rtg", "operator")
+def test_detail_reports_the_latest_replacement_in_any_status(voyage, actor, admin):
+    plan = pending_plan(voyage, 1)
+    assert detail(admin, plan)["latest_replacement"] is None
+
+    # Kế hoạch thay thế đang tạo gợi ý, rồi lỗi (quá hạn): hủy, có mã lý do.
+    change_schedule(actor, voyage, **later_cutoff(voyage))
+    failed = replacement_of(plan)
+    assert detail(admin, plan)["latest_replacement"] == {
+        "code": failed.code,
+        "status": "COMPUTING",
+        "failure_code": None,
+    }
+    apply_plan(failed, expire_job(failed))
+    assert detail(admin, plan)["latest_replacement"] == {
+        "code": failed.code,
+        "status": "CANCELLED",
+        "failure_code": "EXPIRED",
+    }
+
+    # Lịch đổi lần nữa: kế hoạch thay thế mới nhất là kế hoạch mới, chờ duyệt.
+    change_schedule(actor, voyage, **later_cutoff(voyage, 60))
+    replacement = proposed_replacement(plan, ("F7-5-1-1",))
+    assert replacement.code != failed.code
+    assert detail(admin, plan)["latest_replacement"] == {
+        "code": replacement.code,
+        "status": "PENDING_APPROVAL",
+        "failure_code": None,
+    }
+
+    # Duyệt: kế hoạch cũ SUPERSEDED, liên kết tới kế hoạch đã duyệt.
+    ok(approve(admin, replacement))
+    body = detail(admin, plan)
+    assert body["status"] == "SUPERSEDED"
+    assert body["latest_replacement"] == {
+        "code": replacement.code,
+        "status": "APPROVED",
+        "failure_code": None,
+    }
+    assert detail(admin, replacement)["latest_replacement"] is None
+
+
 def test_pending_approval_list_hides_a_plan_with_an_open_replacement(voyage, actor):
     plan = pending_plan(voyage, 1)
     assert [row.code for row in services.pending_approval_plans()] == [plan.code]
@@ -819,6 +861,9 @@ def test_pending_approval_list_hides_a_plan_with_an_open_replacement(voyage, act
     assert [row.code for row in services.pending_approval_plans()] == [
         replacement.code,
     ]
+    # D1 "Kế hoạch chờ duyệt" ghi kế hoạch cũ mà kế hoạch thay thế thay cho.
+    [item] = ok(client_for(Role.DISPATCHER_ADMIN).get(ATTENTION_URL))["plan_items"]
+    assert (item["code"], item["supersedes_code"]) == (replacement.code, plan.code)
 
 
 def test_replacement_rows_cannot_be_released_or_transitioned(voyage, actor):

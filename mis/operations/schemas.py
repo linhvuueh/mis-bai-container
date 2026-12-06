@@ -1178,6 +1178,19 @@ class VesselPlanFailureOut(Schema):
     )
 
 
+class VesselPlanLatestReplacementOut(Schema):
+    """Kế hoạch thay thế mới nhất của một kế hoạch (mọi trạng thái)."""
+
+    code: str = Field(description="Mã kế hoạch thay thế `KH-`.")
+    status: PlanStatus
+    failure_code: Literal["EXPIRED", "FAILED", "NO_RESULT"] | None = Field(
+        description=(
+            "Kế hoạch thay thế bị hủy vì bộ tối ưu không trả kết quả: mã lý do; "
+            "không có: null."
+        ),
+    )
+
+
 class VesselPlanDetailOut(VesselPlanRowOut):
     """Chi tiết kế hoạch tàu: phần đầu như dòng danh sách, kèm tóm tắt và các lệnh."""
 
@@ -1220,6 +1233,12 @@ class VesselPlanDetailOut(VesselPlanRowOut):
         description=(
             "Kế hoạch thay thế bị hủy vì bộ tối ưu không trả kết quả: mã và câu lý do; "
             "không có: null."
+        ),
+    )
+    latest_replacement: VesselPlanLatestReplacementOut | None = Field(
+        description=(
+            "Kế hoạch thay thế mới nhất của kế hoạch này (mọi trạng thái: đang mở, đã "
+            "duyệt, bị hủy); chưa từng có: null."
         ),
     )
 

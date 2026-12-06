@@ -677,12 +677,14 @@ class AlertAttentionItem:
 @dataclass(frozen=True, slots=True)
 class PlanAttentionItem:
     """Một kế hoạch tàu chờ duyệt cho D1 (story 6.2 phần A): mã `KH-`, mã chuyến, số
-    lệnh chưa hủy, lúc sửa gần nhất (vào `PENDING_APPROVAL`)."""
+    lệnh chưa hủy, lúc sửa gần nhất (vào `PENDING_APPROVAL`); `supersedes_code`: mã kế
+    hoạch cũ khi đây là kế hoạch thay thế (story 6.6), None với kế hoạch thường."""
 
     code: str
     visit_code: str
     order_count: int
     updated_at: datetime
+    supersedes_code: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -749,6 +751,7 @@ def list_lane_and_alert_attention(actor: Actor) -> LaneAndAlertAttention:
                 visit_code=plan.visit_code,
                 order_count=plan.order_count,
                 updated_at=plan.updated_at,
+                supersedes_code=plan.supersedes_code,
             )
             for plan in plans
         ],

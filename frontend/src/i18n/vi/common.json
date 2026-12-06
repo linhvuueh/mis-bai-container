@@ -452,7 +452,8 @@
       "LANE_ATTEMPT_OPEN": "Cho xe chờ ở làn",
       "LANE_ATTEMPT_DISMISS": "Bỏ xe khỏi danh sách chờ",
       "ALERT_OPEN": "Mở cảnh báo",
-      "ALERT_RESOLVE": "Gỡ cảnh báo"
+      "ALERT_RESOLVE": "Gỡ cảnh báo",
+      "VESSEL_PLAN_SUPERSEDE": "Thay kế hoạch tàu"
     },
     "objectTypes": {
       "User": "Tài khoản",
@@ -509,7 +510,13 @@
       "vessel_visit_id": "Id chuyến",
       "discharge_count": "Số lệnh dỡ",
       "load_count": "Số lệnh xếp",
-      "job_code": "Mã job tối ưu"
+      "job_code": "Mã job tối ưu",
+      "supersedes": "Thay cho kế hoạch",
+      "replacement": "Kế hoạch thay thế",
+      "replaces": "Thay cho lệnh",
+      "proposed_target": "Ô đề xuất",
+      "moved": "Lệnh chuyển sang kế hoạch thay thế",
+      "failure": "Lý do không có kết quả"
     },
     "laneFields": {
       "direction": "Chiều"
@@ -586,7 +593,8 @@
       "CHAIN_CREATED": "Đã tạo chuỗi đảo chuyển",
       "NOT_BURIED": "Container không còn bị đè",
       "ABOVE_HAS_ORDER": "Container phía trên đang có lệnh khác",
-      "PLAN_APPLIED": "Đã giữ ô cho kế hoạch tàu"
+      "PLAN_APPLIED": "Đã giữ ô cho kế hoạch tàu",
+      "REPLACEMENT_FAILED": "Kế hoạch thay thế không có kết quả, đã hủy"
     },
     "personalFields": {
       "name": "Họ tên",
@@ -962,14 +970,15 @@
       "headerLabel": "Thông tin kế hoạch",
       "visit": "Chuyến {{visit}}",
       "computing": "Đang tạo gợi ý vị trí…",
-      "computingLimit": "Tối đa 120 giây",
-      "fallback": "Bộ tối ưu không trả kết quả trong 120 giây. Kế hoạch dùng luật dự phòng.",
+      "computingLimit": "Tối đa {{n}} giây",
+      "fallback": "Bộ tối ưu không trả kết quả trong {{n}} giây. Kế hoạch dùng luật dự phòng.",
       "viewOnMap": "Xem trên sơ đồ bãi",
       "loading": "Đang tải kế hoạch…",
       "loadError": "Không tải được kế hoạch.",
       "notFound": "Không tìm thấy kế hoạch này.",
       "backToList": "Về danh sách kế hoạch tàu",
-      "computingOverdue": "Đã quá 120 giây, MIS đang áp dụng luật dự phòng…"
+      "computingOverdue": "Đã quá {{n}} giây, MIS đang áp dụng luật dự phòng…",
+      "replacementComputingOverdue": "Đã quá {{n}} giây; kế hoạch thay thế không dùng luật dự phòng — nếu bộ tối ưu không trả kết quả, kế hoạch này bị hủy và {{code}} giữ nguyên."
     },
     "summary": {
       "label": "Tóm tắt kế hoạch",
@@ -992,7 +1001,10 @@
         "rtg": "RTG",
         "issue": "Vấn đề"
       },
-      "empty": "Kế hoạch chưa có lệnh nào."
+      "empty": "Kế hoạch chưa có lệnh nào.",
+      "proposed": "đề xuất",
+      "replaces": "thay {{code}}",
+      "refused": "đề xuất không giữ được"
     },
     "actions": {
       "headerLabel": "Thao tác trên kế hoạch",
@@ -1036,7 +1048,9 @@
         "keep": "Giữ kế hoạch",
         "done": "Đã hủy kế hoạch {{code}}.",
         "gone": "Không tìm thấy kế hoạch này.",
-        "planChanged": "Kế hoạch đã đổi trạng thái."
+        "planChanged": "Kế hoạch đã đổi trạng thái.",
+        "replacementToo": "Kế hoạch thay thế {{code}} cũng bị hủy.",
+        "questionReplacement": "Hủy kế hoạch thay thế {{code}}? {{count}} lệnh đề xuất bị hủy; kế hoạch cũ {{old}} giữ nguyên."
       },
       "approve": {
         "submit": "Duyệt {{count}} lệnh",
@@ -1052,6 +1066,21 @@
         "none": "Chưa phát hành được lệnh nào; xem cảnh báo từng dòng.",
         "gone": "Không tìm thấy kế hoạch này."
       }
+    },
+    "replacement": {
+      "supersedes": "Kế hoạch thay thế cho <link>{{code}}</link>",
+      "listSupersedes": "Thay thế {{code}}",
+      "open": "Lịch tàu đã đổi: kế hoạch thay thế <link>{{code}}</link> đang chờ duyệt. Sửa dòng và tính lại bị khóa tới khi kế hoạch thay thế được duyệt hoặc hủy.",
+      "openComputing": "Lịch tàu đã đổi: kế hoạch thay thế <link>{{code}}</link> đang tạo gợi ý. Sửa dòng và tính lại bị khóa tới khi kế hoạch thay thế được duyệt hoặc hủy.",
+      "note": "Ô đề xuất chưa được giữ chỗ; khi duyệt, lệnh chưa bắt đầu của {{code}} bị hủy, ô được giữ theo thứ tự, dòng không giữ được ô ở lại chờ duyệt.",
+      "failureBack": "Kế hoạch cũ <link>{{code}}</link> giữ nguyên.",
+      "failures": {
+        "EXPIRED": "Bộ tối ưu quá hạn, không trả kết quả",
+        "FAILED": "Bộ tối ưu báo lỗi",
+        "NO_RESULT": "Không có gợi ý vị trí nào dùng được"
+      },
+      "supersededBy": "Đã được thay bằng <link>{{code}}</link>",
+      "latestFailed": "Kế hoạch thay thế <link>{{code}}</link> không có kết quả ({{label}}); kế hoạch này giữ nguyên."
     }
   },
   "vesselVisits": {
@@ -1483,7 +1512,12 @@
       "planListLabel": "Kế hoạch tàu chờ duyệt",
       "planOrders": "Số lệnh",
       "updatedAt": "Cập nhật lúc",
-      "viewPlan": "Xem kế hoạch"
+      "viewPlan": "Xem kế hoạch",
+      "planSupersedes": "Thay thế {{code}}",
+      "replacementGroup": "Kế hoạch thay thế không có kết quả",
+      "replacementListLabel": "Danh sách kế hoạch thay thế không có kết quả",
+      "replacementKept": "{{code}} giữ nguyên",
+      "replacementViewOld": "Xem kế hoạch cũ"
     }
   },
   "yardBlock": {

@@ -10,6 +10,7 @@ import type {
   AttentionKind,
   LaneAttemptKind,
   LaneAttentionItemOut,
+  ReplacementAttentionItemOut,
   SlotSchema,
 } from '../../src/client/types.gen.ts'
 import {
@@ -27,6 +28,7 @@ import {
   orderTitle,
   pendingLabel,
   planAttentionRows,
+  replacementAttentionRows,
   type Translate,
 } from '../../src/features/yard-overview/attention.ts'
 import { pendingButton, receiveQueue, type QueueSnapshot } from '../../src/features/work-orders/queue.ts'
@@ -234,12 +236,14 @@ describe('Ở làn cổng, Cảnh báo mở (story 5.5 phần B)', () => {
     assert.equal(alertAction(alertItem(2, 'HC_VIOLATION'), manager), 'open')
   })
 
-  test('cột trống chỉ khi cả bốn nhóm không có mục; chữ nhóm và hành động trong file dịch', () => {
-    assert.equal(attentionEmpty(0, 0, 0, 0), true)
-    assert.equal(attentionEmpty(0, 1, 0, 0), false)
-    assert.equal(attentionEmpty(0, 0, 1, 0), false)
-    assert.equal(attentionEmpty(2, 0, 0, 0), false)
-    assert.equal(attentionEmpty(0, 0, 0, 1), false)
+  test('cột trống chỉ khi cả năm nhóm không có mục; chữ nhóm và hành động trong file dịch', () => {
+    assert.equal(attentionEmpty(0, 0, 0, 0, 0), true)
+    assert.equal(attentionEmpty(0, 1, 0, 0, 0), false)
+    assert.equal(attentionEmpty(0, 0, 1, 0, 0), false)
+    assert.equal(attentionEmpty(2, 0, 0, 0, 0), false)
+    assert.equal(attentionEmpty(0, 0, 0, 1, 0), false)
+    // Story 6.6 phần C: chỉ có mục "Kế hoạch thay thế không có kết quả" thì cột không trống.
+    assert.equal(attentionEmpty(0, 0, 0, 0, 1), false)
     assert.deepEqual(
       ['laneGroup', 'alertGroup', 'openContainer', 'viewVisit', 'planGroup', 'viewPlan'].map((key) => t(`yardOverview.attention.${key}`)),
       ['Ở làn cổng', 'Cảnh báo mở', 'Mở container', 'Xem lượt xe', 'Kế hoạch chờ duyệt', 'Xem kế hoạch'],
@@ -248,8 +252,8 @@ describe('Ở làn cổng, Cảnh báo mở (story 5.5 phần B)', () => {
 
   test('"Kế hoạch chờ duyệt" (story 6.2 phần B): giữ thứ tự máy chủ, khóa dòng plan-{mã} không trùng nhóm khác', () => {
     const rows = planAttentionRows([
-      { code: 'KH-000003', visit_code: 'MSC ANNA / 245N', order_count: 12, updated_at: '2026-12-05T01:00:00Z' },
-      { code: 'KH-000007', visit_code: 'VAM CO / 1903N', order_count: 3, updated_at: '2026-12-05T02:00:00Z' },
+      { code: 'KH-000003', visit_code: 'MSC ANNA / 245N', order_count: 12, updated_at: '2026-12-05T01:00:00Z', supersedes_code: null },
+      { code: 'KH-000007', visit_code: 'VAM CO / 1903N', order_count: 3, updated_at: '2026-12-05T02:00:00Z', supersedes_code: 'KH-000002' },
     ])
     assert.deepEqual(
       rows.map((row) => [row.key, row.code, row.order_count]),
@@ -259,5 +263,44 @@ describe('Ở làn cổng, Cảnh báo mở (story 5.5 phần B)', () => {
       ],
     )
     assert.deepEqual(planAttentionRows([]), [])
+    assert.equal(t('yardOverview.attention.planSupersedes', { code: 'KH-000002' }), 'Thay thế KH-000002')
+  })
+
+  test('"Kế hoạch thay thế không có kết quả" (story 6.6 phần C): giữ thứ tự máy chủ, khóa dòng replacement-{mã}', () => {
+    const rows = replacementAttentionRows([
+      replacementItem('KH-000002', 'KH-000001', 'EXPIRED'),
+      replacementItem('KH-000009', 'KH-000004', 'NO_RESULT'),
+    ])
+    assert.deepEqual(
+      rows.map((row) => [row.key, row.code, row.supersedes_code, row.failure_code]),
+      [
+        ['replacement-KH-000002', 'KH-000002', 'KH-000001', 'EXPIRED'],
+        ['replacement-KH-000009', 'KH-000009', 'KH-000004', 'NO_RESULT'],
+      ],
+    )
+    // Không trùng khóa của "Kế hoạch chờ duyệt" cùng mã.
+    assert.notEqual(rows[0].key, planAttentionRows([{ ...rows[0], order_count: 1, supersedes_code: null }])[0].key)
+    assert.deepEqual(replacementAttentionRows([]), [])
+    assert.deepEqual(
+      ['replacementGroup', 'replacementViewOld'].map((key) => t(`yardOverview.attention.${key}`)),
+      ['Kế hoạch thay thế không có kết quả', 'Xem kế hoạch cũ'],
+    )
+    assert.equal(t('yardOverview.attention.replacementKept', { code: 'KH-000001' }), 'KH-000001 giữ nguyên')
   })
 })
+
+function replacementItem(
+  code: string,
+  supersedes: string,
+  failure: ReplacementAttentionItemOut['failure_code'],
+): ReplacementAttentionItemOut {
+  return {
+    code,
+    supersedes_code: supersedes,
+    vessel_visit_id: 7,
+    visit_code: 'MSC ANNA / 245N',
+    failure_code: failure,
+    message: 'Bộ tối ưu không trả kết quả; kế hoạch cũ giữ nguyên.',
+    updated_at: '2026-12-05T03:00:00Z',
+  }
+}

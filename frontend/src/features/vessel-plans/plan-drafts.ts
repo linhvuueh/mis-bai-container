@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react'
 
-import type { PlanStatus } from '@/client'
 import {
   adoptVersion,
   keepEditableDrafts,
@@ -8,6 +7,7 @@ import {
   updateDraft,
   type PlanActionRow,
   type PlanDraft,
+  type PlanLockInfo,
 } from '@/features/vessel-plans/rules'
 
 // Bản nháp "Sửa dòng" của D3 · Kế hoạch tàu (story 6.3 phần B): mỗi panel "Sửa dòng" đang mở là một bản
@@ -34,8 +34,8 @@ export interface PlanDrafts {
   /** Panel báo bắt đầu/thôi gửi. Tham chiếu không đổi giữa các lần render. */
   setPending: (orderId: number, pending: boolean) => void
   /** Gọi lúc render khi có dữ liệu kế hoạch mới: bỏ bản nháp của dòng không còn sửa được (trừ dòng đang
-   *  gửi). Trả id lệnh của các bản nháp vừa bỏ (màn báo người dùng). */
-  prune: (planStatus: PlanStatus, items: readonly (Pick<PlanActionRow, 'kind' | 'status'> & { id: number })[]) => number[]
+   *  gửi; `plan` gồm cả khóa của kế hoạch thay thế, `planLocked`). Trả id lệnh của các bản nháp vừa bỏ (màn báo người dùng). */
+  prune: (plan: PlanLockInfo, items: readonly (Pick<PlanActionRow, 'kind' | 'status'> & { id: number })[]) => number[]
 }
 
 export function usePlanDrafts(): PlanDrafts {
@@ -72,8 +72,8 @@ export function usePlanDrafts(): PlanDrafts {
     })
   }, [])
 
-  function prune(planStatus: PlanStatus, items: readonly (Pick<PlanActionRow, 'kind' | 'status'> & { id: number })[]) {
-    const kept = keepEditableDrafts(drafts, planStatus, items, pending)
+  function prune(plan: PlanLockInfo, items: readonly (Pick<PlanActionRow, 'kind' | 'status'> & { id: number })[]) {
+    const kept = keepEditableDrafts(drafts, plan, items, pending)
     if (kept === drafts) return []
     setDrafts(kept)
     return drafts.filter((draft) => !kept.includes(draft)).map((draft) => draft.orderId)

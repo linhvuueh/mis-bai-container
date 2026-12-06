@@ -7414,7 +7414,8 @@ class VesselPlanDetail(VesselPlanRow):
     thái kế hoạch không cho duyệt hay đang có kế hoạch thay thế mở; nút "Duyệt N lệnh"
     của D3, story 6.4). `replacement_code`: kế hoạch thay thế đang mở của kế hoạch này
     (story 6.6), None khi không có; `failure`: lý do job của kế hoạch thay thế không có
-    kết quả (None khi không có)."""
+    kết quả (None khi không có); `latest_replacement`: kế hoạch thay thế mới nhất của
+    kế hoạch này, mọi trạng thái (None khi chưa từng có)."""
 
     job_deadline: datetime | None
     fallback_used: bool
@@ -7424,6 +7425,17 @@ class VesselPlanDetail(VesselPlanRow):
     approve_count: int
     replacement_code: str | None
     failure: PlanFailure | None
+    latest_replacement: LatestReplacement | None
+
+
+@dataclass(frozen=True, slots=True)
+class LatestReplacement:
+    """Kế hoạch thay thế mới nhất của một kế hoạch (story 6.6 phần C): mã, trạng thái,
+    mã lý do khi bị hủy vì job không có kết quả (None khi không có)."""
+
+    code: str
+    status: plan_rules.PlanStatus
+    failure_code: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -7645,8 +7657,9 @@ def get_vessel_plan(code: str) -> VesselPlanDetail:
     - `items`: mọi lệnh chưa hủy theo thứ tự kế hoạch (`VesselListItem.id`).
     - `cancel_count`: số lệnh hủy kế hoạch lúc này sẽ hủy (`_cancel_count`).
     - `approve_count`: số dòng duyệt lúc này sẽ xét (`_approve_count`).
-    - `supersedes_code`, `replacement_code` (kế hoạch thay thế đang mở), `failure`
-      (story 6.6); mỗi dòng thêm `proposed_target` và `replaces_code`.
+    - `supersedes_code`, `replacement_code` (kế hoạch thay thế đang mở), `failure`,
+      `latest_replacement` (kế hoạch thay thế mới nhất, mọi trạng thái) (story 6.6);
+      mỗi dòng thêm `proposed_target` và `replaces_code`.
     """
     plan = _plan_by_code(code)
     orders = list(
@@ -7686,6 +7699,26 @@ def get_vessel_plan(code: str) -> VesselPlanDetail:
             if plan.failure
             else None
         ),
+        latest_replacement=_latest_replacement(plan),
+    )
+
+
+def _latest_replacement(plan: VesselPlan) -> LatestReplacement | None:
+    """Kế hoạch thay thế mới nhất (id lớn nhất) mà `supersedes` là `plan`, mọi trạng
+    thái; không có thì None. Một câu SQL."""
+    latest = (
+        VesselPlan.objects.filter(supersedes=plan)
+        .order_by("-pk")
+        .only("code", "status", "failure")
+        .first()
+    )
+    if latest is None:
+        return None
+    code = (latest.failure or {}).get("code")
+    return LatestReplacement(
+        code=latest.code,
+        status=plan_rules.PlanStatus(latest.status),
+        failure_code=str(code) if code else None,
     )
 
 

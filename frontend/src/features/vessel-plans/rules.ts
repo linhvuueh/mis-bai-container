@@ -6,6 +6,7 @@ import type {
   PlanStatus,
   SlotSchema,
   TargetSource,
+  VesselPlanFailureOut,
   VesselPlanIssueOut,
 } from '../../client/types.gen.ts'
 import type { ActionFailure } from '../work-orders/queue-actions.ts'
@@ -16,7 +17,9 @@ import type { ActionFailure } from '../work-orders/queue-actions.ts'
 // thêm luật của "Sửa dòng", bản nháp sửa dòng và số dòng thiếu lý do, "Yêu cầu tính lại", "Hủy kế
 // hoạch", cách xử lý lỗi của ba thao tác đó. Story 6.4 phần B thêm luật của "Duyệt N lệnh" / "Phát
 // hành N lệnh còn lại", câu kết quả duyệt và cột RTG; "Sửa dòng" mở thêm cho kế hoạch đã duyệt. Story 6.5
-// phần B thêm cách hiện cột "Vấn đề" của dòng bị giữ ("Bị giữ" kèm lý do). Không gọi API, không đọc i18n.
+// phần B thêm cách hiện cột "Vấn đề" của dòng bị giữ ("Bị giữ" kèm lý do). Story 6.6 phần C thêm luật của
+// kế hoạch thay thế (tàu đổi lịch): nhận biết, khóa trước thao tác máy chủ sẽ từ chối, banner dự phòng, ô
+// đề xuất, nhãn lỗi. Không gọi API, không đọc i18n.
 
 // ---------------------------------------------------------------------------------------
 // Bộ lọc trạng thái (`?trang-thai=`)
@@ -238,10 +241,11 @@ export interface PlanActionRow {
 
 /** "Sửa dòng" có ở dòng này: dòng dỡ còn chờ duyệt (chưa phát hành) của kế hoạch đang chờ duyệt hay đã
  *  duyệt (story 6.4: dòng ở lại sau khi duyệt được sửa rồi "Phát hành N lệnh còn lại"; máy chủ cũng chỉ
- *  nhận như vậy). */
-export function canEditRow(planStatus: PlanStatus, row: Pick<PlanActionRow, 'kind' | 'status'>): boolean {
+ *  nhận như vậy), và kế hoạch không bị khóa vì kế hoạch thay thế (`planLocked`, story 6.6). */
+export function canEditRow(plan: PlanLockInfo, row: Pick<PlanActionRow, 'kind' | 'status'>): boolean {
   return (
-    (planStatus === 'PENDING_APPROVAL' || planStatus === 'APPROVED') &&
+    (plan.status === 'PENDING_APPROVAL' || plan.status === 'APPROVED') &&
+    !planLocked(plan) &&
     row.kind === 'DISCHARGE' &&
     row.status === 'PENDING_APPROVAL'
   )
@@ -252,9 +256,10 @@ export function isRecomputeRow(row: PlanActionRow): boolean {
   return row.kind === 'DISCHARGE' && row.status === 'PENDING_APPROVAL' && row.target_source !== 'MANUAL'
 }
 
-/** Nút "Yêu cầu tính lại" hiện khi kế hoạch đang chờ duyệt. */
-export function canRecomputePlan(planStatus: PlanStatus): boolean {
-  return planStatus === 'PENDING_APPROVAL'
+/** Nút "Yêu cầu tính lại" hiện khi kế hoạch đang chờ duyệt và không bị khóa vì kế hoạch thay thế
+ *  (`planLocked`, story 6.6). */
+export function canRecomputePlan(plan: PlanLockInfo): boolean {
+  return plan.status === 'PENDING_APPROVAL' && !planLocked(plan)
 }
 
 /** Vì sao "Yêu cầu tính lại" chưa bấm được (`aria-disabled` kèm câu): không có dòng nào để tính lại
@@ -273,13 +278,35 @@ export function canCancelPlan(planStatus: PlanStatus): boolean {
   return planStatus === 'COMPUTING' || planStatus === 'PENDING_APPROVAL'
 }
 
+/** Các câu của panel "Hủy kế hoạch", đã dịch: câu hỏi thường, vế "kế hoạch thay thế cũng bị hủy", câu hỏi
+ *  khi hủy chính một kế hoạch thay thế đang mở. */
+export interface CancelQuestionWords {
+  question: (code: string, count: number) => string
+  replacement: (code: string) => string
+  openReplacement: (code: string, count: number, old: string) => string
+}
+
 /** Câu hỏi của panel "Hủy kế hoạch": "Hủy kế hoạch {{code}}? {{count}} lệnh sẽ bị hủy và các ô giữ chỗ
- *  được nhả." `count` là `cancel_count` của máy chủ (client không có `suspended_from` để tự đếm). */
+ *  được nhả." `count` là `cancel_count` của máy chủ (client không có `suspended_from` để tự đếm). Story 6.6:
+ *  - kế hoạch có kế hoạch thay thế đang mở (máy chủ hủy luôn kế hoạch thay thế) thì thêm vế "Kế hoạch thay
+ *    thế {{code}} cũng bị hủy.";
+ *  - hủy chính một kế hoạch thay thế đang mở (ô đề xuất chưa giữ chỗ, kế hoạch cũ chạy tiếp) thì câu riêng:
+ *    "Hủy kế hoạch thay thế {{code}}? {{count}} lệnh đề xuất bị hủy; kế hoạch cũ {{old}} giữ nguyên.". */
 export function cancelPlanQuestion(
-  plan: { code: string; cancel_count: number },
-  words: (code: string, count: number) => string,
+  plan: {
+    code: string
+    cancel_count: number
+    status: PlanStatus
+    supersedes_code: string | null
+    replacement_code: string | null
+  },
+  words: CancelQuestionWords,
 ): string {
-  return words(plan.code, plan.cancel_count)
+  if (plan.supersedes_code != null && isOpenReplacement(plan)) {
+    return words.openReplacement(plan.code, plan.cancel_count, plan.supersedes_code)
+  }
+  const question = words.question(plan.code, plan.cancel_count)
+  return plan.replacement_code === null ? question : `${question} ${words.replacement(plan.replacement_code)}`
 }
 
 // ---------------------------------------------------------------------------------------
@@ -353,6 +380,91 @@ export function issueDisplay(issue: VesselPlanIssueOut, heldLabel: string): Issu
 }
 
 // ---------------------------------------------------------------------------------------
+// Kế hoạch thay thế (story 6.6 phần C)
+// ---------------------------------------------------------------------------------------
+
+/** Phần của chi tiết kế hoạch mà luật khóa đọc: trạng thái, mã kế hoạch cũ mà kế hoạch này thay
+ *  (`supersedes_code`), mã kế hoạch thay thế đang mở của kế hoạch này (`replacement_code`). */
+export interface PlanLockInfo {
+  status: PlanStatus
+  supersedes_code: string | null
+  replacement_code: string | null
+}
+
+/** Kế hoạch thay thế (sinh khi tàu đổi lịch): có mã kế hoạch cũ mà nó thay. */
+export function isReplacement(plan: { supersedes_code: string | null }): boolean {
+  return plan.supersedes_code != null
+}
+
+/** Kế hoạch thay thế còn mở: đang tạo gợi ý hay chờ duyệt. Dòng của nó chỉ có ô đề xuất (chưa giữ chỗ),
+ *  máy chủ từ chối sửa dòng và tính lại; chỉ duyệt hay hủy. */
+export function isOpenReplacement(plan: Pick<PlanLockInfo, 'status' | 'supersedes_code'>): boolean {
+  return isReplacement(plan) && (plan.status === 'COMPUTING' || plan.status === 'PENDING_APPROVAL')
+}
+
+/** Kế hoạch cũ đang có kế hoạch thay thế mở: máy chủ từ chối sửa dòng, tính lại và duyệt (409) tới khi kế
+ *  hoạch thay thế được duyệt hay hủy. */
+export function hasOpenReplacement(plan: { replacement_code: string | null }): boolean {
+  return plan.replacement_code != null
+}
+
+/** Sửa dòng và tính lại bị khóa trước (không chờ máy chủ trả 409): kế hoạch thay thế đang mở, hay kế hoạch
+ *  cũ có kế hoạch thay thế mở. Duyệt dựa vào `approve_count` của máy chủ (0 trên kế hoạch cũ có kế hoạch
+ *  thay thế mở); hủy vẫn được trên cả hai. */
+export function planLocked(plan: PlanLockInfo): boolean {
+  return isOpenReplacement(plan) || hasOpenReplacement(plan)
+}
+
+/** Banner "dùng luật dự phòng" chỉ cho kế hoạch thường: kế hoạch thay thế không bao giờ dùng luật dự phòng
+ *  (job lỗi hay quá hạn thì kế hoạch thay thế bị hủy, kế hoạch cũ giữ nguyên). */
+export function showFallbackBanner(plan: { fallback_used: boolean; supersedes_code: string | null }): boolean {
+  return plan.fallback_used && !isReplacement(plan)
+}
+
+/** Hạn mặc định của job gợi ý vị trí theo lô (giây); mọi câu "120 giây" của D3 lấy số từ đây (`{{n}}`). */
+export const PLAN_JOB_LIMIT_SECONDS = 120
+
+export type ItemTargetDisplay =
+  | { kind: 'target'; code: string }
+  | { kind: 'proposed'; code: string }
+  | { kind: 'refused'; code: string }
+  | { kind: 'none' }
+
+/** Cột "Ô đích" của một dòng:
+ *  - `none` (gạch ngang): dòng đã hủy, hay kế hoạch đã hủy/đã bị thay (ô đề xuất không còn nghĩa gì);
+ *  - `target`: ô đích thật (đã giữ chỗ);
+ *  - `refused`: kế hoạch đã duyệt mà dòng còn ô đề xuất, không có ô đích (ô đề xuất không giữ được lúc duyệt;
+ *    chip vấn đề nói lý do);
+ *  - `proposed`: ô đề xuất của kế hoạch thay thế chưa duyệt (chưa giữ chỗ);
+ *  - còn lại `none`. */
+export function itemTargetDisplay(
+  row: { status: OrderStatus; target: Pick<SlotSchema, 'code'> | null; proposed_target: string | null },
+  planStatus: PlanStatus,
+): ItemTargetDisplay {
+  if (row.status === 'CANCELLED' || planStatus === 'CANCELLED' || planStatus === 'SUPERSEDED') return { kind: 'none' }
+  if (row.target) return { kind: 'target', code: row.target.code }
+  if (row.proposed_target) {
+    return planStatus === 'APPROVED' ? { kind: 'refused', code: row.proposed_target } : { kind: 'proposed', code: row.proposed_target }
+  }
+  return { kind: 'none' }
+}
+
+/** Mã lý do kế hoạch thay thế không có kết quả. */
+export type FailureCode = VesselPlanFailureOut['code']
+
+const FAILURE_LABEL_KEYS = {
+  EXPIRED: 'vesselPlans.replacement.failures.EXPIRED',
+  FAILED: 'vesselPlans.replacement.failures.FAILED',
+  NO_RESULT: 'vesselPlans.replacement.failures.NO_RESULT',
+} as const satisfies Record<FailureCode, string>
+
+/** Khóa dịch của nhãn lỗi kế hoạch thay thế không có kết quả: quá hạn, bộ tối ưu báo lỗi, không gợi ý nào
+ *  dùng được. Dùng ở banner lỗi của D3 và thẻ "Kế hoạch thay thế không có kết quả" của D1. */
+export function failureLabelKey(code: FailureCode): (typeof FAILURE_LABEL_KEYS)[FailureCode] {
+  return FAILURE_LABEL_KEYS[code]
+}
+
+// ---------------------------------------------------------------------------------------
 // Bản nháp sửa dòng
 // ---------------------------------------------------------------------------------------
 
@@ -396,18 +508,18 @@ export function adoptVersion(drafts: readonly PlanDraft[], orderId: number, vers
 }
 
 /** Bỏ các bản nháp của dòng không còn sửa được theo `canEditRow` (dòng đã rời kế hoạch, kế hoạch không còn
- *  chờ duyệt hay đã duyệt, lệnh đã đổi trạng thái, vd. vừa phát hành), trừ dòng đang gửi (phản hồi phải về
+ *  chờ duyệt hay đã duyệt, kế hoạch vừa có kế hoạch thay thế, lệnh đã đổi trạng thái, vd. vừa phát hành), trừ dòng đang gửi (phản hồi phải về
  *  tới panel). Bản nháp giữ lại không đổi (kể cả `version`). Không bỏ gì thì trả lại đúng mảng cũ. */
 export function keepEditableDrafts(
   drafts: readonly PlanDraft[],
-  planStatus: PlanStatus,
+  plan: PlanLockInfo,
   items: readonly (Pick<PlanActionRow, 'kind' | 'status'> & { id: number })[],
   pending: ReadonlySet<number>,
 ): readonly PlanDraft[] {
   const kept = drafts.filter((draft) => {
     if (pending.has(draft.orderId)) return true
     const row = items.find((item) => item.id === draft.orderId)
-    return row !== undefined && canEditRow(planStatus, row)
+    return row !== undefined && canEditRow(plan, row)
   })
   return kept.length === drafts.length ? drafts : kept
 }

@@ -56,7 +56,8 @@ import { formatInteger } from '@/lib/format'
 //   xác nhận (không phá hủy: dòng sửa tay giữ nguyên). `aria-disabled` kèm câu khi không có dòng nào để
 //   tính lại hay còn dòng đang sửa.
 // - "Hủy kế hoạch" (`CancelPlanPanel`, mở ngay dưới đầu trang): câu hỏi nêu mã và số lệnh bị hủy
-//   (`cancel_count`); ô lý do bắt buộc; [Hủy kế hoạch] (nút ngoại lệ, `aria-disabled` kèm "Cần lý do để
+//   (`cancel_count`; kế hoạch có kế hoạch thay thế đang mở thêm "Kế hoạch thay thế … cũng bị hủy.", hủy
+//   chính kế hoạch thay thế đang mở thì câu riêng, story 6.6); ô lý do bắt buộc; [Hủy kế hoạch] (nút ngoại lệ, `aria-disabled` kèm "Cần lý do để
 //   hủy") [Giữ kế hoạch]; gửi POST …/cancel `{reason}`.
 // - "Duyệt N lệnh" / "Phát hành N lệnh còn lại" (`ApproveAction`, story 6.4 phần B): một lần bấm gửi POST
 //   …/approve (không body), không hỏi xác nhận (hành động chính của màn; UX-DR34 chỉ xác nhận thao tác phá
@@ -523,9 +524,12 @@ export function CancelPlanPanel({
     panel.submit({ reason: panel.reason.trim() })
   }
 
-  const question = cancelPlanQuestion(plan, (planCode, count) =>
-    t('vesselPlans.actions.cancel.question', { code: planCode, count: formatInteger(count) }),
-  )
+  const question = cancelPlanQuestion(plan, {
+    question: (planCode, count) => t('vesselPlans.actions.cancel.question', { code: planCode, count: formatInteger(count) }),
+    replacement: (replacementCode) => t('vesselPlans.actions.cancel.replacementToo', { code: replacementCode }),
+    openReplacement: (planCode, count, old) =>
+      t('vesselPlans.actions.cancel.questionReplacement', { code: planCode, count: formatInteger(count), old }),
+  })
 
   return (
     <PanelFrame id={id} kind="cancel" slot="plan-action-panel" heading={question} pending={busy} onClose={onClose}>
