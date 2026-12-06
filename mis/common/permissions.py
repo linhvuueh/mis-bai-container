@@ -64,6 +64,11 @@ PERMISSIONS: dict[str, Rule] = {
     "lock_account": frozenset({Role.DISPATCHER_ADMIN}),
     "unlock_account": frozenset({Role.DISPATCHER_ADMIN}),
     "reset_account_password": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-28 (PRD §6; story 7.1 phần A): xem, cấp, thu hồi API key cho hệ thống ngoài
+    # (màn D12); chỉ Điều độ/Quản trị.
+    "list_api_keys": frozenset({Role.DISPATCHER_ADMIN}),
+    "issue_api_key": frozenset({Role.DISPATCHER_ADMIN}),
+    "revoke_api_key": frozenset({Role.DISPATCHER_ADMIN}),
     # FR-02 (PRD §6): xem cấu hình bãi (Điều độ/Quản trị, Quản lý); nạp cấu hình mặc
     # định và sửa bố cục block chỉ Điều độ/Quản trị.
     "list_blocks": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),

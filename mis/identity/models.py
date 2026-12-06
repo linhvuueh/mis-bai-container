@@ -3,6 +3,8 @@ from django.db.models import PROTECT
 from django.db.models import BooleanField
 from django.db.models import CharField
 from django.db.models import CheckConstraint
+from django.db.models import DateTimeField
+from django.db.models import ForeignKey
 from django.db.models import Model
 from django.db.models import OneToOneField
 from django.db.models import PositiveIntegerField
@@ -11,6 +13,7 @@ from django.db.models import UniqueConstraint
 from django.utils.translation import gettext_lazy as _
 
 from mis.common.roles import Role
+from mis.common.scopes import ExtScope
 
 
 class Company(Model):
@@ -89,3 +92,58 @@ class User(AbstractUser):
                 name="identity_user_company_iff_customer",
             ),
         ]
+
+
+# Tên ràng buộc "mỗi phạm vi tối đa một key đang hoạt động"; services đọc tên này khi
+# hai lần cấp đồng thời cùng qua bước kiểm (409, không 500).
+API_KEY_ONE_ACTIVE_PER_SCOPE = "identity_apikey_one_active_per_scope"
+
+
+class ApiKey(Model):
+    """API key của một hệ thống ngoài (AD-16, FR-28; story 7.1).
+
+    Chỉ lưu SHA-256 của chuỗi key (`digest`); chuỗi key chỉ trả một lần lúc cấp. Mỗi key
+    đúng một phạm vi; mỗi phạm vi tối đa một key chưa thu hồi (CSDL giữ). Luật sinh key,
+    băm, định dạng ở `identity/rules/api_keys.py`.
+    """
+
+    scope = CharField("Phạm vi", max_length=16, choices=ExtScope.choices())
+    # Phần đầu công khai của chuỗi key (12 ký tự, `mis_…`), để nhận diện key.
+    prefix = CharField("Tiền tố", max_length=16)
+    digest = CharField("Bản băm SHA-256", max_length=64, unique=True)
+    created_by = ForeignKey(
+        User,
+        verbose_name="Người cấp",
+        on_delete=PROTECT,
+        related_name="+",
+    )
+    created_at = DateTimeField("Thời điểm cấp", auto_now_add=True)
+    revoked_at = DateTimeField("Thời điểm thu hồi", null=True, blank=True)
+    revoked_by = ForeignKey(
+        User,
+        verbose_name="Người thu hồi",
+        on_delete=PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # Lần dùng cuối, cập nhật tối đa mỗi 60 giây cho mỗi key (`resolve_api_key`).
+    last_used_at = DateTimeField("Lần dùng cuối", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "API key"
+        verbose_name_plural = "API key"
+        constraints = [
+            CheckConstraint(
+                condition=Q(scope__in=[scope.value for scope in ExtScope]),
+                name="identity_apikey_scope_valid",
+            ),
+            UniqueConstraint(
+                fields=["scope"],
+                condition=Q(revoked_at__isnull=True),
+                name=API_KEY_ONE_ACTIVE_PER_SCOPE,
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.scope} {self.prefix}…"

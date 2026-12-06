@@ -40,3 +40,13 @@ def user_actor(user: Any) -> Actor:
     `identity`).
     """
     return Actor(kind=ActorKind.USER, id=user.pk, label=user.get_username())
+
+
+def api_key_actor(resolved: Any) -> Actor:
+    """Tác nhân API_KEY của API ngoài (story 7.1), dựng từ `request.auth` (một
+    `mis.common.ext.ResolvedApiKey`): id của key, nhãn là phạm vi (`optimizer`, `ai`,
+    `unity`). Mọi ghi từ API ngoài dùng tác nhân này.
+
+    Đọc `id` và `scope` theo kiểu duck typing để module này vẫn không import django.
+    """
+    return Actor(kind=ActorKind.API_KEY, id=resolved.id, label=str(resolved.scope))

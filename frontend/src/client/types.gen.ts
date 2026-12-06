@@ -353,6 +353,129 @@ export type AlertResolveIn = {
 };
 
 /**
+ * ApiKeyCreatorOut
+ */
+export type ApiKeyCreatorOut = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Username
+     */
+    username: string;
+};
+
+/**
+ * ApiKeyIssueIn
+ */
+export type ApiKeyIssueIn = {
+    /**
+     * Hệ thống được cấp key: optimizer (bộ tối ưu MIP), ai, unity. Mỗi phạm vi tối đa một key đang hoạt động.
+     */
+    scope: ExtScope;
+};
+
+/**
+ * ApiKeyIssuedOut
+ */
+export type ApiKeyIssuedOut = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Người cấp key.
+     */
+    created_by: ApiKeyCreatorOut;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Key
+     *
+     * Chuỗi key, chỉ có ở phản hồi đầu tiên (máy chủ chỉ lưu bản băm, không lấy lại được). Phản hồi gửi lại cùng Idempotency-Key có null. Hệ thống ngoài gửi key trong header `Authorization: Bearer <key>`.
+     */
+    key: string | null;
+    /**
+     * Last Used At
+     *
+     * Lần cuối key được dùng gọi API ngoài (cập nhật tối đa mỗi 60 giây); null nếu chưa dùng.
+     */
+    last_used_at: string | null;
+    /**
+     * Prefix
+     *
+     * 12 ký tự đầu của chuỗi key (`mis_…`), để nhận diện key.
+     */
+    prefix: string;
+    /**
+     * Replayed
+     *
+     * true nếu đây là phản hồi đã lưu của một lần gửi trước cùng Idempotency-Key (không cấp key lần nữa).
+     */
+    replayed: boolean;
+    /**
+     * Revoked At
+     *
+     * Thời điểm thu hồi; null nếu chưa.
+     */
+    revoked_at: string | null;
+    scope: ExtScope;
+    /**
+     * ACTIVE hoặc REVOKED (đã thu hồi).
+     */
+    status: ApiKeyStatus;
+};
+
+/**
+ * ApiKeyOut
+ */
+export type ApiKeyOut = {
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Người cấp key.
+     */
+    created_by: ApiKeyCreatorOut;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Last Used At
+     *
+     * Lần cuối key được dùng gọi API ngoài (cập nhật tối đa mỗi 60 giây); null nếu chưa dùng.
+     */
+    last_used_at: string | null;
+    /**
+     * Prefix
+     *
+     * 12 ký tự đầu của chuỗi key (`mis_…`), để nhận diện key.
+     */
+    prefix: string;
+    /**
+     * Revoked At
+     *
+     * Thời điểm thu hồi; null nếu chưa.
+     */
+    revoked_at: string | null;
+    scope: ExtScope;
+    /**
+     * ACTIVE hoặc REVOKED (đã thu hồi).
+     */
+    status: ApiKeyStatus;
+};
+
+/**
+ * ApiKeyStatus
+ */
+export type ApiKeyStatus = 'ACTIVE' | 'REVOKED';
+
+/**
  * AttentionAction
  *
  * Hành động duy nhất của một mục "Cần xử lý" (UX-DR52 `[GIẢ ĐỊNH]`).
@@ -2050,6 +2173,11 @@ export type EventKind = 'PLACE' | 'MOVE' | 'REMOVE' | 'GATE_IN' | 'GATE_OUT';
  * Nơi container rời cảng (chỉ có khi DEPARTED).
  */
 export type ExitVia = 'VESSEL' | 'GATE';
+
+/**
+ * ExtScope
+ */
+export type ExtScope = 'optimizer' | 'ai' | 'unity';
 
 /**
  * GateInConfirmIn
@@ -6479,6 +6607,77 @@ export type UnlockAccountResponses = {
 };
 
 export type UnlockAccountResponse = UnlockAccountResponses[keyof UnlockAccountResponses];
+
+export type ListApiKeysData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/api-keys';
+};
+
+export type ListApiKeysResponses = {
+    /**
+     * Response
+     *
+     * OK
+     */
+    200: Array<ApiKeyOut>;
+};
+
+export type ListApiKeysResponse = ListApiKeysResponses[keyof ListApiKeysResponses];
+
+export type IssueApiKeyData = {
+    body: ApiKeyIssueIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/api-keys';
+};
+
+export type IssueApiKeyResponses = {
+    /**
+     * Created
+     */
+    201: ApiKeyIssuedOut;
+};
+
+export type IssueApiKeyResponse = IssueApiKeyResponses[keyof IssueApiKeyResponses];
+
+export type RevokeApiKeyData = {
+    body?: never;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Api Key Id
+         */
+        api_key_id: number;
+    };
+    query?: never;
+    url: '/api/api-keys/{api_key_id}/revoke';
+};
+
+export type RevokeApiKeyResponses = {
+    /**
+     * OK
+     */
+    200: ApiKeyOut;
+};
+
+export type RevokeApiKeyResponse = RevokeApiKeyResponses[keyof RevokeApiKeyResponses];
 
 export type ListLaneAndAlertAttentionData = {
     body?: never;

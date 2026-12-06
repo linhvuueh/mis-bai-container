@@ -292,11 +292,14 @@ def error_body(
     message: str | None = None,
     fields: dict[str, list[str]] | None = None,
     hc_violations: list[dict[str, str]] | None = None,
+    retry_after_s: int | None = None,
 ) -> dict:
     """Body lỗi chung. `fields`: tên trường -> các thông điệp lỗi của trường đó.
 
     `hc_violations` (story 2.5): các vi phạm ràng buộc cứng `{code, message}` theo đúng
     thứ tự nhân HC trả; body chỉ có khóa `hc_violations` khi danh sách có phần tử.
+    `retry_after_s` (story 7.1, 429 `RATE_LIMITED` của API ngoài): số giây nguyên phải
+    chờ trước khi gửi lại; body chỉ có khóa này khi giá trị khác None.
     """
     body: dict[str, Any] = {
         "code": code.value,
@@ -305,6 +308,8 @@ def error_body(
     }
     if hc_violations:
         body["hc_violations"] = [dict(violation) for violation in hc_violations]
+    if retry_after_s is not None:
+        body["retry_after_s"] = retry_after_s
     return body
 
 
@@ -312,7 +317,9 @@ class DomainError(Exception):
     """Service từ chối thao tác: không ghi gì, API trả 4xx theo `ERROR_STATUS[code]`.
 
     `hc_violations`: danh sách `{code, message}` (mã HC và câu tiếng Việt) của 409
-    `HC_VIOLATION`; rỗng với lỗi khác.
+    `HC_VIOLATION`; rỗng với lỗi khác. `retry_after_s`: số giây phải chờ của 429
+    `RATE_LIMITED` (body có khóa `retry_after_s`, handler đặt header `Retry-After`);
+    None với lỗi khác.
     """
 
     def __init__(
@@ -321,11 +328,13 @@ class DomainError(Exception):
         message: str | None = None,
         fields: dict[str, list[str]] | None = None,
         hc_violations: list[dict[str, str]] | None = None,
+        retry_after_s: int | None = None,
     ) -> None:
         self.code = code
         self.message = message if message is not None else ERROR_MESSAGES[code]
         self.fields = fields or {}
         self.hc_violations = list(hc_violations or [])
+        self.retry_after_s = retry_after_s
         super().__init__(self.message)
 
     @property
@@ -333,7 +342,13 @@ class DomainError(Exception):
         return ERROR_STATUS[self.code]
 
     def body(self) -> dict:
-        return error_body(self.code, self.message, self.fields, self.hc_violations)
+        return error_body(
+            self.code,
+            self.message,
+            self.fields,
+            self.hc_violations,
+            self.retry_after_s,
+        )
 
 
 def _field_name(loc: tuple | list) -> str:
@@ -417,7 +432,11 @@ def register_error_handlers(api: NinjaAPI) -> None:
         return api.create_response(request, error_body(code), status=ERROR_STATUS[code])
 
     def on_domain_error(request: HttpRequest, exc: DomainError) -> HttpResponse:
-        return api.create_response(request, exc.body(), status=exc.status)
+        response = api.create_response(request, exc.body(), status=exc.status)
+        if exc.retry_after_s is not None:
+            # 429 RATE_LIMITED: client HTTP chuẩn đọc header, client của nhóm đọc body.
+            response["Retry-After"] = str(exc.retry_after_s)
+        return response
 
     def on_validation_error(
         request: HttpRequest,

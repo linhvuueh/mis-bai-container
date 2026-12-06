@@ -97,13 +97,18 @@ def register_permission_matrix(api: NinjaAPI) -> None:
     api.add_decorator(_tag_operation_id, mode="view")
 
 
-def _operation_of(run: Callable[..., Any]) -> Operation:
-    """Operation sở hữu `run` (decorator mode "view" nhận `operation.run`)."""
+def operation_of(
+    run: Callable[..., Any],
+    owner: str = "register_permission_matrix",
+) -> Operation:
+    """Operation sở hữu `run` (decorator mode "view" nhận `operation.run`). `owner` là
+    tên hàm đăng ký decorator, để nêu trong lỗi cấu hình (API ngoài dùng chung hàm này,
+    `mis/common/ext.py`)."""
     operation = getattr(inspect.unwrap(run), "__self__", None)
     if not isinstance(operation, Operation):
         msg = (
-            "register_permission_matrix: không tìm thấy Operation của Ninja sau các "
-            "decorator; decorator mode 'view' khác cần dùng functools.wraps."
+            f"{owner}: không tìm thấy Operation của Ninja sau các decorator; decorator "
+            "mode 'view' khác cần dùng functools.wraps."
         )
         raise ConfigError(msg)
     return operation
@@ -145,7 +150,7 @@ def _check_operation(operation: Operation) -> str:
 
 
 def _tag_operation_id(run: Callable[..., Any]) -> Callable[..., Any]:
-    operation_id = _check_operation(_operation_of(run))
+    operation_id = _check_operation(operation_of(run))
 
     if inspect.iscoroutinefunction(run):
 

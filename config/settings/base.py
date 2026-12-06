@@ -378,6 +378,11 @@ MIS_TRANSACTION_MAX_DAYS_AHEAD = 30
 MIS_JOB_DEADLINE_SINGLE_SECONDS = 5
 MIS_JOB_DEADLINE_RESHUFFLE_SECONDS = 5
 MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS = 120
+# Giới hạn tần suất của API ngoài /api/ext/v1 theo phạm vi của API key (AD-16; story 7.1;
+# mis/common/ext.py): (số request, cửa sổ giây), cửa sổ cố định, đếm riêng cho mỗi key
+# (không theo IP). Vượt thì 429 RATE_LIMITED kèm `retry_after_s` và header Retry-After.
+# [GIẢ ĐỊNH: đề xuất trong hợp đồng EXT/V1, cần chốt với nhóm.]
+MIS_EXT_RATE_LIMITS = {"optimizer": (10, 1), "ai": (2, 1), "unity": (2, 1)}
 # Ca làm việc (story 4.1, mis/common/rules/shifts.py): ca ngày từ MIS_DAY_SHIFT_START
 # tới MIS_NIGHT_SHIFT_START, ca đêm từ MIS_NIGHT_SHIFT_START tới MIS_DAY_SHIFT_START hôm
 # sau, theo giờ địa phương MIS_TIME_ZONE (CSDL và API vẫn lưu, trả UTC: TIME_ZONE ở

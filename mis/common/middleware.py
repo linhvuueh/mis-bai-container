@@ -27,6 +27,15 @@ if TYPE_CHECKING:
     from django.http import HttpResponse
 
 API_PREFIX = "/api/"
+# API ngoài cho hệ thống của nhóm (story 7.1): xác thực bằng API key, không dùng phiên
+# đăng nhập. Hai middleware phiên dưới đây bỏ qua tiền tố này, để cookie phiên lọt vào
+# (vd. thử API trong trình duyệt đang đăng nhập) không làm đổi kết quả.
+EXT_API_PREFIX = "/api/ext/"
+
+
+def is_ext_api_request(request: HttpRequest) -> bool:
+    return request.path_info.startswith(EXT_API_PREFIX)
+
 
 # AD-17: request tự cập nhật của SPA (poll) gửi header này; nó không tính là hoạt động.
 POLL_HEADER = "X-MIS-Poll"
@@ -74,9 +83,11 @@ class SessionActivityMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponse:
         poll = False
         # Chỉ nạp phiên khi có cookie phiên: request ẩn danh (vd. /api/meta trước khi
-        # đăng nhập) không chạm vào phiên.
+        # đăng nhập) không chạm vào phiên. API ngoài không dùng phiên: không đo, không
+        # gia hạn, không kết thúc phiên.
         if (
-            settings.SESSION_COOKIE_NAME in request.COOKIES
+            not is_ext_api_request(request)
+            and settings.SESSION_COOKIE_NAME in request.COOKIES
             and request.user.is_authenticated
         ):
             now = timezone.now()
@@ -132,8 +143,9 @@ def is_allowed_during_password_change(method: str, path: str) -> bool:
 class PasswordChangeRequiredMiddleware:
     """Chặn API của tài khoản còn cờ `must_change_password` (AD-17, FR-23).
 
-    Đặt sau AuthenticationMiddleware. Chỉ xét đường dẫn dưới /api/; trang admin và file
-    tĩnh không bị chặn. Phản hồi cùng dạng lỗi chung với Ninja.
+    Đặt sau AuthenticationMiddleware. Chỉ xét đường dẫn dưới /api/, trừ API ngoài
+    /api/ext/ (xác thực bằng API key); trang admin và file tĩnh không bị chặn. Phản hồi
+    cùng dạng lỗi chung với Ninja.
     """
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
@@ -148,7 +160,7 @@ class PasswordChangeRequiredMiddleware:
     @staticmethod
     def _blocks(request: HttpRequest) -> bool:
         path = request.path_info
-        if not path.startswith(API_PREFIX):
+        if not path.startswith(API_PREFIX) or is_ext_api_request(request):
             return False
         # Xét danh sách trước để API được phép (vd. /api/meta công khai) không phải nạp
         # phiên và user.

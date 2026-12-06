@@ -1,0 +1,136 @@
+{
+  "components": {
+    "schemas": {
+      "ExtPingOut": {
+        "description": "Kết quả kiểm kết nối của API ngoài (story 7.1).",
+        "properties": {
+          "key_prefix": {
+            "description": "12 ký tự đầu của key vừa dùng.",
+            "title": "Key Prefix",
+            "type": "string"
+          },
+          "scope": {
+            "description": "Phạm vi của key vừa dùng (optimizer, ai, unity).",
+            "title": "Scope",
+            "type": "string"
+          },
+          "server_time": {
+            "description": "Giờ máy chủ MIS (UTC).",
+            "format": "date-time",
+            "title": "Server Time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "key_prefix",
+          "server_time"
+        ],
+        "title": "ExtPingOut",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "ApiKeyAuth": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "",
+    "title": "MIS API ngoài",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/ext/v1/ai/ping": {
+      "get": {
+        "description": "Kiểm kết nối bằng key `ai`: trả phạm vi, prefix của key, giờ máy chủ.",
+        "operationId": "ping_ai",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtPingOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Ping Ai",
+        "tags": [
+          "ai"
+        ],
+        "x-mis-key-scope": "ai"
+      }
+    },
+    "/api/ext/v1/optimizer/ping": {
+      "get": {
+        "description": "Kiểm kết nối bằng key `optimizer`: trả phạm vi, prefix của key, giờ máy chủ.",
+        "operationId": "ping_optimizer",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtPingOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Ping Optimizer",
+        "tags": [
+          "optimizer"
+        ],
+        "x-mis-key-scope": "optimizer"
+      }
+    },
+    "/api/ext/v1/unity/ping": {
+      "get": {
+        "description": "Kiểm kết nối bằng key `unity`: trả phạm vi, prefix của key, giờ máy chủ.",
+        "operationId": "ping_unity",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtPingOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Ping Unity",
+        "tags": [
+          "unity"
+        ],
+        "x-mis-key-scope": "unity"
+      }
+    }
+  },
+  "servers": []
+}

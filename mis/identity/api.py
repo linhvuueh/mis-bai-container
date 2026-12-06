@@ -30,6 +30,10 @@ from mis.identity.schemas import AccountPageOut
 from mis.identity.schemas import AccountPasswordResetOut
 from mis.identity.schemas import AccountReasonIn
 from mis.identity.schemas import AccountUpdateIn
+from mis.identity.schemas import ApiKeyIdPath
+from mis.identity.schemas import ApiKeyIssuedOut
+from mis.identity.schemas import ApiKeyIssueIn
+from mis.identity.schemas import ApiKeyOut
 from mis.identity.schemas import InitialPasswordIn
 
 if TYPE_CHECKING:
@@ -272,4 +276,95 @@ def reset_account_password(
         account_id,
     )
     _logout_if_own_account(request, account_id, reply)
+    return Status(reply.status, reply.body)
+
+
+# ---------------------------------------------------------------------------
+# API key cho hệ thống ngoài (FR-28; story 7.1). Chỉ Điều độ/Quản trị (ma trận quyền).
+# Cấp và thu hồi bắt buộc header `Idempotency-Key` (AD-26).
+# ---------------------------------------------------------------------------
+
+# `target` của Idempotency-Key khi cấp key: chưa có id key.
+NEW_API_KEY_TARGET = 0
+
+
+def _api_key_body(api_key: services.ApiKeyView) -> dict[str, Any]:
+    """Body JSON của `ApiKeyOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return ApiKeyOut.model_validate(api_key).model_dump(mode="json")
+
+
+def _issued_body(api_key: services.IssuedApiKey) -> dict[str, Any]:
+    return {**_api_key_body(api_key), "key": api_key.key, "replayed": False}
+
+
+def _issued_replay_body(api_key: services.IssuedApiKey) -> dict[str, Any]:
+    """Phản hồi lưu cho lần gửi lại: không có chuỗi key (CSDL chỉ giữ bản băm)."""
+    return {**_api_key_body(api_key), "key": None, "replayed": True}
+
+
+@router.get(
+    "/api-keys",
+    response=list[ApiKeyOut],
+    operation_id="list_api_keys",
+    tags=["api-keys"],
+)
+def list_api_keys(request):
+    """Mọi API key (cả đã thu hồi), mới cấp trước. Không có chuỗi key."""
+    return services.list_api_keys()
+
+
+@router.post(
+    "/api-keys",
+    response={HTTPStatus.CREATED: ApiKeyIssuedOut},
+    operation_id="issue_api_key",
+    tags=["api-keys"],
+)
+def issue_api_key(
+    request,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: ApiKeyIssueIn,
+):
+    """Cấp key cho một hệ thống (optimizer, ai, unity); trả 201 kèm chuỗi key đúng một
+    lần. Phạm vi đã có key đang hoạt động: 409 INVALID_TRANSITION (thu hồi key hiện tại
+    trước). Gửi lại cùng Idempotency-Key: phản hồi đã lưu, `key` null."""
+    reply = services.issue_api_key.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=NEW_API_KEY_TARGET,
+            body=_issued_body,
+            replay_body=_issued_replay_body,
+            status=HTTPStatus.CREATED,
+        ),
+        user_actor(request.user),
+        payload.scope,
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/api-keys/{api_key_id}/revoke",
+    response=ApiKeyOut,
+    operation_id="revoke_api_key",
+    tags=["api-keys"],
+)
+def revoke_api_key(
+    request,
+    api_key_id: ApiKeyIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """Thu hồi key: request API ngoài kế tiếp dùng key này nhận 401. Đã thu hồi: 409
+    INVALID_TRANSITION. Không có key: 404."""
+    reply = services.revoke_api_key.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            None,
+            target=api_key_id,
+            body=_api_key_body,
+        ),
+        user_actor(request.user),
+        api_key_id,
+    )
     return Status(reply.status, reply.body)

@@ -5,7 +5,8 @@
 #   bash scripts/check.sh backend    migration, import-linter (AD-2, AD-4), pytest (gồm AD-29)
 #   bash scripts/check.sh frontend   tsc 6.0.x, ESLint (gồm AD-27), test đơn vị, build, route tree,
 #                                    tự kiểm luật three
-#   bash scripts/check.sh client     schema OpenAPI và src/client đã commit khớp backend
+#   bash scripts/check.sh client     schema OpenAPI (nội bộ, và snapshot API ngoài ext-v1.json) và
+#                                    src/client đã commit khớp backend
 #   bash scripts/check.sh e2e        dọn lệnh tác nghiệp của container e2e
 #                                    (reset_e2e_work_orders), tạo lại tài khoản e2e
 #                                    (reset_e2e_accounts), dọn thiết bị,
@@ -147,9 +148,11 @@ check_frontend() {
 check_client() {
   ensure_node_modules
 
-  step "Client 1/3: xuất schema OpenAPI từ backend vào frontend/openapi/internal.json"
+  step "Client 1/3: xuất schema OpenAPI từ backend vào frontend/openapi/internal.json và ext-v1.json (snapshot hợp đồng API ngoài, không sinh client)"
   dc run --rm -T django python manage.py export_openapi_schema --api config.api.api --indent 2 --sorted --output frontend/openapi/internal.json ||
     fail "Không xuất được schema OpenAPI."
+  dc run --rm -T django python manage.py export_openapi_schema --api config.api_ext.ext_api --indent 2 --sorted --output frontend/openapi/ext-v1.json ||
+    fail "Không xuất được schema OpenAPI của API ngoài."
 
   step "Client 2/3: sinh lại client (npm run gen:client)"
   dc run --rm -T --no-deps frontend npm run gen:client ||

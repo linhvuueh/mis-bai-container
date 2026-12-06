@@ -263,3 +263,11 @@ class SlotSchema(Schema):
             row=slot.row,
             tier=slot.tier,
         )
+
+
+class ExtPingOut(Schema):
+    """Kết quả kiểm kết nối của API ngoài (story 7.1)."""
+
+    scope: str = Field(description="Phạm vi của key vừa dùng (optimizer, ai, unity).")
+    key_prefix: str = Field(description="12 ký tự đầu của key vừa dùng.")
+    server_time: datetime = Field(description="Giờ máy chủ MIS (UTC).")

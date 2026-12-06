@@ -503,6 +503,198 @@
         "title": "AlertResolveIn",
         "type": "object"
       },
+      "ApiKeyCreatorOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "username"
+        ],
+        "title": "ApiKeyCreatorOut",
+        "type": "object"
+      },
+      "ApiKeyIssueIn": {
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/ExtScope",
+            "description": "Hệ thống được cấp key: optimizer (bộ tối ưu MIP), ai, unity. Mỗi phạm vi tối đa một key đang hoạt động."
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "title": "ApiKeyIssueIn",
+        "type": "object"
+      },
+      "ApiKeyIssuedOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/ApiKeyCreatorOut",
+            "description": "Người cấp key."
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chuỗi key, chỉ có ở phản hồi đầu tiên (máy chủ chỉ lưu bản băm, không lấy lại được). Phản hồi gửi lại cùng Idempotency-Key có null. Hệ thống ngoài gửi key trong header `Authorization: Bearer <key>`.",
+            "title": "Key"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lần cuối key được dùng gọi API ngoài (cập nhật tối đa mỗi 60 giây); null nếu chưa dùng.",
+            "title": "Last Used At"
+          },
+          "prefix": {
+            "description": "12 ký tự đầu của chuỗi key (`mis_…`), để nhận diện key.",
+            "title": "Prefix",
+            "type": "string"
+          },
+          "replayed": {
+            "description": "true nếu đây là phản hồi đã lưu của một lần gửi trước cùng Idempotency-Key (không cấp key lần nữa).",
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Thời điểm thu hồi; null nếu chưa.",
+            "title": "Revoked At"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ExtScope"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiKeyStatus",
+            "description": "ACTIVE hoặc REVOKED (đã thu hồi)."
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "prefix",
+          "created_at",
+          "created_by",
+          "last_used_at",
+          "revoked_at",
+          "status",
+          "key",
+          "replayed"
+        ],
+        "title": "ApiKeyIssuedOut",
+        "type": "object"
+      },
+      "ApiKeyOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "$ref": "#/components/schemas/ApiKeyCreatorOut",
+            "description": "Người cấp key."
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lần cuối key được dùng gọi API ngoài (cập nhật tối đa mỗi 60 giây); null nếu chưa dùng.",
+            "title": "Last Used At"
+          },
+          "prefix": {
+            "description": "12 ký tự đầu của chuỗi key (`mis_…`), để nhận diện key.",
+            "title": "Prefix",
+            "type": "string"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Thời điểm thu hồi; null nếu chưa.",
+            "title": "Revoked At"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ExtScope"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ApiKeyStatus",
+            "description": "ACTIVE hoặc REVOKED (đã thu hồi)."
+          }
+        },
+        "required": [
+          "id",
+          "scope",
+          "prefix",
+          "created_at",
+          "created_by",
+          "last_used_at",
+          "revoked_at",
+          "status"
+        ],
+        "title": "ApiKeyOut",
+        "type": "object"
+      },
+      "ApiKeyStatus": {
+        "enum": [
+          "ACTIVE",
+          "REVOKED"
+        ],
+        "title": "ApiKeyStatus",
+        "type": "string"
+      },
       "AttentionAction": {
         "description": "Hành động duy nhất của một mục \"Cần xử lý\" (UX-DR52 `[GIẢ ĐỊNH]`).",
         "enum": [
@@ -2957,6 +3149,15 @@
           "GATE"
         ],
         "title": "ExitVia",
+        "type": "string"
+      },
+      "ExtScope": {
+        "enum": [
+          "optimizer",
+          "ai",
+          "unity"
+        ],
+        "title": "ExtScope",
         "type": "string"
       },
       "GateInConfirmIn": {
@@ -9343,6 +9544,139 @@
         "summary": "Unlock Account",
         "tags": [
           "accounts"
+        ]
+      }
+    },
+    "/api/api-keys": {
+      "get": {
+        "description": "Mọi API key (cả đã thu hồi), mới cấp trước. Không có chuỗi key.",
+        "operationId": "list_api_keys",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ApiKeyOut"
+                  },
+                  "title": "Response",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Api Keys",
+        "tags": [
+          "api-keys"
+        ]
+      },
+      "post": {
+        "description": "Cấp key cho một hệ thống (optimizer, ai, unity); trả 201 kèm chuỗi key đúng một\nlần. Phạm vi đã có key đang hoạt động: 409 INVALID_TRANSITION (thu hồi key hiện tại\ntrước). Gửi lại cùng Idempotency-Key: phản hồi đã lưu, `key` null.",
+        "operationId": "issue_api_key",
+        "parameters": [
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApiKeyIssueIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyIssuedOut"
+                }
+              }
+            },
+            "description": "Created"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Issue Api Key",
+        "tags": [
+          "api-keys"
+        ]
+      }
+    },
+    "/api/api-keys/{api_key_id}/revoke": {
+      "post": {
+        "description": "Thu hồi key: request API ngoài kế tiếp dùng key này nhận 401. Đã thu hồi: 409\nINVALID_TRANSITION. Không có key: 404.",
+        "operationId": "revoke_api_key",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "api_key_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Api Key Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Revoke Api Key",
+        "tags": [
+          "api-keys"
         ]
       }
     },

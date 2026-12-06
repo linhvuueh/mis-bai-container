@@ -9,6 +9,7 @@ from django.views import defaults as default_views
 from django.views.decorators.csrf import csrf_exempt
 
 from .api import api
+from .api_ext import ext_api
 
 # Giao diện người dùng là SPA (frontend/); Django chỉ phục vụ API và admin.
 urlpatterns = [
@@ -35,6 +36,9 @@ urlpatterns += [
     # Đăng nhập, phiên, đăng xuất qua allauth headless (client `browser`). Đặt trước
     # "api/" để NinjaAPI không giành tiền tố này.
     path("api/_allauth/", include("allauth.headless.urls")),
+    # API ngoài cho hệ thống của nhóm (AD-15, AD-16): xác thực bằng API key. Đặt trước
+    # "api/" để NinjaAPI nội bộ không giành tiền tố này.
+    path("api/ext/v1/", ext_api.urls),
     # API nội bộ cho SPA (AD-15)
     path("api/", api.urls),
 ]

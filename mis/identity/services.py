@@ -13,6 +13,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import field
+from datetime import timedelta
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -22,6 +23,8 @@ from django.contrib.sites.models import Site
 from django.core.cache import cache
 from django.db import IntegrityError
 from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 
 from mis.audit import services as audit_services
 from mis.common import services as common_services
@@ -32,14 +35,19 @@ from mis.common.entrypoint import sqlstate
 from mis.common.errors import ERROR_MESSAGES
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
+from mis.common.ext import ResolvedApiKey
 from mis.common.locks import LockNamespace
 from mis.common.locks import advisory_xact_lock
 from mis.common.pagination import DEFAULT_LIMIT
 from mis.common.pagination import MAX_LIMIT
 from mis.common.roles import Role
+from mis.common.scopes import ExtScope
+from mis.identity.models import API_KEY_ONE_ACTIVE_PER_SCOPE
+from mis.identity.models import ApiKey
 from mis.identity.models import Company
 from mis.identity.models import User
 from mis.identity.rules import accounts as account_rules
+from mis.identity.rules import api_keys as api_key_rules
 from mis.identity.rules import passwords
 
 if TYPE_CHECKING:
@@ -1063,3 +1071,206 @@ def emergency_reset_password(actor: Actor, username: str) -> PasswordResetAccoun
     """Vỏ `@entrypoint` của `emergency_reset_password_core` (lệnh
     `emergency_reset_password`)."""
     return emergency_reset_password_core(actor, username)
+
+
+# ---------------------------------------------------------------------------
+# API key cho hệ thống ngoài (AD-16, FR-28; story 7.1). Cấp và thu hồi chỉ Điều độ/Quản
+# trị (ma trận quyền). Chuỗi key chỉ có trong kết quả cấp, không lưu, không ghi log hay
+# nhật ký; CSDL và nhật ký không có cả digest.
+# ---------------------------------------------------------------------------
+
+AUDIT_OBJECT_API_KEY = "ApiKey"
+ACTION_API_KEY_ISSUE = "API_KEY_ISSUE"
+ACTION_API_KEY_REVOKE = "API_KEY_REVOKE"
+# Khóa advisory của việc cấp key: `(API_KEY_ISSUE, 0)`.
+API_KEY_ISSUE_KEY = 0
+# `last_used_at` của một key được ghi tối đa một lần trong chừng này giây.
+API_KEY_LAST_USED_INTERVAL = timedelta(seconds=60)
+
+
+@dataclass(frozen=True, slots=True)
+class ApiKeyCreator:
+    id: int
+    username: str
+
+
+@dataclass(frozen=True, slots=True)
+class ApiKeyView:
+    """Một API key trên màn D12 (không có chuỗi key, không có digest)."""
+
+    id: int
+    scope: ExtScope
+    prefix: str
+    created_at: datetime
+    created_by: ApiKeyCreator
+    last_used_at: datetime | None
+    revoked_at: datetime | None
+    status: api_key_rules.ApiKeyStatus
+
+
+@dataclass(frozen=True, slots=True)
+class IssuedApiKey(ApiKeyView):
+    """Key vừa cấp, kèm chuỗi key (chỉ có ở kết quả cấp, không lưu)."""
+
+    # Không vào repr, để chuỗi key không lọt vào log hay traceback.
+    key: str = field(repr=False)
+
+
+def _api_key_view_fields(api_key: ApiKey) -> dict[str, Any]:
+    return {
+        "id": api_key.pk,
+        "scope": ExtScope(api_key.scope),
+        "prefix": api_key.prefix,
+        "created_at": api_key.created_at,
+        "created_by": ApiKeyCreator(
+            id=api_key.created_by.pk,
+            username=api_key.created_by.username,
+        ),
+        "last_used_at": api_key.last_used_at,
+        "revoked_at": api_key.revoked_at,
+        "status": api_key_rules.status_of(revoked=api_key.revoked_at is not None),
+    }
+
+
+def _api_key_view(api_key: ApiKey) -> ApiKeyView:
+    return ApiKeyView(**_api_key_view_fields(api_key))
+
+
+def list_api_keys() -> list[ApiKeyView]:
+    """Mọi API key (cả đã thu hồi), mới cấp trước. Chỉ đọc."""
+    keys = ApiKey.objects.select_related("created_by").order_by("-created_at", "-pk")
+    return [_api_key_view(api_key) for api_key in keys]
+
+
+def issue_api_key_core(actor: Actor, scope: ExtScope) -> IssuedApiKey:
+    """Cấp key mới cho phạm vi `scope`; trả chuỗi key đúng một lần.
+
+    Lấy khóa `(API_KEY_ISSUE, 0)` rồi mới kiểm, nên hai lần cấp đồng thời đi lần lượt.
+    Phạm vi đã có key chưa thu hồi thì 409 `INVALID_TRANSITION` (không ghi gì); ràng
+    buộc duy nhất của CSDL quy về cùng lỗi. Thành công thì ghi `API_KEY_ISSUE` (phạm vi,
+    prefix, trạng thái; không chuỗi key, không digest).
+    """
+    require_transaction()
+    scope = ExtScope(scope)
+    advisory_xact_lock(LockNamespace.API_KEY_ISSUE, API_KEY_ISSUE_KEY)
+    taken = DomainError(
+        ErrorCode.INVALID_TRANSITION,
+        message=api_key_rules.scope_taken_message(scope),
+    )
+    if ApiKey.objects.filter(scope=scope, revoked_at__isnull=True).exists():
+        raise taken
+    key = api_key_rules.generate_key()
+    try:
+        with transaction.atomic():
+            api_key = ApiKey.objects.create(
+                scope=scope,
+                prefix=api_key_rules.public_prefix(key),
+                digest=api_key_rules.digest(key),
+                created_by_id=actor.id,
+            )
+    except IntegrityError as error:
+        diag = getattr(error.__cause__, "diag", None)
+        constraint = getattr(diag, "constraint_name", None)
+        if (
+            sqlstate(error) == UNIQUE_VIOLATION
+            and constraint == API_KEY_ONE_ACTIVE_PER_SCOPE
+        ):
+            raise taken from error
+        raise
+    audit_services.record(
+        actor,
+        action=ACTION_API_KEY_ISSUE,
+        object_type=AUDIT_OBJECT_API_KEY,
+        object_id=api_key.pk,
+        object_code=api_key.prefix,
+        after=api_key_rules.audit_values(
+            scope,
+            api_key.prefix,
+            api_key_rules.ApiKeyStatus.ACTIVE,
+        ),
+    )
+    api_key = ApiKey.objects.select_related("created_by").get(pk=api_key.pk)
+    return IssuedApiKey(**_api_key_view_fields(api_key), key=key)
+
+
+@entrypoint
+def issue_api_key(actor: Actor, scope: ExtScope) -> IssuedApiKey:
+    """Vỏ `@entrypoint` của `issue_api_key_core` (POST /api/api-keys)."""
+    return issue_api_key_core(actor, scope)
+
+
+def revoke_api_key_core(actor: Actor, key_id: int) -> ApiKeyView:
+    """Thu hồi key: request ngoài kế tiếp dùng key này nhận 401 (`resolve_api_key` không
+    cache). Khóa dòng key; không có thì 404, đã thu hồi thì 409 `INVALID_TRANSITION`.
+    Thành công thì ghi `API_KEY_REVOKE` (trạng thái ACTIVE -> REVOKED)."""
+    require_transaction()
+    api_key = (
+        ApiKey.objects.select_for_update(of=("self",))
+        .select_related("created_by")
+        .filter(pk=key_id)
+        .first()
+    )
+    if api_key is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if api_key.revoked_at is not None:
+        raise DomainError(
+            ErrorCode.INVALID_TRANSITION,
+            message=api_key_rules.already_revoked_message(api_key.prefix),
+        )
+    api_key.revoked_at = timezone.now()
+    api_key.revoked_by_id = actor.id
+    api_key.save(update_fields=["revoked_at", "revoked_by"])
+    audit_services.record(
+        actor,
+        action=ACTION_API_KEY_REVOKE,
+        object_type=AUDIT_OBJECT_API_KEY,
+        object_id=api_key.pk,
+        object_code=api_key.prefix,
+        before=api_key_rules.audit_values(
+            api_key.scope,
+            api_key.prefix,
+            api_key_rules.ApiKeyStatus.ACTIVE,
+        ),
+        after=api_key_rules.audit_values(
+            api_key.scope,
+            api_key.prefix,
+            api_key_rules.ApiKeyStatus.REVOKED,
+        ),
+    )
+    return _api_key_view(api_key)
+
+
+@entrypoint
+def revoke_api_key(actor: Actor, key_id: int) -> ApiKeyView:
+    """Vỏ `@entrypoint` của `revoke_api_key_core` (POST /api/api-keys/{id}/revoke)."""
+    return revoke_api_key_core(actor, key_id)
+
+
+def resolve_api_key(raw: str) -> ResolvedApiKey | None:
+    """Key của một request API ngoài (`ApiKeyAuth`, `config/api_ext.py`).
+
+    Sai định dạng, không có hay đã thu hồi thì None (401). Không cache: thu hồi có hiệu
+    lực ngay ở request kế tiếp. Không chạy trong `@entrypoint`: chỉ đọc, cộng một UPDATE
+    có điều kiện ghi `last_used_at` tối đa mỗi 60 giây cho mỗi key (không phải thay đổi
+    nghiệp vụ, không ghi nhật ký).
+    """
+    if not api_key_rules.is_well_formed(raw):
+        return None
+    digest = api_key_rules.digest(raw)
+    row = (
+        ApiKey.objects.filter(digest=digest)
+        .values("id", "scope", "prefix", "revoked_at", "last_used_at")
+        .first()
+    )
+    # Key có 256 bit ngẫu nhiên: tra thẳng digest của nó (có index), không cần so chậm.
+    if row is None or row["revoked_at"] is not None:
+        return None
+    now = timezone.now()
+    stale_before = now - API_KEY_LAST_USED_INTERVAL
+    last_used_at = row["last_used_at"]
+    if last_used_at is None or last_used_at < stale_before:
+        # Điều kiện lặp lại trong UPDATE: nhiều request cùng lúc chỉ một câu ghi được.
+        ApiKey.objects.filter(pk=row["id"]).filter(
+            Q(last_used_at__isnull=True) | Q(last_used_at__lt=stale_before),
+        ).update(last_used_at=now)
+    return ResolvedApiKey(id=row["id"], scope=row["scope"], prefix=row["prefix"])

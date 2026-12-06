@@ -164,6 +164,9 @@ class LockNamespace(IntEnum):
     # Việc gán RTG phụ trách block, key luôn 0 (story 2.2): mọi lần gán chạy lần lượt.
     # Lấy trước khi đọc RTG phụ trách của các block (`operations.services`).
     RTG_ASSIGNMENT = 3
+    # Việc cấp API key, key luôn 0 (story 7.1): mọi lần cấp chạy lần lượt, để kiểm "phạm
+    # vi đã có key đang hoạt động" rồi mới tạo key. Không lấy cùng khóa nào khác.
+    API_KEY_ISSUE = 4
 
 
 def advisory_xact_lock(namespace: LockNamespace, key: int) -> None:

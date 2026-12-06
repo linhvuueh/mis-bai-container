@@ -131,6 +131,9 @@ def test_current_rows():
         "lock_account": frozenset({Role.DISPATCHER_ADMIN}),
         "unlock_account": frozenset({Role.DISPATCHER_ADMIN}),
         "reset_account_password": frozenset({Role.DISPATCHER_ADMIN}),
+        "list_api_keys": frozenset({Role.DISPATCHER_ADMIN}),
+        "issue_api_key": frozenset({Role.DISPATCHER_ADMIN}),
+        "revoke_api_key": frozenset({Role.DISPATCHER_ADMIN}),
         "list_blocks": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
         "load_default_blocks": frozenset({Role.DISPATCHER_ADMIN}),
         "update_block_layout": frozenset({Role.DISPATCHER_ADMIN}),
@@ -572,6 +575,16 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "reset_account_password": (
         "post",
         "/api/accounts/999999999/reset-password",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # API key (story 7.1 phần A). Chưa có key: danh sách rỗng (chỉ đọc).
+    "list_api_keys": ("get", "/api/api-keys", None, HTTPStatus.OK),
+    # Không gửi Idempotency-Key: 422 ở header, không cấp, không thu hồi gì.
+    "issue_api_key": ("post", "/api/api-keys", {}, HTTPStatus.UNPROCESSABLE_ENTITY),
+    "revoke_api_key": (
+        "post",
+        "/api/api-keys/999999999/revoke",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),

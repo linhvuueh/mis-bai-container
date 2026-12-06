@@ -15,7 +15,9 @@ from ninja import Schema
 from mis.common.pagination import DEFAULT_LIMIT
 from mis.common.pagination import MAX_LIMIT
 from mis.common.roles import Role
+from mis.common.scopes import ExtScope
 from mis.identity.rules.accounts import AccountStatus
+from mis.identity.rules.api_keys import ApiKeyStatus
 
 MAX_OFFSET = 2**63 - 1 - MAX_LIMIT
 
@@ -24,6 +26,8 @@ MAX_OFFSET = 2**63 - 1 - MAX_LIMIT
 # ngắn.
 MAX_ACCOUNT_ID = 2**63 - 1
 AccountIdPath = PathEx[int, P(ge=1, le=MAX_ACCOUNT_ID)]
+# Id API key trong đường dẫn của thu hồi (story 7.1): cùng khoảng.
+ApiKeyIdPath = PathEx[int, P(ge=1, le=MAX_ACCOUNT_ID)]
 
 
 class InitialPasswordIn(Schema):
@@ -207,5 +211,58 @@ class AccountPasswordResetOut(AccountOut):
         description=(
             "true nếu đây là phản hồi đã lưu của một lần gửi trước cùng "
             "Idempotency-Key (không đặt lại lần nữa)."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# API key cho hệ thống ngoài (story 7.1).
+# ---------------------------------------------------------------------------
+
+
+class ApiKeyIssueIn(Schema):
+    scope: ExtScope = Field(
+        description=(
+            "Hệ thống được cấp key: optimizer (bộ tối ưu MIP), ai, unity. Mỗi phạm vi "
+            "tối đa một key đang hoạt động."
+        ),
+    )
+
+
+class ApiKeyCreatorOut(Schema):
+    id: int
+    username: str
+
+
+class ApiKeyOut(Schema):
+    id: int
+    scope: ExtScope
+    prefix: str = Field(
+        description="12 ký tự đầu của chuỗi key (`mis_…`), để nhận diện key.",
+    )
+    created_at: datetime
+    created_by: ApiKeyCreatorOut = Field(description="Người cấp key.")
+    last_used_at: datetime | None = Field(
+        description=(
+            "Lần cuối key được dùng gọi API ngoài (cập nhật tối đa mỗi 60 giây); null "
+            "nếu chưa dùng."
+        ),
+    )
+    revoked_at: datetime | None = Field(description="Thời điểm thu hồi; null nếu chưa.")
+    status: ApiKeyStatus = Field(description="ACTIVE hoặc REVOKED (đã thu hồi).")
+
+
+class ApiKeyIssuedOut(ApiKeyOut):
+    key: str | None = Field(
+        description=(
+            "Chuỗi key, chỉ có ở phản hồi đầu tiên (máy chủ chỉ lưu bản băm, không lấy "
+            "lại được). Phản hồi gửi lại cùng Idempotency-Key có null. Hệ thống ngoài "
+            "gửi key trong header `Authorization: Bearer <key>`."
+        ),
+    )
+    replayed: bool = Field(
+        description=(
+            "true nếu đây là phản hồi đã lưu của một lần gửi trước cùng "
+            "Idempotency-Key (không cấp key lần nữa)."
         ),
     )
