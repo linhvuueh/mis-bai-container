@@ -29,6 +29,7 @@ import { Route as RaCongRouteImport } from './routes/ra-cong'
 import { Route as TraCuuContainerRouteImport } from './routes/tra-cuu-container'
 import { Route as VaoCongRouteImport } from './routes/vao-cong'
 import { Route as BaiCodeRouteImport } from './routes/bai_.$code'
+import { Route as BaoCaoKpiRouteImport } from './routes/bao-cao_.kpi'
 import { Route as ChoDuyetIdRouteImport } from './routes/cho-duyet_.$id'
 import { Route as ContainerNumberRouteImport } from './routes/container_.$number'
 import { Route as DangNhapMatKhauMoiRouteImport } from './routes/dang-nhap_.mat-khau-moi'
@@ -153,6 +154,11 @@ const VaoCongRoute = VaoCongRouteImport.update({
 const BaiCodeRoute = BaiCodeRouteImport.update({
   id: '/bai_/$code',
   path: '/bai/$code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BaoCaoKpiRoute = BaoCaoKpiRouteImport.update({
+  id: '/bao-cao_/kpi',
+  path: '/bao-cao/kpi',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChoDuyetIdRoute = ChoDuyetIdRouteImport.update({
@@ -303,6 +309,7 @@ export interface FileRoutesByFullPath {
   '/tra-cuu-container': typeof TraCuuContainerRoute
   '/vao-cong': typeof VaoCongRoute
   '/bai/$code': typeof BaiCodeRoute
+  '/bao-cao/kpi': typeof BaoCaoKpiRoute
   '/cho-duyet/$id': typeof ChoDuyetIdRoute
   '/container/$number': typeof ContainerNumberRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
@@ -350,6 +357,7 @@ export interface FileRoutesByTo {
   '/tra-cuu-container': typeof TraCuuContainerRoute
   '/vao-cong': typeof VaoCongRoute
   '/bai/$code': typeof BaiCodeRoute
+  '/bao-cao/kpi': typeof BaoCaoKpiRoute
   '/cho-duyet/$id': typeof ChoDuyetIdRoute
   '/container/$number': typeof ContainerNumberRoute
   '/dang-nhap/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
@@ -398,6 +406,7 @@ export interface FileRoutesById {
   '/tra-cuu-container': typeof TraCuuContainerRoute
   '/vao-cong': typeof VaoCongRoute
   '/bai_/$code': typeof BaiCodeRoute
+  '/bao-cao_/kpi': typeof BaoCaoKpiRoute
   '/cho-duyet_/$id': typeof ChoDuyetIdRoute
   '/container_/$number': typeof ContainerNumberRoute
   '/dang-nhap_/mat-khau-moi': typeof DangNhapMatKhauMoiRoute
@@ -447,6 +456,7 @@ export interface FileRouteTypes {
     | '/tra-cuu-container'
     | '/vao-cong'
     | '/bai/$code'
+    | '/bao-cao/kpi'
     | '/cho-duyet/$id'
     | '/container/$number'
     | '/dang-nhap/mat-khau-moi'
@@ -494,6 +504,7 @@ export interface FileRouteTypes {
     | '/tra-cuu-container'
     | '/vao-cong'
     | '/bai/$code'
+    | '/bao-cao/kpi'
     | '/cho-duyet/$id'
     | '/container/$number'
     | '/dang-nhap/mat-khau-moi'
@@ -541,6 +552,7 @@ export interface FileRouteTypes {
     | '/tra-cuu-container'
     | '/vao-cong'
     | '/bai_/$code'
+    | '/bao-cao_/kpi'
     | '/cho-duyet_/$id'
     | '/container_/$number'
     | '/dang-nhap_/mat-khau-moi'
@@ -589,6 +601,7 @@ export interface RootRouteChildren {
   TraCuuContainerRoute: typeof TraCuuContainerRoute
   VaoCongRoute: typeof VaoCongRoute
   BaiCodeRoute: typeof BaiCodeRoute
+  BaoCaoKpiRoute: typeof BaoCaoKpiRoute
   ChoDuyetIdRoute: typeof ChoDuyetIdRoute
   ContainerNumberRoute: typeof ContainerNumberRoute
   DangNhapMatKhauMoiRoute: typeof DangNhapMatKhauMoiRoute
@@ -756,6 +769,13 @@ declare module '@tanstack/react-router' {
       path: '/bai/$code'
       fullPath: '/bai/$code'
       preLoaderRoute: typeof BaiCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/bao-cao_/kpi': {
+      id: '/bao-cao_/kpi'
+      path: '/bao-cao/kpi'
+      fullPath: '/bao-cao/kpi'
+      preLoaderRoute: typeof BaoCaoKpiRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cho-duyet_/$id': {
@@ -957,6 +977,7 @@ const rootRouteChildren: RootRouteChildren = {
   TraCuuContainerRoute: TraCuuContainerRoute,
   VaoCongRoute: VaoCongRoute,
   BaiCodeRoute: BaiCodeRoute,
+  BaoCaoKpiRoute: BaoCaoKpiRoute,
   ChoDuyetIdRoute: ChoDuyetIdRoute,
   ContainerNumberRoute: ContainerNumberRoute,
   DangNhapMatKhauMoiRoute: DangNhapMatKhauMoiRoute,

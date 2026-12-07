@@ -64,7 +64,7 @@ const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   // Đăng nhập ở cỡ máy tính (WIDE): GATE vào G6.
   GATE: { username: 'e2e-vao-thang', home: '/import-co-hai-quan' },
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
-  MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
+  MANAGER: { username: 'e2e-quan-ly', home: '/bao-cao' },
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich' },
 }
 

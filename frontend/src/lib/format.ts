@@ -70,6 +70,12 @@ export function formatShortDateTime(value: string | Date): string {
   return `${hour}:${minute} ${day}/${month}`
 }
 
+/** Ngày/tháng theo giờ Việt Nam, ví dụ "15/11" (S1: "hôm qua (cả ngày) 06/12"). */
+export function formatDayMonth(value: string | Date): string {
+  const { day, month } = appParts(value)
+  return `${day}/${month}`
+}
+
 /** Giờ phút theo giờ Việt Nam, ví dụ "14:05" (mốc trong ngày, như "Đã tạm dừng cập nhật lúc 14:05"). */
 export function formatTime(value: string | Date): string {
   const { hour, minute } = appParts(value)

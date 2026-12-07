@@ -19,8 +19,8 @@ import { toApiError } from '@/lib/errors'
 import { formatInteger, formatPercent } from '@/lib/format'
 import type { Me } from '@/lib/me'
 
-// D1 · Tổng quan bãi (FR-09, UX-DR20, UX-DR27, UX-DR52), màn đầu của Điều độ/Quản trị và (tới
-// khi có S1) của Quản lý. Bề mặt: Sơ đồ bãi · Chế độ: Vận hành · Núm 2/2/8 · Theme: theo nút
+// D1 · Tổng quan bãi (FR-09, UX-DR20, UX-DR27, UX-DR52), màn đầu của Điều độ/Quản trị (Quản lý vào
+// S1 từ story 8.2, vẫn mở D1 qua menu). Bề mặt: Sơ đồ bãi · Chế độ: Vận hành · Núm 2/2/8 · Theme: theo nút
 // Sáng/Tối. Câu hỏi chính: bãi đang đầy ở đâu, chỗ nào có vấn đề? Khối lớn nhất là heatmap 24
 // block theo layout TCTT (heatmap.tsx); bên phải (từ 1280px, hẹp hơn thì bên dưới) là cột "Cần
 // xử lý" 360px (attention-panel.tsx, story 4.7 phần C).

@@ -31,6 +31,10 @@ import { cn } from '@/lib/utils'
 // là dòng nhỏ "Bay cao nhất n%" và số ô đã dùng/tổng (hiện khi hover và khi focus). Tên đọc
 // đủ số liệu (rules.ts `blockLabel`). Bấm hoặc Enter mở `/bai/<mã>`, giữ bộ lọc.
 //
+// `compact` (heatmap thu nhỏ của S1, story 8.2; mặc định false nên D1 không đổi): bỏ dải cầu tàu,
+// kho CFS, cổng và dòng "Bay cao nhất"/số ô dưới mỗi ô; không đặt độ rộng tối thiểu 38rem. Tên đọc
+// của nút vẫn đủ số liệu, bấm block vẫn mở D2.
+//
 // Dưới 1024px sơ đồ giữ độ rộng tối thiểu và cuộn ngang trong khung riêng (giữ tỷ lệ layout),
 // trang không cuộn ngang.
 
@@ -56,9 +60,11 @@ interface YardHeatmapProps {
   search: YardSearch
   /** Đang tải bộ lọc mới (vẫn hiện số cũ). */
   busy?: boolean
+  /** Heatmap thu nhỏ (S1): chỉ 24 ô block, không dải bến/CFS/cổng, không độ rộng tối thiểu. */
+  compact?: boolean
 }
 
-export function YardHeatmap({ blocks, search, busy = false }: YardHeatmapProps) {
+export function YardHeatmap({ blocks, search, busy = false, compact = false }: YardHeatmapProps) {
   const { t } = useTranslation()
   const byCode = new Map(blocks.map((block) => [block.code, block]))
 
@@ -69,26 +75,38 @@ export function YardHeatmap({ blocks, search, busy = false }: YardHeatmapProps) 
       aria-busy={busy || undefined}
       tabIndex={0}
       data-slot="yard-heatmap"
+      data-compact={compact || undefined}
       // Khung cuộn riêng dưới 1024px (sơ đồ giữ độ rộng tối thiểu); từ 1024px vừa khung.
       className="max-w-full overflow-x-auto rounded-xl bg-panel aria-busy:cursor-progress"
     >
-      <div className="flex min-w-[38rem] flex-col gap-3 p-3 sm:p-4">
-        <div className="grid grid-cols-2 gap-6" data-slot="yard-heatmap-berth">
-          {BLOCK_SIDES.map((side) => (
-            <Berth key={side} side={side} />
-          ))}
-        </div>
+      <div className={cn('flex flex-col gap-3', compact ? 'p-3' : 'min-w-[38rem] p-3 sm:p-4')}>
+        {!compact && (
+          <div className="grid grid-cols-2 gap-6" data-slot="yard-heatmap-berth">
+            {BLOCK_SIDES.map((side) => (
+              <Berth key={side} side={side} />
+            ))}
+          </div>
+        )}
 
-        <div className="grid grid-cols-2 gap-6">
+        <div className={cn('grid grid-cols-2', compact ? 'gap-3' : 'gap-6')}>
           {BLOCK_SIDES.map((side) => (
-            <ol key={side} aria-label={t(SIDE_LABEL_KEYS[side])} data-side={side} className="flex flex-col gap-1.5">
+            <ol
+              key={side}
+              aria-label={t(SIDE_LABEL_KEYS[side])}
+              data-side={side}
+              className={cn('flex flex-col', compact ? 'gap-1' : 'gap-1.5')}
+            >
               {/* Mỗi mã một hàng cố định: block máy chủ không trả vẫn giữ chỗ (ô mờ, không phải nút),
                   để F và H cùng số luôn thẳng hàng. */}
               {sideCodes(side).map((code) => {
                 const block = byCode.get(code)
                 return (
                   <li key={code}>
-                    {block ? <BlockButton block={block} search={search} /> : <MissingBlock code={code} />}
+                    {block ? (
+                      <BlockButton block={block} search={search} compact={compact} />
+                    ) : (
+                      <MissingBlock code={code} compact={compact} />
+                    )}
                   </li>
                 )
               })}
@@ -96,16 +114,20 @@ export function YardHeatmap({ blocks, search, busy = false }: YardHeatmapProps) 
           ))}
         </div>
 
-        <div className="grid grid-cols-2 gap-6" aria-hidden="true">
-          {/* Kho CFS ngoài phạm vi: khối mờ có nhãn, nằm dưới khu F như layout thật. */}
-          <p className="label rounded-sm border border-dashed border-line bg-mist px-3 py-2 text-center text-muted-foreground">
-            {t('yardOverview.map.cfs')}
-          </p>
-        </div>
+        {!compact && (
+          <>
+            <div className="grid grid-cols-2 gap-6" aria-hidden="true">
+              {/* Kho CFS ngoài phạm vi: khối mờ có nhãn, nằm dưới khu F như layout thật. */}
+              <p className="label rounded-sm border border-dashed border-line bg-mist px-3 py-2 text-center text-muted-foreground">
+                {t('yardOverview.map.cfs')}
+              </p>
+            </div>
 
-        <p className="label rounded-sm bg-mist px-3 py-2 text-center text-slate" data-slot="yard-heatmap-gate">
-          {t('yardOverview.map.gate')}
-        </p>
+            <p className="label rounded-sm bg-mist px-3 py-2 text-center text-slate" data-slot="yard-heatmap-gate">
+              {t('yardOverview.map.gate')}
+            </p>
+          </>
+        )}
       </div>
     </div>
   )
@@ -130,7 +152,7 @@ function Berth({ side }: { side: BlockSide }) {
   )
 }
 
-function BlockButton({ block, search }: { block: BlockOverviewOut; search: YardSearch }) {
+function BlockButton({ block, search, compact }: { block: BlockOverviewOut; search: YardSearch; compact: boolean }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const step = fillStep(block.fill_percent)
@@ -149,7 +171,8 @@ function BlockButton({ block, search }: { block: BlockOverviewOut; search: YardS
       data-dimmed={dimmed || undefined}
       onClick={() => void navigate({ to: '/bai/$code', params: { code: block.code }, search })}
       className={cn(
-        'group flex w-full cursor-pointer flex-col gap-0.5 rounded-sm text-left',
+        'group flex w-full cursor-pointer flex-col rounded-sm text-left',
+        !compact && 'gap-0.5',
         // Vòng focus chung (outline 2px cách 3px) vẽ quanh cả nút.
         'transition-opacity duration-(--m-out) ease-control motion-reduce:transition-none',
         dimmed && 'opacity-40',
@@ -174,27 +197,29 @@ function BlockButton({ block, search }: { block: BlockOverviewOut; search: YardS
           {value}
         </span>
       </span>
-      <span className="label flex w-full justify-between gap-2 px-0.5 text-muted-foreground">
-        <span data-slot="heatmap-max-bay" className="tabular-nums">
-          {block.max_bay === null
-            ? t('yardOverview.block.maxBayNone')
-            : t('yardOverview.block.maxBay', { percent: formatPercent(block.max_bay_percent) })}
+      {!compact && (
+        <span className="label flex w-full justify-between gap-2 px-0.5 text-muted-foreground">
+          <span data-slot="heatmap-max-bay" className="tabular-nums">
+            {block.max_bay === null
+              ? t('yardOverview.block.maxBayNone')
+              : t('yardOverview.block.maxBay', { percent: formatPercent(block.max_bay_percent) })}
+          </span>
+          {/* Số ô hiện khi hover và cả khi focus (không chỉ hover). */}
+          <span
+            data-slot="heatmap-slots"
+            className="invisible tabular-nums group-hover:visible group-focus:visible"
+          >
+            {slotsText(t, block)}
+          </span>
         </span>
-        {/* Số ô hiện khi hover và cả khi focus (không chỉ hover). */}
-        <span
-          data-slot="heatmap-slots"
-          className="invisible tabular-nums group-hover:visible group-focus:visible"
-        >
-          {slotsText(t, block)}
-        </span>
-      </span>
+      )}
     </button>
   )
 }
 
 /** Chỗ của một block máy chủ không trả (bãi thiếu block đó): ô mờ viền đứt ghi mã và "Chưa có",
  *  cùng chiều cao với nút block. Không phải nút: không có trang block để mở. */
-function MissingBlock({ code }: { code: string }) {
+function MissingBlock({ code, compact }: { code: string; compact: boolean }) {
   const { t } = useTranslation()
 
   return (
@@ -204,10 +229,12 @@ function MissingBlock({ code }: { code: string }) {
         <span className="sr-only">, </span>
         <span className="label">{t('yardOverview.block.missing')}</span>
       </span>
-      {/* Giữ chiều cao dòng "Bay cao nhất" của nút block. */}
-      <span aria-hidden="true" className="label invisible">
-        {t('yardOverview.block.maxBayNone')}
-      </span>
+      {/* Giữ chiều cao dòng "Bay cao nhất" của nút block (heatmap thu nhỏ không có dòng này). */}
+      {!compact && (
+        <span aria-hidden="true" className="label invisible">
+          {t('yardOverview.block.maxBayNone')}
+        </span>
+      )}
     </div>
   )
 }

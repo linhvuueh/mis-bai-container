@@ -29,6 +29,7 @@ bãi; c14 nhấc rồi bị hoàn tác (không tính dwell).
 from __future__ import annotations
 
 import itertools
+from datetime import UTC
 from datetime import date
 from datetime import datetime
 from datetime import timedelta
@@ -667,3 +668,63 @@ def test_invalid_filter_is_validation_error(yard, values, field):
             function(kpi_filter)
         assert caught.value.code == ErrorCode.VALIDATION_ERROR
         assert list(caught.value.fields) == [field]
+
+
+# ---------------------------------------------------------------------------
+# Nâng hạ theo giờ (story 8.2).
+# ---------------------------------------------------------------------------
+
+
+def test_hourly_moves_sum_equals_reshuffle_denominator(yard):
+    for kpi_filter in (
+        window(),
+        window(zone="H"),
+        window(block_codes={"F1"}),
+        window(vessel_visit_id=yard.visit.pk),
+    ):
+        buckets = services.hourly_moves(kpi_filter)
+
+        assert len(buckets) == 24  # noqa: PLR2004
+        assert sum(bucket.count for bucket in buckets) == (
+            services.reshuffle_rate_kpi(kpi_filter).sample_size
+        )
+
+
+def test_hourly_moves_by_vietnam_hour_skip_reversed_pair(yard):
+    counts = {
+        bucket.start: bucket.count
+        for bucket in services.hourly_moves(window())
+        if bucket.count
+    }
+
+    # c7 lúc 12:00 bị hoàn tác: không tính; REMOVE CORRECTION 10:00 không theo lệnh;
+    # c9 đúng lúc hết khoảng không tính.
+    assert counts == {
+        vn(10, 8): 3,
+        vn(10, 9): 3,
+        vn(10, 10): 1,
+        vn(10, 11): 1,
+        vn(10, 15): 1,
+    }
+    assert vn(10, 12) not in counts
+
+
+def test_hourly_moves_start_at_vietnam_midnight(yard):
+    buckets = services.hourly_moves(window())
+
+    assert buckets[0].start == DAY.start == vn(10, 0)
+    assert buckets[0].start.astimezone(UTC) == datetime(
+        2026,
+        11,
+        9,
+        17,
+        tzinfo=UTC,
+    )
+    assert all(bucket.count == 0 for bucket in buckets[:8])
+
+
+def test_hourly_moves_rejects_bad_filter(yard):
+    with pytest.raises(DomainError) as caught:
+        services.hourly_moves(services.KpiFilter(start=DAY.end, end=DAY.start))
+
+    assert caught.value.code == ErrorCode.VALIDATION_ERROR

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import field
+from datetime import UTC
 from datetime import datetime
 from datetime import timedelta
 from datetime import tzinfo
@@ -586,3 +587,54 @@ def overlaps_any(
         start < window_end and window_start < end
         for window_start, window_end in windows
     )
+
+
+# ---------------------------------------------------------------------------
+# Nâng hạ theo giờ (story 8.2): biểu đồ "Nâng hạ theo giờ" của dashboard S1.
+# ---------------------------------------------------------------------------
+
+_ONE_HOUR = timedelta(hours=1)
+
+
+@dataclass(frozen=True, slots=True)
+class HourBucket:
+    """Số lần nâng hạ trong khung giờ đồng hồ (giờ địa phương) bắt đầu lúc `start`."""
+
+    start: datetime
+    count: int
+
+
+def hour_starts(start: datetime, end: datetime, tz: tzinfo) -> list[datetime]:
+    """Đầu các khung giờ đồng hồ theo `tz` giao `[start, end)`, tăng dần: từ khung chứa
+    `start` tới khung chứa thời điểm cuối trước `end` (ngày giờ Việt Nam: 24 khung).
+    Bước một giờ tính trên UTC (không lệch khi đổi giờ mùa hè). `start`, `end` phải có
+    múi giờ và `start < end`; sai thì ValueError."""
+    if not (is_aware(start) and is_aware(end)):
+        msg = "start, end phải có múi giờ."
+        raise ValueError(msg)
+    if start >= end:
+        msg = f"Khoảng rỗng: start {start.isoformat()} >= end {end.isoformat()}."
+        raise ValueError(msg)
+    starts = []
+    current = active_hour(start, tz)
+    while current < end:
+        starts.append(current)
+        current = active_hour(current.astimezone(UTC) + _ONE_HOUR, tz)
+    return starts
+
+
+def hourly_counts(
+    moments: Iterable[datetime],
+    start: datetime,
+    end: datetime,
+    *,
+    tz: tzinfo,
+) -> list[HourBucket]:
+    """Đếm `moments` theo khung giờ đồng hồ `tz` của `[start, end)` (`hour_starts`),
+    đủ mọi khung, khung không có thời điểm nào là 0. Thời điểm ngoài `[start, end)` bị
+    bỏ qua (services chỉ truyền lần nâng hạ trong khoảng)."""
+    counts = dict.fromkeys(hour_starts(start, end, tz), 0)
+    for moment in moments:
+        if start <= moment < end:
+            counts[active_hour(moment, tz)] += 1
+    return [HourBucket(start=hour, count=count) for hour, count in counts.items()]

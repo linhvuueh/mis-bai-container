@@ -21,6 +21,8 @@ import { GATE_LANE_HOMES, LANE_PICKER_PATH, laneAllowsScreen } from '../gate-lan
 /** Nhóm nhiều màn dưới một mục menu, có subnav riêng (UX-DR7, UX-DR8). */
 export const NAV_GROUPS = {
   // Trang Quản trị: subnav dọc 240px (src/features/admin/admin-frame.tsx).
+  // Báo cáo (story 8.2): S1 · Dashboard vận hành; S2 · Báo cáo KPI (story 8.3) sẽ thêm vào nhóm.
+  'bao-cao': { path: '/bao-cao', labelKey: 'shell.groups.bao-cao' },
   'quan-tri': { path: '/quan-tri', labelKey: 'shell.groups.quan-tri' },
 } as const satisfies Record<string, { path: string; labelKey: `shell.groups.${string}` }>
 
@@ -139,7 +141,17 @@ export const SCREENS = {
     width: 'full',
     nested: true,
   },
-  '/bao-cao': { titleKey: 'shell.screens.bao-cao', roles: ['MANAGER'], width: 'full' },
+  // S1 · Dashboard vận hành (story 8.2), mục duy nhất của nhóm "Báo cáo": cùng vai trò với dòng
+  // `get_reports_dashboard` của ma trận quyền (Điều độ/Quản trị, Quản lý). Màn đầu của Quản lý
+  // (`ROLE_HOMES`). Trang con /bao-cao/kpi (`nested`) giữ chỗ cho S2 · Báo cáo KPI (story 8.3), không có
+  // mục menu riêng.
+  '/bao-cao': {
+    titleKey: 'shell.screens.bao-cao',
+    roles: ['DISPATCHER_ADMIN', 'MANAGER'],
+    width: 'full',
+    group: 'bao-cao',
+    nested: true,
+  },
   // S3 · Nhật ký (story 1.6): cùng tập vai trò với dòng `list_audit_entries` của ma trận quyền.
   '/nhat-ky': { titleKey: 'shell.screens.nhat-ky', roles: ['DISPATCHER_ADMIN', 'MANAGER'], width: 'full' },
   // D4 · Tàu/chuyến (story 2.3), mục đầu của Quản trị (trước "Cấu hình bãi" theo thứ tự UX), nơi
@@ -244,8 +256,7 @@ export const ROLE_HOMES = {
   GATE: { narrow: '/vao-cong', wide: '/import-co-hai-quan' },
   RTG_OPERATOR: { narrow: '/cabin', wide: '/cabin' },
   DISPATCHER_ADMIN: { narrow: '/bai', wide: '/bai' },
-  // Quản lý vào D1 cho tới khi có S1 (Epic 8); /bao-cao vẫn là một mục menu.
-  MANAGER: { narrow: '/bai', wide: '/bai' },
+  MANAGER: { narrow: '/bao-cao', wide: '/bao-cao' },
 } as const satisfies Record<Role, { narrow: ScreenPath; wide: ScreenPath }>
 
 /** Màn đầu có mục menu (`ScreenPath`). */

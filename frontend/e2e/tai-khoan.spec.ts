@@ -31,7 +31,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   shell: {
     mainNav: string
     screens: LabelMap
-    groups: { 'quan-tri': string }
+    groups: { 'bao-cao': string; 'quan-tri': string }
     theme: { light: string; dark: string }
   }
   x1: { forbidden: { heading: string }; notFound: { heading: string } }
@@ -85,7 +85,7 @@ type RoleKey = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANA
 
 const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
-  MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
+  MANAGER: { username: 'e2e-quan-ly', home: '/bao-cao' },
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich' },
   // Đăng nhập ở cỡ máy tính: GATE từ 1024px vào G6 (story 3.5 phần B).
   GATE: { username: 'e2e-vao-thang', home: '/import-co-hai-quan' },
@@ -376,6 +376,7 @@ test('mở Quản trị: /quan-tri/tai-khoan, h1 "Tài khoản" nhận focus, m�
     common.shell.screens['hang-doi'],
     common.shell.screens['luot-xe-cong'],
     common.shell.screens.container,
+    common.shell.groups['bao-cao'],
     common.shell.screens['nhat-ky'],
     common.shell.groups['quan-tri'],
   ])
@@ -1459,8 +1460,8 @@ test('Điều độ/Quản trị tự đổi vai trò của mình sang Quản l�
   await submitUpdate(page).click()
 
   await expect(page).toHaveURL(new RegExp(`${SESSIONS.MANAGER.home}$`))
-  // Màn đầu của Quản lý là D1 (story 2.7, tới khi có S1).
-  await expect(heading(page)).toHaveText(common.shell.screens.bai)
+  // Màn đầu của Quản lý là S1 · Dashboard vận hành (story 8.2).
+  await expect(heading(page)).toHaveText(common.shell.screens['bao-cao'])
   await expect(toast(page, fill(accounts.toast.updated, { username: self.username }))).toBeVisible()
   // Menu của Quản lý: "Quản trị" mở mục đầu D4 · Tàu/chuyến (story 2.3), không có "Tài khoản".
   await expect(mainNav(page).getByRole('link')).toHaveText([
@@ -1468,7 +1469,7 @@ test('Điều độ/Quản trị tự đổi vai trò của mình sang Quản l�
     common.shell.screens['hang-doi'],
     common.shell.screens['luot-xe-cong'],
     common.shell.screens.container,
-    common.shell.screens['bao-cao'],
+    common.shell.groups['bao-cao'],
     common.shell.screens['nhat-ky'],
     common.shell.groups['quan-tri'],
   ])

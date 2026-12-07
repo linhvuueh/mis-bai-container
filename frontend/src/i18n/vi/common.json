@@ -103,7 +103,8 @@
       "hang-doi": "Hàng đợi",
       "luot-xe-cong": "Lượt xe",
       "container": "Container",
-      "bao-cao": "Báo cáo",
+      "bao-cao": "Dashboard vận hành",
+      "bao-cao-kpi": "Báo cáo KPI",
       "nhat-ky": "Nhật ký",
       "tau-chuyen": "Tàu/chuyến",
       "import": "Import",
@@ -117,9 +118,11 @@
       "chon-lan": "Chọn làn trực"
     },
     "groups": {
+      "bao-cao": "Báo cáo",
       "quan-tri": "Quản trị"
     },
     "emptyState": "Chức năng này chưa có trong bản hiện tại.",
+    "kpiReportPending": "Báo cáo KPI sẽ có ở bước sau.",
     "search": {
       "label": "Tìm container",
       "placeholder": "Tìm container"
@@ -2293,6 +2296,74 @@
     "pageTitle": "Màn hình gặp lỗi",
     "heading": "Màn hình gặp lỗi",
     "hint": "Tải lại trang. Nếu vẫn lỗi, báo cho người phụ trách hệ thống."
+  },
+  "dashboard": {
+    "loading": "Đang tải dashboard…",
+    "error": "Không tải được dashboard vận hành.",
+    "simulated": "Có dữ liệu giả lập",
+    "openReport": "Mở báo cáo",
+    "period": "Hôm nay {{day}}, {{from}}–{{to}} · so với hôm qua {{yesterday}} (cả ngày)",
+    "kpis": {
+      "heading": "KPI hôm nay",
+      "definition": "Định nghĩa",
+      "noData": "Chưa có dữ liệu",
+      "sample": "{{count}} mẫu",
+      "yesterday": "Hôm qua (cả ngày): {{value}}",
+      "yesterdayNoData": "Hôm qua (cả ngày): chưa có dữ liệu",
+      "deltaUnit": "{{arrow}} {{sign}}{{amount}} {{unit}}",
+      "deltaPoints": "{{arrow}} {{sign}}{{amount}} điểm %",
+      "same": "= không đổi",
+      "p95": "p95: {{value}} {{unit}}"
+    },
+    "fill": {
+      "heading": "Tồn bãi và lấp đầy",
+      "zones": "Theo khu",
+      "blocks": "Theo block",
+      "zone": "Khu {{zone}}",
+      "columns": {
+        "block": "Block",
+        "used": "Đã dùng / sức chứa",
+        "percent": "Lấp đầy",
+        "action": "Thao tác"
+      },
+      "used": "{{occupied}} / {{capacity}}",
+      "open": "Mở block",
+      "openLabel": "Mở block {{code}}",
+      "empty": "Bãi chưa có block nào."
+    },
+    "orders": {
+      "heading": "Lệnh theo trạng thái",
+      "total": "Tổng: {{count}} lệnh",
+      "status": {
+        "PLANNING": "Đang lập",
+        "PENDING_APPROVAL": "Chờ duyệt",
+        "RELEASED": "Đã phát hành",
+        "IN_PROGRESS": "Đang làm",
+        "SUSPENDED": "Tạm dừng",
+        "DONE": "Hoàn thành",
+        "CANCELLED": "Đã hủy"
+      }
+    },
+    "map": {
+      "heading": "Sơ đồ bãi thu nhỏ"
+    },
+    "chart": {
+      "heading": "Nâng hạ theo giờ",
+      "description": "Số lần nâng hạ theo lệnh trong từng giờ, hôm nay so với hôm qua.",
+      "today": "Hôm nay",
+      "yesterday": "Hôm qua",
+      "viewTable": "Xem dạng bảng",
+      "viewChart": "Xem dạng biểu đồ",
+      "label": "Biểu đồ đường số lần nâng hạ theo giờ: hôm nay {{today}} lần, hôm qua {{yesterday}} lần. Xem số liệu từng giờ bằng nút \"Xem dạng bảng\".",
+      "columns": {
+        "hour": "Giờ",
+        "today": "Hôm nay",
+        "yesterday": "Hôm qua"
+      },
+      "notYet": "–",
+      "inProgress": "(đang chạy)",
+      "total": "Tổng: hôm nay {{today}} · hôm qua {{yesterday}}"
+    }
   },
   "loadError": {
     "retry": "Thử lại",

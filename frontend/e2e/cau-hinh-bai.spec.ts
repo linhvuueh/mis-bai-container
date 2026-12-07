@@ -28,7 +28,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   form: { required: string }
   login: { username: string; password: string; submit: string }
   reasonField: { label: string }
-  shell: { mainNav: string; screens: LabelMap; groups: { 'quan-tri': string } }
+  shell: { mainNav: string; screens: LabelMap; groups: { 'bao-cao': string; 'quan-tri': string } }
   x1: { forbidden: { heading: string }; notFound: { heading: string } }
   errors: { server: string; network: string }
   admin: { subnav: string }
@@ -88,7 +88,7 @@ type Zone = 'NONE' | 'REEFER' | 'DG'
 
 const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
-  MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
+  MANAGER: { username: 'e2e-quan-ly', home: '/bao-cao' },
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich' },
   // Đăng nhập ở cỡ máy tính: GATE từ 1024px vào G6 (story 3.5 phần B).
   GATE: { username: 'e2e-vao-thang', home: '/import-co-hai-quan' },
@@ -860,7 +860,7 @@ test('Quản lý: có mục "Quản trị", D9 chỉ xem (không nút nạp, kh�
     screens['hang-doi'],
     screens['luot-xe-cong'],
     screens.container,
-    screens['bao-cao'],
+    common.shell.groups['bao-cao'],
     screens['nhat-ky'],
     common.shell.groups['quan-tri'],
   ])

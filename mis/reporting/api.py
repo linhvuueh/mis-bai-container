@@ -11,6 +11,7 @@ from mis.reporting import services
 from mis.reporting.schemas import ContainerListQuery
 from mis.reporting.schemas import ContainerLookupOut
 from mis.reporting.schemas import ContainerPageOut
+from mis.reporting.schemas import DashboardOut
 from mis.reporting.schemas import LaneAndAlertAttentionOut
 from mis.reporting.schemas import MeOut
 from mis.reporting.schemas import YardBayOut
@@ -137,3 +138,17 @@ def list_lane_and_alert_attention(request):
     kế hoạch chỉ Điều độ/Quản trị nhận, Quản lý nhận danh sách rỗng. Chỉ đọc; poll
     (`X-MIS-Poll: 1`) không gia hạn phiên."""
     return services.list_lane_and_alert_attention(user_actor(request.user))
+
+
+@router.get(
+    "/reports/dashboard",
+    response=DashboardOut,
+    operation_id="get_reports_dashboard",
+    tags=["reports"],
+)
+def get_reports_dashboard(request):
+    """Dashboard vận hành S1 trong một lần gọi: sáu KPI hôm nay (00:00 giờ Việt Nam tới
+    lúc đọc) và cả ngày hôm qua (cùng hàm với báo cáo S2), nâng hạ theo giờ của hai
+    khoảng, lấp đầy theo block/khu hiện tại, cờ `simulated` (khoảng chạm dữ liệu giả
+    lập). Chỉ đọc, tính lại mỗi lần gọi; poll (`X-MIS-Poll: 1`) không gia hạn phiên."""
+    return services.dashboard()

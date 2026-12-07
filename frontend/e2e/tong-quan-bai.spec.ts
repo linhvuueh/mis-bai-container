@@ -34,7 +34,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   login: { username: string; password: string; submit: string }
   chipFilter: { clear: string }
   freshness: { updated: string; refresh: string; stale: string }
-  shell: { mainNav: string; screens: LabelMap; groups: { 'quan-tri': string }; theme: { light: string; dark: string } }
+  shell: { mainNav: string; screens: LabelMap; groups: { 'bao-cao': string; 'quan-tri': string }; theme: { light: string; dark: string } }
   x1: { forbidden: { heading: string }; notFound: { heading: string } }
   blocks: { zones: LabelMap }
   yardOverview: {
@@ -110,7 +110,7 @@ type RoleKey = 'CUSTOMER' | 'GATE' | 'DISPATCHER_ADMIN' | 'MANAGER'
 
 const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
-  MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
+  MANAGER: { username: 'e2e-quan-ly', home: '/bao-cao' },
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich' },
   // Đăng nhập ở cỡ máy tính: GATE từ 1024px vào G6 (story 3.5 phần B).
   GATE: { username: 'e2e-vao-thang', home: '/import-co-hai-quan' },
@@ -513,7 +513,7 @@ test('Điều độ/Quản trị đăng nhập vào /bai: 24 nút block đúng v
   await context.close()
 })
 
-test('Quản lý đăng nhập vào /bai, xem được, không có nút ghi; menu có "Báo cáo", /bao-cao vẫn mở được', async ({
+test('Quản lý mở /bai (màn đầu là S1, story 8.2), xem được, không có nút ghi; nhóm "Báo cáo" của menu mở S1', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'MANAGER')
@@ -526,7 +526,7 @@ test('Quản lý đăng nhập vào /bai, xem được, không có nút ghi; men
     common.shell.screens['hang-doi'],
     common.shell.screens['luot-xe-cong'],
     common.shell.screens.container,
-    common.shell.screens['bao-cao'],
+    common.shell.groups['bao-cao'],
     common.shell.screens['nhat-ky'],
     common.shell.groups['quan-tri'],
   ])
@@ -538,7 +538,7 @@ test('Quản lý đăng nhập vào /bai, xem được, không có nút ghi; men
   await expect(main.getByRole('button')).toHaveCount(24 + 1 + 1 + 3 + 2)
   await expect(main.getByRole('link')).toHaveCount(0)
 
-  await mainNav(page).getByRole('link', { name: common.shell.screens['bao-cao'], exact: true }).click()
+  await mainNav(page).getByRole('link', { name: common.shell.groups['bao-cao'], exact: true }).click()
   await expect(page).toHaveURL(/\/bao-cao$/)
   await expect(heading(page)).toHaveText(common.shell.screens['bao-cao'])
   await context.close()

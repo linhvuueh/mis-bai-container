@@ -30,7 +30,7 @@ type RoleKey = 'DISPATCHER_ADMIN' | 'MANAGER'
 
 const SESSIONS: Record<RoleKey, { username: string; home: string }> = {
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai' },
-  MANAGER: { username: 'e2e-quan-ly', home: '/bai' },
+  MANAGER: { username: 'e2e-quan-ly', home: '/bao-cao' },
 }
 
 const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''

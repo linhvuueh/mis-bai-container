@@ -29,20 +29,42 @@ interface AppShellProps {
   breadcrumb?: ReactNode
   /** Lớp thêm cho h1, vd. `font-mono` khi h1 là một mã định danh (D7 "TCXU 075954 3"). */
   headingClassName?: string
+  /** Phần cạnh h1 trên cùng hàng (vd. chip "Có dữ liệu giả lập" của S1); không nằm trong h1. */
+  headingAside?: ReactNode
   children: ReactNode
 }
 
-export function AppShell({ me, heading, width = 'full', subnav, breadcrumb, headingClassName, children }: AppShellProps) {
+export function AppShell({
+  me,
+  heading,
+  width = 'full',
+  subnav,
+  breadcrumb,
+  headingClassName,
+  headingAside,
+  children,
+}: AppShellProps) {
   const headingRef = useScreenHeading(heading)
   const field = useFrame(me.role) === 'field'
   useSessionTracker({ heartbeat: field || me.role === 'RTG_OPERATOR' })
 
+  const h1 = (
+    <h1 ref={headingRef} tabIndex={-1} className={cn('break-words', field ? 'title' : 'heading', headingClassName)}>
+      {heading}
+    </h1>
+  )
+
   const content = (
     <>
       {breadcrumb}
-      <h1 ref={headingRef} tabIndex={-1} className={cn('break-words', field ? 'title' : 'heading', headingClassName)}>
-        {heading}
-      </h1>
+      {headingAside ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {h1}
+          {headingAside}
+        </div>
+      ) : (
+        h1
+      )}
       {children}
     </>
   )

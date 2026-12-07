@@ -73,9 +73,9 @@ describe('navItemsFor', () => {
     }
   })
 
-  test('Điều độ/Quản trị: "Kế hoạch tàu" (D3) ngay sau "Tổng quan bãi", rồi "Hàng đợi", "Lượt xe" (D6); mục Quản trị (gồm D8) như cũ', () => {
-    assert.deepEqual(navPaths('DISPATCHER_ADMIN', true), ['/bai', '/ke-hoach-tau', '/hang-doi', '/luot-xe-cong', '/container', '/nhat-ky', '/quan-tri/tau-chuyen'])
-    assert.equal(navItemsFor('DISPATCHER_ADMIN', true)[6].prefix, '/quan-tri')
+  test('Điều độ/Quản trị: "Kế hoạch tàu" (D3) ngay sau "Tổng quan bãi", rồi "Hàng đợi", "Lượt xe" (D6), nhóm "Báo cáo" (S1); mục Quản trị (gồm D8) như cũ', () => {
+    assert.deepEqual(navPaths('DISPATCHER_ADMIN', true), ['/bai', '/ke-hoach-tau', '/hang-doi', '/luot-xe-cong', '/container', '/bao-cao', '/nhat-ky', '/quan-tri/tau-chuyen'])
+    assert.equal(navItemsFor('DISPATCHER_ADMIN', true)[7].prefix, '/quan-tri')
   })
 
   test('Lái RTG: một mục "Cabin RTG" ở mọi độ rộng (nav-pill của top bar khi rộng)', () => {
@@ -107,7 +107,7 @@ describe('homePathFor', () => {
   })
 
   test('vai trò khác: cùng màn đầu ở mọi độ rộng', () => {
-    const expected = { CUSTOMER: '/giao-dich', RTG_OPERATOR: '/cabin', DISPATCHER_ADMIN: '/bai', MANAGER: '/bai' }
+    const expected = { CUSTOMER: '/giao-dich', RTG_OPERATOR: '/cabin', DISPATCHER_ADMIN: '/bai', MANAGER: '/bao-cao' }
     for (const [role, home] of Object.entries(expected) as [keyof typeof expected, string][]) {
       assert.equal(homePathFor(user(role), true), home, role)
       assert.equal(homePathFor(user(role), false), home, role)
@@ -168,7 +168,7 @@ describe('trang riêng "Chọn ô mới" (story 4.7 phần C)', () => {
     for (const role of ROLES) assert.equal(canOpen('retarget', role), role === 'DISPATCHER_ADMIN', role)
     for (const role of ROLES) assert.equal(canOpen('/bai', role), canView('/bai', role), role)
     assert.equal(screenForPath('/lenh/L-000001/chon-o'), null)
-    assert.deepEqual(navPaths('DISPATCHER_ADMIN', true), ['/bai', '/ke-hoach-tau', '/hang-doi', '/luot-xe-cong', '/container', '/nhat-ky', '/quan-tri/tau-chuyen'])
+    assert.deepEqual(navPaths('DISPATCHER_ADMIN', true), ['/bai', '/ke-hoach-tau', '/hang-doi', '/luot-xe-cong', '/container', '/bao-cao', '/nhat-ky', '/quan-tri/tau-chuyen'])
   })
 })
 
@@ -223,5 +223,33 @@ describe('D3 /ke-hoach-tau (story 6.2 phần B)', () => {
     for (const role of ROLES) {
       for (const wide of [true, false]) assert.notEqual(homePathFor(user(role), wide), '/ke-hoach-tau', `${role} ${wide}`)
     }
+  })
+})
+
+describe('S1 · Dashboard vận hành và nhóm "Báo cáo" (story 8.2)', () => {
+  test('chỉ Điều độ/Quản trị và Quản lý xem được; /bao-cao/kpi (giữ chỗ S2) thuộc S1', () => {
+    for (const role of ROLES) {
+      assert.equal(canView('/bao-cao', role), role === 'DISPATCHER_ADMIN' || role === 'MANAGER', role)
+    }
+    assert.equal(screenForPath('/bao-cao/kpi'), '/bao-cao')
+  })
+
+  test('mục menu là nhóm "Báo cáo" (nhãn nhóm), đang chọn ở cả /bao-cao/kpi; không có mục riêng cho S2', () => {
+    for (const role of ['DISPATCHER_ADMIN', 'MANAGER'] as const) {
+      const items = navItemsFor(role, true)
+      const item = items.find((entry) => entry.to === '/bao-cao')
+      assert.equal(item?.key, 'bao-cao', role)
+      assert.equal(item?.labelKey, 'shell.groups.bao-cao', role)
+      assert.equal(item?.prefix, '/bao-cao', role)
+      assert.equal(items.filter((entry) => entry.prefix === '/bao-cao').length, 1, role)
+    }
+  })
+
+  test('màn đầu: Quản lý vào S1 ở mọi độ rộng; Điều độ/Quản trị vẫn vào D1', () => {
+    for (const wide of [true, false]) {
+      assert.equal(homePathFor(user('MANAGER'), wide), '/bao-cao')
+      assert.equal(homePathFor(user('DISPATCHER_ADMIN'), wide), '/bai')
+    }
+    assert.deepEqual(homeTitle('/bao-cao'), { titleKey: 'shell.screens.bao-cao', width: 'full' })
   })
 })

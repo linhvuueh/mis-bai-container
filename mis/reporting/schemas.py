@@ -37,6 +37,8 @@ from mis.gate.schemas import LANE_ATTEMPT_KIND_DESCRIPTION
 from mis.gate.schemas import LANE_DIRECTION_DESCRIPTION
 from mis.gate.schemas import LaneOut
 from mis.operations.rules.work_order import OrderStatus
+from mis.reporting.rules.kpi import Dimension
+from mis.reporting.rules.kpi import KpiCode
 from mis.yard.rules.hc import ClaimKind
 
 
@@ -746,5 +748,98 @@ class LaneAndAlertAttentionOut(Schema):
             "Kế hoạch thay thế không có kết quả (job lỗi hay quá hạn khi tàu đổi lịch; "
             "kế hoạch cũ vẫn mở và chưa có kế hoạch thay thế mới hơn), cũ nhất trước. "
             "Chỉ Điều độ/Quản trị nhận danh sách; Quản lý nhận danh sách rỗng."
+        ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Dashboard vận hành (FR-19, màn S1; story 8.2): GET /api/reports/dashboard.
+# ---------------------------------------------------------------------------
+
+
+class BreakdownRowOut(Schema):
+    """Một dòng breakdown của KPI: `value` = `numerator` trên `denominator` theo cách
+    tính của KPI (tỷ lệ đảo: lần đảo / lần nâng hạ; RTG: lần nâng hạ / giờ hoạt động;
+    lấp đầy: container / sức chứa; trạng thái: `value` là số lệnh)."""
+
+    dimension: Dimension = Field(description="Chiều: ZONE, BLOCK, RTG, STATUS.")
+    key: str = Field(
+        description="Khóa: khu F/H, mã block, id RTG, mã trạng thái lệnh.",
+    )
+    label: str = Field(description="Nhãn tiếng Việt để hiển thị.")
+    value: float | None = Field(description="Giá trị dòng; null khi không có mẫu.")
+    numerator: int
+    denominator: int
+
+
+class KpiOut(Schema):
+    """Kết quả một KPI (`reporting.services.*_kpi`), cùng hàm với báo cáo S2."""
+
+    code: KpiCode
+    title: str = Field(description="Tên KPI tiếng Việt.")
+    definition: str = Field(description="Câu định nghĩa tiếng Việt, hiện cạnh số.")
+    value: float | None = Field(
+        description=(
+            "Giá trị, làm tròn 0,1 (lấp đầy làm tròn xuống); null khi không có mẫu."
+        ),
+    )
+    unit: str = Field(description="Đơn vị: %, phút, lệnh/giờ, giờ, lệnh.")
+    sample_size: int = Field(description="Số mẫu tính ra giá trị.")
+    breakdown: list[BreakdownRowOut]
+    ignored_filters: list[str] = Field(
+        description="Tên bộ lọc có giá trị mà KPI không áp dụng được.",
+    )
+    extra: dict[str, float | None] = Field(
+        description="Giá trị phụ: `p95` ở thời gian xe trong cảng và dwell time.",
+    )
+
+
+class PeriodOut(Schema):
+    """Khoảng nửa mở `[start, end)`, ISO-8601 có múi giờ."""
+
+    start: datetime
+    end: datetime
+
+
+class HourBucketOut(Schema):
+    """Số lần nâng hạ theo lệnh (không tính cặp đã hoàn tác) trong một khung giờ đồng
+    hồ theo múi giờ `MIS_TIME_ZONE` (giờ Việt Nam); khung không có lần nào là 0."""
+
+    start: datetime = Field(description="Đầu khung giờ đồng hồ (giờ Việt Nam).")
+    count: int = Field(description="Số lần nâng hạ theo lệnh trong khung giờ.")
+
+
+class DashboardOut(Schema):
+    """Dữ liệu màn S1 (`reporting.services.dashboard`), tính lại mỗi lần gọi: KPI cùng
+    hàm với báo cáo S2, cho hôm nay và cả ngày hôm qua."""
+
+    today: PeriodOut = Field(
+        description=(
+            "Hôm nay: 00:00 giờ Việt Nam tới `generated_at`. Vừa đúng 00:00 thì `end` "
+            "là 00:00:01 (sau `generated_at` một giây) để khoảng không rỗng."
+        ),
+    )
+    yesterday: PeriodOut = Field(description="Cả ngày hôm qua, giờ Việt Nam.")
+    kpis_today: list[KpiOut] = Field(description="Sáu KPI của khoảng hôm nay.")
+    kpis_yesterday: list[KpiOut] = Field(
+        description="Sáu KPI của cả ngày hôm qua (cùng thứ tự).",
+    )
+    hourly_today: list[HourBucketOut] = Field(
+        description="Nâng hạ theo giờ hôm nay, tới khung giờ hiện tại.",
+    )
+    hourly_yesterday: list[HourBucketOut] = Field(
+        description="Nâng hạ theo giờ hôm qua, đủ 24 khung.",
+    )
+    blocks: list[BlockOverviewOut] = Field(
+        description="Mọi block (như tổng quan bãi không lọc): F1…F12 rồi H1…H12.",
+    )
+    zones: ZonesOut
+    simulated: bool = Field(
+        description="Khoảng từ đầu hôm qua tới lúc đọc chạm dữ liệu giả lập.",
+    )
+    generated_at: datetime = Field(
+        description=(
+            "Giờ máy chủ làm mốc cho các khoảng (`today.end`), lấy ngay trước khi mở "
+            "snapshot đọc."
         ),
     )

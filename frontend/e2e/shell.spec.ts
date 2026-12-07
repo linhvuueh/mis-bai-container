@@ -48,7 +48,7 @@ const common = JSON.parse(
       string
     >
     search: { label: string }
-    groups: { 'quan-tri': string }
+    groups: { 'bao-cao': string; 'quan-tri': string }
     emptyState: string
     theme: { group: string; light: string; dark: string }
     account: { logout: string }
@@ -62,6 +62,7 @@ const common = JSON.parse(
   }
   errors: { network: string }
   yardOverview: { map: { heading: string } }
+  dashboard: { kpis: { heading: string } }
   gateTransactions: { tableLabel: string; empty: string; approval: { listLabel: string; empty: string } }
   gateLane: { submit: string }
   gateIn: { code: { label: string } }
@@ -84,8 +85,8 @@ const ROLES: Record<
   GATE: { username: 'e2e-vao-thang', screen: 'vao-cong', wideScreen: 'import-co-hai-quan', label: 'Cổng' },
   RTG_OPERATOR: { username: 'e2e-rtg', screen: 'cabin', label: 'Lái RTG' },
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', screen: 'bai', label: 'Điều độ/Quản trị' },
-  // Quản lý vào D1 cho tới khi có S1 (story 2.7); "Báo cáo" là mục menu thứ hai.
-  MANAGER: { username: 'e2e-quan-ly', screen: 'bai', label: 'Quản lý' },
+  // Quản lý vào S1 · Dashboard vận hành (story 8.2); mục menu đầu vẫn là "Tổng quan bãi".
+  MANAGER: { username: 'e2e-quan-ly', screen: 'bao-cao', label: 'Quản lý' },
 }
 const ROLE_KEYS = Object.keys(ROLES) as RoleKey[]
 /** Khung của vai trò ở độ rộng cửa sổ: dùng đúng luật của app (src/features/shell/frame.ts; GATE từ
@@ -94,7 +95,7 @@ function frameAt(role: RoleKey, width: number): Frame {
   return frameFor(role, width >= WIDE_MIN_WIDTH)
 }
 /** Vai trò xem được từng màn đầu (src/features/shell/screens.ts): D1 cho Điều độ/Quản trị và Quản
- *  lý (story 2.7), S1 (Báo cáo) chỉ Quản lý, G6 (màn đầu của GATE trên máy tính) chỉ GATE. */
+ *  lý (story 2.7), S1 (Dashboard vận hành, story 8.2) cho cả hai vai trò đó, G6 (màn đầu của GATE trên máy tính) chỉ GATE. */
 const SCREEN_ROLES: Record<Screen | WideScreen, readonly RoleKey[]> = {
   'giao-dich': ['CUSTOMER'],
   'vao-cong': ['GATE'],
@@ -102,7 +103,7 @@ const SCREEN_ROLES: Record<Screen | WideScreen, readonly RoleKey[]> = {
   'import-co-hai-quan': ['GATE'],
   cabin: ['RTG_OPERATOR'],
   bai: ['DISPATCHER_ADMIN', 'MANAGER'],
-  'bao-cao': ['MANAGER'],
+  'bao-cao': ['DISPATCHER_ADMIN', 'MANAGER'],
 }
 const SCREEN_KEYS = Object.keys(SCREEN_ROLES) as (Screen | WideScreen)[]
 /** Vai trò có mục "Kế hoạch tàu" (D3, story 6.2 phần B) ngay sau màn đầu "Tổng quan bãi"; Quản lý không có. */
@@ -113,6 +114,8 @@ const QUEUE_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 const TRUCK_VISIT_MONITOR_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 /** Vai trò có mục "Container" (D7, story 2.9) sau "Hàng đợi", và ô tìm container ở top bar. */
 const CONTAINER_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
+/** Vai trò có nhóm "Báo cáo" (S1 · Dashboard vận hành, story 8.2) sau "Container". */
+const REPORT_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 /** Vai trò có thêm mục "Nhật ký" (S3, story 1.6) sau màn đầu. */
 const AUDIT_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 /** Vai trò có thêm mục "Quản trị" sau "Nhật ký": Điều độ/Quản trị (D4 · Tàu/chuyến, D9 · Cấu hình
@@ -121,7 +124,8 @@ const ADMIN_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 
 /** Nhãn các mục menu của vai trò ở độ rộng cửa sổ `width`, theo thứ tự. */
 function navLabels(role: RoleKey, width: number): string[] {
-  const labels = [common.shell.screens[ROLES[role].screen]]
+  // Mục đầu: màn đầu của vai trò, trừ Quản lý (màn đầu S1 nằm trong nhóm "Báo cáo", mục đầu vẫn là D1).
+  const labels = [common.shell.screens[role === 'MANAGER' ? 'bai' : ROLES[role].screen]]
   // Khách hàng: "Giao dịch · Lượt xe" (K3, story 3.3).
   if (role === 'CUSTOMER') labels.push(common.shell.screens['luot-xe'])
   // GATE: "Chờ duyệt · Đã xử lý · Container" (story 3.2 phần D, G5 story 3.4 phần B); trên điện thoại
@@ -141,8 +145,8 @@ function navLabels(role: RoleKey, width: number): string[] {
   if (QUEUE_ROLES.includes(role)) labels.push(common.shell.screens['hang-doi'])
   if (TRUCK_VISIT_MONITOR_ROLES.includes(role)) labels.push(common.shell.screens['luot-xe-cong'])
   if (CONTAINER_ROLES.includes(role)) labels.push(common.shell.screens.container)
-  // Quản lý: "Báo cáo" (S1) đứng sau "Container" (thứ tự SCREENS).
-  if (role === 'MANAGER') labels.push(common.shell.screens['bao-cao'])
+  // Nhóm "Báo cáo" (S1, story 8.2) đứng sau "Container" (thứ tự SCREENS).
+  if (REPORT_ROLES.includes(role)) labels.push(common.shell.groups['bao-cao'])
   if (AUDIT_ROLES.includes(role)) labels.push(common.shell.screens['nhat-ky'])
   if (ADMIN_ROLES.includes(role)) labels.push(common.shell.groups['quan-tri'])
   return labels
@@ -276,6 +280,10 @@ for (const role of ROLE_KEYS) {
       // D1 đã có màn thật (story 2.7): vùng sơ đồ bãi thay cho trạng thái trống.
       await expect(page.getByRole('region', { name: common.yardOverview.map.heading, exact: true })).toBeVisible()
       await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
+    } else if (screen === 'bao-cao') {
+      // S1 đã có màn thật (story 8.2): thẻ KPI hôm nay, không còn câu khung trống.
+      await expect(page.getByRole('heading', { name: common.dashboard.kpis.heading, exact: true })).toBeVisible()
+      await expect(page.getByText(common.shell.emptyState)).toHaveCount(0)
     } else if (screen === 'giao-dich') {
       // K1 đã có màn thật (story 3.1 phần B): bảng giao dịch, hoặc câu trống của K1; không còn câu
       // khung trống.
@@ -360,11 +368,15 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
         text === common.shell.screens['cho-duyet'] ? new RegExp(`^${text}( \\(\\d+\\))?$`) : text,
       ),
     )
-    await expect(items.first()).toHaveAttribute('aria-current', 'page')
-    await expect(items.first()).toHaveCSS('background-color', 'rgb(209, 255, 202)')
-    await expect(items.first()).toHaveCSS('font-weight', '600')
-    for (let index = 1; index < navLabels(role, DESKTOP.width).length; index += 1) {
-      await expect(items.nth(index)).not.toHaveAttribute('aria-current', 'page')
+    // Mục đang chọn là mục của màn đầu: mục đầu tiên, trừ Quản lý (màn đầu S1 nằm trong nhóm "Báo cáo").
+    const labels = navLabels(role, DESKTOP.width)
+    const currentIndex = role === 'MANAGER' ? labels.indexOf(common.shell.groups['bao-cao']) : 0
+    const current = items.nth(currentIndex)
+    await expect(current).toHaveAttribute('aria-current', 'page')
+    await expect(current).toHaveCSS('background-color', 'rgb(209, 255, 202)')
+    await expect(current).toHaveCSS('font-weight', '600')
+    for (let index = 0; index < labels.length; index += 1) {
+      if (index !== currentIndex) await expect(items.nth(index)).not.toHaveAttribute('aria-current', 'page')
     }
     // Ô tìm container (story 2.9) chỉ với vai trò mở được D7; không có dòng độ mới ở top bar.
     await expect(banner.getByRole('searchbox', { name: common.shell.search.label })).toHaveCount(

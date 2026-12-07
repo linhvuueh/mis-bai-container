@@ -250,6 +250,9 @@ PERMISSIONS: dict[str, Rule] = {
     # độ/Quản trị.
     "get_vessel_visit_cancel_impact": frozenset({Role.DISPATCHER_ADMIN}),
     "cancel_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
+    # FR-19 (PRD §6; story 8.2): dashboard vận hành S1, Điều độ/Quản trị và Quản lý,
+    # chỉ đọc.
+    "get_reports_dashboard": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
 }
 
 

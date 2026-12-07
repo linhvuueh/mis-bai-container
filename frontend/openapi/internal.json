@@ -1548,6 +1548,55 @@
         "title": "BlockOverviewOut",
         "type": "object"
       },
+      "BreakdownRowOut": {
+        "description": "Một dòng breakdown của KPI: `value` = `numerator` trên `denominator` theo cách\ntính của KPI (tỷ lệ đảo: lần đảo / lần nâng hạ; RTG: lần nâng hạ / giờ hoạt động;\nlấp đầy: container / sức chứa; trạng thái: `value` là số lệnh).",
+        "properties": {
+          "denominator": {
+            "title": "Denominator",
+            "type": "integer"
+          },
+          "dimension": {
+            "$ref": "#/components/schemas/Dimension",
+            "description": "Chiều: ZONE, BLOCK, RTG, STATUS."
+          },
+          "key": {
+            "description": "Khóa: khu F/H, mã block, id RTG, mã trạng thái lệnh.",
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "description": "Nhãn tiếng Việt để hiển thị.",
+            "title": "Label",
+            "type": "string"
+          },
+          "numerator": {
+            "title": "Numerator",
+            "type": "integer"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Giá trị dòng; null khi không có mẫu.",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "dimension",
+          "key",
+          "label",
+          "value",
+          "numerator",
+          "denominator"
+        ],
+        "title": "BreakdownRowOut",
+        "type": "object"
+      },
       "CabinActionIn": {
         "description": "Giá trị bảo vệ của Bắt đầu/Hoàn thành: đúng như lệnh đang hiện trên cabin.",
         "properties": {
@@ -2970,6 +3019,98 @@
         "title": "CustomsStatusIn",
         "type": "object"
       },
+      "DashboardOut": {
+        "description": "Dữ liệu màn S1 (`reporting.services.dashboard`), tính lại mỗi lần gọi: KPI cùng\nhàm với báo cáo S2, cho hôm nay và cả ngày hôm qua.",
+        "properties": {
+          "blocks": {
+            "description": "Mọi block (như tổng quan bãi không lọc): F1…F12 rồi H1…H12.",
+            "items": {
+              "$ref": "#/components/schemas/BlockOverviewOut"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "generated_at": {
+            "description": "Giờ máy chủ làm mốc cho các khoảng (`today.end`), lấy ngay trước khi mở snapshot đọc.",
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "hourly_today": {
+            "description": "Nâng hạ theo giờ hôm nay, tới khung giờ hiện tại.",
+            "items": {
+              "$ref": "#/components/schemas/HourBucketOut"
+            },
+            "title": "Hourly Today",
+            "type": "array"
+          },
+          "hourly_yesterday": {
+            "description": "Nâng hạ theo giờ hôm qua, đủ 24 khung.",
+            "items": {
+              "$ref": "#/components/schemas/HourBucketOut"
+            },
+            "title": "Hourly Yesterday",
+            "type": "array"
+          },
+          "kpis_today": {
+            "description": "Sáu KPI của khoảng hôm nay.",
+            "items": {
+              "$ref": "#/components/schemas/KpiOut"
+            },
+            "title": "Kpis Today",
+            "type": "array"
+          },
+          "kpis_yesterday": {
+            "description": "Sáu KPI của cả ngày hôm qua (cùng thứ tự).",
+            "items": {
+              "$ref": "#/components/schemas/KpiOut"
+            },
+            "title": "Kpis Yesterday",
+            "type": "array"
+          },
+          "simulated": {
+            "description": "Khoảng từ đầu hôm qua tới lúc đọc chạm dữ liệu giả lập.",
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "today": {
+            "$ref": "#/components/schemas/PeriodOut",
+            "description": "Hôm nay: 00:00 giờ Việt Nam tới `generated_at`. Vừa đúng 00:00 thì `end` là 00:00:01 (sau `generated_at` một giây) để khoảng không rỗng."
+          },
+          "yesterday": {
+            "$ref": "#/components/schemas/PeriodOut",
+            "description": "Cả ngày hôm qua, giờ Việt Nam."
+          },
+          "zones": {
+            "$ref": "#/components/schemas/ZonesOut"
+          }
+        },
+        "required": [
+          "today",
+          "yesterday",
+          "kpis_today",
+          "kpis_yesterday",
+          "hourly_today",
+          "hourly_yesterday",
+          "blocks",
+          "zones",
+          "simulated",
+          "generated_at"
+        ],
+        "title": "DashboardOut",
+        "type": "object"
+      },
+      "Dimension": {
+        "description": "Chiều của một dòng breakdown.",
+        "enum": [
+          "ZONE",
+          "BLOCK",
+          "RTG",
+          "STATUS"
+        ],
+        "title": "Dimension",
+        "type": "string"
+      },
       "EquipmentCreateIn": {
         "description": "Thêm một thiết bị: mã và loại. Trạng thái bắt đầu là ACTIVE.",
         "properties": {
@@ -3815,6 +3956,28 @@
         "title": "HoldReasonOut",
         "type": "object"
       },
+      "HourBucketOut": {
+        "description": "Số lần nâng hạ theo lệnh (không tính cặp đã hoàn tác) trong một khung giờ đồng\nhồ theo múi giờ `MIS_TIME_ZONE` (giờ Việt Nam); khung không có lần nào là 0.",
+        "properties": {
+          "count": {
+            "description": "Số lần nâng hạ theo lệnh trong khung giờ.",
+            "title": "Count",
+            "type": "integer"
+          },
+          "start": {
+            "description": "Đầu khung giờ đồng hồ (giờ Việt Nam).",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "count"
+        ],
+        "title": "HourBucketOut",
+        "type": "object"
+      },
       "ImportCommitOut": {
         "properties": {
           "create": {
@@ -4533,6 +4696,102 @@
           "message"
         ],
         "title": "JobViolationOut",
+        "type": "object"
+      },
+      "KpiCode": {
+        "description": "Mã KPI (hằng chuỗi, dùng làm khóa ở API và file xuất).",
+        "enum": [
+          "RESHUFFLE_RATE",
+          "TRUCK_TURNAROUND",
+          "RTG_PRODUCTIVITY",
+          "YARD_FILL",
+          "DWELL_TIME",
+          "ORDERS_BY_STATUS"
+        ],
+        "title": "KpiCode",
+        "type": "string"
+      },
+      "KpiOut": {
+        "description": "Kết quả một KPI (`reporting.services.*_kpi`), cùng hàm với báo cáo S2.",
+        "properties": {
+          "breakdown": {
+            "items": {
+              "$ref": "#/components/schemas/BreakdownRowOut"
+            },
+            "title": "Breakdown",
+            "type": "array"
+          },
+          "code": {
+            "$ref": "#/components/schemas/KpiCode"
+          },
+          "definition": {
+            "description": "Câu định nghĩa tiếng Việt, hiện cạnh số.",
+            "title": "Definition",
+            "type": "string"
+          },
+          "extra": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "description": "Giá trị phụ: `p95` ở thời gian xe trong cảng và dwell time.",
+            "title": "Extra",
+            "type": "object"
+          },
+          "ignored_filters": {
+            "description": "Tên bộ lọc có giá trị mà KPI không áp dụng được.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Ignored Filters",
+            "type": "array"
+          },
+          "sample_size": {
+            "description": "Số mẫu tính ra giá trị.",
+            "title": "Sample Size",
+            "type": "integer"
+          },
+          "title": {
+            "description": "Tên KPI tiếng Việt.",
+            "title": "Title",
+            "type": "string"
+          },
+          "unit": {
+            "description": "Đơn vị: %, phút, lệnh/giờ, giờ, lệnh.",
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Giá trị, làm tròn 0,1 (lấp đầy làm tròn xuống); null khi không có mẫu.",
+            "title": "Value"
+          }
+        },
+        "required": [
+          "code",
+          "title",
+          "definition",
+          "value",
+          "unit",
+          "sample_size",
+          "breakdown",
+          "ignored_filters",
+          "extra"
+        ],
+        "title": "KpiOut",
         "type": "object"
       },
       "LaneAndAlertAttentionOut": {
@@ -5418,6 +5677,27 @@
           "kinds"
         ],
         "title": "OverviewOptionsOut",
+        "type": "object"
+      },
+      "PeriodOut": {
+        "description": "Khoảng nửa mở `[start, end)`, ISO-8601 có múi giờ.",
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "PeriodOut",
         "type": "object"
       },
       "PhotoSource": {
@@ -12200,6 +12480,34 @@
         "summary": "Set Initial Password",
         "tags": [
           "password"
+        ]
+      }
+    },
+    "/api/reports/dashboard": {
+      "get": {
+        "description": "Dashboard vận hành S1 trong một lần gọi: sáu KPI hôm nay (00:00 giờ Việt Nam tới\nlúc đọc) và cả ngày hôm qua (cùng hàm với báo cáo S2), nâng hạ theo giờ của hai\nkhoảng, lấp đầy theo block/khu hiện tại, cờ `simulated` (khoảng chạm dữ liệu giả\nlập). Chỉ đọc, tính lại mỗi lần gọi; poll (`X-MIS-Poll: 1`) không gia hạn phiên.",
+        "operationId": "get_reports_dashboard",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Reports Dashboard",
+        "tags": [
+          "reports"
         ]
       }
     },

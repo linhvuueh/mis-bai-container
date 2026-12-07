@@ -1070,6 +1070,46 @@ export type BlockOverviewOut = {
 };
 
 /**
+ * BreakdownRowOut
+ *
+ * Một dòng breakdown của KPI: `value` = `numerator` trên `denominator` theo cách
+ * tính của KPI (tỷ lệ đảo: lần đảo / lần nâng hạ; RTG: lần nâng hạ / giờ hoạt động;
+ * lấp đầy: container / sức chứa; trạng thái: `value` là số lệnh).
+ */
+export type BreakdownRowOut = {
+    /**
+     * Denominator
+     */
+    denominator: number;
+    /**
+     * Chiều: ZONE, BLOCK, RTG, STATUS.
+     */
+    dimension: Dimension;
+    /**
+     * Key
+     *
+     * Khóa: khu F/H, mã block, id RTG, mã trạng thái lệnh.
+     */
+    key: string;
+    /**
+     * Label
+     *
+     * Nhãn tiếng Việt để hiển thị.
+     */
+    label: string;
+    /**
+     * Numerator
+     */
+    numerator: number;
+    /**
+     * Value
+     *
+     * Giá trị dòng; null khi không có mẫu.
+     */
+    value: number | null;
+};
+
+/**
  * CabinActionIn
  *
  * Giá trị bảo vệ của Bắt đầu/Hoàn thành: đúng như lệnh đang hiện trên cabin.
@@ -2030,6 +2070,73 @@ export type CustomsStatusIn = {
 };
 
 /**
+ * DashboardOut
+ *
+ * Dữ liệu màn S1 (`reporting.services.dashboard`), tính lại mỗi lần gọi: KPI cùng
+ * hàm với báo cáo S2, cho hôm nay và cả ngày hôm qua.
+ */
+export type DashboardOut = {
+    /**
+     * Blocks
+     *
+     * Mọi block (như tổng quan bãi không lọc): F1…F12 rồi H1…H12.
+     */
+    blocks: Array<BlockOverviewOut>;
+    /**
+     * Generated At
+     *
+     * Giờ máy chủ làm mốc cho các khoảng (`today.end`), lấy ngay trước khi mở snapshot đọc.
+     */
+    generated_at: string;
+    /**
+     * Hourly Today
+     *
+     * Nâng hạ theo giờ hôm nay, tới khung giờ hiện tại.
+     */
+    hourly_today: Array<HourBucketOut>;
+    /**
+     * Hourly Yesterday
+     *
+     * Nâng hạ theo giờ hôm qua, đủ 24 khung.
+     */
+    hourly_yesterday: Array<HourBucketOut>;
+    /**
+     * Kpis Today
+     *
+     * Sáu KPI của khoảng hôm nay.
+     */
+    kpis_today: Array<KpiOut>;
+    /**
+     * Kpis Yesterday
+     *
+     * Sáu KPI của cả ngày hôm qua (cùng thứ tự).
+     */
+    kpis_yesterday: Array<KpiOut>;
+    /**
+     * Simulated
+     *
+     * Khoảng từ đầu hôm qua tới lúc đọc chạm dữ liệu giả lập.
+     */
+    simulated: boolean;
+    /**
+     * Hôm nay: 00:00 giờ Việt Nam tới `generated_at`. Vừa đúng 00:00 thì `end` là 00:00:01 (sau `generated_at` một giây) để khoảng không rỗng.
+     */
+    today: PeriodOut;
+    /**
+     * Cả ngày hôm qua, giờ Việt Nam.
+     */
+    yesterday: PeriodOut;
+    zones: ZonesOut;
+};
+
+/**
+ * Dimension
+ *
+ * Chiều của một dòng breakdown.
+ */
+export type Dimension = 'ZONE' | 'BLOCK' | 'RTG' | 'STATUS';
+
+/**
  * EquipmentCreateIn
  *
  * Thêm một thiết bị: mã và loại. Trạng thái bắt đầu là ACTIVE.
@@ -2640,6 +2747,27 @@ export type HoldReasonOut = {
 };
 
 /**
+ * HourBucketOut
+ *
+ * Số lần nâng hạ theo lệnh (không tính cặp đã hoàn tác) trong một khung giờ đồng
+ * hồ theo múi giờ `MIS_TIME_ZONE` (giờ Việt Nam); khung không có lần nào là 0.
+ */
+export type HourBucketOut = {
+    /**
+     * Count
+     *
+     * Số lần nâng hạ theo lệnh trong khung giờ.
+     */
+    count: number;
+    /**
+     * Start
+     *
+     * Đầu khung giờ đồng hồ (giờ Việt Nam).
+     */
+    start: string;
+};
+
+/**
  * ImportCommitOut
  */
 export type ImportCommitOut = {
@@ -3121,6 +3249,70 @@ export type JobViolationOut = {
      * Câu giải thích tiếng Việt.
      */
     message: string;
+};
+
+/**
+ * KpiCode
+ *
+ * Mã KPI (hằng chuỗi, dùng làm khóa ở API và file xuất).
+ */
+export type KpiCode = 'RESHUFFLE_RATE' | 'TRUCK_TURNAROUND' | 'RTG_PRODUCTIVITY' | 'YARD_FILL' | 'DWELL_TIME' | 'ORDERS_BY_STATUS';
+
+/**
+ * KpiOut
+ *
+ * Kết quả một KPI (`reporting.services.*_kpi`), cùng hàm với báo cáo S2.
+ */
+export type KpiOut = {
+    /**
+     * Breakdown
+     */
+    breakdown: Array<BreakdownRowOut>;
+    code: KpiCode;
+    /**
+     * Definition
+     *
+     * Câu định nghĩa tiếng Việt, hiện cạnh số.
+     */
+    definition: string;
+    /**
+     * Extra
+     *
+     * Giá trị phụ: `p95` ở thời gian xe trong cảng và dwell time.
+     */
+    extra: {
+        [key: string]: number | null;
+    };
+    /**
+     * Ignored Filters
+     *
+     * Tên bộ lọc có giá trị mà KPI không áp dụng được.
+     */
+    ignored_filters: Array<string>;
+    /**
+     * Sample Size
+     *
+     * Số mẫu tính ra giá trị.
+     */
+    sample_size: number;
+    /**
+     * Title
+     *
+     * Tên KPI tiếng Việt.
+     */
+    title: string;
+    /**
+     * Unit
+     *
+     * Đơn vị: %, phút, lệnh/giờ, giờ, lệnh.
+     */
+    unit: string;
+    /**
+     * Value
+     *
+     * Giá trị, làm tròn 0,1 (lấp đầy làm tròn xuống); null khi không có mẫu.
+     */
+    value: number | null;
 };
 
 /**
@@ -3805,6 +3997,22 @@ export type OverviewOptionsOut = {
      * Chuyến có container đang ở bãi, sắp theo nhãn.
      */
     vessel_visits: Array<VesselVisitOptionOut>;
+};
+
+/**
+ * PeriodOut
+ *
+ * Khoảng nửa mở `[start, end)`, ISO-8601 có múi giờ.
+ */
+export type PeriodOut = {
+    /**
+     * End
+     */
+    end: string;
+    /**
+     * Start
+     */
+    start: string;
 };
 
 /**
@@ -7942,6 +8150,22 @@ export type SetInitialPasswordResponses = {
 };
 
 export type SetInitialPasswordResponse = SetInitialPasswordResponses[keyof SetInitialPasswordResponses];
+
+export type GetReportsDashboardData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/reports/dashboard';
+};
+
+export type GetReportsDashboardResponses = {
+    /**
+     * OK
+     */
+    200: DashboardOut;
+};
+
+export type GetReportsDashboardResponse = GetReportsDashboardResponses[keyof GetReportsDashboardResponses];
 
 export type GetSessionData = {
     body?: never;

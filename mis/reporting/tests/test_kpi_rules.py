@@ -378,3 +378,64 @@ def test_shift_ranges_including_night_shift_over_midnight():
 def test_is_aware():
     assert not periods.is_aware(datetime(2026, 12, 7))  # noqa: DTZ001 (lỗi đang thử)
     assert periods.is_aware(vn(0))
+
+
+# ---------------------------------------------------------------------------
+# Nâng hạ theo giờ (story 8.2).
+# ---------------------------------------------------------------------------
+
+
+def test_hour_starts_cover_vietnam_day():
+    day = periods.day_range(date(2026, 12, 7))
+
+    starts = kpi.hour_starts(day.start, day.end, VIETNAM)
+
+    assert len(starts) == 24  # noqa: PLR2004
+    assert starts[0] == vn(0)
+    assert starts[-1] == vn(23)
+    # 00:00 giờ VN là 17:00 UTC hôm trước.
+    assert starts[0].astimezone(UTC) == datetime(2026, 12, 6, 17, tzinfo=UTC)
+
+
+def test_hour_starts_of_partial_range_include_partial_hours():
+    assert kpi.hour_starts(vn(8, 20), vn(10, 5), VIETNAM) == [vn(8), vn(9), vn(10)]
+    assert kpi.hour_starts(vn(8), vn(10), VIETNAM) == [vn(8), vn(9)]
+    assert kpi.hour_starts(vn(0), vn(0) + timedelta(seconds=1), VIETNAM) == [vn(0)]
+
+
+@pytest.mark.parametrize(
+    ("start", "end"),
+    [
+        pytest.param(vn(9), vn(9), id="rong"),
+        pytest.param(vn(10), vn(9), id="nguoc"),
+        pytest.param(datetime(2026, 12, 7, 8), vn(9), id="khong-mui-gio"),  # noqa: DTZ001 (lỗi đang thử)
+    ],
+)
+def test_hour_starts_rejects_bad_range(start, end):
+    with pytest.raises(ValueError, match="start"):
+        kpi.hour_starts(start, end, VIETNAM)
+
+
+def test_hourly_counts_buckets_by_vietnam_clock_hour_with_zero_hours():
+    # 16:59 UTC là 23:59 giờ VN hôm trước: ngoài khoảng; 17:00 UTC là 00:00.
+    moments = [
+        datetime(2026, 12, 6, 16, 59, tzinfo=UTC),
+        datetime(2026, 12, 6, 17, 0, tzinfo=UTC),
+        vn(0, 59),
+        vn(2, 0),
+        vn(2, 30),
+    ]
+
+    buckets = kpi.hourly_counts(moments, vn(0), vn(3), tz=VIETNAM)
+
+    assert buckets == [
+        kpi.HourBucket(vn(0), 2),
+        kpi.HourBucket(vn(1), 0),
+        kpi.HourBucket(vn(2), 2),
+    ]
+
+
+def test_hourly_counts_ignores_moments_at_end():
+    assert kpi.hourly_counts([vn(3)], vn(2), vn(3), tz=VIETNAM) == [
+        kpi.HourBucket(vn(2), 0),
+    ]

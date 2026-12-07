@@ -19,12 +19,15 @@ module chủ (AD-4), không đọc ORM của module khác:
   `operations`, `containers`, `catalog`, `yard`).
 - `simulated_overlap`, `kpi_report` (story 8.7 phần B): khoảng xem có chạm dữ liệu
   giả lập không (`common.services.simulation_windows`), và `all_kpis` kèm cờ đó.
+- `hourly_moves`, `dashboard` (story 8.2): nâng hạ theo giờ (dùng chung với S2) và
+  dữ liệu màn S1 (KPI hôm nay/hôm qua, tồn bãi, cờ giả lập) gọi đúng các hàm trên.
 """
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from django.db import connection
@@ -55,6 +58,7 @@ from mis.identity import services as identity_services
 from mis.operations import services as operations_services
 from mis.reporting.rules import kpi as kpi_rules
 from mis.reporting.rules import overview as overview_rules
+from mis.reporting.rules import periods as periods_rules
 from mis.yard import services as yard_services
 from mis.yard.rules import replay as replay_rules
 from mis.yard.rules.hc import ClaimKind
@@ -63,6 +67,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Iterator
     from datetime import datetime
+    from datetime import tzinfo
     from decimal import Decimal
 
     from django.contrib.sessions.backends.base import SessionBase
@@ -925,8 +930,10 @@ def _occupancy_at(at: datetime) -> dict[str, int]:
 
 def yard_fill_kpi(kpi_filter: KpiFilter) -> KpiResult:
     """Lấp đầy và tồn bãi (`YARD_FILL`) tại `end` của bộ lọc, theo block và khu trong
-    phạm vi lọc; cũng là "tồn bãi theo block/khu" của dashboard. Bỏ qua bộ lọc tàu và
-    `start`."""
+    phạm vi lọc. Bỏ qua bộ lọc tàu và `start`. Danh sách block/khu của dashboard S1
+    lấy từ `get_yard_overview()` (claim hiện tại), không từ hàm này; `end` ở quá khứ thì
+    hàm này replay sự kiện, nên hai nguồn chỉ khớp khi sự kiện vị trí và claim khớp
+    nhau (có test trên tồn bãi hiện tại)."""
     with _snapshot():
         scope = _scope(kpi_filter)
         counts = _occupancy_at(kpi_filter.end)
@@ -1042,4 +1049,91 @@ def kpi_report(kpi_filter: KpiFilter) -> KpiReport:
     return KpiReport(
         kpis=kpis,
         simulated=simulated_overlap(kpi_filter.start, kpi_filter.end),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Dashboard vận hành S1 (FR-19; story 8.2): nâng hạ theo giờ (dùng chung với S2) và
+# một lần đọc gộp cho màn S1, gọi đúng các hàm KPI ở trên để số liệu khớp S2.
+# ---------------------------------------------------------------------------
+
+HourBucket = kpi_rules.HourBucket
+
+# Khoảng "hôm nay" rỗng (vừa đúng 00:00): kéo dài một giây để `KpiFilter` hợp lệ.
+_MIN_TODAY = timedelta(seconds=1)
+
+
+def hourly_moves(kpi_filter: KpiFilter) -> list[HourBucket]:
+    """Số lần nâng hạ theo từng khung giờ đồng hồ (múi giờ `MIS_TIME_ZONE`) của
+    `[start, end)`, đủ mọi khung (khung trống là 0). Cùng tập "lần nâng hạ" với mẫu số
+    của `reshuffle_rate_kpi` (`_lifts`: `cause = ORDER`, không bị bù, áp dụng mọi bộ
+    lọc), nên tổng các khung bằng `sample_size` của KPI đó cho cùng bộ lọc."""
+    with _snapshot():
+        scope = _scope(kpi_filter)
+        lifts = _lifts(kpi_filter, scope)
+    return kpi_rules.hourly_counts(
+        (lift.occurred_at for lift in lifts),
+        kpi_filter.start,
+        kpi_filter.end,
+        tz=shift_clock().tz,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Dashboard:
+    """Dữ liệu màn S1: KPI hôm nay (`[00:00, now)`) và cả ngày hôm qua, nâng hạ theo
+    giờ của hai khoảng, tồn bãi theo block/khu hiện tại (như `get_yard_overview` không
+    lọc), cờ dữ liệu giả lập của `[hôm qua 00:00, now)`."""
+
+    today: periods_rules.Period
+    yesterday: periods_rules.Period
+    kpis_today: list[KpiResult]
+    kpis_yesterday: list[KpiResult]
+    hourly_today: list[HourBucket]
+    hourly_yesterday: list[HourBucket]
+    blocks: list[BlockOverview]
+    zones: dict[str, overview_rules.Fill]
+    simulated: bool
+    generated_at: datetime
+
+
+def dashboard_periods(
+    now: datetime,
+    tz: tzinfo,
+) -> tuple[periods_rules.Period, periods_rules.Period]:
+    """(hôm nay, hôm qua) theo giờ địa phương `tz` lúc `now`: hôm nay là `[00:00, now)`
+    (vừa đúng 00:00 thì `[00:00, 00:00 + 1 giây)`), hôm qua là cả ngày (`day_range`)."""
+    day = now.astimezone(tz).date()
+    start = periods_rules.day_range(day, tz).start
+    today = periods_rules.Period(start, max(now, start + _MIN_TODAY))
+    return today, periods_rules.day_range(day - periods_rules.ONE_DAY, tz)
+
+
+def dashboard() -> Dashboard:
+    """Một lần đọc cho GET /api/reports/dashboard, trong một snapshot: `all_kpis` của
+    hai khoảng (`dashboard_periods`, mốc `clock.now()`), `hourly_moves` của hai khoảng,
+    `get_yard_overview()` không lọc, `simulated_overlap`. Chỉ đọc, không cache (S1
+    poll mỗi 3 giây)."""
+    now = clock.now()
+    today, yesterday = dashboard_periods(now, shift_clock().tz)
+    today_filter = KpiFilter(start=today.start, end=today.end)
+    yesterday_filter = KpiFilter(start=yesterday.start, end=yesterday.end)
+    with _snapshot():
+        kpis_today = all_kpis(today_filter)
+        kpis_yesterday = all_kpis(yesterday_filter)
+        hourly_today = hourly_moves(today_filter)
+        hourly_yesterday = hourly_moves(yesterday_filter)
+        overview = get_yard_overview()
+        simulated = simulated_overlap(yesterday.start, today.end)
+    return Dashboard(
+        today=today,
+        yesterday=yesterday,
+        kpis_today=kpis_today,
+        kpis_yesterday=kpis_yesterday,
+        hourly_today=hourly_today,
+        hourly_yesterday=hourly_yesterday,
+        blocks=overview.blocks,
+        zones=overview.zones,
+        simulated=simulated,
+        generated_at=now,
     )
