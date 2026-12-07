@@ -13,7 +13,7 @@ import { ReportFilters } from '@/features/kpi-report/filters'
 import { KpiSection } from '@/features/kpi-report/kpi-section'
 import { useKpiReport, useReportEvents } from '@/features/kpi-report/queries'
 import { ReportSubnav } from '@/features/kpi-report/report-subnav'
-import { kpisEmpty, reportEmpty } from '@/features/kpi-report/rules'
+import { exportFormats, kpisEmpty, reportEmpty } from '@/features/kpi-report/rules'
 import { resolveRange, toReportQuery, withFilters, type KpiReportSearch } from '@/features/kpi-report/search'
 import { YardStock } from '@/features/kpi-report/yard-stock'
 import { AppShell } from '@/features/shell/app-shell'
@@ -32,7 +32,8 @@ import type { Me } from '@/lib/me'
 // thái (UX-DR29): lần đầu là skeleton đúng hình; lỗi tải là thông điệp kèm "Thử lại"; lỗi 422 hiện cạnh ô
 // lọc tương ứng; khoảng không có dữ liệu thì "Không có dữ liệu trong khoảng đã chọn." (cả màn, hoặc từng
 // phần). Cờ `simulated` thì chip "Có dữ liệu giả lập" cạnh h1. Thao tác duy nhất là "Xuất Excel"/"Xuất PDF"
-// (phần B, export-buttons.tsx): xếp việc nền theo bộ lọc lúc bấm, poll trạng thái, tự tải file.
+// (phần B, export-buttons.tsx): xếp việc nền theo bộ lọc lúc bấm, poll trạng thái, tự tải file. Điều độ/Quản
+// trị có thêm "Xuất CSV cho AI" (story 8.5 phần B, theo quyền `start_ai_history_export`); Quản lý không thấy.
 
 export function KpiReportScreen({ me, search }: { me: Me; search: KpiReportSearch }) {
   const { t } = useTranslation()
@@ -107,7 +108,7 @@ export function KpiReportScreen({ me, search }: { me: Me; search: KpiReportSearc
             {loading && !invalid ? t('kpiReport.loading') : busy ? t('kpiReport.refreshing') : ''}
           </p>
         </div>
-        <ExportButtons query={query} />
+        <ExportButtons query={query} formats={exportFormats(me.permissions)} />
       </div>
 
       {invalid ? (

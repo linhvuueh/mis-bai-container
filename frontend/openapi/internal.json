@@ -410,6 +410,62 @@
         "title": "ActorKind",
         "type": "string"
       },
+      "AiHistoryExportIn": {
+        "description": "Yêu cầu \"Xuất CSV cho AI\" (story 8.5 phần B): cùng bộ lọc với\n`GET /api/reports/kpi`, không có định dạng (luôn `AI_CSV`).",
+        "properties": {
+          "block_codes": {
+            "description": "Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Block Codes",
+            "type": "array"
+          },
+          "end": {
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "vessel_visit_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id chuyến tàu; chuyến không có là 422 ở trường này.",
+            "title": "Vessel Visit Id"
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Khu: `F` hoặc `H`.",
+            "title": "Zone"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "AiHistoryExportIn",
+        "type": "object"
+      },
       "AlertAttentionItemOut": {
         "description": "Một cảnh báo đang mở của container.",
         "properties": {
@@ -3296,7 +3352,8 @@
         "description": "Định dạng file xuất.",
         "enum": [
           "XLSX",
-          "PDF"
+          "PDF",
+          "AI_CSV"
         ],
         "title": "ExportFormat",
         "type": "string"
@@ -6407,8 +6464,8 @@
             "type": "string"
           },
           "format": {
-            "$ref": "#/components/schemas/ExportFormat",
-            "description": "Định dạng file: `XLSX` hoặc `PDF`."
+            "$ref": "#/components/schemas/ReportFormat",
+            "description": "Định dạng file: `XLSX` hoặc `PDF` (xuất CSV cho AI qua `POST /api/reports/ai-exports`)."
           },
           "start": {
             "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
@@ -6477,7 +6534,7 @@
                 "type": "null"
               }
             ],
-            "description": "Tên file tải về khi DONE: `bao-cao-kpi_<từ>_<đến>.xlsx|pdf`.",
+            "description": "Tên file tải về khi DONE: `bao-cao-kpi_<từ>_<đến>.xlsx|pdf`, hoặc `du-lieu-ai_<từ>_<đến>.csv` với `AI_CSV`.",
             "title": "File Name"
           },
           "format": {
@@ -6489,7 +6546,7 @@
                 "type": "null"
               }
             ],
-            "description": "Định dạng file đã yêu cầu."
+            "description": "Định dạng file đã yêu cầu (`AI_CSV`: CSV dữ liệu lịch sử cho AI)."
           },
           "id": {
             "title": "Id",
@@ -6526,7 +6583,7 @@
                 "type": "null"
               }
             ],
-            "description": "Số dòng nhật ký tác nghiệp trong file.",
+            "description": "XLSX/PDF: số dòng nhật ký tác nghiệp trong file. `AI_CSV`: số lượt container đã ghi (không phải số dòng CSV).",
             "title": "Rows"
           },
           "simulated": {
@@ -6539,7 +6596,7 @@
             "description": "QUEUED (chờ worker), RUNNING (đang dựng file), DONE (xong, có file), FAILED (xem `error`)."
           },
           "truncated": {
-            "description": "Nhật ký bị cắt ở MIS_REPORT_EXPORT_MAX_EVENTS dòng.",
+            "description": "Nhật ký bị cắt ở MIS_REPORT_EXPORT_MAX_EVENTS dòng; với `AI_CSV`: số lượt bị cắt ở MIS_AI_EXPORT_MAX_VISITS.",
             "title": "Truncated",
             "type": "boolean"
           }
@@ -6574,6 +6631,15 @@
         ],
         "title": "ReportExportStartedOut",
         "type": "object"
+      },
+      "ReportFormat": {
+        "description": "Định dạng của báo cáo KPI nhận ở `POST /api/reports/exports` (body\n`ReportExportIn.format`): chỉ XLSX, PDF; không có `AI_CSV`.",
+        "enum": [
+          "XLSX",
+          "PDF"
+        ],
+        "title": "ReportFormat",
+        "type": "string"
       },
       "RetargetIn": {
         "description": "Chọn ô mới cho lệnh Tạm dừng vì ô đích. Bắt buộc lý do.",
@@ -13031,6 +13097,57 @@
         ]
       }
     },
+    "/api/reports/ai-exports": {
+      "post": {
+        "description": "Xuất CSV cho AI (chỉ Điều độ/Quản trị): dữ liệu lịch sử container của bộ lọc,\ncùng hàm và cùng schema với `GET /api/ext/v1/ai/container-visits`, mỗi đoạn vị trí\nmột dòng. Kiểm bộ lọc như API ngoài, rồi xếp một việc nền `REPORT_EXPORT` định dạng\n`AI_CSV` (chạy trên `worker-tasks`); trả 202 kèm `task_id`. Hỏi trạng thái ở\n`GET /api/reports/exports/{task_id}`, tải file ở `.../file` khi xong.\n\nBắt buộc header `Idempotency-Key`. Bộ lọc sai: 422 VALIDATION_ERROR ở chính trường,\nkhông xếp việc. Không có lượt nào: việc FAILED với mã REPORT_NO_DATA.",
+        "operationId": "start_ai_history_export",
+        "parameters": [
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiHistoryExportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportExportStartedOut"
+                }
+              }
+            },
+            "description": "Accepted"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Start Ai History Export",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/reports/dashboard": {
       "get": {
         "description": "Dashboard vận hành S1 trong một lần gọi: sáu KPI hôm nay (00:00 giờ Việt Nam tới\nlúc đọc) và cả ngày hôm qua (cùng hàm với báo cáo S2), nâng hạ theo giờ của hai\nkhoảng, lấp đầy theo block/khu hiện tại, cờ `simulated` (khoảng chạm dữ liệu giả\nlập). Chỉ đọc, tính lại mỗi lần gọi; poll (`X-MIS-Poll: 1`) không gia hạn phiên.",
@@ -13315,9 +13432,15 @@
                   "format": "binary",
                   "type": "string"
                 }
+              },
+              "text/csv; charset=utf-8": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
               }
             },
-            "description": "File xlsx hoặc pdf (Content-Disposition: attachment; Cache-Control: private, no-store)."
+            "description": "File xlsx, pdf hoặc csv (Content-Disposition: attachment; Cache-Control: private, no-store)."
           }
         },
         "security": [

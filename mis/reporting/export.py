@@ -17,6 +17,13 @@ Handler `run_report_export` của loại việc `REPORT_EXPORT` (đăng ký ở
    ước `common.rules.tasks` (`file` dưới `task-files/`, `purge_task_files` dọn sau
    `MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS` ngày).
 
+Định dạng `AI_CSV` (story 8.5 phần B, `run_ai_csv_export`): lặp
+`services.ai_container_visits` (hàm truy vấn duy nhất của FR-21) theo cursor, tuần tự
+hóa mỗi lượt bằng đúng schema `AiContainerVisitOut` của API ngoài rồi trải phẳng mỗi
+đoạn vị trí một dòng (`rules.export.ai_csv_rows`), ghi bằng
+`common/exports/csv_writer.py`. Tối đa `MIS_AI_EXPORT_MAX_VISITS` lượt (quá thì cắt,
+`truncated` true); không có lượt nào là `REPORT_NO_DATA`.
+
 Excel: bốn sheet `KPI` (kèm phần đầu), `Phân rã`, `Tồn bãi`, `Nhật ký`, ghi bằng helper
 của `common/imports/workbook.py` (chuỗi không thành công thức, bỏ ký tự cấm). PDF: A4
 ngang, font DejaVu Sans nhúng (`reporting/fonts/`), có số trang; nhật ký in tối đa
@@ -26,6 +33,7 @@ ngang, font DejaVu Sans nhúng (`reporting/fonts/`), có số trang; nhật ký 
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -35,8 +43,10 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import storages
 from openpyxl import Workbook
 
+from mis.common import clock
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
+from mis.common.exports.csv_writer import csv_bytes
 from mis.common.imports.workbook import BOLD
 from mis.common.imports.workbook import append_row
 from mis.common.imports.workbook import fit_columns
@@ -47,12 +57,15 @@ from mis.common.rules.tasks import TASK_FILE_PREFIX
 from mis.common.services import shift_clock
 from mis.reporting import services
 from mis.reporting.rules import export as rules
+from mis.reporting.schemas import AiContainerVisitOut
+from mis.reporting.schemas import AiPositionOut
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from datetime import tzinfo
 
     from fpdf import FPDF
+    from ninja import Schema
     from openpyxl.worksheet.worksheet import Worksheet
 
     from mis.common.tasks import TaskContext
@@ -123,6 +136,8 @@ def run_report_export(ctx: TaskContext) -> dict[str, Any]:
     if request is None:
         raise DomainError(ErrorCode.VALIDATION_ERROR, fields=problems)
     ctx.report_progress(0)
+    if request.format is rules.ExportFormat.AI_CSV:
+        return run_ai_csv_export(ctx, request.kpi_filter)
     page = services.kpi_report_page(request.kpi_filter)
     ctx.report_progress(1)
     # Trần cấu hình sai (<= 0) không làm cắt sai: tối thiểu một dòng.
@@ -173,6 +188,101 @@ def run_report_export(ctx: TaskContext) -> dict[str, Any]:
         "rows": len(events),
         "truncated": truncated,
         "simulated": page.simulated,
+    }
+
+
+def _aliases(schema: type[Schema]) -> list[str]:
+    return [
+        field.serialization_alias or field.alias or name
+        for name, field in schema.model_fields.items()
+    ]
+
+
+def ai_visit_fields() -> list[str]:
+    """Tên các trường của một lượt trong JSON của API ngoài (alias của
+    `AiContainerVisitOut`), theo thứ tự của schema."""
+    return _aliases(AiContainerVisitOut)
+
+
+def ai_position_fields() -> list[str]:
+    """Tên các trường của một đoạn vị trí trong JSON của API ngoài (alias của
+    `AiPositionOut`, vd. `from`), theo thứ tự của schema."""
+    return _aliases(AiPositionOut)
+
+
+def _read_ai_visits(
+    ctx: TaskContext,
+    kpi_filter: KpiFilter,
+    limit: int,
+) -> tuple[list[dict[str, Any]], bool]:
+    """Mọi lượt của bộ lọc (tăng dần theo `visit_id`) dạng item JSON của API ngoài
+    (`AiContainerVisitOut.model_dump(mode="json", by_alias=True)`), lặp
+    `ai_container_visits` theo cursor; quá `limit` lượt thì cắt ở `limit` (cờ thứ hai
+    True). Báo tiến độ sau mỗi trang.
+
+    Chỉ báo cắt khi thật sự đọc được lượt thứ `limit + 1`: trang có thể bỏ qua id
+    (lượt không còn thuộc tính), nên đủ `limit` lượt mà còn cursor thì đọc tiếp trang
+    sau để biết."""
+    items: list[dict[str, Any]] = []
+    cursor: str | None = None
+    pages = 0
+    while True:
+        page = services.ai_container_visits(kpi_filter, cursor=cursor, limit=MAX_LIMIT)
+        items.extend(
+            AiContainerVisitOut.model_validate(visit).model_dump(
+                mode="json",
+                by_alias=True,
+            )
+            for visit in page.items
+        )
+        pages += 1
+        ctx.report_progress(pages)
+        cursor = page.next_cursor
+        if len(items) > limit:
+            return items[:limit], True
+        if cursor is None:
+            return items, False
+
+
+def run_ai_csv_export(ctx: TaskContext, kpi_filter: KpiFilter) -> dict[str, Any]:
+    """Nhánh `AI_CSV` của `run_report_export` (docstring module). Người xếp việc phải
+    còn quyền `start_ai_history_export` lúc chạy (bị hạ vai trò thì việc thất bại với
+    PERMISSION_DENIED, không ghi file). `end` ở tương lai được cắt về giờ lúc chạy trước
+    khi đọc trang đầu, nên mốc cắt của dữ liệu, tên file và cờ `simulated` cùng một
+    khoảng. Trả `file`, `file_name`, `format`, `rows` (số lượt đã ghi), `truncated`,
+    `simulated`."""
+    if not services.may_export_ai(ctx.actor.on_behalf_of):
+        raise DomainError(ErrorCode.PERMISSION_DENIED)
+    kpi_filter = replace(kpi_filter, end=min(kpi_filter.end, clock.now()))
+    # Trần cấu hình sai (<= 0) không làm cắt sai: tối thiểu một lượt.
+    items, truncated = _read_ai_visits(
+        ctx,
+        kpi_filter,
+        max(settings.MIS_AI_EXPORT_MAX_VISITS, 1),
+    )
+    if not items:
+        raise DomainError(ErrorCode.REPORT_NO_DATA)
+    fields = ai_visit_fields()
+    position_fields = ai_position_fields()
+    content = csv_bytes(
+        rules.ai_csv_header(fields, position_fields),
+        rules.ai_csv_rows(fields, position_fields, items),
+    )
+    export_format = rules.ExportFormat.AI_CSV
+    name = rules.storage_name(TASK_FILE_PREFIX, ctx.task_id, export_format)
+    _store(name, content)
+    return {
+        TASK_FILE_KEY: name,
+        "file_name": rules.file_name(
+            kpi_filter.start,
+            kpi_filter.end,
+            export_format,
+            shift_clock().tz,
+        ),
+        "format": export_format.value,
+        "rows": len(items),
+        "truncated": truncated,
+        "simulated": services.simulated_overlap(kpi_filter.start, kpi_filter.end),
     }
 
 

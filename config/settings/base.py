@@ -495,3 +495,7 @@ MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS = 7
 # trong file Excel.
 MIS_REPORT_EXPORT_MAX_EVENTS = 20000
 MIS_REPORT_PDF_MAX_EVENTS = 500
+# "Xuất CSV cho AI" (story 8.5 phần B; mis/reporting/export.py `run_ai_csv_export`): file
+# tối đa MIS_AI_EXPORT_MAX_VISITS lượt container (quá thì dừng, kết quả việc có
+# `truncated` true); giá trị < 1 được kẹp về 1.
+MIS_AI_EXPORT_MAX_VISITS = 20000

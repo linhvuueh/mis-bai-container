@@ -1341,8 +1341,14 @@ def start_report_export_core(
 ) -> int:
     """Kiểm bộ lọc như màn S2 (`check_report_filter`: lọc sai là 422 theo trường, không
     xếp việc), rồi xếp việc nền `REPORT_EXPORT` trong transaction của người gọi; trả id
-    việc."""
+    việc. Chỉ XLSX/PDF: `AI_CSV` là 422 ở `format` (xuất CSV cho AI chỉ qua
+    `start_ai_history_export`, Quản lý không đi đường vòng được)."""
     require_transaction()
+    if export_format not in export_rules.REPORT_FORMATS:
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={export_rules.FORMAT_FIELD: [export_rules.FORMAT_ERROR]},
+        )
     check_report_filter(kpi_filter)
     return tasks.enqueue(
         export_rules.REPORT_EXPORT_TASK,
@@ -1360,6 +1366,37 @@ def start_report_export(
     """Vỏ `@entrypoint` của `start_report_export_core` (POST /api/reports/exports;
     gửi lại cùng `Idempotency-Key` thì trả lại id việc đã xếp)."""
     return start_report_export_core(actor, export_format, kpi_filter)
+
+
+def check_ai_filter(kpi_filter: KpiFilter) -> None:
+    """Kiểm bộ lọc của dữ liệu AI theo đúng đường của `ai_container_visits` (422
+    `VALIDATION_ERROR`, mọi lỗi gộp trong một lỗi: `start` không trước `now`, khoảng quá
+    `MAX_REPORT_SPAN`, lỗi của bộ lọc). Chỉ đọc."""
+    with _snapshot():
+        _ai_scope(kpi_filter, clock.now())
+
+
+def start_ai_history_export_core(actor: Actor, kpi_filter: KpiFilter) -> int:
+    """Xuất CSV cho AI (FR-21; story 8.5 phần B): kiểm bộ lọc như API ngoài
+    (`check_ai_filter`, lọc sai là 422 theo trường, không xếp việc), rồi xếp việc nền
+    `REPORT_EXPORT` định dạng `AI_CSV` trong transaction của người gọi; trả id việc.
+    Đọc trạng thái và tải file qua `get_report_export`/`open_report_export_file` như
+    xuất Excel/PDF."""
+    require_transaction()
+    check_ai_filter(kpi_filter)
+    return tasks.enqueue(
+        export_rules.REPORT_EXPORT_TASK,
+        export_rules.export_payload(ExportFormat.AI_CSV, kpi_filter),
+        actor,
+    )
+
+
+@entrypoint
+def start_ai_history_export(actor: Actor, kpi_filter: KpiFilter) -> int:
+    """Vỏ `@entrypoint` của `start_ai_history_export_core`
+    (POST /api/reports/ai-exports; gửi lại cùng `Idempotency-Key` thì trả lại id việc
+    đã xếp)."""
+    return start_ai_history_export_core(actor, kpi_filter)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1403,15 +1440,32 @@ _EXPORT_STATUS = {
 }
 
 
+# Quyền (operation_id của ma trận `PERMISSIONS`) để xuất, đọc và tải file `AI_CSV`.
+AI_EXPORT_OPERATION = "start_ai_history_export"
+
+
+def may_export_ai(user_id: int | None) -> bool:
+    """User `user_id` hiện còn quyền `start_ai_history_export` (vai trò đọc lại từ
+    `identity`, cùng hàm `allowed` của ma trận quyền); không có User thì False. Chỉ
+    đọc."""
+    brief = identity_services.user_brief(user_id)
+    return brief is not None and allowed(AI_EXPORT_OPERATION, brief.role)
+
+
 def _own_export(actor: Actor, task_id: int) -> tasks.TaskView:
     """Việc xuất `task_id` của chính người gọi; không có, không phải `REPORT_EXPORT`,
-    hay của người khác: 404 `NOT_FOUND` (không lộ việc của người khác)."""
+    hay của người khác: 404 `NOT_FOUND` (không lộ việc của người khác). Việc `AI_CSV`
+    còn đòi người gọi vẫn có quyền `start_ai_history_export` (bị hạ xuống Quản lý sau
+    khi xếp việc thì cũng 404)."""
     task = tasks.get_task(task_id)
     if (
         task is None
         or task.kind != export_rules.REPORT_EXPORT_TASK
         or task.actor_id is None
         or task.actor_id != tasks.owner_id(actor)
+        or (
+            _format_of(task) is ExportFormat.AI_CSV and not may_export_ai(task.actor_id)
+        )
     ):
         raise DomainError(ErrorCode.NOT_FOUND)
     return task
@@ -1493,7 +1547,8 @@ def open_report_export_file_core(actor: Actor, task_id: int) -> ExportFile:
     file_name = task.result.get("file_name")
     if not isinstance(file_name, str) or not file_name:
         extension = export_rules.EXTENSIONS[export_format]
-        file_name = f"{export_rules.FILE_NAME_PREFIX}_{task.id}.{extension}"
+        prefix = export_rules.FILE_NAME_PREFIXES[export_format]
+        file_name = f"{prefix}_{task.id}.{extension}"
     audit_services.record(
         actor,
         action=ACTION_REPORT_EXPORT_DOWNLOAD,

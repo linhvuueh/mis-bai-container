@@ -42,6 +42,7 @@ from mis.operations.rules.work_order import OrderStatus
 from mis.operations.rules.work_order import TargetSource
 from mis.reporting.rules.export import ExportFormat
 from mis.reporting.rules.export import ExportStatus
+from mis.reporting.rules.export import ReportFormat
 from mis.reporting.rules.kpi import Dimension
 from mis.reporting.rules.kpi import KpiCode
 from mis.yard.rules.hc import ClaimKind
@@ -984,7 +985,17 @@ class ReportExportIn(KpiReportQuery):
     """Yêu cầu xuất báo cáo (story 8.3 phần B): định dạng file và cùng bộ lọc với
     `GET /api/reports/kpi`."""
 
-    format: ExportFormat = Field(description="Định dạng file: `XLSX` hoặc `PDF`.")
+    format: ReportFormat = Field(
+        description=(
+            "Định dạng file: `XLSX` hoặc `PDF` (xuất CSV cho AI qua "
+            "`POST /api/reports/ai-exports`)."
+        ),
+    )
+
+
+class AiHistoryExportIn(KpiReportQuery):
+    """Yêu cầu "Xuất CSV cho AI" (story 8.5 phần B): cùng bộ lọc với
+    `GET /api/reports/kpi`, không có định dạng (luôn `AI_CSV`)."""
 
 
 class ReportExportStartedOut(Schema):
@@ -1004,7 +1015,9 @@ class ReportExportOut(Schema):
     """Trạng thái một việc xuất của chính người gọi."""
 
     id: int
-    format: ExportFormat | None = Field(description="Định dạng file đã yêu cầu.")
+    format: ExportFormat | None = Field(
+        description="Định dạng file đã yêu cầu (`AI_CSV`: CSV dữ liệu lịch sử cho AI).",
+    )
     status: ExportStatus = Field(
         description=(
             "QUEUED (chờ worker), RUNNING (đang dựng file), DONE (xong, có file), "
@@ -1017,11 +1030,22 @@ class ReportExportOut(Schema):
         description="Lỗi khi FAILED, vd. REPORT_NO_DATA (khoảng không có dữ liệu).",
     )
     file_name: str | None = Field(
-        description="Tên file tải về khi DONE: `bao-cao-kpi_<từ>_<đến>.xlsx|pdf`.",
+        description=(
+            "Tên file tải về khi DONE: `bao-cao-kpi_<từ>_<đến>.xlsx|pdf`, hoặc "
+            "`du-lieu-ai_<từ>_<đến>.csv` với `AI_CSV`."
+        ),
     )
-    rows: int | None = Field(description="Số dòng nhật ký tác nghiệp trong file.")
+    rows: int | None = Field(
+        description=(
+            "XLSX/PDF: số dòng nhật ký tác nghiệp trong file. `AI_CSV`: số lượt "
+            "container đã ghi (không phải số dòng CSV)."
+        ),
+    )
     truncated: bool = Field(
-        description="Nhật ký bị cắt ở MIS_REPORT_EXPORT_MAX_EVENTS dòng.",
+        description=(
+            "Nhật ký bị cắt ở MIS_REPORT_EXPORT_MAX_EVENTS dòng; với `AI_CSV`: số lượt "
+            "bị cắt ở MIS_AI_EXPORT_MAX_VISITS."
+        ),
     )
     simulated: bool = Field(description="Khoảng xuất chạm dữ liệu giả lập.")
     ready: bool = Field(

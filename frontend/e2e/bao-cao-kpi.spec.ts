@@ -17,6 +17,9 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 // - Xuất (story 8.3 phần B, API xuất cũng giả): bấm "Xuất Excel" thì nút hiện "Đang xuất…" rồi tự tải file;
 //   lỗi kèm "Thử lại"; khoảng không có dữ liệu thì chỉ có câu báo. File thật (4 sheet, PDF có font) kiểm ở
 //   backend (mis/reporting/tests/test_export.py).
+// - Xuất CSV cho AI (story 8.5 phần B, API giả): Điều độ/Quản trị thấy nút thứ ba, bấm thì gửi bộ lọc tới
+//   POST /api/reports/ai-exports (không có `format`), rồi tự tải file .csv; Quản lý không thấy nút. CSV
+//   khớp JSON của API ngoài kiểm ở backend (mis/reporting/tests/test_ai_export.py).
 //
 // Các test trong file chạy nối tiếp; Quản lý đăng nhập một lần rồi dùng lại phiên.
 test.describe.configure({ mode: 'serial' })
@@ -52,6 +55,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       button: string
       formats: LabelMap
       running: string
+      doneTruncatedAi: string
       notices: LabelMap
     }
   }
@@ -59,6 +63,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
 const kr = common.kpiReport
 
 const MANAGER = 'e2e-quan-ly'
+const DISPATCHER = 'e2e-dieu-do'
 const PASSWORD = process.env.MIS_E2E_PASSWORD ?? ''
 const DESKTOP = { width: 1440, height: 900 }
 const KPI_PATH = '/api/reports/kpi'
@@ -179,12 +184,13 @@ async function mockReports(page: Page, server: Partial<Server> = {}): Promise<Se
 // Tiện ích
 // ---------------------------------------------------------------------------------------
 
-async function login(page: Page) {
+async function login(page: Page, username = MANAGER) {
   await page.goto('/dang-nhap')
-  await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(MANAGER)
+  await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
-  await expect(page).toHaveURL(/\/bao-cao$/)
+  // Quản lý vào thẳng S1; Điều độ/Quản trị vào D1 (sơ đồ bãi).
+  await expect(page).toHaveURL(username === MANAGER ? /\/bao-cao$/ : /\/bai$/)
 }
 
 async function openAsManager(browser: Browser) {
@@ -196,7 +202,7 @@ async function openAsManager(browser: Browser) {
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
 const kpiBlock = (page: Page, code: string) => page.locator(`[data-kpi="${code}"]`)
 const lastCall = (server: Server, path: string) => [...server.calls].reverse().find((url) => url.pathname === path)
-const exportButton = (page: Page, format: 'XLSX' | 'PDF') =>
+const exportButton = (page: Page, format: 'XLSX' | 'PDF' | 'AI_CSV') =>
   page.getByRole('button', { name: kr.export.button.replace('{{format}}', kr.export.formats[format]), exact: true })
 const exportArea = (page: Page) => page.locator('[data-slot="report-export"]')
 
@@ -357,6 +363,8 @@ test('Quản lý thấy "Xuất Excel", "Xuất PDF"; ngoài ra chỉ lọc, đ�
   await expect(main.getByRole('button')).toHaveCount(6 + 2 + 1 + 1 + 2)
   await expect(exportButton(page, 'XLSX')).toBeVisible()
   await expect(exportButton(page, 'PDF')).toBeVisible()
+  // "Xuất CSV cho AI" chỉ dành cho Điều độ/Quản trị (story 8.5 phần B).
+  await expect(exportButton(page, 'AI_CSV')).toHaveCount(0)
   await expect(main.getByRole('button', { name: kr.filters.addBlock, exact: true })).toBeVisible()
   await context.close()
 })
@@ -490,6 +498,7 @@ test('vai trò không xem được (GATE) mở /bao-cao/kpi thì thấy X1 và k
 // ---------------------------------------------------------------------------------------
 
 const EXPORTS_PATH = '/api/reports/exports'
+const AI_EXPORTS_PATH = '/api/reports/ai-exports'
 const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 /** Ngày (YYYY-MM-DD) theo giờ Việt Nam, cách hôm nay `offset` ngày: mặc định của S2 là hôm nay. */
@@ -738,5 +747,113 @@ test('không đọc được trạng thái việc xuất: câu báo kèm "Thử 
   expect((await download).suggestedFilename()).toBe('bao-cao-kpi_2026-12-07_2026-12-07.xlsx')
   expect(server.statusReads).toBeGreaterThan(reads)
   expect(server.posts).toHaveLength(1)
+  await context.close()
+})
+
+test('Điều độ/Quản trị: "Xuất CSV cho AI" gửi bộ lọc tới endpoint riêng, "Đang xuất…", rồi tự tải file .csv', async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ viewport: DESKTOP })
+  const page = await context.newPage()
+  await login(page, DISPATCHER)
+  await mockReports(page)
+  let done = false
+  const server = await mockExports(page, {
+    status: (taskId) =>
+      done
+        ? exportTask(taskId, {
+            format: 'AI_CSV',
+            status: 'DONE',
+            file_name: 'du-lieu-ai_2026-12-07_2026-12-07.csv',
+            rows: 3,
+            ready: true,
+          })
+        : exportTask(taskId, { format: 'AI_CSV' }),
+  })
+  const aiPosts: { body: Record<string, unknown>; key: string | null }[] = []
+  // Đăng ký sau `mockExports` nên được ưu tiên cho hai đường này.
+  await page.route(
+    (url) => url.pathname === AI_EXPORTS_PATH,
+    async (route) => {
+      const request = route.request()
+      aiPosts.push({ body: request.postDataJSON() as Record<string, unknown>, key: request.headers()['idempotency-key'] ?? null })
+      return route.fulfill({ status: 202, json: { task_id: 91 } })
+    },
+  )
+  await page.route(
+    (url) => url.pathname === `${EXPORTS_PATH}/91/file`,
+    async (route) =>
+      route.fulfill({
+        status: 200,
+        body: Buffer.from('\uFEFFvisit_id,container_number\r\n1,MSCU1234565\r\n'),
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="du-lieu-ai_2026-12-07_2026-12-07.csv"',
+          'Cache-Control': 'private, no-store',
+        },
+      }),
+  )
+  await page.goto('/bao-cao/kpi?khu=H')
+  await expect(page.locator('[data-kpi]')).toHaveCount(6)
+  await expect(exportButton(page, 'XLSX')).toBeVisible()
+  await expect(exportButton(page, 'PDF')).toBeVisible()
+
+  await exportButton(page, 'AI_CSV').click()
+  const running = exportArea(page).getByRole('button', { name: kr.export.running, exact: true })
+  await expect(running).toBeVisible()
+  await expect(exportButton(page, 'XLSX')).toHaveAttribute('aria-disabled', 'true')
+  await expect.poll(() => aiPosts.length).toBe(1)
+  expect(aiPosts[0].body).toMatchObject({
+    zone: 'H',
+    start: `${vietnamDay(0)}T00:00:00+07:00`,
+    end: `${vietnamDay(1)}T00:00:00+07:00`,
+  })
+  expect(aiPosts[0].body).not.toHaveProperty('format')
+  expect(aiPosts[0].key).not.toBeNull()
+  // Không đi qua POST /api/reports/exports.
+  expect(server.posts).toHaveLength(0)
+
+  const download = page.waitForEvent('download')
+  done = true
+  expect((await download).suggestedFilename()).toBe('du-lieu-ai_2026-12-07_2026-12-07.csv')
+  await expect(exportButton(page, 'AI_CSV')).toBeVisible()
+  await context.close()
+})
+
+test('Điều độ/Quản trị: xuất CSV cho AI bị cắt ở trần thì câu báo "đã cắt" kèm số lượt', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: DESKTOP })
+  const page = await context.newPage()
+  await login(page, DISPATCHER)
+  await mockReports(page)
+  const name = 'du-lieu-ai_2026-12-07_2026-12-07.csv'
+  await mockExports(page, {
+    status: (taskId) =>
+      exportTask(taskId, { format: 'AI_CSV', status: 'DONE', file_name: name, rows: 2, truncated: true, ready: true }),
+  })
+  await page.route(
+    (url) => url.pathname === AI_EXPORTS_PATH,
+    async (route) => route.fulfill({ status: 202, json: { task_id: 92 } }),
+  )
+  await page.route(
+    (url) => url.pathname === `${EXPORTS_PATH}/92/file`,
+    async (route) =>
+      route.fulfill({
+        status: 200,
+        body: Buffer.from('visit_id\r\n1\r\n2\r\n'),
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="${name}"`,
+          'Cache-Control': 'private, no-store',
+        },
+      }),
+  )
+  await page.goto('/bao-cao/kpi')
+  await expect(page.locator('[data-kpi]')).toHaveCount(6)
+
+  const download = page.waitForEvent('download')
+  await exportButton(page, 'AI_CSV').click()
+  expect((await download).suggestedFilename()).toBe(name)
+  const text = kr.export.doneTruncatedAi.replace('{{name}}', name).replace('{{rows}}', '2')
+  await expect(exportArea(page).getByText(text, { exact: true })).toBeVisible()
   await context.close()
 })

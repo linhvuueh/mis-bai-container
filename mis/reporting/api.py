@@ -18,6 +18,7 @@ from mis.common.api import IdempotencyKeyHeader
 from mis.common.api import idempotency
 from mis.reporting import services
 from mis.reporting.rules.export import CONTENT_TYPES
+from mis.reporting.schemas import AiHistoryExportIn
 from mis.reporting.schemas import ContainerListQuery
 from mis.reporting.schemas import ContainerLookupOut
 from mis.reporting.schemas import ContainerPageOut
@@ -240,8 +241,8 @@ EXPORT_FILE_RESPONSE: dict[str, Any] = {
     "responses": {
         HTTPStatus.OK: {
             "description": (
-                "File xlsx hoặc pdf (Content-Disposition: attachment; Cache-Control: "
-                "private, no-store)."
+                "File xlsx, pdf hoặc csv (Content-Disposition: attachment; "
+                "Cache-Control: private, no-store)."
             ),
             "content": {
                 content_type: {"schema": {"type": "string", "format": "binary"}}
@@ -287,7 +288,42 @@ def start_report_export(
             status=HTTPStatus.ACCEPTED,
         ),
         user_actor(request.user),
-        payload.format,
+        services.ExportFormat(payload.format.value),
+        _kpi_filter(payload),
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/reports/ai-exports",
+    response={HTTPStatus.ACCEPTED: ReportExportStartedOut},
+    operation_id="start_ai_history_export",
+    tags=["reports"],
+)
+def start_ai_history_export(
+    request,
+    payload: AiHistoryExportIn,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """Xuất CSV cho AI (chỉ Điều độ/Quản trị): dữ liệu lịch sử container của bộ lọc,
+    cùng hàm và cùng schema với `GET /api/ext/v1/ai/container-visits`, mỗi đoạn vị trí
+    một dòng. Kiểm bộ lọc như API ngoài, rồi xếp một việc nền `REPORT_EXPORT` định dạng
+    `AI_CSV` (chạy trên `worker-tasks`); trả 202 kèm `task_id`. Hỏi trạng thái ở
+    `GET /api/reports/exports/{task_id}`, tải file ở `.../file` khi xong.
+
+    Bắt buộc header `Idempotency-Key`. Bộ lọc sai: 422 VALIDATION_ERROR ở chính trường,
+    không xếp việc. Không có lượt nào: việc FAILED với mã REPORT_NO_DATA.
+    """
+    reply = services.start_ai_history_export.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=NEW_EXPORT_TARGET,
+            body=_started_body,
+            status=HTTPStatus.ACCEPTED,
+        ),
+        user_actor(request.user),
         _kpi_filter(payload),
     )
     return Status(reply.status, reply.body)

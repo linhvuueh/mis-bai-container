@@ -6,6 +6,9 @@ import { BLOCK_CODES } from '../../src/features/blocks/codes.ts'
 import {
   chartDimension,
   chartRows,
+  exportDoneKey,
+  exportFallbackName,
+  exportFormats,
   exportNotice,
   exportSettled,
   ignoredFilters,
@@ -283,5 +286,42 @@ describe('xuất Excel/PDF: câu báo cạnh nút', () => {
   test('tải file lỗi: có "Thử lại"', () => {
     const notice = exportNotice({ ...idle, task: task({ status: 'DONE', ready: true }), downloadError: true })
     assert.deepEqual(notice, { key: 'kpiReport.export.notices.downloadFailed', retry: true, detail: null })
+  })
+})
+
+describe('xuất CSV cho AI (story 8.5 phần B)', () => {
+  test('nút "CSV cho AI" chỉ có khi có quyền start_ai_history_export', () => {
+    assert.deepEqual(exportFormats(['get_reports_kpi', 'start_report_export']), ['XLSX', 'PDF'])
+    assert.deepEqual(exportFormats(['start_report_export', 'start_ai_history_export']), ['XLSX', 'PDF', 'AI_CSV'])
+  })
+
+  test('tên file dự phòng như máy chủ: tiền tố, gạch dưới, đuôi', () => {
+    assert.equal(exportFallbackName({ id: 7, format: 'AI_CSV' }), 'du-lieu-ai_7.csv')
+    assert.equal(exportFallbackName({ id: 7, format: 'XLSX' }), 'bao-cao-kpi_7.xlsx')
+    assert.equal(exportFallbackName({ id: 7, format: 'PDF' }), 'bao-cao-kpi_7.pdf')
+    assert.equal(exportFallbackName({ id: 7, format: null }), 'bao-cao-kpi_7')
+  })
+
+  test('việc AI_CSV không có dữ liệu: chỉ câu báo, không "Thử lại"', () => {
+    const notice = exportNotice({
+      startError: null,
+      statusError: false,
+      downloadError: false,
+      task: {
+        format: 'AI_CSV',
+        status: 'FAILED',
+        error: { code: 'REPORT_NO_DATA', message: 'Không có dữ liệu trong khoảng đã chọn để xuất.' },
+        ready: false,
+        expired: false,
+      },
+    })
+    assert.deepEqual(notice, { key: 'kpiReport.export.notices.noData', retry: false, detail: null })
+  })
+
+  test('câu báo đã tải theo định dạng và cờ cắt', () => {
+    assert.equal(exportDoneKey({ format: 'XLSX', truncated: false }), 'kpiReport.export.done')
+    assert.equal(exportDoneKey({ format: 'AI_CSV', truncated: false }), 'kpiReport.export.done')
+    assert.equal(exportDoneKey({ format: 'PDF', truncated: true }), 'kpiReport.export.doneTruncated')
+    assert.equal(exportDoneKey({ format: 'AI_CSV', truncated: true }), 'kpiReport.export.doneTruncatedAi')
   })
 })

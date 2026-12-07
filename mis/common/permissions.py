@@ -263,6 +263,10 @@ PERMISSIONS: dict[str, Rule] = {
     "start_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
     "get_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
     "download_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    # FR-21 (PRD §6; story 8.5 phần B): "Xuất CSV cho AI" qua cùng việc nền, chỉ Điều
+    # độ/Quản trị (Quản lý không thấy nút, gọi thẳng là 403). Đọc trạng thái và tải file
+    # qua hai operation ở trên (chỉ chủ việc).
+    "start_ai_history_export": frozenset({Role.DISPATCHER_ADMIN}),
 }
 
 

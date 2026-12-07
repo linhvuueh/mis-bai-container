@@ -3,6 +3,7 @@
 import type {
   BreakdownRowOut,
   Dimension,
+  ExportFormat,
   ExportStatus,
   KpiOut,
   ReportEventOut,
@@ -137,6 +138,37 @@ const REPORT_NO_DATA = 'REPORT_NO_DATA'
 
 const EXPORT_SETTLED: readonly ExportStatus[] = ['DONE', 'FAILED']
 
+/** Khóa quyền (operation_id) của "Xuất CSV cho AI" trong `me.permissions` (story 8.5 phần B). */
+export const AI_EXPORT_PERMISSION = 'start_ai_history_export'
+
+/** Các nút xuất của S2 theo quyền: Excel, PDF cho mọi người xem S2; "CSV cho AI" chỉ khi có quyền
+ *  `start_ai_history_export` (Điều độ/Quản trị; Quản lý không thấy). */
+export function exportFormats(permissions: readonly string[]): ExportFormat[] {
+  return permissions.includes(AI_EXPORT_PERMISSION) ? ['XLSX', 'PDF', 'AI_CSV'] : ['XLSX', 'PDF']
+}
+
+const EXPORT_FILE_PARTS: Record<ExportFormat, { prefix: string; extension: string }> = {
+  XLSX: { prefix: 'bao-cao-kpi', extension: 'xlsx' },
+  PDF: { prefix: 'bao-cao-kpi', extension: 'pdf' },
+  AI_CSV: { prefix: 'du-lieu-ai', extension: 'csv' },
+}
+
+/** Tên file dự phòng khi việc xong không có `file_name`, như máy chủ: `bao-cao-kpi_<id>.<đuôi>`,
+ *  `du-lieu-ai_<id>.csv`; không rõ định dạng thì `bao-cao-kpi_<id>`. */
+export function exportFallbackName(task: Pick<ReportExportOut, 'id' | 'format'>): string {
+  if (!task.format) return `bao-cao-kpi_${task.id}`
+  const { prefix, extension } = EXPORT_FILE_PARTS[task.format]
+  return `${prefix}_${task.id}.${extension}`
+}
+
+export type ExportDoneKey = `kpiReport.export.${'done' | 'doneTruncated' | 'doneTruncatedAi'}`
+
+/** Câu báo khi đã tải file: bị cắt thì nói rõ (file AI cắt theo số lượt, không có ghi chú trong file). */
+export function exportDoneKey(task: Pick<ReportExportOut, 'format' | 'truncated'>): ExportDoneKey {
+  if (!task.truncated) return 'kpiReport.export.done'
+  return task.format === 'AI_CSV' ? 'kpiReport.export.doneTruncatedAi' : 'kpiReport.export.doneTruncated'
+}
+
 /** Việc xuất đã xong (thành công hoặc lỗi): thôi poll. */
 export function exportSettled(status: ExportStatus): boolean {
   return EXPORT_SETTLED.includes(status)
@@ -165,7 +197,7 @@ export interface ExportProgress {
   /** Không đọc được trạng thái việc (lần đọc đầu lỗi). */
   statusError: boolean
   /** Trạng thái việc của lần bấm gần nhất. */
-  task: Pick<ReportExportOut, 'status' | 'error' | 'ready' | 'expired'> | undefined
+  task: (Pick<ReportExportOut, 'status' | 'error' | 'ready' | 'expired'> & Partial<Pick<ReportExportOut, 'format'>>) | undefined
   /** Tải file lỗi (mạng, 404). */
   downloadError: boolean
 }

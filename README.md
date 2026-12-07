@@ -153,6 +153,16 @@ Nút "Xuất Excel" và "Xuất PDF" của màn Báo cáo KPI (S2, story 8.3 ph�
 - Nhật ký tác nghiệp trong file tối đa `MIS_REPORT_EXPORT_MAX_EVENTS` dòng (mặc định 20.000; quá thì file ghi "đã cắt ở N dòng"); PDF chỉ in `MIS_REPORT_PDF_MAX_EVENTS` dòng đầu (mặc định 500), đủ dòng thì xem file Excel.
 - PDF dùng font DejaVu Sans đóng gói trong `mis/reporting/fonts/` (nguồn và giấy phép ở README của thư mục đó).
 
+### Xuất CSV cho AI
+
+Nút "Xuất CSV cho AI" trên S2 (story 8.5 phần B, FR-21) xuất dữ liệu lịch sử container theo bộ lọc đang chọn cho thành viên làm AI.
+
+- **Quyền:** chỉ Điều độ/Quản trị (`start_ai_history_export`, `POST /api/reports/ai-exports`, bắt buộc `Idempotency-Key`). Quản lý không thấy nút; gọi thẳng thì nhận 403, gửi `format=AI_CSV` vào `POST /api/reports/exports` thì nhận 422.
+- **Cùng nguồn với API ngoài:** cùng việc nền `REPORT_EXPORT` (định dạng `AI_CSV`), handler lặp đúng hàm `reporting.services.ai_container_visits` và tuần tự hóa bằng đúng schema `AiContainerVisitOut` của `GET /api/ext/v1/ai/container-visits`, nên CSV và JSON là cùng dữ liệu, cùng thứ tự (có test). Trạng thái, tải file (`du-lieu-ai_<từ>_<đến>.csv`), audit `REPORT_EXPORT_DOWNLOAD` và dọn file như Excel/PDF.
+- **Định dạng:** UTF-8 có BOM, phân cách `,`, xuống dòng CRLF, dòng đầu là tên cột. Mỗi dòng là một đoạn vị trí; các cột của lượt lặp lại trên mọi dòng của lượt đó, lượt không có đoạn nào vẫn có một dòng với cột vị trí để trống. Ô trống là null; bool là `true`/`false`; giờ ISO-8601 UTC như JSON. Chống chèn công thức, không mất thông tin: ô chữ bắt đầu bằng một trong các ký tự `=`, `+`, `-`, `@`, tab (`\t`), CR (`\r`) hoặc `'` được thêm đúng một dấu `'` ở đầu. Bên đọc (vd. pandas) bỏ đúng một dấu `'` đầu ở mọi ô bắt đầu bằng `'` là ra giá trị gốc, khớp JSON của API ngoài.
+- **Cột:** `visit_id, container_number, category, direction, vgm_kg, vessel_visit, vessel_visit_id, pod, yard_in_at, yard_out_at, exit, dwell_hours, simulated`, rồi `position_index` (từ 0), `slot, position_from, position_to, cause, suggestion_source, fallback_version`.
+- **Trần:** tối đa `MIS_AI_EXPORT_MAX_VISITS` lượt (mặc định 20.000, giá trị < 1 coi là 1). Quá trần thì file dừng ở số lượt đó, trạng thái việc có `truncated` và màn báo "đã cắt"; thu hẹp khoảng lọc để lấy đủ. Không có lượt nào thì việc báo "Không có dữ liệu".
+
 ## Đặt lại mật khẩu khẩn cấp
 
 Lối cứu khi không còn Điều độ/Quản trị nào đăng nhập được. Chỉ chạy bằng lệnh trên máy chủ, không có API:

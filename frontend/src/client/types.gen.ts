@@ -274,6 +274,45 @@ export type AccountUpdateIn = {
 export type ActorKind = 'USER' | 'API_KEY' | 'SYSTEM';
 
 /**
+ * AiHistoryExportIn
+ *
+ * Yêu cầu "Xuất CSV cho AI" (story 8.5 phần B): cùng bộ lọc với
+ * `GET /api/reports/kpi`, không có định dạng (luôn `AI_CSV`).
+ */
+export type AiHistoryExportIn = {
+    /**
+     * Block Codes
+     *
+     * Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).
+     */
+    block_codes?: Array<string>;
+    /**
+     * End
+     *
+     * Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.
+     */
+    end: string;
+    /**
+     * Start
+     *
+     * Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).
+     */
+    start: string;
+    /**
+     * Vessel Visit Id
+     *
+     * Id chuyến tàu; chuyến không có là 422 ở trường này.
+     */
+    vessel_visit_id?: number | null;
+    /**
+     * Zone
+     *
+     * Khu: `F` hoặc `H`.
+     */
+    zone?: string | null;
+};
+
+/**
  * AlertAttentionItemOut
  *
  * Một cảnh báo đang mở của container.
@@ -2286,7 +2325,7 @@ export type ExitVia = 'VESSEL' | 'GATE';
  *
  * Định dạng file xuất.
  */
-export type ExportFormat = 'XLSX' | 'PDF';
+export type ExportFormat = 'XLSX' | 'PDF' | 'AI_CSV';
 
 /**
  * ExportStatus
@@ -4526,9 +4565,9 @@ export type ReportExportIn = {
      */
     end: string;
     /**
-     * Định dạng file: `XLSX` hoặc `PDF`.
+     * Định dạng file: `XLSX` hoặc `PDF` (xuất CSV cho AI qua `POST /api/reports/ai-exports`).
      */
-    format: ExportFormat;
+    format: ReportFormat;
     /**
      * Start
      *
@@ -4568,11 +4607,11 @@ export type ReportExportOut = {
     /**
      * File Name
      *
-     * Tên file tải về khi DONE: `bao-cao-kpi_<từ>_<đến>.xlsx|pdf`.
+     * Tên file tải về khi DONE: `bao-cao-kpi_<từ>_<đến>.xlsx|pdf`, hoặc `du-lieu-ai_<từ>_<đến>.csv` với `AI_CSV`.
      */
     file_name: string | null;
     /**
-     * Định dạng file đã yêu cầu.
+     * Định dạng file đã yêu cầu (`AI_CSV`: CSV dữ liệu lịch sử cho AI).
      */
     format: ExportFormat | null;
     /**
@@ -4600,7 +4639,7 @@ export type ReportExportOut = {
     /**
      * Rows
      *
-     * Số dòng nhật ký tác nghiệp trong file.
+     * XLSX/PDF: số dòng nhật ký tác nghiệp trong file. `AI_CSV`: số lượt container đã ghi (không phải số dòng CSV).
      */
     rows: number | null;
     /**
@@ -4616,7 +4655,7 @@ export type ReportExportOut = {
     /**
      * Truncated
      *
-     * Nhật ký bị cắt ở MIS_REPORT_EXPORT_MAX_EVENTS dòng.
+     * Nhật ký bị cắt ở MIS_REPORT_EXPORT_MAX_EVENTS dòng; với `AI_CSV`: số lượt bị cắt ở MIS_AI_EXPORT_MAX_VISITS.
      */
     truncated: boolean;
 };
@@ -4632,6 +4671,14 @@ export type ReportExportStartedOut = {
      */
     task_id: number;
 };
+
+/**
+ * ReportFormat
+ *
+ * Định dạng của báo cáo KPI nhận ở `POST /api/reports/exports` (body
+ * `ReportExportIn.format`): chỉ XLSX, PDF; không có `AI_CSV`.
+ */
+export type ReportFormat = 'XLSX' | 'PDF';
 
 /**
  * RetargetIn
@@ -8524,6 +8571,30 @@ export type SetInitialPasswordResponses = {
 
 export type SetInitialPasswordResponse = SetInitialPasswordResponses[keyof SetInitialPasswordResponses];
 
+export type StartAiHistoryExportData = {
+    body: AiHistoryExportIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/reports/ai-exports';
+};
+
+export type StartAiHistoryExportResponses = {
+    /**
+     * Accepted
+     */
+    202: ReportExportStartedOut;
+};
+
+export type StartAiHistoryExportResponse = StartAiHistoryExportResponses[keyof StartAiHistoryExportResponses];
+
 export type GetReportsDashboardData = {
     body?: never;
     path?: never;
@@ -8656,7 +8727,7 @@ export type DownloadReportExportData = {
 
 export type DownloadReportExportResponses = {
     /**
-     * File xlsx hoặc pdf (Content-Disposition: attachment; Cache-Control: private, no-store).
+     * File xlsx, pdf hoặc csv (Content-Disposition: attachment; Cache-Control: private, no-store).
      */
     200: Blob | File;
 };

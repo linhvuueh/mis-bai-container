@@ -245,6 +245,7 @@ def test_current_rows():
         "start_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
         "get_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
         "download_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "start_ai_history_export": frozenset({Role.DISPATCHER_ADMIN}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -1051,6 +1052,13 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "start_report_export": (
         "post",
         "/api/reports/exports",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Xuất CSV cho AI (story 8.5 phần B): như trên, thiếu Idempotency-Key là 422.
+    "start_ai_history_export": (
+        "post",
+        "/api/reports/ai-exports",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),

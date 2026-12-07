@@ -6,11 +6,12 @@ import {
   getReportExport,
   getReportsKpi,
   listReportEvents,
+  startAiHistoryExport,
   startReportExport,
   type ExportFormat,
   type ReportExportOut,
 } from '@/client'
-import { exportSettled } from '@/features/kpi-report/rules'
+import { exportFallbackName, exportSettled } from '@/features/kpi-report/rules'
 import type { ReportQuery } from '@/features/kpi-report/search'
 import type { ActionOptions } from '@/lib/actions'
 import { unwrap } from '@/lib/api'
@@ -62,8 +63,10 @@ export interface ExportVars {
   query: ReportQuery
 }
 
-/** Một lần gửi "Xuất" cho `useAction`. */
+/** Một lần gửi "Xuất" cho `useAction`. "CSV cho AI" (story 8.5 phần B) có endpoint riêng, chỉ Điều độ/Quản
+ *  trị (POST /api/reports/ai-exports, body là bộ lọc); trạng thái và file đi chung đường với Excel/PDF. */
 export function startExportCall(vars: ExportVars, options: ActionOptions) {
+  if (vars.format === 'AI_CSV') return startAiHistoryExport({ body: { ...vars.query }, ...options })
   return startReportExport({ body: { ...vars.query, format: vars.format }, ...options })
 }
 
@@ -84,9 +87,9 @@ export function useReportExport(taskId: number | null): PolledQuery<ReportExport
 }
 
 /** Tải file của việc xuất đã xong; lỗi (mạng, 404 khi file đã dọn) ném ApiError. */
-export function downloadExport(task: Pick<ReportExportOut, 'id' | 'file_name'>): Promise<void> {
+export function downloadExport(task: Pick<ReportExportOut, 'id' | 'file_name' | 'format'>): Promise<void> {
   return saveDownload(
     downloadReportExport({ path: { task_id: task.id }, parseAs: 'blob' }),
-    task.file_name ?? `bao-cao-kpi-${task.id}`,
+    task.file_name ?? exportFallbackName(task),
   )
 }

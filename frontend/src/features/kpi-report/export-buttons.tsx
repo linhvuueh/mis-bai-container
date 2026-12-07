@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import type { ExportFormat, ReportExportOut } from '@/client'
 import { Button } from '@/components/ui/button'
 import { downloadExport, startExportCall, useReportExport, type ExportVars } from '@/features/kpi-report/queries'
-import { exportNotice, exportSettled } from '@/features/kpi-report/rules'
+import { exportDoneKey, exportNotice, exportSettled } from '@/features/kpi-report/rules'
 import type { ReportQuery } from '@/features/kpi-report/search'
 import { useAction } from '@/lib/actions'
 import { toApiError } from '@/lib/errors'
@@ -13,11 +13,13 @@ import { toApiError } from '@/lib/errors'
 // Nút "Xuất Excel" và "Xuất PDF" của S2 (story 8.3 phần B; FR-20). Bấm thì xếp việc nền với bộ lọc lúc bấm
 // (đổi lọc sau đó không hủy việc, file vẫn theo lọc cũ), nút bấm hiện "Đang xuất…" (aria-busy), màn poll
 // trạng thái tới khi DONE hoặc FAILED rồi tự tải file. Câu báo hiện ngay cạnh nút: lỗi kèm "Thử lại";
-// khoảng không có dữ liệu thì chỉ có câu báo. Cả Điều độ/Quản trị và Quản lý đều xuất được.
+// khoảng không có dữ liệu thì chỉ có câu báo. Cả Điều độ/Quản trị và Quản lý đều xuất được Excel/PDF.
+//
+// Nút thứ ba "Xuất CSV cho AI" (story 8.5 phần B; FR-21, UX-DR65) chỉ có khi màn truyền `formats` gồm `AI_CSV`
+// (quyền `start_ai_history_export`, xem `exportFormats`): xếp cùng việc nền qua endpoint riêng, rồi "Đang
+// xuất…", câu báo, "Thử lại" và tự tải đi chung đường với Excel/PDF.
 
-const FORMATS: readonly ExportFormat[] = ['XLSX', 'PDF']
-
-export function ExportButtons({ query }: { query: ReportQuery }) {
+export function ExportButtons({ query, formats }: { query: ReportQuery; formats: readonly ExportFormat[] }) {
   const { t } = useTranslation()
   const [taskId, setTaskId] = useState<number | null>(null)
   /** Lần bấm gần nhất: định dạng và bộ lọc lúc bấm ("Thử lại" sau lỗi của việc gửi lại đúng nó). */
@@ -125,7 +127,7 @@ export function ExportButtons({ query }: { query: ReportQuery }) {
   return (
     <div className="flex flex-col items-end gap-2" data-slot="report-export">
       <div className="flex flex-wrap justify-end gap-2" role="group" aria-label={t('kpiReport.export.group')}>
-        {FORMATS.map((format) => {
+        {formats.map((format) => {
           const active = busy && last?.format === format
           return (
             <Button
@@ -179,9 +181,7 @@ export function ExportButtons({ query }: { query: ReportQuery }) {
           <p className="body-sm flex items-start gap-2 text-slate">
             <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-status-success-text" />
             <span>
-              {data.truncated
-                ? t('kpiReport.export.doneTruncated', { name: data.file_name })
-                : t('kpiReport.export.done', { name: data.file_name })}
+              {t(exportDoneKey(data), { name: data.file_name, rows: data.rows })}
             </span>
           </p>
         ) : null}

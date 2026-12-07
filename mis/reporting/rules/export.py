@@ -10,7 +10,9 @@ KPI. `reporting/export.py` nạp dữ liệu và ghi các dòng này ra xlsx ho�
   người xuất, ghi chú giả lập và ghi chú cắt);
 - `kpi_rows`, `breakdown_rows`, `stock_rows`, `event_rows`: bốn phần của file;
 - `is_empty`: khoảng không có gì để xuất; `file_name`: tên file theo khoảng giờ Việt
-  Nam.
+  Nam;
+- `ai_csv_header`, `ai_csv_rows` (story 8.5 phần B, định dạng `AI_CSV`): trải phẳng item
+  JSON của API ngoài AI (`AiContainerVisitOut`) thành mỗi đoạn vị trí một dòng.
 """
 
 from __future__ import annotations
@@ -56,6 +58,17 @@ class ExportFormat(StrEnum):
 
     XLSX = "XLSX"
     PDF = "PDF"
+    # Dữ liệu lịch sử cho AI (story 8.5 phần B): chỉ Điều độ/Quản trị, chỉ xếp qua
+    # `start_ai_history_export` (`start_report_export` từ chối định dạng này).
+    AI_CSV = "AI_CSV"
+
+
+class ReportFormat(StrEnum):
+    """Định dạng của báo cáo KPI nhận ở `POST /api/reports/exports` (body
+    `ReportExportIn.format`): chỉ XLSX, PDF; không có `AI_CSV`."""
+
+    XLSX = ExportFormat.XLSX.value
+    PDF = ExportFormat.PDF.value
 
 
 class ExportStatus(StrEnum):
@@ -70,21 +83,36 @@ class ExportStatus(StrEnum):
 EXTENSIONS: dict[ExportFormat, str] = {
     ExportFormat.XLSX: "xlsx",
     ExportFormat.PDF: "pdf",
+    ExportFormat.AI_CSV: "csv",
 }
 CONTENT_TYPES: dict[ExportFormat, str] = {
     ExportFormat.XLSX: (
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     ),
     ExportFormat.PDF: "application/pdf",
+    ExportFormat.AI_CSV: "text/csv; charset=utf-8",
 }
+# Định dạng của báo cáo KPI (`start_report_export`); `AI_CSV` có đường xếp việc riêng.
+REPORT_FORMATS = frozenset(ExportFormat(item.value) for item in ReportFormat)
 
 # Thư mục của file xuất trong kho riêng, dưới `common.rules.tasks.TASK_FILE_PREFIX`
 # (`purge_task_files` dọn được).
 STORAGE_DIR = "reports"
 FILE_NAME_PREFIX = "bao-cao-kpi"
+AI_FILE_NAME_PREFIX = "du-lieu-ai"
+FILE_NAME_PREFIXES: dict[ExportFormat, str] = {
+    ExportFormat.XLSX: FILE_NAME_PREFIX,
+    ExportFormat.PDF: FILE_NAME_PREFIX,
+    ExportFormat.AI_CSV: AI_FILE_NAME_PREFIX,
+}
 
 FORMAT_FIELD = "format"
+# Lỗi ở trường `format` của API `POST /api/reports/exports` (`start_report_export`,
+# kiểm thêm ở services): báo cáo KPI chỉ có XLSX, PDF.
 FORMAT_ERROR = "Định dạng phải là XLSX hoặc PDF."
+# Lỗi ở `format` của payload việc nền `REPORT_EXPORT` (`parse_payload`, chỉ worker đọc):
+# payload nhận cả `AI_CSV`.
+TASK_PAYLOAD_FORMAT_ERROR = "Định dạng phải là XLSX, PDF hoặc AI_CSV."
 TIME_ERROR = "Thời điểm phải là chuỗi ISO-8601 có múi giờ."
 BLOCKS_ERROR = "Danh sách block phải là danh sách mã block."
 ZONE_TYPE_ERROR = "Khu phải là F hoặc H."
@@ -236,7 +264,7 @@ def parse_payload(
     try:
         export_format = ExportFormat(str(payload.get(FORMAT_FIELD)))
     except ValueError:
-        problems[FORMAT_FIELD] = [FORMAT_ERROR]
+        problems[FORMAT_FIELD] = [TASK_PAYLOAD_FORMAT_ERROR]
     moments: dict[str, datetime] = {}
     for name in (FILTER_START, FILTER_END):
         moment = _moment(payload.get(name))
@@ -293,12 +321,13 @@ def file_name(
     export_format: ExportFormat,
     tz: tzinfo,
 ) -> str:
-    """Tên file tải về: `bao-cao-kpi_<từ>_<đến>.<đuôi>`, ngày YYYY-MM-DD theo giờ địa
-    phương; `<đến>` là ngày cuối còn trong khoảng nửa mở (00:00 hôm sau thì là hôm
-    trước)."""
+    """Tên file tải về: `bao-cao-kpi_<từ>_<đến>.<đuôi>` (`du-lieu-ai_…csv` với
+    `AI_CSV`), ngày YYYY-MM-DD theo giờ địa phương; `<đến>` là ngày cuối còn trong
+    khoảng nửa mở (00:00 hôm sau thì là hôm trước)."""
     first = start.astimezone(tz).date().isoformat()
     last = last_day(end, tz).date().isoformat()
-    return f"{FILE_NAME_PREFIX}_{first}_{last}.{EXTENSIONS[export_format]}"
+    prefix = FILE_NAME_PREFIXES[export_format]
+    return f"{prefix}_{first}_{last}.{EXTENSIONS[export_format]}"
 
 
 def storage_name(task_prefix: str, task_id: int, export_format: ExportFormat) -> str:
@@ -552,3 +581,62 @@ def cell_text(value: object) -> str:
     if isinstance(value, datetime):
         return value.strftime(SECONDS_FORMAT)
     return str(value)
+
+
+# ---------------------------------------------------------------------------
+# CSV cho AI (story 8.5 phần B): trải phẳng item JSON của API ngoài thành các dòng.
+# ---------------------------------------------------------------------------
+
+# Khóa danh sách đoạn vị trí trong item JSON (`AiContainerVisitOut.positions`).
+AI_POSITIONS_KEY = "positions"
+AI_POSITION_INDEX = "position_index"
+# Khóa của đoạn vị trí (alias JSON của `AiPositionOut`) trùng tên với cột của lượt hay
+# quá chung: tên cột CSV thêm tiền tố `position_` (`from` -> `position_from`).
+AI_POSITION_PREFIX = "position_"
+AI_PREFIXED_POSITION_KEYS = frozenset({"from", "to"})
+
+
+def ai_position_column(key: str) -> str:
+    """Tên cột CSV của khóa `key` trong đoạn vị trí JSON."""
+    return AI_POSITION_PREFIX + key if key in AI_PREFIXED_POSITION_KEYS else key
+
+
+def ai_csv_header(
+    visit_fields: Sequence[str],
+    position_fields: Sequence[str],
+) -> list[str]:
+    """Tên cột: các trường của lượt theo thứ tự `visit_fields` (alias của schema
+    `AiContainerVisitOut`), trừ `positions`; rồi `position_index` và các trường của đoạn
+    vị trí theo thứ tự `position_fields` (alias của `AiPositionOut`, qua
+    `ai_position_column`)."""
+    return [
+        *(name for name in visit_fields if name != AI_POSITIONS_KEY),
+        AI_POSITION_INDEX,
+        *(ai_position_column(key) for key in position_fields),
+    ]
+
+
+def ai_csv_rows(
+    visit_fields: Sequence[str],
+    position_fields: Sequence[str],
+    items: Iterable[Mapping[str, Any]],
+) -> list[list[Any]]:
+    """Mỗi đoạn vị trí một dòng theo `ai_csv_header(visit_fields, position_fields)`: các
+    cột của lượt lặp lại trên mọi dòng của lượt; `position_index` đếm từ 0. Lượt không
+    có đoạn nào vẫn có đúng một dòng, các cột vị trí để trống (None). Giá trị giữ
+    nguyên như item JSON (`model_dump(mode="json", by_alias=True)`); ghi ra chữ là việc
+    của bộ ghi CSV."""
+    fields = [name for name in visit_fields if name != AI_POSITIONS_KEY]
+    blank = [None] * (1 + len(position_fields))
+    rows: list[list[Any]] = []
+    for item in items:
+        visit = [item.get(name) for name in fields]
+        positions = item.get(AI_POSITIONS_KEY) or []
+        if not positions:
+            rows.append([*visit, *blank])
+            continue
+        rows.extend(
+            [*visit, index, *(position.get(key) for key in position_fields)]
+            for index, position in enumerate(positions)
+        )
+    return rows

@@ -2383,13 +2383,15 @@
       "button": "Xuất {{format}}",
       "formats": {
         "XLSX": "Excel",
-        "PDF": "PDF"
+        "PDF": "PDF",
+        "AI_CSV": "CSV cho AI"
       },
       "running": "Đang xuất…",
       "progress": "Đang xuất file {{format}} theo bộ lọc lúc bấm…",
       "downloading": "Đang tải file về…",
       "done": "Đã tải {{name}}.",
       "doneTruncated": "Đã tải {{name}}. Nhật ký tác nghiệp trong file đã cắt bớt, xem ghi chú trong file.",
+      "doneTruncatedAi": "Đã tải {{name}}. File đã cắt ở {{rows}} lượt container đầu; thu hẹp khoảng lọc để lấy đủ.",
       "notices": {
         "invalid": "Bộ lọc chưa hợp lệ nên chưa xuất được.",
         "startFailed": "Không xếp được việc xuất.",
