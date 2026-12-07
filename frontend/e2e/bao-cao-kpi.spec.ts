@@ -13,7 +13,10 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 // - Ba trạng thái màn: đang tải (skeleton), lỗi kèm "Thử lại", không có dữ liệu.
 // - Chip "Có dữ liệu giả lập".
 // - Subnav S1 ↔ S2.
-// - Quản lý không có nút thao tác nghiệp vụ.
+// - Quản lý không có nút thao tác nghiệp vụ ngoài "Xuất Excel"/"Xuất PDF".
+// - Xuất (story 8.3 phần B, API xuất cũng giả): bấm "Xuất Excel" thì nút hiện "Đang xuất…" rồi tự tải file;
+//   lỗi kèm "Thử lại"; khoảng không có dữ liệu thì chỉ có câu báo. File thật (4 sheet, PDF có font) kiểm ở
+//   backend (mis/reporting/tests/test_export.py).
 //
 // Các test trong file chạy nối tiếp; Quản lý đăng nhập một lần rồi dùng lại phiên.
 test.describe.configure({ mode: 'serial' })
@@ -45,6 +48,12 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     }
     kpis: { definition: string; viewTable: string; viewChart: string; ignored: string; noData: string }
     events: { heading: string; nextPage: string; firstPage: string; reversed: string }
+    export: {
+      button: string
+      formats: LabelMap
+      running: string
+      notices: LabelMap
+    }
   }
 }
 const kr = common.kpiReport
@@ -187,6 +196,9 @@ async function openAsManager(browser: Browser) {
 const heading = (page: Page) => page.getByRole('heading', { level: 1 })
 const kpiBlock = (page: Page, code: string) => page.locator(`[data-kpi="${code}"]`)
 const lastCall = (server: Server, path: string) => [...server.calls].reverse().find((url) => url.pathname === path)
+const exportButton = (page: Page, format: 'XLSX' | 'PDF') =>
+  page.getByRole('button', { name: kr.export.button.replace('{{format}}', kr.export.formats[format]), exact: true })
+const exportArea = (page: Page) => page.locator('[data-slot="report-export"]')
 
 test.beforeAll(() => {
   expect(PASSWORD, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
@@ -334,15 +346,17 @@ test('cờ `simulated` thì chip "Có dữ liệu giả lập" cạnh tiêu đ�
   await context.close()
 })
 
-test('Quản lý không có nút thao tác nghiệp vụ: chỉ lọc, định nghĩa, xem dạng bảng, trang', async ({ browser }) => {
+test('Quản lý thấy "Xuất Excel", "Xuất PDF"; ngoài ra chỉ lọc, định nghĩa, xem dạng bảng, trang', async ({ browser }) => {
   const { context, page } = await openAsManager(browser)
   await mockReports(page)
   await page.goto('/bao-cao/kpi')
   await expect(page.locator('[data-kpi]')).toHaveCount(6)
 
   const main = page.getByRole('main')
-  // 6 "Định nghĩa", 2 "Xem dạng bảng" (hai KPI có breakdown), chip "Thêm block", "Trang sau".
-  await expect(main.getByRole('button')).toHaveCount(6 + 2 + 1 + 1)
+  // 6 "Định nghĩa", 2 "Xem dạng bảng" (hai KPI có breakdown), chip "Thêm block", "Trang sau", 2 nút xuất.
+  await expect(main.getByRole('button')).toHaveCount(6 + 2 + 1 + 1 + 2)
+  await expect(exportButton(page, 'XLSX')).toBeVisible()
+  await expect(exportButton(page, 'PDF')).toBeVisible()
   await expect(main.getByRole('button', { name: kr.filters.addBlock, exact: true })).toBeVisible()
   await context.close()
 })
@@ -468,5 +482,261 @@ test('vai trò không xem được (GATE) mở /bao-cao/kpi thì thấy X1 và k
   await page.goto('/bao-cao/kpi')
   await expect(heading(page)).toHaveText(common.x1.forbidden.heading)
   expect(calls).toEqual([])
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Xuất Excel/PDF (story 8.3 phần B): API xuất giả
+// ---------------------------------------------------------------------------------------
+
+const EXPORTS_PATH = '/api/reports/exports'
+const XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+/** Ngày (YYYY-MM-DD) theo giờ Việt Nam, cách hôm nay `offset` ngày: mặc định của S2 là hôm nay. */
+function vietnamDay(offset: number): string {
+  return new Date(Date.now() + 7 * 3_600_000 + offset * 86_400_000).toISOString().slice(0, 10)
+}
+
+type ExportTask = Record<string, unknown>
+
+function exportTask(id: number, extra: ExportTask = {}): ExportTask {
+  return {
+    id,
+    format: 'XLSX',
+    status: 'RUNNING',
+    progress_done: 1,
+    progress_total: null,
+    error: null,
+    file_name: null,
+    rows: null,
+    truncated: false,
+    simulated: false,
+    ready: false,
+    expired: false,
+    ...extra,
+  }
+}
+
+interface ExportServer {
+  /** Trả lời POST: `abort` là lỗi mạng. */
+  start: () => { taskId: number } | { abort: true }
+  /** Trạng thái việc mỗi lần GET; null là lỗi máy chủ (500). */
+  status: (taskId: number) => ExportTask | null
+  /** HTTP status của GET .../file: 200 trả file, 404 là file đã bị dọn. */
+  file: () => 200 | 404
+  statusReads: number
+  posts: { body: Record<string, unknown>; key: string | null }[]
+  downloads: number
+}
+
+async function mockExports(page: Page, server: Partial<ExportServer> = {}): Promise<ExportServer> {
+  const state: ExportServer = {
+    start: server.start ?? (() => ({ taskId: 77 })),
+    status: server.status ?? ((taskId) => exportTask(taskId)),
+    file: server.file ?? (() => 200),
+    statusReads: 0,
+    posts: [],
+    downloads: 0,
+  }
+  await page.route(
+    (url) => url.pathname === EXPORTS_PATH || url.pathname.startsWith(`${EXPORTS_PATH}/`),
+    async (route) => {
+      const request = route.request()
+      const url = new URL(request.url())
+      if (request.method() === 'POST' && url.pathname === EXPORTS_PATH) {
+        state.posts.push({ body: request.postDataJSON() as Record<string, unknown>, key: request.headers()['idempotency-key'] ?? null })
+        const answer = state.start()
+        if ('abort' in answer) return route.abort()
+        return route.fulfill({ status: 202, json: { task_id: answer.taskId } })
+      }
+      const match = /^\/api\/reports\/exports\/(\d+)(\/file)?$/.exec(url.pathname)
+      if (!match) return route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: 'Không tìm thấy.' } })
+      const taskId = Number(match[1])
+      if (match[2]) {
+        state.downloads += 1
+        if (state.file() === 404) {
+          return route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: 'Không tìm thấy.' } })
+        }
+        return route.fulfill({
+          status: 200,
+          body: Buffer.from('PK\u0003\u0004 xlsx giả'),
+          headers: {
+            'Content-Type': XLSX_TYPE,
+            'Content-Disposition': 'attachment; filename="bao-cao-kpi_2026-12-07_2026-12-07.xlsx"',
+            'Cache-Control': 'private, no-store',
+          },
+        })
+      }
+      state.statusReads += 1
+      const task = state.status(taskId)
+      if (task === null) return route.fulfill({ status: 500, json: { code: 'INTERNAL_ERROR', message: 'Lỗi máy chủ.' } })
+      return route.fulfill({ json: task })
+    },
+  )
+  return state
+}
+
+test('"Xuất Excel": nút hiện "Đang xuất…", gửi bộ lọc lúc bấm, xong thì tự tải file', async ({ browser }) => {
+  const { context, page } = await openAsManager(browser)
+  await mockReports(page)
+  let done = false
+  const server = await mockExports(page, {
+    status: (taskId) =>
+      done
+        ? exportTask(taskId, {
+            status: 'DONE',
+            progress_done: 4,
+            progress_total: 4,
+            file_name: 'bao-cao-kpi_2026-12-07_2026-12-07.xlsx',
+            rows: 2,
+            ready: true,
+          })
+        : exportTask(taskId),
+  })
+  await page.goto('/bao-cao/kpi?khu=F')
+  await expect(page.locator('[data-kpi]')).toHaveCount(6)
+
+  await exportButton(page, 'XLSX').click()
+  const running = exportArea(page).getByRole('button', { name: kr.export.running, exact: true })
+  await expect(running).toBeVisible()
+  await expect(running).toHaveAttribute('aria-busy', 'true')
+  // Nút còn lại chờ: không xếp việc thứ hai.
+  await expect(exportButton(page, 'PDF')).toHaveAttribute('aria-disabled', 'true')
+  await expect.poll(() => server.posts.length).toBe(1)
+  expect(server.posts[0].body).toMatchObject({
+    format: 'XLSX',
+    zone: 'F',
+    start: `${vietnamDay(0)}T00:00:00+07:00`,
+    end: `${vietnamDay(1)}T00:00:00+07:00`,
+  })
+  expect(server.posts[0].key).not.toBeNull()
+
+  const download = page.waitForEvent('download')
+  done = true
+  expect((await download).suggestedFilename()).toBe('bao-cao-kpi_2026-12-07_2026-12-07.xlsx')
+  await expect(exportButton(page, 'XLSX')).toBeVisible()
+  expect(server.downloads).toBe(1)
+  await context.close()
+})
+
+test('xuất lỗi: câu báo cạnh nút kèm "Thử lại"; thử lại thì xếp việc lại', async ({ browser }) => {
+  const { context, page } = await openAsManager(browser)
+  await mockReports(page)
+  const mode = { start: 'down' as 'down' | 'up' }
+  const server = await mockExports(page, {
+    start: () => (mode.start === 'down' ? { abort: true } : { taskId: 78 }),
+    status: (taskId) =>
+      exportTask(taskId, { status: 'FAILED', error: { code: 'INTERNAL_ERROR', message: 'Lỗi máy chủ.' } }),
+  })
+  await page.goto('/bao-cao/kpi')
+  await expect(page.locator('[data-kpi]')).toHaveCount(6)
+
+  await exportButton(page, 'PDF').click()
+  const area = exportArea(page)
+  await expect(area.getByText(kr.export.notices.startFailed, { exact: true })).toBeVisible()
+  mode.start = 'up'
+  await area.getByRole('button', { name: common.loadError.retry, exact: true }).click()
+  await expect(area.getByText(kr.export.notices.failed, { exact: true })).toBeVisible()
+  await expect(area.getByText('Lỗi máy chủ.', { exact: true })).toBeVisible()
+  await expect(area.getByRole('button', { name: common.loadError.retry, exact: true })).toBeVisible()
+  // Lỗi mạng gửi lại cùng Idempotency-Key.
+  expect(server.posts.map((post) => post.body.format)).toEqual(['PDF', 'PDF'])
+  expect(server.posts[1].key).toBe(server.posts[0].key)
+  await context.close()
+})
+
+test('khoảng không có dữ liệu: chỉ hiện câu báo, không có "Thử lại"', async ({ browser }) => {
+  const { context, page } = await openAsManager(browser)
+  await mockReports(page)
+  await mockExports(page, {
+    status: (taskId) =>
+      exportTask(taskId, {
+        status: 'FAILED',
+        error: { code: 'REPORT_NO_DATA', message: 'Không có dữ liệu trong khoảng đã chọn để xuất.' },
+      }),
+  })
+  await page.goto('/bao-cao/kpi')
+  await expect(page.locator('[data-kpi]')).toHaveCount(6)
+
+  await exportButton(page, 'XLSX').click()
+  const area = exportArea(page)
+  await expect(area.getByText(kr.export.notices.noData, { exact: true })).toBeVisible()
+  await expect(area.getByRole('button', { name: common.loadError.retry, exact: true })).toHaveCount(0)
+  await expect(exportButton(page, 'XLSX')).toBeVisible()
+  await context.close()
+})
+
+test('file bị dọn sau lần đọc DONE (404): "Thử lại" đọc lại trạng thái, báo hết hạn, rồi xuất lại', async ({ browser }) => {
+  const { context, page } = await openAsManager(browser)
+  await mockReports(page)
+  const ids = [80, 81]
+  const server = await mockExports(page, {
+    start: () => ({ taskId: ids.shift() ?? 99 }),
+    file: () => 404,
+    // Việc 80: hai lần đọc đầu (lần đầu, lần đọc lại tự động sau 404) còn báo có file; sau đó đã bị dọn.
+    // Việc xuất lại (81) đang chạy.
+    status: (taskId) => {
+      if (taskId !== 80) return exportTask(taskId)
+      const done = { status: 'DONE', file_name: 'bao-cao-kpi.xlsx', rows: 2 }
+      return server.statusReads <= 2
+        ? exportTask(taskId, { ...done, ready: true })
+        : exportTask(taskId, { ...done, ready: false, expired: true })
+    },
+  })
+  await page.goto('/bao-cao/kpi?khu=H')
+  await expect(page.locator('[data-kpi]')).toHaveCount(6)
+
+  await exportButton(page, 'XLSX').click()
+  const area = exportArea(page)
+  const retry = area.getByRole('button', { name: common.loadError.retry, exact: true })
+  await expect(area.getByText(kr.export.notices.downloadFailed, { exact: true })).toBeVisible()
+  const reads = server.statusReads
+  await retry.click()
+  await expect(area.getByText(kr.export.notices.expired, { exact: true })).toBeVisible()
+  // Đọc lại trạng thái, không tải lại file không còn.
+  expect(server.statusReads).toBeGreaterThan(reads)
+  expect(server.downloads).toBe(1)
+
+  await retry.click()
+  await expect.poll(() => server.posts.length).toBe(2)
+  const [first, again] = server.posts
+  expect(again.body).toEqual(first.body)
+  expect(again.body).toMatchObject({ format: 'XLSX', zone: 'H' })
+  expect(again.key).not.toBe(first.key)
+  await context.close()
+})
+
+test('không đọc được trạng thái việc xuất: câu báo kèm "Thử lại"; đọc lại được thì tải file', async ({ browser }) => {
+  const { context, page } = await openAsManager(browser)
+  await mockReports(page)
+  const mode = { status: 'down' as 'down' | 'up' }
+  const server = await mockExports(page, {
+    status: (taskId) =>
+      mode.status === 'down'
+        ? null
+        : exportTask(taskId, {
+            status: 'DONE',
+            file_name: 'bao-cao-kpi_2026-12-07_2026-12-07.xlsx',
+            rows: 2,
+            ready: true,
+          }),
+  })
+  await page.goto('/bao-cao/kpi')
+  await expect(page.locator('[data-kpi]')).toHaveCount(6)
+
+  await exportButton(page, 'XLSX').click()
+  const area = exportArea(page)
+  await expect(area.getByText(kr.export.notices.statusFailed, { exact: true })).toBeVisible()
+  // Nút thôi "Đang xuất…": bấm lại được.
+  await expect(exportButton(page, 'XLSX')).toBeVisible()
+  await expect(exportButton(page, 'PDF')).not.toHaveAttribute('aria-disabled', 'true')
+
+  mode.status = 'up'
+  const reads = server.statusReads
+  const download = page.waitForEvent('download')
+  await area.getByRole('button', { name: common.loadError.retry, exact: true }).click()
+  expect((await download).suggestedFilename()).toBe('bao-cao-kpi_2026-12-07_2026-12-07.xlsx')
+  expect(server.statusReads).toBeGreaterThan(reads)
+  expect(server.posts).toHaveLength(1)
   await context.close()
 })

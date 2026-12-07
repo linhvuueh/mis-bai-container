@@ -143,6 +143,16 @@ Cần lưu ý mấy điều sau:
 - Ảnh cổng của xe giả lập là file JPEG thật trong kho file riêng.
 - Hết mỗi ngày mô phỏng lệnh in một dòng tiến độ `Xong ngày mô phỏng dd/mm/yyyy: …` kèm số việc của ngày đó. Bước giờ cuối dừng sớm hơn giờ thật − 1 giờ một khoảng dự trữ (1 giờ mô phỏng) để việc đang dở và bước kết thúc không chạm mốc đó.
 
+## Xuất báo cáo Excel/PDF
+
+Nút "Xuất Excel" và "Xuất PDF" của màn Báo cáo KPI (S2, story 8.3 phần B) xếp một việc nền `REPORT_EXPORT`. `worker-tasks` chạy việc này: gọi đúng các hàm của màn S2 (`reporting.services.kpi_report_page`, `report_events`), ghi file vào kho file riêng dưới `task-files/reports/<id việc>.xlsx|pdf`, và màn tự tải file qua `GET /api/reports/exports/{id}/file` khi xong.
+
+- **Sửa code việc nền (handler, `mis/reporting/export.py`, `rules/export.py`) thì phải `dc restart worker-tasks`**: worker nạp code một lần lúc khởi động, nên chưa restart thì vẫn chạy code cũ.
+- Thêm hay đổi thư viện Python (vd. `fpdf2` của story này) thì phải dựng lại image: `dc build django`, rồi `dc up -d django worker-tasks` (image dùng chung). Chưa dựng lại thì việc xuất PDF thất bại vì thiếu thư viện.
+- File xuất bị `worker-tasks` xóa sau `MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS` ngày (mặc định 7); khi đó màn báo file đã hết hạn và cần xuất lại.
+- Nhật ký tác nghiệp trong file tối đa `MIS_REPORT_EXPORT_MAX_EVENTS` dòng (mặc định 20.000; quá thì file ghi "đã cắt ở N dòng"); PDF chỉ in `MIS_REPORT_PDF_MAX_EVENTS` dòng đầu (mặc định 500), đủ dòng thì xem file Excel.
+- PDF dùng font DejaVu Sans đóng gói trong `mis/reporting/fonts/` (nguồn và giấy phép ở README của thư mục đó).
+
 ## Đặt lại mật khẩu khẩn cấp
 
 Lối cứu khi không còn Điều độ/Quản trị nào đăng nhập được. Chỉ chạy bằng lệnh trên máy chủ, không có API:

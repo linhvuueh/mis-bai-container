@@ -39,6 +39,8 @@ from mis.gate.schemas import LaneOut
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderStatus
 from mis.operations.rules.work_order import TargetSource
+from mis.reporting.rules.export import ExportFormat
+from mis.reporting.rules.export import ExportStatus
 from mis.reporting.rules.kpi import Dimension
 from mis.reporting.rules.kpi import KpiCode
 from mis.yard.rules.hc import ClaimKind
@@ -974,4 +976,59 @@ class ReportEventPageOut(Schema):
     items: list[ReportEventOut]
     next_cursor: str | None = Field(
         description="Truyền lại làm `cursor` để lấy trang sau; null khi đã hết.",
+    )
+
+
+class ReportExportIn(KpiReportQuery):
+    """Yêu cầu xuất báo cáo (story 8.3 phần B): định dạng file và cùng bộ lọc với
+    `GET /api/reports/kpi`."""
+
+    format: ExportFormat = Field(description="Định dạng file: `XLSX` hoặc `PDF`.")
+
+
+class ReportExportStartedOut(Schema):
+    """Việc xuất vừa xếp: id để hỏi trạng thái và tải file."""
+
+    task_id: int
+
+
+class ReportExportErrorOut(Schema):
+    """Lỗi của việc xuất: mã `ErrorCode` (vd. `REPORT_NO_DATA`) và câu tiếng Việt."""
+
+    code: str
+    message: str
+
+
+class ReportExportOut(Schema):
+    """Trạng thái một việc xuất của chính người gọi."""
+
+    id: int
+    format: ExportFormat | None = Field(description="Định dạng file đã yêu cầu.")
+    status: ExportStatus = Field(
+        description=(
+            "QUEUED (chờ worker), RUNNING (đang dựng file), DONE (xong, có file), "
+            "FAILED (xem `error`)."
+        ),
+    )
+    progress_done: int = Field(description="Số trang dữ liệu đã đọc.")
+    progress_total: int | None = Field(description="Tổng số trang; null khi chưa biết.")
+    error: ReportExportErrorOut | None = Field(
+        description="Lỗi khi FAILED, vd. REPORT_NO_DATA (khoảng không có dữ liệu).",
+    )
+    file_name: str | None = Field(
+        description="Tên file tải về khi DONE: `bao-cao-kpi_<từ>_<đến>.xlsx|pdf`.",
+    )
+    rows: int | None = Field(description="Số dòng nhật ký tác nghiệp trong file.")
+    truncated: bool = Field(
+        description="Nhật ký bị cắt ở MIS_REPORT_EXPORT_MAX_EVENTS dòng.",
+    )
+    simulated: bool = Field(description="Khoảng xuất chạm dữ liệu giả lập.")
+    ready: bool = Field(
+        description="Có file để tải (DONE, chưa bị dọn, file còn trong kho riêng).",
+    )
+    expired: bool = Field(
+        description=(
+            "File đã bị dọn sau MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS ngày; xuất lại "
+            "để có file mới."
+        ),
     )

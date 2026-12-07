@@ -2,6 +2,9 @@
 
 Sinh trong bộ nhớ lúc tải, không lưu file. Ô chữ luôn ghi là chữ (kể cả chuỗi bắt đầu
 bằng `=`, openpyxl sẽ hiểu là công thức), ký tự điều khiển bị bỏ (xlsx không chứa được).
+
+`append_row`, `fit_columns`, `workbook_bytes` là helper dùng chung cho mọi file xlsx
+MIS sinh ra (cả file xuất báo cáo của `reporting`, story 8.3 phần B).
 """
 
 from __future__ import annotations
@@ -56,7 +59,8 @@ def _cell_value(value: Any) -> Any:
     return value
 
 
-def _append(sheet: Worksheet, values: Sequence[Any], *, bold: bool = False) -> None:
+def append_row(sheet: Worksheet, values: Sequence[Any], *, bold: bool = False) -> None:
+    """Thêm một dòng: chuỗi luôn là chữ (không thành công thức), ký tự cấm bị bỏ."""
     sheet.append([_cell_value(value) for value in values])
     for cell in sheet[sheet.max_row]:
         if isinstance(cell.value, str):
@@ -66,7 +70,8 @@ def _append(sheet: Worksheet, values: Sequence[Any], *, bold: bool = False) -> N
             cell.font = BOLD
 
 
-def _fit_columns(sheet: Worksheet) -> None:
+def fit_columns(sheet: Worksheet) -> None:
+    """Độ rộng cột theo ô dài nhất, trong khoảng `MIN_WIDTH`..`MAX_WIDTH`."""
     for column in sheet.columns:
         longest = max((len(str(cell.value or "")) for cell in column), default=0)
         letter = column[0].column_letter
@@ -76,7 +81,8 @@ def _fit_columns(sheet: Worksheet) -> None:
         )
 
 
-def _save(workbook: Workbook) -> bytes:
+def workbook_bytes(workbook: Workbook) -> bytes:
+    """Nội dung file xlsx của `workbook`."""
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
@@ -88,17 +94,17 @@ def template(handler: ImportHandler) -> bytes:
     workbook = Workbook()
     data = workbook.active
     data.title = DATA_SHEET
-    _append(data, [column.header for column in handler.columns], bold=True)
-    _fit_columns(data)
+    append_row(data, [column.header for column in handler.columns], bold=True)
+    fit_columns(data)
     for index, column in enumerate(handler.columns, start=1):
         if column.type in TEXT_FORMAT_TYPES:
             letter = data.cell(row=1, column=index).column_letter
             data.column_dimensions[letter].number_format = TEXT_FORMAT
     guide = workbook.create_sheet(GUIDE_SHEET)
-    _append(guide, GUIDE_HEADERS, bold=True)
+    append_row(guide, GUIDE_HEADERS, bold=True)
     for column in handler.columns:
         fmt = cells.TYPE_FORMATS[column.type]
-        _append(
+        append_row(
             guide,
             [
                 column.header,
@@ -108,11 +114,11 @@ def template(handler: ImportHandler) -> bytes:
                 f"{fmt} {column.hint}".strip(),
             ],
         )
-    _append(guide, [])
+    append_row(guide, [])
     for note in GUIDE_NOTES:
-        _append(guide, [note])
-    _fit_columns(guide)
-    return _save(workbook)
+        append_row(guide, [note])
+    fit_columns(guide)
+    return workbook_bytes(workbook)
 
 
 def errors(
@@ -124,15 +130,15 @@ def errors(
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = ERROR_SHEET
-    _append(
+    append_row(
         sheet,
         [*(column.header for column in handler.columns), ROW_HEADER, ERROR_HEADER],
         bold=True,
     )
     for number, raw, message in rows:
-        _append(
+        append_row(
             sheet,
             [*(raw.get(column.field) for column in handler.columns), number, message],
         )
-    _fit_columns(sheet)
-    return _save(workbook)
+    fit_columns(sheet)
+    return workbook_bytes(workbook)

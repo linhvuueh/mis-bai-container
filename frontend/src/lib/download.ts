@@ -6,7 +6,11 @@
 // `fileNameFrom` là hàm thuần ở src/lib/download-name.ts (test đơn vị không có DOM); `saveBlob` cần
 // DOM.
 
-export { fileNameFrom, type HeaderSource } from '@/lib/download-name'
+import { unwrap, type SdkResult } from '@/lib/api'
+import { fileNameFrom } from '@/lib/download-name'
+
+export { fileNameFrom }
+export type { HeaderSource } from '@/lib/download-name'
 
 /** Thời gian giữ URL tạm của Blob trước khi thu hồi (FileSaver.js dùng 40 giây). */
 const REVOKE_DELAY_MS = 30_000
@@ -25,4 +29,14 @@ export function saveBlob(blob: Blob, name: string): void {
   link.remove()
   // Vài trình duyệt đọc URL khá lâu sau khi `click()` trả về (như FileSaver.js): thu hồi muộn.
   window.setTimeout(() => URL.revokeObjectURL(url), REVOKE_DELAY_MS)
+}
+
+/** Lưu file máy chủ trả về (gọi client sinh với `parseAs: 'blob'`); tên file theo `Content-Disposition`,
+ *  không có thì `fallback`. Lỗi (mạng, 4xx, 5xx) ném ApiError như `unwrap`. */
+export async function saveDownload(call: Promise<SdkResult<Blob | File>>, fallback: string): Promise<void> {
+  const result = await call
+  // Đọc header trước `unwrap`: `unwrap` chỉ trả phần dữ liệu.
+  const name = fileNameFrom(result.response?.headers, fallback)
+  const blob = await unwrap(Promise.resolve(result))
+  saveBlob(blob, name)
 }

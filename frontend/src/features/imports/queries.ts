@@ -3,8 +3,8 @@ import { useState } from 'react'
 
 import { downloadImportErrors, downloadImportTemplate, getImport, listImportKinds, type ImportOut } from '@/client'
 import { isActivePhase } from '@/features/imports/rules'
-import { unwrap, type SdkResult } from '@/lib/api'
-import { fileNameFrom, saveBlob } from '@/lib/download'
+import { unwrap } from '@/lib/api'
+import { saveDownload } from '@/lib/download'
 import { usePolledQuery, type PolledQuery } from '@/lib/polled-query'
 
 // Khóa react-query và cách đọc của D8 · Import, qua client sinh (src/client):
@@ -44,16 +44,6 @@ export function useImportRun(id: number): PolledQuery<ImportOut> {
   const done = phase !== undefined && !isActivePhase(phase)
   if (phase !== undefined && done !== settled) setSettled(done)
   return run
-}
-
-/** Lưu file máy chủ trả về; tên file theo `Content-Disposition`, không có thì `fallback`. Lỗi
- *  (mạng, 4xx, 5xx) ném ApiError như `unwrap`. */
-async function saveDownload(call: Promise<SdkResult<Blob | File>>, fallback: string): Promise<void> {
-  const result = await call
-  // Đọc header trước `unwrap`: `unwrap` chỉ trả phần dữ liệu.
-  const name = fileNameFrom(result.response?.headers, fallback)
-  const blob = await unwrap(Promise.resolve(result))
-  saveBlob(blob, name)
 }
 
 export function downloadTemplate(kind: string): Promise<void> {

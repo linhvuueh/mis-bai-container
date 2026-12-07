@@ -94,6 +94,9 @@ class ErrorCode(StrEnum):
     #   (`details.fields` nêu trường lệch); gate-out xe lấy hàng khi lệnh lấy ra chưa
     #   xong (container chưa được đặt lên xe); 409. Container chưa đủ điều kiện giao lúc
     #   gate-out dùng lại CONTAINER_HELD.
+    # - REPORT_NO_DATA (story 8.3 phần B): việc xuất báo cáo Excel/PDF gặp khoảng không
+    #   có dữ liệu (mọi KPI trừ YARD_FILL không có mẫu, không có sự kiện); lưu trong
+    #   `error` của task, không ghi file; 422.
     CSRF_FAILED = "CSRF_FAILED"
     LAST_ACTIVE_ADMIN = "LAST_ACTIVE_ADMIN"
     TASK_LEASE_EXPIRED = "TASK_LEASE_EXPIRED"
@@ -123,6 +126,7 @@ class ErrorCode(StrEnum):
     LANE_ATTEMPT_CLOSED = "LANE_ATTEMPT_CLOSED"
     GATE_OUT_MISMATCH = "GATE_OUT_MISMATCH"
     PICKUP_NOT_DONE = "PICKUP_NOT_DONE"
+    REPORT_NO_DATA = "REPORT_NO_DATA"
 
 
 # Message mặc định; service truyền message riêng khi cần nêu chi tiết (ô nào, lý do).
@@ -208,6 +212,7 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.PICKUP_NOT_DONE: (
         "Lệnh lấy ra chưa xong. Container chưa được đặt lên xe."
     ),
+    ErrorCode.REPORT_NO_DATA: "Không có dữ liệu trong khoảng đã chọn để xuất.",
 }
 
 # Mã HTTP mặc định (spine, dòng "Dạng lỗi"): 401, 403, 404, 409 xung đột nghiệp vụ,
@@ -265,6 +270,7 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.LANE_ATTEMPT_CLOSED: HTTPStatus.CONFLICT,
     ErrorCode.GATE_OUT_MISMATCH: HTTPStatus.CONFLICT,
     ErrorCode.PICKUP_NOT_DONE: HTTPStatus.CONFLICT,
+    ErrorCode.REPORT_NO_DATA: HTTPStatus.UNPROCESSABLE_ENTITY,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }
 

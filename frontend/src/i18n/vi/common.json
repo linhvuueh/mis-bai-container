@@ -460,7 +460,8 @@
       "ALERT_RESOLVE": "Gỡ cảnh báo",
       "VESSEL_PLAN_SUPERSEDE": "Thay kế hoạch tàu",
       "API_KEY_ISSUE": "Cấp API key",
-      "API_KEY_REVOKE": "Thu hồi API key"
+      "API_KEY_REVOKE": "Thu hồi API key",
+      "REPORT_EXPORT_DOWNLOAD": "Tải file báo cáo"
     },
     "objectTypes": {
       "User": "Tài khoản",
@@ -474,7 +475,8 @@
       "OptimizationJob": "Job tối ưu",
       "GatePhoto": "Ảnh gate",
       "TruckVisit": "Lượt xe",
-      "ApiKey": "API key"
+      "ApiKey": "API key",
+      "ReportExport": "File báo cáo"
     },
     "fields": {
       "role": "Vai trò",
@@ -2376,6 +2378,28 @@
     "simulated": "Có dữ liệu giả lập",
     "period": "Từ {{from}} đến hết {{to}} (giờ Việt Nam)",
     "periodDay": "Ngày {{day}} (giờ Việt Nam)",
+    "export": {
+      "group": "Xuất báo cáo theo bộ lọc đang chọn",
+      "button": "Xuất {{format}}",
+      "formats": {
+        "XLSX": "Excel",
+        "PDF": "PDF"
+      },
+      "running": "Đang xuất…",
+      "progress": "Đang xuất file {{format}} theo bộ lọc lúc bấm…",
+      "downloading": "Đang tải file về…",
+      "done": "Đã tải {{name}}.",
+      "doneTruncated": "Đã tải {{name}}. Nhật ký tác nghiệp trong file đã cắt bớt, xem ghi chú trong file.",
+      "notices": {
+        "invalid": "Bộ lọc chưa hợp lệ nên chưa xuất được.",
+        "startFailed": "Không xếp được việc xuất.",
+        "statusFailed": "Không đọc được trạng thái việc xuất.",
+        "failed": "Xuất file không thành công.",
+        "noData": "Không có dữ liệu trong khoảng đã chọn để xuất.",
+        "expired": "File đã hết hạn và bị dọn. Bấm \"Thử lại\" để xuất lại.",
+        "downloadFailed": "File đã sẵn sàng nhưng tải về không được."
+      }
+    },
     "filters": {
       "period": "Khoảng thời gian",
       "presets": {

@@ -3,11 +3,21 @@
 Không chứa luật nghiệp vụ, không mở transaction, không truy vấn ORM.
 """
 
+from http import HTTPStatus
+from typing import Any
+
+from django.http import HttpResponse
+from ninja import P
+from ninja import PathEx
 from ninja import Query
 from ninja import Router
+from ninja import Status
 
 from mis.common.actors import user_actor
+from mis.common.api import IdempotencyKeyHeader
+from mis.common.api import idempotency
 from mis.reporting import services
+from mis.reporting.rules.export import CONTENT_TYPES
 from mis.reporting.schemas import ContainerListQuery
 from mis.reporting.schemas import ContainerLookupOut
 from mis.reporting.schemas import ContainerPageOut
@@ -18,6 +28,9 @@ from mis.reporting.schemas import LaneAndAlertAttentionOut
 from mis.reporting.schemas import MeOut
 from mis.reporting.schemas import ReportEventPageOut
 from mis.reporting.schemas import ReportEventQuery
+from mis.reporting.schemas import ReportExportIn
+from mis.reporting.schemas import ReportExportOut
+from mis.reporting.schemas import ReportExportStartedOut
 from mis.reporting.schemas import YardBayOut
 from mis.reporting.schemas import YardBlockOut
 from mis.reporting.schemas import YardOverviewOut
@@ -208,3 +221,106 @@ def list_report_events(request, query: Query[ReportEventQuery]):
         cursor=query.cursor,
         limit=query.limit,
     )
+
+
+# ---------------------------------------------------------------------------
+# Xuất báo cáo Excel/PDF (story 8.3 phần B): xếp việc nền, hỏi trạng thái, tải file.
+# Chỉ người đã xếp việc đọc được việc và file của mình (người khác: 404).
+# ---------------------------------------------------------------------------
+
+# Xếp việc không có đối tượng cụ thể trên đường dẫn: `route` của Idempotency-Key là
+# `start_report_export/0`.
+NEW_EXPORT_TARGET = 0
+# Id việc xuất (id BackgroundTask) trên đường dẫn: số dương vừa bigint (ngoài khoảng là
+# 422, không 500).
+MAX_TASK_ID = 2**63 - 1
+ExportIdPath = PathEx[int, P(ge=1, le=MAX_TASK_ID)]
+
+EXPORT_FILE_RESPONSE: dict[str, Any] = {
+    "responses": {
+        HTTPStatus.OK: {
+            "description": (
+                "File xlsx hoặc pdf (Content-Disposition: attachment; Cache-Control: "
+                "private, no-store)."
+            ),
+            "content": {
+                content_type: {"schema": {"type": "string", "format": "binary"}}
+                for content_type in CONTENT_TYPES.values()
+            },
+        },
+    },
+}
+
+
+def _started_body(task_id: int) -> dict[str, int]:
+    return ReportExportStartedOut(task_id=task_id).model_dump(mode="json")
+
+
+@router.post(
+    "/reports/exports",
+    response={HTTPStatus.ACCEPTED: ReportExportStartedOut},
+    operation_id="start_report_export",
+    tags=["reports"],
+)
+def start_report_export(
+    request,
+    payload: ReportExportIn,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """Xuất báo cáo KPI ra Excel (`XLSX`) hoặc PDF: kiểm bộ lọc như
+    `GET /api/reports/kpi`, rồi xếp một việc nền `REPORT_EXPORT` (chạy trên
+    `worker-tasks`); trả 202 kèm `task_id`. Hỏi trạng thái ở
+    `GET /api/reports/exports/{task_id}`, tải file ở `.../file` khi xong.
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại `task_id` đã xếp.
+    Bộ lọc sai (kể cả khoảng quá 366 ngày, `start` không trước giờ máy chủ): 422
+    VALIDATION_ERROR ở chính trường, không xếp việc. Khoảng không có dữ liệu: việc
+    FAILED với mã REPORT_NO_DATA.
+    """
+    reply = services.start_report_export.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=NEW_EXPORT_TARGET,
+            body=_started_body,
+            status=HTTPStatus.ACCEPTED,
+        ),
+        user_actor(request.user),
+        payload.format,
+        _kpi_filter(payload),
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.get(
+    "/reports/exports/{task_id}",
+    response=ReportExportOut,
+    operation_id="get_report_export",
+    tags=["reports"],
+)
+def get_report_export(request, task_id: ExportIdPath):
+    """Trạng thái một việc xuất của chính người gọi: QUEUED, RUNNING, DONE, FAILED,
+    tiến độ, lỗi (mã + câu), tên file, `ready` (có file để tải) và `expired` (file đã bị
+    dọn sau MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS ngày). Màn S2 poll endpoint này
+    (`X-MIS-Poll: 1` không gia hạn phiên). Không có, không phải việc xuất, hay của
+    người khác: 404."""
+    return services.get_report_export(user_actor(request.user), task_id)
+
+
+@router.get(
+    "/reports/exports/{task_id}/file",
+    operation_id="download_report_export",
+    tags=["reports"],
+    openapi_extra=EXPORT_FILE_RESPONSE,
+)
+def download_report_export(request, task_id: ExportIdPath):
+    """File của việc xuất đã xong (`Content-Disposition: attachment`,
+    `Cache-Control: private, no-store`). Ghi nhật ký REPORT_EXPORT_DOWNLOAD. Chưa xong,
+    file đã bị dọn hay không còn, không phải việc xuất, hay của người khác: 404."""
+    export = services.open_report_export_file(user_actor(request.user), task_id)
+    response = HttpResponse(export.content, content_type=export.content_type)
+    response["Content-Disposition"] = f'attachment; filename="{export.file_name}"'
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response

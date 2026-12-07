@@ -3292,6 +3292,26 @@
         "title": "ExitVia",
         "type": "string"
       },
+      "ExportFormat": {
+        "description": "Định dạng file xuất.",
+        "enum": [
+          "XLSX",
+          "PDF"
+        ],
+        "title": "ExportFormat",
+        "type": "string"
+      },
+      "ExportStatus": {
+        "description": "Trạng thái một việc xuất cho màn S2: chờ, đang chạy, xong (có file), lỗi.",
+        "enum": [
+          "QUEUED",
+          "RUNNING",
+          "DONE",
+          "FAILED"
+        ],
+        "title": "ExportStatus",
+        "type": "string"
+      },
       "ExtScope": {
         "enum": [
           "optimizer",
@@ -6347,6 +6367,212 @@
           "end"
         ],
         "title": "ReportEventQuery",
+        "type": "object"
+      },
+      "ReportExportErrorOut": {
+        "description": "Lỗi của việc xuất: mã `ErrorCode` (vd. `REPORT_NO_DATA`) và câu tiếng Việt.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ReportExportErrorOut",
+        "type": "object"
+      },
+      "ReportExportIn": {
+        "description": "Yêu cầu xuất báo cáo (story 8.3 phần B): định dạng file và cùng bộ lọc với\n`GET /api/reports/kpi`.",
+        "properties": {
+          "block_codes": {
+            "description": "Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Block Codes",
+            "type": "array"
+          },
+          "end": {
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/ExportFormat",
+            "description": "Định dạng file: `XLSX` hoặc `PDF`."
+          },
+          "start": {
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "vessel_visit_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id chuyến tàu; chuyến không có là 422 ở trường này.",
+            "title": "Vessel Visit Id"
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Khu: `F` hoặc `H`.",
+            "title": "Zone"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "format"
+        ],
+        "title": "ReportExportIn",
+        "type": "object"
+      },
+      "ReportExportOut": {
+        "description": "Trạng thái một việc xuất của chính người gọi.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportExportErrorOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lỗi khi FAILED, vd. REPORT_NO_DATA (khoảng không có dữ liệu)."
+          },
+          "expired": {
+            "description": "File đã bị dọn sau MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS ngày; xuất lại để có file mới.",
+            "title": "Expired",
+            "type": "boolean"
+          },
+          "file_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tên file tải về khi DONE: `bao-cao-kpi_<từ>_<đến>.xlsx|pdf`.",
+            "title": "File Name"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExportFormat"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Định dạng file đã yêu cầu."
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "progress_done": {
+            "description": "Số trang dữ liệu đã đọc.",
+            "title": "Progress Done",
+            "type": "integer"
+          },
+          "progress_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tổng số trang; null khi chưa biết.",
+            "title": "Progress Total"
+          },
+          "ready": {
+            "description": "Có file để tải (DONE, chưa bị dọn, file còn trong kho riêng).",
+            "title": "Ready",
+            "type": "boolean"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số dòng nhật ký tác nghiệp trong file.",
+            "title": "Rows"
+          },
+          "simulated": {
+            "description": "Khoảng xuất chạm dữ liệu giả lập.",
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExportStatus",
+            "description": "QUEUED (chờ worker), RUNNING (đang dựng file), DONE (xong, có file), FAILED (xem `error`)."
+          },
+          "truncated": {
+            "description": "Nhật ký bị cắt ở MIS_REPORT_EXPORT_MAX_EVENTS dòng.",
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "format",
+          "status",
+          "progress_done",
+          "progress_total",
+          "error",
+          "file_name",
+          "rows",
+          "truncated",
+          "simulated",
+          "ready",
+          "expired"
+        ],
+        "title": "ReportExportOut",
+        "type": "object"
+      },
+      "ReportExportStartedOut": {
+        "description": "Việc xuất vừa xếp: id để hỏi trạng thái và tải file.",
+        "properties": {
+          "task_id": {
+            "title": "Task Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id"
+        ],
+        "title": "ReportExportStartedOut",
         "type": "object"
       },
       "RetargetIn": {
@@ -12962,6 +13188,144 @@
           }
         ],
         "summary": "List Report Events",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/reports/exports": {
+      "post": {
+        "description": "Xuất báo cáo KPI ra Excel (`XLSX`) hoặc PDF: kiểm bộ lọc như\n`GET /api/reports/kpi`, rồi xếp một việc nền `REPORT_EXPORT` (chạy trên\n`worker-tasks`); trả 202 kèm `task_id`. Hỏi trạng thái ở\n`GET /api/reports/exports/{task_id}`, tải file ở `.../file` khi xong.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại `task_id` đã xếp.\nBộ lọc sai (kể cả khoảng quá 366 ngày, `start` không trước giờ máy chủ): 422\nVALIDATION_ERROR ở chính trường, không xếp việc. Khoảng không có dữ liệu: việc\nFAILED với mã REPORT_NO_DATA.",
+        "operationId": "start_report_export",
+        "parameters": [
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportExportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportExportStartedOut"
+                }
+              }
+            },
+            "description": "Accepted"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Start Report Export",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/reports/exports/{task_id}": {
+      "get": {
+        "description": "Trạng thái một việc xuất của chính người gọi: QUEUED, RUNNING, DONE, FAILED,\ntiến độ, lỗi (mã + câu), tên file, `ready` (có file để tải) và `expired` (file đã bị\ndọn sau MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS ngày). Màn S2 poll endpoint này\n(`X-MIS-Poll: 1` không gia hạn phiên). Không có, không phải việc xuất, hay của\nngười khác: 404.",
+        "operationId": "get_report_export",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportExportOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Report Export",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/reports/exports/{task_id}/file": {
+      "get": {
+        "description": "File của việc xuất đã xong (`Content-Disposition: attachment`,\n`Cache-Control: private, no-store`). Ghi nhật ký REPORT_EXPORT_DOWNLOAD. Chưa xong,\nfile đã bị dọn hay không còn, không phải việc xuất, hay của người khác: 404.",
+        "operationId": "download_report_export",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Task Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "File xlsx hoặc pdf (Content-Disposition: attachment; Cache-Control: private, no-store)."
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Download Report Export",
         "tags": [
           "reports"
         ]

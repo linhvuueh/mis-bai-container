@@ -170,3 +170,40 @@ def system_actor_for(actor_id: int | None) -> Actor:
     """Tác nhân SYSTEM thay mặt User `actor_id` (AD-28): của handler (người đã xếp
     việc), hoặc của bước MIS tự làm trong lời gọi của người dùng (story 5.7)."""
     return Actor(kind=ActorKind.SYSTEM, on_behalf_of=actor_id)
+
+
+@dataclass(frozen=True, slots=True)
+class TaskView:
+    """Một việc nền cho module chủ đọc lại (vd. trạng thái việc xuất báo cáo của
+    `reporting`, story 8.3 phần B). `result`/`error` như các cột của
+    `BackgroundTask`."""
+
+    id: int
+    kind: str
+    status: TaskStatus
+    # Id User đã xếp việc (`owner_id` lúc `enqueue`); None khi tác nhân SYSTEM xếp.
+    actor_id: int | None
+    payload: dict[str, Any]
+    progress_done: int
+    progress_total: int | None
+    result: dict[str, Any] | None
+    error: dict[str, Any] | None
+
+
+def get_task(task_id: int) -> TaskView | None:
+    """Việc nền `task_id`; None khi không có. Chỉ đọc, một câu SQL. Module chủ tự kiểm
+    `kind` và người xếp việc trước khi trả cho người dùng."""
+    task = BackgroundTask.objects.filter(pk=task_id).first()
+    if task is None:
+        return None
+    return TaskView(
+        id=task.pk,
+        kind=task.kind,
+        status=TaskStatus(task.status),
+        actor_id=task.actor_id,
+        payload=task.payload if isinstance(task.payload, dict) else {},
+        progress_done=task.progress_done,
+        progress_total=task.progress_total,
+        result=task.result if isinstance(task.result, dict) else None,
+        error=task.error if isinstance(task.error, dict) else None,
+    )

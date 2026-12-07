@@ -24,6 +24,9 @@ module chủ (AD-4), không đọc ORM của module khác:
 - `kpi_report_page`, `report_events` (story 8.3 phần A): KPI theo bộ lọc của báo cáo
   S2 (một lời gọi `kpi_report`) và nhật ký tác nghiệp phân trang keyset (`audit`,
   `operations`, `catalog`, `containers`).
+- `start_report_export`, `get_report_export`, `open_report_export_file` (story 8.3
+  phần B): xếp việc nền xuất báo cáo Excel/PDF (handler ở `reporting/export.py`), đọc
+  trạng thái và mở file đã xuất của chính người xếp (`common.tasks`, kho riêng).
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from django.core.files.storage import storages
 from django.db import connection
 from django.db import transaction
 
@@ -43,6 +47,9 @@ from mis.audit.rules.events import EventKind
 from mis.audit.rules.events import EventSlot
 from mis.catalog import services as catalog_services
 from mis.common import clock
+from mis.common import tasks
+from mis.common.entrypoint import entrypoint
+from mis.common.entrypoint import require_transaction
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.pagination import DEFAULT_LIMIT
@@ -51,6 +58,10 @@ from mis.common.permissions import allowed
 from mis.common.permissions import permissions_for
 from mis.common.roles import Role
 from mis.common.rules.slot import Slot
+from mis.common.rules.tasks import TASK_FILE_KEY
+from mis.common.rules.tasks import TASK_FILE_PURGED_KEY
+from mis.common.rules.tasks import TaskStatus
+from mis.common.rules.tasks import is_task_file
 from mis.common.services import shift_clock
 from mis.common.services import simulation_windows
 from mis.containers import services as containers_services
@@ -64,6 +75,7 @@ from mis.identity import services as identity_services
 from mis.operations import services as operations_services
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import TargetSource
+from mis.reporting.rules import export as export_rules
 from mis.reporting.rules import kpi as kpi_rules
 from mis.reporting.rules import overview as overview_rules
 from mis.reporting.rules import periods as periods_rules
@@ -1283,4 +1295,244 @@ def report_events(
             for event in page.items
         ],
         next_cursor=page.next_cursor,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Xuất báo cáo Excel/PDF (FR-20; story 8.3 phần B): xếp việc nền `REPORT_EXPORT`
+# (handler ở `reporting/export.py`, chạy trên `worker-tasks`), đọc trạng thái, mở file
+# đã xuất. Chỉ người đã xếp việc đọc được việc và file của mình.
+# ---------------------------------------------------------------------------
+
+ExportFormat = export_rules.ExportFormat
+
+# Kho file riêng (`STORAGES["private"]`); file xuất nằm dưới `task-files/reports/`.
+PRIVATE_STORAGE = "private"
+# Nhật ký kiểm toán khi tải file xuất.
+ACTION_REPORT_EXPORT_DOWNLOAD = "REPORT_EXPORT_DOWNLOAD"
+AUDIT_OBJECT_REPORT_EXPORT = "ReportExport"
+
+
+def check_report_filter(kpi_filter: KpiFilter) -> None:
+    """Kiểm bộ lọc của báo cáo theo đúng đường của `kpi_report_page` (422
+    `VALIDATION_ERROR` kèm `fields`): `report_problems` với giờ hiện tại (`start` không
+    trước `now`, khoảng quá `MAX_REPORT_SPAN`), rồi `filter_problems` (`_scope`). Chỉ
+    đọc."""
+    if problems := kpi_rules.report_problems(kpi_filter, clock.now()):
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=problems)
+    with _snapshot():
+        _scope(kpi_filter)
+
+
+def start_report_export_core(
+    actor: Actor,
+    export_format: ExportFormat,
+    kpi_filter: KpiFilter,
+) -> int:
+    """Kiểm bộ lọc như màn S2 (`check_report_filter`: lọc sai là 422 theo trường, không
+    xếp việc), rồi xếp việc nền `REPORT_EXPORT` trong transaction của người gọi; trả id
+    việc."""
+    require_transaction()
+    check_report_filter(kpi_filter)
+    return tasks.enqueue(
+        export_rules.REPORT_EXPORT_TASK,
+        export_rules.export_payload(export_format, kpi_filter),
+        actor,
+    )
+
+
+@entrypoint
+def start_report_export(
+    actor: Actor,
+    export_format: ExportFormat,
+    kpi_filter: KpiFilter,
+) -> int:
+    """Vỏ `@entrypoint` của `start_report_export_core` (POST /api/reports/exports;
+    gửi lại cùng `Idempotency-Key` thì trả lại id việc đã xếp)."""
+    return start_report_export_core(actor, export_format, kpi_filter)
+
+
+@dataclass(frozen=True, slots=True)
+class TaskErrorView:
+    """Lỗi của việc xuất (`error` của BackgroundTask): mã `ErrorCode` và câu."""
+
+    code: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReportExportView:
+    """Trạng thái một việc xuất cho GET /api/reports/exports/{id}.
+
+    - `status`: QUEUED, RUNNING, DONE (việc xong, có file), FAILED (`error`);
+    - `file_name`: tên file tải về khi DONE;
+    - `ready`: có file để tải (DONE, chưa bị dọn, file còn trong kho);
+    - `expired`: file đã bị `worker-tasks` dọn sau
+      `MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS` ngày.
+    """
+
+    id: int
+    format: ExportFormat | None
+    status: export_rules.ExportStatus
+    progress_done: int
+    progress_total: int | None
+    error: TaskErrorView | None
+    file_name: str | None
+    rows: int | None
+    truncated: bool
+    simulated: bool
+    ready: bool
+    expired: bool
+
+
+_EXPORT_STATUS = {
+    TaskStatus.QUEUED: export_rules.ExportStatus.QUEUED,
+    TaskStatus.RUNNING: export_rules.ExportStatus.RUNNING,
+    TaskStatus.SUCCEEDED: export_rules.ExportStatus.DONE,
+    TaskStatus.FAILED: export_rules.ExportStatus.FAILED,
+}
+
+
+def _own_export(actor: Actor, task_id: int) -> tasks.TaskView:
+    """Việc xuất `task_id` của chính người gọi; không có, không phải `REPORT_EXPORT`,
+    hay của người khác: 404 `NOT_FOUND` (không lộ việc của người khác)."""
+    task = tasks.get_task(task_id)
+    if (
+        task is None
+        or task.kind != export_rules.REPORT_EXPORT_TASK
+        or task.actor_id is None
+        or task.actor_id != tasks.owner_id(actor)
+    ):
+        raise DomainError(ErrorCode.NOT_FOUND)
+    return task
+
+
+def _export_file(task: tasks.TaskView) -> str | None:
+    """Tên file trong kho riêng của việc đã xong (dưới `task-files/`), None khi chưa
+    xong, đã bị dọn hay tên không hợp lệ."""
+    if task.status is not TaskStatus.SUCCEEDED or task.result is None:
+        return None
+    name = task.result.get(TASK_FILE_KEY)
+    return name if is_task_file(name) else None
+
+
+def _format_of(task: tasks.TaskView) -> ExportFormat | None:
+    try:
+        return ExportFormat(str(task.payload.get(export_rules.FORMAT_FIELD)))
+    except ValueError:
+        return None
+
+
+def get_report_export(actor: Actor, task_id: int) -> ReportExportView:
+    """Trạng thái việc xuất `task_id` của người gọi (404 nếu không phải của họ, xem
+    `_own_export`). `ready` kiểm cả file còn trong kho. Chỉ đọc."""
+    task = _own_export(actor, task_id)
+    result = task.result or {}
+    name = _export_file(task)
+    error = None
+    if task.status is TaskStatus.FAILED and task.error:
+        error = TaskErrorView(
+            code=str(task.error.get("code", "")),
+            message=str(task.error.get("message", "")),
+        )
+    done = task.status is TaskStatus.SUCCEEDED
+    file_name = result.get("file_name") if done else None
+    rows = result.get("rows") if done else None
+    return ReportExportView(
+        id=task.id,
+        format=_format_of(task),
+        status=_EXPORT_STATUS[task.status],
+        progress_done=task.progress_done,
+        progress_total=task.progress_total,
+        error=error,
+        file_name=file_name if isinstance(file_name, str) else None,
+        rows=rows if isinstance(rows, int) else None,
+        truncated=bool(result.get("truncated")) if done else False,
+        simulated=bool(result.get("simulated")) if done else False,
+        ready=name is not None and storages[PRIVATE_STORAGE].exists(name),
+        expired=done and bool(result.get(TASK_FILE_PURGED_KEY)),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ExportFile:
+    """Nội dung file xuất để trả qua API: tên tải về và content-type theo định dạng."""
+
+    content: bytes
+    file_name: str
+    content_type: str
+
+
+def open_report_export_file_core(actor: Actor, task_id: int) -> ExportFile:
+    """Đọc file của việc xuất `task_id` của người gọi và ghi nhật ký
+    `REPORT_EXPORT_DOWNLOAD`. Không phải của người gọi, chưa xong, đã bị dọn, hay file
+    không còn trong kho: 404 `NOT_FOUND`. Đọc file không có tác dụng phụ nên chạy được
+    trong `@entrypoint` (như tải ảnh cổng)."""
+    require_transaction()
+    task = _own_export(actor, task_id)
+    name = _export_file(task)
+    export_format = _format_of(task)
+    if name is None or export_format is None or task.result is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    try:
+        with storages[PRIVATE_STORAGE].open(name, "rb") as handle:
+            content = handle.read()
+    except OSError:
+        # File mất hoặc không đọc được (quyền, lỗi đĩa): coi như không còn file.
+        raise DomainError(ErrorCode.NOT_FOUND) from None
+    file_name = task.result.get("file_name")
+    if not isinstance(file_name, str) or not file_name:
+        extension = export_rules.EXTENSIONS[export_format]
+        file_name = f"{export_rules.FILE_NAME_PREFIX}_{task.id}.{extension}"
+    audit_services.record(
+        actor,
+        action=ACTION_REPORT_EXPORT_DOWNLOAD,
+        object_type=AUDIT_OBJECT_REPORT_EXPORT,
+        object_id=task.id,
+        object_code=file_name,
+        after={
+            "format": export_format.value,
+            "rows": task.result.get("rows"),
+            "truncated": bool(task.result.get("truncated")),
+            "filter": export_rules.payload_filter(task.payload),
+        },
+    )
+    return ExportFile(
+        content=content,
+        file_name=file_name,
+        content_type=export_rules.CONTENT_TYPES[export_format],
+    )
+
+
+@entrypoint
+def open_report_export_file(actor: Actor, task_id: int) -> ExportFile:
+    """Vỏ `@entrypoint` của `open_report_export_file_core`
+    (GET /api/reports/exports/{id}/file)."""
+    return open_report_export_file_core(actor, task_id)
+
+
+@dataclass(frozen=True, slots=True)
+class ExportLabels:
+    """Tên hiển thị của người xuất và mã chuyến của bộ lọc, cho phần đầu file."""
+
+    exported_by: str
+    vessel_code: str | None
+
+
+def report_export_labels(
+    actor_id: int | None,
+    vessel_visit_id: int | None,
+) -> ExportLabels:
+    """Tên hiển thị của User `actor_id` (`identity.services.user_brief`; không có thì
+    "Hệ thống") và mã chuyến `vessel_visit_id` (`catalog.services.vessel_visit_codes`).
+    Chỉ đọc."""
+    brief = identity_services.user_brief(actor_id)
+    codes = (
+        catalog_services.vessel_visit_codes([vessel_visit_id])
+        if vessel_visit_id is not None and kpi_rules.vessel_id_storable(vessel_visit_id)
+        else {}
+    )
+    return ExportLabels(
+        exported_by=brief.display_name if brief is not None else "Hệ thống",
+        vessel_code=None if vessel_visit_id is None else codes.get(vessel_visit_id),
     )

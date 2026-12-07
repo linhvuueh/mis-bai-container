@@ -8,6 +8,7 @@ import { Chip } from '@/components/ui/chip'
 import { LoadError } from '@/components/ui/load-error'
 import { todayInVietnam } from '@/features/audit/search'
 import { EventLog } from '@/features/kpi-report/event-log'
+import { ExportButtons } from '@/features/kpi-report/export-buttons'
 import { ReportFilters } from '@/features/kpi-report/filters'
 import { KpiSection } from '@/features/kpi-report/kpi-section'
 import { useKpiReport, useReportEvents } from '@/features/kpi-report/queries'
@@ -30,8 +31,8 @@ import type { Me } from '@/lib/me'
 // mới (React Query cache theo khóa lọc, không poll). KPI là của máy chủ (cùng `kpi_report` với S1). Trạng
 // thái (UX-DR29): lần đầu là skeleton đúng hình; lỗi tải là thông điệp kèm "Thử lại"; lỗi 422 hiện cạnh ô
 // lọc tương ứng; khoảng không có dữ liệu thì "Không có dữ liệu trong khoảng đã chọn." (cả màn, hoặc từng
-// phần). Cờ `simulated` thì chip "Có dữ liệu giả lập" cạnh h1. Màn chỉ đọc: không có nút thao tác nghiệp vụ
-// (xuất Excel/PDF ở phần B).
+// phần). Cờ `simulated` thì chip "Có dữ liệu giả lập" cạnh h1. Thao tác duy nhất là "Xuất Excel"/"Xuất PDF"
+// (phần B, export-buttons.tsx): xếp việc nền theo bộ lọc lúc bấm, poll trạng thái, tự tải file.
 
 export function KpiReportScreen({ me, search }: { me: Me; search: KpiReportSearch }) {
   const { t } = useTranslation()
@@ -95,15 +96,18 @@ export function KpiReportScreen({ me, search }: { me: Me; search: KpiReportSearc
     >
       <ReportFilters search={search} range={range} today={today} fieldErrors={fieldErrors} onChange={changeFilters} />
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <p className="body-sm text-slate tabular-nums" data-slot="report-period">
-          {range.tu === range.den
-            ? t('kpiReport.periodDay', { day: formatCalendarDate(range.tu) })
-            : t('kpiReport.period', { from: formatCalendarDate(range.tu), to: formatCalendarDate(range.den) })}
-        </p>
-        <p role="status" className="label text-muted-foreground">
-          {loading && !invalid ? t('kpiReport.loading') : busy ? t('kpiReport.refreshing') : ''}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div className="flex flex-col gap-1">
+          <p className="body-sm text-slate tabular-nums" data-slot="report-period">
+            {range.tu === range.den
+              ? t('kpiReport.periodDay', { day: formatCalendarDate(range.tu) })
+              : t('kpiReport.period', { from: formatCalendarDate(range.tu), to: formatCalendarDate(range.den) })}
+          </p>
+          <p role="status" className="label text-muted-foreground">
+            {loading && !invalid ? t('kpiReport.loading') : busy ? t('kpiReport.refreshing') : ''}
+          </p>
+        </div>
+        <ExportButtons query={query} />
       </div>
 
       {invalid ? (

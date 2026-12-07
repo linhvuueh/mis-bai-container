@@ -2282,6 +2282,20 @@ export type EventKind = 'PLACE' | 'MOVE' | 'REMOVE' | 'GATE_IN' | 'GATE_OUT';
 export type ExitVia = 'VESSEL' | 'GATE';
 
 /**
+ * ExportFormat
+ *
+ * Định dạng file xuất.
+ */
+export type ExportFormat = 'XLSX' | 'PDF';
+
+/**
+ * ExportStatus
+ *
+ * Trạng thái một việc xuất cho màn S2: chờ, đang chạy, xong (có file), lỗi.
+ */
+export type ExportStatus = 'QUEUED' | 'RUNNING' | 'DONE' | 'FAILED';
+
+/**
  * ExtScope
  */
 export type ExtScope = 'optimizer' | 'ai' | 'unity';
@@ -4474,6 +4488,149 @@ export type ReportEventQuery = {
      * Khu: `F` hoặc `H`.
      */
     zone?: string | null;
+};
+
+/**
+ * ReportExportErrorOut
+ *
+ * Lỗi của việc xuất: mã `ErrorCode` (vd. `REPORT_NO_DATA`) và câu tiếng Việt.
+ */
+export type ReportExportErrorOut = {
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Message
+     */
+    message: string;
+};
+
+/**
+ * ReportExportIn
+ *
+ * Yêu cầu xuất báo cáo (story 8.3 phần B): định dạng file và cùng bộ lọc với
+ * `GET /api/reports/kpi`.
+ */
+export type ReportExportIn = {
+    /**
+     * Block Codes
+     *
+     * Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).
+     */
+    block_codes?: Array<string>;
+    /**
+     * End
+     *
+     * Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.
+     */
+    end: string;
+    /**
+     * Định dạng file: `XLSX` hoặc `PDF`.
+     */
+    format: ExportFormat;
+    /**
+     * Start
+     *
+     * Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).
+     */
+    start: string;
+    /**
+     * Vessel Visit Id
+     *
+     * Id chuyến tàu; chuyến không có là 422 ở trường này.
+     */
+    vessel_visit_id?: number | null;
+    /**
+     * Zone
+     *
+     * Khu: `F` hoặc `H`.
+     */
+    zone?: string | null;
+};
+
+/**
+ * ReportExportOut
+ *
+ * Trạng thái một việc xuất của chính người gọi.
+ */
+export type ReportExportOut = {
+    /**
+     * Lỗi khi FAILED, vd. REPORT_NO_DATA (khoảng không có dữ liệu).
+     */
+    error: ReportExportErrorOut | null;
+    /**
+     * Expired
+     *
+     * File đã bị dọn sau MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS ngày; xuất lại để có file mới.
+     */
+    expired: boolean;
+    /**
+     * File Name
+     *
+     * Tên file tải về khi DONE: `bao-cao-kpi_<từ>_<đến>.xlsx|pdf`.
+     */
+    file_name: string | null;
+    /**
+     * Định dạng file đã yêu cầu.
+     */
+    format: ExportFormat | null;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Progress Done
+     *
+     * Số trang dữ liệu đã đọc.
+     */
+    progress_done: number;
+    /**
+     * Progress Total
+     *
+     * Tổng số trang; null khi chưa biết.
+     */
+    progress_total: number | null;
+    /**
+     * Ready
+     *
+     * Có file để tải (DONE, chưa bị dọn, file còn trong kho riêng).
+     */
+    ready: boolean;
+    /**
+     * Rows
+     *
+     * Số dòng nhật ký tác nghiệp trong file.
+     */
+    rows: number | null;
+    /**
+     * Simulated
+     *
+     * Khoảng xuất chạm dữ liệu giả lập.
+     */
+    simulated: boolean;
+    /**
+     * QUEUED (chờ worker), RUNNING (đang dựng file), DONE (xong, có file), FAILED (xem `error`).
+     */
+    status: ExportStatus;
+    /**
+     * Truncated
+     *
+     * Nhật ký bị cắt ở MIS_REPORT_EXPORT_MAX_EVENTS dòng.
+     */
+    truncated: boolean;
+};
+
+/**
+ * ReportExportStartedOut
+ *
+ * Việc xuất vừa xếp: id để hỏi trạng thái và tải file.
+ */
+export type ReportExportStartedOut = {
+    /**
+     * Task Id
+     */
+    task_id: number;
 };
 
 /**
@@ -8439,6 +8596,72 @@ export type ListReportEventsResponses = {
 };
 
 export type ListReportEventsResponse = ListReportEventsResponses[keyof ListReportEventsResponses];
+
+export type StartReportExportData = {
+    body: ReportExportIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/reports/exports';
+};
+
+export type StartReportExportResponses = {
+    /**
+     * Accepted
+     */
+    202: ReportExportStartedOut;
+};
+
+export type StartReportExportResponse = StartReportExportResponses[keyof StartReportExportResponses];
+
+export type GetReportExportData = {
+    body?: never;
+    path: {
+        /**
+         * Task Id
+         */
+        task_id: number;
+    };
+    query?: never;
+    url: '/api/reports/exports/{task_id}';
+};
+
+export type GetReportExportResponses = {
+    /**
+     * OK
+     */
+    200: ReportExportOut;
+};
+
+export type GetReportExportResponse = GetReportExportResponses[keyof GetReportExportResponses];
+
+export type DownloadReportExportData = {
+    body?: never;
+    path: {
+        /**
+         * Task Id
+         */
+        task_id: number;
+    };
+    query?: never;
+    url: '/api/reports/exports/{task_id}/file';
+};
+
+export type DownloadReportExportResponses = {
+    /**
+     * File xlsx hoặc pdf (Content-Disposition: attachment; Cache-Control: private, no-store).
+     */
+    200: Blob | File;
+};
+
+export type DownloadReportExportResponse = DownloadReportExportResponses[keyof DownloadReportExportResponses];
 
 export type GetReportsKpiData = {
     body?: never;

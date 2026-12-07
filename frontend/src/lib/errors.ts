@@ -88,6 +88,9 @@ export const ErrorCode = {
   // lệch); xe lấy hàng gate-out khi lệnh lấy ra chưa xong.
   GATE_OUT_MISMATCH: 'GATE_OUT_MISMATCH',
   PICKUP_NOT_DONE: 'PICKUP_NOT_DONE',
+  // Xuất báo cáo (story 8.3 phần B): chỉ lưu trong `error` của việc xuất khi khoảng không có dữ liệu; màn S2
+  // chỉ hiện câu báo, không có "Thử lại".
+  REPORT_NO_DATA: 'REPORT_NO_DATA',
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',

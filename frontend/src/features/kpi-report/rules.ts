@@ -1,6 +1,13 @@
 // Đường dẫn tương đối, chỉ nhập kiểu: test đơn vị (tests/unit/kpi-report.test.ts, tsconfig.node.json không
 // có alias `@/`) import file này.
-import type { BreakdownRowOut, Dimension, KpiOut, ReportEventOut } from '../../client/types.gen.ts'
+import type {
+  BreakdownRowOut,
+  Dimension,
+  ExportStatus,
+  KpiOut,
+  ReportEventOut,
+  ReportExportOut,
+} from '../../client/types.gen.ts'
 
 // Luật hiển thị thuần của S2 · Báo cáo KPI (story 8.3 phần A; FR-20, UX-DR65). Không tính KPI: giá trị,
 // mẫu, breakdown là của máy chủ (`reporting.services.kpi_report`, cùng hàm với S1). Ở đây chỉ chọn dòng
@@ -119,4 +126,72 @@ export function ignoredFilters(names: readonly string[]): ({ key: FilterNameKey 
     items.push(key ? { key } : { name })
   }
   return items
+}
+
+// Xuất Excel/PDF (story 8.3 phần B). Máy chủ chạy việc nền; màn poll trạng thái rồi tự tải file. Ở đây chỉ
+// quyết định câu báo cạnh nút và có "Thử lại" hay không, từ lỗi lúc xếp việc, trạng thái việc và lỗi tải.
+
+/** Mã lỗi của việc xuất khi khoảng lọc không có dữ liệu (`ErrorCode.REPORT_NO_DATA` ở src/lib/errors.ts;
+ *  viết chữ ở đây vì file này chỉ nhập kiểu). */
+const REPORT_NO_DATA = 'REPORT_NO_DATA'
+
+const EXPORT_SETTLED: readonly ExportStatus[] = ['DONE', 'FAILED']
+
+/** Việc xuất đã xong (thành công hoặc lỗi): thôi poll. */
+export function exportSettled(status: ExportStatus): boolean {
+  return EXPORT_SETTLED.includes(status)
+}
+
+export type ExportNoticeKey = `kpiReport.export.notices.${
+  | 'invalid'
+  | 'startFailed'
+  | 'statusFailed'
+  | 'failed'
+  | 'noData'
+  | 'expired'
+  | 'downloadFailed'}`
+
+export interface ExportNotice {
+  key: ExportNoticeKey
+  /** Có nút "Thử lại". Không có dữ liệu thì không: thử lại cũng vậy. */
+  retry: boolean
+  /** Câu của máy chủ, hiện kèm (lỗi 422 của trường lọc, lỗi của việc nền). */
+  detail: string | null
+}
+
+export interface ExportProgress {
+  /** Lỗi lúc xếp việc (POST): mã, HTTP status, câu. */
+  startError: { code: string; status: number | null; message: string } | null
+  /** Không đọc được trạng thái việc (lần đọc đầu lỗi). */
+  statusError: boolean
+  /** Trạng thái việc của lần bấm gần nhất. */
+  task: Pick<ReportExportOut, 'status' | 'error' | 'ready' | 'expired'> | undefined
+  /** Tải file lỗi (mạng, 404). */
+  downloadError: boolean
+}
+
+/** Câu báo cạnh nút xuất, theo thứ tự lỗi xếp việc → lỗi đọc trạng thái → lỗi của việc → file đã dọn
+ *  (hoặc mất) → lỗi tải. Không có gì để báo (đang chạy, đã tải xong) thì null. */
+export function exportNotice(progress: ExportProgress): ExportNotice | null {
+  const { startError, statusError, task, downloadError } = progress
+  if (startError) {
+    const invalid = startError.status === 422
+    return {
+      key: invalid ? 'kpiReport.export.notices.invalid' : 'kpiReport.export.notices.startFailed',
+      retry: true,
+      detail: invalid ? startError.message : null,
+    }
+  }
+  if (statusError) return { key: 'kpiReport.export.notices.statusFailed', retry: true, detail: null }
+  if (!task) return null
+  if (task.status === 'FAILED') {
+    if (task.error?.code === REPORT_NO_DATA) return { key: 'kpiReport.export.notices.noData', retry: false, detail: null }
+    return { key: 'kpiReport.export.notices.failed', retry: true, detail: task.error?.message ?? null }
+  }
+  if (task.status !== 'DONE') return null
+  if (task.expired) return { key: 'kpiReport.export.notices.expired', retry: true, detail: null }
+  // Xong mà không có file và không phải do bị dọn (file mất khỏi kho): coi như xuất lỗi, "Thử lại" xuất lại.
+  if (!task.ready) return { key: 'kpiReport.export.notices.failed', retry: true, detail: null }
+  if (downloadError) return { key: 'kpiReport.export.notices.downloadFailed', retry: true, detail: null }
+  return null
 }

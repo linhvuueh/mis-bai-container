@@ -489,3 +489,9 @@ MIS_GATE_PERSONAL_DATA_RETENTION_DAYS = 90
 # chừng này ngày thì `worker-tasks` xóa (quy ước `result["file"]` ở
 # mis/common/models.py `BackgroundTask`).
 MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS = 7
+# Xuất báo cáo Excel/PDF (story 8.3 phần B; mis/reporting/export.py): nhật ký tác
+# nghiệp trong file tối đa MIS_REPORT_EXPORT_MAX_EVENTS dòng (quá thì cắt, file ghi chú
+# "đã cắt ở N dòng"); PDF chỉ in MIS_REPORT_PDF_MAX_EVENTS dòng đầu, phần còn lại xem
+# trong file Excel.
+MIS_REPORT_EXPORT_MAX_EVENTS = 20000
+MIS_REPORT_PDF_MAX_EVENTS = 500

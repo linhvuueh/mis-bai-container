@@ -257,6 +257,12 @@ PERMISSIONS: dict[str, Rule] = {
     # cáo, Điều độ/Quản trị và Quản lý, chỉ đọc.
     "get_reports_kpi": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
     "list_report_events": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    # FR-20 (PRD §6; story 8.3 phần B): xuất báo cáo Excel/PDF qua việc nền, đọc trạng
+    # thái và tải file đã xuất; Điều độ/Quản trị và Quản lý (Quản lý được xuất). Chỉ
+    # người đã xếp việc đọc được việc và file của mình.
+    "start_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    "get_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    "download_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
 }
 
 

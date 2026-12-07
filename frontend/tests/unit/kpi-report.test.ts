@@ -6,6 +6,8 @@ import { BLOCK_CODES } from '../../src/features/blocks/codes.ts'
 import {
   chartDimension,
   chartRows,
+  exportNotice,
+  exportSettled,
   ignoredFilters,
   kpisEmpty,
   moveText,
@@ -183,5 +185,103 @@ describe('rules', () => {
       { key: 'kpiReport.filterNames.zone' },
       { name: 'la' },
     ])
+  })
+})
+
+describe('xuất Excel/PDF: câu báo cạnh nút', () => {
+  const idle = { startError: null, statusError: false, task: undefined, downloadError: false }
+  const task = (extra: Partial<NonNullable<Parameters<typeof exportNotice>[0]['task']>> = {}) => ({
+    status: 'RUNNING' as const,
+    error: null,
+    ready: false,
+    expired: false,
+    ...extra,
+  })
+
+  test('việc xong khi DONE hoặc FAILED', () => {
+    assert.equal(exportSettled('QUEUED'), false)
+    assert.equal(exportSettled('RUNNING'), false)
+    assert.equal(exportSettled('DONE'), true)
+    assert.equal(exportSettled('FAILED'), true)
+  })
+
+  test('chưa bấm, đang chạy, đã tải xong: không có câu báo', () => {
+    assert.equal(exportNotice(idle), null)
+    assert.equal(exportNotice({ ...idle, task: task() }), null)
+    assert.equal(exportNotice({ ...idle, task: task({ status: 'QUEUED' }) }), null)
+    assert.equal(exportNotice({ ...idle, task: task({ status: 'DONE', ready: true }) }), null)
+  })
+
+  test('lỗi 422 lúc xếp việc: câu bộ lọc sai kèm câu của trường, có "Thử lại"', () => {
+    const notice = exportNotice({
+      ...idle,
+      startError: { code: 'VALIDATION_ERROR', status: 422, message: 'Khoảng tối đa 366 ngày.' },
+    })
+    assert.deepEqual(notice, { key: 'kpiReport.export.notices.invalid', retry: true, detail: 'Khoảng tối đa 366 ngày.' })
+  })
+
+  test('lỗi mạng hoặc 5xx lúc xếp việc: có "Thử lại", không kèm câu trường', () => {
+    for (const status of [null, 500]) {
+      assert.deepEqual(exportNotice({ ...idle, startError: { code: 'X', status, message: 'm' } }), {
+        key: 'kpiReport.export.notices.startFailed',
+        retry: true,
+        detail: null,
+      })
+    }
+  })
+
+  test('lỗi xếp việc được báo trước trạng thái của việc cũ', () => {
+    const notice = exportNotice({
+      ...idle,
+      startError: { code: 'NETWORK_ERROR', status: null, message: 'm' },
+      task: task({ status: 'FAILED', error: { code: 'REPORT_NO_DATA', message: 'x' } }),
+    })
+    assert.equal(notice?.key, 'kpiReport.export.notices.startFailed')
+  })
+
+  test('không đọc được trạng thái: có "Thử lại"', () => {
+    assert.deepEqual(exportNotice({ ...idle, statusError: true }), {
+      key: 'kpiReport.export.notices.statusFailed',
+      retry: true,
+      detail: null,
+    })
+  })
+
+  test('không có dữ liệu: chỉ câu báo, không "Thử lại"', () => {
+    const notice = exportNotice({
+      ...idle,
+      task: task({ status: 'FAILED', error: { code: 'REPORT_NO_DATA', message: 'Không có dữ liệu' } }),
+    })
+    assert.deepEqual(notice, { key: 'kpiReport.export.notices.noData', retry: false, detail: null })
+  })
+
+  test('việc lỗi khác: câu chung kèm câu máy chủ, có "Thử lại"', () => {
+    const notice = exportNotice({
+      ...idle,
+      task: task({ status: 'FAILED', error: { code: 'INTERNAL_ERROR', message: 'Lỗi máy chủ' } }),
+    })
+    assert.deepEqual(notice, { key: 'kpiReport.export.notices.failed', retry: true, detail: 'Lỗi máy chủ' })
+    assert.equal(exportNotice({ ...idle, task: task({ status: 'FAILED' }) })?.detail, null)
+  })
+
+  test('file đã dọn: báo hết hạn, có "Thử lại"', () => {
+    assert.deepEqual(exportNotice({ ...idle, task: task({ status: 'DONE', expired: true }) }), {
+      key: 'kpiReport.export.notices.expired',
+      retry: true,
+      detail: null,
+    })
+  })
+
+  test('DONE mà không có file, không phải bị dọn: báo xuất lỗi, có "Thử lại"', () => {
+    assert.deepEqual(exportNotice({ ...idle, task: task({ status: 'DONE', ready: false, expired: false }) }), {
+      key: 'kpiReport.export.notices.failed',
+      retry: true,
+      detail: null,
+    })
+  })
+
+  test('tải file lỗi: có "Thử lại"', () => {
+    const notice = exportNotice({ ...idle, task: task({ status: 'DONE', ready: true }), downloadError: true })
+    assert.deepEqual(notice, { key: 'kpiReport.export.notices.downloadFailed', retry: true, detail: null })
   })
 })

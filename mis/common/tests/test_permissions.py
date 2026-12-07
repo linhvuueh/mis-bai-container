@@ -242,6 +242,9 @@ def test_current_rows():
         "get_reports_dashboard": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
         "get_reports_kpi": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
         "list_report_events": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "start_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "get_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "download_report_export": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -1042,6 +1045,26 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "/api/reports/events?start=2026-11-10T00:00:00Z&end=2026-11-11T00:00:00Z",
         None,
         HTTPStatus.OK,
+    ),
+    # Xuất báo cáo (story 8.3 phần B): POST không gửi Idempotency-Key: 422, không xếp
+    # việc. Việc không có: 404 (chỉ đọc).
+    "start_report_export": (
+        "post",
+        "/api/reports/exports",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    "get_report_export": (
+        "get",
+        "/api/reports/exports/999999999",
+        None,
+        HTTPStatus.NOT_FOUND,
+    ),
+    "download_report_export": (
+        "get",
+        "/api/reports/exports/999999999/file",
+        None,
+        HTTPStatus.NOT_FOUND,
     ),
 }
 
