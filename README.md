@@ -163,6 +163,40 @@ Nút "Xuất CSV cho AI" trên S2 (story 8.5 phần B, FR-21) xuất dữ liệu
 - **Cột:** `visit_id, container_number, category, direction, vgm_kg, vessel_visit, vessel_visit_id, pod, yard_in_at, yard_out_at, exit, dwell_hours, simulated`, rồi `position_index` (từ 0), `slot, position_from, position_to, cause, suggestion_source, fallback_version`.
 - **Trần:** tối đa `MIS_AI_EXPORT_MAX_VISITS` lượt (mặc định 20.000, giá trị < 1 coi là 1). Quá trần thì file dừng ở số lượt đó, trạng thái việc có `truncated` và màn báo "đã cắt"; thu hẹp khoảng lọc để lấy đủ. Không có lượt nào thì việc báo "Không có dữ liệu".
 
+## Cửa sổ ổn định và giới hạn transaction
+
+Story 8.6 phần A (AD-10, AD-11; `mis/common/settle.py`, luật thuần ở `mis/common/rules/settle.py`). Replay cho Unity chỉ trả khoảng `[từ, đến)` đã ổn định, tức mọi transaction có thể ghi sự kiện mang `occurred_at < đến` đều đã kết thúc, nên gọi lại luôn ra cùng kết quả.
+
+**Cần PostgreSQL ≥ 17** (repo dùng 18): mọi kết nối đặt `transaction_timeout`, bản cũ hơn từ chối kết nối vì không biết tham số này.
+
+Bốn setting (đọc từ biến môi trường cùng tên, trong `config/settings/base.py`):
+
+- `MIS_UNDO_WINDOW_SECONDS` (mặc định 300): cửa sổ hoàn tác của server (AD-11). Hiện chưa có giao diện hoàn tác; khi có, mọi cửa sổ trên giao diện phải nhỏ hơn số này.
+- `MIS_TRANSACTION_TIMEOUT_MS` (mặc định 60000): `transaction_timeout` của PostgreSQL, đặt cho mọi kết nối qua `DATABASES["default"]["OPTIONS"]["options"]` (`merge_pg_options`, gộp với `options` có sẵn trong `DATABASE_URL`). Transaction (kể cả một câu lệnh lẻ) chạy quá giới hạn thì PostgreSQL ngắt cả phiên; request web nhận lỗi 500, lần sau Django mở kết nối mới. `worker-tasks` bỏ kết nối hỏng trước và sau mỗi task, và lỗi CSDL ở các bước của vòng thì bỏ kết nối rồi thử lại thay vì dừng.
+- `MIS_LONG_TRANSACTION_TIMEOUT_MS` (mặc định 3.600.000 = 1 giờ): giới hạn của các đường chạy dài trong bảng dưới. Vẫn hữu hạn, để một lần xuất kẹt không chặn mãi hàng đợi tuần tự của `worker-tasks` (thread nhịp vẫn gia hạn lease) và `migrate` chờ khóa không chờ mãi. Giới hạn tính theo từng transaction, không theo cả lệnh.
+- `MIS_SETTLE_WINDOW_SECONDS` (mặc định 600): `đến` muộn hơn `settled_until()` = giờ hiện tại − số này thì bị từ chối.
+
+**Ràng buộc** (kiểm trong `ReportingConfig.ready()`, không truy vấn CSDL):
+
+- `MIS_SETTLE_WINDOW_SECONDS ≥ MIS_UNDO_WINDOW_SECONDS + MIS_TRANSACTION_TIMEOUT_MS / 1000` (làm tròn lên giây) `+ 60` giây dự trữ cho lệch giờ giữa máy ứng dụng và CSDL và độ trễ commit (`SETTLE_MARGIN_SECONDS`). Mặc định: 600 ≥ 300 + 60 + 60.
+- Cả bốn là số nguyên dương. Hai cửa sổ tối đa 366 ngày; hai timeout tối đa 2.147.483.647 mili giây (số nguyên của PostgreSQL).
+- `MIS_LONG_TRANSACTION_TIMEOUT_MS ≥ MIS_TRANSACTION_TIMEOUT_MS`.
+
+Vi phạm thì django và hai worker dừng lúc khởi động bằng `ImproperlyConfigured`, câu báo nêu đủ bốn giá trị. Biến môi trường không phải số nguyên (vd. `MIS_TRANSACTION_TIMEOUT_MS=abc`) thì dừng sớm hơn, lúc nạp settings, bằng `ValueError` của `env.int`. Đổi `MIS_TRANSACTION_TIMEOUT_MS` thì phải tạo lại django và hai worker (`dc up -d --force-recreate django worker-tasks worker-realtime`), vì giá trị nằm trong cấu hình kết nối.
+
+**Chỗ dùng giới hạn dài** (`settle.long_transaction_timeout()`: đặt `transaction_timeout = MIS_LONG_TRANSACTION_TIMEOUT_MS` ở mức phiên trên kết nối của đường đó, trả lại giá trị cũ khi xong; gọi trong một transaction đang mở thì `RuntimeError`, vì đổi giới hạn giữa transaction làm PostgreSQL bật lại bộ đếm). Không đường request web nào dùng.
+
+| Đường | Lý do |
+|---|---|
+| `seed_demo` (dữ liệu mẫu), `mis/common/management/commands/seed_demo.py` | Cả bãi mẫu là một transaction, có thể vượt giới hạn thường ở quy mô 1; chỉ chạy trên CSDL mới. |
+| `seed_demo --history`, `mis/common/history.py` `run_history` | Dữ liệu mẫu và các bước lớn của luồng có thể vượt giới hạn thường; transaction bị ngắt làm hỏng cả lần nạp. Sự kiện mang giờ mô phỏng (quá khứ), nên replay một khoảng quá khứ trong lúc đang nạp **không** được cửa sổ ổn định bảo vệ; phần B từ chối replay khi đang có lần nạp. |
+| `migrate`, `mis/common/management/commands/migrate.py` (ghi đè lệnh của Django) | Chưa có migration dữ liệu dài (chỉ `identity/0004`), nhưng thao tác lược đồ trên bảng lớn và việc chờ khóa lớn dần theo dữ liệu; `/start` của django chạy `migrate`, bị ngắt thì django không lên. Migration không ghi OperationEvent. |
+| Việc nền `REPORT_EXPORT` (Excel/PDF/CSV cho AI), `mis/reporting/export.py` `run_report_export` | Chỉ đọc, khoảng tới 366 ngày, tồn bãi quá khứ replay sổ từ đầu nên dài dần theo lịch sử. Không ghi OperationEvent. |
+
+**Giới hạn đã biết:** kết nối bị đóng rồi mở lại *bên trong* một khối giới hạn dài (vd. sau một lỗi CSDL) mang giới hạn thường cho phần còn lại của khối, vì giá trị dài đặt ở mức phiên.
+
+**Giữ giới hạn thường:** request web (cả `GET /api/reports/kpi`), `worker-realtime`, việc dọn dẹp, và import. Pha kiểm của import là một transaction chỉ đọc, tối đa `MIS_IMPORT_MAX_ROWS` dòng. Pha ghi có thể tạo OperationEvent, nên vẫn giữ giới hạn để cửa sổ ổn định còn đúng: loại chạm bãi ghi theo lô `MIS_IMPORT_COMMIT_BATCH` dòng; loại không chia lô (container, chuyến tàu) ghi cả file trong một transaction, file rất lớn mà vượt giới hạn thì việc ghi thất bại, không dòng nào được ghi, và cần chia nhỏ file.
+
 ## Đặt lại mật khẩu khẩn cấp
 
 Lối cứu khi không còn Điều độ/Quản trị nào đăng nhập được. Chỉ chạy bằng lệnh trên máy chủ, không có API:

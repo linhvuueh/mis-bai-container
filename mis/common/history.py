@@ -63,6 +63,7 @@ from django.utils.module_loading import import_string
 
 from mis.common import clock
 from mis.common import services
+from mis.common import settle
 from mis.common.actors import SYSTEM
 from mis.common.entrypoint import entrypoint
 from mis.common.models import SimulationRun
@@ -362,7 +363,13 @@ def run_history(  # noqa: PLR0913 (các phần của một lần nạp, gọi b�
     start = history_start(started, days)
     limit = started - REAL_TIME_MARGIN
     work_limit = limit - FINISH_RESERVE
-    with clock.simulation(start) as sim:
+    # Story 8.6 phần A: nâng `transaction_timeout` lên giới hạn dài trên kết nối của
+    # lệnh (kết nối riêng, không phải request web): dữ liệu mẫu là một transaction lớn,
+    # các bước của luồng (vd. ghi cả lô của chuyến tàu) có thể vượt giới hạn thường trên
+    # máy chậm, và một transaction bị ngắt làm hỏng cả lần nạp (`PartialHistoryError`).
+    # Replay khoảng quá khứ trong lúc đang nạp không được cửa sổ ổn định bảo vệ (sự kiện
+    # mang giờ mô phỏng): phần B từ chối replay khi đang có lần nạp. Trả lại khi xong.
+    with settle.long_transaction_timeout(), clock.simulation(start) as sim:
         seed = services.seed_demo(actor, tuple(parts), options)
         ctx = HistoryContext(
             sim=sim,

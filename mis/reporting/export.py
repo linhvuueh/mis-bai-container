@@ -55,6 +55,7 @@ from mis.common.pagination import MAX_LIMIT
 from mis.common.rules.tasks import TASK_FILE_KEY
 from mis.common.rules.tasks import TASK_FILE_PREFIX
 from mis.common.services import shift_clock
+from mis.common.settle import long_transaction_timeout
 from mis.reporting import services
 from mis.reporting.rules import export as rules
 from mis.reporting.schemas import AiContainerVisitOut
@@ -132,6 +133,16 @@ def _read_events(
 def run_report_export(ctx: TaskContext) -> dict[str, Any]:
     """Handler của việc `REPORT_EXPORT` (docstring module). Trả `file`, `file_name`,
     `format`, `rows` (số dòng nhật ký trong file), `truncated`, `simulated`."""
+    # Story 8.6 phần A: nâng `transaction_timeout` lên giới hạn dài (vẫn hữu hạn: một
+    # lần xuất kẹt không chặn mãi hàng đợi tuần tự của worker-tasks) trên kết nối của
+    # worker-tasks trong lúc xuất. Việc xuất chỉ đọc sổ (không ghi OperationEvent, nên
+    # không ảnh hưởng cửa sổ ổn định của AD-10), khoảng tới 366 ngày, và tồn bãi quá khứ
+    # phải replay sổ từ đầu: câu đọc dài dần theo lịch sử. Trả lại khi xong.
+    with long_transaction_timeout():
+        return _run_report_export(ctx)
+
+
+def _run_report_export(ctx: TaskContext) -> dict[str, Any]:
     request, problems = rules.parse_payload(ctx.payload)
     if request is None:
         raise DomainError(ErrorCode.VALIDATION_ERROR, fields=problems)

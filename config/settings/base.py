@@ -6,6 +6,9 @@ from pathlib import Path
 
 import environ
 
+# Luật thuần (không import Django), an toàn khi nạp settings.
+from mis.common.rules.settle import merge_pg_options
+
 BASE_DIR = Path(__file__).resolve(strict=True).parent.parent.parent
 # mis/
 APPS_DIR = BASE_DIR / "mis"
@@ -57,6 +60,37 @@ else:
 
 # AD-28: chỉ service @entrypoint ngoài cùng mở transaction, không bọc cả request.
 DATABASES["default"]["ATOMIC_REQUESTS"] = False
+
+# Cửa sổ ổn định và giới hạn transaction (story 8.6 phần A; mis/common/settle.py).
+# AD-11: cửa sổ hoàn tác của server (giây). Phải lớn hơn mọi cửa sổ hoàn tác trên giao
+# diện. Hiện chưa có giao diện hoàn tác (4.11/5.11 để "sau khi nộp"): giá trị này là
+# trần của server khi có hoàn tác.
+MIS_UNDO_WINDOW_SECONDS = env.int("MIS_UNDO_WINDOW_SECONDS", default=300)
+# AD-10: thời lượng tối đa của mọi transaction (mili giây), đặt bằng
+# `transaction_timeout` của PostgreSQL cho mọi kết nối (OPTIONS bên dưới). Quá giới hạn
+# thì PostgreSQL ngắt phiên. Cần PostgreSQL ≥ 17 (repo dùng 18).
+MIS_TRANSACTION_TIMEOUT_MS = env.int("MIS_TRANSACTION_TIMEOUT_MS", default=60000)
+# Giới hạn dài (mili giây) cho các đường chạy dài có chủ đích, đặt trên kết nối của
+# chúng bằng `common.settle.long_transaction_timeout()` (danh sách ở README). Vẫn hữu
+# hạn: tắt hẳn thì một lần xuất kẹt chặn mãi hàng đợi tuần tự của worker-tasks (thread
+# nhịp vẫn gia hạn lease) và `migrate` chờ khóa mãi. 1 giờ dư cho mọi transaction đơn lẻ
+# của các đường đó (giới hạn tính theo từng transaction, không theo cả lệnh).
+MIS_LONG_TRANSACTION_TIMEOUT_MS = env.int(
+    "MIS_LONG_TRANSACTION_TIMEOUT_MS",
+    default=3_600_000,
+)
+# AD-10, FR-27: replay cho Unity chỉ trả khoảng có `đến` ≤ giờ hiện tại trừ chừng này
+# giây (`settle.settled_until()`). Phải ≥ MIS_UNDO_WINDOW_SECONDS +
+# MIS_TRANSACTION_TIMEOUT_MS (làm tròn lên giây) + 60 giây dự trữ lệch giờ
+# (`rules.settle.SETTLE_MARGIN_SECONDS`): `ReportingConfig.ready()` kiểm lúc khởi động
+# (ImproperlyConfigured). Mặc định 10 phút như đề xuất của hợp đồng.
+MIS_SETTLE_WINDOW_SECONDS = env.int("MIS_SETTLE_WINDOW_SECONDS", default=600)
+# Gộp với `options` có sẵn (vd. `?options=...` trong DATABASE_URL), không ghi đè.
+_db_options = DATABASES["default"].setdefault("OPTIONS", {})
+_db_options["options"] = merge_pg_options(
+    _db_options.get("options", ""),
+    MIS_TRANSACTION_TIMEOUT_MS,
+)
 
 # URLS
 # ------------------------------------------------------------------------------

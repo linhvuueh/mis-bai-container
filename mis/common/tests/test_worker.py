@@ -25,6 +25,7 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
 from django.core.management import CommandError
 from django.core.management import call_command
+from django.db import OperationalError
 from django.db import connection
 from django.db import connections
 from django.db import transaction
@@ -89,7 +90,7 @@ def _lease_left_seconds(task_id: int) -> float:
 
 
 @tasks.register(KIND)
-def handle(ctx: tasks.TaskContext) -> Any:  # noqa: PLR0911 (một nhánh mỗi mode)
+def handle(ctx: tasks.TaskContext) -> Any:  # noqa: C901, PLR0911 (một nhánh mỗi mode)
     mode = ctx.payload.get("mode", "ok")
     if mode == "ok":
         return {"echo": ctx.payload.get("value")}
@@ -124,6 +125,14 @@ def handle(ctx: tasks.TaskContext) -> Any:  # noqa: PLR0911 (một nhánh mỗi 
         time.sleep(ctx.payload["seconds"])
         seen.append({"lease_left": _lease_left_seconds(ctx.task_id)})
         return {"slept": True}
+    if mode == "kill-session":
+        # Story 8.6 phần A: transaction vượt `transaction_timeout`, PostgreSQL ngắt cả
+        # phiên của worker.
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('transaction_timeout', '100ms', false)")
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute("SELECT pg_sleep(0.5)")
+        return {"khong": "toi day"}
     if mode == "sigterm":
         os.kill(os.getpid(), signal.SIGTERM)
         time.sleep(0.2)
@@ -699,6 +708,116 @@ def test_stop_flag_wait_returns_early_once_set():
     assert flag.wait(5) is True
     assert time.monotonic() - started < 2  # noqa: PLR2004
     assert worker.StopFlag().wait(0.05) is False
+
+
+# ---------------------------------------------------------------------------
+# Kết nối hỏng (story 8.6 phần A: `transaction_timeout` ngắt cả phiên).
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db(transaction=True)
+def test_worker_survives_a_session_killed_by_the_transaction_timeout():
+    killed = enqueue({"mode": "kill-session"})
+    after = enqueue({"value": 7})
+    try:
+        processed = worker.run("worker-kill", once=True)
+    finally:
+        connections.close_all()
+
+    assert processed == 2  # noqa: PLR2004
+    assert get(killed).status == TaskStatus.FAILED
+    assert (get(killed).error or {})["code"] == ErrorCode.TASK_HANDLER_FAILED
+    assert get(after).status == TaskStatus.SUCCEEDED
+    assert get(after).result == {"echo": 7}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_worker_drops_a_connection_broken_after_a_task_and_goes_on(
+    settings,
+    monkeypatch,
+):
+    """Phiên chết giữa hai task (Django chưa biết): bước đầu vòng sau lỗi CSDL, vòng bỏ
+    kết nối rồi thử lại thay vì dừng tiến trình."""
+    settings.MIS_TASK_POLL_SECONDS = 0.01
+    first = enqueue({"value": 1})
+    second = enqueue({"value": 2})
+    real_run_task = worker.run_task
+    calls: list[int] = []
+
+    def run_task_then_break(claimed, worker_id):
+        result = real_run_task(claimed, worker_id)
+        if not calls:
+            connection.connection.close()  # psycopg: đóng thẳng, Django không hay
+        calls.append(claimed.id)
+        return result
+
+    monkeypatch.setattr(worker, "run_task", run_task_then_break)
+    try:
+        processed = worker.run("worker-broken", once=True)
+    finally:
+        connections.close_all()
+
+    assert processed == 2  # noqa: PLR2004
+    assert calls == [first, second]
+    assert get(second).status == TaskStatus.SUCCEEDED
+
+
+@pytest.mark.django_db
+def test_worker_retries_after_a_database_error_while_claiming(settings, monkeypatch):
+    settings.MIS_TASK_POLL_SECONDS = 0.01
+    task_id = enqueue({"value": 3})
+    real_claim = worker.claim_next
+    failures: list[str] = []
+
+    def claim_failing_once(worker_id):
+        if not failures:
+            failures.append(worker_id)
+            msg = "mất kết nối"
+            raise OperationalError(msg)
+        return real_claim(worker_id)
+
+    monkeypatch.setattr(worker, "claim_next", claim_failing_once)
+    processed = worker.run("worker-claim", once=True)
+
+    assert processed == 1
+    assert len(failures) == 1
+    assert get(task_id).status == TaskStatus.SUCCEEDED
+
+
+@pytest.mark.django_db
+def test_finish_is_retried_once_after_a_database_error(monkeypatch):
+    task_id = enqueue({"value": 4})
+    real_finish = worker._finish  # noqa: SLF001
+    failures: list[tuple[Any, ...]] = []
+
+    def finish_failing_once(*args):
+        if not failures:
+            failures.append(args)
+            msg = "mất kết nối"
+            raise OperationalError(msg)
+        return real_finish(*args)
+
+    monkeypatch.setattr(worker, "_finish", finish_failing_once)
+
+    assert claim_and_run().status == TaskStatus.SUCCEEDED
+    assert len(failures) == 1
+    assert get(task_id).result == {"echo": 4}
+
+
+@pytest.mark.django_db
+def test_finish_failing_twice_drops_the_result(monkeypatch):
+    task_id = enqueue({"value": 5})
+
+    def finish_failing(*_args):
+        msg = "mất kết nối"
+        raise OperationalError(msg)
+
+    monkeypatch.setattr(worker, "_finish", finish_failing)
+    claimed = worker.claim_next(WORKER)
+    assert claimed is not None
+
+    assert worker.run_task(claimed, WORKER) is False
+    assert get(task_id).status == TaskStatus.RUNNING
 
 
 # ---------------------------------------------------------------------------

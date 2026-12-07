@@ -16,6 +16,12 @@ hạn lease của task đang chạy (`beat`), nên lease chỉ hết khi tiến 
 Mọi mốc thời gian so với lease dùng giờ câu lệnh của CSDL (`mis_statement_now()`, đồng
 hồ hệ thống AD-10, `mis/common/clock.py`), không dùng đồng hồ của máy chạy worker.
 Mỗi bước ghi là một vỏ `@entrypoint` (worker là một lớp gọi như `api`).
+
+Kết nối hỏng (story 8.6 phần A: `transaction_timeout` ngắt cả phiên; CSDL khởi động
+lại): trước và sau mỗi task vòng bỏ kết nối không dùng được (`_refresh_connection`).
+Lỗi CSDL ở bước dọn, `reap_expired`, `claim_next` thì vòng bỏ kết nối, chờ
+`MIS_TASK_POLL_SECONDS` rồi thử lại; ghi kết quả (`_finish`) lỗi thì bỏ kết nối và thử
+lại một lần, vẫn lỗi thì bỏ kết quả (task được xếp lại khi lease hết).
 """
 
 from __future__ import annotations
@@ -37,6 +43,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.core.files.storage import storages
+from django.db import DatabaseError
 from django.db import connection
 from django.db import models
 from django.db import transaction
@@ -405,6 +412,42 @@ def _outcome(claimed: ClaimedTask, worker_id: str) -> dict[str, Any]:
     return {"status": TaskStatus.SUCCEEDED, "result": result}
 
 
+def _drop_connection() -> None:
+    """Bỏ kết nối CSDL có thể đã hỏng; câu lệnh sau mở kết nối mới. Đang trong một
+    atomic (chỉ khi test bọc cả vòng trong transaction của pytest-django) thì giữ:
+    đóng giữa transaction làm mất cả transaction đó."""
+    if not connection.in_atomic_block:
+        connection.close()
+
+
+def _refresh_connection() -> None:
+    """Bỏ kết nối đã hỏng hoặc quá `CONN_MAX_AGE` (như Django làm quanh mỗi request).
+    Không làm gì trong atomic (lý do như `_drop_connection`)."""
+    if not connection.in_atomic_block:
+        connection.close_if_unusable_or_obsolete()
+
+
+def _finish_with_retry(
+    claimed: ClaimedTask,
+    worker_id: str,
+    fields: dict[str, Any],
+) -> bool:
+    """`_finish`; lỗi CSDL (vd. phiên đã bị ngắt) thì bỏ kết nối, thử lại một lần. Vẫn
+    lỗi thì bỏ kết quả (False): task được xếp lại khi lease hết."""
+    for attempt in (1, 2):
+        try:
+            return _finish(claimed, worker_id, fields)
+        except DatabaseError:
+            logger.exception(
+                "Task %s (%s): không ghi được kết quả (lần %s).",
+                claimed.id,
+                claimed.kind,
+                attempt,
+            )
+            _drop_connection()
+    return False
+
+
 def run_task(claimed: ClaimedTask, worker_id: str) -> bool:
     """Chạy handler của task vừa nhận rồi ghi kết quả; True khi kết quả được ghi."""
     if in_transaction():
@@ -417,7 +460,8 @@ def run_task(claimed: ClaimedTask, worker_id: str) -> bool:
         # hạn lease này; task được xếp lại khi lease hết.
         msg = f"Handler của {claimed.kind!r} để lại transaction đang mở."
         raise AssertionError(msg)
-    return _finish(claimed, worker_id, fields)
+    _refresh_connection()
+    return _finish_with_retry(claimed, worker_id, fields)
 
 
 # ------------------------------------------------------------------------------------
@@ -474,6 +518,17 @@ class Pulse(threading.Thread):
         self._stopped.set()
 
 
+def _purge() -> None:
+    purged = purge_expired()
+    logger.info(
+        "Đã dọn %s IdempotencyRecord quá hạn, %s heartbeat cũ.",
+        purged.idempotency_records,
+        purged.heartbeats,
+    )
+    for purge_name, count in purged.registered.items():
+        logger.info("Việc dọn %s: đã dọn %s dòng.", purge_name, count)
+
+
 def run(
     name: str = DEFAULT_NAME,
     *,
@@ -496,18 +551,18 @@ def run(
     next_purge = time.monotonic()
     try:
         while not stop.is_set():
-            if time.monotonic() >= next_purge:
-                purged = purge_expired()
-                logger.info(
-                    "Đã dọn %s IdempotencyRecord quá hạn, %s heartbeat cũ.",
-                    purged.idempotency_records,
-                    purged.heartbeats,
-                )
-                for purge_name, count in purged.registered.items():
-                    logger.info("Việc dọn %s: đã dọn %s dòng.", purge_name, count)
-                next_purge = time.monotonic() + settings.MIS_PURGE_INTERVAL_SECONDS
-            reap_expired()
-            claimed = claim_next(instance)
+            _refresh_connection()
+            try:
+                if time.monotonic() >= next_purge:
+                    _purge()
+                    next_purge = time.monotonic() + settings.MIS_PURGE_INTERVAL_SECONDS
+                reap_expired()
+                claimed = claim_next(instance)
+            except DatabaseError:
+                logger.exception("Lỗi CSDL ở vòng worker: bỏ kết nối, thử lại sau.")
+                _drop_connection()
+                stop.wait(settings.MIS_TASK_POLL_SECONDS)
+                continue
             if claimed is None:
                 if once:
                     break
@@ -521,6 +576,7 @@ def run(
             )
             run_task(claimed, instance)
             processed += 1
+            _refresh_connection()
     finally:
         pulse.stop()
         pulse.join(timeout=settings.MIS_WORKER_HEARTBEAT_SECONDS + 5)

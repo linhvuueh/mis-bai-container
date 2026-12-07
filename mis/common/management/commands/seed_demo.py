@@ -54,6 +54,7 @@ from django.utils.module_loading import import_string
 
 from mis.common import history
 from mis.common import services
+from mis.common import settle
 from mis.common.actors import SYSTEM
 from mis.common.errors import DomainError
 
@@ -195,7 +196,11 @@ class Command(BaseCommand):
             self._history(days, scale, seed_options)
             return
         try:
-            results = services.seed_demo(SYSTEM, _parts(), seed_options)
+            # Story 8.6 phần A: dữ liệu mẫu là một transaction lớn (cả bãi mẫu), có thể
+            # vượt `transaction_timeout` thường ở quy mô 1 trên máy chậm; chỉ chạy trên
+            # CSDL mới. Nâng lên giới hạn dài trên kết nối của lệnh, trả lại khi xong.
+            with settle.long_transaction_timeout():
+                results = services.seed_demo(SYSTEM, _parts(), seed_options)
         except services.DatabaseNotEmptyError as error:
             raise CommandError(_not_empty_message(error)) from error
         except services.SeedError as error:
