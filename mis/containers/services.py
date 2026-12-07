@@ -771,6 +771,19 @@ def matching_container_ids(
     return queryset.values("pk")
 
 
+def vessel_visit_container_ids(vessel_visit_id: int) -> list[int]:
+    """Id mọi lượt container (mọi `stage`) của chuyến `vessel_visit_id`, tăng dần, cho
+    bộ lọc tàu của KPI (story 8.1). Chuyến không có hoặc id không lưu được thì rỗng.
+    Một câu SQL. Chỉ đọc."""
+    if not 1 <= vessel_visit_id <= MAX_ID:
+        return []
+    return list(
+        Container.objects.filter(vessel_visit_id=vessel_visit_id)
+        .order_by("pk")
+        .values_list("pk", flat=True),
+    )
+
+
 def in_yard_filter_options() -> FilterOptions:
     """Lựa chọn lọc từ các lượt IN_YARD (hai câu SQL, không nạp từng lượt):
     - `vessel_visits`: các chuyến có container đang ở bãi, sắp theo nhãn (tên tàu, số

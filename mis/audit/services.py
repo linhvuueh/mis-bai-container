@@ -11,6 +11,10 @@
   từng lượt container, cho panel ô của mặt cắt bay (`reporting`). Chỉ đọc.
 - `events_for_containers()` (story 2.9): mọi sự kiện vị trí của các lượt container,
   cho vòng đời ở tra cứu container (`reporting`). Chỉ đọc.
+- `position_events_between()`, `first_place_times()`, `position_events_before()`
+  (story 8.1): sự kiện vị trí trong khoảng (kèm cờ bị bù), PLACE đầu tiên của từng
+  lượt, sự kiện trước một thời điểm (để gộp tồn bãi), cho KPI của `reporting`. Chỉ
+  đọc.
 
 `audit` chỉ import `common` (AD-4).
 """
@@ -21,6 +25,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
 
+from django.db.models import Exists
+from django.db.models import Max
+from django.db.models import OuterRef
 from django.db.models import Q
 
 from mis.audit.models import SOURCE_SLOT
@@ -382,3 +389,198 @@ def events_for_containers(
             ),
         )
     return result
+
+
+# ---------------------------------------------------------------------------
+# Đọc cho KPI của `reporting` (Epic 8; story 8.1). Chỉ đọc, không cần transaction
+# (bên gọi cần các câu khớp nhau thì chạy trong một snapshot).
+# ---------------------------------------------------------------------------
+
+_POSITION_KIND_VALUES = (
+    events.EventKind.PLACE.value,
+    events.EventKind.MOVE.value,
+    events.EventKind.REMOVE.value,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class RangeEvent:
+    """Một sự kiện vị trí trong khoảng thời gian, cho KPI.
+
+    - `block_code`: block của sự kiện: ô đích với PLACE/MOVE, ô nguồn với REMOVE;
+    - `order_kind`: loại lệnh (chỉ khi `cause = ORDER`), không có thì None;
+    - `reversed`: đã bị bù (có sự kiện UNDO trỏ tới nó qua `reverses_id`).
+    """
+
+    id: int
+    occurred_at: datetime
+    kind: EventKind
+    cause: EventCause
+    container_id: int
+    block_code: str
+    order_kind: str | None
+    equipment_id: int | None
+    reversed: bool
+
+
+def position_events_between(
+    start: datetime,
+    end: datetime,
+    *,
+    kinds: Iterable[EventKind] | None = None,
+    causes: Iterable[EventCause] | None = None,
+    container_ids: Iterable[int] | None = None,
+) -> list[RangeEvent]:
+    """Sự kiện vị trí (PLACE/MOVE/REMOVE) có `start <= occurred_at < end`, theo `id`
+    tăng dần, kèm cờ bị bù (một câu SQL, `EXISTS` trên `reverses_id`).
+
+    - `kinds`: chỉ các loại vị trí này (None là cả ba; mốc cổng không bao giờ có);
+    - `causes`: chỉ các nguồn này (None là mọi nguồn);
+    - `container_ids`: chỉ các lượt này (None là mọi lượt; rỗng thì không truy vấn).
+    """
+    wanted_kinds = (
+        _POSITION_KIND_VALUES
+        if kinds is None
+        else tuple(kind.value for kind in kinds if kind.value in _POSITION_KIND_VALUES)
+    )
+    ids = None if container_ids is None else sorted(set(container_ids))
+    if not wanted_kinds or ids == []:
+        return []
+    queryset = OperationEvent.objects.filter(
+        kind__in=wanted_kinds,
+        occurred_at__gte=start,
+        occurred_at__lt=end,
+    )
+    if causes is not None:
+        queryset = queryset.filter(cause__in=[cause.value for cause in causes])
+    if ids is not None:
+        queryset = queryset.filter(container_id__in=ids)
+    rows = (
+        queryset.annotate(is_reversed=_reversed())
+        .order_by("id")
+        .values_list(
+            "id",
+            "occurred_at",
+            "kind",
+            "cause",
+            "container_id",
+            "src_block_code",
+            "dst_block_code",
+            "order_kind",
+            "equipment_id",
+            "is_reversed",
+        )
+    )
+    return [
+        RangeEvent(
+            id=event_id,
+            occurred_at=occurred_at,
+            kind=events.EventKind(kind),
+            cause=events.EventCause(cause),
+            container_id=container_id,
+            block_code=src_code if kind == events.EventKind.REMOVE else dst_code,
+            order_kind=order_kind or None,
+            equipment_id=equipment_id,
+            reversed=is_reversed,
+        )
+        for (
+            event_id,
+            occurred_at,
+            kind,
+            cause,
+            container_id,
+            src_code,
+            dst_code,
+            order_kind,
+            equipment_id,
+            is_reversed,
+        ) in rows
+    ]
+
+
+def _reversed() -> Exists:
+    """Sự kiện đã bị bù: có sự kiện UNDO trỏ tới nó qua `reverses_id`."""
+    return Exists(
+        OperationEvent.objects.filter(
+            cause=events.EventCause.UNDO.value,
+            reverses_id=OuterRef("pk"),
+        ),
+    )
+
+
+def first_place_times(container_ids: Iterable[int]) -> dict[int, datetime]:
+    """`occurred_at` của sự kiện PLACE đầu tiên (theo `id`) của từng lượt, không tính
+    PLACE của hoàn tác (`cause = UNDO`) và PLACE đã bị bù. Lượt không có PLACE như vậy
+    thì không có khóa. Một câu SQL (`DISTINCT ON`); không có id nào thì không truy
+    vấn."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return {}
+    rows = (
+        OperationEvent.objects.filter(
+            container_id__in=ids,
+            kind=events.EventKind.PLACE.value,
+        )
+        .exclude(cause=events.EventCause.UNDO.value)
+        .exclude(_reversed())
+        .order_by("container_id", "id")
+        .distinct("container_id")
+        .values_list("container_id", "occurred_at")
+    )
+    return dict(rows)
+
+
+@dataclass(frozen=True, slots=True)
+class SlotEvent:
+    """Một sự kiện vị trí kèm ô, để gộp ra tồn bãi (`yard.rules.replay`): PLACE có
+    `target`, MOVE có cả hai, REMOVE có `source`."""
+
+    id: int
+    occurred_at: datetime
+    kind: EventKind
+    container_id: int
+    source: Slot | None
+    target: Slot | None
+
+
+def position_events_before(at: datetime) -> list[SlotEvent]:
+    """Sự kiện vị trí (PLACE/MOVE/REMOVE, mọi nguồn) tới mốc `at`, theo `id` tăng dần.
+
+    Mốc cắt theo `id` (AD-10: gộp theo `id`, `occurred_at` là lúc transaction bắt đầu):
+    lấy `id` lớn nhất trong các sự kiện có `occurred_at < at`, rồi mọi sự kiện có `id`
+    không lớn hơn. Cắt theo `occurred_at` có thể lấy sự kiện sau mà bỏ sự kiện trước của
+    cùng một chuỗi (gộp ra mâu thuẫn). Hai câu SQL."""
+    cutoff = OperationEvent.objects.filter(
+        kind__in=_POSITION_KIND_VALUES,
+        occurred_at__lt=at,
+    ).aggregate(cutoff=Max("id"))["cutoff"]
+    if cutoff is None:
+        return []
+    rows = (
+        OperationEvent.objects.filter(
+            kind__in=_POSITION_KIND_VALUES,
+            id__lte=cutoff,
+        )
+        .order_by("id")
+        .values(
+            "id",
+            "occurred_at",
+            "kind",
+            "container_id",
+            "src_block_code",
+            *SOURCE_SLOT.columns,
+            "dst_block_code",
+            *TARGET_SLOT.columns,
+        )
+    )
+    return [
+        SlotEvent(
+            id=row["id"],
+            occurred_at=row["occurred_at"],
+            kind=events.EventKind(row["kind"]),
+            container_id=row["container_id"],
+            source=SOURCE_SLOT.to_slot(row, row["src_block_code"]),
+            target=TARGET_SLOT.to_slot(row, row["dst_block_code"]),
+        )
+        for row in rows.iterator()
+    ]

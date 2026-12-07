@@ -9807,3 +9807,21 @@ def cancel_vessel_visit(
 ) -> VesselVisitRow:
     """Vỏ `@entrypoint` của `cancel_vessel_visit_core`."""
     return cancel_vessel_visit_core(actor, visit_id, version, reason)
+
+
+# ---------------------------------------------------------------------------
+# Số lệnh theo trạng thái cho KPI của `reporting` (Epic 8; story 8.1). Chỉ đọc.
+# ---------------------------------------------------------------------------
+
+
+def count_orders_by_status(
+    vessel_visit_id: int | None = None,
+) -> dict[order_rules.OrderStatus, int]:
+    """Số WorkOrder hiện có theo trạng thái (một câu GROUP BY); trạng thái không có
+    lệnh thì không có khóa. `vessel_visit_id`: chỉ lệnh của các kế hoạch tàu thuộc
+    chuyến đó (`vessel_plan__vessel_visit`)."""
+    queryset = WorkOrder.objects.all()
+    if vessel_visit_id is not None:
+        queryset = queryset.filter(vessel_plan__vessel_visit_id=vessel_visit_id)
+    rows = queryset.order_by().values_list("status").annotate(count=Count("pk"))
+    return {order_rules.OrderStatus(status): count for status, count in rows}

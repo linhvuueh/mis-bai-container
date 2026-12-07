@@ -13,7 +13,10 @@ module chủ (AD-4), không đọc ORM của module khác:
 - `list_containers`, `get_container` (story 2.9): danh sách container có lọc và tra
   cứu một số container kèm vòng đời cho màn D7 (`containers`, `yard`, `audit`);
 - `list_lane_and_alert_attention` (story 5.5 phần A): lần thử ở làn còn mở và cảnh báo
-  mở cho "Cần xử lý" của D1 (`gate`, `containers`).
+  mở cho "Cần xử lý" của D1 (`gate`, `containers`);
+- KPI dùng chung (story 8.1): `KpiFilter`, sáu hàm `*_kpi` và `all_kpis`, điểm vào
+  duy nhất cho dashboard S1 (8.2), báo cáo S2 và file xuất (8.3) (`audit`, `gate`,
+  `operations`, `containers`, `catalog`, `yard`).
 """
 
 from __future__ import annotations
@@ -27,6 +30,8 @@ from django.db import transaction
 from django.utils import timezone
 
 from mis.audit import services as audit_services
+from mis.audit.rules.events import EventCause
+from mis.audit.rules.events import EventKind
 from mis.audit.rules.events import EventSlot
 from mis.catalog import services as catalog_services
 from mis.common.errors import DomainError
@@ -35,6 +40,7 @@ from mis.common.permissions import allowed
 from mis.common.permissions import permissions_for
 from mis.common.roles import Role
 from mis.common.rules.slot import Slot
+from mis.common.services import shift_clock
 from mis.containers import services as containers_services
 from mis.containers.rules import iso6346
 from mis.containers.rules.visit import ALERT_KIND_LABELS
@@ -44,8 +50,10 @@ from mis.containers.rules.visit import VisitOrdering
 from mis.gate import services as gate_services
 from mis.identity import services as identity_services
 from mis.operations import services as operations_services
+from mis.reporting.rules import kpi as kpi_rules
 from mis.reporting.rules import overview as overview_rules
 from mis.yard import services as yard_services
+from mis.yard.rules import replay as replay_rules
 from mis.yard.rules.hc import ClaimKind
 
 if TYPE_CHECKING:
@@ -771,3 +779,231 @@ def list_lane_and_alert_attention(actor: Actor) -> LaneAndAlertAttention:
             for alert in alerts
         ],
     )
+
+
+# ---------------------------------------------------------------------------
+# KPI dùng chung (Epic 8; story 8.1): điểm vào duy nhất cho dashboard S1 (8.2), báo cáo
+# S2 và file xuất (8.3). Định nghĩa và phép tính ở `reporting/rules/kpi.py`; ở đây chỉ
+# kiểm bộ lọc, nạp dữ liệu qua hàm đọc công khai của module chủ (AD-4), trong một
+# snapshot (`_snapshot`).
+# ---------------------------------------------------------------------------
+
+KpiFilter = kpi_rules.KpiFilter
+KpiResult = kpi_rules.KpiResult
+
+_TIME_FILTERS = (kpi_rules.FILTER_START, kpi_rules.FILTER_END)
+_PLACE_FILTERS = (kpi_rules.FILTER_BLOCKS, kpi_rules.FILTER_ZONE)
+
+
+@dataclass(frozen=True, slots=True)
+class _Scope:
+    """Bộ lọc đã kiểm: bố cục mọi block, tập block trong phạm vi (None là không lọc
+    block/khu), id các lượt của chuyến (None là không lọc tàu)."""
+
+    layout: list[catalog_services.BlockView]
+    blocks: frozenset[str] | None
+    container_ids: list[int] | None
+
+    def has_block(self, code: str) -> bool:
+        return self.blocks is None or code in self.blocks
+
+
+def _scope(kpi_filter: KpiFilter) -> _Scope:
+    """Kiểm bộ lọc (422 `VALIDATION_ERROR` kèm `fields`) và dựng phạm vi. Gọi trong
+    `_snapshot()`."""
+    layout = catalog_services.list_blocks().items
+    codes = [block.code for block in layout]
+    vessel = kpi_filter.vessel_visit_id
+    vessel_known = (
+        vessel is None
+        or not kpi_rules.vessel_id_storable(vessel)
+        or bool(catalog_services.vessel_visit_codes([vessel]))
+    )
+    if problems := kpi_rules.filter_problems(
+        kpi_filter,
+        codes,
+        vessel_known=vessel_known,
+    ):
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=problems)
+    return _Scope(
+        layout=layout,
+        blocks=kpi_rules.scope_blocks(kpi_filter, codes),
+        container_ids=None
+        if vessel is None
+        else containers_services.vessel_visit_container_ids(vessel),
+    )
+
+
+def _lifts(kpi_filter: KpiFilter, scope: _Scope) -> list[kpi_rules.Lift]:
+    """Lần nâng hạ: sự kiện vị trí `cause = ORDER` trong khoảng, không bị bù, block
+    trong phạm vi, lượt của chuyến (khi lọc tàu)."""
+    return [
+        kpi_rules.Lift(
+            occurred_at=event.occurred_at,
+            block_code=event.block_code,
+            order_kind=event.order_kind or "",
+            equipment_id=event.equipment_id,
+        )
+        for event in audit_services.position_events_between(
+            kpi_filter.start,
+            kpi_filter.end,
+            causes=(EventCause.ORDER,),
+            container_ids=scope.container_ids,
+        )
+        if not event.reversed and scope.has_block(event.block_code)
+    ]
+
+
+def reshuffle_rate_kpi(kpi_filter: KpiFilter) -> KpiResult:
+    """Tỷ lệ đảo chuyển (`RESHUFFLE_RATE`), breakdown theo khu. Áp dụng mọi bộ lọc."""
+    with _snapshot():
+        scope = _scope(kpi_filter)
+        lifts = _lifts(kpi_filter, scope)
+    return kpi_rules.reshuffle_rate(lifts)
+
+
+def truck_turnaround_kpi(kpi_filter: KpiFilter) -> KpiResult:
+    """Thời gian xe trong cảng (`TRUCK_TURNAROUND`): lượt xe ra cổng trong khoảng
+    (`gate.services.gated_out_truck_visits`), lọc tàu theo container của giao dịch.
+    Bỏ qua bộ lọc block và khu."""
+    with _snapshot():
+        scope = _scope(kpi_filter)
+        turns = gate_services.gated_out_truck_visits(
+            kpi_filter.start,
+            kpi_filter.end,
+            container_ids=scope.container_ids,
+        )
+    return kpi_rules.turnaround(
+        [turn.gated_out_at - turn.gated_in_at for turn in turns],
+        ignored_filters=kpi_rules.ignored(kpi_filter, _PLACE_FILTERS),
+    )
+
+
+def rtg_productivity_kpi(kpi_filter: KpiFilter) -> KpiResult:
+    """Năng suất RTG (`RTG_PRODUCTIVITY`), giờ hoạt động theo múi giờ `MIS_TIME_ZONE`,
+    breakdown mỗi RTG (mã từ `catalog.services.equipment_by_ids`). Áp dụng mọi bộ
+    lọc."""
+    with _snapshot():
+        scope = _scope(kpi_filter)
+        lifts = _lifts(kpi_filter, scope)
+        equipment = catalog_services.equipment_by_ids(
+            lift.equipment_id for lift in lifts if lift.equipment_id is not None
+        )
+    return kpi_rules.rtg_productivity(
+        lifts,
+        tz=shift_clock().tz,
+        codes={equipment_id: view.code for equipment_id, view in equipment.items()},
+    )
+
+
+def _occupancy_at(at: datetime) -> dict[str, int]:
+    """Số container theo mã block tại `at`: gộp sự kiện vị trí tới mốc `at` (cắt theo
+    `id`, `audit.services.position_events_before`) theo `id`
+    (`yard.rules.replay.occupancy`); `at` không ở quá khứ thì đếm claim hiện tại
+    (`yard.services.occupancy_by_block`)."""
+    if at >= timezone.now():
+        return yard_services.occupancy_by_block().blocks
+    slots = replay_rules.occupancy(
+        replay_rules.PositionEvent(
+            id=event.id,
+            occurred_at=event.occurred_at,
+            kind=event.kind,
+            container_id=event.container_id,
+            source=event.source,
+            target=event.target,
+        )
+        for event in audit_services.position_events_before(at)
+    )
+    counts: dict[str, int] = {}
+    for slot in slots.values():
+        counts[slot.block_code] = counts.get(slot.block_code, 0) + 1
+    return counts
+
+
+def yard_fill_kpi(kpi_filter: KpiFilter) -> KpiResult:
+    """Lấp đầy và tồn bãi (`YARD_FILL`) tại `end` của bộ lọc, theo block và khu trong
+    phạm vi lọc; cũng là "tồn bãi theo block/khu" của dashboard. Bỏ qua bộ lọc tàu và
+    `start`."""
+    with _snapshot():
+        scope = _scope(kpi_filter)
+        counts = _occupancy_at(kpi_filter.end)
+    blocks = [
+        (
+            block.code,
+            overview_rules.block_fill(
+                rows=block.rows,
+                bays=block.bays,
+                tier_limit=block.tier_limit,
+                occupied=counts.get(block.code, 0),
+            ),
+        )
+        for block in scope.layout
+        if scope.has_block(block.code)
+    ]
+    return kpi_rules.yard_fill(
+        blocks,
+        ignored_filters=kpi_rules.ignored(
+            kpi_filter,
+            (kpi_rules.FILTER_START, kpi_rules.FILTER_VESSEL),
+        ),
+    )
+
+
+def dwell_time_kpi(kpi_filter: KpiFilter) -> KpiResult:
+    """Dwell time (`DWELL_TIME`): mỗi lượt có REMOVE không bị bù (không tính REMOVE của
+    hoàn tác) trong khoảng, từ PLACE đầu tiên của lượt (theo `id`, mọi nguồn) tới
+    REMOVE cuối cùng như vậy; lượt không có PLACE thì bỏ qua. Block, khu theo block của
+    REMOVE. Áp dụng mọi bộ lọc."""
+    with _snapshot():
+        scope = _scope(kpi_filter)
+        removals: dict[int, datetime] = {}
+        for event in audit_services.position_events_between(
+            kpi_filter.start,
+            kpi_filter.end,
+            kinds=(EventKind.REMOVE,),
+            container_ids=scope.container_ids,
+        ):
+            if (
+                event.cause is not EventCause.UNDO
+                and not event.reversed
+                and scope.has_block(event.block_code)
+            ):
+                # Theo `id` tăng dần: REMOVE sau cùng của lượt thắng.
+                removals[event.container_id] = event.occurred_at
+        placed = audit_services.first_place_times(removals)
+    return kpi_rules.dwell(
+        [
+            removed_at - placed[container_id]
+            for container_id, removed_at in removals.items()
+            if container_id in placed
+        ],
+    )
+
+
+def orders_by_status_kpi(kpi_filter: KpiFilter) -> KpiResult:
+    """Số lệnh theo trạng thái (`ORDERS_BY_STATUS`): ảnh chụp hiện tại, lọc tàu theo
+    kế hoạch tàu của lệnh. Bỏ qua khoảng thời gian và block/khu."""
+    with _snapshot():
+        _scope(kpi_filter)
+        counts = operations_services.count_orders_by_status(kpi_filter.vessel_visit_id)
+    return kpi_rules.orders_by_status(
+        counts,
+        ignored_filters=kpi_rules.ignored(
+            kpi_filter,
+            (*_TIME_FILTERS, *_PLACE_FILTERS),
+        ),
+    )
+
+
+def all_kpis(kpi_filter: KpiFilter) -> list[KpiResult]:
+    """Sáu KPI theo thứ tự `KpiCode`, cùng một snapshot (số liệu khớp nhau và khớp khi
+    gọi từng hàm trên cùng dữ liệu)."""
+    with _snapshot():
+        return [
+            reshuffle_rate_kpi(kpi_filter),
+            truck_turnaround_kpi(kpi_filter),
+            rtg_productivity_kpi(kpi_filter),
+            yard_fill_kpi(kpi_filter),
+            dwell_time_kpi(kpi_filter),
+            orders_by_status_kpi(kpi_filter),
+        ]

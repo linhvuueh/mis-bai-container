@@ -635,6 +635,48 @@ def count_open_visit_transactions(visit_id: int, container_ids: Iterable[int]) -
     ).count()
 
 
+@dataclass(frozen=True, slots=True)
+class TruckTurn:
+    """Một lượt xe đã ra cổng, cho KPI thời gian xe trong cảng (story 8.1): giờ vào,
+    giờ ra cổng, lượt container của giao dịch. Không có biển số hay tên tài xế."""
+
+    gated_in_at: datetime
+    gated_out_at: datetime
+    container_id: int
+
+
+def gated_out_truck_visits(
+    start: datetime,
+    end: datetime,
+    *,
+    container_ids: Iterable[int] | None = None,
+) -> list[TruckTurn]:
+    """Lượt xe `GATED_OUT` có `start <= gated_out_at < end`, theo giờ ra cổng rồi id.
+    `container_ids`: chỉ lượt xe mà giao dịch gắn các lượt container này (None là mọi
+    lượt; rỗng thì không truy vấn). Một câu SQL. Chỉ đọc."""
+    ids = None if container_ids is None else sorted(set(container_ids))
+    if ids == []:
+        return []
+    queryset = TruckVisit.objects.filter(
+        status=TruckVisitStatus.GATED_OUT.value,
+        gated_out_at__gte=start,
+        gated_out_at__lt=end,
+    )
+    if ids is not None:
+        queryset = queryset.filter(transaction__container_id__in=ids)
+    rows = queryset.order_by("gated_out_at", "id").values_list(
+        "gated_in_at",
+        "gated_out_at",
+        "transaction__container_id",
+    )
+    return [
+        TruckTurn(gated_in_at=gated_in, gated_out_at=gated_out, container_id=container)
+        for gated_in, gated_out, container in rows
+        # Lượt GATED_OUT luôn có cả hai giờ (CheckConstraint); vế này chỉ cho mypy.
+        if gated_in is not None and gated_out is not None
+    ]
+
+
 def get_transaction(actor: Actor, transaction_id: int) -> TransactionView:
     """Một giao dịch trong phạm vi của tác nhân; không có, hoặc của doanh nghiệp khác
     (Khách hàng), là 404 `NOT_FOUND` như nhau. Chỉ đọc."""
