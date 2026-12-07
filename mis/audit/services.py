@@ -21,6 +21,10 @@
 - `visit_ids_in_yard()`, `history_events()` (story 8.5 phần A): các lượt nằm bãi trong
   một khoảng (keyset theo id lượt, lọc block/lượt) và sự kiện của chúng trước một mốc,
   cho dữ liệu lịch sử AI (`reporting`). Chỉ đọc.
+- `event_cut()`, `position_events_through()`, `replay_events()`,
+  `has_simulated_events()` (story 8.6 phần B): mốc cắt theo `id` tại một thời điểm,
+  sự kiện vị trí tới một mốc cắt (ảnh chụp tồn bãi), sự kiện theo khoảng `id` (không
+  có tác nhân) và dấu có dữ liệu giả lập, cho replay của Unity (`reporting`). Chỉ đọc.
 
 `audit` chỉ import `common` (AD-4).
 """
@@ -567,10 +571,18 @@ def position_events_before(at: datetime) -> list[SlotEvent]:
     ).aggregate(cutoff=Max("id"))["cutoff"]
     if cutoff is None:
         return []
+    return position_events_through(cutoff)
+
+
+def position_events_through(cut: int) -> list[SlotEvent]:
+    """Sự kiện vị trí (PLACE/MOVE/REMOVE, mọi nguồn) có `id <= cut`, theo `id` tăng
+    dần. Một câu SQL; `cut` < 1 thì không truy vấn."""
+    if cut < 1:
+        return []
     rows = (
         OperationEvent.objects.filter(
             kind__in=_POSITION_KIND_VALUES,
-            id__lte=cutoff,
+            id__lte=cut,
         )
         .order_by("id")
         .values(
@@ -848,3 +860,109 @@ def history_events(
             ),
         )
     return result
+
+
+# ---------------------------------------------------------------------------
+# Replay nhật ký tác nghiệp cho Unity (FR-27; story 8.6 phần B). Chỉ đọc, không cần
+# transaction (bên gọi chạy trong một snapshot để các câu khớp nhau).
+# ---------------------------------------------------------------------------
+
+
+def event_cut(at: datetime) -> int:
+    """Mốc cắt theo `id` tại `at`: `id` lớn nhất của OperationEvent (mọi loại) có
+    `occurred_at < at`; chưa có thì 0. Gộp theo `id` (AD-10): mọi sự kiện có `id`
+    không lớn hơn mốc này thuộc về "trước `at`". Một câu SQL (index
+    `audit_event_time_idx`)."""
+    cut = OperationEvent.objects.filter(occurred_at__lt=at).aggregate(
+        cut=Max("id"),
+    )["cut"]
+    return 0 if cut is None else cut
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayEvent:
+    """Một OperationEvent (mọi loại) cho replay của Unity. Không có tác nhân, lời gọi
+    hay dữ liệu cá nhân (không đọc các cột `actor_*`, `on_behalf_of`,
+    `correlation_id`).
+
+    - `src`/`dst`: ô nguồn (MOVE, REMOVE) và ô đích (PLACE, MOVE), không có thì None;
+    - `order_id`, `order_kind`, `equipment_id`: lệnh gây ra thao tác (`cause = ORDER`);
+    - `suggestion_source`, `fallback_version`: mã thô lúc ghi, trống thì None;
+    - `reverses_id`: sự kiện bị hoàn tác (chỉ `cause = UNDO`);
+    - `exit_via`: chỉ REMOVE.
+    """
+
+    id: int
+    occurred_at: datetime
+    kind: EventKind
+    cause: EventCause
+    container_id: int
+    container_number: str
+    src: Slot | None
+    dst: Slot | None
+    order_id: int | None
+    order_kind: str | None
+    equipment_id: int | None
+    suggestion_source: str | None
+    fallback_version: str | None
+    reverses_id: int | None
+    exit_via: YardExit | None
+    simulated: bool
+
+
+def replay_events(*, after_id: int, until_id: int, limit: int) -> list[ReplayEvent]:
+    """OperationEvent (mọi loại, kể cả UNDO và sự kiện đã bị bù) có `after_id < id <=
+    until_id`, theo `id` tăng dần, tối đa `limit` dòng. Một câu SQL; khoảng rỗng thì
+    không truy vấn."""
+    if until_id <= after_id or limit < 1:
+        return []
+    rows = (
+        OperationEvent.objects.filter(id__gt=after_id, id__lte=until_id)
+        .order_by("id")
+        .values(
+            "id",
+            "occurred_at",
+            "kind",
+            "cause",
+            "container_id",
+            "container_number",
+            "src_block_code",
+            *SOURCE_SLOT.columns,
+            "dst_block_code",
+            *TARGET_SLOT.columns,
+            "order_id",
+            "order_kind",
+            "equipment_id",
+            "suggestion_source",
+            "fallback_version",
+            "reverses_id",
+            "exit_via",
+            "simulated",
+        )[:limit]
+    )
+    return [
+        ReplayEvent(
+            id=row["id"],
+            occurred_at=row["occurred_at"],
+            kind=events.EventKind(row["kind"]),
+            cause=events.EventCause(row["cause"]),
+            container_id=row["container_id"],
+            container_number=row["container_number"],
+            src=SOURCE_SLOT.to_slot(row, row["src_block_code"]),
+            dst=TARGET_SLOT.to_slot(row, row["dst_block_code"]),
+            order_id=row["order_id"],
+            order_kind=row["order_kind"] or None,
+            equipment_id=row["equipment_id"],
+            suggestion_source=row["suggestion_source"] or None,
+            fallback_version=row["fallback_version"] or None,
+            reverses_id=row["reverses_id"],
+            exit_via=events.YardExit(row["exit_via"]) if row["exit_via"] else None,
+            simulated=row["simulated"],
+        )
+        for row in rows
+    ]
+
+
+def has_simulated_events() -> bool:
+    """Sổ có ít nhất một sự kiện giả lập (`simulated`). Một câu SQL `EXISTS`."""
+    return OperationEvent.objects.filter(simulated=True).exists()

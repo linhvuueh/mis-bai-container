@@ -29,7 +29,7 @@ register_error_handlers(ext_api)
 register_ext_scopes(ext_api)
 
 # Giao thức job của bộ tối ưu (story 7.3 phần A); dữ liệu lịch sử cho AI (story 8.5
-# phần A).
+# phần A); replay cho Unity (story 8.6 phần B).
 ext_api.add_router("/optimizer", "mis.optimization.ext_api.optimizer_router")
 ext_api.add_router("/ai", "mis.reporting.ext_api.ai_router")
-ext_api.add_router("/unity", "mis.common.ext_api.unity_router")
+ext_api.add_router("/unity", "mis.reporting.ext_api.unity_router")

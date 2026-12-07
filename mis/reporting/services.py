@@ -31,6 +31,10 @@ module chủ (AD-4), không đọc ORM của module khác:
   cho AI (FR-21): mỗi dòng một lượt container dựng từ sổ OperationEvent, phân trang
   keyset theo id lượt; API ngoài `/api/ext/v1/ai` (và CSV của phần B) chỉ tuần tự hóa
   hàm này (`audit`, `containers`, `catalog`).
+- `unity_replay` (story 8.6 phần B): hàm truy vấn duy nhất của replay cho Unity
+  (FR-27): ảnh chụp tồn bãi tại `from` và nhật ký sự kiện `[from, to)` cắt và sắp theo
+  `id`, chỉ trên khoảng đã ổn định; API ngoài `/api/ext/v1/unity` chỉ tuần tự hóa hàm
+  này (`audit`, `catalog`, `containers`, `operations`).
 """
 
 from __future__ import annotations
@@ -41,6 +45,8 @@ from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
+from django.conf import settings
+from django.core import signing
 from django.core.files.storage import storages
 from django.db import connection
 from django.db import transaction
@@ -51,6 +57,7 @@ from mis.audit.rules.events import EventKind
 from mis.audit.rules.events import EventSlot
 from mis.catalog import services as catalog_services
 from mis.common import clock
+from mis.common import settle
 from mis.common import tasks
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
@@ -88,6 +95,7 @@ from mis.reporting.rules import export as export_rules
 from mis.reporting.rules import kpi as kpi_rules
 from mis.reporting.rules import overview as overview_rules
 from mis.reporting.rules import periods as periods_rules
+from mis.reporting.rules import replay as unity_rules
 from mis.yard import services as yard_services
 from mis.yard.rules import replay as replay_rules
 from mis.yard.rules.hc import ClaimKind
@@ -1781,3 +1789,280 @@ def ai_container_visits(
         items=items,
         next_cursor=encode_cursor(cut, page_ids[-1]) if len(ids) > limit else None,
     )
+
+
+# ---------------------------------------------------------------------------
+# Replay nhật ký tác nghiệp cho Unity (FR-27, AD-10; story 8.6 phần B). Hàm truy vấn
+# duy nhất: API ngoài `/api/ext/v1/unity/replay` chỉ tuần tự hóa `unity_replay`.
+# ---------------------------------------------------------------------------
+
+UNITY_DEFAULT_LIMIT = unity_rules.DEFAULT_LIMIT
+UNITY_MAX_LIMIT = unity_rules.MAX_LIMIT
+
+HISTORY_LOADING_ERROR = (
+    "Đang nạp lịch sử giả lập (hoặc lần nạp trước dừng giữa chừng): lệnh nạp ghi sự "
+    "kiện lùi giờ vào khoảng đã ổn định, nên chưa replay được. Thử lại khi lệnh nạp "
+    "xong."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class UnityBlock:
+    """Kích thước một block (giá trị hiện tại của danh mục): hướng hàng của khu (`zone`,
+    cùng nghĩa với `zone` của snapshot bộ tối ưu), số bay, row, tier."""
+
+    code: str
+    zone: BlockDirection
+    bays: int
+    rows: int
+    tiers: int
+
+
+@dataclass(frozen=True, slots=True)
+class UnityOccupied:
+    """Một ô có container trong ảnh chụp. `container_id`: id lượt Container, khóa gộp
+    với sự kiện. `container_number`, `category`: giá trị hiện tại của lượt
+    (`containers.services.history_attributes`), chỉ để hiển thị."""
+
+    slot: Slot
+    container_id: int
+    container_number: str
+    category: CargoKind
+
+
+@dataclass(frozen=True, slots=True)
+class UnitySnapshot:
+    """Tồn bãi tại `at` (= `from`): gộp các sự kiện vị trí có `id` ≤ mốc cắt của `at`
+    (`yard.rules.replay.occupancy`), ô sắp theo block (chữ khu, số block), bay, row,
+    tier."""
+
+    at: datetime
+    blocks: list[UnityBlock]
+    occupied: list[UnityOccupied]
+
+
+@dataclass(frozen=True, slots=True)
+class UnityEvent:
+    """Một sự kiện của nhật ký replay. Không có tác nhân, lời gọi hay dữ liệu cá nhân.
+
+    - `order_code`/`order_kind`/`equipment_code`: lệnh và thiết bị (chỉ `cause = ORDER`;
+      mã lạ hay không còn thì None);
+    - `suggestion_source`: nguồn ô đích lúc ghi (mã lạ thì None);
+    - `reverses_id`: sự kiện bị hoàn tác (chỉ `cause = UNDO`);
+    - `container_id`: id lượt Container, khóa gộp với ảnh chụp (mọi sự kiện hiện có
+      đều có); `container_number`: số lúc ghi, để hiển thị.
+    """
+
+    event_id: int
+    kind: EventKind
+    cause: EventCause
+    occurred_at: datetime
+    container_id: int | None
+    container_number: str
+    src_slot: Slot | None
+    dst_slot: Slot | None
+    order_code: str | None
+    order_kind: OrderKind | None
+    equipment_code: str | None
+    suggestion_source: TargetSource | None
+    fallback_version: str | None
+    reverses_id: int | None
+    exit_via: YardExit | None
+    simulated: bool
+
+
+@dataclass(frozen=True, slots=True)
+class UnityReplayPage:
+    """Một trang replay: `snapshot` chỉ ở trang đầu (trang sau là None), `items` theo
+    `event_id` tăng dần, `next_cursor` None ở trang cuối."""
+
+    snapshot: UnitySnapshot | None
+    items: list[UnityEvent]
+    next_cursor: str | None
+
+
+def _history_loading() -> bool:
+    """Đang có lệnh nạp lịch sử giả lập (story 8.7): sổ đã có sự kiện `simulated` mà
+    chưa có `SimulationRun`. Lệnh nạp chỉ chạy trên CSDL mới, một lần, và chỉ ghi
+    `SimulationRun` ở bước cuối, nên dấu này đúng suốt lần nạp, kể cả lúc đang ghi dữ
+    liệu mẫu (trước khi vòng worker của lệnh có heartbeat; heartbeat `history:1` mang
+    giờ mô phỏng nên không đo được độ mới). Lần nạp dừng giữa chừng cũng để lại dấu
+    này: lịch sử dở dang, từ chối là đúng. Hai câu SQL tối đa."""
+    return not simulation_windows() and audit_services.has_simulated_events()
+
+
+def _unity_snapshot(at: datetime, cut: int) -> UnitySnapshot:
+    slots = replay_rules.occupancy(
+        replay_rules.PositionEvent(
+            id=event.id,
+            occurred_at=event.occurred_at,
+            kind=event.kind,
+            container_id=event.container_id,
+            source=event.source,
+            target=event.target,
+        )
+        for event in audit_services.position_events_through(cut)
+    )
+    attributes = containers_services.history_attributes(slots)
+    occupied = []
+    for container_id, slot in slots.items():
+        visit = attributes.get(container_id)
+        if visit is None:
+            msg = f"Sổ sự kiện có container {container_id} không còn lượt Container."
+            raise ValueError(msg)
+        occupied.append(
+            UnityOccupied(
+                slot=slot,
+                container_id=container_id,
+                container_number=visit.number,
+                category=visit.kind,
+            ),
+        )
+    occupied.sort(key=lambda item: unity_rules.slot_sort_key(item.slot))
+    return UnitySnapshot(
+        at=at,
+        blocks=[
+            UnityBlock(
+                code=block.code,
+                zone=block.direction,
+                bays=block.bays,
+                rows=block.rows,
+                tiers=block.tiers,
+            )
+            for block in catalog_services.list_blocks().items
+        ],
+        occupied=occupied,
+    )
+
+
+# Muối của chữ ký cursor replay (`django.core.signing`, khóa `SECRET_KEY`).
+UNITY_CURSOR_SALT = "mis.unity-replay"
+
+
+def _sign_unity_cursor(payload: list[object]) -> str:
+    return signing.Signer(salt=UNITY_CURSOR_SALT).sign_object(payload)
+
+
+def _read_unity_cursor(cursor: str) -> unity_rules.ReplayCursor | None:
+    """Cursor đã kiểm chữ ký; chữ ký sai, nội dung bị sửa hay sai dạng thì None."""
+    try:
+        payload = signing.Signer(salt=UNITY_CURSOR_SALT).unsign_object(cursor)
+    except signing.BadSignature, ValueError, TypeError:
+        return None
+    return unity_rules.cursor_from_payload(payload)
+
+
+def _invalid_unity_cursor() -> DomainError:
+    return DomainError(
+        ErrorCode.VALIDATION_ERROR,
+        fields={unity_rules.FIELD_CURSOR: [INVALID_CURSOR]},
+    )
+
+
+def unity_replay(
+    start: datetime,
+    end: datetime,
+    *,
+    cursor: str | None = None,
+    limit: int = UNITY_DEFAULT_LIMIT,
+) -> UnityReplayPage:
+    """Một trang replay của khoảng `[start, end)` cho Unity, trong một snapshot.
+
+    Mốc cắt `cut(T)` = `id` lớn nhất của OperationEvent (mọi loại) có `occurred_at < T`
+    (`audit.services.event_cut`; không có thì 0). Gộp theo `id` (AD-10), không theo
+    `occurred_at`:
+    - ảnh chụp (chỉ trang đầu): tồn bãi gộp từ sự kiện vị trí có `id ≤ cut(start)`,
+      kèm kích thước mọi block;
+    - sự kiện: mọi OperationEvent có `cut(start) < id ≤ cut(end)` (kể cả GATE_IN,
+      GATE_OUT, UNDO và sự kiện đã bị bù), `id` tăng dần, keyset; hai mốc cắt tính ở
+      trang đầu và mang trong cursor (ký bằng `django.core.signing`, nên cursor giả
+      không nâng được mốc cắt).
+    Gộp ảnh chụp với các sự kiện vị trí theo `id` ra đúng tồn bãi tại `end`.
+
+    Chỉ phục vụ khoảng đã ổn định (`end ≤ common.settle.settled_until()`): mọi sự kiện
+    mang `occurred_at < end` đã commit và sổ chỉ ghi thêm, nên gọi lại luôn ra cùng kết
+    quả. Số câu SQL mỗi trang không đổi theo số sự kiện.
+
+    Lỗi: khoảng sai (thiếu múi giờ, `start ≥ end`, dài quá
+    `MIS_UNITY_REPLAY_MAX_SPAN_DAYS`, `end` chưa ổn định): 422 `VALIDATION_ERROR` ở
+    `start`/`end`; cursor sai hoặc của khoảng khác: 422 ở `cursor`; đang nạp lịch sử
+    giả lập (`_history_loading`): 409 `CONFLICT_RETRY`. Chỉ đọc."""
+    if not 1 <= limit <= UNITY_MAX_LIMIT:
+        msg = f"limit phải trong 1..{UNITY_MAX_LIMIT}, nhận {limit}."
+        raise ValueError(msg)
+    problems = unity_rules.replay_problems(
+        start,
+        end,
+        settled_until=settle.settled_until(),
+        settle_seconds=settings.MIS_SETTLE_WINDOW_SECONDS,
+        max_span=timedelta(days=settings.MIS_UNITY_REPLAY_MAX_SPAN_DAYS),
+    )
+    if problems:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=problems)
+    decoded = None
+    if cursor is not None:
+        decoded = _read_unity_cursor(cursor)
+        if decoded is None or not decoded.matches(start, end):
+            raise _invalid_unity_cursor()
+    with _snapshot():
+        if _history_loading():
+            raise DomainError(ErrorCode.CONFLICT_RETRY, message=HISTORY_LOADING_ERROR)
+        snapshot = None
+        if decoded is None:
+            cut_from = audit_services.event_cut(start)
+            cut_to = audit_services.event_cut(end)
+            after_id = cut_from
+            snapshot = _unity_snapshot(start, cut_from)
+        else:
+            cut_from, cut_to, after_id = (
+                decoded.cut_from,
+                decoded.cut_to,
+                decoded.after_id,
+            )
+        rows = audit_services.replay_events(
+            after_id=after_id,
+            until_id=cut_to,
+            limit=limit + 1,
+        )
+        page = rows[:limit]
+        codes = operations_services.order_codes(
+            event.order_id for event in page if event.order_id is not None
+        )
+        equipment = catalog_services.equipment_by_ids(
+            event.equipment_id for event in page if event.equipment_id is not None
+        )
+    items = [
+        UnityEvent(
+            event_id=event.id,
+            kind=event.kind,
+            cause=event.cause,
+            occurred_at=event.occurred_at,
+            container_id=event.container_id,
+            container_number=event.container_number,
+            src_slot=event.src,
+            dst_slot=event.dst,
+            order_code=None if event.order_id is None else codes.get(event.order_id),
+            order_kind=_enum_or_none(OrderKind, event.order_kind),
+            equipment_code=None
+            if event.equipment_id is None or event.equipment_id not in equipment
+            else equipment[event.equipment_id].code,
+            suggestion_source=_enum_or_none(TargetSource, event.suggestion_source),
+            fallback_version=event.fallback_version,
+            reverses_id=event.reverses_id,
+            exit_via=event.exit_via,
+            simulated=event.simulated,
+        )
+        for event in page
+    ]
+    next_cursor = None
+    if len(rows) > limit:
+        next_cursor = _sign_unity_cursor(
+            unity_rules.cursor_payload(
+                start,
+                end,
+                cut_from=cut_from,
+                cut_to=cut_to,
+                after_id=page[-1].id,
+            ),
+        )
+    return UnityReplayPage(snapshot=snapshot, items=items, next_cursor=next_cursor)

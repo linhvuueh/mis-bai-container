@@ -355,6 +355,18 @@
         "title": "EventCause",
         "type": "string"
       },
+      "EventKind": {
+        "description": "Loại thao tác vị trí.",
+        "enum": [
+          "PLACE",
+          "MOVE",
+          "REMOVE",
+          "GATE_IN",
+          "GATE_OUT"
+        ],
+        "title": "EventKind",
+        "type": "string"
+      },
       "ExtPingOut": {
         "description": "Kết quả kiểm kết nối của API ngoài (story 7.1).",
         "properties": {
@@ -758,6 +770,58 @@
         "title": "OptimizerViolationOut",
         "type": "object"
       },
+      "OrderKind": {
+        "description": "Loại lệnh (Từ điển của spine).",
+        "enum": [
+          "DISCHARGE",
+          "LOAD",
+          "YARD_IN",
+          "YARD_OUT",
+          "RESHUFFLE",
+          "TRANSFER"
+        ],
+        "title": "OrderKind",
+        "type": "string"
+      },
+      "SlotSchema": {
+        "description": "Một ô của bãi (AD-6): mã `F5-31-2-3` (qua `common.rules.slot.Slot`) và bốn\nphần của nó, đánh số từ 1. Dựng từ `Slot` bằng `SlotSchema.from_slot`; Ninja cũng\nđọc thẳng được một `Slot` (cùng tên thuộc tính, `code` là thuộc tính của `Slot`).",
+        "properties": {
+          "bay": {
+            "description": "Bay, đánh số từ 1.",
+            "title": "Bay",
+            "type": "integer"
+          },
+          "block_code": {
+            "description": "Mã block, ví dụ F5.",
+            "title": "Block Code",
+            "type": "string"
+          },
+          "code": {
+            "description": "Mã ô block-bay-row-tier, ví dụ F5-31-2-3.",
+            "title": "Code",
+            "type": "string"
+          },
+          "row": {
+            "description": "Row, đánh số từ 1.",
+            "title": "Row",
+            "type": "integer"
+          },
+          "tier": {
+            "description": "Tier, đánh số từ 1 (tier 1 ở dưới cùng).",
+            "title": "Tier",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "block_code",
+          "bay",
+          "row",
+          "tier"
+        ],
+        "title": "SlotSchema",
+        "type": "object"
+      },
       "TargetSource": {
         "description": "Nguồn của ô đích: gán tay, theo gợi ý của bộ tối ưu, hay luật dự phòng.",
         "enum": [
@@ -767,6 +831,363 @@
         ],
         "title": "TargetSource",
         "type": "string"
+      },
+      "UnityBlockOut": {
+        "description": "Kích thước một block (giá trị hiện tại của danh mục).",
+        "properties": {
+          "bays": {
+            "description": "Số bay.",
+            "title": "Bays",
+            "type": "integer"
+          },
+          "code": {
+            "description": "Mã block, vd. `F5`.",
+            "title": "Code",
+            "type": "string"
+          },
+          "rows": {
+            "description": "Số row.",
+            "title": "Rows",
+            "type": "integer"
+          },
+          "tiers": {
+            "description": "Số tier.",
+            "title": "Tiers",
+            "type": "integer"
+          },
+          "zone": {
+            "$ref": "#/components/schemas/BlockDirection",
+            "description": "Hướng hàng của khu: EXPORT, IMPORT, EMPTY (cùng nghĩa `zone` trong snapshot của job tối ưu)."
+          }
+        },
+        "required": [
+          "code",
+          "zone",
+          "bays",
+          "rows",
+          "tiers"
+        ],
+        "title": "UnityBlockOut",
+        "type": "object"
+      },
+      "UnityEventOut": {
+        "description": "Một sự kiện của nhật ký tác nghiệp. Không có người thao tác, lời gọi hay dữ liệu\ncá nhân (biển số, tài xế, ảnh).",
+        "properties": {
+          "cause": {
+            "$ref": "#/components/schemas/EventCause",
+            "description": "Nguồn thao tác: ORDER (lệnh), IMPORT (nhập tồn bãi), CORRECTION (sửa tồn bãi), UNDO (hoàn tác), SEED (dữ liệu mẫu)."
+          },
+          "container_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id lượt container (nội bộ MIS): khóa gộp với `container_id` của ảnh chụp; null khi sự kiện không gắn container.",
+            "title": "Container Id"
+          },
+          "container_number": {
+            "description": "Số container ghi trên sự kiện (11 ký tự); chỉ để hiển thị.",
+            "title": "Container Number",
+            "type": "string"
+          },
+          "dst_slot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích (PLACE, MOVE); không có thì null."
+          },
+          "equipment_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã thiết bị (RTG) thực hiện lệnh; không có thì null.",
+            "title": "Equipment Code"
+          },
+          "event_id": {
+            "description": "Id sự kiện: thứ tự ghi, khóa sắp xếp và gộp (tăng dần).",
+            "title": "Event Id",
+            "type": "integer"
+          },
+          "exit_via": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YardExit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nơi rời bãi khi nhấc (REMOVE): VESSEL (lên tàu), TRUCK (lên xe)."
+          },
+          "fallback_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Phiên bản luật dự phòng đã gợi ý ô; không có thì null.",
+            "title": "Fallback Version"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EventKind",
+            "description": "PLACE (đặt), MOVE (dời), REMOVE (nhấc), GATE_IN (qua cổng vào, không có ô), GATE_OUT (rời cảng qua cổng trên xe lấy hàng, không có ô)."
+          },
+          "occurred_at": {
+            "description": "Thời điểm ghi (lúc transaction ghi bắt đầu). Chỉ để hiển thị: sắp và gộp theo `event_id`.",
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "order_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã lệnh gây ra thao tác (vd. L-0931); chỉ cause ORDER, không thì null.",
+            "title": "Order Code"
+          },
+          "order_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Loại lệnh; chỉ cause ORDER, mã lạ thì null."
+          },
+          "reverses_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`event_id` của sự kiện bị hoàn tác; chỉ cause UNDO, không thì null.",
+            "title": "Reverses Id"
+          },
+          "simulated": {
+            "description": "Sự kiện ghi trong một lần nạp lịch sử giả lập.",
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "src_slot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô nguồn (MOVE, REMOVE); không có thì null."
+          },
+          "suggestion_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TargetSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nguồn ô đích của lệnh lúc ghi: MANUAL, SUGGESTION, FALLBACK; không có hay mã lạ thì null."
+          }
+        },
+        "required": [
+          "event_id",
+          "kind",
+          "cause",
+          "occurred_at",
+          "container_id",
+          "container_number",
+          "src_slot",
+          "dst_slot",
+          "order_code",
+          "order_kind",
+          "equipment_code",
+          "suggestion_source",
+          "fallback_version",
+          "reverses_id",
+          "exit_via",
+          "simulated"
+        ],
+        "title": "UnityEventOut",
+        "type": "object"
+      },
+      "UnityOccupiedOut": {
+        "description": "Một ô có container trong ảnh chụp tồn bãi.",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/CargoKind",
+            "description": "Loại hàng: GP, RF (lạnh), DG (nguy hiểm); giá trị hiện tại."
+          },
+          "container_id": {
+            "description": "Id lượt container (nội bộ MIS): khóa gộp ảnh chụp với `container_id` của sự kiện.",
+            "title": "Container Id",
+            "type": "integer"
+          },
+          "container_number": {
+            "description": "Số container (11 ký tự), giá trị hiện tại của lượt; chỉ để hiển thị.",
+            "title": "Container Number",
+            "type": "string"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/SlotSchema",
+            "description": "Ô container đang nằm."
+          }
+        },
+        "required": [
+          "slot",
+          "container_id",
+          "container_number",
+          "category"
+        ],
+        "title": "UnityOccupiedOut",
+        "type": "object"
+      },
+      "UnityReplayPageOut": {
+        "description": "Một trang replay: ảnh chụp tồn bãi tại `from` (chỉ trang đầu) và các sự kiện có\nmốc cắt của `from` < `event_id` ≤ mốc cắt của `to`, tăng dần theo `event_id`.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/UnityEventOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Truyền lại làm `cursor` để lấy trang sau; null khi đã hết.",
+            "title": "Next Cursor"
+          },
+          "snapshot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UnitySnapshotOut"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ảnh chụp tồn bãi tại `from`; chỉ có ở trang đầu, các trang sau null."
+          }
+        },
+        "required": [
+          "snapshot",
+          "items",
+          "next_cursor"
+        ],
+        "title": "UnityReplayPageOut",
+        "type": "object"
+      },
+      "UnityReplayQuery": {
+        "description": "Khoảng replay nửa mở `[from, to)` bắt buộc và trang keyset. Tham số để trống coi\nnhư không gửi.",
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`next_cursor` của trang trước (cùng `from`, `to`); bỏ trống để lấy trang đầu.",
+            "title": "Cursor"
+          },
+          "from": {
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "limit": {
+            "default": 500,
+            "description": "Số sự kiện tối đa mỗi trang (mặc định 500, tối đa 1000).",
+            "maximum": 1000,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "to": {
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`, khoảng tối đa 31 ngày (setting), và không sau giờ máy chủ trừ cửa sổ ổn định (mặc định 10 phút).",
+            "format": "date-time",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "UnityReplayQuery",
+        "type": "object"
+      },
+      "UnitySnapshotOut": {
+        "description": "Ảnh chụp tồn bãi tại `from`: gộp mọi sự kiện vị trí có `event_id` ≤ mốc cắt\ncủa `from` (`event_id` lớn nhất trong các sự kiện có `occurred_at < from`).",
+        "properties": {
+          "at": {
+            "description": "Thời điểm của ảnh chụp (= `from`).",
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "blocks": {
+            "description": "Mọi block của bãi.",
+            "items": {
+              "$ref": "#/components/schemas/UnityBlockOut"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "occupied": {
+            "description": "Các ô có container, sắp theo block (chữ khu, số block), bay, row, tier.",
+            "items": {
+              "$ref": "#/components/schemas/UnityOccupiedOut"
+            },
+            "title": "Occupied",
+            "type": "array"
+          }
+        },
+        "required": [
+          "at",
+          "blocks",
+          "occupied"
+        ],
+        "title": "UnitySnapshotOut",
+        "type": "object"
       },
       "YardExit": {
         "description": "Nơi container rời bãi khi nhấc (REMOVE): lên tàu, hoặc lên xe ra cổng.",
@@ -1177,6 +1598,92 @@
           }
         ],
         "summary": "Ping Unity",
+        "tags": [
+          "unity"
+        ],
+        "x-mis-key-scope": "unity"
+      }
+    },
+    "/api/ext/v1/unity/replay": {
+      "get": {
+        "description": "Replay nhật ký tác nghiệp của khoảng `[from, to)` để dựng lại hoạt động bãi.\nTrang đầu có ảnh chụp tồn bãi tại `from` (`snapshot`) và trang sự kiện đầu tiên;\ncác trang sau (`cursor`) chỉ có sự kiện, `snapshot` null.\n\nCắt và sắp theo `event_id` (thứ tự ghi), không theo `occurred_at`: sự kiện là mọi\nsự kiện có mốc cắt của `from` < `event_id` ≤ mốc cắt của `to` (mốc cắt của T là\n`event_id` lớn nhất có `occurred_at < T`), kể cả GATE_IN/GATE_OUT và cặp đã hoàn\ntác (UNDO có `reverses_id`). Gộp ảnh chụp với các sự kiện vị trí theo `event_id` ra\nđúng tồn bãi tại `to`. Chỉ phục vụ khoảng đã ổn định (`to` không sau giờ máy chủ\ntrừ cửa sổ ổn định), nên gọi lại luôn ra cùng kết quả. Không có dữ liệu cá nhân.\nChỉ đọc.\n\nKhoảng sai (thiếu múi giờ, `from >= to`, quá 31 ngày, `to` chưa ổn định): 422\nVALIDATION_ERROR ở `from`/`to`; cursor sai hoặc của khoảng khác: 422 ở `cursor`;\nđang nạp lịch sử giả lập: 409 CONFLICT_RETRY.",
+        "operationId": "get_unity_replay",
+        "parameters": [
+          {
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+              "format": "date-time",
+              "title": "From",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`, khoảng tối đa 31 ngày (setting), và không sau giờ máy chủ trừ cửa sổ ổn định (mặc định 10 phút).",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`, khoảng tối đa 31 ngày (setting), và không sau giờ máy chủ trừ cửa sổ ổn định (mặc định 10 phút).",
+              "format": "date-time",
+              "title": "To",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`next_cursor` của trang trước (cùng `from`, `to`); bỏ trống để lấy trang đầu.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` của trang trước (cùng `from`, `to`); bỏ trống để lấy trang đầu.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Số sự kiện tối đa mỗi trang (mặc định 500, tối đa 1000).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "description": "Số sự kiện tối đa mỗi trang (mặc định 500, tối đa 1000).",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnityReplayPageOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "Get Unity Replay",
         "tags": [
           "unity"
         ],

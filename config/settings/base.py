@@ -533,3 +533,6 @@ MIS_REPORT_PDF_MAX_EVENTS = 500
 # tối đa MIS_AI_EXPORT_MAX_VISITS lượt container (quá thì dừng, kết quả việc có
 # `truncated` true); giá trị < 1 được kẹp về 1.
 MIS_AI_EXPORT_MAX_VISITS = 20000
+# Replay cho Unity (story 8.6 phần B; FR-27; mis/reporting/services.py `unity_replay`):
+# khoảng `[from, to)` dài tối đa chừng này ngày (quá thì 422 ở `to`).
+MIS_UNITY_REPLAY_MAX_SPAN_DAYS = 31

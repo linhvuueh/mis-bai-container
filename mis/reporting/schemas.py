@@ -45,6 +45,8 @@ from mis.reporting.rules.export import ExportStatus
 from mis.reporting.rules.export import ReportFormat
 from mis.reporting.rules.kpi import Dimension
 from mis.reporting.rules.kpi import KpiCode
+from mis.reporting.rules.replay import DEFAULT_LIMIT as UNITY_DEFAULT_LIMIT
+from mis.reporting.rules.replay import MAX_LIMIT as UNITY_MAX_LIMIT
 from mis.yard.rules.hc import ClaimKind
 
 
@@ -1215,6 +1217,195 @@ class AiContainerVisitPageOut(Schema):
     """Một trang lượt container, tăng dần theo `visit_id` (keyset)."""
 
     items: list[AiContainerVisitOut]
+    next_cursor: str | None = Field(
+        description="Truyền lại làm `cursor` để lấy trang sau; null khi đã hết.",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Replay nhật ký tác nghiệp cho Unity (FR-27; story 8.6 phần B): danh sách trường của
+# hợp đồng, tuần tự hóa `reporting.services.unity_replay`.
+# ---------------------------------------------------------------------------
+
+
+class UnityReplayQuery(Schema):
+    """Khoảng replay nửa mở `[from, to)` bắt buộc và trang keyset. Tham số để trống coi
+    như không gửi."""
+
+    from_: datetime = Field(
+        alias="from",
+        description="Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+    )
+    to: datetime = Field(
+        description=(
+            "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau "
+            "`from`, khoảng tối đa 31 ngày (setting), và không sau giờ máy chủ trừ cửa "
+            "sổ ổn định (mặc định 10 phút)."
+        ),
+    )
+    cursor: str | None = Field(
+        None,
+        description=(
+            "`next_cursor` của trang trước (cùng `from`, `to`); bỏ trống để lấy trang "
+            "đầu."
+        ),
+    )
+    limit: int = Field(
+        UNITY_DEFAULT_LIMIT,
+        ge=1,
+        le=UNITY_MAX_LIMIT,
+        description=(
+            f"Số sự kiện tối đa mỗi trang (mặc định {UNITY_DEFAULT_LIMIT}, tối đa "
+            f"{UNITY_MAX_LIMIT})."
+        ),
+    )
+
+    @field_validator("cursor", mode="before")
+    @classmethod
+    def blank_is_absent(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("limit", mode="before")
+    @classmethod
+    def blank_limit_is_default(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return UNITY_DEFAULT_LIMIT
+        return value
+
+
+class UnityBlockOut(Schema):
+    """Kích thước một block (giá trị hiện tại của danh mục)."""
+
+    code: str = Field(description="Mã block, vd. `F5`.")
+    zone: BlockDirection = Field(
+        description=(
+            "Hướng hàng của khu: EXPORT, IMPORT, EMPTY (cùng nghĩa `zone` trong "
+            "snapshot của job tối ưu)."
+        ),
+    )
+    bays: int = Field(description="Số bay.")
+    rows: int = Field(description="Số row.")
+    tiers: int = Field(description="Số tier.")
+
+
+class UnityOccupiedOut(Schema):
+    """Một ô có container trong ảnh chụp tồn bãi."""
+
+    slot: SlotSchema = Field(description="Ô container đang nằm.")
+    container_id: int = Field(
+        description=(
+            "Id lượt container (nội bộ MIS): khóa gộp ảnh chụp với `container_id` của "
+            "sự kiện."
+        ),
+    )
+    container_number: str = Field(
+        description=(
+            "Số container (11 ký tự), giá trị hiện tại của lượt; chỉ để hiển thị."
+        ),
+    )
+    category: CargoKind = Field(
+        description="Loại hàng: GP, RF (lạnh), DG (nguy hiểm); giá trị hiện tại.",
+    )
+
+
+class UnitySnapshotOut(Schema):
+    """Ảnh chụp tồn bãi tại `from`: gộp mọi sự kiện vị trí có `event_id` ≤ mốc cắt
+    của `from` (`event_id` lớn nhất trong các sự kiện có `occurred_at < from`)."""
+
+    at: datetime = Field(description="Thời điểm của ảnh chụp (= `from`).")
+    blocks: list[UnityBlockOut] = Field(description="Mọi block của bãi.")
+    occupied: list[UnityOccupiedOut] = Field(
+        description=(
+            "Các ô có container, sắp theo block (chữ khu, số block), bay, row, tier."
+        ),
+    )
+
+
+class UnityEventOut(Schema):
+    """Một sự kiện của nhật ký tác nghiệp. Không có người thao tác, lời gọi hay dữ liệu
+    cá nhân (biển số, tài xế, ảnh)."""
+
+    event_id: int = Field(
+        description="Id sự kiện: thứ tự ghi, khóa sắp xếp và gộp (tăng dần).",
+    )
+    kind: EventKind = Field(
+        description=(
+            "PLACE (đặt), MOVE (dời), REMOVE (nhấc), GATE_IN (qua cổng vào, không "
+            "có ô), GATE_OUT (rời cảng qua cổng trên xe lấy hàng, không có ô)."
+        ),
+    )
+    cause: EventCause = Field(
+        description=(
+            "Nguồn thao tác: ORDER (lệnh), IMPORT (nhập tồn bãi), CORRECTION (sửa tồn "
+            "bãi), UNDO (hoàn tác), SEED (dữ liệu mẫu)."
+        ),
+    )
+    occurred_at: datetime = Field(
+        description=(
+            "Thời điểm ghi (lúc transaction ghi bắt đầu). Chỉ để hiển thị: sắp và gộp "
+            "theo `event_id`."
+        ),
+    )
+    container_id: int | None = Field(
+        description=(
+            "Id lượt container (nội bộ MIS): khóa gộp với `container_id` của ảnh chụp; "
+            "null khi sự kiện không gắn container."
+        ),
+    )
+    container_number: str = Field(
+        description="Số container ghi trên sự kiện (11 ký tự); chỉ để hiển thị.",
+    )
+    src_slot: SlotSchema | None = Field(
+        description="Ô nguồn (MOVE, REMOVE); không có thì null.",
+    )
+    dst_slot: SlotSchema | None = Field(
+        description="Ô đích (PLACE, MOVE); không có thì null.",
+    )
+    order_code: str | None = Field(
+        description=(
+            "Mã lệnh gây ra thao tác (vd. L-0931); chỉ cause ORDER, không thì null."
+        ),
+    )
+    order_kind: OrderKind | None = Field(
+        description="Loại lệnh; chỉ cause ORDER, mã lạ thì null.",
+    )
+    equipment_code: str | None = Field(
+        description="Mã thiết bị (RTG) thực hiện lệnh; không có thì null.",
+    )
+    suggestion_source: TargetSource | None = Field(
+        description=(
+            "Nguồn ô đích của lệnh lúc ghi: MANUAL, SUGGESTION, FALLBACK; không có hay "
+            "mã lạ thì null."
+        ),
+    )
+    fallback_version: str | None = Field(
+        description="Phiên bản luật dự phòng đã gợi ý ô; không có thì null.",
+    )
+    reverses_id: int | None = Field(
+        description=(
+            "`event_id` của sự kiện bị hoàn tác; chỉ cause UNDO, không thì null."
+        ),
+    )
+    exit_via: YardExit | None = Field(
+        description="Nơi rời bãi khi nhấc (REMOVE): VESSEL (lên tàu), TRUCK (lên xe).",
+    )
+    simulated: bool = Field(
+        description="Sự kiện ghi trong một lần nạp lịch sử giả lập.",
+    )
+
+
+class UnityReplayPageOut(Schema):
+    """Một trang replay: ảnh chụp tồn bãi tại `from` (chỉ trang đầu) và các sự kiện có
+    mốc cắt của `from` < `event_id` ≤ mốc cắt của `to`, tăng dần theo `event_id`."""
+
+    snapshot: UnitySnapshotOut | None = Field(
+        description=(
+            "Ảnh chụp tồn bãi tại `from`; chỉ có ở trang đầu, các trang sau null."
+        ),
+    )
+    items: list[UnityEventOut]
     next_cursor: str | None = Field(
         description="Truyền lại làm `cursor` để lấy trang sau; null khi đã hết.",
     )

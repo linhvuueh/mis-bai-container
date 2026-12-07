@@ -1,12 +1,17 @@
 """Dữ liệu lịch sử cho AI trên API ngoài `/api/ext/v1/ai` (FR-21, AD-15, AD-16; story
-8.5 phần A). `config/api_ext.py` gắn router này vào `/ai`.
+8.5 phần A) và replay cho Unity trên `/api/ext/v1/unity` (FR-27; story 8.6 phần B).
+`config/api_ext.py` gắn hai router này vào `/ai` và `/unity`.
 
 Mỗi endpoint chỉ gọi service và tuần tự hóa kết quả, không chứa luật nghiệp vụ, không
 truy vấn ORM:
 - `GET /ping`: kiểm kết nối (chuyển từ `common/ext_api.py`, giữ đường dẫn, operation_id
   và response);
 - `GET /container-visits`: một trang lượt container của
-  `reporting.services.ai_container_visits` (hàm truy vấn duy nhất của FR-21).
+  `reporting.services.ai_container_visits` (hàm truy vấn duy nhất của FR-21);
+- `GET /unity/ping`: kiểm kết nối (chuyển từ `common/ext_api.py`, giữ đường dẫn,
+  operation_id và response);
+- `GET /unity/replay`: một trang replay của `reporting.services.unity_replay` (hàm
+  truy vấn duy nhất của FR-27).
 Lỗi bộ lọc báo theo tên tham số của API ngoài (`from`, `to`, `block`).
 """
 
@@ -20,8 +25,11 @@ from mis.common.schemas import ExtPingOut
 from mis.reporting import services
 from mis.reporting.schemas import AiContainerVisitPageOut
 from mis.reporting.schemas import AiContainerVisitQuery
+from mis.reporting.schemas import UnityReplayPageOut
+from mis.reporting.schemas import UnityReplayQuery
 
 ai_router = ext_router(ExtScope.AI)
+unity_router = ext_router(ExtScope.UNITY)
 
 # Tên trường lỗi của service -> tên tham số của API ngoài, cho `fields` của lỗi 422 (mọi
 # trường service có thể báo).
@@ -75,11 +83,58 @@ def list_ai_container_visits(request, query: Query[AiContainerVisitQuery]):
     except DomainError as error:
         if not error.fields:
             raise
-        raise DomainError(
-            error.code,
-            message=error.message,
-            fields={
-                FIELD_NAMES.get(name, name): messages
-                for name, messages in error.fields.items()
-            },
-        ) from error
+        raise _external_fields(error) from error
+
+
+def _external_fields(error: DomainError) -> DomainError:
+    """Lỗi mới (không sửa lỗi gốc) với `fields` theo tên tham số của API ngoài
+    (`FIELD_NAMES`)."""
+    return DomainError(
+        error.code,
+        message=error.message,
+        fields={
+            FIELD_NAMES.get(name, name): messages
+            for name, messages in error.fields.items()
+        },
+    )
+
+
+@unity_router.get("/ping", response=ExtPingOut, operation_id="ping_unity")
+def ping_unity(request):
+    """Kiểm kết nối bằng key `unity`: trả phạm vi, prefix của key, giờ máy chủ."""
+    return ping_payload(request)
+
+
+@unity_router.get(
+    "/replay",
+    response=UnityReplayPageOut,
+    operation_id="get_unity_replay",
+)
+def get_unity_replay(request, query: Query[UnityReplayQuery]):
+    """Replay nhật ký tác nghiệp của khoảng `[from, to)` để dựng lại hoạt động bãi.
+    Trang đầu có ảnh chụp tồn bãi tại `from` (`snapshot`) và trang sự kiện đầu tiên;
+    các trang sau (`cursor`) chỉ có sự kiện, `snapshot` null.
+
+    Cắt và sắp theo `event_id` (thứ tự ghi), không theo `occurred_at`: sự kiện là mọi
+    sự kiện có mốc cắt của `from` < `event_id` ≤ mốc cắt của `to` (mốc cắt của T là
+    `event_id` lớn nhất có `occurred_at < T`), kể cả GATE_IN/GATE_OUT và cặp đã hoàn
+    tác (UNDO có `reverses_id`). Gộp ảnh chụp với các sự kiện vị trí theo `event_id` ra
+    đúng tồn bãi tại `to`. Chỉ phục vụ khoảng đã ổn định (`to` không sau giờ máy chủ
+    trừ cửa sổ ổn định), nên gọi lại luôn ra cùng kết quả. Không có dữ liệu cá nhân.
+    Chỉ đọc.
+
+    Khoảng sai (thiếu múi giờ, `from >= to`, quá 31 ngày, `to` chưa ổn định): 422
+    VALIDATION_ERROR ở `from`/`to`; cursor sai hoặc của khoảng khác: 422 ở `cursor`;
+    đang nạp lịch sử giả lập: 409 CONFLICT_RETRY.
+    """
+    try:
+        return services.unity_replay(
+            query.from_,
+            query.to,
+            cursor=query.cursor,
+            limit=query.limit,
+        )
+    except DomainError as error:
+        if not error.fields:
+            raise
+        raise _external_fields(error) from error
