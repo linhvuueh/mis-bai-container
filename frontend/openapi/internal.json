@@ -4794,6 +4794,98 @@
         "title": "KpiOut",
         "type": "object"
       },
+      "KpiReportOut": {
+        "description": "Phần KPI của báo cáo S2 (`reporting.services.kpi_report_page`): đúng một lời gọi\n`kpi_report`, cùng hàm với dashboard S1, nên cùng khoảng thì cùng số. Tồn bãi theo\nblock/khu là breakdown của YARD_FILL (tại `period.end`).",
+        "properties": {
+          "generated_at": {
+            "description": "Giờ máy chủ lúc đọc.",
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "kpis": {
+            "description": "Sáu KPI theo thứ tự `KpiCode`.",
+            "items": {
+              "$ref": "#/components/schemas/KpiOut"
+            },
+            "title": "Kpis",
+            "type": "array"
+          },
+          "period": {
+            "$ref": "#/components/schemas/PeriodOut",
+            "description": "Khoảng tính KPI: khoảng của bộ lọc, `end` ở sau giờ máy chủ thì cắt ở giờ máy chủ (như hôm nay của dashboard S1)."
+          },
+          "simulated": {
+            "description": "Khoảng của bộ lọc chạm dữ liệu giả lập.",
+            "title": "Simulated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "period",
+          "kpis",
+          "simulated",
+          "generated_at"
+        ],
+        "title": "KpiReportOut",
+        "type": "object"
+      },
+      "KpiReportQuery": {
+        "description": "Bộ lọc chung của báo cáo S2 (`reporting.rules.kpi.KpiFilter`): khoảng nửa mở\n`[start, end)` bắt buộc, block/khu, chuyến tàu. Có cả `block_codes` và `zone` thì\nlấy giao. Lỗi báo ở chính trường, mỗi trường một câu (vd. `start >= end` báo ở\n`end`, mã block lạ ở `block_codes`). Tham số để trống coi như không gửi.",
+        "properties": {
+          "block_codes": {
+            "description": "Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Block Codes",
+            "type": "array"
+          },
+          "end": {
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "start": {
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "vessel_visit_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id chuyến tàu; chuyến không có là 422 ở trường này.",
+            "title": "Vessel Visit Id"
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Khu: `F` hoặc `H`.",
+            "title": "Zone"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "KpiReportQuery",
+        "type": "object"
+      },
       "LaneAndAlertAttentionOut": {
         "description": "Mục \"Cần xử lý\" của D1 ngoài lệnh: các nhóm riêng, mỗi nhóm cũ nhất trước.",
         "properties": {
@@ -6025,6 +6117,236 @@
           "updated_at"
         ],
         "title": "ReplacementAttentionItemOut",
+        "type": "object"
+      },
+      "ReportEventOut": {
+        "description": "Một dòng nhật ký tác nghiệp: một sự kiện vị trí (PLACE/MOVE/REMOVE, mọi nguồn,\nkể cả đã bị hoàn tác). Không có tác nhân hay dữ liệu cá nhân.",
+        "properties": {
+          "cause": {
+            "$ref": "#/components/schemas/EventCause",
+            "description": "Nguồn thao tác: ORDER, IMPORT, CORRECTION, UNDO, SEED."
+          },
+          "container_number": {
+            "description": "Số container lúc ghi (11 ký tự).",
+            "title": "Container Number",
+            "type": "string"
+          },
+          "dst": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô đích `BLOCK-bay-row-tier` (PLACE, MOVE); null nếu không có.",
+            "title": "Dst"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EventKind",
+            "description": "Thao tác: PLACE, MOVE, REMOVE."
+          },
+          "occurred_at": {
+            "description": "Lúc transaction ghi bắt đầu (đồng hồ hệ thống), không phải lúc commit.",
+            "format": "date-time",
+            "title": "Occurred At",
+            "type": "string"
+          },
+          "order_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã lệnh `L-…` khi thao tác theo lệnh; null nếu không.",
+            "title": "Order Code"
+          },
+          "order_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrderKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Loại lệnh khi thao tác theo lệnh; null nếu không."
+          },
+          "reversed": {
+            "description": "Đã bị bù bằng một sự kiện hoàn tác.",
+            "title": "Reversed",
+            "type": "boolean"
+          },
+          "rtg_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã RTG của lệnh; null nếu không có.",
+            "title": "Rtg Code"
+          },
+          "simulated": {
+            "description": "Ghi trong một lần nạp lịch sử giả lập.",
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "src": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô nguồn `BLOCK-bay-row-tier` (MOVE, REMOVE); null nếu không có.",
+            "title": "Src"
+          },
+          "suggestion_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TargetSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nguồn ô đích của lệnh lúc ghi: SUGGESTION, FALLBACK, MANUAL; null nếu không có."
+          }
+        },
+        "required": [
+          "id",
+          "occurred_at",
+          "kind",
+          "cause",
+          "order_code",
+          "order_kind",
+          "container_number",
+          "src",
+          "dst",
+          "rtg_code",
+          "suggestion_source",
+          "reversed",
+          "simulated"
+        ],
+        "title": "ReportEventOut",
+        "type": "object"
+      },
+      "ReportEventPageOut": {
+        "description": "Một trang nhật ký tác nghiệp, mới nhất trước (keyset theo thời điểm, id).",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReportEventOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Truyền lại làm `cursor` để lấy trang sau; null khi đã hết.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ReportEventPageOut",
+        "type": "object"
+      },
+      "ReportEventQuery": {
+        "description": "Bộ lọc của nhật ký tác nghiệp (như `KpiReportQuery`) và trang keyset.",
+        "properties": {
+          "block_codes": {
+            "description": "Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Block Codes",
+            "type": "array"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`next_cursor` của trang trước; bỏ trống để lấy trang đầu.",
+            "title": "Cursor"
+          },
+          "end": {
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.",
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "start": {
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          },
+          "vessel_visit_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id chuyến tàu; chuyến không có là 422 ở trường này.",
+            "title": "Vessel Visit Id"
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Khu: `F` hoặc `H`.",
+            "title": "Zone"
+          }
+        },
+        "required": [
+          "start",
+          "end"
+        ],
+        "title": "ReportEventQuery",
         "type": "object"
       },
       "RetargetIn": {
@@ -12506,6 +12828,244 @@
           }
         ],
         "summary": "Get Reports Dashboard",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/reports/events": {
+      "get": {
+        "description": "Nhật ký tác nghiệp của báo cáo S2: sự kiện vị trí (đặt, dời, nhấc; mọi nguồn,\nkể cả đã bị hoàn tác) theo cùng bộ lọc với `GET /api/reports/kpi`, mới nhất trước,\nphân trang keyset theo (thời điểm, id). Lọc block/khu khớp block nguồn hoặc đích;\nlọc tàu theo container của chuyến. Chỉ đọc.\n\nBộ lọc sai (kể cả khoảng quá 366 ngày, báo ở `end`): 422 VALIDATION_ERROR ở chính\ntrường; cursor sai: 422 ở `cursor`.",
+        "operationId": "list_report_events",
+        "parameters": [
+          {
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+              "format": "date-time",
+              "title": "Start",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.",
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.",
+              "format": "date-time",
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).",
+            "in": "query",
+            "name": "block_codes",
+            "required": false,
+            "schema": {
+              "description": "Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Block Codes",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Khu: `F` hoặc `H`.",
+            "in": "query",
+            "name": "zone",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Khu: `F` hoặc `H`.",
+              "title": "Zone"
+            }
+          },
+          {
+            "description": "Id chuyến tàu; chuyến không có là 422 ở trường này.",
+            "in": "query",
+            "name": "vessel_visit_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Id chuyến tàu; chuyến không có là 422 ở trường này.",
+              "title": "Vessel Visit Id"
+            }
+          },
+          {
+            "description": "`next_cursor` của trang trước; bỏ trống để lấy trang đầu.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` của trang trước; bỏ trống để lấy trang đầu.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportEventPageOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "List Report Events",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/reports/kpi": {
+      "get": {
+        "description": "Báo cáo KPI S2: sáu KPI của bộ lọc (khoảng `[start, end)`, block/khu, chuyến\ntàu), cùng hàm với dashboard S1 nên cùng khoảng thì cùng số; mỗi KPI kèm định\nnghĩa, breakdown và các bộ lọc không áp dụng được. Tồn bãi theo block/khu là\nbreakdown của YARD_FILL tại `end`. Có cờ `simulated`. Chỉ đọc.\n\n`end` ở tương lai thì khoảng KPI cắt ở giờ máy chủ (`period` trả khoảng đã cắt).\nBộ lọc sai (`start >= end`, `start` không trước giờ máy chủ, khoảng quá 366 ngày ở\n`end`, thiếu múi giờ, khu ngoài F/H, block lạ, chuyến không có): 422\nVALIDATION_ERROR ở chính trường.",
+        "operationId": "get_reports_kpi",
+        "parameters": [
+          {
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+            "in": "query",
+            "name": "start",
+            "required": true,
+            "schema": {
+              "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+              "format": "date-time",
+              "title": "Start",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.",
+            "in": "query",
+            "name": "end",
+            "required": true,
+            "schema": {
+              "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.",
+              "format": "date-time",
+              "title": "End",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).",
+            "in": "query",
+            "name": "block_codes",
+            "required": false,
+            "schema": {
+              "description": "Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Block Codes",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Khu: `F` hoặc `H`.",
+            "in": "query",
+            "name": "zone",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Khu: `F` hoặc `H`.",
+              "title": "Zone"
+            }
+          },
+          {
+            "description": "Id chuyến tàu; chuyến không có là 422 ở trường này.",
+            "in": "query",
+            "name": "vessel_visit_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Id chuyến tàu; chuyến không có là 422 ở trường này.",
+              "title": "Vessel Visit Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KpiReportOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Get Reports Kpi",
         "tags": [
           "reports"
         ]

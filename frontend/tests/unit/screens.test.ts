@@ -5,6 +5,7 @@ import type { LaneOut } from '../../src/client/types.gen.ts'
 import {
   canOpen,
   canView,
+  groupScreensFor,
   homePathFor,
   homeTitle,
   navItemsFor,
@@ -227,14 +228,18 @@ describe('D3 /ke-hoach-tau (story 6.2 phần B)', () => {
 })
 
 describe('S1 · Dashboard vận hành và nhóm "Báo cáo" (story 8.2)', () => {
-  test('chỉ Điều độ/Quản trị và Quản lý xem được; /bao-cao/kpi (giữ chỗ S2) thuộc S1', () => {
+  test('chỉ Điều độ/Quản trị và Quản lý xem được S1 và S2 (/bao-cao/kpi là màn riêng của nhóm)', () => {
     for (const role of ROLES) {
-      assert.equal(canView('/bao-cao', role), role === 'DISPATCHER_ADMIN' || role === 'MANAGER', role)
+      const reader = role === 'DISPATCHER_ADMIN' || role === 'MANAGER'
+      assert.equal(canView('/bao-cao', role), reader, role)
+      assert.equal(canView('/bao-cao/kpi', role), reader, role)
+      assert.deepEqual(groupScreensFor('bao-cao', role), reader ? ['/bao-cao', '/bao-cao/kpi'] : [], role)
     }
-    assert.equal(screenForPath('/bao-cao/kpi'), '/bao-cao')
+    assert.equal(screenForPath('/bao-cao/kpi'), '/bao-cao/kpi')
+    assert.equal(screenForPath('/bao-cao'), '/bao-cao')
   })
 
-  test('mục menu là nhóm "Báo cáo" (nhãn nhóm), đang chọn ở cả /bao-cao/kpi; không có mục riêng cho S2', () => {
+  test('mục menu là nhóm "Báo cáo" (nhãn nhóm), đang chọn ở cả /bao-cao/kpi; S2 là mục subnav, không phải mục menu riêng', () => {
     for (const role of ['DISPATCHER_ADMIN', 'MANAGER'] as const) {
       const items = navItemsFor(role, true)
       const item = items.find((entry) => entry.to === '/bao-cao')

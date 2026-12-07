@@ -122,7 +122,6 @@
       "quan-tri": "Quản trị"
     },
     "emptyState": "Chức năng này chưa có trong bản hiện tại.",
-    "kpiReportPending": "Báo cáo KPI sẽ có ở bước sau.",
     "search": {
       "label": "Tìm container",
       "placeholder": "Tìm container"
@@ -2363,6 +2362,139 @@
       "notYet": "–",
       "inProgress": "(đang chạy)",
       "total": "Tổng: hôm nay {{today}} · hôm qua {{yesterday}}"
+    }
+  },
+  "kpiReport": {
+    "subnav": "Báo cáo",
+    "subnavHint": "Chọn màn trong nhóm Báo cáo.",
+    "loading": "Đang tải báo cáo…",
+    "refreshing": "Đang tải lại theo bộ lọc…",
+    "error": "Không tải được báo cáo KPI.",
+    "invalidFilters": "Bộ lọc chưa hợp lệ. Sửa theo gợi ý dưới từng ô lọc.",
+    "invalidOther": "Bộ lọc chưa hợp lệ:",
+    "empty": "Không có dữ liệu trong khoảng đã chọn.",
+    "simulated": "Có dữ liệu giả lập",
+    "period": "Từ {{from}} đến hết {{to}} (giờ Việt Nam)",
+    "periodDay": "Ngày {{day}} (giờ Việt Nam)",
+    "filters": {
+      "period": "Khoảng thời gian",
+      "presets": {
+        "today": "Hôm nay",
+        "yesterday": "Hôm qua",
+        "thisWeek": "Tuần này",
+        "last7": "7 ngày",
+        "last30": "30 ngày",
+        "custom": "Tự chọn"
+      },
+      "from": "Từ ngày",
+      "to": "Đến ngày",
+      "zone": "Khu",
+      "allZones": "Tất cả khu",
+      "zoneValue": "Khu {{zone}}",
+      "vessel": "Chuyến tàu",
+      "allVessels": "Tất cả chuyến",
+      "vesselId": "Chuyến #{{id}}",
+      "vesselsError": "Không tải được danh sách chuyến.",
+      "blocks": "Block",
+      "block": "Block",
+      "addBlock": "Thêm block",
+      "clear": "Xóa lọc"
+    },
+    "filterNames": {
+      "period": "khoảng thời gian",
+      "block_codes": "block",
+      "zone": "khu",
+      "vessel_visit_id": "chuyến tàu"
+    },
+    "kpis": {
+      "heading": "KPI theo bộ lọc",
+      "definition": "Định nghĩa",
+      "noData": "Chưa có dữ liệu",
+      "empty": "Không có số liệu KPI nào trong khoảng đã chọn.",
+      "sample": "{{count}} mẫu",
+      "p95": "p95: {{value}} {{unit}}",
+      "ignored": "Bộ lọc không áp dụng: {{filters}}",
+      "viewTable": "Xem dạng bảng",
+      "viewChart": "Xem dạng biểu đồ",
+      "chartLabel": "Biểu đồ cột {{title}}, {{count}} cột. Xem số liệu từng cột bằng nút \"Xem dạng bảng\".",
+      "by": {
+        "ZONE": "Theo khu",
+        "BLOCK": "Theo block",
+        "RTG": "Theo RTG",
+        "STATUS": "Theo trạng thái lệnh"
+      },
+      "dimension": {
+        "ZONE": "Khu",
+        "BLOCK": "Block",
+        "RTG": "RTG",
+        "STATUS": "Trạng thái"
+      },
+      "columns": {
+        "value": "Giá trị"
+      },
+      "ratio": {
+        "RESHUFFLE_RATE": "Lần đảo / lần nâng hạ",
+        "RTG_PRODUCTIVITY": "Lần nâng hạ / giờ hoạt động",
+        "YARD_FILL": "Container / sức chứa",
+        "ORDERS_BY_STATUS": "Lệnh / tổng số lệnh"
+      }
+    },
+    "stock": {
+      "heading": "Tồn bãi theo khu và block",
+      "at": "Tại cuối khoảng lọc ({{at}}); khoảng chưa kết thúc thì là tồn bãi hiện tại.",
+      "zones": "Theo khu",
+      "blocks": "Theo block",
+      "columns": {
+        "zone": "Khu",
+        "block": "Block",
+        "used": "Đã dùng / sức chứa",
+        "percent": "Lấp đầy",
+        "action": "Thao tác"
+      },
+      "used": "{{occupied}} / {{capacity}}",
+      "open": "Mở block",
+      "openLabel": "Mở block {{code}}",
+      "empty": "Không có block nào trong phạm vi lọc."
+    },
+    "events": {
+      "heading": "Nhật ký tác nghiệp",
+      "empty": "Không có sự kiện tác nghiệp nào trong khoảng đã chọn.",
+      "error": "Không tải được nhật ký tác nghiệp.",
+      "missing": "—",
+      "reversed": "Đã hoàn tác",
+      "pagination": "Trang nhật ký tác nghiệp",
+      "nextPage": "Trang sau",
+      "firstPage": "Về trang đầu",
+      "columns": {
+        "time": "Thời điểm",
+        "order": "Lệnh",
+        "container": "Container",
+        "move": "Từ → Đến",
+        "rtg": "RTG",
+        "source": "Nguồn gợi ý"
+      },
+      "kinds": {
+        "PLACE": "Đặt",
+        "MOVE": "Dời",
+        "REMOVE": "Nhấc",
+        "GATE_IN": "Vào cổng",
+        "GATE_OUT": "Ra cổng"
+      },
+      "causes": {
+        "ORDER": "Theo lệnh",
+        "IMPORT": "Import tồn bãi",
+        "CORRECTION": "Sửa tồn bãi",
+        "UNDO": "Hoàn tác",
+        "SEED": "Dữ liệu mẫu"
+      },
+      "orderKinds": {
+        "DISCHARGE": "Dỡ tàu",
+        "LOAD": "Xếp tàu",
+        "YARD_IN": "Hạ bãi",
+        "YARD_OUT": "Lấy ra",
+        "RESHUFFLE": "Đảo chuyển",
+        "TRANSFER": "Dời container"
+      }
     }
   },
   "loadError": {

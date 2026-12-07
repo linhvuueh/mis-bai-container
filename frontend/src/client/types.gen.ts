@@ -3316,6 +3316,79 @@ export type KpiOut = {
 };
 
 /**
+ * KpiReportOut
+ *
+ * Phần KPI của báo cáo S2 (`reporting.services.kpi_report_page`): đúng một lời gọi
+ * `kpi_report`, cùng hàm với dashboard S1, nên cùng khoảng thì cùng số. Tồn bãi theo
+ * block/khu là breakdown của YARD_FILL (tại `period.end`).
+ */
+export type KpiReportOut = {
+    /**
+     * Generated At
+     *
+     * Giờ máy chủ lúc đọc.
+     */
+    generated_at: string;
+    /**
+     * Kpis
+     *
+     * Sáu KPI theo thứ tự `KpiCode`.
+     */
+    kpis: Array<KpiOut>;
+    /**
+     * Khoảng tính KPI: khoảng của bộ lọc, `end` ở sau giờ máy chủ thì cắt ở giờ máy chủ (như hôm nay của dashboard S1).
+     */
+    period: PeriodOut;
+    /**
+     * Simulated
+     *
+     * Khoảng của bộ lọc chạm dữ liệu giả lập.
+     */
+    simulated: boolean;
+};
+
+/**
+ * KpiReportQuery
+ *
+ * Bộ lọc chung của báo cáo S2 (`reporting.rules.kpi.KpiFilter`): khoảng nửa mở
+ * `[start, end)` bắt buộc, block/khu, chuyến tàu. Có cả `block_codes` và `zone` thì
+ * lấy giao. Lỗi báo ở chính trường, mỗi trường một câu (vd. `start >= end` báo ở
+ * `end`, mã block lạ ở `block_codes`). Tham số để trống coi như không gửi.
+ */
+export type KpiReportQuery = {
+    /**
+     * Block Codes
+     *
+     * Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).
+     */
+    block_codes?: Array<string>;
+    /**
+     * End
+     *
+     * Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.
+     */
+    end: string;
+    /**
+     * Start
+     *
+     * Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).
+     */
+    start: string;
+    /**
+     * Vessel Visit Id
+     *
+     * Id chuyến tàu; chuyến không có là 422 ở trường này.
+     */
+    vessel_visit_id?: number | null;
+    /**
+     * Zone
+     *
+     * Khu: `F` hoặc `H`.
+     */
+    zone?: string | null;
+};
+
+/**
  * LaneAndAlertAttentionOut
  *
  * Mục "Cần xử lý" của D1 ngoài lệnh: các nhóm riêng, mỗi nhóm cũ nhất trước.
@@ -4258,6 +4331,149 @@ export type ReplacementAttentionItemOut = {
      * Mã chuyến, vd. `MSC ANNA / 245N`.
      */
     visit_code: string;
+};
+
+/**
+ * ReportEventOut
+ *
+ * Một dòng nhật ký tác nghiệp: một sự kiện vị trí (PLACE/MOVE/REMOVE, mọi nguồn,
+ * kể cả đã bị hoàn tác). Không có tác nhân hay dữ liệu cá nhân.
+ */
+export type ReportEventOut = {
+    /**
+     * Nguồn thao tác: ORDER, IMPORT, CORRECTION, UNDO, SEED.
+     */
+    cause: EventCause;
+    /**
+     * Container Number
+     *
+     * Số container lúc ghi (11 ký tự).
+     */
+    container_number: string;
+    /**
+     * Dst
+     *
+     * Ô đích `BLOCK-bay-row-tier` (PLACE, MOVE); null nếu không có.
+     */
+    dst: string | null;
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Thao tác: PLACE, MOVE, REMOVE.
+     */
+    kind: EventKind;
+    /**
+     * Occurred At
+     *
+     * Lúc transaction ghi bắt đầu (đồng hồ hệ thống), không phải lúc commit.
+     */
+    occurred_at: string;
+    /**
+     * Order Code
+     *
+     * Mã lệnh `L-…` khi thao tác theo lệnh; null nếu không.
+     */
+    order_code: string | null;
+    /**
+     * Loại lệnh khi thao tác theo lệnh; null nếu không.
+     */
+    order_kind: OrderKind | null;
+    /**
+     * Reversed
+     *
+     * Đã bị bù bằng một sự kiện hoàn tác.
+     */
+    reversed: boolean;
+    /**
+     * Rtg Code
+     *
+     * Mã RTG của lệnh; null nếu không có.
+     */
+    rtg_code: string | null;
+    /**
+     * Simulated
+     *
+     * Ghi trong một lần nạp lịch sử giả lập.
+     */
+    simulated: boolean;
+    /**
+     * Src
+     *
+     * Ô nguồn `BLOCK-bay-row-tier` (MOVE, REMOVE); null nếu không có.
+     */
+    src: string | null;
+    /**
+     * Nguồn ô đích của lệnh lúc ghi: SUGGESTION, FALLBACK, MANUAL; null nếu không có.
+     */
+    suggestion_source: TargetSource | null;
+};
+
+/**
+ * ReportEventPageOut
+ *
+ * Một trang nhật ký tác nghiệp, mới nhất trước (keyset theo thời điểm, id).
+ */
+export type ReportEventPageOut = {
+    /**
+     * Items
+     */
+    items: Array<ReportEventOut>;
+    /**
+     * Next Cursor
+     *
+     * Truyền lại làm `cursor` để lấy trang sau; null khi đã hết.
+     */
+    next_cursor: string | null;
+};
+
+/**
+ * ReportEventQuery
+ *
+ * Bộ lọc của nhật ký tác nghiệp (như `KpiReportQuery`) và trang keyset.
+ */
+export type ReportEventQuery = {
+    /**
+     * Block Codes
+     *
+     * Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).
+     */
+    block_codes?: Array<string>;
+    /**
+     * Cursor
+     *
+     * `next_cursor` của trang trước; bỏ trống để lấy trang đầu.
+     */
+    cursor?: string | null;
+    /**
+     * End
+     *
+     * Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.
+     */
+    end: string;
+    /**
+     * Limit
+     */
+    limit?: number;
+    /**
+     * Start
+     *
+     * Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).
+     */
+    start: string;
+    /**
+     * Vessel Visit Id
+     *
+     * Id chuyến tàu; chuyến không có là 422 ở trường này.
+     */
+    vessel_visit_id?: number | null;
+    /**
+     * Zone
+     *
+     * Khu: `F` hoặc `H`.
+     */
+    zone?: string | null;
 };
 
 /**
@@ -8166,6 +8382,110 @@ export type GetReportsDashboardResponses = {
 };
 
 export type GetReportsDashboardResponse = GetReportsDashboardResponses[keyof GetReportsDashboardResponses];
+
+export type ListReportEventsData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Start
+         *
+         * Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).
+         */
+        start: string;
+        /**
+         * End
+         *
+         * Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.
+         */
+        end: string;
+        /**
+         * Block Codes
+         *
+         * Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).
+         */
+        block_codes?: Array<string>;
+        /**
+         * Zone
+         *
+         * Khu: `F` hoặc `H`.
+         */
+        zone?: string | null;
+        /**
+         * Vessel Visit Id
+         *
+         * Id chuyến tàu; chuyến không có là 422 ở trường này.
+         */
+        vessel_visit_id?: number | null;
+        /**
+         * Cursor
+         *
+         * `next_cursor` của trang trước; bỏ trống để lấy trang đầu.
+         */
+        cursor?: string | null;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/reports/events';
+};
+
+export type ListReportEventsResponses = {
+    /**
+     * OK
+     */
+    200: ReportEventPageOut;
+};
+
+export type ListReportEventsResponse = ListReportEventsResponses[keyof ListReportEventsResponses];
+
+export type GetReportsKpiData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Start
+         *
+         * Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).
+         */
+        start: string;
+        /**
+         * End
+         *
+         * Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `start`.
+         */
+        end: string;
+        /**
+         * Block Codes
+         *
+         * Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).
+         */
+        block_codes?: Array<string>;
+        /**
+         * Zone
+         *
+         * Khu: `F` hoặc `H`.
+         */
+        zone?: string | null;
+        /**
+         * Vessel Visit Id
+         *
+         * Id chuyến tàu; chuyến không có là 422 ở trường này.
+         */
+        vessel_visit_id?: number | null;
+    };
+    url: '/api/reports/kpi';
+};
+
+export type GetReportsKpiResponses = {
+    /**
+     * OK
+     */
+    200: KpiReportOut;
+};
+
+export type GetReportsKpiResponse = GetReportsKpiResponses[keyof GetReportsKpiResponses];
 
 export type GetSessionData = {
     body?: never;

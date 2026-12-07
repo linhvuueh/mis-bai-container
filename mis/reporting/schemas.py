@@ -36,7 +36,9 @@ from mis.gate.rules.gate_in import LaneAttemptKind
 from mis.gate.schemas import LANE_ATTEMPT_KIND_DESCRIPTION
 from mis.gate.schemas import LANE_DIRECTION_DESCRIPTION
 from mis.gate.schemas import LaneOut
+from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderStatus
+from mis.operations.rules.work_order import TargetSource
 from mis.reporting.rules.kpi import Dimension
 from mis.reporting.rules.kpi import KpiCode
 from mis.yard.rules.hc import ClaimKind
@@ -842,4 +844,134 @@ class DashboardOut(Schema):
             "Giờ máy chủ làm mốc cho các khoảng (`today.end`), lấy ngay trước khi mở "
             "snapshot đọc."
         ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Báo cáo KPI (FR-20, màn S2; story 8.3 phần A): GET /api/reports/kpi và
+# GET /api/reports/events.
+# ---------------------------------------------------------------------------
+
+
+class KpiReportQuery(Schema):
+    """Bộ lọc chung của báo cáo S2 (`reporting.rules.kpi.KpiFilter`): khoảng nửa mở
+    `[start, end)` bắt buộc, block/khu, chuyến tàu. Có cả `block_codes` và `zone` thì
+    lấy giao. Lỗi báo ở chính trường, mỗi trường một câu (vd. `start >= end` báo ở
+    `end`, mã block lạ ở `block_codes`). Tham số để trống coi như không gửi."""
+
+    start: datetime = Field(
+        description="Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ).",
+    )
+    end: datetime = Field(
+        description=(
+            "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau "
+            "`start`."
+        ),
+    )
+    block_codes: list[str] = Field(
+        default_factory=list,
+        max_length=MAX_FILTER_VALUES,
+        description="Mã block (lặp được, vd. `?block_codes=F1&block_codes=H3`).",
+    )
+    zone: str | None = Field(None, description="Khu: `F` hoặc `H`.")
+    vessel_visit_id: int | None = Field(
+        None,
+        description="Id chuyến tàu; chuyến không có là 422 ở trường này.",
+    )
+
+    @field_validator("zone", "vessel_visit_id", mode="before")
+    @classmethod
+    def blank_is_absent(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("block_codes", mode="wrap")
+    @classmethod
+    def one_error_per_field(
+        cls,
+        value: Any,
+        handler: ValidatorFunctionWrapHandler,
+    ) -> Any:
+        """Lỗi ở lần lặp nào cũng báo ở chính trường, xem `first_error_only`."""
+        return first_error_only(value, handler)
+
+
+class ReportEventQuery(KpiReportQuery):
+    """Bộ lọc của nhật ký tác nghiệp (như `KpiReportQuery`) và trang keyset."""
+
+    cursor: str | None = Field(
+        None,
+        description="`next_cursor` của trang trước; bỏ trống để lấy trang đầu.",
+    )
+    limit: int = Field(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT)
+
+    @field_validator("cursor", mode="before")
+    @classmethod
+    def blank_cursor_is_absent(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+
+class KpiReportOut(Schema):
+    """Phần KPI của báo cáo S2 (`reporting.services.kpi_report_page`): đúng một lời gọi
+    `kpi_report`, cùng hàm với dashboard S1, nên cùng khoảng thì cùng số. Tồn bãi theo
+    block/khu là breakdown của YARD_FILL (tại `period.end`)."""
+
+    period: PeriodOut = Field(
+        description=(
+            "Khoảng tính KPI: khoảng của bộ lọc, `end` ở sau giờ máy chủ thì cắt ở giờ "
+            "máy chủ (như hôm nay của dashboard S1)."
+        ),
+    )
+    kpis: list[KpiOut] = Field(description="Sáu KPI theo thứ tự `KpiCode`.")
+    simulated: bool = Field(description="Khoảng của bộ lọc chạm dữ liệu giả lập.")
+    generated_at: datetime = Field(description="Giờ máy chủ lúc đọc.")
+
+
+class ReportEventOut(Schema):
+    """Một dòng nhật ký tác nghiệp: một sự kiện vị trí (PLACE/MOVE/REMOVE, mọi nguồn,
+    kể cả đã bị hoàn tác). Không có tác nhân hay dữ liệu cá nhân."""
+
+    id: int
+    occurred_at: datetime = Field(
+        description=(
+            "Lúc transaction ghi bắt đầu (đồng hồ hệ thống), không phải lúc commit."
+        ),
+    )
+    kind: EventKind = Field(description="Thao tác: PLACE, MOVE, REMOVE.")
+    cause: EventCause = Field(
+        description="Nguồn thao tác: ORDER, IMPORT, CORRECTION, UNDO, SEED.",
+    )
+    order_code: str | None = Field(
+        description="Mã lệnh `L-…` khi thao tác theo lệnh; null nếu không.",
+    )
+    order_kind: OrderKind | None = Field(
+        description="Loại lệnh khi thao tác theo lệnh; null nếu không.",
+    )
+    container_number: str = Field(description="Số container lúc ghi (11 ký tự).")
+    src: str | None = Field(
+        description="Ô nguồn `BLOCK-bay-row-tier` (MOVE, REMOVE); null nếu không có.",
+    )
+    dst: str | None = Field(
+        description="Ô đích `BLOCK-bay-row-tier` (PLACE, MOVE); null nếu không có.",
+    )
+    rtg_code: str | None = Field(description="Mã RTG của lệnh; null nếu không có.")
+    suggestion_source: TargetSource | None = Field(
+        description=(
+            "Nguồn ô đích của lệnh lúc ghi: SUGGESTION, FALLBACK, MANUAL; null nếu "
+            "không có."
+        ),
+    )
+    reversed: bool = Field(description="Đã bị bù bằng một sự kiện hoàn tác.")
+    simulated: bool = Field(description="Ghi trong một lần nạp lịch sử giả lập.")
+
+
+class ReportEventPageOut(Schema):
+    """Một trang nhật ký tác nghiệp, mới nhất trước (keyset theo thời điểm, id)."""
+
+    items: list[ReportEventOut]
+    next_cursor: str | None = Field(
+        description="Truyền lại làm `cursor` để lấy trang sau; null khi đã hết.",
     )

@@ -12,8 +12,12 @@ from mis.reporting.schemas import ContainerListQuery
 from mis.reporting.schemas import ContainerLookupOut
 from mis.reporting.schemas import ContainerPageOut
 from mis.reporting.schemas import DashboardOut
+from mis.reporting.schemas import KpiReportOut
+from mis.reporting.schemas import KpiReportQuery
 from mis.reporting.schemas import LaneAndAlertAttentionOut
 from mis.reporting.schemas import MeOut
+from mis.reporting.schemas import ReportEventPageOut
+from mis.reporting.schemas import ReportEventQuery
 from mis.reporting.schemas import YardBayOut
 from mis.reporting.schemas import YardBlockOut
 from mis.reporting.schemas import YardOverviewOut
@@ -152,3 +156,55 @@ def get_reports_dashboard(request):
     khoảng, lấp đầy theo block/khu hiện tại, cờ `simulated` (khoảng chạm dữ liệu giả
     lập). Chỉ đọc, tính lại mỗi lần gọi; poll (`X-MIS-Poll: 1`) không gia hạn phiên."""
     return services.dashboard()
+
+
+def _kpi_filter(query: KpiReportQuery) -> services.KpiFilter:
+    return services.KpiFilter(
+        start=query.start,
+        end=query.end,
+        block_codes=frozenset(query.block_codes),
+        zone=query.zone,
+        vessel_visit_id=query.vessel_visit_id,
+    )
+
+
+@router.get(
+    "/reports/kpi",
+    response=KpiReportOut,
+    operation_id="get_reports_kpi",
+    tags=["reports"],
+)
+def get_reports_kpi(request, query: Query[KpiReportQuery]):
+    """Báo cáo KPI S2: sáu KPI của bộ lọc (khoảng `[start, end)`, block/khu, chuyến
+    tàu), cùng hàm với dashboard S1 nên cùng khoảng thì cùng số; mỗi KPI kèm định
+    nghĩa, breakdown và các bộ lọc không áp dụng được. Tồn bãi theo block/khu là
+    breakdown của YARD_FILL tại `end`. Có cờ `simulated`. Chỉ đọc.
+
+    `end` ở tương lai thì khoảng KPI cắt ở giờ máy chủ (`period` trả khoảng đã cắt).
+    Bộ lọc sai (`start >= end`, `start` không trước giờ máy chủ, khoảng quá 366 ngày ở
+    `end`, thiếu múi giờ, khu ngoài F/H, block lạ, chuyến không có): 422
+    VALIDATION_ERROR ở chính trường.
+    """
+    return services.kpi_report_page(_kpi_filter(query))
+
+
+@router.get(
+    "/reports/events",
+    response=ReportEventPageOut,
+    operation_id="list_report_events",
+    tags=["reports"],
+)
+def list_report_events(request, query: Query[ReportEventQuery]):
+    """Nhật ký tác nghiệp của báo cáo S2: sự kiện vị trí (đặt, dời, nhấc; mọi nguồn,
+    kể cả đã bị hoàn tác) theo cùng bộ lọc với `GET /api/reports/kpi`, mới nhất trước,
+    phân trang keyset theo (thời điểm, id). Lọc block/khu khớp block nguồn hoặc đích;
+    lọc tàu theo container của chuyến. Chỉ đọc.
+
+    Bộ lọc sai (kể cả khoảng quá 366 ngày, báo ở `end`): 422 VALIDATION_ERROR ở chính
+    trường; cursor sai: 422 ở `cursor`.
+    """
+    return services.report_events(
+        _kpi_filter(query),
+        cursor=query.cursor,
+        limit=query.limit,
+    )

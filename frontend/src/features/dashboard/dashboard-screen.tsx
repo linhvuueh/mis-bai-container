@@ -13,6 +13,7 @@ import { KpiCards } from '@/features/dashboard/kpi-cards'
 import { useDashboard } from '@/features/dashboard/queries'
 import { OrdersByStatus, YardFill } from '@/features/dashboard/yard-fill'
 import { BLOCK_SIDES, sideCodes } from '@/features/blocks/rules'
+import { ReportSubnav } from '@/features/kpi-report/report-subnav'
 import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS, screenWidth } from '@/features/shell/screens'
 import { HeatmapLegend, YardHeatmap } from '@/features/yard-overview/heatmap'
@@ -29,7 +30,8 @@ import type { Me } from '@/lib/me'
 // độ mới "Cập nhật n giây trước" + "Làm mới" ở góc; poll lỗi quá 15 giây thì `chip-warning` dữ liệu cũ,
 // vẫn giữ số cũ. Cờ `simulated` thì chip "Có dữ liệu giả lập" cạnh h1. Lần đầu là skeleton đúng hình;
 // lần đầu lỗi là thông điệp kèm "Thử lại". Màn chỉ đọc: chỉ có link ("Mở báo cáo", "Mở block", bấm
-// block) và nút làm mới, không có nút thao tác nghiệp vụ.
+// block) và nút làm mới, không có nút thao tác nghiệp vụ. Subnav nhóm "Báo cáo" (S1, S2; story 8.3) ở
+// cột trái từ 1024px.
 
 export function DashboardScreen({ me }: { me: Me }) {
   const { t } = useTranslation()
@@ -41,6 +43,7 @@ export function DashboardScreen({ me }: { me: Me }) {
       me={me}
       heading={t(SCREENS['/bao-cao'].titleKey)}
       width={screenWidth('/bao-cao')}
+      subnav={<ReportSubnav me={me} />}
       headingAside={
         data?.simulated ? (
           <Chip variant="warning">

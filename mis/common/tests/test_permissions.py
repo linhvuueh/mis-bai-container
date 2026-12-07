@@ -240,6 +240,8 @@ def test_current_rows():
         "get_vessel_visit_cancel_impact": frozenset({Role.DISPATCHER_ADMIN}),
         "cancel_vessel_visit": frozenset({Role.DISPATCHER_ADMIN}),
         "get_reports_dashboard": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "get_reports_kpi": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "list_report_events": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
     }
     assert frozenset(Role) == ALL_ROLES
 
@@ -1029,6 +1031,18 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
     "get_reports_dashboard": ("get", "/api/reports/dashboard", None, HTTPStatus.OK),
+    "get_reports_kpi": (
+        "get",
+        "/api/reports/kpi?start=2026-11-10T00:00:00Z&end=2026-11-11T00:00:00Z",
+        None,
+        HTTPStatus.OK,
+    ),
+    "list_report_events": (
+        "get",
+        "/api/reports/events?start=2026-11-10T00:00:00Z&end=2026-11-11T00:00:00Z",
+        None,
+        HTTPStatus.OK,
+    ),
 }
 
 

@@ -253,6 +253,10 @@ PERMISSIONS: dict[str, Rule] = {
     # FR-19 (PRD §6; story 8.2): dashboard vận hành S1, Điều độ/Quản trị và Quản lý,
     # chỉ đọc.
     "get_reports_dashboard": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    # FR-20 (PRD §6; story 8.3 phần A): báo cáo KPI S2 và nhật ký tác nghiệp của báo
+    # cáo, Điều độ/Quản trị và Quản lý, chỉ đọc.
+    "get_reports_kpi": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+    "list_report_events": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
 }
 
 

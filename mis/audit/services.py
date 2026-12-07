@@ -15,6 +15,9 @@
   (story 8.1): sự kiện vị trí trong khoảng (kèm cờ bị bù), PLACE đầu tiên của từng
   lượt, sự kiện trước một thời điểm (để gộp tồn bãi), cho KPI của `reporting`. Chỉ
   đọc.
+- `list_position_events()` (story 8.3 phần A): sự kiện vị trí trong khoảng, lọc
+  block/lượt, phân trang keyset, kèm cờ bị bù, cho nhật ký tác nghiệp của báo cáo S2
+  (`reporting`). Chỉ đọc.
 
 `audit` chỉ import `common` (AD-4).
 """
@@ -42,9 +45,12 @@ from mis.common.entrypoint import require_transaction
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.pagination import DEFAULT_LIMIT
+from mis.common.pagination import Page
+from mis.common.pagination import decode_cursor
 from mis.common.pagination import keyset_page
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from collections.abc import Iterable
     from collections.abc import Mapping
     from datetime import datetime
@@ -57,7 +63,6 @@ if TYPE_CHECKING:
     from mis.audit.rules.events import YardExit
     from mis.common.actors import Actor
     from mis.common.actors import ActorKind
-    from mis.common.pagination import Page
     from mis.common.rules.slot import Slot
 
 
@@ -584,3 +589,103 @@ def position_events_before(at: datetime) -> list[SlotEvent]:
         )
         for row in rows.iterator()
     ]
+
+
+# ---------------------------------------------------------------------------
+# Nhật ký tác nghiệp của báo cáo S2 (story 8.3 phần A). Chỉ đọc.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class LogEvent:
+    """Một sự kiện vị trí cho nhật ký tác nghiệp của báo cáo (`reporting`). Không có
+    tác nhân hay dữ liệu cá nhân.
+
+    - `src`/`dst`: ô nguồn (MOVE, REMOVE) và ô đích (PLACE, MOVE), không có thì None;
+    - `order_id`, `order_kind`, `equipment_id`: chỉ khi `cause = ORDER`;
+    - `suggestion_source`: nguồn ô đích của lệnh lúc ghi (mã thô), không có thì None;
+    - `reversed`: đã bị bù (có sự kiện khác trỏ tới nó qua `reverses_id`).
+    """
+
+    id: int
+    occurred_at: datetime
+    kind: EventKind
+    cause: EventCause
+    container_id: int
+    container_number: str
+    src: Slot | None
+    dst: Slot | None
+    order_id: int | None
+    order_kind: str | None
+    equipment_id: int | None
+    suggestion_source: str | None
+    reversed: bool
+    simulated: bool
+
+
+def _log_event(row: OperationEvent) -> LogEvent:
+    return LogEvent(
+        id=row.pk,
+        occurred_at=row.occurred_at,
+        kind=events.EventKind(row.kind),
+        cause=events.EventCause(row.cause),
+        container_id=row.container_id,
+        container_number=row.container_number,
+        src=SOURCE_SLOT.to_slot(row, row.src_block_code),
+        dst=TARGET_SLOT.to_slot(row, row.dst_block_code),
+        order_id=row.order_id,
+        order_kind=row.order_kind or None,
+        equipment_id=row.equipment_id,
+        suggestion_source=row.suggestion_source or None,
+        reversed=row.is_reversed,  # type: ignore[attr-defined]
+        simulated=row.simulated,
+    )
+
+
+def list_position_events(  # noqa: PLR0913 (bộ lọc và trang, gọi bằng tên)
+    *,
+    start: datetime,
+    end: datetime,
+    block_codes: Collection[str] | None = None,
+    container_ids: Iterable[int] | None = None,
+    cursor: str | None = None,
+    limit: int = DEFAULT_LIMIT,
+) -> Page[LogEvent]:
+    """Sự kiện vị trí (PLACE/MOVE/REMOVE, mọi `cause`) có `start <= occurred_at <
+    end`, mới nhất trước, keyset theo (occurred_at, id) giảm dần (index
+    `audit_event_time_idx`), kèm cờ bị bù.
+
+    - `block_codes`: chỉ sự kiện có block nguồn hoặc block đích thuộc tập (None là
+      không lọc; rỗng thì trang rỗng);
+    - `container_ids`: chỉ các lượt này (None là không lọc; rỗng thì trang rỗng).
+
+    Một câu SQL (cờ bị bù là `EXISTS` trên `reverses_id`); trang chắc chắn rỗng thì
+    không truy vấn. Cursor sai: DomainError 422 `VALIDATION_ERROR` ở `cursor` (kiểm cả
+    khi trang chắc chắn rỗng). Chỉ đọc, không cần transaction.
+    """
+    blocks = None if block_codes is None else sorted(set(block_codes))
+    ids = None if container_ids is None else sorted(set(container_ids))
+    if blocks == [] or ids == []:
+        if cursor is not None:
+            decode_cursor(cursor)
+        return Page(items=[], next_cursor=None)
+    queryset = OperationEvent.objects.filter(
+        kind__in=_POSITION_KIND_VALUES,
+        occurred_at__gte=start,
+        occurred_at__lt=end,
+    )
+    if blocks is not None:
+        queryset = queryset.filter(
+            Q(src_block_code__in=blocks) | Q(dst_block_code__in=blocks),
+        )
+    if ids is not None:
+        queryset = queryset.filter(container_id__in=ids)
+    page = keyset_page(
+        queryset.annotate(is_reversed=_reversed()),
+        cursor=cursor,
+        limit=limit,
+    )
+    return Page(
+        items=[_log_event(row) for row in page.items],
+        next_cursor=page.next_cursor,
+    )

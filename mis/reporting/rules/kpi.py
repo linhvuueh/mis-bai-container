@@ -150,6 +150,30 @@ VESSEL_ERROR = "Không có chuyến tàu này."
 MAX_ID = 2**63 - 1
 UNKNOWN_BLOCK_ERROR = "Không có block {code}."
 
+# Báo cáo S2 (story 8.3 phần A): khoảng tối đa của một lần xem (replay đồng bộ trong một
+# lời gọi) và mốc bắt đầu không được ở tương lai (khoảng KPI cắt ở `now`).
+MAX_REPORT_SPAN = timedelta(days=366)
+SPAN_ERROR = "Khoảng xem tối đa 366 ngày."
+FUTURE_START_ERROR = "Thời điểm bắt đầu phải trước thời điểm hiện tại."
+
+
+def report_problems(
+    kpi_filter: KpiFilter,
+    now: datetime | None = None,
+) -> dict[str, list[str]]:
+    """Lỗi theo field riêng của báo cáo S2, thêm vào `filter_problems`: khoảng dài quá
+    `MAX_REPORT_SPAN` (báo ở `end`); có `now` thì `start` không trước `now` là lỗi ở
+    `start`. Thời điểm thiếu múi giờ thì bỏ qua (`filter_problems` báo)."""
+    start, end = kpi_filter.start, kpi_filter.end
+    if not (is_aware(start) and is_aware(end)):
+        return {}
+    problems: dict[str, list[str]] = {}
+    if now is not None and start >= now:
+        problems[FILTER_START] = [FUTURE_START_ERROR]
+    if end - start > MAX_REPORT_SPAN:
+        problems[FILTER_END] = [SPAN_ERROR]
+    return problems
+
 
 @dataclass(frozen=True, slots=True)
 class KpiFilter:

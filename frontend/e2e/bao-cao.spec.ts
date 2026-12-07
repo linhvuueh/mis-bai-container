@@ -16,7 +16,8 @@ import { expect, test, type Browser, type BrowserContext, type Page, type Reques
 // - "Xem dạng bảng" của biểu đồ "Nâng hạ theo giờ".
 // - Chip "Có dữ liệu giả lập" theo cờ `simulated`.
 // - Poll 3 giây (số mới hiện ra) và chip "Dữ liệu có thể đã cũ" khi poll lỗi quá 15 giây.
-// - "Mở block" sang D2; Quản lý không có nút thao tác nghiệp vụ (chỉ link và "Làm mới").
+// - "Mở block" sang D2; "Mở báo cáo" sang S2, subnav "Báo cáo" đổi mục đang chọn; Quản lý không có nút
+//   thao tác nghiệp vụ (chỉ link và "Làm mới").
 //
 // Các test trong file chạy nối tiếp; Quản lý đăng nhập một lần rồi dùng lại phiên.
 test.describe.configure({ mode: 'serial' })
@@ -27,7 +28,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   form: { required: string }
   login: { username: string; password: string; submit: string }
   freshness: { updated: string; refresh: string; stale: string }
-  shell: { mainNav: string; screens: LabelMap; groups: LabelMap; kpiReportPending: string }
+  shell: { mainNav: string; screens: LabelMap; groups: LabelMap }
+  kpiReport: { subnav: string }
   loadError: { retry: string }
   yardOverview: { map: { label: string } }
   yardBlock: { heading: string }
@@ -321,7 +323,7 @@ test('poll 3 giây hiện số mới; poll lỗi quá 15 giây thì chip "Dữ l
   await context.close()
 })
 
-test('"Mở block" sang D2; "Mở báo cáo" sang trang giữ chỗ S2; Quản lý không có nút thao tác nghiệp vụ', async ({
+test('"Mở block" sang D2; "Mở báo cáo" sang S2; subnav "Báo cáo"; Quản lý không có nút thao tác nghiệp vụ', async ({
   browser,
 }) => {
   const { context, page } = await openAsManager(browser)
@@ -338,10 +340,27 @@ test('"Mở block" sang D2; "Mở báo cáo" sang trang giữ chỗ S2; Quản l
   await main.getByRole('link', { name: fill(db.fill.openLabel, { code: 'F5' }), exact: true }).click()
   await expect(page).toHaveURL(/\/bai\/F5$/)
 
+  // S2 (story 8.3 phần A): API báo cáo giả, không phụ thuộc số liệu CSDL.
+  await page.route(
+    (url) => url.pathname === '/api/reports/kpi',
+    (route) =>
+      route.fulfill({
+        json: { period: { start: hourStart(7, 0), end: hourStart(7, 24) }, kpis: kpis(22.2, 5), simulated: false, generated_at: hourStart(7, 10) },
+      }),
+  )
+  await page.route(
+    (url) => url.pathname === '/api/reports/events',
+    (route) => route.fulfill({ json: { items: [], next_cursor: null } }),
+  )
   await page.goto('/bao-cao')
+  // Subnav nhóm "Báo cáo": S1 đang chọn.
+  const subnav = page.getByRole('navigation', { name: common.kpiReport.subnav, exact: true })
+  await expect(subnav.getByRole('link', { name: common.shell.screens['bao-cao'], exact: true })).toHaveAttribute('aria-current', 'page')
   await page.getByRole('main').getByRole('link', { name: db.openReport }).click()
   await expect(page).toHaveURL(/\/bao-cao\/kpi$/)
-  await expect(page.getByText(common.shell.kpiReportPending, { exact: true })).toBeVisible()
+  await expect(heading(page)).toHaveText(common.shell.screens['bao-cao-kpi'])
+  await expect(subnav.getByRole('link', { name: common.shell.screens['bao-cao-kpi'], exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(subnav.getByRole('link', { name: common.shell.screens['bao-cao'], exact: true })).not.toHaveAttribute('aria-current')
   // Mục "Báo cáo" của menu vẫn đang chọn ở trang con.
   await expect(
     page.getByRole('navigation', { name: common.shell.mainNav }).getByRole('link', { name: common.shell.groups['bao-cao'] }),

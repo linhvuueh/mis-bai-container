@@ -21,12 +21,16 @@ module chủ (AD-4), không đọc ORM của module khác:
   giả lập không (`common.services.simulation_windows`), và `all_kpis` kèm cờ đó.
 - `hourly_moves`, `dashboard` (story 8.2): nâng hạ theo giờ (dùng chung với S2) và
   dữ liệu màn S1 (KPI hôm nay/hôm qua, tồn bãi, cờ giả lập) gọi đúng các hàm trên.
+- `kpi_report_page`, `report_events` (story 8.3 phần A): KPI theo bộ lọc của báo cáo
+  S2 (một lời gọi `kpi_report`) và nhật ký tác nghiệp phân trang keyset (`audit`,
+  `operations`, `catalog`, `containers`).
 """
 
 from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass
+from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
@@ -41,6 +45,8 @@ from mis.catalog import services as catalog_services
 from mis.common import clock
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
+from mis.common.pagination import DEFAULT_LIMIT
+from mis.common.pagination import Page
 from mis.common.permissions import allowed
 from mis.common.permissions import permissions_for
 from mis.common.roles import Role
@@ -56,6 +62,8 @@ from mis.containers.rules.visit import VisitOrdering
 from mis.gate import services as gate_services
 from mis.identity import services as identity_services
 from mis.operations import services as operations_services
+from mis.operations.rules.work_order import OrderKind
+from mis.operations.rules.work_order import TargetSource
 from mis.reporting.rules import kpi as kpi_rules
 from mis.reporting.rules import overview as overview_rules
 from mis.reporting.rules import periods as periods_rules
@@ -1136,4 +1144,143 @@ def dashboard() -> Dashboard:
         zones=overview.zones,
         simulated=simulated,
         generated_at=now,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Báo cáo KPI S2 (FR-20; story 8.3 phần A): KPI theo bộ lọc (đúng một lời gọi
+# `kpi_report`, nên khớp S1 cho cùng khoảng) và nhật ký tác nghiệp phân trang keyset.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class KpiReportPage:
+    """Dữ liệu phần KPI của màn S2: khoảng của bộ lọc, sáu KPI và cờ `simulated` của
+    `kpi_report`, giờ máy chủ lúc đọc. Tồn bãi theo block/khu là breakdown của
+    YARD_FILL (tại `end`)."""
+
+    period: periods_rules.Period
+    kpis: list[KpiResult]
+    simulated: bool
+    generated_at: datetime
+
+
+def kpi_report_page(kpi_filter: KpiFilter) -> KpiReportPage:
+    """Một lần đọc cho GET /api/reports/kpi: đúng một lời gọi `kpi_report` trong một
+    snapshot. `end` sau `clock.now()` thì khoảng KPI cắt ở `now` (như "hôm nay" của S1,
+    nên cùng ngày thì cùng số), `period` trả khoảng đã cắt. Lỗi 422 `VALIDATION_ERROR`
+    kèm `fields`: `start` không trước `now`, khoảng quá `MAX_REPORT_SPAN`, và mọi lỗi
+    của bộ lọc. Chỉ đọc."""
+    now = clock.now()
+    if problems := kpi_rules.report_problems(kpi_filter, now):
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=problems)
+    if periods_rules.is_aware(kpi_filter.end) and kpi_filter.end > now:
+        kpi_filter = replace(kpi_filter, end=now)
+    with _snapshot():
+        report = kpi_report(kpi_filter)
+    return KpiReportPage(
+        period=periods_rules.Period(kpi_filter.start, kpi_filter.end),
+        kpis=report.kpis,
+        simulated=report.simulated,
+        generated_at=now,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ReportEvent:
+    """Một dòng nhật ký tác nghiệp của S2. Không có tác nhân hay dữ liệu cá nhân.
+
+    - `order_code`/`order_kind`: lệnh gây ra thao tác (chỉ `cause = ORDER`);
+    - `src`/`dst`: mã ô `BLOCK-bay-row-tier`, không có thì None;
+    - `rtg_code`: mã thiết bị của lệnh;
+    - `suggestion_source`: nguồn ô đích của lệnh lúc ghi (mã lạ thì None);
+    - `reversed`: đã bị bù bằng hoàn tác; `simulated`: ghi trong lần nạp giả lập.
+    """
+
+    id: int
+    occurred_at: datetime
+    kind: EventKind
+    cause: EventCause
+    order_code: str | None
+    order_kind: OrderKind | None
+    container_number: str
+    src: str | None
+    dst: str | None
+    rtg_code: str | None
+    suggestion_source: TargetSource | None
+    reversed: bool
+    simulated: bool
+
+
+def _enum_or_none[E: (OrderKind, TargetSource)](
+    enum: type[E],
+    value: str | None,
+) -> E | None:
+    """Giá trị enum của mã lưu trong sổ; trống hay mã lạ thì None (sổ lưu mã thô)."""
+    if not value:
+        return None
+    try:
+        return enum(value)
+    except ValueError:
+        return None
+
+
+def report_events(
+    kpi_filter: KpiFilter,
+    *,
+    cursor: str | None = None,
+    limit: int = DEFAULT_LIMIT,
+) -> Page[ReportEvent]:
+    """Một trang nhật ký tác nghiệp cho GET /api/reports/events, trong một snapshot:
+    sự kiện vị trí (mọi `cause`, kể cả đã bị bù) của `[start, end)`, mới nhất trước
+    (`audit.services.list_position_events`).
+
+    Bộ lọc quy đổi như các KPI (`_scope`): khu và block thành tập block (sự kiện có
+    block nguồn hoặc đích trong tập), tàu thành tập lượt container của chuyến. Mã lệnh
+    qua `operations.services.order_codes`, mã RTG qua
+    `catalog.services.equipment_by_ids`: số câu SQL mỗi trang không đổi theo số dòng.
+    Giữ đúng khoảng xin (không cắt ở `now`). Bộ lọc sai (kể cả khoảng quá
+    `MAX_REPORT_SPAN`): 422 theo trường; cursor sai: 422 ở `cursor`. Chỉ đọc."""
+    if problems := kpi_rules.report_problems(kpi_filter):
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=problems)
+    with _snapshot():
+        scope = _scope(kpi_filter)
+        page = audit_services.list_position_events(
+            start=kpi_filter.start,
+            end=kpi_filter.end,
+            block_codes=scope.blocks,
+            container_ids=scope.container_ids,
+            cursor=cursor,
+            limit=limit,
+        )
+        codes = operations_services.order_codes(
+            event.order_id for event in page.items if event.order_id is not None
+        )
+        equipment = catalog_services.equipment_by_ids(
+            event.equipment_id for event in page.items if event.equipment_id is not None
+        )
+    return Page(
+        items=[
+            ReportEvent(
+                id=event.id,
+                occurred_at=event.occurred_at,
+                kind=event.kind,
+                cause=event.cause,
+                order_code=None
+                if event.order_id is None
+                else codes.get(event.order_id),
+                order_kind=_enum_or_none(OrderKind, event.order_kind),
+                container_number=event.container_number,
+                src=None if event.src is None else event.src.code,
+                dst=None if event.dst is None else event.dst.code,
+                rtg_code=None
+                if event.equipment_id is None or event.equipment_id not in equipment
+                else equipment[event.equipment_id].code,
+                suggestion_source=_enum_or_none(TargetSource, event.suggestion_source),
+                reversed=event.reversed,
+                simulated=event.simulated,
+            )
+            for event in page.items
+        ],
+        next_cursor=page.next_cursor,
     )

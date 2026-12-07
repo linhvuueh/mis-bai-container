@@ -1,24 +1,20 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useTranslation } from 'react-i18next'
 
+import { KpiReportScreen } from '@/features/kpi-report/kpi-report-screen'
+import { validateKpiReportSearch } from '@/features/kpi-report/search'
 import { guardScreen } from '@/features/shell/guard'
-import { HomeScreen } from '@/features/shell/home-screen'
+import { X1 } from '@/features/shell/x1'
 
-// S2 · Báo cáo KPI: trang giữ chỗ cho nút "Mở báo cáo" của S1 (story 8.2); story 8.3 thay route này bằng
-// màn thật. Trang con của /bao-cao (cùng vai trò, mục "Báo cáo" đang chọn); vai trò khác thấy X1.
+// S2 · Báo cáo KPI (story 8.3 phần A): mục thứ hai của nhóm "Báo cáo" (Điều độ/Quản trị, Quản lý; cấu hình ở
+// src/features/shell/screens.ts). Bộ lọc và trang nhật ký nằm trong search params, giá trị sai bị bỏ ở
+// `validateKpiReportSearch`. Vai trò khác mở thì thấy X1 "không có quyền" và màn không gọi API báo cáo.
 export const Route = createFileRoute('/bao-cao_/kpi')({
-  beforeLoad: ({ location }) => guardScreen('/bao-cao', location),
+  validateSearch: validateKpiReportSearch,
+  beforeLoad: ({ location }) => guardScreen('/bao-cao/kpi', location),
   component: function Page() {
-    const { t } = useTranslation()
     const { me, allowed } = Route.useRouteContext()
-    return (
-      <HomeScreen
-        path="/bao-cao"
-        me={me}
-        allowed={allowed}
-        heading={t('shell.screens.bao-cao-kpi')}
-        message={t('shell.kpiReportPending')}
-      />
-    )
+    const search = Route.useSearch()
+    if (!allowed) return <X1 kind="forbidden" me={me} />
+    return <KpiReportScreen me={me} search={search} />
   },
 })
