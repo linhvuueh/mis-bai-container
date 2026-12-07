@@ -1,3 +1,4 @@
+import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -30,7 +31,14 @@ export function AuthFrame({ labelledBy, children }: AuthFrameProps) {
       <div className="mx-auto box-content max-w-[560px] px-[clamp(16px,4vw,48px)] landing:max-w-page-max">
         <header className="flex h-16 items-center justify-between gap-4 landing:h-24">
           <p className="text-base leading-[1.25] font-medium">{t('app.name')}</p>
-          {/* Nút "Về trang chủ" ẩn cho tới khi có landing (Epic 9). */}
+          {/* Về landing công khai (C1, story 9.1). Link chữ màu mực, gạch chân 1px cách 3px,
+              hover và focus đậm 2px (DESIGN.md); vùng chạm cao 44px. */}
+          <Link
+            to="/"
+            className="inline-flex min-h-11 items-center body-sm font-medium text-ink underline decoration-1 underline-offset-[3px] hover:decoration-2 focus-visible:decoration-2"
+          >
+            {t('backToLanding')}
+          </Link>
         </header>
 
         <main id="noi-dung" className="pb-6 landing:pb-12">

@@ -16,8 +16,13 @@ export const THEME_STORAGE_KEY = 'mis-theme'
 const THEME_COLORS: Record<Theme, string> = { light: '#e5e5e5', dark: '#121212' }
 
 /** C2: màn đăng nhập và bước "Đặt mật khẩu mới" luôn sáng (DESIGN.md, UX-DR4). Không phân
- *  biệt hoa thường, như router khớp đường dẫn. */
+ *  biệt hoa thường, như router khớp đường dẫn. Landing (C1, `/`) không nằm ở đây: người đã đăng
+ *  nhập mở `/` được chuyển ngay sang màn của vai trò, nên landing tự ép sáng bằng
+ *  `useForceLightTheme` khi nó thật sự hiển thị. */
 const ALWAYS_LIGHT_PATH = /^\/dang-nhap(\/|$)/i
+
+/** Số bề mặt đang ép sáng (`useForceLightTheme`), tách khỏi `forceLight` của đường dẫn. */
+let lightHolds = 0
 
 function readStoredTheme(): Theme {
   try {
@@ -41,7 +46,7 @@ const listeners = new Set<() => void>()
 
 /** Áp theme đang có hiệu lực lên <html>: class, color-scheme, theme-color. */
 function paint() {
-  const theme: Theme = forceLight ? 'light' : chosen
+  const theme: Theme = forceLight || lightHolds > 0 ? 'light' : chosen
   const root = document.documentElement
   root.classList.toggle('dark', theme === 'dark')
   root.style.colorScheme = theme
@@ -85,4 +90,18 @@ export function useThemeForPath(pathname: string) {
     forceLight = ALWAYS_LIGHT_PATH.test(pathname)
     paint()
   }, [pathname])
+}
+
+/** Ép theme sáng (class `dark`, `color-scheme`, theme-color) chừng nào component còn hiển thị, rồi
+ *  trả về theme đã chọn khi gỡ. Dùng cho landing (C1, story 9.1): chỉ áp khi landing thật sự render,
+ *  nên người đã đăng nhập mở `/` (bị chuyển hướng ngay) không thấy nháy nền sáng. */
+export function useForceLightTheme() {
+  useLayoutEffect(() => {
+    lightHolds += 1
+    paint()
+    return () => {
+      lightHolds -= 1
+      paint()
+    }
+  }, [])
 }

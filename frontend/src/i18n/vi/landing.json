@@ -1,0 +1,97 @@
+{
+  "pageTitle": "Giới thiệu",
+  "nav": {
+    "label": "Mục chính",
+    "footerLabel": "Cuối trang",
+    "bai": "Bãi",
+    "quyTrinh": "Quy trình",
+    "nhatKy": "Nhật ký",
+    "login": "Đăng nhập"
+  },
+  "steps": {
+    "label": "Các cảnh"
+  },
+  "scene0": {
+    "step": "Bãi",
+    "title": "Khóa đủ bốn góc mới nhấc",
+    "subline": "Đủ tám ràng buộc mới có lệnh. Ai duyệt, lúc nào, đều được ghi.",
+    "primary": "Đăng nhập",
+    "secondary": "Xem quy trình xuất hàng",
+    "port": {
+      "tag": "Bãi tham chiếu",
+      "title": "Tân Cảng – Cái Mép Thị Vải",
+      "body": "Hệ thống dựng theo bố cục bãi thật của cảng này (viết tắt TCTT). Mỗi ô là chỗ đặt đúng một container 20 ft.",
+      "factsLabel": "Quy mô bãi tham chiếu",
+      "blocksLabel": "Block",
+      "blocksValue": "24 · F1–F12, H1–H12",
+      "slotsPerBlockLabel": "Ô mỗi block",
+      "slotsPerBlockValue": "6 hàng × 75 bay × 4 tầng",
+      "slotsLabel": "Tổng số ô",
+      "slotsValue": "43.200",
+      "stsLabel": "Cẩu bờ (STS)",
+      "stsValue": "7 · 2 bến"
+    }
+  },
+  "scene1": {
+    "step": "Đăng ký trước",
+    "title": "Đăng ký trước khi xe chạy",
+    "body": "Doanh nghiệp vận tải nhập số container, booking và VGM (khối lượng toàn bộ đã xác minh của container) trên cổng khách hàng. Sai chữ số kiểm tra thì hệ thống báo ngay tại bàn, không đợi xe tới cổng mới phát hiện."
+  },
+  "scene2": {
+    "step": "Qua cổng",
+    "title": "Tới cổng, đối chiếu xong là vào",
+    "body": "Nhân viên cổng (GATE) nhập mã lượt, đối chiếu số container và seal, chụp ảnh container. Seal lệch hồ sơ thì màn hình cảnh báo, gỡ phải ghi lý do. Xác nhận gate-in (cho xe vào cổng) xong, màn hình hiện ngay block và bay để báo tài xế."
+  },
+  "scene3": {
+    "step": "Chọn ô",
+    "title": "Ô nào cũng phải qua tám ràng buộc",
+    "body": "Trước khi gợi ý một ô, hệ thống kiểm đủ tám ràng buộc cứng. Reefer (container lạnh) cần ổ cắm điện, DG (hàng nguy hiểm) chỉ vào khu DG, không ô nào nhận container lơ lửng. Ô nào trượt một ràng buộc thì bị loại, kèm mã lý do."
+  },
+  "scene4": {
+    "step": "Hạ bãi",
+    "title": "Hạ đúng ô, ghi ngay một dòng",
+    "body": "Lệnh hạ bãi tới màn hình cabin của RTG (cẩu khung bánh lốp). Lái RTG đặt container vào ô F5-31-2-3 rồi bấm Hoàn thành. Sơ đồ bãi cập nhật trong vài giây, nhật ký có thêm một dòng không ai sửa được."
+  },
+  "scene5": {
+    "step": "Bị giữ",
+    "title": "Chưa thông quan thì chưa lên tàu",
+    "body": "Trước khi lập kế hoạch xếp tàu, hệ thống kiểm từng container của chuyến. Container nào thiếu điều kiện bị giữ lại, kèm lý do, cho tới khi được gỡ. Gỡ cờ hải quan phải ghi lý do, kèm tên người gỡ."
+  },
+  "scene6": {
+    "step": "Xếp tàu",
+    "title": "Duyệt một lần cho cả 42 lệnh",
+    "body": "Kế hoạch xếp chuyến Sông Hậu 2611W có 42 lệnh: 36 theo gợi ý của MIP (bộ tối ưu xếp ô), 3 theo luật dự phòng, 3 do điều độ sửa tay. Sửa dòng nào cũng phải ghi lý do, rồi duyệt cả lô. Lệnh tới cabin RTG theo thứ tự xếp tàu."
+  },
+  "scene7": {
+    "step": "Nhật ký",
+    "title": "Một container, mười dòng nhật ký",
+    "body": "Ai làm, lúc nào, ở đâu, vì sao sửa: đủ để trả lời khi có người hỏi. Từ lúc đăng ký ở văn phòng tới khi container lên tàu, mỗi bước để lại một dòng. Nhật ký chỉ ghi thêm, không ai xóa được.",
+    "logLabel": "Nhật ký của container TCXU 075954 3",
+    "log": [
+      { "time": "14/11 15:10", "text": "Milu đăng ký hạ hàng xuất · LX-0457" },
+      { "time": "14/11 16:02", "text": "Miko duyệt giao dịch LX-0457" },
+      { "time": "15/11 10:38", "text": "Miko xác nhận gate-in · làn IN 3 · 2 ảnh" },
+      { "time": "15/11 10:38", "text": "Gợi ý F5-31-2-3 · nguồn MIP · đủ 8 ràng buộc" },
+      { "time": "15/11 10:42", "text": "Milo hoàn thành hạ bãi · RTG-07" },
+      { "time": "15/11 10:55", "text": "Giữ container · cờ hải quan chưa đủ" },
+      { "time": "15/11 11:20", "text": "Miko cập nhật cờ hải quan: Đủ · có lý do" },
+      { "time": "15/11 11:32", "text": "Misu duyệt kế hoạch xếp 2611W" },
+      { "time": "15/11 11:47", "text": "Milo hoàn thành lệnh xếp tàu L-1207" },
+      { "time": "15/11 12:05", "text": "Kế hoạch 2611W: 42/42 lệnh xong" }
+    ]
+  },
+  "entry": {
+    "title": "Vào hệ thống",
+    "customer": {
+      "title": "Doanh nghiệp vận tải",
+      "body": "Đăng ký hạ hàng, lấy hàng trước khi xe chạy. Theo dõi lượt xe và block, bay mà xe cần tới.",
+      "action": "Đăng nhập cổng khách hàng",
+      "note": "Tài khoản do cảng cấp cho từng doanh nghiệp."
+    },
+    "staff": {
+      "title": "Nhân viên cảng",
+      "body": "GATE, lái RTG, điều độ và quản lý. Mỗi người thấy đúng phần việc theo vai trò của mình.",
+      "action": "Đăng nhập nội bộ"
+    }
+  }
+}

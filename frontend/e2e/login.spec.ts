@@ -305,16 +305,16 @@ test('đã đăng nhập ở tab khác thì gửi form C2 vào thẳng màn đ�
   await expect(page).toHaveURL(directHome(page))
 })
 
-test('máy chủ không trả lời: trang gốc về C2, X1 bản chưa đăng nhập, gửi form báo lỗi mạng', async ({
+test('máy chủ không trả lời: trang gốc vẫn hiện landing, X1 bản chưa đăng nhập, gửi form báo lỗi mạng', async ({
   page,
 }) => {
   // Chặn mọi API, cả GET /api/me trong beforeLoad của / và /dang-nhap.
   await page.route('**/api/**', (route) => route.abort())
+  // Story 9.1: getMe lỗi thì / hiện landing, không báo lỗi.
   await page.goto('/')
-  await expect(page).toHaveURL(/\/dang-nhap$/)
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
-    common.login.entry['noi-bo'].heading,
-  )
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.locator('#dang-nhap')).toBeAttached()
+  await expect(page.getByRole('alert')).toHaveCount(0)
   await page.goto('/khong-co')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.x1.notFound.heading)
   await expect(page.getByRole('link', { name: common.x1.toLogin })).toBeVisible()

@@ -85,6 +85,11 @@
   --c-focus: var(--c-ink); /* vòng focus trên nền sáng */
   /* Lớp phủ sau dialog: đen 50% ở cả hai theme (DESIGN.md Elevation) */
   --c-overlay: rgb(0 0 0 / 0.5);
+  /* Khối "Vào hệ thống" của landing (DESIGN.md card-inverted, chỉ landing): chữ phụ slate-dark trên
+     nền mực, thẻ lối vào kính mờ rgba(40,40,40,.66) với viền trong trắng 9% (Elevation). */
+  --c-inverted-meta: #b3b3b3;
+  --c-entry-glass: rgb(40 40 40 / 0.66);
+  --c-entry-edge: rgb(255 255 255 / 0.09);
 }
 
 .dark {
@@ -252,6 +257,9 @@
   --color-primary-hover: var(--c-primary-hover);
   --color-overlay: var(--c-overlay);
   --color-voltage: var(--c-voltage);
+  --color-inverted-meta: var(--c-inverted-meta);
+  --color-entry-glass: var(--c-entry-glass);
+  --color-entry-edge: var(--c-entry-edge);
   --color-cargo-dg: var(--c-cargo-dg);
   --color-cargo-dg-mark: var(--c-cargo-dg-mark);
   --color-cargo-dg-edge: var(--c-cargo-dg-edge);
@@ -308,6 +316,21 @@
    Class chữ theo DESIGN.md typography. Line-height theo luật tiếng Việt: tiêu đề
    ≥ 1,2; thân ≥ 1,5; không chữ nào dưới 13px.
    --------------------------------------------------------------------------------- */
+/* h1 landing và tiêu đề khối "Vào hệ thống" (DESIGN.md display): Anton, chữ thường câu,
+   line-height 1,2 (sàn tiếng Việt). Dưới 900px clamp(44px, 12.5vw, 72px). */
+@utility display {
+  font-family: var(--font-display);
+  font-size: clamp(44px, 12.5vw, 72px);
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+
+  @variant landing {
+    font-size: clamp(56px, 8vw, 124px);
+  }
+}
+
 @utility display-section {
   font-family: var(--font-display);
   font-size: clamp(30px, 8.5vw, 44px);

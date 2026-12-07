@@ -4,6 +4,7 @@
     "documentTitle": "{{page}} · Điều phối bãi container"
   },
   "skipToContent": "Bỏ qua tới nội dung",
+  "backToLanding": "Về trang giới thiệu",
   "form": {
     "required": "(bắt buộc)",
     "show": "Hiện",
