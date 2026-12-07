@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING
 from django.conf import settings
 from django.contrib.auth import logout
 from django.http import JsonResponse
-from django.utils import timezone
 
+from mis.common import clock
 from mis.common import services
 from mis.common.errors import ERROR_STATUS
 from mis.common.errors import ErrorCode
@@ -90,7 +90,7 @@ class SessionActivityMiddleware:
             and settings.SESSION_COOKIE_NAME in request.COOKIES
             and request.user.is_authenticated
         ):
-            now = timezone.now()
+            now = clock.now()
             if services.is_expired(request.session, now):
                 logout(request)
                 mark_session_expired(request)

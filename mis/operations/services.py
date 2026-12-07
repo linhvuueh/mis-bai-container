@@ -153,7 +153,6 @@ from django.db import transaction
 from django.db.models import Count
 from django.db.models import Max
 from django.db.models import Q
-from django.utils import timezone
 
 from mis.audit import services as audit_services
 from mis.audit.rules.events import EventCause
@@ -162,6 +161,7 @@ from mis.audit.rules.events import YardExit
 from mis.catalog import services as catalog_services
 from mis.catalog.rules import equipment as equipment_rules
 from mis.catalog.rules import vessel_visit as visit_rules
+from mis.common import clock
 from mis.common import services as common_services
 from mis.common.actors import SYSTEM
 from mis.common.actors import ActorKind
@@ -641,7 +641,7 @@ def list_vessel_visits(
     return catalog_services.list_vessel_visits(
         limit=limit,
         offset=offset,
-        cutoff_after=timezone.now() if open_only else None,
+        cutoff_after=clock.now() if open_only else None,
     )
 
 
@@ -1049,7 +1049,7 @@ class CurrentShift:
 
 def _current_key(now: datetime | None = None) -> shift_rules.ShiftKey:
     """Ca hiện tại theo giờ máy chủ (hoặc `now`)."""
-    moment = now if now is not None else timezone.now()
+    moment = now if now is not None else clock.now()
     return shift_rules.current_shift(moment, common_services.shift_clock())
 
 
@@ -1131,7 +1131,7 @@ def list_shift_assignments(
 
     Phạm vi "(r)" của Lái RTG: chỉ phân công của chính mình, bất kể `user_id` gửi lên.
     """
-    now = timezone.now()
+    now = clock.now()
     if _is_rtg_operator(actor):
         user_id = actor.id
     if from_date is None:
@@ -1210,7 +1210,7 @@ def assign_shift_core(
     Bị từ chối thì không ghi gì.
     """
     require_transaction()
-    now = timezone.now()
+    now = clock.now()
     user = identity_services.user_brief(new.user_id)
     rtg_id = catalog_services.find_equipment_id(new.rtg_code)
     rtg = (
@@ -1306,7 +1306,7 @@ def remove_shift_assignment_core(
     if shift_rules.has_ended(
         row.date,
         shift,
-        timezone.now(),
+        clock.now(),
         common_services.shift_clock(),
     ):
         raise DomainError(
@@ -1516,7 +1516,7 @@ def _audit_state(order: WorkOrder) -> dict[str, object]:
 
 
 def _save(order: WorkOrder, *fields: str) -> None:
-    order.updated_at = timezone.now()
+    order.updated_at = clock.now()
     order.save(update_fields=[*fields, "updated_at"])
 
 
@@ -2388,7 +2388,7 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     fields = ["status", "suspended_from", "version"]
     if start:
         order.started_by_id = actor.id if actor.kind is ActorKind.USER else None
-        order.started_at = timezone.now()
+        order.started_at = clock.now()
         fields += ["started_by", "started_at"]
     _save(order, *fields)
     ended = to in order_rules.TERMINAL
@@ -3761,7 +3761,7 @@ def _sorted_active() -> tuple[dict[int, WorkOrder], list[queue_rules.QueueEntry]
     }
     entries = queue_rules.order_queue(
         _queue_items(list(orders.values())),
-        now=timezone.now(),
+        now=clock.now(),
         cutoff_hours=settings.MIS_LOAD_PRIORITY_CUTOFF_HOURS,
         tz=common_services.shift_clock().tz,
     )
@@ -4580,7 +4580,7 @@ def _record_target_change(
         CHANGE_FROM: known,
         CHANGE_BY_ID: actor.id if actor.kind is ActorKind.USER else None,
         CHANGE_BY_NAME: _actor_name(actor),
-        CHANGE_AT: timezone.now().isoformat(),
+        CHANGE_AT: clock.now().isoformat(),
     }
     return True
 
@@ -6868,7 +6868,7 @@ def finish_import_plan_core(actor: Actor, *, import_id: int, reason: str) -> Non
         )
         WorkOrder.objects.filter(pk__in=[order.pk for order in discharge]).update(
             current_job_id=job.id,
-            updated_at=timezone.now(),
+            updated_at=clock.now(),
         )
         plan.current_job_id = job.id
     else:
@@ -6877,7 +6877,7 @@ def finish_import_plan_core(actor: Actor, *, import_id: int, reason: str) -> Non
         if error := plan_rules.plan_transition_error(status, target):
             raise DomainError(ErrorCode.INVALID_TRANSITION, error)
         plan.status = target.value
-    plan.updated_at = timezone.now()
+    plan.updated_at = clock.now()
     plan.save(update_fields=["status", "current_job_id", "updated_at"])
     after: dict[str, object] = {
         AUDIT_IMPORT_ID: import_id,
@@ -7357,7 +7357,7 @@ def _finish_plan(
     if error := plan_rules.plan_transition_error(current, target):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     plan.status = target.value
-    plan.updated_at = timezone.now()
+    plan.updated_at = clock.now()
     plan.save(update_fields=["status", "updated_at"])
     audit_services.record(
         SYSTEM,
@@ -8122,7 +8122,7 @@ def retarget_plan_item_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng t�
         clear_plan_block=True,
     )
     final = WorkOrder.objects.get(pk=order.pk)
-    plan.updated_at = timezone.now()
+    plan.updated_at = clock.now()
     plan.save(update_fields=["updated_at"])
     [item] = _plan_items([final])
     return item
@@ -8235,7 +8235,7 @@ def recompute_plan_core(
     )
     WorkOrder.objects.filter(pk__in=row_ids).update(
         current_job_id=job.id,
-        updated_at=timezone.now(),
+        updated_at=clock.now(),
     )
     for order, before in befores:
         _record_plan_target(
@@ -8248,7 +8248,7 @@ def recompute_plan_core(
         )
     plan.status = target.value
     plan.current_job_id = job.id
-    plan.updated_at = timezone.now()
+    plan.updated_at = clock.now()
     plan.save(update_fields=["status", "current_job_id", "updated_at"])
     audit_services.record(
         actor,
@@ -8319,7 +8319,7 @@ def _cancel_plan(actor: Actor, plan: VesselPlan, reason: str) -> int:
     target = plan_rules.PlanStatus.CANCELLED
     cancelled = _cancel_plan_orders(actor, plan, reason)
     plan.status = target.value
-    plan.updated_at = timezone.now()
+    plan.updated_at = clock.now()
     plan.save(update_fields=["status", "updated_at"])
     audit_services.record(
         actor,
@@ -8654,7 +8654,7 @@ def _release_plan_rows(  # noqa: PLR0913, PLR0917 (bước chung của hai lõi 
         else status
     )
     plan.status = final.value
-    plan.updated_at = timezone.now()
+    plan.updated_at = clock.now()
     plan.save(update_fields=["status", "updated_at"])
     audit_services.record(
         actor,
@@ -8981,7 +8981,7 @@ def _spawn_replacement(actor: Actor, plan: VesselPlan) -> VesselPlan | None:
         )
         WorkOrder.objects.filter(pk__in=[row.pk for row in discharge]).update(
             current_job_id=job.id,
-            updated_at=timezone.now(),
+            updated_at=clock.now(),
         )
         replacement.current_job_id = job.id
         replacement.save(update_fields=["current_job_id"])
@@ -9027,10 +9027,10 @@ def _restart_plan_job(actor: Actor, plan: VesselPlan) -> None:
     )
     WorkOrder.objects.filter(pk__in=[order.pk for order in rows]).update(
         current_job_id=job.id,
-        updated_at=timezone.now(),
+        updated_at=clock.now(),
     )
     plan.current_job_id = job.id
-    plan.updated_at = timezone.now()
+    plan.updated_at = clock.now()
     plan.save(update_fields=["current_job_id", "updated_at"])
     audit_services.record(
         actor,
@@ -9131,7 +9131,7 @@ def _fail_replacement(
     _cancel_plan_orders(SYSTEM, plan, REPLACEMENT_NO_RESULT)
     plan.status = target.value
     plan.failure = failure
-    plan.updated_at = timezone.now()
+    plan.updated_at = clock.now()
     plan.save(update_fields=["status", "failure", "updated_at"])
     audit_services.record(
         SYSTEM,
@@ -9480,7 +9480,7 @@ def _approve_replacement(actor: Actor, seen: VesselPlan) -> PlanApproval:  # noq
             continue
         WorkOrder.objects.filter(pk=current.pk).update(
             vessel_plan_id=plan.pk,
-            updated_at=timezone.now(),
+            updated_at=clock.now(),
         )
         VesselListItem.objects.filter(work_order_id=current.pk).update(plan_id=plan.pk)
         moved.append(current.code)
@@ -9518,7 +9518,7 @@ def _approve_replacement(actor: Actor, seen: VesselPlan) -> PlanApproval:  # noq
         elif current.kind == order_rules.OrderKind.LOAD.value:
             _attach_replacement_load(current.pk)
     old_plan.status = plan_rules.PlanStatus.SUPERSEDED.value
-    old_plan.updated_at = timezone.now()
+    old_plan.updated_at = clock.now()
     old_plan.save(update_fields=["status", "updated_at"])
     superseded_after: dict[str, object] = {
         "status": plan_rules.PlanStatus.SUPERSEDED.value,
@@ -9777,7 +9777,7 @@ def cancel_vessel_visit_core(
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     cancelled = _cancel_visit_plans(actor, plans, clean)
     voided, kept = _void_expected_visits(actor, expected, clean)
-    at = timezone.now()
+    at = clock.now()
     catalog_services.mark_vessel_visit_cancelled_core(visit, at)
     audit_services.record(
         actor,

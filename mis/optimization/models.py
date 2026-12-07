@@ -37,7 +37,7 @@ def _choices(values: tuple[str, ...]) -> list[tuple[str, str]]:
 
 
 def _now() -> Func:
-    return Func(function="now", output_field=DateTimeField())
+    return Func(function="mis_now", output_field=DateTimeField())
 
 
 class OptimizationJob(Model):

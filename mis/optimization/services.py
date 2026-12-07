@@ -12,7 +12,7 @@ Job (`OptimizationJob`, luật ở `rules/job.py`):
   3.4 (`rules/snapshot.py`), `created_at` là giờ CSDL, hạn = tạo + setting
   `MIS_JOB_DEADLINE_*_SECONDS` theo loại.
 - `claim_job_core`, `submit_result_core`, `fail_job_core`, `expire_job_core`: khóa dòng
-  job `FOR UPDATE`, đọc giờ CSDL (`statement_timestamp()`) ngay sau khi có khóa, hỏi
+  job `FOR UPDATE`, đọc giờ CSDL (`mis_statement_now()`) ngay sau khi có khóa, hỏi
   `rules.job` trạng thái mới rồi ghi. Muộn thì job thành `EXPIRED` và `JobState.late`
   là True (ghi thành công, không ném lỗi, để trạng thái `EXPIRED` được lưu). Từ chối
   là `DomainError`, không ghi gì: job không có `NOT_FOUND`; sai token
@@ -152,17 +152,18 @@ class Suggestion:
 
 
 def _db_now() -> datetime:
-    """Giờ CSDL lúc câu lệnh chạy (`statement_timestamp()`): gọi sau khi đã có khóa
-    dòng thì là giờ trong khóa (khác `now()`, giờ bắt đầu transaction)."""
+    """Giờ CSDL lúc câu lệnh chạy (`mis_statement_now()`, đồng hồ hệ thống AD-10): gọi
+    sau khi đã có khóa dòng thì là giờ trong khóa (khác `mis_now()`, giờ bắt đầu
+    transaction)."""
     with connection.cursor() as cursor:
-        cursor.execute("SELECT statement_timestamp()")
+        cursor.execute("SELECT mis_statement_now()")
         (now,) = cursor.fetchone()
     return now
 
 
 def _statement_now() -> Func:
-    """`statement_timestamp()` trong một bộ lọc: cùng đồng hồ với `_db_now()`."""
-    return Func(function="statement_timestamp", output_field=DateTimeField())
+    """`mis_statement_now()` trong một bộ lọc: cùng đồng hồ với `_db_now()`."""
+    return Func(function="mis_statement_now", output_field=DateTimeField())
 
 
 def _state(job: OptimizationJob, *, late: bool = False) -> JobState:

@@ -156,7 +156,7 @@ class Container(Model):
     line = CharField("Hãng tàu", max_length=LINE_MAX_LENGTH, blank=True, default="")
     created_at = DateTimeField(
         "Thời điểm tạo",
-        db_default=Func(function="now", output_field=DateTimeField()),
+        db_default=Func(function="mis_now", output_field=DateTimeField()),
     )
 
     class Meta:
@@ -251,7 +251,7 @@ class Alert(Model):
     data = JSONField("Dữ kiện", default=dict, blank=True)
     opened_at = DateTimeField(
         "Thời điểm mở",
-        db_default=Func(function="now", output_field=DateTimeField()),
+        db_default=Func(function="mis_now", output_field=DateTimeField()),
     )
     # Gỡ cảnh báo: để dành Epic 3.
     resolved_at = DateTimeField("Thời điểm gỡ", null=True, blank=True)

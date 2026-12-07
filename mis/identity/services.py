@@ -24,9 +24,9 @@ from django.core.cache import cache
 from django.db import IntegrityError
 from django.db import transaction
 from django.db.models import Q
-from django.utils import timezone
 
 from mis.audit import services as audit_services
+from mis.common import clock
 from mis.common import services as common_services
 from mis.common.actors import user_actor
 from mis.common.entrypoint import entrypoint
@@ -1217,7 +1217,7 @@ def revoke_api_key_core(actor: Actor, key_id: int) -> ApiKeyView:
             ErrorCode.INVALID_TRANSITION,
             message=api_key_rules.already_revoked_message(api_key.prefix),
         )
-    api_key.revoked_at = timezone.now()
+    api_key.revoked_at = clock.now()
     api_key.revoked_by_id = actor.id
     api_key.save(update_fields=["revoked_at", "revoked_by"])
     audit_services.record(
@@ -1265,7 +1265,7 @@ def resolve_api_key(raw: str) -> ResolvedApiKey | None:
     # Key có 256 bit ngẫu nhiên: tra thẳng digest của nó (có index), không cần so chậm.
     if row is None or row["revoked_at"] is not None:
         return None
-    now = timezone.now()
+    now = clock.now()
     stale_before = now - API_KEY_LAST_USED_INTERVAL
     last_used_at = row["last_used_at"]
     if last_used_at is None or last_used_at < stale_before:

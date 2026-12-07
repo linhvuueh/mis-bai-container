@@ -29,14 +29,31 @@ from mis.common.actors import ActorKind
 from mis.common.slots import SlotFields
 
 
+def _simulated_field() -> models.BooleanField:
+    """Cột `simulated` của hai sổ: CSDL điền bằng `mis_simulated()` lúc INSERT (đúng khi
+    phiên đang đặt đồng hồ mô phỏng `mis.sim_now`, `mis/common/clock.py`). Không sửa
+    được trên form admin; `audit.services` không truyền giá trị này."""
+    return models.BooleanField(
+        "Dữ liệu giả lập",
+        db_default=models.Func(
+            function="mis_simulated",
+            output_field=models.BooleanField(),
+        ),
+        editable=False,
+    )
+
+
 class AuditEntry(models.Model):
-    # `now()` của PostgreSQL (AD-10): thời điểm bắt đầu transaction ghi, nên mọi bản
-    # ghi của một lời gọi @entrypoint cùng thời điểm. Không dùng `Now()` của Django:
-    # trên PostgreSQL nó là STATEMENT_TIMESTAMP().
+    # Đồng hồ hệ thống `mis_now()` (AD-10, `mis/common/clock.py`): ngoài mô phỏng là
+    # thời điểm bắt đầu transaction ghi, nên mọi bản ghi của một lời gọi @entrypoint
+    # cùng thời điểm. Không dùng giờ câu lệnh (`mis_statement_now()`).
     occurred_at = models.DateTimeField(
         "Thời điểm",
-        db_default=models.Func(function="now", output_field=models.DateTimeField()),
+        db_default=models.Func(function="mis_now", output_field=models.DateTimeField()),
     )
+    # Ghi khi đồng hồ mô phỏng đang bật (story 8.7). CSDL tự điền bằng
+    # `mis_simulated()`, cùng nguồn với `occurred_at`; code Python không gán.
+    simulated = _simulated_field()
 
     # Tác nhân (AD-28). `actor_label`: tên đăng nhập lúc ghi, SYSTEM là "Hệ thống".
     actor_kind = models.CharField(
@@ -153,14 +170,16 @@ class OperationEvent(models.Model):
     Chuỗi trống ("") là không có giá trị.
 
     Gộp sự kiện theo `id` tăng dần ra tập claim `OCCUPIED` hiện có
-    (`yard.rules.replay.occupancy`). `occurred_at` là `now()` của PostgreSQL: lúc
+    (`yard.rules.replay.occupancy`). `occurred_at` là `mis_now()` (AD-10): lúc
     transaction ghi bắt đầu, nên chỉ để hiển thị và lọc, không dùng để sắp khi gộp.
     """
 
     occurred_at = models.DateTimeField(
         "Thời điểm",
-        db_default=models.Func(function="now", output_field=models.DateTimeField()),
+        db_default=models.Func(function="mis_now", output_field=models.DateTimeField()),
     )
+    # Như `AuditEntry.simulated`.
+    simulated = _simulated_field()
     kind = models.CharField(
         "Loại thao tác",
         max_length=8,

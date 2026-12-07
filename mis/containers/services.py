@@ -66,12 +66,12 @@ from django.db.models import OuterRef
 from django.db.models import Q
 from django.db.models import Subquery
 from django.db.models.functions import Coalesce
-from django.utils import timezone
 
 from mis.audit import services as audit_services
 from mis.catalog import services as catalog_services
 from mis.catalog.rules.layout import BlockDirection
 from mis.catalog.rules.vessel_visit import visit_code
+from mis.common import clock
 from mis.common.entrypoint import require_transaction
 from mis.common.entrypoint import sqlstate
 from mis.common.errors import DomainError
@@ -469,7 +469,7 @@ def resolve_alert(
     """
     alert = lock_open_alert(alert_id, container_id)
     alert.status = AlertStatus.RESOLVED.value
-    alert.resolved_at = timezone.now()
+    alert.resolved_at = clock.now()
     alert.resolved_by_id = by
     alert.resolve_reason = reason
     alert.save(

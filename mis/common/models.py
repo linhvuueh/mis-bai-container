@@ -12,6 +12,9 @@ của tiến trình worker. Chỉ `mis/common/tasks.py` (xếp việc, báo ti�
 
 `ImportCommitBatch` (AD-20, story 2.11 phần B): đánh dấu `committed_at` của từng lô của
 một lần import ghi theo lô. Chỉ `mis/common/imports/pipeline.py` ghi bảng này.
+
+`SimulationRun` (story 8.7 phần A): một lần nạp lịch sử giả lập. Chỉ
+`common.services.record_simulation_run_core` ghi bảng này.
 """
 
 from django.db import models
@@ -35,12 +38,12 @@ class IdempotencyRecord(models.Model):
         blank=True,
     )
     response_body = models.JSONField("Body đã lưu", null=True, blank=True)
-    # `now()` của PostgreSQL: lúc transaction giành key bắt đầu. Quá 24 giờ thì coi như
-    # không có (kiểm lúc đọc); `worker-tasks` xóa bản ghi quá hạn
-    # (`mis/common/worker.py`, `purge_expired`).
+    # Đồng hồ hệ thống `mis_now()` (AD-10, `mis/common/clock.py`): lúc transaction giành
+    # key bắt đầu. Quá 24 giờ thì coi như không có (kiểm lúc đọc); `worker-tasks` xóa
+    # bản ghi quá hạn (`mis/common/worker.py`, `purge_expired`).
     created_at = models.DateTimeField(
         "Thời điểm tạo",
-        db_default=models.Func(function="now", output_field=models.DateTimeField()),
+        db_default=models.Func(function="mis_now", output_field=models.DateTimeField()),
     )
 
     class Meta:
@@ -66,7 +69,9 @@ KIND_MAX_LENGTH = 64
 WORKER_ID_MAX_LENGTH = 255
 WORKER_NAME_MAX_LENGTH = 64
 
-_DB_NOW = models.Func(function="now", output_field=models.DateTimeField())
+# Đồng hồ hệ thống (AD-10, `mis/common/clock.py`): ngoài mô phỏng là `now()` của
+# PostgreSQL, lúc transaction bắt đầu.
+_DB_NOW = models.Func(function="mis_now", output_field=models.DateTimeField())
 
 
 class BackgroundTask(models.Model):
@@ -121,7 +126,7 @@ class BackgroundTask(models.Model):
     )
     # Hạn giữ task của worker, theo giờ CSDL; thread nhịp của worker gia hạn liên tục.
     lease_until = models.DateTimeField("Hạn giữ", null=True, blank=True)
-    # Các mốc theo `now()` của PostgreSQL.
+    # Các mốc theo đồng hồ hệ thống của CSDL (`mis_now()`, `mis_statement_now()`).
     created_at = models.DateTimeField("Thời điểm xếp việc", db_default=_DB_NOW)
     started_at = models.DateTimeField("Thời điểm bắt đầu", null=True, blank=True)
     finished_at = models.DateTimeField("Thời điểm xong", null=True, blank=True)
@@ -168,7 +173,7 @@ class ImportCommitBatch(models.Model):
     batch_no = models.PositiveIntegerField("Số lô")
     # Kết quả từng dòng của lô (cùng dạng `commit_rows` của GET /api/imports/{id}).
     rows = models.JSONField("Kết quả từng dòng", default=list)
-    # `now()` của PostgreSQL: lúc transaction của lô bắt đầu.
+    # `mis_now()`: lúc transaction của lô bắt đầu.
     committed_at = models.DateTimeField("Thời điểm ghi", db_default=_DB_NOW)
 
     class Meta:
@@ -197,7 +202,7 @@ class WorkerHeartbeat(models.Model):
     )
     # Tên worker, vd. worker-tasks (một mục của `MIS_EXPECTED_WORKERS`).
     name = models.CharField("Tên worker", max_length=WORKER_NAME_MAX_LENGTH)
-    # `now()` của PostgreSQL lúc ghi nhịp cuối.
+    # `mis_statement_now()` lúc ghi nhịp cuối.
     beat_at = models.DateTimeField("Nhịp cuối")
 
     class Meta:
@@ -209,3 +214,45 @@ class WorkerHeartbeat(models.Model):
 
     def __str__(self) -> str:
         return f"{self.instance} {self.beat_at}"
+
+
+class SimulationRun(models.Model):
+    """Một lần nạp lịch sử giả lập (story 8.7): khoảng giờ mô phỏng `[started_at,
+    ended_at)` mà lệnh nạp đã chạy luồng nghiệp vụ qua.
+
+    Hai sổ của `audit` có cột `simulated` riêng; các bảng khác (TruckVisit, WorkOrder…)
+    không có, nên báo cáo dùng các khoảng này (`common.services.simulation_windows`) để
+    biết một khoảng xem có chạm dữ liệu giả lập không.
+    """
+
+    # Khoảng giờ mô phỏng, nửa mở `[started_at, ended_at)`.
+    started_at = models.DateTimeField("Đầu khoảng giả lập")
+    ended_at = models.DateTimeField("Cuối khoảng giả lập (không gồm)")
+    # Tham số của lệnh nạp: số ngày lịch sử và hệ số quy mô.
+    days = models.PositiveIntegerField("Số ngày")
+    scale = models.FloatField("Quy mô")
+    # Giờ thật lúc chạy lệnh (giờ bắt đầu transaction của PostgreSQL), cố ý không theo
+    # đồng hồ mô phỏng `mis_now()`. Dòng `function=` dưới đây là chỗ duy nhất được
+    # miễn trong test chặn hồi quy (`common/tests/test_clock.py`).
+    created_at = models.DateTimeField(
+        "Thời điểm chạy",
+        db_default=models.Func(
+            function="transaction_timestamp",
+            output_field=models.DateTimeField(),
+        ),
+    )
+    # Tóm tắt kết quả của lệnh nạp (số lượt, số lệnh…), JSON.
+    summary = models.JSONField("Tóm tắt", default=dict)
+
+    class Meta:
+        verbose_name = "Lần nạp lịch sử giả lập"
+        verbose_name_plural = "Lần nạp lịch sử giả lập"
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(started_at__lt=models.F("ended_at")),
+                name="common_simulation_run_window_valid",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Giả lập {self.started_at:%Y-%m-%d} - {self.ended_at:%Y-%m-%d}"

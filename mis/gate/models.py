@@ -61,7 +61,7 @@ DECISION_MATCHES_STATUS = "gate_gatetransaction_decision_matches_status"
 
 
 def _now() -> Func:
-    return Func(function="now", output_field=DateTimeField())
+    return Func(function="mis_now", output_field=DateTimeField())
 
 
 class GateTransaction(Model):

@@ -13,8 +13,8 @@ Lệnh `manage.py worker_tasks` gọi `run()`. Mỗi vòng:
 Song song, thread nhịp (`Pulse`) mỗi `MIS_WORKER_HEARTBEAT_SECONDS` ghi heartbeat và gia
 hạn lease của task đang chạy (`beat`), nên lease chỉ hết khi tiến trình chết hoặc treo.
 
-Mọi mốc thời gian so với lease dùng giờ của CSDL (`Now()` của Django, tức
-`statement_timestamp()` của PostgreSQL), không dùng đồng hồ của máy chạy worker.
+Mọi mốc thời gian so với lease dùng giờ câu lệnh của CSDL (`mis_statement_now()`, đồng
+hồ hệ thống AD-10, `mis/common/clock.py`), không dùng đồng hồ của máy chạy worker.
 Mỗi bước ghi là một vỏ `@entrypoint` (worker là một lớp gọi như `api`).
 """
 
@@ -40,7 +40,6 @@ from django.core.files.storage import storages
 from django.db import connection
 from django.db import models
 from django.db import transaction
-from django.db.models.functions import Now
 
 from mis.common import purges
 from mis.common import tasks
@@ -70,10 +69,18 @@ PRIVATE_STORAGE = "private"
 TASK_FILE_PURGE_BATCH = 500
 
 
+def _db_now() -> models.Func:
+    """Giờ câu lệnh của CSDL theo đồng hồ hệ thống (`mis_statement_now()`)."""
+    return models.Func(
+        function="mis_statement_now",
+        output_field=models.DateTimeField(),
+    )
+
+
 def _db_now_plus(delta: timedelta) -> models.Expression:
-    """`now()` của CSDL cộng `delta` (âm thì trừ)."""
+    """Giờ câu lệnh của CSDL (`_db_now()`) cộng `delta` (âm thì trừ)."""
     return models.ExpressionWrapper(
-        Now() + models.Value(delta),
+        _db_now() + models.Value(delta),
         output_field=models.DateTimeField(),
     )
 
@@ -144,7 +151,7 @@ def claim_next(worker_id: str) -> ClaimedTask | None:
         status=TaskStatus.RUNNING,
         worker_id=worker_id,
         lease_until=_db_now_plus(_lease()),
-        started_at=Now(),
+        started_at=_db_now(),
     )
     return ClaimedTask(
         id=task.pk,
@@ -162,7 +169,7 @@ def reap_expired() -> list[tuple[int, TaskStatus]]:
     `TASK_LEASE_EXPIRED`. Task đang bị worker khác khóa thì để vòng sau."""
     expired = list(
         BackgroundTask.objects.select_for_update(skip_locked=True)
-        .filter(status=TaskStatus.RUNNING, lease_until__lt=Now())
+        .filter(status=TaskStatus.RUNNING, lease_until__lt=_db_now())
         .order_by("id"),
     )
     outcomes = []
@@ -192,7 +199,7 @@ def reap_expired() -> list[tuple[int, TaskStatus]]:
                 error=_error(ErrorCode.TASK_LEASE_EXPIRED),
                 worker_id="",
                 lease_until=None,
-                finished_at=Now(),
+                finished_at=_db_now(),
             )
             logger.error(
                 "Task %s (%s) của %s hết lease lần thứ %s: FAILED.",
@@ -214,7 +221,7 @@ def _finish(claimed: ClaimedTask, worker_id: str, fields: dict[str, Any]) -> boo
         status=TaskStatus.RUNNING,
         worker_id=worker_id,
         requeue_count=claimed.requeue_count,
-    ).update(lease_until=None, finished_at=Now(), **fields)
+    ).update(lease_until=None, finished_at=_db_now(), **fields)
     if not updated:
         logger.warning(
             "Task %s (%s) không còn là của %s (lần nhận %s): bỏ kết quả %s.",
@@ -234,7 +241,7 @@ def beat(name: str, instance: str) -> None:
     table = connection.ops.quote_name(WorkerHeartbeat._meta.db_table)  # noqa: SLF001
     sql = (
         f"INSERT INTO {table} (instance, name, beat_at) "  # noqa: S608
-        "VALUES (%s, %s, statement_timestamp()) "
+        "VALUES (%s, %s, mis_statement_now()) "
         "ON CONFLICT (instance) DO UPDATE "
         "SET name = EXCLUDED.name, beat_at = EXCLUDED.beat_at"
     )

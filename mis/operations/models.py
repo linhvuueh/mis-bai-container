@@ -39,7 +39,7 @@ SHIFT_USER_UNIQUE = "operations_shiftassignment_user_shift_unique"
 
 
 def _now() -> Func:
-    return Func(function="now", output_field=DateTimeField())
+    return Func(function="mis_now", output_field=DateTimeField())
 
 
 class ShiftAssignment(Model):

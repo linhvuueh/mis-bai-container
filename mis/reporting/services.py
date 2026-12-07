@@ -27,13 +27,13 @@ from typing import TYPE_CHECKING
 
 from django.db import connection
 from django.db import transaction
-from django.utils import timezone
 
 from mis.audit import services as audit_services
 from mis.audit.rules.events import EventCause
 from mis.audit.rules.events import EventKind
 from mis.audit.rules.events import EventSlot
 from mis.catalog import services as catalog_services
+from mis.common import clock
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.permissions import allowed
@@ -250,7 +250,7 @@ def get_yard_overview(
         zones=overview_rules.zone_fills(fills),
         filters=filters,
         options=options,
-        generated_at=timezone.now(),
+        generated_at=clock.now(),
     )
 
 
@@ -395,7 +395,7 @@ def get_yard_block(code: str) -> YardBlock:
             sum(count.occupied for count in counts.values()),
         ),
         bays=bays,
-        generated_at=timezone.now(),
+        generated_at=clock.now(),
     )
 
 
@@ -469,7 +469,7 @@ def get_yard_bay(code: str, bay: int) -> YardBay:
         tier_limit=block.tier_limit,
         tiers=block.tiers,
         cells=cells,
-        generated_at=timezone.now(),
+        generated_at=clock.now(),
     )
 
 
@@ -901,7 +901,7 @@ def _occupancy_at(at: datetime) -> dict[str, int]:
     `id`, `audit.services.position_events_before`) theo `id`
     (`yard.rules.replay.occupancy`); `at` không ở quá khứ thì đếm claim hiện tại
     (`yard.services.occupancy_by_block`)."""
-    if at >= timezone.now():
+    if at >= clock.now():
         return yard_services.occupancy_by_block().blocks
     slots = replay_rules.occupancy(
         replay_rules.PositionEvent(

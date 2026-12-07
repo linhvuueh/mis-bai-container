@@ -26,13 +26,13 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from django.conf import settings
-from django.utils import timezone
 
 from mis.audit.rules.events import EventCause
 from mis.audit.rules.events import YardExit
 from mis.catalog import services as catalog_services
 from mis.catalog.rules import equipment as equipment_rules
 from mis.catalog.rules import vessel_visit as vessel_rules
+from mis.common import clock
 from mis.common.services import SeedError
 from mis.common.services import SeedPart
 from mis.containers import services as containers_services
@@ -212,7 +212,7 @@ class _Run:
 def _write_yard(actor: Actor, options: SeedOptions) -> list[str]:
     """Ghi bãi mẫu; trả các câu tóm tắt số lượng để lệnh in ra."""
     del options  # Phần này không cần mật khẩu demo.
-    now = timezone.now().replace(second=0, microsecond=0)
+    now = clock.now().replace(second=0, microsecond=0)
     try:
         plan = seed_plan.build_plan(
             RNG_SEED,

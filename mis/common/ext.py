@@ -33,12 +33,12 @@ from typing import Any
 
 from django.conf import settings
 from django.core.cache import cache
-from django.utils import timezone
 from ninja import Router
 from ninja.constants import NOT_SET
 from ninja.errors import ConfigError
 from ninja.security import HttpBearer
 
+from mis.common import clock
 from mis.common.auth import operation_of
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
@@ -70,7 +70,7 @@ def ping_payload(request: HttpRequest) -> dict[str, Any]:
     return {
         "scope": resolved.scope,
         "key_prefix": resolved.prefix,
-        "server_time": timezone.now(),
+        "server_time": clock.now(),
     }
 
 

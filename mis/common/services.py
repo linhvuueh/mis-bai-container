@@ -7,16 +7,22 @@ tác ghi (từ chối giao dịch, đổi cờ hải quan, gỡ cảnh báo), b�
 
 `shift_clock` (story 4.1 phần A): cấu hình ca làm việc đọc từ setting, cho các hàm của
 `common.rules.shifts`.
+
+`record_simulation_run_core`, `simulation_windows` (story 8.7 phần A): ghi và đọc các
+lần nạp lịch sử giả lập (`SimulationRun`).
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from dataclasses import field
 from datetime import UTC
 from datetime import datetime
 from datetime import time
 from typing import TYPE_CHECKING
+from typing import Any
+from typing import Protocol
 from zoneinfo import ZoneInfo
 from zoneinfo import ZoneInfoNotFoundError
 
@@ -28,11 +34,13 @@ from django.db import connection
 from django.db.models import Max
 from django.utils import timezone
 
+from mis.common import clock
 from mis.common.entrypoint import entrypoint
 from mis.common.entrypoint import require_transaction
 from mis.common.errors import ERROR_MESSAGES
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
+from mis.common.models import SimulationRun
 from mis.common.models import WorkerHeartbeat
 from mis.common.rules import reason as reason_rules
 from mis.common.rules import shifts as shift_rules
@@ -42,6 +50,7 @@ from mis.common.rules.tasks import is_stale
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from collections.abc import Mapping
     from collections.abc import Sequence
 
     from django.contrib.sessions.backends.base import SessionBase
@@ -79,7 +88,7 @@ class Meta:
 def get_meta() -> Meta:
     """Chỉ đọc, không ghi gì nên không cần transaction."""
     return Meta(
-        server_now=timezone.now(),
+        server_now=clock.now(),
         session_idle_timeout_seconds=settings.SESSION_IDLE_TIMEOUT_SECONDS,
         session_expiry_warning_seconds=settings.SESSION_EXPIRY_WARNING_SECONDS,
         session_heartbeat_interval_seconds=settings.SESSION_HEARTBEAT_INTERVAL_SECONDS,
@@ -99,7 +108,8 @@ def get_meta() -> Meta:
 # ------------------------------------------------------------------------------------
 # Giám sát worker (AD-12, story 2.10 phần A): GET /api/health báo tuổi heartbeat của
 # mỗi worker trong MIS_EXPECTED_WORKERS. Heartbeat do tiến trình worker ghi
-# (mis/common/worker.py `beat`), theo `now()` của CSDL; tuổi cũng tính theo giờ CSDL.
+# (mis/common/worker.py `beat`), theo giờ câu lệnh của CSDL (`mis_statement_now()`);
+# tuổi cũng tính theo giờ đó.
 # ------------------------------------------------------------------------------------
 
 
@@ -130,7 +140,7 @@ HEALTH_STALE = "STALE"
 
 def _database_now() -> datetime:
     with connection.cursor() as cursor:
-        cursor.execute("SELECT statement_timestamp()")
+        cursor.execute("SELECT mis_statement_now()")
         (now,) = cursor.fetchone()
     return now
 
@@ -193,7 +203,7 @@ def last_activity(session: SessionBase) -> datetime | None:
 
 def record_activity(session: SessionBase, now: datetime | None = None) -> datetime:
     """Ghi mốc hoạt động (đăng nhập, request thường, gia hạn); trả mốc vừa ghi."""
-    moment = now if now is not None else timezone.now()
+    moment = now if now is not None else clock.now()
     session[SESSION_ACTIVITY_KEY] = moment.timestamp()
     return moment
 
@@ -206,7 +216,7 @@ def is_expired(session: SessionBase, now: datetime | None = None) -> bool:
         return False
     return is_session_expired(
         last,
-        now if now is not None else timezone.now(),
+        now if now is not None else clock.now(),
         settings.SESSION_IDLE_TIMEOUT_SECONDS,
     )
 
@@ -220,7 +230,7 @@ def _status(last: datetime, now: datetime) -> SessionStatus:
 
 def get_session_status(session: SessionBase) -> SessionStatus:
     """Hạn phiên, không gia hạn. Phiên chưa có mốc thì tính như vừa hoạt động."""
-    now = timezone.now()
+    now = clock.now()
     return _status(last_activity(session) or now, now)
 
 
@@ -246,7 +256,7 @@ def end_user_sessions(user_id: int) -> int:
     owner = str(user_id)
     keys = [
         session.session_key
-        for session in Session.objects.filter(expire_date__gt=timezone.now()).iterator()
+        for session in Session.objects.filter(expire_date__gt=clock.now()).iterator()
         if session.get_decoded().get(SESSION_KEY) == owner
     ]
     deleted, _ = Session.objects.filter(session_key__in=keys).delete()
@@ -377,3 +387,120 @@ def seed_demo(
     """Vỏ `@entrypoint` của `seed_demo_core` (lệnh `seed_demo`). `parts` là tuple:
     `@entrypoint` có thể chạy lại hàm với cùng tham số."""
     return seed_demo_core(actor, parts, options)
+
+
+# ------------------------------------------------------------------------------------
+# Lần nạp lịch sử giả lập (story 8.7 phần A). Lệnh nạp (phần B) chạy luồng nghiệp vụ
+# với đồng hồ mô phỏng (`mis/common/clock.py`), rồi ghi một `SimulationRun` cho khoảng
+# đã chạy. Báo cáo dùng `simulation_windows()` để biết khoảng xem có chạm dữ liệu giả
+# lập không (các bảng ngoài hai sổ của `audit` không có cột `simulated`).
+# ------------------------------------------------------------------------------------
+
+ACTION_SIMULATION_RUN_RECORD = "SIMULATION_RUN_RECORD"
+AUDIT_OBJECT_SIMULATION_RUN = "SimulationRun"
+
+
+class AuditRecorder(Protocol):
+    """Chữ ký của `audit.services.record`. `common` không import `audit` (AD-4), nên
+    người gọi (lệnh nạp ở module được import `audit`) truyền hàm này vào."""
+
+    def __call__(  # noqa: PLR0913 (khớp chữ ký của audit.services.record)
+        self,
+        actor: Actor,
+        *,
+        action: str,
+        object_type: str,
+        object_id: int,
+        object_code: str,
+        before: Mapping[str, Any] | None = None,
+        after: Mapping[str, Any] | None = None,
+        reason: str = "",
+    ) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class SimulationRunView:
+    id: int
+    started_at: datetime
+    ended_at: datetime
+    days: int
+    scale: float
+    created_at: datetime
+    summary: dict[str, Any]
+
+
+def record_simulation_run_core(  # noqa: PLR0913 (đủ các phần của một lần nạp, gọi bằng tên)
+    actor: Actor,
+    *,
+    started_at: datetime,
+    ended_at: datetime,
+    days: int,
+    scale: float,
+    summary: Mapping[str, Any] | None = None,
+    record_audit: AuditRecorder,
+) -> SimulationRunView:
+    """Ghi một lần nạp lịch sử giả lập với khoảng `[started_at, ended_at)` và một bản
+    ghi nhật ký `SIMULATION_RUN_RECORD` (qua `record_audit`, tức
+    `audit.services.record`), trong transaction của người gọi.
+
+    Tham số sai (giờ không múi giờ, `started_at` không trước `ended_at`, `days` âm,
+    `scale` không dương) là lỗi lập trình của lệnh nạp: `ValueError`, không ghi gì.
+    `created_at` là giờ thật lúc chạy, không theo đồng hồ mô phỏng."""
+    require_transaction()
+    if timezone.is_naive(started_at) or timezone.is_naive(ended_at):
+        msg = "started_at, ended_at phải có múi giờ."
+        raise ValueError(msg)
+    if started_at >= ended_at:
+        msg = f"Khoảng giả lập rỗng: {started_at!r} >= {ended_at!r}."
+        raise ValueError(msg)
+    if days < 0:
+        msg = f"days không được âm: {days}."
+        raise ValueError(msg)
+    if not (math.isfinite(scale) and scale > 0):
+        msg = f"scale phải là số hữu hạn dương: {scale}."
+        raise ValueError(msg)
+    run = SimulationRun.objects.create(
+        started_at=started_at,
+        ended_at=ended_at,
+        days=days,
+        scale=scale,
+        summary=dict(summary or {}),
+    )
+    run.refresh_from_db(fields=["created_at"])
+    record_audit(
+        actor,
+        action=ACTION_SIMULATION_RUN_RECORD,
+        object_type=AUDIT_OBJECT_SIMULATION_RUN,
+        object_id=run.pk,
+        object_code=f"SIM-{run.pk}",
+        after={
+            "started_at": started_at.isoformat(),
+            "ended_at": ended_at.isoformat(),
+            "days": days,
+            "scale": scale,
+        },
+    )
+    return _simulation_run_view(run)
+
+
+def _simulation_run_view(run: SimulationRun) -> SimulationRunView:
+    return SimulationRunView(
+        id=run.pk,
+        started_at=run.started_at,
+        ended_at=run.ended_at,
+        days=run.days,
+        scale=run.scale,
+        created_at=run.created_at,
+        summary=run.summary,
+    )
+
+
+def simulation_windows() -> list[tuple[datetime, datetime]]:
+    """Mọi khoảng giả lập `[started_at, ended_at)` đã ghi, sắp theo `started_at`. Chỉ
+    đọc, không cần transaction."""
+    return list(
+        SimulationRun.objects.order_by("started_at", "id").values_list(
+            "started_at",
+            "ended_at",
+        ),
+    )

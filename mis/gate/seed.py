@@ -26,10 +26,10 @@ from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from django.conf import settings
-from django.utils import timezone
 
 from mis.catalog import services as catalog_services
 from mis.catalog.rules.layout import BlockDirection
+from mis.common import clock
 from mis.common.pagination import MAX_LIMIT
 from mis.common.services import SeedError
 from mis.common.services import SeedPart
@@ -180,7 +180,7 @@ def _write_gate(actor: Actor, options: SeedOptions) -> list[str]:
     customer = identity_services.actor_of_username(CUSTOMER_USERNAME)
     if customer is None:
         raise SeedError(NO_CUSTOMER.format(username=CUSTOMER_USERNAME))
-    now = timezone.now()
+    now = clock.now()
     today = rules.vietnam_date(now)
     created = []
     for summary, new in _plans(now, today):

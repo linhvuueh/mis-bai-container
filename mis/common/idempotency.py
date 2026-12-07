@@ -33,8 +33,8 @@ from typing import Any
 
 from django.db import connection
 from django.db import models
-from django.utils import timezone
 
+from mis.common import clock
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.models import IdempotencyRecord
@@ -121,7 +121,7 @@ def _insert(request: IdempotentRequest) -> bool:
     table = connection.ops.quote_name(IdempotencyRecord._meta.db_table)  # noqa: SLF001
     sql = (
         f"INSERT INTO {table} (user_id, route, key, request_hash, created_at) "  # noqa: S608
-        "VALUES (%s, %s, %s, %s, now()) "
+        "VALUES (%s, %s, %s, %s, mis_now()) "
         "ON CONFLICT (user_id, route, key) DO NOTHING RETURNING id"
     )
     with connection.cursor() as cursor:
@@ -144,14 +144,17 @@ def _claim(request: IdempotentRequest) -> Reply | None:
     else:
         msg = "Không giành được cũng không đọc được bản ghi Idempotency-Key."
         raise RuntimeError(msg)
-    if rules.is_expired(record.created_at, timezone.now()):
+    if rules.is_expired(record.created_at, clock.now()):
         # Quá 24 giờ: coi như key mới, yêu cầu này giành lại bản ghi (đang khóa dòng,
         # nên yêu cầu khác cùng key chờ tới khi yêu cầu này commit hoặc rollback).
         _records(request).update(
             request_hash=request.request_hash,
             response_status=None,
             response_body=None,
-            created_at=models.Func(function="now", output_field=models.DateTimeField()),
+            created_at=models.Func(
+                function="mis_now",
+                output_field=models.DateTimeField(),
+            ),
         )
         return None
     if record.request_hash != request.request_hash:

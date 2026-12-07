@@ -391,6 +391,8 @@ def test_model_has_no_relation_and_no_personal_field():
     assert {field.name for field in fields} == {
         "id",
         "occurred_at",
+        # Dấu giả lập (story 8.7), CSDL tự điền.
+        "simulated",
         "actor_kind",
         "actor_id",
         "actor_label",

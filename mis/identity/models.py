@@ -5,6 +5,7 @@ from django.db.models import CharField
 from django.db.models import CheckConstraint
 from django.db.models import DateTimeField
 from django.db.models import ForeignKey
+from django.db.models import Func
 from django.db.models import Model
 from django.db.models import OneToOneField
 from django.db.models import PositiveIntegerField
@@ -117,7 +118,11 @@ class ApiKey(Model):
         on_delete=PROTECT,
         related_name="+",
     )
-    created_at = DateTimeField("Thời điểm cấp", auto_now_add=True)
+    # Đồng hồ hệ thống `mis_now()` (AD-10, `mis/common/clock.py`).
+    created_at = DateTimeField(
+        "Thời điểm cấp",
+        db_default=Func(function="mis_now", output_field=DateTimeField()),
+    )
     revoked_at = DateTimeField("Thời điểm thu hồi", null=True, blank=True)
     revoked_by = ForeignKey(
         User,

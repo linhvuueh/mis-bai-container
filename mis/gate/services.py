@@ -158,12 +158,11 @@ from django.db.models import DateTimeField
 from django.db.models import Exists
 from django.db.models import ExpressionWrapper
 from django.db.models import F
+from django.db.models import Func
 from django.db.models import OuterRef
 from django.db.models import Q
 from django.db.models import Value
 from django.db.models.functions import Coalesce
-from django.db.models.functions import Now
-from django.utils import timezone
 
 from mis.audit import services as audit_services
 from mis.audit.rules.events import EventCause
@@ -172,6 +171,7 @@ from mis.audit.rules.events import EventOrder
 from mis.catalog import services as catalog_services
 from mis.catalog.rules import lane as lane_rules
 from mis.catalog.rules.vessel_visit import visit_code
+from mis.common import clock
 from mis.common.actors import SYSTEM
 from mis.common.codes import CodePrefix
 from mis.common.codes import next_code
@@ -860,7 +860,7 @@ def create_transaction_core(
     company_id = identity_services.company_id_of(actor.id)
     if company_id is None or actor.id is None:
         raise DomainError(ErrorCode.PERMISSION_DENIED)
-    now = timezone.now()
+    now = clock.now()
     data, errors = rules.check_new_transaction(
         new,
         today=rules.vietnam_date(now),
@@ -965,7 +965,7 @@ def approve_transaction_core(actor: Actor, transaction_id: int) -> TransactionVi
     """
     require_transaction()
     row = _lock_pending_row(transaction_id)
-    now = timezone.now()
+    now = clock.now()
     code = next_code(CodePrefix.GD)
     truck_visit_code = next_code(CodePrefix.LX)
     row.status = TransactionStatus.APPROVED.value
@@ -1042,7 +1042,7 @@ def reject_transaction_core(
     reason = clean_reason(reason)
     row = _lock_pending_row(transaction_id)
     voided = _void_created_visit(row)
-    now = timezone.now()
+    now = clock.now()
     row.status = TransactionStatus.REJECTED.value
     row.reject_reason = reason
     row.decided_at = now
@@ -1592,7 +1592,7 @@ def create_photo_core(
         truck_visit=visit,
         storage_name=stored.storage_name,
         source=PhotoSource(source).value,
-        captured_at=timezone.now(),
+        captured_at=clock.now(),
         uploaded_by_id=actor.id,
         width=stored.width,
         height=stored.height,
@@ -1646,7 +1646,7 @@ def upload_photo(
             photo_rules.INVALID_IMAGE_MESSAGE,
         ) from None
     storage_name = _private_storage().save(
-        photo_rules.storage_name(timezone.now(), uuid4()),
+        photo_rules.storage_name(clock.now(), uuid4()),
         ContentFile(encoded.data),
     )
     stored = StoredPhoto(
@@ -1760,7 +1760,7 @@ def purge_unconfirmed_photos() -> int:
         .filter(
             confirmed_at__isnull=True,
             created_at__lt=ExpressionWrapper(
-                Now() - Value(ttl),
+                _db_now_expr() - Value(ttl),
                 output_field=DateTimeField(),
             ),
         )
@@ -1828,11 +1828,18 @@ class GateInStatusView:
 
 
 def _db_now() -> datetime:
-    """Giờ CSDL lúc câu lệnh chạy (`statement_timestamp()`), gọi khi đã giữ khóa."""
+    """Giờ CSDL lúc câu lệnh chạy (`mis_statement_now()`, đồng hồ hệ thống AD-10), gọi
+    khi đã giữ khóa."""
     with connection.cursor() as cursor:
-        cursor.execute("SELECT statement_timestamp()")
+        cursor.execute("SELECT mis_statement_now()")
         (now,) = cursor.fetchone()
     return now
+
+
+def _db_now_expr() -> Func:
+    """Giờ câu lệnh của CSDL (`mis_statement_now()`) trong biểu thức ORM: cùng đồng hồ
+    với `_db_now()`."""
+    return Func(function="mis_statement_now", output_field=DateTimeField())
 
 
 @contextmanager
@@ -1887,7 +1894,7 @@ def _resolve_open_attempts(visit: TruckVisit) -> None:
     """Đóng mọi lần thử `OPEN` của lượt thành `RESOLVED` (không có thì thôi)."""
     _open_attempts(visit).update(
         status=LaneAttemptStatus.RESOLVED.value,
-        closed_at=Now(),
+        closed_at=_db_now_expr(),
     )
 
 
@@ -1950,7 +1957,7 @@ def _lock_confirmed_photos(visit: TruckVisit, photo_ids: list[int]) -> list[int]
     if gate_in_rules.photos_problem(wanted, own):
         raise DomainError(ErrorCode.PHOTO_REQUIRED)
     GatePhoto.objects.filter(pk__in=wanted, confirmed_at__isnull=True).update(
-        confirmed_at=Now(),
+        confirmed_at=_db_now_expr(),
     )
     return wanted
 
@@ -2127,7 +2134,7 @@ def confirm_gate_in_core(
     visit.plate_no = entry.plate_no
     visit.driver_name = entry.driver_name
     visit.seal_observed = entry.seal_observed
-    visit.updated_at = timezone.now()
+    visit.updated_at = clock.now()
     visit.save(
         update_fields=[
             "status",
@@ -2189,7 +2196,7 @@ def _confirm_pickup(
     visit.plate_no = entry.plate_no
     visit.driver_name = entry.driver_name
     visit.seal_observed = ""
-    visit.updated_at = timezone.now()
+    visit.updated_at = clock.now()
     visit.save(
         update_fields=[
             "lane_in",
@@ -2392,7 +2399,7 @@ def _no_feasible_slot(
     operations_services.cancel_gate_order_core(order_id)
     visit.status = TruckVisitStatus.APPROVED.value
     visit.gate_order_id = None
-    visit.updated_at = timezone.now()
+    visit.updated_at = clock.now()
     visit.save(update_fields=["status", "gate_order", "updated_at"])
     kind = LaneAttemptKind.NO_FEASIBLE_SLOT
     if not _open_attempts(visit).filter(kind=kind.value).exists():
@@ -2691,7 +2698,7 @@ def list_waiting_attempts(
     `created_at`, cũ nhất trước. Chưa chọn làn: 409 `GATE_LANE_REQUIRED`. Chỉ đọc."""
     if lane is None:
         raise DomainError(ErrorCode.GATE_LANE_REQUIRED, WAITING_LANE_REQUIRED)
-    now = timezone.now()
+    now = clock.now()
     since = gate_in_rules.waiting_since(now, shift_clock())
     resolved_since = gate_in_rules.resolved_shown_since(now, since)
     rows = _attempts_with_visit().filter(
@@ -2747,7 +2754,7 @@ def dismiss_lane_attempt_core(actor: Actor, attempt_id: int) -> LaneAttemptView:
             gate_in_rules.LANE_ATTEMPT_CLOSED,
         )
     attempt.status = LaneAttemptStatus.DISMISSED.value
-    attempt.closed_at = timezone.now()
+    attempt.closed_at = clock.now()
     attempt.save(update_fields=["status", "closed_at"])
     audit_services.record(
         actor,
@@ -2971,7 +2978,7 @@ def _lock_gate_out_photos(visit: TruckVisit, photo_ids: list[int]) -> list[int]:
     )
     if gate_in_rules.photos_problem(wanted, fresh):
         raise DomainError(ErrorCode.PHOTO_REQUIRED, gate_out_rules.PHOTO_REQUIRED)
-    GatePhoto.objects.filter(pk__in=wanted).update(confirmed_at=Now())
+    GatePhoto.objects.filter(pk__in=wanted).update(confirmed_at=_db_now_expr())
     return wanted
 
 
@@ -3179,7 +3186,7 @@ def hold_at_gate_out_core(
     # sách (`DISMISSED`, không phải `RESOLVED`: RESOLVED hiện là đã xong 10 phút).
     _open_attempts(visit).filter(
         kind__in=[k.value for k in gate_out_rules.HOLD_KINDS if k is not kind],
-    ).update(status=LaneAttemptStatus.DISMISSED.value, closed_at=Now())
+    ).update(status=LaneAttemptStatus.DISMISSED.value, closed_at=_db_now_expr())
     attempt = _open_attempts(visit).filter(kind=kind.value).first()
     if attempt is None:
         attempt = LaneAttempt.objects.create(
@@ -3525,7 +3532,7 @@ def purge_personal_data() -> int:
         .filter(
             has_personal_data,
             last_activity_at__lt=ExpressionWrapper(
-                Now() - Value(retention),
+                _db_now_expr() - Value(retention),
                 output_field=DateTimeField(),
             ),
         )
