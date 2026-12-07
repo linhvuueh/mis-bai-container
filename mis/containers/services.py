@@ -26,6 +26,8 @@ import, seed, `yard.services`), không tự ghi AuditEntry (điểm vào tự gh
 - `expected_visit_ids`: các lượt `EXPECTED` của một chuyến (hủy chuyến, story 6.6).
 - `hc_facts`, `hc_facts_for`: dữ kiện nhân HC (`rules.facts.ContainerFacts`) của một
   hay nhiều lượt, cho `yard.services`.
+- `history_attributes`: thuộc tính hiện tại của nhiều lượt cho dữ liệu lịch sử AI
+  (story 8.5 phần A, `reporting`).
 - `shipping_facts_for`: số container, chuyến tàu, cảng đích của nhiều lượt
   (`rules.facts.ShippingFacts`), cho payload job của `optimization` (story 5.2 phần A).
 - `annotate_eligibility`: thêm `load_eligible`, `deliver_eligible`, `is_held` bằng SQL,
@@ -915,6 +917,53 @@ def vessel_visit_ids(container_ids: Iterable[int]) -> dict[int, int]:
         .order_by()
         .values_list("pk", "vessel_visit_id"),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryAttributes:
+    """Thuộc tính hiện tại của một lượt cho dữ liệu lịch sử AI (story 8.5 phần A).
+    Không có seal hay dữ liệu cá nhân. `vgm_kg`, `pod`, `vessel_visit_id`: None khi
+    trống."""
+
+    number: str
+    kind: CargoKind
+    direction: BlockDirection
+    vgm_kg: int | None
+    pod: str | None
+    vessel_visit_id: int | None
+
+
+def history_attributes(container_ids: Iterable[int]) -> dict[int, HistoryAttributes]:
+    """Số container, loại hàng, hướng, VGM, cảng đích và id chuyến theo id lượt (id
+    không có thì không có khóa). Giá trị hiện tại, không phải lúc lịch sử. Một câu SQL
+    `values_list`, không có id nào thì không truy vấn. Chỉ đọc, không khóa."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return {}
+    rows = (
+        Container.objects.filter(pk__in=ids)
+        .order_by()
+        .values_list(
+            "pk",
+            "number",
+            "kind",
+            "direction",
+            "vgm_kg",
+            "pod",
+            "vessel_visit_id",
+        )
+    )
+    return {
+        pk: HistoryAttributes(
+            number=number,
+            kind=CargoKind(kind),
+            direction=BlockDirection(direction),
+            vgm_kg=vgm_kg,
+            pod=_none_if_blank(pod),
+            vessel_visit_id=visit_id,
+        )
+        for pk, number, kind, direction, vgm_kg, pod, visit_id in rows
+    }
 
 
 def shipping_facts_for(

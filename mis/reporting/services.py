@@ -27,6 +27,10 @@ module chủ (AD-4), không đọc ORM của module khác:
 - `start_report_export`, `get_report_export`, `open_report_export_file` (story 8.3
   phần B): xếp việc nền xuất báo cáo Excel/PDF (handler ở `reporting/export.py`), đọc
   trạng thái và mở file đã xuất của chính người xếp (`common.tasks`, kho riêng).
+- `ai_container_visits` (story 8.5 phần A): hàm truy vấn duy nhất của dữ liệu lịch sử
+  cho AI (FR-21): mỗi dòng một lượt container dựng từ sổ OperationEvent, phân trang
+  keyset theo id lượt; API ngoài `/api/ext/v1/ai` (và CSV của phần B) chỉ tuần tự hóa
+  hàm này (`audit`, `containers`, `catalog`).
 """
 
 from __future__ import annotations
@@ -53,7 +57,11 @@ from mis.common.entrypoint import require_transaction
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
 from mis.common.pagination import DEFAULT_LIMIT
+from mis.common.pagination import INVALID_CURSOR
+from mis.common.pagination import MAX_LIMIT
 from mis.common.pagination import Page
+from mis.common.pagination import decode_cursor
+from mis.common.pagination import encode_cursor
 from mis.common.permissions import allowed
 from mis.common.permissions import permissions_for
 from mis.common.roles import Role
@@ -75,6 +83,7 @@ from mis.identity import services as identity_services
 from mis.operations import services as operations_services
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import TargetSource
+from mis.reporting.rules import ai as ai_rules
 from mis.reporting.rules import export as export_rules
 from mis.reporting.rules import kpi as kpi_rules
 from mis.reporting.rules import overview as overview_rules
@@ -92,6 +101,7 @@ if TYPE_CHECKING:
 
     from django.contrib.sessions.backends.base import SessionBase
 
+    from mis.audit.rules.events import YardExit
     from mis.catalog.rules.layout import BlockDirection
     from mis.catalog.rules.layout import SpecialZone
     from mis.common.actors import Actor
@@ -1535,4 +1545,184 @@ def report_export_labels(
     return ExportLabels(
         exported_by=brief.display_name if brief is not None else "Hệ thống",
         vessel_code=None if vessel_visit_id is None else codes.get(vessel_visit_id),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Dữ liệu lịch sử cho AI (FR-21, AD-15; story 8.5 phần A): một hàm truy vấn duy nhất.
+# API ngoài `GET /api/ext/v1/ai/container-visits` (JSON) và "Xuất CSV cho AI" (phần B)
+# là hai cách tuần tự hóa của hàm này. Đổi danh sách trường thì chỉ đổi
+# `AiContainerVisit`, schema `AiContainerVisitOut` và hàm này.
+# ---------------------------------------------------------------------------
+
+AiPosition = ai_rules.Position
+
+
+@dataclass(frozen=True, slots=True)
+class AiContainerVisit:
+    """Một lượt container (một bản ghi Container) cho AI. Không có dữ liệu cá nhân (lượt
+    xe, biển số, tài xế, seal, ảnh, người thao tác).
+
+    - `category`, `direction`, `vgm_kg`, `vessel_visit`, `vessel_visit_id`, `pod`: giá
+      trị hiện tại của lượt (sổ sự kiện không lưu các trường này), `vessel_visit` là mã
+      chuyến;
+    - `yard_in_at`, `yard_out_at`, `exit`, `dwell_hours`, `simulated`, `positions`:
+      dựng từ sổ sự kiện tới mốc cắt (`reporting.rules.ai.visit_history`).
+    """
+
+    visit_id: int
+    container_number: str
+    category: CargoKind
+    direction: BlockDirection
+    vgm_kg: int | None
+    vessel_visit: str | None
+    vessel_visit_id: int | None
+    pod: str | None
+    yard_in_at: datetime | None
+    yard_out_at: datetime | None
+    exit: YardExit | None
+    dwell_hours: float | None
+    simulated: bool
+    positions: list[AiPosition]
+
+
+def _ai_event(event: audit_services.HistoryEvent) -> ai_rules.VisitEvent:
+    return ai_rules.VisitEvent(
+        id=event.id,
+        occurred_at=event.occurred_at,
+        kind=event.kind,
+        cause=event.cause,
+        slot=None if event.dst is None else event.dst.code,
+        exit_via=event.exit_via,
+        suggestion_source=event.suggestion_source,
+        fallback_version=event.fallback_version,
+        reversed=event.reversed,
+        simulated=event.simulated,
+    )
+
+
+def _ai_scope(kpi_filter: KpiFilter, now: datetime) -> tuple[_Scope, datetime]:
+    """Kiểm bộ lọc trong một lần (gọi trong `_snapshot()`): lỗi riêng của báo cáo
+    (`report_problems`) gộp với lỗi của bộ lọc (`_scope`) thành một 422. Trả phạm vi và
+    `min(end, now)`."""
+    problems = kpi_rules.report_problems(kpi_filter, now)
+    aware = periods_rules.is_aware(kpi_filter.start) and periods_rules.is_aware(
+        kpi_filter.end,
+    )
+    checked = (
+        replace(kpi_filter, end=min(kpi_filter.end, now))
+        if aware and not problems
+        else kpi_filter
+    )
+    try:
+        scope = _scope(checked)
+    except DomainError as error:
+        merged = {name: list(messages) for name, messages in problems.items()}
+        for name, messages in error.fields.items():
+            merged.setdefault(name, []).extend(
+                message for message in messages if message not in merged[name]
+            )
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=merged) from None
+    if problems:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=problems)
+    return scope, checked.end
+
+
+def _ai_cursor(
+    cursor: str | None,
+    start: datetime,
+    cut: datetime,
+) -> tuple[datetime, int | None]:
+    """(mốc cắt, id lượt cuối của trang trước), sau khi bộ lọc đã hợp lệ. Trang sau dùng
+    lại mốc cắt của trang đầu (mang trong cursor), nên các trang nối nhau trên cùng một
+    mốc dù `end` ở tương lai. Cursor sai, hay mốc trong cursor không sau `start`: 422 ở
+    `cursor`."""
+    if cursor is None:
+        return cut, None
+    moment, after_id = decode_cursor(cursor)
+    if moment <= start:
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            fields={"cursor": [INVALID_CURSOR]},
+        )
+    return min(cut, moment), after_id
+
+
+def ai_container_visits(
+    kpi_filter: KpiFilter,
+    *,
+    cursor: str | None = None,
+    limit: int = DEFAULT_LIMIT,
+) -> Page[AiContainerVisit]:
+    """Một trang dữ liệu lịch sử cho AI, trong một snapshot: các lượt có thời gian nằm
+    bãi giao `[start, cut)`, `cut = min(end, clock.now())`, tăng dần theo `visit_id`
+    (keyset; `next_cursor` None khi hết). Không có dữ liệu sau `cut`.
+
+    - Chọn lượt (`audit.services.visit_ids_in_yard`): có PLACE hợp lệ trước `cut`,
+      không có REMOVE hợp lệ trước hoặc đúng lúc `start`; lọc block/khu theo đoạn vị
+      trí giao khoảng, lọc tàu theo lượt của chuyến (`_scope`).
+    - Dựng lượt (`reporting.rules.ai.visit_history`) từ sự kiện trước `cut`
+      (`audit.services.history_events`), thuộc tính lượt hiện tại
+      (`containers.services.history_attributes`), mã chuyến
+      (`catalog.services.vessel_visit_codes`). Số câu SQL mỗi trang không đổi theo số
+      lượt.
+
+    Lỗi 422 `VALIDATION_ERROR` kèm `fields` (cùng hàm kiểm với `kpi_report_page`), gộp
+    trong một lỗi: `start` không trước `now`, khoảng quá `MAX_REPORT_SPAN`, và mọi lỗi
+    của bộ lọc. Chỉ khi bộ lọc hợp lệ mới đọc cursor (sai: 422 ở `cursor`). Chỉ đọc."""
+    if not 1 <= limit <= MAX_LIMIT:
+        msg = f"limit phải trong 1..{MAX_LIMIT}, nhận {limit}."
+        raise ValueError(msg)
+    now = clock.now()
+    with _snapshot():
+        scope, cut = _ai_scope(kpi_filter, now)
+        cut, after_id = _ai_cursor(cursor, kpi_filter.start, cut)
+        ids = audit_services.visit_ids_in_yard(
+            start=kpi_filter.start,
+            cut=cut,
+            block_codes=scope.blocks,
+            container_ids=scope.container_ids,
+            after_id=after_id,
+            limit=limit + 1,
+        )
+        page_ids = ids[:limit]
+        events = audit_services.history_events(page_ids, before=cut)
+        attributes = containers_services.history_attributes(page_ids)
+        vessels = catalog_services.vessel_visit_codes(
+            item.vessel_visit_id
+            for item in attributes.values()
+            if item.vessel_visit_id is not None
+        )
+    items = []
+    for visit_id in page_ids:
+        visit = attributes.get(visit_id)
+        if visit is None:
+            continue
+        history = ai_rules.visit_history(
+            (_ai_event(event) for event in events.get(visit_id, [])),
+            cut,
+        )
+        items.append(
+            AiContainerVisit(
+                visit_id=visit_id,
+                container_number=visit.number,
+                category=visit.kind,
+                direction=visit.direction,
+                vgm_kg=visit.vgm_kg,
+                vessel_visit=None
+                if visit.vessel_visit_id is None
+                else vessels.get(visit.vessel_visit_id),
+                vessel_visit_id=visit.vessel_visit_id,
+                pod=visit.pod,
+                yard_in_at=history.yard_in_at,
+                yard_out_at=history.yard_out_at,
+                exit=history.exit,
+                dwell_hours=history.dwell_hours,
+                simulated=history.simulated,
+                positions=history.positions,
+            ),
+        )
+    return Page(
+        items=items,
+        next_cursor=encode_cursor(cut, page_ids[-1]) if len(ids) > limit else None,
     )

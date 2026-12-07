@@ -18,6 +18,9 @@
 - `list_position_events()` (story 8.3 phần A): sự kiện vị trí trong khoảng, lọc
   block/lượt, phân trang keyset, kèm cờ bị bù, cho nhật ký tác nghiệp của báo cáo S2
   (`reporting`). Chỉ đọc.
+- `visit_ids_in_yard()`, `history_events()` (story 8.5 phần A): các lượt nằm bãi trong
+  một khoảng (keyset theo id lượt, lọc block/lượt) và sự kiện của chúng trước một mốc,
+  cho dữ liệu lịch sử AI (`reporting`). Chỉ đọc.
 
 `audit` chỉ import `common` (AD-4).
 """
@@ -32,6 +35,7 @@ from django.db.models import Exists
 from django.db.models import Max
 from django.db.models import OuterRef
 from django.db.models import Q
+from django.db.models import Subquery
 
 from mis.audit.models import SOURCE_SLOT
 from mis.audit.models import TARGET_SLOT
@@ -55,6 +59,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from datetime import datetime
     from uuid import UUID
+
+    from django.db.models import QuerySet
 
     from mis.audit.rules.events import EventCause
     from mis.audit.rules.events import EventKind
@@ -689,3 +695,156 @@ def list_position_events(  # noqa: PLR0913 (bộ lọc và trang, gọi bằng t
         items=[_log_event(row) for row in page.items],
         next_cursor=page.next_cursor,
     )
+
+
+# ---------------------------------------------------------------------------
+# Dữ liệu lịch sử cho AI (FR-21; story 8.5 phần A). Chỉ đọc, không cần transaction
+# (bên gọi chạy trong một snapshot để hai câu khớp nhau).
+# ---------------------------------------------------------------------------
+
+
+def _valid_position_events() -> QuerySet[OperationEvent]:
+    """Sự kiện vị trí hợp lệ: PLACE/MOVE/REMOVE, không phải hoàn tác, chưa bị bù."""
+    return (
+        OperationEvent.objects.filter(kind__in=_POSITION_KIND_VALUES)
+        .exclude(cause=events.EventCause.UNDO.value)
+        .exclude(_reversed())
+    )
+
+
+def visit_ids_in_yard(  # noqa: PLR0913 (khoảng, bộ lọc và trang, gọi bằng tên)
+    *,
+    start: datetime,
+    cut: datetime,
+    block_codes: Collection[str] | None = None,
+    container_ids: Iterable[int] | None = None,
+    after_id: int | None = None,
+    limit: int,
+) -> list[int]:
+    """Id các lượt (id Container) có thời gian nằm bãi giao `[start, cut)`, tăng dần,
+    tối đa `limit`, chỉ id lớn hơn `after_id` (keyset). Một lượt được chọn khi:
+    - có PLACE hợp lệ (không phải hoàn tác, chưa bị bù) trước `cut`;
+    - không có REMOVE hợp lệ trước hoặc đúng lúc `start` (thời gian nằm bãi
+      `[vào, ra)` không giao khoảng nửa mở khi ra đúng lúc `start`);
+    - `block_codes` (None là không lọc; rỗng thì không có lượt nào): có một đoạn vị trí
+      ở block thuộc tập giao `[start, cut)`. Đoạn mở bởi PLACE/MOVE hợp lệ trước `cut`
+      và kết thúc ở sự kiện vị trí hợp lệ kế tiếp (theo `id`) trước `cut`, nếu có;
+    - `container_ids` (None là không lọc; rỗng thì không có lượt nào): chỉ các lượt này.
+    Một câu SQL; chắc chắn rỗng thì không truy vấn."""
+    blocks = None if block_codes is None else sorted(set(block_codes))
+    ids = None if container_ids is None else sorted(set(container_ids))
+    if blocks == [] or ids == []:
+        return []
+    removed_before = _valid_position_events().filter(
+        kind=events.EventKind.REMOVE.value,
+        occurred_at__lte=start,
+        container_id=OuterRef("container_id"),
+    )
+    queryset = (
+        _valid_position_events()
+        .filter(kind=events.EventKind.PLACE.value, occurred_at__lt=cut)
+        .exclude(Exists(removed_before))
+    )
+    if after_id is not None:
+        queryset = queryset.filter(container_id__gt=after_id)
+    if ids is not None:
+        queryset = queryset.filter(container_id__in=ids)
+    if blocks is not None:
+        next_at = (
+            _valid_position_events()
+            .filter(
+                container_id=OuterRef("container_id"),
+                id__gt=OuterRef("id"),
+                occurred_at__lt=cut,
+            )
+            .order_by("id")
+            .values("occurred_at")[:1]
+        )
+        segments = (
+            _valid_position_events()
+            .filter(
+                kind__in=[events.EventKind.PLACE.value, events.EventKind.MOVE.value],
+                occurred_at__lt=cut,
+                dst_block_code__in=blocks,
+            )
+            .annotate(next_at=Subquery(next_at))
+            .filter(Q(next_at__isnull=True) | Q(next_at__gt=start))
+        )
+        queryset = queryset.filter(container_id__in=segments.values("container_id"))
+    return list(
+        queryset.order_by("container_id")
+        .distinct("container_id")
+        .values_list("container_id", flat=True)[:limit],
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryEvent:
+    """Một sự kiện (mọi loại) của một lượt cho dữ liệu lịch sử AI. Không có tác nhân
+    hay dữ liệu cá nhân.
+
+    - `dst`: ô đích (PLACE, MOVE), không có thì None;
+    - `exit_via`: chỉ REMOVE;
+    - `suggestion_source`, `fallback_version`: mã thô lúc ghi, trống thì None;
+    - `reversed`: đã bị bù (có sự kiện UNDO trỏ tới nó qua `reverses_id`).
+    """
+
+    id: int
+    occurred_at: datetime
+    kind: EventKind
+    cause: EventCause
+    dst: Slot | None
+    exit_via: YardExit | None
+    suggestion_source: str | None
+    fallback_version: str | None
+    reversed: bool
+    simulated: bool
+
+
+def history_events(
+    container_ids: Iterable[int],
+    *,
+    before: datetime,
+) -> dict[int, list[HistoryEvent]]:
+    """Mọi OperationEvent có `occurred_at < before` của các lượt, theo id lượt, mỗi lượt
+    theo `id` tăng dần, kèm cờ bị bù. Lượt không có sự kiện thì không có khóa. Một câu
+    SQL; không có id nào thì không truy vấn."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return {}
+    rows = (
+        OperationEvent.objects.filter(container_id__in=ids, occurred_at__lt=before)
+        .annotate(is_reversed=_reversed())
+        .order_by("container_id", "id")
+        .values(
+            "id",
+            "container_id",
+            "occurred_at",
+            "kind",
+            "cause",
+            "dst_block_code",
+            *TARGET_SLOT.columns,
+            "exit_via",
+            "suggestion_source",
+            "fallback_version",
+            "is_reversed",
+            "simulated",
+        )
+    )
+    result: dict[int, list[HistoryEvent]] = {}
+    for row in rows:
+        result.setdefault(row["container_id"], []).append(
+            HistoryEvent(
+                id=row["id"],
+                occurred_at=row["occurred_at"],
+                kind=events.EventKind(row["kind"]),
+                cause=events.EventCause(row["cause"]),
+                dst=TARGET_SLOT.to_slot(row, row["dst_block_code"]),
+                exit_via=events.YardExit(row["exit_via"]) if row["exit_via"] else None,
+                suggestion_source=row["suggestion_source"] or None,
+                fallback_version=row["fallback_version"] or None,
+                reversed=row["is_reversed"],
+                simulated=row["simulated"],
+            ),
+        )
+    return result

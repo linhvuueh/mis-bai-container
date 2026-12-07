@@ -335,7 +335,8 @@ _PERCENTILE_95 = 95
 _HUNDRED = 100
 _TENTHS = 10
 _MICROSECONDS_PER_MINUTE = 60_000_000
-_MICROSECONDS_PER_HOUR = 3_600_000_000
+# Dùng chung với dwell của dữ liệu AI (`rules/ai.py`).
+MICROSECONDS_PER_HOUR = 3_600_000_000
 
 
 def round_ratio(numerator: int, denominator: int) -> float:
@@ -362,7 +363,8 @@ def percentile_nearest_rank(
     return ordered[max(rank, 1) - 1]
 
 
-def _microseconds(duration: timedelta) -> int:
+def microseconds(duration: timedelta) -> int:
+    """Số micro giây của khoảng (KPI thời gian và dwell của dữ liệu AI)."""
     return duration // timedelta(microseconds=1)
 
 
@@ -372,7 +374,7 @@ def _duration_stats(
     unit_us: int,
     ignored_filters: Iterable[str],
 ) -> KpiResult:
-    values = [_microseconds(duration) for duration in durations]
+    values = [microseconds(duration) for duration in durations]
     if not values:
         return _result(
             code,
@@ -560,7 +562,7 @@ def dwell(
     return _duration_stats(
         KpiCode.DWELL_TIME,
         durations,
-        _MICROSECONDS_PER_HOUR,
+        MICROSECONDS_PER_HOUR,
         ignored_filters,
     )
 

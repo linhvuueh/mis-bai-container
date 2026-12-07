@@ -1,6 +1,360 @@
 {
   "components": {
     "schemas": {
+      "AiContainerVisitOut": {
+        "description": "Một lượt container (một lần vào cảng) dựng từ sổ thao tác vị trí, tới mốc cắt\n`min(to, giờ máy chủ)`. Không có dữ liệu cá nhân (biển số, tài xế, seal, ảnh, người\nthao tác).",
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/CargoKind",
+            "description": "Loại hàng: GP, RF (lạnh), DG (nguy hiểm)."
+          },
+          "container_number": {
+            "description": "Số container (11 ký tự).",
+            "title": "Container Number",
+            "type": "string"
+          },
+          "direction": {
+            "$ref": "#/components/schemas/BlockDirection",
+            "description": "Hướng hàng: EXPORT, IMPORT, EMPTY."
+          },
+          "dwell_hours": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`yard_out_at - yard_in_at` theo giờ, làm tròn 2 chữ số; null khi chưa rời.",
+            "title": "Dwell Hours"
+          },
+          "exit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YardExit"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nơi rời bãi: VESSEL (lên tàu), TRUCK (lên xe); null khi chưa rời."
+          },
+          "pod": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cảng đích (UN/LOCODE), giá trị hiện tại; null khi trống.",
+            "title": "Pod"
+          },
+          "positions": {
+            "description": "Các đoạn vị trí theo thứ tự ghi.",
+            "items": {
+              "$ref": "#/components/schemas/AiPositionOut"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "simulated": {
+            "description": "Lượt có sự kiện ghi trong một lần nạp lịch sử giả lập.",
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "vessel_visit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mã chuyến tàu (`TÊN TÀU / số chuyến`), giá trị hiện tại; null khi lượt không gắn chuyến.",
+            "title": "Vessel Visit"
+          },
+          "vessel_visit_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id chuyến tàu (cùng id với tham số `vessel_visit_id`), giá trị hiện tại; null khi lượt không gắn chuyến.",
+            "title": "Vessel Visit Id"
+          },
+          "vgm_kg": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "VGM (kg), giá trị hiện tại của lượt; null khi chưa có.",
+            "title": "Vgm Kg"
+          },
+          "visit_id": {
+            "description": "Id lượt container; khóa phân trang.",
+            "title": "Visit Id",
+            "type": "integer"
+          },
+          "yard_in_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lúc đặt vào bãi lần đầu (PLACE hợp lệ đầu tiên).",
+            "title": "Yard In At"
+          },
+          "yard_out_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lúc rời bãi (REMOVE hợp lệ); null khi chưa rời trước mốc cắt.",
+            "title": "Yard Out At"
+          }
+        },
+        "required": [
+          "visit_id",
+          "container_number",
+          "category",
+          "direction",
+          "vgm_kg",
+          "vessel_visit",
+          "vessel_visit_id",
+          "pod",
+          "yard_in_at",
+          "yard_out_at",
+          "exit",
+          "dwell_hours",
+          "simulated",
+          "positions"
+        ],
+        "title": "AiContainerVisitOut",
+        "type": "object"
+      },
+      "AiContainerVisitPageOut": {
+        "description": "Một trang lượt container, tăng dần theo `visit_id` (keyset).",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AiContainerVisitOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Truyền lại làm `cursor` để lấy trang sau; null khi đã hết.",
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "AiContainerVisitPageOut",
+        "type": "object"
+      },
+      "AiContainerVisitQuery": {
+        "description": "Bộ lọc của dữ liệu lịch sử AI: khoảng nửa mở `[from, to)` bắt buộc, khu, block,\nchuyến tàu, trang keyset. Có cả `block` và `zone` thì lấy giao. Tham số để trống\ncoi như không gửi.",
+        "properties": {
+          "block": {
+            "description": "Mã block (lặp được, vd. `?block=F1&block=H3`).",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Block",
+            "type": "array"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`next_cursor` của trang trước; bỏ trống để lấy trang đầu.",
+            "title": "Cursor"
+          },
+          "from": {
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ); phải trước giờ máy chủ.",
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "maximum": 200,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "to": {
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`, khoảng tối đa 366 ngày. Ở tương lai thì dữ liệu cắt ở giờ máy chủ.",
+            "format": "date-time",
+            "title": "To",
+            "type": "string"
+          },
+          "vessel_visit_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Id chuyến tàu; chuyến không có là 422 ở trường này.",
+            "title": "Vessel Visit Id"
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Khu: `F` hoặc `H`.",
+            "title": "Zone"
+          }
+        },
+        "required": [
+          "from",
+          "to"
+        ],
+        "title": "AiContainerVisitQuery",
+        "type": "object"
+      },
+      "AiPositionOut": {
+        "description": "Một đoạn vị trí của lượt: mỗi lần đặt (PLACE) hay dời (MOVE) hợp lệ mở một đoạn\nở ô đích. Không tính thao tác đã hoàn tác.",
+        "properties": {
+          "cause": {
+            "$ref": "#/components/schemas/EventCause",
+            "description": "Nguồn thao tác mở đoạn: ORDER, IMPORT, CORRECTION, SEED."
+          },
+          "fallback_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Phiên bản luật dự phòng khi ô từ luật dự phòng; null khi không có.",
+            "title": "Fallback Version"
+          },
+          "from": {
+            "description": "Lúc đặt hay dời vào ô (ISO-8601 có múi giờ).",
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "slot": {
+            "description": "Mã ô `BLOCK-bay-row-tier`, vd. `F5-31-2-3`.",
+            "title": "Slot",
+            "type": "string"
+          },
+          "suggestion_source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TargetSource"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Nguồn ô đích của lệnh lúc ghi: MANUAL (gán tay), SUGGESTION (bộ tối ưu), FALLBACK (luật dự phòng); null khi không theo lệnh hoặc mã lạ."
+          },
+          "to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lúc đoạn kế tiếp bắt đầu hoặc lúc rời bãi; null khi container còn ở ô này tại mốc cắt `min(to, giờ máy chủ)`.",
+            "title": "To"
+          }
+        },
+        "required": [
+          "slot",
+          "from",
+          "to",
+          "cause",
+          "suggestion_source",
+          "fallback_version"
+        ],
+        "title": "AiPositionOut",
+        "type": "object"
+      },
+      "BlockDirection": {
+        "description": "Hướng hàng của block.",
+        "enum": [
+          "EXPORT",
+          "IMPORT",
+          "EMPTY"
+        ],
+        "title": "BlockDirection",
+        "type": "string"
+      },
+      "CargoKind": {
+        "description": "Loại hàng của container.",
+        "enum": [
+          "GP",
+          "RF",
+          "DG"
+        ],
+        "title": "CargoKind",
+        "type": "string"
+      },
+      "EventCause": {
+        "description": "Nguồn của thao tác: lệnh (Epic 4-6), import tồn bãi, sửa tồn bãi, hoàn tác, dữ\nliệu mẫu.",
+        "enum": [
+          "ORDER",
+          "IMPORT",
+          "CORRECTION",
+          "UNDO",
+          "SEED"
+        ],
+        "title": "EventCause",
+        "type": "string"
+      },
       "ExtPingOut": {
         "description": "Kết quả kiểm kết nối của API ngoài (story 7.1).",
         "properties": {
@@ -403,6 +757,25 @@
         ],
         "title": "OptimizerViolationOut",
         "type": "object"
+      },
+      "TargetSource": {
+        "description": "Nguồn của ô đích: gán tay, theo gợi ý của bộ tối ưu, hay luật dự phòng.",
+        "enum": [
+          "MANUAL",
+          "SUGGESTION",
+          "FALLBACK"
+        ],
+        "title": "TargetSource",
+        "type": "string"
+      },
+      "YardExit": {
+        "description": "Nơi container rời bãi khi nhấc (REMOVE): lên tàu, hoặc lên xe ra cổng.",
+        "enum": [
+          "VESSEL",
+          "TRUCK"
+        ],
+        "title": "YardExit",
+        "type": "string"
       }
     },
     "securitySchemes": {
@@ -419,6 +792,141 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/ext/v1/ai/container-visits": {
+      "get": {
+        "description": "Dữ liệu lịch sử container cho AI: mỗi item một lượt container (vào/ra bãi, dwell\ntime, các đoạn vị trí kèm nguồn gợi ý ô) có thời gian nằm bãi giao `[from, to)`,\ntăng dần theo `visit_id`, phân trang keyset (`cursor`, `limit`). `to` ở tương lai\nthì dữ liệu cắt ở giờ máy chủ; các trang sau dùng cùng mốc cắt với trang đầu. Lọc\nblock/khu: lượt có một đoạn vị trí ở block đó trong khoảng; lọc tàu theo lượt của\nchuyến. Không có dữ liệu cá nhân. Chỉ đọc.\n\nBộ lọc sai (`from >= to`, `from` không trước giờ máy chủ, khoảng quá 366 ngày ở\n`to`, thiếu múi giờ, khu ngoài F/H, block lạ, chuyến không có): 422\nVALIDATION_ERROR ở chính tham số; cursor sai: 422 ở `cursor`.",
+        "operationId": "list_ai_container_visits",
+        "parameters": [
+          {
+            "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ); phải trước giờ máy chủ.",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "description": "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ); phải trước giờ máy chủ.",
+              "format": "date-time",
+              "title": "From",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`, khoảng tối đa 366 ngày. Ở tương lai thì dữ liệu cắt ở giờ máy chủ.",
+            "in": "query",
+            "name": "to",
+            "required": true,
+            "schema": {
+              "description": "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau `from`, khoảng tối đa 366 ngày. Ở tương lai thì dữ liệu cắt ở giờ máy chủ.",
+              "format": "date-time",
+              "title": "To",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Khu: `F` hoặc `H`.",
+            "in": "query",
+            "name": "zone",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Khu: `F` hoặc `H`.",
+              "title": "Zone"
+            }
+          },
+          {
+            "description": "Mã block (lặp được, vd. `?block=F1&block=H3`).",
+            "in": "query",
+            "name": "block",
+            "required": false,
+            "schema": {
+              "description": "Mã block (lặp được, vd. `?block=F1&block=H3`).",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 50,
+              "title": "Block",
+              "type": "array"
+            }
+          },
+          {
+            "description": "Id chuyến tàu; chuyến không có là 422 ở trường này.",
+            "in": "query",
+            "name": "vessel_visit_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Id chuyến tàu; chuyến không có là 422 ở trường này.",
+              "title": "Vessel Visit Id"
+            }
+          },
+          {
+            "description": "`next_cursor` của trang trước; bỏ trống để lấy trang đầu.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`next_cursor` của trang trước; bỏ trống để lấy trang đầu.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiContainerVisitPageOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          }
+        ],
+        "summary": "List Ai Container Visits",
+        "tags": [
+          "ai"
+        ],
+        "x-mis-key-scope": "ai"
+      }
+    },
     "/api/ext/v1/ai/ping": {
       "get": {
         "description": "Kiểm kết nối bằng key `ai`: trả phạm vi, prefix của key, giờ máy chủ.",

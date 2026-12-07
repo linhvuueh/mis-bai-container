@@ -8,6 +8,7 @@ from typing import Literal
 
 from ninja import Field
 from ninja import Schema
+from pydantic import AliasChoices
 from pydantic import ValidationError
 from pydantic import ValidatorFunctionWrapHandler
 from pydantic import field_validator
@@ -1031,4 +1032,165 @@ class ReportExportOut(Schema):
             "File đã bị dọn sau MIS_BACKGROUND_TASK_FILE_RETENTION_DAYS ngày; xuất lại "
             "để có file mới."
         ),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Dữ liệu lịch sử cho AI (FR-21; story 8.5 phần A): GET /api/ext/v1/ai/container-visits.
+# Danh sách trường này là danh sách trường của hợp đồng EXT/V1 mục 4.
+# ---------------------------------------------------------------------------
+
+
+class AiContainerVisitQuery(Schema):
+    """Bộ lọc của dữ liệu lịch sử AI: khoảng nửa mở `[from, to)` bắt buộc, khu, block,
+    chuyến tàu, trang keyset. Có cả `block` và `zone` thì lấy giao. Tham số để trống
+    coi như không gửi."""
+
+    from_: datetime = Field(
+        alias="from",
+        description=(
+            "Từ thời điểm này, gồm cả nó (ISO-8601 có múi giờ); phải trước giờ máy chủ."
+        ),
+    )
+    to: datetime = Field(
+        description=(
+            "Đến trước thời điểm này, không gồm nó (ISO-8601 có múi giờ); phải sau "
+            "`from`, khoảng tối đa 366 ngày. Ở tương lai thì dữ liệu cắt ở giờ máy chủ."
+        ),
+    )
+    zone: str | None = Field(None, description="Khu: `F` hoặc `H`.")
+    block: list[str] = Field(
+        default_factory=list,
+        max_length=MAX_FILTER_VALUES,
+        description="Mã block (lặp được, vd. `?block=F1&block=H3`).",
+    )
+    vessel_visit_id: int | None = Field(
+        None,
+        description="Id chuyến tàu; chuyến không có là 422 ở trường này.",
+    )
+    cursor: str | None = Field(
+        None,
+        description="`next_cursor` của trang trước; bỏ trống để lấy trang đầu.",
+    )
+    limit: int = Field(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT)
+
+    @field_validator("zone", "vessel_visit_id", "cursor", mode="before")
+    @classmethod
+    def blank_is_absent(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("limit", mode="before")
+    @classmethod
+    def blank_limit_is_default(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return DEFAULT_LIMIT
+        return value
+
+    @field_validator("block", mode="wrap")
+    @classmethod
+    def one_error_per_field(
+        cls,
+        value: Any,
+        handler: ValidatorFunctionWrapHandler,
+    ) -> Any:
+        """Bỏ giá trị trống (`?block=`); lỗi ở lần lặp nào cũng báo ở chính trường, xem
+        `first_error_only`."""
+        if isinstance(value, list):
+            value = [
+                item
+                for item in value
+                if not (isinstance(item, str) and not item.strip())
+            ]
+        return first_error_only(value, handler)
+
+
+class AiPositionOut(Schema):
+    """Một đoạn vị trí của lượt: mỗi lần đặt (PLACE) hay dời (MOVE) hợp lệ mở một đoạn
+    ở ô đích. Không tính thao tác đã hoàn tác."""
+
+    slot: str = Field(description="Mã ô `BLOCK-bay-row-tier`, vd. `F5-31-2-3`.")
+    from_: datetime = Field(
+        validation_alias=AliasChoices("from_", "from"),
+        serialization_alias="from",
+        description="Lúc đặt hay dời vào ô (ISO-8601 có múi giờ).",
+    )
+    to: datetime | None = Field(
+        description=(
+            "Lúc đoạn kế tiếp bắt đầu hoặc lúc rời bãi; null khi container còn ở ô này "
+            "tại mốc cắt `min(to, giờ máy chủ)`."
+        ),
+    )
+    cause: EventCause = Field(
+        description="Nguồn thao tác mở đoạn: ORDER, IMPORT, CORRECTION, SEED.",
+    )
+    suggestion_source: TargetSource | None = Field(
+        description=(
+            "Nguồn ô đích của lệnh lúc ghi: MANUAL (gán tay), SUGGESTION (bộ tối ưu), "
+            "FALLBACK (luật dự phòng); null khi không theo lệnh hoặc mã lạ."
+        ),
+    )
+    fallback_version: str | None = Field(
+        description=(
+            "Phiên bản luật dự phòng khi ô từ luật dự phòng; null khi không có."
+        ),
+    )
+
+
+class AiContainerVisitOut(Schema):
+    """Một lượt container (một lần vào cảng) dựng từ sổ thao tác vị trí, tới mốc cắt
+    `min(to, giờ máy chủ)`. Không có dữ liệu cá nhân (biển số, tài xế, seal, ảnh, người
+    thao tác)."""
+
+    visit_id: int = Field(description="Id lượt container; khóa phân trang.")
+    container_number: str = Field(description="Số container (11 ký tự).")
+    category: CargoKind = Field(description="Loại hàng: GP, RF (lạnh), DG (nguy hiểm).")
+    direction: BlockDirection = Field(description="Hướng hàng: EXPORT, IMPORT, EMPTY.")
+    vgm_kg: int | None = Field(
+        description="VGM (kg), giá trị hiện tại của lượt; null khi chưa có.",
+    )
+    vessel_visit: str | None = Field(
+        description=(
+            "Mã chuyến tàu (`TÊN TÀU / số chuyến`), giá trị hiện tại; null khi lượt "
+            "không gắn chuyến."
+        ),
+    )
+    vessel_visit_id: int | None = Field(
+        description=(
+            "Id chuyến tàu (cùng id với tham số `vessel_visit_id`), giá trị hiện tại; "
+            "null khi lượt không gắn chuyến."
+        ),
+    )
+    pod: str | None = Field(
+        description="Cảng đích (UN/LOCODE), giá trị hiện tại; null khi trống.",
+    )
+    yard_in_at: datetime | None = Field(
+        description="Lúc đặt vào bãi lần đầu (PLACE hợp lệ đầu tiên).",
+    )
+    yard_out_at: datetime | None = Field(
+        description="Lúc rời bãi (REMOVE hợp lệ); null khi chưa rời trước mốc cắt.",
+    )
+    exit: YardExit | None = Field(
+        description="Nơi rời bãi: VESSEL (lên tàu), TRUCK (lên xe); null khi chưa rời.",
+    )
+    dwell_hours: float | None = Field(
+        description=(
+            "`yard_out_at - yard_in_at` theo giờ, làm tròn 2 chữ số; null khi chưa rời."
+        ),
+    )
+    simulated: bool = Field(
+        description="Lượt có sự kiện ghi trong một lần nạp lịch sử giả lập.",
+    )
+    positions: list[AiPositionOut] = Field(
+        description="Các đoạn vị trí theo thứ tự ghi.",
+    )
+
+
+class AiContainerVisitPageOut(Schema):
+    """Một trang lượt container, tăng dần theo `visit_id` (keyset)."""
+
+    items: list[AiContainerVisitOut]
+    next_cursor: str | None = Field(
+        description="Truyền lại làm `cursor` để lấy trang sau; null khi đã hết.",
     )
