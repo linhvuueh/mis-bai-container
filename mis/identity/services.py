@@ -531,11 +531,12 @@ def _checked_new_account(new: account_rules.NewAccount) -> account_rules.NewAcco
 def _insert_account(
     new: account_rules.NewAccount,
     *,
-    password: str,
+    password: str | None,
     must_change_password: bool,
 ) -> User:
     """Ghi doanh nghiệp (Khách hàng) và user từ dữ liệu đã qua `_checked_new_account`.
-    Khách hàng: `name` của tài khoản là tên doanh nghiệp."""
+    Khách hàng: `name` của tài khoản là tên doanh nghiệp. `password` None: mật khẩu
+    không dùng được (`set_unusable_password`, không đăng nhập được)."""
     with _duplicates_as_field_errors():
         company = None
         if new.company is not None:
@@ -552,7 +553,10 @@ def _insert_account(
             company=company,
             must_change_password=must_change_password,
         )
-        user.set_password(password)
+        if password is None:
+            user.set_unusable_password()
+        else:
+            user.set_password(password)
         user.save()
     return user
 
@@ -999,6 +1003,36 @@ def create_seed_account_core(
         ) from error
     _record_user_create(actor, user, checked, reason=reason)
     return _view(user, _active_admin_count())
+
+
+def create_simulated_account_core(
+    actor: Actor,
+    new: account_rules.NewAccount,
+    *,
+    reason: str,
+) -> AccountView:
+    """Tạo một tài khoản giả lập cho lệnh nạp lịch sử (story 8.7 phần B; vd. Lái RTG
+    được phân công ca trong lịch sử): cùng luật và cùng nhật ký `USER_CREATE` như
+    `create_account_core` (nhật ký ghi `reason`), nhưng mật khẩu không dùng được
+    (`set_unusable_password`: không ai đăng nhập được bằng tài khoản này) và không bật
+    cờ phải đổi mật khẩu. Dữ liệu sai hoặc trùng: 422 `VALIDATION_ERROR` theo trường,
+    không tạo gì."""
+    require_transaction()
+    checked = _checked_new_account(new)
+    user = _insert_account(checked, password=None, must_change_password=False)
+    _record_user_create(actor, user, checked, reason=reason)
+    return _view(user, _active_admin_count())
+
+
+@entrypoint
+def create_simulated_account(
+    actor: Actor,
+    new: account_rules.NewAccount,
+    *,
+    reason: str,
+) -> AccountView:
+    """Vỏ `@entrypoint` của `create_simulated_account_core` (lệnh nạp lịch sử)."""
+    return create_simulated_account_core(actor, new, reason=reason)
 
 
 # ---------------------------------------------------------------------------

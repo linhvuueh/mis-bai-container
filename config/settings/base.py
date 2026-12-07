@@ -406,6 +406,17 @@ MIS_SEED_PARTS = (
 # trong bãi và 2.700 lượt đã rời cảng. Settings test đặt nhỏ để các test gọi seed_demo
 # chạy nhanh.
 MIS_SEED_YARD_SCALE = 1.0
+# Luồng của lệnh nạp lịch sử giả lập `seed_demo --history N` (story 8.7 phần B;
+# mis/common/history.py): mỗi mục là đường dẫn tới một `HistoryFlow` trong `history.py`
+# của module sở hữu luồng (`common` không import module nghiệp vụ, AD-4). Mỗi bước giờ
+# gọi các luồng theo đúng thứ tự này: `operations` (ca trực, tàu, vòng worker) trước
+# `gate` (xe giao, lấy container). Hàm ghi nhật ký của `SimulationRun` là
+# `audit.services.record`, nạp theo đường dẫn vì cùng lý do.
+MIS_HISTORY_FLOWS = (
+    "mis.operations.history.FLOW",
+    "mis.gate.history.FLOW",
+)
+MIS_HISTORY_AUDIT_RECORDER = "mis.audit.services.record"
 # Hàng việc nền và tiến trình `worker-tasks` (AD-12, story 2.10 phần A;
 # mis/common/worker.py). Tương quan giữa các số được kiểm lúc worker khởi động
 # (mis/common/rules/tasks.py `timing_problems`).

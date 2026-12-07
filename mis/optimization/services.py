@@ -1084,6 +1084,19 @@ def find_job(job_id: int) -> JobState | None:
     return None if job is None else _state(job)
 
 
+def unsettled_jobs() -> list[JobState]:
+    """Mọi job chưa áp dụng (`applied_at` rỗng): còn mở (`NEW`/`CLAIMED`) hoặc đã ở
+    trạng thái cuối mà vòng `worker-realtime` chưa áp dụng, theo id tăng. Chỉ đọc,
+    không khóa, không nạp payload. Lệnh nạp lịch sử giả lập (story 8.7 phần B) chạy
+    vòng worker trong tiến trình tới khi danh sách này rỗng."""
+    jobs = (
+        OptimizationJob.objects.filter(applied_at__isnull=True)
+        .defer("payload")
+        .order_by("id")
+    )
+    return [_state(job) for job in jobs]
+
+
 # ---------------------------------------------------------------------------
 # Gợi ý vị trí.
 # ---------------------------------------------------------------------------

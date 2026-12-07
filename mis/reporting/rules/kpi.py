@@ -565,3 +565,24 @@ def orders_by_status(
         ),
         ignored_filters=ignored_filters,
     )
+
+
+def overlaps_any(
+    start: datetime,
+    end: datetime,
+    windows: Iterable[tuple[datetime, datetime]],
+) -> bool:
+    """Khoảng nửa mở `[start, end)` giao ít nhất một khoảng nửa mở `[a, b)` của
+    `windows` (story 8.7 phần B: khoảng xem có chạm dữ liệu giả lập không). Chạm mép
+    không tính: `end == a` hay `start == b` là không giao. `start`, `end` phải có múi
+    giờ và `start < end`; sai thì ValueError."""
+    if not (is_aware(start) and is_aware(end)):
+        msg = "start, end phải có múi giờ."
+        raise ValueError(msg)
+    if start >= end:
+        msg = f"Khoảng rỗng: start {start.isoformat()} >= end {end.isoformat()}."
+        raise ValueError(msg)
+    return any(
+        start < window_end and window_start < end
+        for window_start, window_end in windows
+    )

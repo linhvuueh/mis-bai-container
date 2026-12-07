@@ -17,6 +17,8 @@ module chủ (AD-4), không đọc ORM của module khác:
 - KPI dùng chung (story 8.1): `KpiFilter`, sáu hàm `*_kpi` và `all_kpis`, điểm vào
   duy nhất cho dashboard S1 (8.2), báo cáo S2 và file xuất (8.3) (`audit`, `gate`,
   `operations`, `containers`, `catalog`, `yard`).
+- `simulated_overlap`, `kpi_report` (story 8.7 phần B): khoảng xem có chạm dữ liệu
+  giả lập không (`common.services.simulation_windows`), và `all_kpis` kèm cờ đó.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ from mis.common.permissions import permissions_for
 from mis.common.roles import Role
 from mis.common.rules.slot import Slot
 from mis.common.services import shift_clock
+from mis.common.services import simulation_windows
 from mis.containers import services as containers_services
 from mis.containers.rules import iso6346
 from mis.containers.rules.visit import ALERT_KIND_LABELS
@@ -1007,3 +1010,36 @@ def all_kpis(kpi_filter: KpiFilter) -> list[KpiResult]:
             dwell_time_kpi(kpi_filter),
             orders_by_status_kpi(kpi_filter),
         ]
+
+
+# ---------------------------------------------------------------------------
+# Dấu dữ liệu giả lập (story 8.7 phần B): khoảng xem có chạm khoảng đã nạp lịch sử giả
+# lập (`common.SimulationRun`) không. 8.2, 8.3, 8.5, 8.6 hiện chip "Có dữ liệu giả lập"
+# hay trường `simulated` theo cờ này.
+# ---------------------------------------------------------------------------
+
+
+def simulated_overlap(start: datetime, end: datetime) -> bool:
+    """True khi `[start, end)` giao ít nhất một khoảng `[started_at, ended_at)` của
+    `common.services.simulation_windows()`; không có lần nạp nào thì False. `start`
+    không trước `end` (hay thiếu múi giờ) là ValueError. Chỉ đọc."""
+    return kpi_rules.overlaps_any(start, end, simulation_windows())
+
+
+@dataclass(frozen=True, slots=True)
+class KpiReport:
+    """Sáu KPI của `all_kpis` kèm cờ `simulated`: khoảng của bộ lọc chạm dữ liệu giả
+    lập (`simulated_overlap`)."""
+
+    kpis: list[KpiResult]
+    simulated: bool
+
+
+def kpi_report(kpi_filter: KpiFilter) -> KpiReport:
+    """`all_kpis` cùng cờ `simulated` của khoảng `[start, end)` (bộ lọc sai báo lỗi như
+    `all_kpis`, trước khi xét cờ). Không đổi chữ ký các hàm KPI."""
+    kpis = all_kpis(kpi_filter)
+    return KpiReport(
+        kpis=kpis,
+        simulated=simulated_overlap(kpi_filter.start, kpi_filter.end),
+    )

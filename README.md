@@ -115,6 +115,34 @@ dc exec django python manage.py seed_demo
 
 Lệnh `seed_demo` in `Đã tạo Tài khoản demo: milu (Khách hàng), miko (Cổng), milo (Lái RTG), misu (Điều độ/Quản trị), mina (Quản lý).` rồi `Đã tạo Bãi mẫu: 24 block, 7 STS (QC15 đến QC21), 20 RTG (12 chiếc phụ trách block, RTG-20 đang bảo trì), 6 chuyến tàu giả lập, 1.000 container trong bãi, 2.700 lượt đã rời cảng, 9.100 sự kiện vị trí, 637 số container có từ hai lượt trở lên.` Đăng nhập `misu` bằng `MIS_DEMO_PASSWORD` thì vào thẳng Tổng quan bãi; màn Quản trị → Tài khoản có 5 tài khoản demo và tài khoản gốc (còn "Chờ đổi mật khẩu"). Đã chạy thử ngày 23/11/2026 trên một CSDL tạm (migrate, `ensure_root_admin`, `seed_demo`): cả 5 tài khoản demo đăng nhập được qua API, `GET /api/me` trả đúng vai trò, `must_change_password` là `false`.
 
+### Lịch sử giả lập (`seed_demo --history`)
+
+`seed_demo --history [N]` (story 8.7b) chạy `seed_demo` rồi cho cảng vận hành giả lập N ngày (mặc định 28, từ 1 đến 90) để báo cáo có số liệu. Lệnh dời đồng hồ về 00:00 giờ Việt Nam của (hôm nay − N) (`clock.simulation`, story 8.7a), chạy `seed_demo` ở mốc đó rồi tiến từng giờ, và dừng trước giờ thật − 1 giờ. Mỗi bước giờ lệnh làm như sau:
+
+- phân công ca cho mọi RTG nhận lệnh được, bằng các tài khoản Lái RTG giả lập `gialap-rtg-NN`. Các tài khoản này không có mật khẩu dùng được (không đăng nhập), và tên được in ra cuối lệnh;
+- xe giao hàng xuất (EXPORT_DROP) đi đủ luồng: đăng ký, duyệt, vào cổng có ảnh, RTG hạ, ra cổng, thông quan;
+- xe lấy hàng nhập: thông quan qua `update_container_facts`, có lệnh đảo chuyển khi container bị đè;
+- tàu dỡ, xếp: 2 ngày một chuyến tàu mới, tàu cập cảng thì nạp kế hoạch, duyệt, làm hết lệnh. Lệnh xếp chỉ lấy container đã thông quan và có VGM.
+
+Job tối ưu được một vòng `worker-realtime` chạy ngay trong tiến trình áp dụng (`history:1`). Máy tối ưu không chạy thì job hết hạn và dùng gợi ý dự phòng. Bước nào lỗi là lệnh dừng. Mọi bản ghi tạo trong lúc chạy mang cờ `simulated`. Lần chạy được ghi một `SimulationRun`, và báo cáo dùng nó để đánh dấu khoảng có dữ liệu giả lập (`reporting.services.simulated_overlap`, `kpi_report().simulated`). Thứ tự luồng cấu hình ở `MIS_HISTORY_FLOWS` (`config/settings/base.py`).
+
+```bash
+dc stop worker-realtime worker-tasks     # bắt buộc: hai worker này không được chạy song song
+dc exec django python manage.py seed_demo --history            # 28 ngày, quy mô 1
+dc exec django python manage.py seed_demo --history 7 --history-scale 0.5
+dc up -d worker-realtime worker-tasks
+```
+
+Cần lưu ý mấy điều sau:
+
+- **Chỉ chạy trên CSDL mới**, giống `seed_demo`, và CSDL chưa từng nạp lịch sử (bảng `SimulationRun` rỗng). N hoặc `--history-scale` sai (N ngoài 1..90, quy mô ≤ 0) thì lệnh từ chối và không ghi gì.
+- **Dừng `worker-realtime` và `worker-tasks` trước khi chạy.** Worker thật chạy theo giờ thật và sẽ đụng vào job, việc nền mang giờ giả lập.
+- Lỗi giữa chừng (cả khi bấm Ctrl+C) thì lệnh báo luồng và giờ mô phỏng lúc dừng, in `CSDL đã có một phần lịch sử giả lập; tạo lại CSDL rồi chạy lại` và thoát mã khác 0. Không có cách chạy tiếp: tạo lại CSDL theo các bước ở trên rồi chạy lại. Xóa cả kho file riêng, vì ảnh cổng của xe giả lập nằm ở đó và CSDL mới không còn trỏ tới chúng: `dc run --rm --no-deps django sh -c 'rm -rf /private_files/*'` (volume `mis_local_private_files`).
+- Lịch sử giả lập mang thời điểm trong quá khứ. Việc dọn dữ liệu theo hạn lưu giữ coi nó là dữ liệu cũ, và như vậy là hợp lý.
+- `--history-scale` (số thực > 0, tối đa 5, mặc định 1) nhân số xe mỗi ngày và số container dỡ mỗi chuyến. Ở quy mô 1, 28 ngày cho ít nhất 10.000 sự kiện vị trí, 1.000 sự kiện do lệnh và 500 lượt xe đã ra cổng, và số container trong bãi lúc kết thúc lệch không quá ±15% so với lúc bắt đầu. Chạy thử ngày 07/12/2026 (trong pytest, CSDL test) mất khoảng 9 phút, cho ra 11.784 sự kiện vị trí, 2.684 sự kiện do lệnh, 679 lượt xe ra cổng, 14 chuyến tàu cập cảng, 336 lần đảo chuyển, bãi 1.000 → 1.021 container.
+- Ảnh cổng của xe giả lập là file JPEG thật trong kho file riêng.
+- Hết mỗi ngày mô phỏng lệnh in một dòng tiến độ `Xong ngày mô phỏng dd/mm/yyyy: …` kèm số việc của ngày đó. Bước giờ cuối dừng sớm hơn giờ thật − 1 giờ một khoảng dự trữ (1 giờ mô phỏng) để việc đang dở và bước kết thúc không chạm mốc đó.
+
 ## Đặt lại mật khẩu khẩn cấp
 
 Lối cứu khi không còn Điều độ/Quản trị nào đăng nhập được. Chỉ chạy bằng lệnh trên máy chủ, không có API:
