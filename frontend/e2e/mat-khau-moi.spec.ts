@@ -28,7 +28,7 @@ const common = JSON.parse(
     logout: string
   }
   shell: {
-    screens: { 'bao-cao': string }
+    screens: { 'bao-cao': string; 'bao-cao-kpi': string }
     account: { logout: string }
   }
   x1: { notFound: { heading: string }; backTo: string }
@@ -258,9 +258,10 @@ test('lưu mật khẩu hợp lệ: vào màn `next` mang từ C2; tab và phiê
   context,
   page,
 }) => {
-  // Đăng nhập kèm `next` (story 1.5): vẫn qua bước này trước, lưu xong mới về `next`.
-  await login(page, TEMPORARY_PASSWORD, '/bao-cao?lan=5')
-  await expect(page).toHaveURL(/\/dang-nhap\/mat-khau-moi\?next=%2Fbao-cao%3Flan%3D5$/)
+  // Đăng nhập kèm `next` (story 1.5): vẫn qua bước này trước, lưu xong mới về `next`. Query phải là khóa
+  // màn đích giữ lại (S2 giữ `khu`; S1 bỏ khóa lạ từ story 8.2).
+  await login(page, TEMPORARY_PASSWORD, '/bao-cao/kpi?khu=H')
+  await expect(page).toHaveURL(/\/dang-nhap\/mat-khau-moi\?next=%2Fbao-cao%2Fkpi%3Fkhu%3DH$/)
   // Cùng phiên, tab thứ hai đang mở bước này.
   const sameSession = await context.newPage()
   await sameSession.goto('/dang-nhap/mat-khau-moi')
@@ -272,8 +273,8 @@ test('lưu mật khẩu hợp lệ: vào màn `next` mang từ C2; tab và phiê
   await expect(otherSession).toHaveURL(STEP_URL)
 
   expect(await submitValid(page)).toBe(204)
-  await expect(page).toHaveURL(/\/bao-cao\?lan=5$/)
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens['bao-cao'])
+  await expect(page).toHaveURL(/\/bao-cao\/kpi\?khu=H$/)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens['bao-cao-kpi'])
 
   // Tab cùng phiên: cờ đã tắt, máy chủ trả 403 PERMISSION_DENIED, trang sang màn đầu.
   expect(await submitValid(sameSession)).toBe(403)

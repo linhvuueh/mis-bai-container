@@ -51,6 +51,8 @@ export function VesselPlanListScreen({ me, search }: { me: Me; search: VesselPla
   const status = filterStatus(filter)
   // Số dòng nạp theo lọc: đổi lọc thì về một trang.
   const [more, setMore] = useState<{ filter: PlanStatusFilter | undefined; limit: number }>({ filter, limit: PLAN_PAGE_SIZE })
+  // Đổi lọc thì bỏ số đã "Xem thêm" (quay lại lọc cũ cũng về 50, không hiện lại 100 dòng cũ).
+  if (more.filter !== filter) setMore({ filter, limit: PLAN_PAGE_SIZE })
   const limit = more.filter === filter ? more.limit : PLAN_PAGE_SIZE
 
   const plans = usePolledQuery<VesselPlanPageOut>({

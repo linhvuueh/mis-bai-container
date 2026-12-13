@@ -396,7 +396,7 @@ test('đổi cờ: mở khối (không modal), "Đủ" chọn sẵn, cờ hiện
   await expect(saveButton(page)).toHaveAttribute('aria-disabled', 'true')
   await expect(blockedNote(page)).toHaveText(common.reasonField.missing)
   // Bấm "Lưu" khi chưa có lý do: không gửi.
-  await saveButton(page).click()
+  await saveButton(page).click({ force: true })
   expect(fake.posts).toHaveLength(0)
 
   await reasonInput(page).fill('Hải quan đã thông quan tờ khai 305712345610')
@@ -449,7 +449,7 @@ test('đổi cờ: chọn đúng cờ hiện tại (kể cả khi poll vừa đ�
   const unchanged = fill(facts.customs.unchanged, { status: facts.customs.NOT_CLEARED })
   await expect(saveButton(page)).toHaveAttribute('aria-disabled', 'true')
   await expect(blockedNote(page)).toHaveText(unchanged)
-  await saveButton(page).click()
+  await saveButton(page).click({ force: true })
   expect(fake.posts).toHaveLength(0)
 
   // Chọn "Đủ" (lưu được), rồi máy chủ đổi cờ sang "Đủ" trong lúc khối mở: poll đưa cờ mới về, lựa chọn
@@ -593,7 +593,7 @@ test('gỡ cảnh báo: ô lý do mở ngay dưới dòng; người khác vừa 
   await expect(form.locator('[data-slot="facts-blocked"]')).toHaveText(common.reasonField.missing)
 
   await reasonInput(page).fill('Đã kiểm lại seal')
-  await submit.click()
+  await submit.click({ force: true })
   await expect(notice(page)).toHaveText(fill(facts.alert.done, { kind }))
   await expect(notice(page)).toHaveAttribute('data-variant', 'success')
   await expect(notice(page)).toBeFocused()

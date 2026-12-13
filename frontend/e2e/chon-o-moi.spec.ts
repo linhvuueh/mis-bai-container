@@ -310,8 +310,8 @@ test('chọn ô: đầu trang nêu lệnh và lý do tạm dừng; bộ chọn m
   // Chưa chọn ô: "Chọn ô này" aria-disabled kèm "Chọn một ô đạt.".
   await expect(submitButton(page)).toHaveAttribute('aria-disabled', 'true')
   await expect(submitButton(page)).toHaveAccessibleDescription(rt.needTarget)
-  // Ô không đạt (HC-1) không chọn được.
-  await pickCell(page, 1, 1).click()
+  // Ô không đạt (HC-1) không chọn được (aria-disabled: Playwright không tự bấm, bấm ép).
+  await pickCell(page, 1, 1).click({ force: true })
   await expect(pickCell(page, 1, 1)).toHaveAttribute('aria-selected', 'false')
   await expect(form(page).locator('[data-slot="slot-reason"]')).toContainText('HC-1')
 
@@ -361,7 +361,7 @@ test('thiếu lý do: có ô mà lý do trống (hay chỉ khoảng trắng) th�
   await pickWithReason(page, 3, '   ')
   await expect(submitButton(page)).toHaveAttribute('aria-disabled', 'true')
   await expect(submitButton(page)).toHaveAccessibleDescription(common.reasonField.missing)
-  await submitButton(page).click()
+  await submitButton(page).click({ force: true })
   await page.waitForTimeout(300)
   expect(requests.retargets).toHaveLength(0)
   await expect(page).toHaveURL(new RegExp(`${PAGE_PATH}$`))

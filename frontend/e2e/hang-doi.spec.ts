@@ -1154,7 +1154,7 @@ test('Chuyển RTG: chỉ RTG khác đang hoạt động, ghi "RTG-09 · F5, F6"
   await expect(save).toHaveAccessibleDescription(qa.reassignPanel.needRtg)
   await panel(page).getByRole('radio', { name: 'RTG-09 · F5, F6' }).check()
   await reasonInput(page).fill('RTG-07 đang dồn việc')
-  await save.click()
+  await save.click({ force: true })
 
   await expect(toasts(page)).toHaveText(fill(qa.reassignPanel.done, { code: 'L-0933', rtg: 'RTG-09' }))
   await expect(panel(page)).toHaveCount(0)

@@ -88,9 +88,14 @@ async function mockLanes(page: Page, init: Partial<LaneMock> = {}): Promise<Lane
   await page.route(
     (url) => url.pathname === '/api/me',
     async (route) => {
-      const response = await route.fetch()
-      const json = (await response.json()) as Record<string, unknown>
-      await route.fulfill({ response, json: { ...json, lane: mock.lane } })
+      // Trang hủy yêu cầu giữa chừng (đổi trang, đóng context) thì bỏ qua lỗi trả lời.
+      try {
+        const response = await route.fetch()
+        const json = (await response.json()) as Record<string, unknown>
+        await route.fulfill({ response, json: { ...json, lane: mock.lane } })
+      } catch {
+        // Yêu cầu đã bị hủy.
+      }
     },
   )
   await page.route(

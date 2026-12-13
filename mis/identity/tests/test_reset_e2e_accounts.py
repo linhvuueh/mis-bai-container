@@ -10,7 +10,9 @@ from django.core.management.base import CommandError
 
 from mis.common.actors import SYSTEM
 from mis.common.roles import Role
+from mis.common.scopes import ExtScope
 from mis.identity import services
+from mis.identity.models import ApiKey
 from mis.identity.models import Company
 from mis.identity.models import User
 from mis.identity.tests.factories import UserFactory
@@ -83,24 +85,50 @@ def test_rerun_restores_state_changed_by_a_previous_run(e2e_env):
     )
 
 
-def test_customer_account_has_its_own_company_and_rerun_replaces_it(e2e_env):
+def test_customer_account_has_its_own_company_and_rerun_restores_it(e2e_env):
     """Khách hàng khi và chỉ khi có doanh nghiệp (story 1.7): tài khoản e2e Khách hàng
-    có một doanh nghiệp giả lập; chạy lại thì doanh nghiệp cũ bị xóa theo user cũ."""
+    có một doanh nghiệp giả lập; chạy lại thì giữ doanh nghiệp đó, ghi lại thông tin."""
     _run()
-    first_company_id = User.objects.get(username="e2e-khach-hang").company_id
+    customer = User.objects.select_related("company").get(username="e2e-khach-hang")
+    first_company_id = customer.company_id
     assert first_company_id is not None
+    customer.company.name = "Đã sửa ở lần trước"
+    customer.company.save()
+    customer.name = "Tên đã sửa"
+    customer.save()
 
     _run()
 
     customer = User.objects.select_related("company").get(username="e2e-khach-hang")
-    assert customer.company is not None
-    assert customer.company_id != first_company_id
-    assert not Company.objects.filter(pk=first_company_id).exists()
+    assert customer.company_id == first_company_id
+    assert customer.company.name == "Doanh nghiệp giả lập e2e-khach-hang"
     assert Company.objects.count() == 1
     # Tên hiển thị vẫn là tên đăng nhập (e2e đọc tên này ở top bar).
     assert customer.name == ""
     staff = User.objects.filter(username__startswith="e2e-").exclude(role=Role.CUSTOMER)
     assert all(user.company_id is None for user in staff)
+
+
+def test_rerun_keeps_accounts_referenced_by_their_history(e2e_env):
+    """Lịch sử trỏ tới user bằng PROTECT (vd. API key do e2e-dieu-do tạo): chạy lại vẫn
+    được, user giữ nguyên id, khóa hay cờ do test trước đặt được gỡ."""
+    _run()
+    admin = User.objects.get(username="e2e-dieu-do")
+    ApiKey.objects.create(
+        scope=next(iter(ExtScope)).value,
+        prefix="mis_e2etest0",
+        digest="x" * 64,
+        created_by=admin,
+    )
+    admin.is_active = False
+    admin.save()
+
+    _run()
+
+    again = User.objects.get(username="e2e-dieu-do")
+    assert again.pk == admin.pk
+    assert again.is_active is True
+    assert again.check_password(PASSWORD)
 
 
 def test_other_accounts_are_untouched(e2e_env):

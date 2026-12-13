@@ -447,9 +447,14 @@ async function mockGate(page: Page, init: Partial<GateMock> = {}): Promise<GateM
     (url) => url.pathname === '/api/meta',
     async (route) => {
       if (mock.maxBytes === null) return route.fallback()
-      const response = await route.fetch()
-      const json = (await response.json()) as Record<string, unknown>
-      return route.fulfill({ response, json: { ...json, gate_photo_max_bytes: mock.maxBytes } })
+      // Trang hủy yêu cầu giữa chừng (đổi trang, đóng context) thì bỏ qua lỗi trả lời.
+      try {
+        const response = await route.fetch()
+        const json = (await response.json()) as Record<string, unknown>
+        await route.fulfill({ response, json: { ...json, gate_photo_max_bytes: mock.maxBytes } })
+      } catch {
+        // Yêu cầu đã bị hủy.
+      }
     },
   )
   await page.route(
@@ -883,9 +888,14 @@ test('làn OUT: /vao-cong chỉ hiện dải "Chọn làn IN…" kèm "Đổi l�
   await page.route(
     (url) => url.pathname === '/api/me',
     async (route) => {
-      const response = await route.fetch()
-      const json = (await response.json()) as Record<string, unknown>
-      return route.fulfill({ response, json: { ...json, lane: { code: 'OUT-1', direction: 'OUT', label: 'Làn OUT 1' } } })
+      // Trang hủy yêu cầu giữa chừng (đổi trang, đóng context) thì bỏ qua lỗi trả lời.
+      try {
+        const response = await route.fetch()
+        const json = (await response.json()) as Record<string, unknown>
+        await route.fulfill({ response, json: { ...json, lane: { code: 'OUT-1', direction: 'OUT', label: 'Làn OUT 1' } } })
+      } catch {
+        // Yêu cầu đã bị hủy.
+      }
     },
   )
   await page.goto('/vao-cong')
@@ -1071,7 +1081,7 @@ test('sai seal: "hồ sơ ghi …" + chip "Sai seal"; "Gỡ cảnh báo" cần l
   // Lý do trống: nút chờ, báo thiếu lý do; bấm không làm gì.
   await expect(confirmOverride).toHaveAttribute('aria-disabled', 'true')
   await expect(form).toContainText(common.reasonField.missing)
-  await confirmOverride.click()
+  await confirmOverride.click({ force: true })
   await expect(form).toBeVisible()
 
   await form.getByRole('textbox').fill('Seal thay ở cảng xếp hàng')

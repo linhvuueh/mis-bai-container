@@ -140,8 +140,7 @@ def test_deletes_e2e_transactions_and_the_visits_they_created(
 
 
 def test_e2e_accounts_can_be_recreated_afterwards(settings, monkeypatch, e2e_customer):
-    """Không còn giao dịch giữ doanh nghiệp, người đăng ký (PROTECT): lệnh tạo lại tài
-    khoản e2e chạy được ngay sau."""
+    """Sau khi dọn giao dịch, lệnh đặt lại tài khoản e2e chạy được ngay sau."""
     settings.DEBUG = True
     monkeypatch.setenv("MIS_E2E_PASSWORD", "E2e-mat-khau-test-1")
     e2e_customer.username = "e2e-khach-hang"
@@ -151,7 +150,8 @@ def test_e2e_accounts_can_be_recreated_afterwards(settings, monkeypatch, e2e_cus
     _run()
     call_command("reset_e2e_accounts", stdout=StringIO())
 
-    assert not Company.objects.filter(pk=e2e_customer.company_id).exists()
+    # Tài khoản e2e được đặt lại tại chỗ: giữ doanh nghiệp, ghi lại thông tin giả lập.
+    assert Company.objects.get(pk=e2e_customer.company_id).name == "Doanh nghiệp giả lập e2e-khach-hang"
 
 
 def _register_empty_drop(customer: User, number: str) -> int:
@@ -191,7 +191,8 @@ def test_removes_truck_visits_and_voided_visits_of_decided_e2e_transactions(
     assert not GateTransaction.objects.exists()
     assert not Container.objects.exists()
     assert f"Đã xóa 2 giao dịch e2e và 2 lượt container ({EZG_1}, {EZG_2})." in output
-    assert not Company.objects.filter(pk=e2e_customer.company_id).exists()
+    # Tài khoản e2e được đặt lại tại chỗ: giữ doanh nghiệp, ghi lại thông tin giả lập.
+    assert Company.objects.get(pk=e2e_customer.company_id).name == "Doanh nghiệp giả lập e2e-khach-hang"
 
 
 def test_removes_other_companies_transactions_decided_by_the_e2e_gate(
@@ -424,7 +425,8 @@ def test_clears_photos_lane_attempts_and_the_pending_gate_order(
     assert not SlotClaim.objects.exists()
     assert not Container.objects.filter(number=EZG_1).exists()
     assert f"Đã xóa 1 giao dịch e2e và 1 lượt container ({EZG_1})." in output
-    assert not Company.objects.filter(pk=e2e_customer.company_id).exists()
+    # Tài khoản e2e được đặt lại tại chỗ: giữ doanh nghiệp, ghi lại thông tin giả lập.
+    assert Company.objects.get(pk=e2e_customer.company_id).name == "Doanh nghiệp giả lập e2e-khach-hang"
 
 
 @pytest.mark.parametrize("status", ["RELEASED", "IN_PROGRESS", "DONE"])

@@ -1177,7 +1177,9 @@ test('màn hẹp: heatmap cuộn trong khung riêng ở 390px; trang không cu�
     for (const path of ['/bai', '/bai?xem=bang', '/bai/F5']) {
       await page.goto(path)
       await expect(heading(page)).toBeVisible()
-      await expect(mapSection(page).locator('[data-slot="freshness"]')).toBeVisible()
+      // /bai/F5 là D2 (không có vùng "Sơ đồ bãi"): chờ dòng độ mới của chính trang.
+      const loaded = path.startsWith('/bai/') ? page.locator('[data-slot="freshness"]').first() : mapSection(page).locator('[data-slot="freshness"]')
+      await expect(loaded).toBeVisible()
       expect(await horizontalOverflow(page), `cuộn ngang ở ${path}, ${width}px`).toBe(0)
     }
   }

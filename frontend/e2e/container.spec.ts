@@ -919,7 +919,7 @@ test('cờ hải quan và gỡ cảnh báo (story 3.4 phần B): Điều độ/Q
   await expect(save).toHaveAttribute('aria-disabled', 'true')
   await expect(first).toContainText(common.reasonField.missing)
   await reason.fill('Hải quan đã thông quan')
-  await save.click()
+  await save.click({ force: true })
   const notice = page.locator('[data-slot="facts-notice"]')
   await expect(notice).toHaveText(fill(common.containerFacts.customs.done, { status: common.containerFacts.customs.CLEARED }))
   // Ô "Hải quan" của D7 dùng cùng nhãn "Đủ" / "Chưa đủ" với khối đổi cờ.

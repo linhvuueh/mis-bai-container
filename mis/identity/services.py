@@ -299,41 +299,48 @@ def recreate_accounts_core(
     accounts: Sequence[AccountSpec],
     password: str,
 ) -> None:
-    """Xóa rồi tạo lại các tài khoản theo tên đăng nhập, cùng một mật khẩu.
+    """Đưa các tài khoản theo tên đăng nhập về trạng thái ban đầu, cùng một mật khẩu.
 
-    Chỉ dùng cho dữ liệu test local: xóa hẳn user, nên từ chối (không xóa gì) khi
-    DEBUG=False, kể cả khi được gọi không qua lệnh `reset_e2e_accounts`. Tài khoản tạo
-    mới không có tên riêng, nên tên hiển thị là tên đăng nhập. Tài khoản Khách hàng có
-    một doanh nghiệp giả lập riêng (xóa theo user cũ, tạo lại cùng user mới). Không ghi
-    nhật ký kiểm toán (chỉ dùng ở dev).
+    Chỉ dùng cho dữ liệu test local: từ chối (không đổi gì) khi DEBUG=False, kể cả khi
+    được gọi không qua lệnh `reset_e2e_accounts`. Tài khoản đã có thì sửa tại chỗ (không
+    xóa): lịch sử của nó (API key, giao dịch cổng, ảnh cổng, ...) trỏ tới user bằng
+    PROTECT. Tên hiển thị là tên đăng nhập (tên riêng để trống), tài khoản đang hoạt
+    động. Tài khoản Khách hàng có một doanh nghiệp giả lập riêng (giữ doanh nghiệp cũ,
+    ghi lại thông tin giả lập); tài khoản khác không có doanh nghiệp. Không ghi nhật ký
+    kiểm toán (chỉ dùng ở dev).
     """
     require_transaction()
     if not settings.DEBUG:
         msg = "recreate_accounts chỉ chạy khi DEBUG=True (môi trường local)."
         raise RuntimeError(msg)
-    old_users = User.objects.filter(username__in=[a.username for a in accounts])
-    old_company_ids = list(
-        old_users.filter(company__isnull=False).values_list("company_id", flat=True),
-    )
-    old_users.delete()
-    Company.objects.filter(pk__in=old_company_ids).delete()
+    existing = {
+        user.username: user
+        for user in User.objects.select_for_update().filter(
+            username__in=[a.username for a in accounts],
+        )
+    }
     for index, account in enumerate(accounts, start=1):
+        user = existing.get(account.username) or User(username=account.username)
+        old_company_id = user.company_id
         company = None
         if account.role == Role.CUSTOMER:
-            company = Company.objects.create(
-                name=f"Doanh nghiệp giả lập {account.username}",
-                tax_code=f"9999999999-{index:03d}",
-                contact_person="Người liên hệ giả lập",
-                contact_phone="0900000000",
-            )
-        user = User(
-            username=account.username,
-            role=account.role,
-            company=company,
-            must_change_password=account.must_change_password,
-        )
+            company = user.company if old_company_id is not None else Company()
+            company.name = f"Doanh nghiệp giả lập {account.username}"
+            company.tax_code = f"9999999999-{index:03d}"
+            company.contact_person = "Người liên hệ giả lập"
+            company.contact_phone = "0900000000"
+            company.save()
+        user.name = ""
+        user.role = account.role
+        user.company = company
+        user.must_change_password = account.must_change_password
+        user.is_active = True
         user.set_password(password)
+        if user.pk is not None:
+            user.version += 1
         user.save()
+        if old_company_id is not None and company is None:
+            Company.objects.filter(pk=old_company_id).delete()
 
 
 @entrypoint

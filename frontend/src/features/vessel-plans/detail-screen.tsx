@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ChevronLeft, Map as MapIcon, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Trans, useTranslation } from 'react-i18next'
+import { useTranslation } from 'react-i18next'
 
 import { getVesselPlan, type VesselPlanDetailOut, type VesselPlanItemOut } from '@/client'
 import { Banner } from '@/components/ui/banner'
@@ -355,11 +355,10 @@ function PlanDetail({
           </p>
           {replacement && plan.supersedes_code !== null && (
             <p data-slot="plan-replacement-of" className="body-sm text-slate">
-              <Trans
-                i18nKey="vesselPlans.replacement.supersedes"
-                values={{ code: plan.supersedes_code }}
-                components={{ link: <PlanLink code={plan.supersedes_code} slot="plan-supersedes-link" filter={filter} /> }}
-              />
+              {withLink(
+                t('vesselPlans.replacement.supersedes', { code: plan.supersedes_code }),
+                <PlanLink code={plan.supersedes_code} slot="plan-supersedes-link" filter={filter} />,
+              )}
             </p>
           )}
           {plan.job && <PlanJobLine job={plan.job} />}
@@ -484,21 +483,21 @@ function PlanDetail({
 
       {hasOpenReplacement(plan) && plan.replacement_code !== null && (
         <Banner variant="info" data-slot="plan-replacement-open" data-computing={latest?.status === 'COMPUTING' || undefined}>
-          <Trans
-            i18nKey={latest?.status === 'COMPUTING' ? 'vesselPlans.replacement.openComputing' : 'vesselPlans.replacement.open'}
-            values={{ code: plan.replacement_code }}
-            components={{ link: <PlanLink code={plan.replacement_code} slot="plan-replacement-link" filter={filter} inBanner /> }}
-          />
+          {withLink(
+            t(latest?.status === 'COMPUTING' ? 'vesselPlans.replacement.openComputing' : 'vesselPlans.replacement.open', {
+              code: plan.replacement_code,
+            }),
+            <PlanLink code={plan.replacement_code} slot="plan-replacement-link" filter={filter} inBanner />,
+          )}
         </Banner>
       )}
 
       {plan.status === 'SUPERSEDED' && latest?.status === 'APPROVED' && (
         <Banner variant="info" data-slot="plan-superseded-by">
-          <Trans
-            i18nKey="vesselPlans.replacement.supersededBy"
-            values={{ code: latest.code }}
-            components={{ link: <PlanLink code={latest.code} slot="plan-superseded-by-link" filter={filter} inBanner /> }}
-          />
+          {withLink(
+            t('vesselPlans.replacement.supersededBy', { code: latest.code }),
+            <PlanLink code={latest.code} slot="plan-superseded-by-link" filter={filter} inBanner />,
+          )}
         </Banner>
       )}
 
@@ -506,11 +505,13 @@ function PlanDetail({
         latest?.status === 'CANCELLED' &&
         latest.failure_code != null && (
           <Banner variant="warning" data-slot="plan-latest-replacement-failed">
-            <Trans
-              i18nKey="vesselPlans.replacement.latestFailed"
-              values={{ code: latest.code, label: t(failureLabelKey(latest.failure_code)) }}
-              components={{ link: <PlanLink code={latest.code} slot="plan-latest-replacement-link" filter={filter} inBanner /> }}
-            />
+            {withLink(
+              t('vesselPlans.replacement.latestFailed', {
+                code: latest.code,
+                label: t(failureLabelKey(latest.failure_code)),
+              }),
+              <PlanLink code={latest.code} slot="plan-latest-replacement-link" filter={filter} inBanner />,
+            )}
           </Banner>
         )}
 
@@ -526,11 +527,10 @@ function PlanDetail({
           {plan.supersedes_code !== null && (
             <>
               {' '}
-              <Trans
-                i18nKey="vesselPlans.replacement.failureBack"
-                values={{ code: plan.supersedes_code }}
-                components={{ link: <PlanLink code={plan.supersedes_code} slot="plan-replacement-back" filter={filter} inBanner /> }}
-              />
+              {withLink(
+                t('vesselPlans.replacement.failureBack', { code: plan.supersedes_code }),
+                <PlanLink code={plan.supersedes_code} slot="plan-replacement-back" filter={filter} inBanner />,
+              )}
             </>
           )}
         </Banner>
@@ -634,6 +634,20 @@ function ItemOptimizerNote({ row }: { row: VesselPlanItemOut }) {
 /** Link mã kế hoạch (`font-mono`, gạch chân) tới chi tiết D3 của kế hoạch khác: kế hoạch cũ hay kế hoạch
  *  thay thế; giữ bộ lọc của danh sách (`?trang-thai=`) để link về danh sách ở trang đó vẫn đúng bộ lọc.
  *  Trong banner thì chữ cùng màu chữ của dải. `children` do `Trans` điền (mã kế hoạch). */
+/** Câu dịch có một đoạn `<link>…</link>`: thay đoạn đó bằng `link` (không dùng `Trans`: react-i18next coi
+ *  component không có children là thẻ rỗng, rồi in lại chữ bên trong sau link). */
+function withLink(text: string, link: ReactNode): ReactNode {
+  const match = /^([\s\S]*?)<link>[\s\S]*?<\/link>([\s\S]*)$/.exec(text)
+  if (!match) return text
+  return (
+    <>
+      {match[1]}
+      {link}
+      {match[2]}
+    </>
+  )
+}
+
 function PlanLink({
   code,
   slot,

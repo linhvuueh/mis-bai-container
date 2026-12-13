@@ -761,6 +761,8 @@ test('mã viết thường trong URL được chuẩn hóa: h1 và API dùng KH-
   const requests = await mockPlan(page, () => ({ json: detailJson() }))
   await page.goto('/ke-hoach-tau/kh-000012')
   await expect(heading(page)).toHaveText('KH-000012')
+  // h1 lấy mã từ URL (có trước khi đọc xong): chờ yêu cầu đọc kế hoạch.
+  await expect.poll(() => requests.length).toBeGreaterThan(0)
   expect(new URL(requests[0].url()).pathname).toBe('/api/vessel-plans/KH-000012')
   await context.close()
 })
@@ -1403,9 +1405,14 @@ test('không có operation id trong me.permissions thì nút tương ứng khôn
     await page.route(
       (url) => url.pathname === '/api/me',
       async (route) => {
-        const response = await route.fetch()
-        const me = (await response.json()) as { permissions: string[] }
-        return route.fulfill({ response, json: { ...me, permissions: me.permissions.filter((id) => !entry.drop.includes(id)) } })
+        // Trang hủy yêu cầu giữa chừng (đổi trang, đóng context) thì bỏ qua lỗi trả lời.
+        try {
+          const response = await route.fetch()
+          const me = (await response.json()) as { permissions: string[] }
+          await route.fulfill({ response, json: { ...me, permissions: me.permissions.filter((id) => !entry.drop.includes(id)) } })
+        } catch {
+          // Yêu cầu đã bị hủy.
+        }
       },
     )
     await mockPlanActions(page, { plan: detailJson() })

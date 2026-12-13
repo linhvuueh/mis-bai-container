@@ -248,7 +248,8 @@ test('đổi lọc ghi vào URL và gửi đúng query; mở lại URL thì gi�
   await page.goto('/bao-cao/kpi')
   await expect(page.locator('[data-kpi]')).toHaveCount(6)
 
-  await page.getByLabel(kr.filters.period, { exact: true }).selectOption('last7')
+  // "30 ngày" không trùng khoảng với mốc nào khác ("7 ngày" trùng "Tuần này" vào Chủ nhật).
+  await page.getByLabel(kr.filters.period, { exact: true }).selectOption('last30')
   await expect(page).toHaveURL(/tu=/)
   await page.getByLabel(kr.filters.zone, { exact: true }).selectOption('H')
   await expect(page).toHaveURL(/khu=H/)
@@ -263,7 +264,7 @@ test('đổi lọc ghi vào URL và gửi đúng query; mở lại URL thì gi�
   await page.goto('about:blank')
   await page.goto(url)
   await expect(page.getByLabel(kr.filters.zone, { exact: true })).toHaveValue('H')
-  await expect(page.getByLabel(kr.filters.period, { exact: true })).toHaveValue('last7')
+  await expect(page.getByLabel(kr.filters.period, { exact: true })).toHaveValue('last30')
 
   await page.getByRole('button', { name: kr.filters.clear, exact: true }).click()
   await expect(page).toHaveURL(/\/bao-cao\/kpi$/)
@@ -403,8 +404,9 @@ test('chọn block, xóa chip, chọn chuyến, tự chọn ngày: URL và query
   for (const code of ['F5', 'H2']) {
     await page.getByRole('button', { name: kr.filters.addBlock, exact: true }).click()
     await page.getByRole('button', { name: code, exact: true }).click()
+    // Chờ block vừa chọn vào URL rồi mới chọn tiếp (lần chọn sau tính từ lọc đang có).
+    await expect(page).toHaveURL(new RegExp(`block=[^&]*${code}`))
   }
-  await expect(page).toHaveURL(/block=/)
   await expect.poll(() => lastCall(server, KPI_PATH)?.searchParams.getAll('block_codes')).toEqual(['F5', 'H2'])
   await page
     .getByRole('button', { name: common.chipFilter.clear.replace('{{label}}', kr.filters.block).replace('{{value}}', 'F5'), exact: true })
@@ -425,8 +427,11 @@ test('chọn block, xóa chip, chọn chuyến, tự chọn ngày: URL và query
   // Tự chọn ngày: 01/12 tới 03/12 (ô ngày không nhận ngày sau hôm nay).
   await expect(page.getByLabel(kr.filters.to, { exact: true })).toHaveAttribute('max', /^\d{4}-\d{2}-\d{2}$/)
   await page.getByLabel(kr.filters.from, { exact: true }).fill('2026-12-01')
+  // Chờ màn đọc lại theo ngày đầu mới (URL đổi trước khi màn vẽ lại) rồi mới đổi ngày cuối: lần đổi sau
+  // tính từ khoảng đang có.
+  await expect.poll(() => lastCall(server, KPI_PATH)?.searchParams.get('start')).toBe('2026-12-01T00:00:00+07:00')
   await page.getByLabel(kr.filters.to, { exact: true }).fill('2026-12-03')
-  await expect(page).toHaveURL(/tu=.*2026-12-01/)
+  await expect(page).toHaveURL(/tu=2026-12-01&den=2026-12-03/)
   await expect.poll(() => lastCall(server, KPI_PATH)?.searchParams.get('start')).toBe('2026-12-01T00:00:00+07:00')
   await expect.poll(() => lastCall(server, KPI_PATH)?.searchParams.get('end')).toBe('2026-12-04T00:00:00+07:00')
   await expect(page.getByLabel(kr.filters.period, { exact: true })).toHaveValue('custom')
@@ -435,6 +440,8 @@ test('chọn block, xóa chip, chọn chuyến, tự chọn ngày: URL và query
 
 test('422 `cursor` của nhật ký: thông báo và "Về trang đầu" bỏ `trang`', async ({ browser }) => {
   const { context, page } = await openAsManager(browser)
+  // Route đăng ký sau được hỏi trước: đặt 422 sau mockReports.
+  await mockReports(page)
   await page.route(
     (url) => url.pathname === EVENTS_PATH && url.searchParams.get('cursor') === 'hong',
     (route) =>
@@ -443,7 +450,6 @@ test('422 `cursor` của nhật ký: thông báo và "Về trang đầu" bỏ `t
         json: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.', fields: { cursor: ['Con trỏ trang không hợp lệ.'] } },
       }),
   )
-  await mockReports(page)
   await page.goto('/bao-cao/kpi?trang=hong')
 
   await expect(page.getByRole('alert').filter({ hasText: 'Con trỏ trang không hợp lệ.' })).toBeVisible()
@@ -482,7 +488,7 @@ test('vai trò không xem được (GATE) mở /bao-cao/kpi thì thấy X1 và k
     if (path.startsWith('/api/reports/')) calls.push(path)
   })
   await page.goto('/dang-nhap')
-  await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill('e2e-gate')
+  await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill('e2e-vao-thang')
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
   await expect(page).not.toHaveURL(/dang-nhap/)

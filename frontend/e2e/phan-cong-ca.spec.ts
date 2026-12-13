@@ -208,6 +208,9 @@ const reasonInput = (page: Page) =>
 const headerTitle = (page: Page) => page.getByRole('banner').locator('[data-slot=field-header-title]')
 const cabinMain = (page: Page) => page.getByRole('main')
 const liveRegion = (page: Page) => page.locator('[data-slot=cabin-announcement]')
+/** Câu trên màn cabin, không tính vùng aria-live (sr-only, cũng trong `main`, có khi mang cùng câu). */
+const screenText = (page: Page, text: string) =>
+  cabinMain(page).locator('p:not([data-slot=cabin-announcement])').getByText(text, { exact: true })
 
 async function horizontalOverflow(page: Page): Promise<number> {
   return page.evaluate<number>('document.documentElement.scrollWidth - document.documentElement.clientWidth')
@@ -273,7 +276,7 @@ test('luồng chính: Điều độ gán e2e-rtg vào ca hiện tại → Lái R
   const rtg = await openAs(browser, 'RTG_OPERATOR')
   await rtg.page.goto('/cabin')
   await expect(rtg.page.getByRole('heading', { level: 1 })).toHaveText(common.shell.screens.cabin)
-  await expect(cabinMain(rtg.page).getByText(common.cabin.unassigned, { exact: true })).toBeVisible()
+  await expect(screenText(rtg.page, common.cabin.unassigned)).toBeVisible()
   await expect(headerTitle(rtg.page)).toHaveText(common.roles.RTG_OPERATOR)
   // Lần hiện đầu không đọc gì: vùng aria-live chỉ đọc khi trạng thái đổi.
   await expect(liveRegion(rtg.page)).toHaveText('')
@@ -322,7 +325,8 @@ test('luồng chính: Điều độ gán e2e-rtg vào ca hiện tại → Lái R
   // Lái RTG: header và màn đổi trong ≤ 5 giây; RTG không phụ trách block nên bỏ đoạn block.
   await expect(headerTitle(rtg.page)).toHaveText(`${rtgA} · ${shiftLabel}`, FRESH)
   const idle = fill(common.cabin.idle, { rtg: rtgA })
-  await expect(cabinMain(rtg.page).getByText(idle, { exact: true })).toBeVisible()
+  const idleLine = screenText(rtg.page, idle)
+  await expect(idleLine).toBeVisible()
   await expect(liveRegion(rtg.page)).toHaveText(idle)
   const outline = rtg.page.locator('[data-slot=container-outline]')
   await expect(outline).toBeVisible()
@@ -335,10 +339,10 @@ test('luồng chính: Điều độ gán e2e-rtg vào ca hiện tại → Lái R
   await expect(banner).toHaveText(maintenance, FRESH)
   // `announce={false}`: dải không tự đọc (không `role`), để chỉ vùng aria-live đọc một câu.
   await expect(banner).not.toHaveAttribute('role')
-  await expect(cabinMain(rtg.page).getByText(idle, { exact: true })).toHaveCount(0)
+  await expect(idleLine).toHaveCount(0)
   await expect(liveRegion(rtg.page)).toHaveText(maintenance)
   await setRtgStatusApi(admin.context, rtgA, 'ACTIVE')
-  await expect(cabinMain(rtg.page).getByText(idle, { exact: true })).toBeVisible(FRESH)
+  await expect(idleLine).toBeVisible(FRESH)
 
   // Bỏ gán: ô lý do ngay tại dòng; chưa có lý do thì nút xác nhận aria-disabled kèm "Cần lý do để lưu".
   const row = assignmentRows(admin.page).filter({ hasText: line })
@@ -364,7 +368,7 @@ test('luồng chính: Điều độ gán e2e-rtg vào ca hiện tại → Lái R
   )
 
   // Cabin về "chưa gán", header "Lái RTG", trong ≤ 5 giây.
-  await expect(cabinMain(rtg.page).getByText(common.cabin.unassigned, { exact: true })).toBeVisible(FRESH)
+  await expect(screenText(rtg.page, common.cabin.unassigned)).toBeVisible(FRESH)
   await expect(headerTitle(rtg.page)).toHaveText(common.roles.RTG_OPERATOR)
   await expect(liveRegion(rtg.page)).toHaveText(common.cabin.unassigned)
 
@@ -436,10 +440,11 @@ test('S3: nhật ký có "Gán RTG theo ca" và "Bỏ gán RTG theo ca" (kèm l�
   await expect(deleteRow).toHaveCount(1)
   const shiftLabel = common.shifts[assignment.shift]
   const { fields } = common.audit
+  // Thứ tự trường theo máy chủ (ngày, ca, tài khoản, RTG, tên đăng nhập).
   await expect(createRow.locator('td').nth(4).getByRole('listitem')).toContainText([
+    `${fields.shift}: ${common.audit.empty} → ${shiftLabel}`,
     `${fields.rtg_code}: ${common.audit.empty} → ${assignment.rtg_code}`,
     `${fields.username}: ${common.audit.empty} → ${RTG_USER}`,
-    `${fields.shift}: ${common.audit.empty} → ${shiftLabel}`,
   ])
   await expect(deleteRow.locator('td').nth(4).getByRole('listitem')).toContainText([
     `${fields.shift}: ${shiftLabel} → ${common.audit.empty}`,
@@ -472,13 +477,13 @@ test('cabin ở 320, 360×800, 390×844 và xoay ngang, cả ba trạng thái (c
 
   // Chưa gán.
   await rtg.page.goto('/cabin')
-  await expect(cabinMain(rtg.page).getByText(common.cabin.unassigned, { exact: true })).toBeVisible()
+  await expect(screenText(rtg.page, common.cabin.unassigned)).toBeVisible()
   await measure('chưa gán')
 
   // Đã gán, RTG hoạt động.
   const assignment = await assignApi(admin.context, rtgA)
   await expect(headerTitle(rtg.page)).toHaveText(new RegExp(`^${rtgA}`), FRESH)
-  await expect(cabinMain(rtg.page).getByText(fill(common.cabin.idle, { rtg: rtgA }), { exact: true })).toBeVisible()
+  await expect(screenText(rtg.page, fill(common.cabin.idle, { rtg: rtgA }))).toBeVisible()
   await measure('chưa có lệnh')
 
   // RTG bảo trì (rồi trả về hoạt động).

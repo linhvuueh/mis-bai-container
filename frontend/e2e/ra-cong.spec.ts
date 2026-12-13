@@ -427,7 +427,8 @@ test('"Cho xe chờ" khi không còn gì chặn (409 NO_MISMATCH): dải info c�
   await expect(page.locator('[data-slot=gate-out-notice]')).toHaveText(NO_MISMATCH.message)
   await expect(blockerBanner(page)).toHaveCount(0)
   await expect(page.locator('[data-slot=profile-order]')).toHaveText(fill(go.profile.orderDone, { order: 'L-1302' }))
-  await expect(button(page, gi.check.continue)).not.toHaveAttribute('aria-disabled', 'true')
+  // Không còn điều chặn: "Tiếp tục" chỉ còn chờ các ô đối chiếu (chưa nhập), không còn lý do của dải chặn.
+  await expect(page.locator('[data-slot=step-blocked]')).toHaveText(go.check.blocked)
   expect(statusCalls).toBe(2)
   await context.close()
 })
@@ -637,9 +638,14 @@ test('làn IN mở /ra-cong: chỉ dải "Chọn làn OUT…" kèm "Đổi làn"
   await page.route(
     (url) => url.pathname === '/api/me',
     async (route) => {
-      const response = await route.fetch()
-      const json = (await response.json()) as Record<string, unknown>
-      return route.fulfill({ response, json: { ...json, lane: { code: 'IN-1', direction: 'IN', label: 'Làn IN 1' } } })
+      // Trang hủy yêu cầu giữa chừng (đổi trang, đóng context) thì bỏ qua lỗi trả lời.
+      try {
+        const response = await route.fetch()
+        const json = (await response.json()) as Record<string, unknown>
+        await route.fulfill({ response, json: { ...json, lane: { code: 'IN-1', direction: 'IN', label: 'Làn IN 1' } } })
+      } catch {
+        // Yêu cầu đã bị hủy.
+      }
     },
   )
   await page.goto('/ra-cong')
