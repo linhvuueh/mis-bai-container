@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
 import { common, landing, NEVER_INTERSECTING, scene } from './landing-shared.ts'
 
@@ -22,8 +22,11 @@ test('chỉ cảnh đang hiện hết inert; bấm bước Nhật ký tới cả
   await expect(page.locator('[data-stage] img')).toBeAttached()
   await expect(page.locator('[data-stage]')).toHaveAttribute('aria-hidden', 'true')
 
+  // Danh sách bước ẩn khỏi màn hình (sr-only) cho tới khi nhận focus: dùng như người dùng bàn phím.
   const steps = page.getByRole('navigation', { name: landing.steps.label })
-  await steps.getByRole('button', { name: landing.scene7.step, exact: true }).click()
+  await steps.getByRole('button', { name: landing.scene7.step, exact: true }).focus()
+  await expect(steps).toBeInViewport()
+  await page.keyboard.press('Enter')
   await expect(scene(page, 7)).not.toHaveAttribute('inert')
   await expect(scene(page, 6)).toHaveAttribute('inert', '')
   await expect(page.getByRole('heading', { name: landing.scene7.title })).toBeFocused()
@@ -45,7 +48,8 @@ test('khoảng cách giữa cảnh 0 và cảnh 1 không làm mọi cảnh inert
   for (let y = 0; y < sceneBottom - 900; y += 300) {
     await page.evaluate(`window.scrollTo(0, ${y})`)
     await expect(page.locator('section[data-scene]:not([inert])'), `scrollY ${y}`).toHaveCount(1)
-    await expect(steps).toBeVisible()
+    await expect(steps).toBeAttached()
+    await expect(page.locator('[data-step-counter]')).toBeVisible()
   }
 })
 
@@ -73,6 +77,165 @@ test('mở thẳng /#nhat-ky: tới cảnh 7, cảnh 7 hết inert, focus tiêu 
   await page.goto('/#nhat-ky')
   await expect(scene(page, 7)).not.toHaveAttribute('inert')
   await expect(page.getByRole('heading', { name: landing.scene7.title })).toBeFocused()
+})
+
+/** Request của chunk renderer 3D: bản build là `scene0-stage-….js`, Vite dev là module
+ *  `stage3d/scene0-stage.tsx` và gói `three` đã tiền đóng gói. */
+const THREE_CHUNK = /scene0-stage|\/three(\.js|\/|\?|$)|deps\/three/
+
+test('story 9.3: cảnh 0 có canvas 3D aria-hidden trong pin, chunk three được tải', async ({ page }) => {
+  const requests: string[] = []
+  page.on('request', (request) => requests.push(request.url()))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+
+  const pin = scene(page, 0).locator('[data-scene0-pin]')
+  await expect(pin).toHaveAttribute('aria-hidden', 'true')
+  const canvas = pin.locator('canvas')
+  await expect(canvas).toHaveCount(1)
+  await expect(canvas).toHaveAttribute('aria-hidden', 'true')
+  expect(requests.some((url) => THREE_CHUNK.test(url)), 'đã tải chunk three').toBe(true)
+
+  // Chữ của cảnh 0 vẫn đọc được ngoài vùng aria-hidden: h1, câu phụ, hai nút, thẻ Bãi tham chiếu.
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(landing.scene0.title)
+  await expect(scene(page, 0).getByRole('link')).toHaveCount(2)
+  await expect(page.locator('#bai')).toHaveCount(1)
+  await expect(pin.locator('#bai')).toHaveCount(0)
+
+  // q = 0: khung bo ở nửa phải (clip trái = nửa rộng canvas).
+  await expect
+    .poll(() =>
+      pin.locator('[data-scene0-stage]').evaluate((element) => parseFloat(element.style.getPropertyValue('--cl'))),
+    )
+    .toBeGreaterThan(600)
+})
+
+test('story 9.3: cuộn hết cảnh 0 thì khung tràn màn và thấy thẻ Bãi tham chiếu', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(scene(page, 0).locator('canvas')).toHaveCount(1)
+  // Đáy section cảnh 0 chạm đáy khung nhìn: q = 1.
+  await page.evaluate(
+    "(() => { const rect = document.querySelector('section[data-scene=\"0\"]').getBoundingClientRect(); window.scrollTo(0, rect.bottom + window.scrollY - window.innerHeight) })()",
+  )
+  await expect(page.locator('#bai')).toBeInViewport()
+  await expect
+    .poll(() =>
+      scene(page, 0)
+        .locator('[data-scene0-stage]')
+        .evaluate((element) => parseFloat(element.style.getPropertyValue('--cl'))),
+    )
+    .toBeLessThan(1)
+})
+
+test('story 9.3: giảm chuyển động thì không tải chunk three', async ({ page }) => {
+  const requests: string[] = []
+  page.on('request', (request) => requests.push(request.url()))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/', { waitUntil: 'load' })
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'no-stage')
+  // Chờ mạng yên (mọi chunk lazy đã được hỏi nếu có), thay cho chờ một khoảng cố định.
+  await page.waitForLoadState('networkidle')
+  expect(requests.filter((url) => THREE_CHUNK.test(url)), 'không tải three').toEqual([])
+  await expect(page.locator('canvas')).toHaveCount(0)
+})
+
+/** Cảnh 0 vẫn đọc được khi không có 3D: h1, hai nút hero, không canvas, không lỗi trang. */
+async function expectScene0Readable(page: Page, pageErrors: Error[]) {
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(landing.scene0.title)
+  await expect(scene(page, 0).getByRole('link', { name: landing.scene0.primary })).toBeVisible()
+  await expect(scene(page, 0).getByRole('link', { name: landing.scene0.secondary })).toBeVisible()
+  await expect(scene(page, 0).locator('[data-scene0-pin]')).toHaveCount(1)
+  await expect(scene(page, 0).locator('[data-scene0-pin] canvas')).toHaveCount(0)
+  await page.waitForLoadState('networkidle')
+  expect(pageErrors, 'không có lỗi trang').toEqual([])
+}
+
+test('story 9.3: tạo renderer lỗi (WebGL2 trả null) thì hiện bản tĩnh, trang vẫn dùng được', async ({ page }) => {
+  // Chỉ lệnh gọi của renderer (có tùy chọn powerPreference) bị trả null; lần kiểm chế độ
+  // `getContext('webgl2')` không tùy chọn vẫn thấy WebGL, nên landing vẫn ở chế độ stage.
+  await page.addInitScript(`
+    const original = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (type, options) {
+      if (type === 'webgl2' && options && options.powerPreference === 'high-performance') return null
+      return original.call(this, type, options)
+    }
+  `)
+  const pageErrors: Error[] = []
+  page.on('pageerror', (error) => pageErrors.push(error))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expectScene0Readable(page, pageErrors)
+})
+
+test('story 9.3: tải chunk renderer lỗi thì hiện bản tĩnh, trang vẫn dùng được', async ({ page }) => {
+  await page.route(/scene0-stage/, (route) => route.abort())
+  const pageErrors: Error[] = []
+  page.on('pageerror', (error) => pageErrors.push(error))
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expectScene0Readable(page, pageErrors)
+})
+
+/** Inset clip hiện tại của khung cảnh 0 (biến CSS trên [data-scene0-stage]). */
+function clipVar(page: Page, name: '--ct' | '--cl') {
+  return scene(page, 0)
+    .locator('[data-scene0-stage]')
+    .evaluate((element, variable) => parseFloat(element.style.getPropertyValue(variable)), name)
+}
+
+test('story 9.3: điện thoại 390×844, khung bắt đầu dưới hàng nút hero rồi nở tràn', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(scene(page, 0).locator('canvas')).toHaveCount(1)
+  // q = 0: mép trên khung (tọa độ canvas) = đáy hàng nút + 20 − nav 64px, tối đa 72% khung nhìn − nav.
+  const actionsBottom = await page.locator('[data-hero-actions]').evaluate((element) => element.getBoundingClientRect().bottom)
+  const expectedTop = Math.min(actionsBottom + 20, 844 * 0.72) - 64
+  await expect.poll(() => clipVar(page, '--ct')).toBeGreaterThan(expectedTop - 2)
+  await expect.poll(() => clipVar(page, '--ct')).toBeLessThan(expectedTop + 2)
+  await expect.poll(() => clipVar(page, '--cl')).toBe(16)
+
+  // Cuối section: tràn màn.
+  await page.evaluate(
+    "(() => { const rect = document.querySelector('section[data-scene=\"0\"]').getBoundingClientRect(); window.scrollTo(0, rect.bottom + window.scrollY - window.innerHeight) })()",
+  )
+  await expect.poll(() => clipVar(page, '--ct')).toBe(0)
+  await expect.poll(() => clipVar(page, '--cl')).toBeLessThan(0.5)
+})
+
+test('story 9.3: nút hero "Truy cập hệ thống" tới Vào hệ thống và gắn ảnh nền', async ({ page }) => {
+  await page.addInitScript(NEVER_INTERSECTING)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await scene(page, 0).getByRole('link', { name: landing.scene0.primary }).click()
+  await expect(page.locator('#dang-nhap')).toBeInViewport()
+  await expect(page.locator('#dang-nhap img[data-entry-background]')).toHaveAttribute('src', /cta-port/, { timeout: 1000 })
+})
+
+test('story 9.3: nút hero phụ tới cảnh 1, cảnh 1 hết inert và focus tiêu đề', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await scene(page, 0).getByRole('link', { name: landing.scene0.secondary }).click()
+  await expect(scene(page, 1)).not.toHaveAttribute('inert')
+  await expect(page.getByRole('heading', { name: landing.scene1.title })).toBeFocused()
+})
+
+test('story 9.3: bật giảm chuyển động khi đang xem thì gỡ renderer', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(scene(page, 0).locator('canvas')).toHaveCount(1)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'no-stage')
+  await expect(page.locator('canvas')).toHaveCount(0)
+  await expect(page.locator('[data-scene0-pin]')).toHaveCount(0)
 })
 
 test('điện thoại: sân khấu không có ảnh, ảnh cảng không bị tải trước', async ({ page }) => {

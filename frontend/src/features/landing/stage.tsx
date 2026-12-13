@@ -9,9 +9,10 @@ import { useMediaQuery } from './use-stage-mode.ts'
 // trên sân khấu đều có chữ tương đương trong thẻ cảnh. Story 9.1 chỉ hiện ảnh tĩnh, không chuyển
 // động, và chỉ từ 900px: dưới mốc này sân khấu là mặt phẳng mist, ảnh không được render nên không
 // bị tải (điện thoại có WebGL cũng ở chế độ `stage`; ảnh của khối "Vào hệ thống" vẫn tải trễ).
-// Điểm cắm cho 9.3: truyền `renderer` (component tải bằng dynamic import, ví dụ
-// `lazy(() => import('./renderer'))`) sau khi đã kiểm WebGL và giảm chuyển động; renderer đọc
-// `useSceneProgress()`. Khi renderer đang tải, ảnh tĩnh (hoặc mặt phẳng) giữ chỗ.
+// Từ story 9.3 sân khấu này chỉ nằm sau cảnh 1–7: cảnh 0 có pin riêng với renderer 3D
+// (landing.tsx Scene0Pin, stage3d/). Điểm cắm `renderer` (component tải bằng dynamic import) còn
+// để 9.4 thay ảnh tĩnh cho cảnh 4–7, hoặc 9.4 chuyển canvas dùng chung bằng `attachTo`. Khi
+// renderer đang tải, ảnh tĩnh (hoặc mặt phẳng) giữ chỗ.
 
 interface StageProps {
   renderer?: ComponentType

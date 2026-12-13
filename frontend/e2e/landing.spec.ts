@@ -5,9 +5,12 @@ import { common, horizontalOverflow, landing, NEVER_INTERSECTING, SCENE_IDS } fr
 // Story 9.1: landing C1 và link "Về trang giới thiệu" trên C2. Các test chế độ stage (cần WebGL
 // SwiftShader qua launchOptions, chỉ đặt được ở cấp file) nằm ở landing-stage.spec.ts.
 
-test('khách mở /: nav, footer, neo và không tải three', async ({ page }) => {
+test('khách mở /: nav, footer, neo; bản tĩnh không tải three', async ({ page }) => {
+  // Từ story 9.3 chế độ `stage` tải chunk three (landing-stage.spec.ts); test này ép bản tĩnh để
+  // phần "không tải three" không phụ thuộc trình duyệt có WebGL hay không.
   const requests: string[] = []
   page.on('request', (request) => requests.push(request.url()))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
 

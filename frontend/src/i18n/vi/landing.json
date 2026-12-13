@@ -31,6 +31,16 @@
       "stsLabel": "Số lượng cẩu bờ (STS)",
       "stsValue": "7 cẩu / 2 bến",
       "note": "Ghi chú: Số lượng block và cẩu bờ được tham chiếu từ sơ đồ bố trí bãi TCTT. Kích thước block và tổng số vị trí lưu bãi là các thông số giả định trong phạm vi đồ án, chưa được xác minh bằng dữ liệu chính thức từ cảng."
+    },
+    "hud": {
+      "lockOpen": "Chưa khóa · 0/4 góc",
+      "locking": "Đang khóa · {{n}}/4 góc",
+      "locked": "Đã khóa đủ · 4/4 góc",
+      "code": "TCXU 075954 3",
+      "target": "Hạ bãi → <b>F5-31-2-3</b> · nguồn: MIP",
+      "quay": "Cầu tàu · 7 STS",
+      "gate": "Cổng",
+      "srSummary": "Hình minh họa: khung chụp của cẩu hạ xuống container TCXU 075954 3 đang nằm trên rơ-moóc, khóa đủ bốn góc rồi mới nhấc container lên. Ô đích F5-31-2-3 do MIP gợi ý. Sau đó góc nhìn lùi dần ra toàn cảng với 24 block, cầu tàu và cổng."
     }
   },
   "scene1": {

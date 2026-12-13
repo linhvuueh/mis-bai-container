@@ -437,9 +437,10 @@ describe('cấu trúc landing', () => {
   })
 
   test('nav và footer: Bãi, Quy trình, Nhật ký theo đúng thứ tự, neo có thật', () => {
+    // Chữ nav theo đề xuất chuẩn hóa ngôn từ tác giả đã chốt (commit fd9462d).
     assert.deepEqual(
       NAV_ITEMS.map((item) => landing.nav[item.key]),
-      ['Bãi', 'Quy trình', 'Nhật ký'],
+      ['Tổng quan bãi', 'Quy trình khai thác', 'Nhật ký vận hành'],
     )
     assert.deepEqual(
       NAV_ITEMS.map((item) => item.id),
@@ -449,7 +450,7 @@ describe('cấu trúc landing', () => {
     for (const item of NAV_ITEMS) assert.ok(anchors.has(item.id), item.id)
     assert.equal(PORT_CARD_ID, 'bai')
     assert.equal(ENTRY_ID, 'dang-nhap')
-    assert.equal(landing.nav.login, 'Đăng nhập')
+    assert.equal(landing.nav.login, 'Truy cập hệ thống')
   })
 
   test('chỗ cắm: cảnh 1–3 cho thiết bị (9.2), cảnh 0 và 4–7 cho ảnh khung cuối (9.4)', () => {
@@ -499,10 +500,12 @@ describe('cấu trúc landing', () => {
     assert.equal(stepCounter(-1), '00 / 07')
   })
 
-  test('C2 có chữ "Về trang giới thiệu"; câu phụ cảnh 0 theo v1', () => {
+  test('C2 có chữ "Về trang giới thiệu"; chữ cảnh 0 theo bản tác giả chốt', () => {
+    // Tác giả thay câu phụ v1 bằng chữ của đề xuất chuẩn hóa ngôn từ (commit fd9462d, b8a858b).
     assert.equal(common.backToLanding, 'Về trang giới thiệu')
-    assert.equal(landing.scene0.subline, 'Đủ tám ràng buộc mới có lệnh. Ai duyệt, lúc nào, đều được ghi.')
-    assert.equal(landing.scene0.secondary, 'Xem quy trình xuất hàng')
+    assert.equal(landing.scene0.title, 'QUẢN LÝ VÀ ĐIỀU PHỐI KHAI THÁC CẢNG')
+    assert.equal(landing.scene0.subline, 'Điều phối thông minh, kiểm soát toàn diện.')
+    assert.equal(landing.scene0.secondary, 'Khám phá quy trình xuất container')
   })
 })
 
@@ -522,15 +525,17 @@ describe('chữ landing theo UX-DR70', () => {
     return [scene.title, scene.body ?? '']
   }
 
-  for (let index = 0; index < SCENE_COUNT; index++) {
+  // Cảnh 0 theo chữ tác giả chốt (commit fd9462d, b8a858b): tiêu đề là nhãn viết hoa toàn bộ và thẻ
+  // "Bãi tham chiếu" dài hơn, nên nằm ngoài hai luật 40–60 từ và viết thường câu.
+  for (let index = 1; index < SCENE_COUNT; index++) {
     test(`cảnh ${index}: 40–60 từ`, () => {
       const count = sceneProse(index).reduce((sum, text) => sum + words(text), 0)
       assert.ok(count >= 40 && count <= 60, `cảnh ${index} có ${count} từ`)
     })
   }
 
-  test('tiêu đề viết thường câu: chỉ chữ đầu viết hoa', () => {
-    for (let index = 0; index < SCENE_COUNT; index++) {
+  test('tiêu đề viết thường câu: chỉ chữ đầu viết hoa (cảnh 1–7)', () => {
+    for (let index = 1; index < SCENE_COUNT; index++) {
       const [title] = sceneProse(index)
       const rest = title.slice(1)
       assert.equal(rest, rest.toLowerCase(), `cảnh ${index}: "${title}"`)

@@ -23,7 +23,8 @@ export const landing = JSON.parse(readFileSync(new URL('../src/i18n/vi/landing.j
     login: string
   }
   steps: { label: string }
-  scene0: { title: string }
+  scene0: { title: string; primary: string; secondary: string }
+  scene1: { title: string }
   scene7: { step: string; title: string; logLabel: string }
   entry: { customer: { action: string }; staff: { action: string } }
 }
