@@ -3,6 +3,7 @@ import { useNavigate } from '@tanstack/react-router'
 
 import { clearCreatedAccount } from '@/features/accounts/created-account'
 import { logout } from '@/lib/auth'
+import { rememberedEntrySearch } from '@/lib/login-entry'
 
 /** Đăng xuất từ menu tài khoản (top bar) hoặc menu toàn màn (hiện trường): hủy phiên ở máy
  *  chủ, xóa dữ liệu của phiên trong bộ nhớ SPA (cache, mật khẩu tạm chưa nhận của D11) rồi về
@@ -16,7 +17,7 @@ export function useSignOut() {
     onSuccess: async () => {
       queryClient.clear()
       clearCreatedAccount()
-      await navigate({ to: '/dang-nhap', replace: true })
+      await navigate({ to: '/dang-nhap', search: rememberedEntrySearch(), replace: true })
     },
   })
 }

@@ -25,6 +25,7 @@ const common = JSON.parse(
     usernameRequired: string
     passwordRequired: string
     submit: string
+    switchEntry: string
     entry: Record<'noi-bo' | 'khach-hang', { heading: string; group: string }>
   }
   shell: {
@@ -55,6 +56,11 @@ const ROOT_USERNAME = process.env.MIS_ROOT_USERNAME ?? ''
 const ROOT_PASSWORD = process.env.MIS_ROOT_PASSWORD ?? ''
 
 const MISMATCH = 'Tên đăng nhập hoặc mật khẩu không đúng.'
+// Sai lối vào (mis/identity/adapters.py): mật khẩu đúng nhưng tài khoản không thuộc lối đang dùng.
+const WRONG_ENTRY_STAFF = 'Đây là tài khoản nhân viên cảng. Dùng Đăng nhập nội bộ.'
+const WRONG_ENTRY_CUSTOMER = 'Đây là tài khoản doanh nghiệp vận tải. Dùng Đăng nhập cổng khách hàng.'
+const CUSTOMER_USERNAME = 'e2e-khach-hang'
+const CUSTOMER_HOME = /\/giao-dich$/
 const LOCKED = /^Tài khoản tạm khóa\. Thử lại sau (\d+) phút hoặc liên hệ Điều độ\/Quản trị\.$/
 const LOGIN_FAILED_LIMIT = 5
 const SESSION_URL = '/api/_allauth/browser/v1/auth/session'
@@ -84,6 +90,12 @@ async function submitLogin(page: Page, username: string, password: string) {
   const response = page.waitForResponse((r) => r.url().endsWith('/auth/login'))
   await submitButton(page).click()
   return response
+}
+
+/** Link "Chuyển sang <tiêu đề lối kia>" trong thông báo lỗi sai lối. */
+function switchEntryLink(page: Page, to: 'noi-bo' | 'khach-hang') {
+  const name = common.login.switchEntry.replace('{{heading}}', common.login.entry[to].heading)
+  return page.getByRole('alert').getByRole('link', { name, exact: true })
 }
 
 /** Màn đầu của GATE ở độ rộng hiện tại của trang. */
@@ -235,6 +247,70 @@ test('khóa tạm ở lần thứ 6 sau 5 lần sai, nêu số phút', async ({ 
   // Đổi sang tên đăng nhập khác thì nút mở lại.
   await usernameInput(page).fill(randomUsername())
   await expect(submitButton(page)).not.toHaveAttribute('aria-disabled', 'true')
+})
+
+test('nhân viên cảng ở lối khách hàng: không có phiên, câu chỉ lối nội bộ; chuyển lối giữ tên đăng nhập rồi vào được', async ({
+  page,
+}) => {
+  expect(E2E_PASSWORD, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
+  const heading = page.getByRole('heading', { level: 1 })
+  await page.goto('/dang-nhap?loi-vao=khach-hang')
+
+  const response = await submitLogin(page, DIRECT_USERNAME, E2E_PASSWORD)
+  expect(response.status()).toBe(400)
+
+  const alert = page.getByRole('alert')
+  await expect(alert).toContainText(WRONG_ENTRY_STAFF)
+  await expect(alert).toBeFocused()
+  await expect(usernameInput(page)).toHaveValue(DIRECT_USERNAME)
+  await expect(passwordInput(page)).toHaveValue('')
+  await expect(page).toHaveURL(/\/dang-nhap\?loi-vao=khach-hang$/)
+  // Không tạo phiên.
+  const session = await page.evaluate(async (url) => (await fetch(url)).status, SESSION_URL)
+  expect(session).toBe(401)
+
+  await switchEntryLink(page, 'noi-bo').click()
+  await expect(heading).toHaveText(common.login.entry['noi-bo'].heading)
+  await expect(page).toHaveURL(/\/dang-nhap\?loi-vao=noi-bo$/)
+  await expect(usernameInput(page)).toHaveValue(DIRECT_USERNAME)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+
+  await passwordInput(page).fill(E2E_PASSWORD)
+  await submitButton(page).click()
+  await expect(page).toHaveURL(directHome(page))
+})
+
+test('khách hàng ở lối nội bộ: câu chỉ lối khách hàng; chuyển lối giữ next rồi vào được', async ({ page }) => {
+  expect(E2E_PASSWORD, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
+  const heading = page.getByRole('heading', { level: 1 })
+  await page.goto(`/dang-nhap?next=${encodeURIComponent('/giao-dich')}`)
+
+  const response = await submitLogin(page, CUSTOMER_USERNAME, E2E_PASSWORD)
+  expect(response.status()).toBe(400)
+
+  await expect(page.getByRole('alert')).toContainText(WRONG_ENTRY_CUSTOMER)
+  await expect(usernameInput(page)).toHaveValue(CUSTOMER_USERNAME)
+  await expect(passwordInput(page)).toHaveValue('')
+  const session = await page.evaluate(async (url) => (await fetch(url)).status, SESSION_URL)
+  expect(session).toBe(401)
+
+  await switchEntryLink(page, 'khach-hang').click()
+  await expect(heading).toHaveText(common.login.entry['khach-hang'].heading)
+  const url = new URL(page.url())
+  expect(url.searchParams.get('loi-vao')).toBe('khach-hang')
+  expect(url.searchParams.get('next')).toBe('/giao-dich')
+  await expect(usernameInput(page)).toHaveValue(CUSTOMER_USERNAME)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+
+  await passwordInput(page).fill(E2E_PASSWORD)
+  await submitButton(page).click()
+  await expect(page).toHaveURL(CUSTOMER_HOME)
+
+  // Máy này vừa đăng nhập ở lối khách hàng: đăng xuất về C2 lối khách hàng, không về lối nội bộ.
+  await page.getByRole('banner').getByRole('button', { name: new RegExp(CUSTOMER_USERNAME) }).click()
+  await page.getByRole('menuitem', { name: common.shell.account.logout }).click()
+  await expect(page).toHaveURL(/\/dang-nhap\?loi-vao=khach-hang$/)
+  await expect(heading).toHaveText(common.login.entry['khach-hang'].heading)
 })
 
 test('tiêu đề theo lối vào, focus ở tiêu đề, tab đúng thứ tự', async ({ page }) => {

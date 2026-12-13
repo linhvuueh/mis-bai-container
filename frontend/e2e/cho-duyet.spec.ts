@@ -5,6 +5,7 @@ import { expect, test, type Browser, type BrowserContext, type Page, type Reques
 
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 3.2 phần B: G1 · Chờ duyệt (/cho-duyet) và hồ sơ (/cho-duyet/<id>) của GATE trên
 // điện thoại (390×844), mục "Chờ duyệt (n)" của menu toàn màn, component hiện trường dùng chung. Story
@@ -98,7 +99,7 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   if (saved) return saved
   const context = await browser.newContext({ viewport: SESSIONS[role].viewport })
   const page = await context.newPage()
-  await page.goto('/dang-nhap')
+  await page.goto(loginPath(role))
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(SESSIONS[role].username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()

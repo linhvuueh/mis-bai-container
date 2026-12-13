@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test'
 
 import { selectGateLane } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 5.10 phần B: D6 · Lượt xe của Điều độ/Quản trị và Quản lý (danh sách /luot-xe-cong,
 // chi tiết /luot-xe-cong/<mã LX>), "Xem lượt xe" ở thẻ làn của cột "Cần xử lý" (D1).
@@ -72,7 +73,7 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   if (saved) return saved
   const context = await browser.newContext({ viewport: DESKTOP })
   const page = await context.newPage()
-  await page.goto('/dang-nhap')
+  await page.goto(loginPath(role))
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(SESSIONS[role].username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()

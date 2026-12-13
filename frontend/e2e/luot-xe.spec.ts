@@ -5,6 +5,7 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 3.3: K3 · Lượt xe của Khách hàng (danh sách /luot-xe, một lượt /luot-xe/<mã LX>),
 // mã lượt kèm "Sao chép mã lượt" trên K1 và K3, "Đăng ký lại" mở K2 điền sẵn. Story 5.8 phần C: trạng
@@ -88,7 +89,7 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   if (saved) return saved
   const context = await browser.newContext({ viewport: SESSIONS[role].viewport })
   const page = await context.newPage()
-  await page.goto('/dang-nhap')
+  await page.goto(loginPath(role))
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(SESSIONS[role].username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()

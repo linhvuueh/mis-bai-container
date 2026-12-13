@@ -11,6 +11,7 @@ import { pathAfterLogin } from '@/features/shell/after-login'
 import { login } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/document-title'
 import { ErrorCode, errorForStatus, toApiError, type ApiError } from '@/lib/errors'
+import { parseEntry, type EntryPoint } from '@/lib/login-entry'
 import { getMe, type Me } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
 import { internalNextPath, wholeMinutes } from '@/lib/session'
@@ -20,8 +21,8 @@ import { internalNextPath, wholeMinutes } from '@/lib/session'
 // khẩu mới", không thì về `next` (nếu vai trò xem được) hoặc màn đầu của vai trò theo độ rộng cửa sổ
 // (src/features/shell/after-login.ts). Sau khi hết phiên (story 1.5), bộ theo dõi phiên mở C2
 // với `?next=<màn đang mở>&het-phien=1`: C2 hiện thông điệp hết phiên (mock trạng thái d).
-
-type EntryPoint = 'noi-bo' | 'khach-hang'
+// Mỗi lối chỉ nhận đúng loại tài khoản (máy chủ kiểm): sai lối thì thông báo lỗi kèm link
+// chuyển sang lối kia.
 
 interface LoginSearch {
   'loi-vao'?: EntryPoint
@@ -43,7 +44,7 @@ export const Route = createFileRoute('/dang-nhap')({
     const expired = search['het-phien']
     // Ghi rõ undefined: khóa bị bỏ đi thì router giữ lại giá trị thô của URL.
     return {
-      'loi-vao': value === 'khach-hang' || value === 'noi-bo' ? value : undefined,
+      'loi-vao': parseEntry(value),
       next: internalNextPath(search.next) ?? undefined,
       'het-phien': expired === 1 || expired === '1' ? 1 : undefined,
     }
@@ -98,6 +99,15 @@ function LoginPage() {
   // Khóa tạm do máy chủ báo: nút chờ điều kiện cho tới khi hết giờ khóa hoặc đổi sang
   // tên đăng nhập khác (so không phân biệt hoa thường).
   const [lock, setLock] = useState<{ username: string; until: number } | null>(null)
+  // Đổi lối vào (link chuyển lối, nút lùi của trình duyệt) thì bỏ thông báo lỗi của lối cũ;
+  // tên đăng nhập đã gõ vẫn giữ. Khóa tạm giữ nguyên: máy chủ khóa theo tên đăng nhập, không
+  // theo lối.
+  const [errorEntry, setErrorEntry] = useState(entry)
+  if (errorEntry !== entry) {
+    setErrorEntry(entry)
+    setFormError(null)
+    setFieldErrors({})
+  }
 
   useDocumentTitle(t('login.pageTitle'))
 
@@ -118,7 +128,7 @@ function LoginPage() {
 
   const signIn = useMutation({
     mutationFn: async (credentials: { username: string; password: string }) => {
-      await login(credentials.username, credentials.password)
+      await login(credentials.username, credentials.password, entry)
       // Cờ phải đổi mật khẩu chỉ có ở /api/me (user của allauth không mang cờ này).
       const me = await getMe()
       if (!me) throw errorForStatus(401)
@@ -168,6 +178,10 @@ function LoginPage() {
   }
 
   const switchLabel = t(`login.entry.${other}.heading`)
+  // Sai lối: thông báo lỗi kèm link sang lối kia (giữ `next`, thông điệp hết phiên, tên đăng nhập).
+  const wrongEntry =
+    formError?.code === ErrorCode.WRONG_ENTRY_STAFF ||
+    formError?.code === ErrorCode.WRONG_ENTRY_CUSTOMER
   const switchWords = switchLabel.split(' ')
   const switchLastWord = switchWords.pop()
 
@@ -217,7 +231,21 @@ function LoginPage() {
             ) : (
               <OctagonX aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
             )}
-            <span>{formError.message}</span>
+            <span>
+              {formError.message}
+              {wrongEntry && (
+                <>
+                  {' '}
+                  <Link
+                    to="/dang-nhap"
+                    search={(previous) => ({ ...previous, 'loi-vao': other })}
+                    className="rounded-sm underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2"
+                  >
+                    {t('login.switchEntry', { heading: switchLabel })}
+                  </Link>
+                </>
+              )}
+            </span>
           </p>
         )}
 

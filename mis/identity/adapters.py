@@ -1,6 +1,6 @@
 """Tùy biến allauth cho MIS: không tự đăng ký, thông điệp đăng nhập tiếng Việt, khóa tạm
-kèm số phút, câu riêng cho tài khoản bị khóa, và thêm vai trò vào user mà allauth
-headless trả cho SPA.
+kèm số phút, câu riêng cho tài khoản bị khóa, chặn đăng nhập sai lối vào (cổng khách
+hàng / nội bộ), và thêm vai trò vào user mà allauth headless trả cho SPA.
 """
 
 from __future__ import annotations
@@ -35,6 +35,38 @@ LOCKED_MESSAGE = (
 # nhập sai nhiều lần ở trên.
 ACCOUNT_INACTIVE = "account_inactive"
 ACCOUNT_INACTIVE_MESSAGE = "Tài khoản này đã bị khóa. Liên hệ Điều độ/Quản trị."
+
+# Lối vào của form đăng nhập C2: SPA gửi trong header (URL đăng nhập giữ nguyên). Thiếu
+# header hoặc giá trị lạ là lối nội bộ, giống `validateSearch` của trang /dang-nhap.
+# Header do trình duyệt gửi nên kiểm lối chỉ tách hai lối đăng nhập; phân quyền thật
+# vẫn là kiểm quyền theo vai trò ở mọi API.
+ENTRY_HEADER = "X-MIS-Loi-Vao"
+ENTRY_CUSTOMER = "khach-hang"
+ENTRY_STAFF = "noi-bo"
+# Tài khoản nhân viên cảng gõ ở lối khách hàng, và ngược lại.
+WRONG_ENTRY_STAFF = "wrong_entry_staff"
+WRONG_ENTRY_STAFF_MESSAGE = "Đây là tài khoản nhân viên cảng. Dùng Đăng nhập nội bộ."
+WRONG_ENTRY_CUSTOMER = "wrong_entry_customer"
+WRONG_ENTRY_CUSTOMER_MESSAGE = (
+    "Đây là tài khoản doanh nghiệp vận tải. Dùng Đăng nhập cổng khách hàng."
+)
+
+
+def login_entry(request: HttpRequest) -> str:
+    """Lối vào của lần đăng nhập: `khach-hang` hoặc `noi-bo` (mặc định)."""
+    value = request.headers.get(ENTRY_HEADER, "")
+    return ENTRY_CUSTOMER if value == ENTRY_CUSTOMER else ENTRY_STAFF
+
+
+def wrong_entry_code(request: HttpRequest, user: User) -> str | None:
+    """Mã lỗi khi tài khoản không thuộc lối đang dùng, `None` khi đúng lối.
+
+    Lối khách hàng chỉ nhận vai trò Khách hàng; lối nội bộ nhận mọi vai trò còn lại.
+    """
+    is_customer = user.role == Role.CUSTOMER
+    if login_entry(request) == ENTRY_CUSTOMER:
+        return None if is_customer else WRONG_ENTRY_STAFF
+    return WRONG_ENTRY_CUSTOMER if is_customer else None
 
 
 def user_display(user: User) -> str:
@@ -81,7 +113,13 @@ class AccountAdapter(DefaultAccountAdapter):
             "Tài khoản tạm khóa. Thử lại sau ít phút hoặc liên hệ Điều độ/Quản trị."
         ),
         ACCOUNT_INACTIVE: ACCOUNT_INACTIVE_MESSAGE,
+        WRONG_ENTRY_STAFF: WRONG_ENTRY_STAFF_MESSAGE,
+        WRONG_ENTRY_CUSTOMER: WRONG_ENTRY_CUSTOMER_MESSAGE,
     }
+
+    # Đang xác thực lại người đã trong phiên (`reauthenticate`): không kiểm lối vào,
+    # vì yêu cầu đó không phải form đăng nhập C2 và không mang header lối vào.
+    _reauthenticating = False
 
     def is_open_for_signup(self, request: HttpRequest) -> bool:
         # Tài khoản do Điều độ/Quản trị cấp (story 1.7), không tự đăng ký.
@@ -117,11 +155,32 @@ class AccountAdapter(DefaultAccountAdapter):
         với user, vẫn là câu chung (không lộ tài khoản có tồn tại hay bị khóa). Lần đúng
         mật khẩu này không tính là lần sai (allauth đã hoàn lại lượt đếm khóa tạm); khóa
         tạm do sai nhiều lần vẫn chặn trước (`pre_authenticate`).
+
+        Sau đó kiểm lối vào (header `X-MIS-Loi-Vao`): tài khoản sai lối báo
+        `wrong_entry_staff` / `wrong_entry_customer`, không tạo phiên. Cũng như tài
+        khoản bị khóa, câu này chỉ hiện khi mật khẩu đúng (mật khẩu sai vẫn là câu
+        chung, không lộ loại tài khoản) và không tính là lần sai. Tài khoản còn mật khẩu
+        tạm mà sai lối cũng dừng ở đây, chưa sang bước đặt mật khẩu mới. Kiểm lối chỉ
+        tách hai lối đăng nhập (header do trình duyệt gửi); phân quyền thật vẫn là kiểm
+        quyền theo vai trò ở mọi API.
         """
         user = super().authenticate(request, **credentials)
-        if user is not None and not user.is_active:
+        if user is None:
+            return None
+        if not user.is_active:
             raise self.validation_error(ACCOUNT_INACTIVE)
+        if not self._reauthenticating:
+            code = wrong_entry_code(request, typing.cast("User", user))
+            if code is not None:
+                raise self.validation_error(code)
         return user
+
+    def reauthenticate(self, user: AbstractBaseUser, password: str) -> bool:
+        self._reauthenticating = True
+        try:
+            return super().reauthenticate(user, password)
+        finally:
+            self._reauthenticating = False
 
 
 class HeadlessAdapter(DefaultHeadlessAdapter):

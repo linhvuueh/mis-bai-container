@@ -5,6 +5,7 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 3.1 phần B: K1 · Giao dịch (/giao-dich) và K2 · Đăng ký giao dịch
 // (/giao-dich/dang-ky) của Khách hàng.
@@ -249,8 +250,8 @@ function fill(template: string, values: Record<string, string | number>): string
   return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(values[key] ?? ''))
 }
 
-async function login(page: Page, username: string, password: string) {
-  await page.goto('/dang-nhap')
+async function login(page: Page, username: string, password: string, role?: string) {
+  await page.goto(loginPath(role))
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(password)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
@@ -261,7 +262,7 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   if (saved) return saved
   const context = await browser.newContext({ viewport: SESSIONS[role].viewport })
   const page = await context.newPage()
-  await login(page, SESSIONS[role].username, PASSWORD)
+  await login(page, SESSIONS[role].username, PASSWORD, role)
   await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`), { timeout: 15_000 })
   // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
   if (role === 'GATE') await selectGateLane(context)

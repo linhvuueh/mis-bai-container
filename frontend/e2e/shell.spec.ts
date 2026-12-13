@@ -4,6 +4,7 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 
 import { frameFor, WIDE_MIN_WIDTH, type Frame } from '../src/features/shell/frame.ts'
 import { E2E_GATE_LANE, LANE_PICKER_PATH } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 1.4 phần B: khung giao diện, menu và màn đầu theo vai trò, theme Sáng/Tối,
 // X1, nền tiếp cận, không cuộn ngang (dòng CSRF kiểm bằng pytest). Đăng xuất từ menu toàn
@@ -258,7 +259,7 @@ for (const role of ROLE_KEYS) {
     const context = await browser.newContext({ viewport })
     const page = await context.newPage()
 
-    await page.goto('/dang-nhap')
+    await page.goto(loginPath(role))
     await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(username)
     await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
     await page.getByRole('button', { name: common.login.submit, exact: true }).click()

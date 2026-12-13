@@ -5,6 +5,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { extendSession, getSession, type SessionOut } from '@/client'
 import { onSessionExpiredResponse, pollOptions, unwrap } from '@/lib/api'
 import { ErrorCode, toApiError, type ApiError } from '@/lib/errors'
+import { rememberedEntrySearch } from '@/lib/login-entry'
 import { metaQuery } from '@/lib/meta'
 
 // Bộ theo dõi phiên (AD-17, AD-27, UX-DR31): nguồn duy nhất của SPA cho hạn phiên, cảnh báo
@@ -398,13 +399,15 @@ interface LocationLike {
 
 /** Nơi về khi chưa đăng nhập. Phiên vừa hết ở tab này: C2 kèm `het-phien=1` và `next` là
  *  đường dẫn hiện tại (đang ở C2 thì giữ `next` sẵn có); không thì C2 trơn. Dùng cho cả
- *  `redirect()` trong `beforeLoad` lẫn `navigate()`, để hai nơi cùng về một chỗ. */
+ *  `redirect()` trong `beforeLoad` lẫn `navigate()`, để hai nơi cùng về một chỗ. Khách hàng đã
+ *  đăng nhập ở máy này thì về lối khách hàng (`rememberedEntrySearch`). */
 export function loginTarget(location: LocationLike) {
-  if (endedBy !== 'expired') return { to: '/dang-nhap', search: {}, replace: true } as const
+  const entry = rememberedEntrySearch()
+  if (endedBy !== 'expired') return { to: '/dang-nhap', search: entry, replace: true } as const
   const onLogin = LOGIN_PATH.test(location.pathname)
   const search = location.search as { next?: unknown } | null | undefined
   const next = internalNextPath(onLogin ? search?.next : location.href) ?? undefined
-  return { to: '/dang-nhap', search: { next, 'het-phien': 1 }, replace: true } as const
+  return { to: '/dang-nhap', search: { ...entry, next, 'het-phien': 1 }, replace: true } as const
 }
 
 /** Đăng nhập thành công (src/lib/auth.ts): bắt đầu phiên mới. */

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
 import { selectGateLane } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 2.1 phần B: D9 · Cấu hình bãi (/quan-tri/cau-hinh-bai), trang sửa một block
 // (/quan-tri/cau-hinh-bai/<mã>), xem trước layout, nhãn S3 của nhật ký block. Repo chưa có unit
@@ -257,8 +258,8 @@ async function openAs(browser: Browser, role: RoleKey, viewport = DESKTOP) {
   return { context, page: await context.newPage() }
 }
 
-async function login(page: Page, username: string, password: string) {
-  await page.goto('/dang-nhap')
+async function login(page: Page, username: string, password: string, role?: string) {
+  await page.goto(loginPath(role))
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(password)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
@@ -307,7 +308,7 @@ test.beforeAll(async ({ browser }) => {
   for (const role of Object.keys(SESSIONS) as RoleKey[]) {
     const context = await browser.newContext({ viewport: DESKTOP })
     const page = await context.newPage()
-    await login(page, SESSIONS[role].username, PASSWORD)
+    await login(page, SESSIONS[role].username, PASSWORD, role)
     await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`), { timeout: 15_000 })
     // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
     if (role === 'GATE') await selectGateLane(context)

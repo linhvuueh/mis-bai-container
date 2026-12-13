@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test'
 
 import { selectGateLane } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 7.1 phần B: D12 · API key (/quan-tri/api-key), mục cuối trang Quản trị. Điều độ cấp key
 // `unity` (dải key một lần, sao chép), nút cấp của Unity chuyển `aria-disabled`, thu hồi qua hộp xác nhận
@@ -80,8 +81,8 @@ async function openAs(browser: Browser, role: RoleKey, options: { permissions?: 
   return { context, page: await context.newPage() }
 }
 
-async function login(page: Page, username: string, password: string) {
-  await page.goto('/dang-nhap')
+async function login(page: Page, username: string, password: string, role?: string) {
+  await page.goto(loginPath(role))
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(password)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
@@ -162,7 +163,7 @@ test.beforeAll(async ({ browser }) => {
   for (const role of Object.keys(SESSIONS) as RoleKey[]) {
     const context = await browser.newContext({ viewport: DESKTOP })
     const page = await context.newPage()
-    await login(page, SESSIONS[role].username, PASSWORD)
+    await login(page, SESSIONS[role].username, PASSWORD, role)
     await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`), { timeout: 15_000 })
     if (role === 'GATE') await selectGateLane(context)
     cookies.set(role, (await context.storageState()).cookies)

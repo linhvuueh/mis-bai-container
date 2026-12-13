@@ -1,6 +1,7 @@
 import type { Role } from '@/client'
 import { CSRF_HEADER, readCsrfToken } from '@/lib/csrf'
 import { errorForStatus, fromAllauthResponse, networkError } from '@/lib/errors'
+import { entryHeaders, rememberEntry, type EntryPoint } from '@/lib/login-entry'
 import { markSessionStarted } from '@/lib/session'
 
 // Nơi duy nhất màn hình gọi allauth headless (client `browser`, AD-15): phiên nằm trong
@@ -20,8 +21,13 @@ export interface SessionUser {
   role_label: string
 }
 
-async function request(method: 'GET' | 'POST' | 'DELETE', path: string, payload?: unknown) {
-  const headers: Record<string, string> = { Accept: 'application/json' }
+async function request(
+  method: 'GET' | 'POST' | 'DELETE',
+  path: string,
+  payload?: unknown,
+  extraHeaders: Record<string, string> = {},
+) {
+  const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders }
   if (payload !== undefined) headers['Content-Type'] = 'application/json'
   const csrfToken = readCsrfToken()
   if (csrfToken) headers[CSRF_HEADER] = csrfToken
@@ -59,21 +65,34 @@ async function getSession(): Promise<SessionUser | null> {
   throw fromAllauthResponse(status, body)
 }
 
-export async function login(username: string, password: string): Promise<SessionUser> {
+/** Đăng nhập ở lối `entry` của C2. Tài khoản không thuộc lối đó: 400 `WRONG_ENTRY_STAFF` hoặc
+ *  `WRONG_ENTRY_CUSTOMER`, không có phiên. */
+export async function login(
+  username: string,
+  password: string,
+  entry: EntryPoint,
+): Promise<SessionUser> {
   if (!readCsrfToken()) await getSession()
-  const { status, body } = await request('POST', '/auth/login', { username, password })
-  if (status === 200) return started(userFrom(status, body))
+  const { status, body } = await request(
+    'POST',
+    '/auth/login',
+    { username, password },
+    entryHeaders(entry),
+  )
+  if (status === 200) return started(userFrom(status, body), entry)
   if (status === 409) {
     // Đã đăng nhập (ví dụ ở tab khác): dùng luôn phiên đó.
     const user = await getSession()
-    if (user) return started(user)
+    if (user) return started(user, entry)
   }
   throw fromAllauthResponse(status, body)
 }
 
-/** Có phiên mới: bộ theo dõi phiên bỏ trạng thái "vừa hết phiên" của phiên trước. */
-function started(user: SessionUser): SessionUser {
+/** Có phiên mới: bộ theo dõi phiên bỏ trạng thái "vừa hết phiên" của phiên trước; nhớ lối vừa
+ *  dùng để lần về C2 sau (đăng xuất, hết phiên) mở đúng lối. */
+function started(user: SessionUser, entry: EntryPoint): SessionUser {
   markSessionStarted()
+  rememberEntry(entry)
   return user
 }
 

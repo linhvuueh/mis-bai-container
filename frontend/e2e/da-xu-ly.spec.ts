@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
 
 import { selectGateLane } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 3.2 phần D: màn "Đã xử lý" (/da-xu-ly) của GATE, mục ngay sau "Chờ duyệt" ở nav-pill
 // máy tính và menu toàn màn điện thoại. Mọi dữ liệu giao dịch là API giả bằng page.route: theo yêu cầu
@@ -74,7 +75,7 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   if (saved) return saved
   const context = await browser.newContext({ viewport: WIDE })
   const page = await context.newPage()
-  await page.goto('/dang-nhap')
+  await page.goto(loginPath(role))
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(SESSIONS[role].username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()

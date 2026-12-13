@@ -83,10 +83,13 @@ def _demo_users():
 
 
 def login(client: Client, username: str, password: str):
+    # Tài khoản Khách hàng chỉ vào được ở lối khách hàng (header lối vào của form C2).
+    customer = username in EXPECTED and EXPECTED[username][1] == Role.CUSTOMER
     return client.post(
         LOGIN_URL,
         data={"username": username, "password": password},
         content_type="application/json",
+        HTTP_X_MIS_LOI_VAO="khach-hang" if customer else "noi-bo",
     )
 
 

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
 import { selectGateLane } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 2.3 phần B: D4 · Tàu/chuyến (/quan-tri/tau-chuyen), trang thêm
 // (/quan-tri/tau-chuyen/them), trang sửa (/quan-tri/tau-chuyen/<id>), đếm ngược cut-off theo giờ
@@ -304,7 +305,7 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   if (saved) return saved
   const context = await browser.newContext({ viewport: DESKTOP })
   const page = await context.newPage()
-  await login(page, SESSIONS[role].username, PASSWORD)
+  await login(page, SESSIONS[role].username, PASSWORD, role)
   await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`), { timeout: 15_000 })
   // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
   if (role === 'GATE') await selectGateLane(context)
@@ -324,8 +325,8 @@ async function openAs(browser: Browser, role: RoleKey, options: { viewport?: { w
   return { context, page: await context.newPage() }
 }
 
-async function login(page: Page, username: string, password: string) {
-  await page.goto('/dang-nhap')
+async function login(page: Page, username: string, password: string, role?: string) {
+  await page.goto(loginPath(role))
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(password)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()

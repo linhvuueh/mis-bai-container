@@ -11,6 +11,7 @@ import time
 from http import HTTPStatus
 
 import pytest
+from allauth.core import context
 from allauth.core.internal import ratelimit as allauth_ratelimit
 from django.core import mail
 from django.core.cache import cache
@@ -18,6 +19,7 @@ from django.test import Client
 from django.test import RequestFactory
 
 from mis.common.roles import Role
+from mis.identity.adapters import AccountAdapter
 from mis.identity.adapters import login_lock_minutes
 from mis.identity.models import User
 from mis.identity.tests.factories import UserFactory
@@ -267,3 +269,174 @@ def test_password_recovery_by_email_is_not_available(
 
     assert response.status_code == HTTPStatus.NOT_FOUND
     assert mail.outbox == []
+
+
+# ---------------------------------------------------------------------------
+# Lối vào (header X-MIS-Loi-Vao của form C2): lối khách hàng chỉ nhận vai trò Khách
+# hàng, lối nội bộ nhận mọi vai trò khác. Thiếu header hoặc giá trị lạ là lối nội bộ.
+# ---------------------------------------------------------------------------
+
+CUSTOMER_USERNAME = "kh_minhlong"
+CUSTOMER_ENTRY = {"HTTP_X_MIS_LOI_VAO": "khach-hang"}
+STAFF_ENTRY = {"HTTP_X_MIS_LOI_VAO": "noi-bo"}
+WRONG_ENTRY_STAFF_MESSAGE = "Đây là tài khoản nhân viên cảng. Dùng Đăng nhập nội bộ."
+WRONG_ENTRY_CUSTOMER_MESSAGE = (
+    "Đây là tài khoản doanh nghiệp vận tải. Dùng Đăng nhập cổng khách hàng."
+)
+INACTIVE_MESSAGE = "Tài khoản này đã bị khóa. Liên hệ Điều độ/Quản trị."
+
+
+@pytest.fixture
+def customer() -> User:
+    return UserFactory.create(
+        username=CUSTOMER_USERNAME,
+        password=PASSWORD,
+        role=Role.CUSTOMER,
+    )
+
+
+def assert_no_session(client: Client, response) -> None:
+    assert "sessionid" not in response.cookies
+    assert client.get(SESSION_URL).status_code == HTTPStatus.UNAUTHORIZED
+
+
+def test_customer_logs_in_at_the_customer_entry(client, customer):
+    response = login(client, CUSTOMER_USERNAME, PASSWORD, **CUSTOMER_ENTRY)
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["data"]["user"]["role"] == "CUSTOMER"
+    assert client.get(SESSION_URL).status_code == HTTPStatus.OK
+
+
+@pytest.mark.parametrize(
+    "role",
+    [Role.GATE, Role.RTG_OPERATOR, Role.DISPATCHER_ADMIN, Role.MANAGER],
+)
+def test_staff_log_in_at_the_internal_entry(client, role):
+    UserFactory.create(username="nhan-vien", password=PASSWORD, role=role)
+
+    response = login(client, "nhan-vien", PASSWORD, **STAFF_ENTRY)
+
+    assert response.status_code == HTTPStatus.OK
+    assert response.json()["data"]["user"]["role"] == role.value
+    assert client.get(SESSION_URL).status_code == HTTPStatus.OK
+
+
+def test_staff_at_the_customer_entry_get_no_session(client):
+    UserFactory.create(username="quantri", password=PASSWORD)
+
+    response = login(client, "quantri", PASSWORD, **CUSTOMER_ENTRY)
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    error = only_error(response)
+    assert error["code"] == "wrong_entry_staff"
+    assert error["message"] == WRONG_ENTRY_STAFF_MESSAGE
+    assert_no_session(client, response)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        STAFF_ENTRY,
+        {},
+        {"HTTP_X_MIS_LOI_VAO": "la-lam"},
+        {"HTTP_X_MIS_LOI_VAO": " khach-hang "},
+    ],
+    ids=["noi-bo", "thieu-header", "gia-tri-la", "co-khoang-trang"],
+)
+def test_customer_at_the_internal_entry_gets_no_session(client, customer, extra):
+    response = login(client, CUSTOMER_USERNAME, PASSWORD, **extra)
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    error = only_error(response)
+    assert error["code"] == "wrong_entry_customer"
+    assert error["message"] == WRONG_ENTRY_CUSTOMER_MESSAGE
+    assert_no_session(client, response)
+
+
+def test_wrong_password_at_the_wrong_entry_gives_the_generic_message(
+    client,
+    customer,
+):
+    UserFactory.create(username="quantri", password=PASSWORD)
+
+    staff = login(client, "quantri", WRONG, **CUSTOMER_ENTRY)
+    customer_response = login(client, CUSTOMER_USERNAME, WRONG, **STAFF_ENTRY)
+    unknown = login(client, "khong-co-tai-khoan", WRONG, **CUSTOMER_ENTRY)
+
+    assert only_error(staff) == only_error(unknown) == only_error(customer_response)
+    assert only_error(staff)["code"] == "username_password_mismatch"
+    assert only_error(staff)["message"] == MISMATCH_MESSAGE
+
+
+def test_wrong_password_at_the_wrong_entry_still_counts_towards_the_lock(
+    client,
+    settings,
+):
+    UserFactory.create(username="quantri", password=PASSWORD)
+    for _ in range(settings.MIS_LOGIN_FAILED_LIMIT):
+        login(client, "quantri", WRONG, **CUSTOMER_ENTRY)
+
+    response = login(client, "quantri", PASSWORD, **STAFF_ENTRY)
+
+    assert locked_minutes(response) == LOCK_WINDOW_MINUTES
+
+
+def test_wrong_entry_does_not_count_as_a_failed_attempt(client, customer, settings):
+    for _ in range(settings.MIS_LOGIN_FAILED_LIMIT + 1):
+        response = login(client, CUSTOMER_USERNAME, PASSWORD, **STAFF_ENTRY)
+        assert only_error(response)["code"] == "wrong_entry_customer"
+
+    response = login(client, CUSTOMER_USERNAME, PASSWORD, **CUSTOMER_ENTRY)
+
+    assert response.status_code == HTTPStatus.OK
+
+
+def test_inactive_account_at_the_wrong_entry_is_told_it_is_locked(client):
+    UserFactory.create(username="quantri", password=PASSWORD, is_active=False)
+
+    response = login(client, "quantri", PASSWORD, **CUSTOMER_ENTRY)
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert only_error(response)["code"] == "account_inactive"
+    assert only_error(response)["message"] == INACTIVE_MESSAGE
+    assert_no_session(client, response)
+
+
+def test_temporary_lock_is_reported_before_the_wrong_entry(client, settings):
+    UserFactory.create(username="quantri", password=PASSWORD)
+    for _ in range(settings.MIS_LOGIN_FAILED_LIMIT):
+        login(client, "quantri", WRONG, **STAFF_ENTRY)
+
+    response = login(client, "quantri", PASSWORD, **CUSTOMER_ENTRY)
+
+    assert locked_minutes(response) == LOCK_WINDOW_MINUTES
+
+
+def test_temporary_password_at_the_wrong_entry_does_not_reach_the_new_password_step(
+    client,
+):
+    UserFactory.create(
+        username="quantri",
+        password=PASSWORD,
+        must_change_password=True,
+    )
+
+    response = login(client, "quantri", PASSWORD, **CUSTOMER_ENTRY)
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert only_error(response)["code"] == "wrong_entry_staff"
+    assert_no_session(client, response)
+    assert client.get("/api/me").status_code == HTTPStatus.UNAUTHORIZED
+
+
+def test_reauthentication_inside_a_session_ignores_the_entry(rf, customer):
+    """`reauthenticate` (xác thực lại người đã trong phiên) không qua form C2 nên không
+    mang header lối vào: không được chặn tài khoản Khách hàng vì "sai lối"."""
+    request = rf.post("/api/_allauth/browser/v1/auth/reauthenticate")
+    request.session = {}
+    request.user = customer
+    with context.request_context(request):
+        adapter = AccountAdapter(request)
+        assert adapter.reauthenticate(customer, PASSWORD) is True
+        assert adapter.reauthenticate(customer, WRONG) is False

@@ -6,6 +6,7 @@ import { AppShell, BareFrame } from '@/features/shell/app-shell'
 import { frameFor } from '@/features/shell/frame'
 import { homePathFor, homeTitle, type HomePath } from '@/features/shell/screens'
 import { useWide } from '@/features/shell/use-frame'
+import { rememberedEntrySearch } from '@/lib/login-entry'
 import { getMe, INITIAL_PASSWORD_PATH, type Me } from '@/lib/me'
 import { cn } from '@/lib/utils'
 
@@ -51,7 +52,7 @@ export function X1({ kind, me }: { kind: X1Kind; me: Me | null }) {
           label={t('x1.backTo', { page: t('initialPassword.pageTitle') })}
         />
       ) : (
-        <X1Body hint={hint} to="/dang-nhap" label={t('x1.toLogin')} />
+        <X1Body hint={hint} to="/dang-nhap" search={rememberedEntrySearch()} label={t('x1.toLogin')} />
       )}
     </BareFrame>
   )
@@ -60,16 +61,19 @@ export function X1({ kind, me }: { kind: X1Kind; me: Me | null }) {
 interface X1BodyProps {
   hint: string
   to: HomePath | typeof INITIAL_PASSWORD_PATH | '/dang-nhap'
+  /** Chỉ cho C2: lối khách hàng đã nhớ ở máy này (`rememberedEntrySearch`). */
+  search?: { 'loi-vao'?: 'khach-hang' }
   label: string
   field?: boolean
 }
 
-function X1Body({ hint, to, label, field = false }: X1BodyProps) {
+function X1Body({ hint, to, search, label, field = false }: X1BodyProps) {
   return (
     <div className="flex flex-col items-start gap-2">
       <p className={cn('text-pretty text-slate', field ? 'body-field' : 'body')}>{hint}</p>
       <Link
         to={to}
+        search={search}
         className={cn(
           'inline-flex items-center rounded-sm font-medium underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:decoration-2',
           field ? 'body-field min-h-12' : 'body min-h-11',

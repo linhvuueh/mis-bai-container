@@ -7,6 +7,7 @@ import { currentShift } from '../src/features/cabin/shift-label.ts'
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
 import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK, RTG_SHIFT_LOCK } from './locks.ts'
+import { loginPath } from './login-path.ts'
 
 // LƯU Ý: spec này CHƯA CHẠY lần nào (story 6.5 phần B viết, không chạy e2e trên CSDL dev). Cần chạy trong
 // CI (`scripts/check.sh e2e`, có bước dọn dữ liệu e2e trước và sau Playwright) và sửa theo kết quả lần
@@ -146,7 +147,7 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   if (saved) return saved
   const context = await browser.newContext({ viewport: SESSIONS[role].viewport })
   const page = await context.newPage()
-  await page.goto('/dang-nhap')
+  await page.goto(loginPath(role))
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(SESSIONS[role].username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()

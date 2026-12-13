@@ -57,6 +57,7 @@
     "forgotPassword": "Quên mật khẩu?",
     "sessionExpired": "Phiên đã hết sau {{minutes}} phút không hoạt động. Đăng nhập lại.",
     "sessionExpiredNoMinutes": "Phiên đã hết vì không hoạt động. Đăng nhập lại.",
+    "switchEntry": "Chuyển sang {{heading}}",
     "entry": {
       "noi-bo": {
         "heading": "Đăng nhập nội bộ",

@@ -6,6 +6,7 @@ import { expect, test, type Browser, type BrowserContext, type FileChooser, type
 import type { GateInStatusOut, GatePhotoOut, LaneAttemptOut, TruckVisitOut } from '../src/client/types.gen.ts'
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 5.4 phần B: G2 · Vào cổng (/vao-cong) và G3 (trạng thái cuối của cùng route) của GATE
 // trên điện thoại ở làn IN. Cùng file: các test của bước Ảnh còn nợ từ story 5.3 phần B (thành phần
@@ -126,7 +127,7 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   if (saved) return saved
   const context = await browser.newContext({ viewport: SESSIONS[role].viewport })
   const page = await context.newPage()
-  await page.goto('/dang-nhap')
+  await page.goto(loginPath(role))
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(SESSIONS[role].username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()

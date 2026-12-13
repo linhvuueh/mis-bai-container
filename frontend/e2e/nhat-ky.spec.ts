@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
 
 import { selectGateLane } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 1.6 phần B: màn S3 · Nhật ký (/nhat-ky). Dữ liệu nhật ký của CSDL local
 // và CI khác nhau, nên các trạng thái của S3 kiểm bằng GET /api/audit-entries giả
@@ -259,7 +260,7 @@ test.beforeAll(async ({ browser }) => {
   for (const role of Object.keys(ACCOUNTS) as RoleKey[]) {
     const context = await browser.newContext({ viewport: DESKTOP })
     const page = await context.newPage()
-    await page.goto('/dang-nhap')
+    await page.goto(loginPath(role))
     await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(ACCOUNTS[role].username)
     await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
     await page.getByRole('button', { name: common.login.submit, exact: true }).click()

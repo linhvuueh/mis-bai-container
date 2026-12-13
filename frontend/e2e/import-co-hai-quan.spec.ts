@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
 import { E2E_GATE_LANE, selectGateLane } from './gate-lane.ts'
+import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 3.5 phần B: G6 · Import cờ hải quan của GATE (/import-co-hai-quan), màn đầu và nav
 // của GATE theo độ rộng, loại "Cờ hải quan" ở D8.
@@ -91,7 +92,7 @@ function fill(template: string, values: Record<string, string | number>): string
 }
 
 async function signIn(page: Page, role: RoleKey) {
-  await page.goto('/dang-nhap')
+  await page.goto(loginPath(role))
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(SESSIONS[role].username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()

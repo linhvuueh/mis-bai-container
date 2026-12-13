@@ -13,6 +13,7 @@ import { unwrap } from '@/lib/api'
 import { logout } from '@/lib/auth'
 import { useDocumentTitle } from '@/lib/document-title'
 import { ErrorCode, toApiError } from '@/lib/errors'
+import { rememberedEntrySearch } from '@/lib/login-entry'
 import { getMe } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
 import { internalNextPath, loginTarget } from '@/lib/session'
@@ -138,7 +139,7 @@ function InitialPasswordPage() {
     mutationFn: logout,
     onSuccess: async () => {
       queryClient.clear()
-      await navigate({ to: '/dang-nhap', replace: true })
+      await navigate({ to: '/dang-nhap', search: rememberedEntrySearch(), replace: true })
     },
   })
 

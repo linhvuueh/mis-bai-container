@@ -94,6 +94,10 @@ export const ErrorCode = {
   // allauth headless.
   USERNAME_PASSWORD_MISMATCH: 'USERNAME_PASSWORD_MISMATCH',
   TOO_MANY_LOGIN_ATTEMPTS: 'TOO_MANY_LOGIN_ATTEMPTS',
+  // Mã riêng của MIS ở form đăng nhập allauth (mis/identity/adapters.py): mật khẩu đúng nhưng
+  // tài khoản không thuộc lối đang dùng (nhân viên cảng ở lối khách hàng, khách hàng ở lối nội bộ).
+  WRONG_ENTRY_STAFF: 'WRONG_ENTRY_STAFF',
+  WRONG_ENTRY_CUSTOMER: 'WRONG_ENTRY_CUSTOMER',
   // Chỉ ở frontend: máy chủ không gửi mã, hoặc không tới được máy chủ.
   FORBIDDEN: 'FORBIDDEN',
   CONFLICT: 'CONFLICT',
