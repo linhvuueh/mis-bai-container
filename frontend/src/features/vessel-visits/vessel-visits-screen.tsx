@@ -286,10 +286,10 @@ function VesselVisitsTable({ me, items, loading, busy, warningHours, ref }: Vess
       id: 'cutoff',
       header: t('vesselVisits.columns.cutoff'),
       // Đếm ngược và giờ: từ 1280px trên một dòng (chip không gãy); hẹp hơn thì chỉ xuống dòng ở
-      // khoảng trắng, không cắt giữa chữ. 1024–1279px giữ 168px, đệm ngang 8px (chữ còn 152px) để chip
+      // khoảng trắng, không cắt giữa chữ. 1024–1279px giữ 152px, đệm ngang 8px (chữ còn 136px) để chip
       // không gãy quá hai dòng; cột tàu nhường chỗ (tổng độ rộng tối thiểu các cột, kể cả cột "Hủy chuyến"
-      // của story 6.6, vẫn vừa khung 1024px).
-      className: 'max-lg:min-w-56 lg:max-xl:min-w-42 lg:max-xl:px-2 [overflow-wrap:normal] xl:whitespace-nowrap',
+      // của story 6.6, vẫn vừa khung 1024px, cả khi font web chưa nạp xong và font dự phòng rộng hơn).
+      className: 'max-lg:min-w-56 lg:max-xl:min-w-38 lg:max-xl:px-2 [overflow-wrap:normal] xl:whitespace-nowrap',
       // Chuyến đã hủy: chỉ giờ cut-off, không đếm ngược, không cảnh báo.
       cell: (visit) =>
         isCancelled(visit) ? time(visit.cutoff) : <CutoffCell cutoff={visit.cutoff} now={now} warningHours={warningHours} />,
@@ -309,9 +309,9 @@ function VesselVisitsTable({ me, items, loading, busy, warningHours, ref }: Vess
     columns.push({
       id: 'actions',
       header: <span className="sr-only">{t('vesselVisits.columns.actions')}</span>,
-      // 1024–1535px: "Sửa" và "Hủy chuyến" xếp chồng (cột rộng bằng nút dài hơn), đệm ngang 8px, để bảng
+      // 1024–1535px: "Sửa" và "Hủy chuyến" xếp chồng (cột rộng bằng nút dài hơn), đệm ngang 4px, để bảng
       // vẫn vừa khung 1024px và 1280px (cột cut-off không gãy dòng từ 1280px); từ 1536px hai nút trên một dòng.
-      className: 'whitespace-nowrap lg:max-2xl:px-2',
+      className: 'whitespace-nowrap lg:max-2xl:px-1',
       // Chuyến đã hủy: không sửa, không hủy lại được (ô trống).
       cell: (visit) =>
         isCancelled(visit) ? null : (

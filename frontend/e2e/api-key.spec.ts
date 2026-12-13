@@ -163,7 +163,7 @@ test.beforeAll(async ({ browser }) => {
     const context = await browser.newContext({ viewport: DESKTOP })
     const page = await context.newPage()
     await login(page, SESSIONS[role].username, PASSWORD)
-    await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+    await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`), { timeout: 15_000 })
     if (role === 'GATE') await selectGateLane(context)
     cookies.set(role, (await context.storageState()).cookies)
     await context.close()

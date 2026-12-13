@@ -305,7 +305,7 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   const context = await browser.newContext({ viewport: DESKTOP })
   const page = await context.newPage()
   await login(page, SESSIONS[role].username, PASSWORD)
-  await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`), { timeout: 15_000 })
   // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
   if (role === 'GATE') await selectGateLane(context)
   const state = (await context.storageState()).cookies
@@ -1278,6 +1278,8 @@ test('không cuộn ngang ở 390, 1024, 1280, 1440 px: D4 với tên dài và c
     await expect(cell(rowOf(page, code(LONG_VISIT)), ORDERS_COLUMN)).toHaveText('1.800')
     expect(await horizontalOverflow(page), `D4 cuộn ngang ở ${width}px`).toBe(0)
     if (width >= 1024) {
+      // Đo sau khi font web đã nạp (font dự phòng rộng hơn, máy bận thì nạp muộn).
+      await page.evaluate('document.fonts.ready.then(() => true)')
       // Từ 1024 px vùng bảng chỉ cắt (không cuộn): bảng phải vừa khung (cả cột "Số lệnh"), nút "Sửa"
       // nằm trọn.
       expect(await tableOverflow(page), `bảng bị cắt ở ${width}px`).toBeLessThanOrEqual(0)

@@ -244,7 +244,7 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill(SESSIONS[role].username)
   await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(PASSWORD)
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
-  await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`), { timeout: 15_000 })
   const state = (await context.storageState()).cookies
   cookies.set(role, state)
   await context.close()

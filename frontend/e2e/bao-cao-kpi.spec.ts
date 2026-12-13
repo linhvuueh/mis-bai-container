@@ -404,8 +404,9 @@ test('chọn block, xóa chip, chọn chuyến, tự chọn ngày: URL và query
   for (const code of ['F5', 'H2']) {
     await page.getByRole('button', { name: kr.filters.addBlock, exact: true }).click()
     await page.getByRole('button', { name: code, exact: true }).click()
-    // Chờ block vừa chọn vào URL rồi mới chọn tiếp (lần chọn sau tính từ lọc đang có).
-    await expect(page).toHaveURL(new RegExp(`block=[^&]*${code}`))
+    // Chờ màn đọc lại theo block vừa chọn (URL đổi trước khi màn vẽ lại) rồi mới chọn tiếp: lần chọn sau
+    // tính từ lọc đang có.
+    await expect.poll(() => lastCall(server, KPI_PATH)?.searchParams.getAll('block_codes')).toContain(code)
   }
   await expect.poll(() => lastCall(server, KPI_PATH)?.searchParams.getAll('block_codes')).toEqual(['F5', 'H2'])
   await page

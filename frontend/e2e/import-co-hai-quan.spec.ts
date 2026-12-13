@@ -103,7 +103,7 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   const context = await browser.newContext({ viewport: WIDE })
   const page = await context.newPage()
   await signIn(page, role)
-  await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+  await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`), { timeout: 15_000 })
   // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
   if (role === 'GATE') await selectGateLane(context)
   const state = (await context.storageState()).cookies

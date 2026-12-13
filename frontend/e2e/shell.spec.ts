@@ -565,7 +565,7 @@ test('theme: bấm "Tối" đổi ngay, tải lại vẫn tối trước khi app
   await anonymous.addInitScript("window.localStorage.setItem('mis-theme', 'dark')")
   const anonymousPage = await anonymous.newPage()
   await anonymousPage.goto('/dang-nhap')
-  await expect(heading(anonymousPage)).toHaveText(common.login.entry['noi-bo'].heading)
+  await expect(heading(anonymousPage)).toHaveText(common.login.entry['noi-bo'].heading, { timeout: 15_000 })
   await expect(anonymousPage.locator('html')).not.toHaveClass(DARK_CLASS)
   await expect(anonymousPage.locator('html')).toHaveCSS('color-scheme', 'light')
   await expect(anonymousPage.locator('meta[name="theme-color"]')).toHaveAttribute('content', THEME_COLOR.light)
@@ -1026,7 +1026,7 @@ test('C2 có het-phien=1: thông điệp role="status" theo số phút của má
   expect(new URL(page.url()).searchParams.get('next')).toBe('/bai')
 
   await page.goto('/dang-nhap')
-  await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading)
+  await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading, { timeout: 15_000 })
   await expect(pageStatus(page)).toHaveCount(0)
   await context.close()
 })
@@ -1080,7 +1080,8 @@ for (const [label, answer] of [
 
     await expect(page).toHaveURL(/\/dang-nhap\?next=%2Fbai&het-phien=1$/)
     // Chờ C2 hiện: URL đổi trước khi D1 rời màn, mà D1 cũng có vùng role="status".
-    await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading)
+    // C2 nạp lười (Vite dev): máy bận thì lâu hơn 5 giây.
+    await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading, { timeout: 15_000 })
     await expect(pageStatus(page)).toHaveText(message)
     await context.close()
   })
@@ -1170,7 +1171,8 @@ test('hết phiên ở /bai: về C2 kèm next và thông điệp, đăng nhập
 
   await expect(page).toHaveURL(/\/dang-nhap\?next=%2Fbai&het-phien=1$/)
   // Chờ C2 hiện: URL đổi trước khi D1 rời màn, mà D1 cũng có vùng role="status".
-  await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading)
+  // C2 nạp lười (Vite dev): máy bận thì lâu hơn 5 giây.
+  await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading, { timeout: 15_000 })
   const minutes = Math.round((await readMeta(page)).session_idle_timeout_seconds / 60)
   await expect(pageStatus(page)).toHaveText(fill(common.login.sessionExpired, { minutes: String(minutes) }))
   await expect(warningDialog(page)).toHaveCount(0)
@@ -1199,7 +1201,7 @@ test('đăng xuất từ menu tài khoản: về C2 (sáng), Back không hiện 
   await page.getByRole('banner').getByRole('button', { name: new RegExp(ROLES.DISPATCHER_ADMIN.username) }).click()
   await page.getByRole('menuitem', { name: common.shell.account.logout }).click()
   await expect(page).toHaveURL(/\/dang-nhap$/)
-  await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading)
+  await expect(heading(page)).toHaveText(common.login.entry['noi-bo'].heading, { timeout: 15_000 })
   // Đã chọn tối nhưng C2 luôn sáng.
   await expect(page.locator('html')).not.toHaveClass(DARK_CLASS)
   await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', THEME_COLOR.light)

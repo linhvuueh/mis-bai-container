@@ -352,7 +352,7 @@ test.beforeAll(async ({ browser }) => {
     const context = await browser.newContext({ viewport: DESKTOP })
     const page = await context.newPage()
     await login(page, SESSIONS[role].username, PASSWORD)
-    await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`))
+    await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`), { timeout: 15_000 })
     // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
     if (role === 'GATE') await selectGateLane(context)
     cookies.set(role, (await context.storageState()).cookies)
