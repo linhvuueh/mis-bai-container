@@ -75,7 +75,7 @@ test('giảm chuyển động: bản tĩnh no-stage, không cảnh nào inert, k
   await expect(page.getByRole('list', { name: landing.scene7.logLabel }).getByRole('listitem')).toHaveCount(10)
 })
 
-test('nút Đăng nhập ở nav cuộn tới Vào hệ thống và gắn ảnh nền trong 1 giây', async ({ page }) => {
+test('nút Truy cập hệ thống ở nav cuộn tới Vào hệ thống và gắn ảnh nền trong 1 giây', async ({ page }) => {
   await page.addInitScript(NEVER_INTERSECTING)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')

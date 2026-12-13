@@ -194,18 +194,24 @@ export default function Landing() {
             <div ref={scenes} className={cn(stage && 'relative -mt-[100svh]')}>
               {/* Cảnh 0: mở màn và thẻ "Bãi tham chiếu" (#bai). Đệm dưới là khoảng cách tới cảnh 1. */}
               <SceneSection index={0} mode={mode} className="pb-20">
-                <div className={cn(PAGE, !stage && 'grid gap-6 pt-12 landing:grid-cols-[minmax(0,44rem)_1fr] landing:pt-20')}>
+                <div
+                  className={cn(
+                    PAGE,
+                    !stage &&
+                      'grid gap-6 pt-12 landing:grid-cols-[minmax(0,44rem)_1fr] landing:pt-20 xl:grid-cols-[minmax(0,52rem)_1fr]',
+                  )}
+                >
                   <div className="flex min-w-0 flex-col gap-6">
                     <div
                       className={cn(
                         stage && 'flex min-h-[calc(100svh-4rem)] flex-col justify-center py-8 landing:min-h-[calc(100svh-6rem)]',
                       )}
                     >
-                      <div className={cn(CARD, 'max-w-[44rem]')}>
+                      <div className={cn(CARD, 'max-w-[44rem] xl:max-w-[52rem]')}>
                         <SceneTitle index={0} level={1}>
                           {titles[0]}
                         </SceneTitle>
-                        <p className="mt-4 max-w-[34ch] lead text-slate">{bodies[0]}</p>
+                        <p className="mt-4 max-w-[46ch] lead text-slate">{bodies[0]}</p>
                         <div className="mt-8 flex flex-wrap gap-3">
                           <Button asChild size="landing">
                             <a href={`#${ENTRY_ID}`} onClick={(event) => followInPageLink(event, goToLogin)}>
@@ -289,7 +295,8 @@ export default function Landing() {
 }
 
 /** Thẻ "Bãi tham chiếu" của cảnh 0 (neo #bai). Nhãn mint đánh dấu chỗ đang đứng, không mang nghĩa
- *  trạng thái. Số ô mỗi block và tổng số ô còn là giả định (`data-assumed`). */
+ *  trạng thái. Cấu trúc mỗi block và tổng số vị trí lưu bãi còn là giả định (`data-assumed`);
+ *  ghi chú cuối thẻ nói rõ. */
 function PortCard() {
   const { t } = useTranslation('landing')
   const facts: { label: string; value: string; assumed?: boolean }[] = [
@@ -323,6 +330,7 @@ function PortCard() {
           </div>
         ))}
       </dl>
+      <p className="mt-4 body-sm text-muted-foreground">{t('scene0.port.note')}</p>
     </article>
   )
 }

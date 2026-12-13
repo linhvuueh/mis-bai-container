@@ -39,7 +39,7 @@ export async function horizontalOverflow(page: Page) {
 }
 
 /** Thay IntersectionObserver bằng bản không bao giờ báo giao nhau: chỉ còn hai điều kiện tải ảnh nền
- *  (2,5 giây sau load, nút "Đăng nhập"). */
+ *  (2,5 giây sau load, nút "Truy cập hệ thống"). */
 export const NEVER_INTERSECTING = `
   window.IntersectionObserver = class {
     observe() {}

@@ -316,7 +316,7 @@
    Class chữ theo DESIGN.md typography. Line-height theo luật tiếng Việt: tiêu đề
    ≥ 1,2; thân ≥ 1,5; không chữ nào dưới 13px.
    --------------------------------------------------------------------------------- */
-/* h1 landing và tiêu đề khối "Vào hệ thống" (DESIGN.md display): Anton, chữ thường câu,
+/* Tiêu đề khối "Vào hệ thống" (DESIGN.md display): Anton, chữ thường câu,
    line-height 1,2 (sàn tiếng Việt). Dưới 900px clamp(44px, 12.5vw, 72px). */
 @utility display {
   font-family: var(--font-display);
@@ -328,6 +328,21 @@
 
   @variant landing {
     font-size: clamp(56px, 8vw, 124px);
+  }
+}
+
+/* h1 cảnh 0: như display nhưng trần nhỏ hơn từ 900px, để tiêu đề hai vế "Điều phối thông minh, kiểm soát
+   toàn diện." nằm gọn hai dòng và nút vẫn trong màn đầu ở 1280–1440px. */
+@utility display-hero {
+  font-family: var(--font-display);
+  font-size: clamp(44px, 12.5vw, 72px);
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+
+  @variant landing {
+    font-size: clamp(56px, 6vw, 96px);
   }
 }
 

@@ -6,9 +6,10 @@ import { PAGE } from './layout.ts'
 import { ENTRY_ID, NAV_ITEMS, SCENE_IDS } from './scenes.ts'
 import { followInPageLink } from './in-page-link.ts'
 
-// Nav dính của landing (UX-DR67): tên sản phẩm · pill Bãi, Quy trình, Nhật ký · nút "Đăng nhập".
+// Nav dính của landing (UX-DR67): tên sản phẩm · pill Tổng quan bãi, Quy trình khai thác, Nhật ký vận hành
+// · nút "Truy cập hệ thống".
 // Dải cao spacing.24 (điện thoại 64px như C2), nền canvas đặc, tách bằng đường 1px line, không blur
-// (DESIGN.md Elevation). Dưới 900px ẩn pill. Nút "Đăng nhập" cuộn xuống khối "Vào hệ thống" và gắn
+// (DESIGN.md Elevation). Dưới 900px ẩn pill. Nút "Truy cập hệ thống" cuộn xuống khối "Vào hệ thống" và gắn
 // ảnh nền ngay, không mở thẳng form.
 
 interface LandingNavProps {

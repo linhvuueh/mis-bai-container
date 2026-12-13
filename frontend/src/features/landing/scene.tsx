@@ -48,7 +48,7 @@ export function SceneTitle({ index, level = 2, children }: SceneTitleProps) {
       id={sceneTitleId(index)}
       tabIndex={-1}
       data-focus-target
-      className={cn(level === 1 ? 'display' : 'display-section', 'text-ink')}
+      className={cn(level === 1 ? 'display-hero' : 'display-section', 'text-ink')}
     >
       {children}
     </Heading>

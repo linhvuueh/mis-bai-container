@@ -3,33 +3,34 @@
   "nav": {
     "label": "Mục chính",
     "footerLabel": "Cuối trang",
-    "bai": "Bãi",
-    "quyTrinh": "Quy trình",
-    "nhatKy": "Nhật ký",
-    "login": "Đăng nhập"
+    "bai": "Tổng quan bãi",
+    "quyTrinh": "Quy trình khai thác",
+    "nhatKy": "Nhật ký vận hành",
+    "login": "Truy cập hệ thống"
   },
   "steps": {
     "label": "Các cảnh"
   },
   "scene0": {
     "step": "Bãi",
-    "title": "Khóa đủ bốn góc mới nhấc",
-    "subline": "Đủ tám ràng buộc mới có lệnh. Ai duyệt, lúc nào, đều được ghi.",
-    "primary": "Đăng nhập",
-    "secondary": "Xem quy trình xuất hàng",
+    "title": "Điều phối thông minh, kiểm soát toàn diện.",
+    "subline": "Quản lý tập trung hoạt động cổng và bãi container; kiểm tra điều kiện nghiệp vụ, hỗ trợ phân bổ vị trí lưu bãi và điều phối tác nghiệp. Các quyết định phê duyệt và hoạt động thực hiện được ghi nhận, phục vụ kiểm soát và truy xuất.",
+    "primary": "Truy cập hệ thống",
+    "secondary": "Khám phá quy trình xuất container",
     "port": {
       "tag": "Bãi tham chiếu",
       "title": "Tân Cảng – Cái Mép Thị Vải",
-      "body": "Hệ thống dựng theo bố cục bãi thật của cảng này (viết tắt TCTT). Mỗi ô là chỗ đặt đúng một container 20 ft.",
+      "body": "Mô hình MIS được xây dựng dựa trên bố cục bãi container tham chiếu tại Tân Cảng – Cái Mép Thị Vải (TCTT), phục vụ mô phỏng và quản lý hoạt động khai thác. Mỗi vị trí lưu bãi được thiết kế để tiếp nhận một container 20 ft.",
       "factsLabel": "Quy mô bãi tham chiếu",
-      "blocksLabel": "Block",
-      "blocksValue": "24 · F1–F12, H1–H12",
-      "slotsPerBlockLabel": "Ô mỗi block",
+      "blocksLabel": "Số lượng block",
+      "blocksValue": "24 (F1–F12, H1–H12)",
+      "slotsPerBlockLabel": "Cấu trúc mỗi block",
       "slotsPerBlockValue": "6 hàng × 75 bay × 4 tầng",
-      "slotsLabel": "Tổng số ô",
-      "slotsValue": "43.200",
-      "stsLabel": "Cẩu bờ (STS)",
-      "stsValue": "7 · 2 bến"
+      "slotsLabel": "Tổng số vị trí lưu bãi",
+      "slotsValue": "43.200 (giả định)",
+      "stsLabel": "Số lượng cẩu bờ (STS)",
+      "stsValue": "7 cẩu / 2 bến",
+      "note": "Ghi chú: Số lượng block và cẩu bờ được tham chiếu từ sơ đồ bố trí bãi TCTT. Kích thước block và tổng số vị trí lưu bãi là các thông số giả định trong phạm vi đồ án, chưa được xác minh bằng dữ liệu chính thức từ cảng."
     }
   },
   "scene1": {
