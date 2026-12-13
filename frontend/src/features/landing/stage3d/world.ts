@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
 import { LIFT_TO, TRUCK_DECK } from './timeline.ts'
+import { VOYAGE_PICK } from './timeline-ha.ts'
 
 // Thế giới 3D của landing (story 9.3): chuyển gần nguyên phần dựng cảnh của mockup
 // `.working/scene0/index.html` (dòng 723–1202): vật liệu, 24 block, container instanced bảng màu
@@ -796,7 +797,7 @@ export function createWorld(scene: THREE.Scene) {
     }
     const all = [...tops.values()]
     const pick: Placement[] = []
-    while (pick.length < 41 && all.length) pick.push(all.splice(Math.floor(rng() * all.length), 1)[0])
+    while (pick.length < VOYAGE_PICK && all.length) pick.push(all.splice(Math.floor(rng() * all.length), 1)[0])
     pick.sort((a, b) => a.x - b.x || a.z - b.z)
     const mesh = new THREE.InstancedMesh(
       new THREE.PlaneGeometry(C.L * 0.94, C.W * 0.86).rotateX(-Math.PI / 2),
@@ -976,6 +977,8 @@ export function createWorld(scene: THREE.Scene) {
     PATH_LEN,
     pathAt,
     TRAIL_PTS,
+    TRAIL_SEG,
+    TRAIL_RAD,
     TRAIL_CUM,
     fracAt,
     NODE_IDX,
@@ -985,6 +988,8 @@ export function createWorld(scene: THREE.Scene) {
     hideScene6,
     blockLabels,
     PORT_C,
+    /** Đích camera cảnh 7 (mockup `PORT_W`). */
+    PORT_W: new THREE.Vector3(-238, 0, 5),
     GATE_LABEL: new THREE.Vector3(40, 14, Z0 + 11 * STRIP + 80),
     QUAY_LABEL: new THREE.Vector3(-60, 30, QUAY_Z + 10),
   }

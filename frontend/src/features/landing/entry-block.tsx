@@ -18,12 +18,15 @@ const ENTRY_TITLE_ID = 'dang-nhap-tieu-de'
 interface EntryBlockProps {
   blockRef: Ref<HTMLElement>
   backgroundReady: boolean
+  /** Chế độ `stage` (story 9.4): từ 900px mép cong 64px trùm lên khung cuối cảnh 7 như
+   *  `.cta { margin-top: -64px }` của mockup `.working/scene0`. */
+  overlap?: boolean
 }
 
 const ACTION =
   'inline-flex h-12 items-center justify-center rounded-md px-6 text-base leading-[1.25] font-medium no-underline transition-[background-color,border-color,color] duration-(--m-out) ease-control hover:duration-(--m-in) motion-reduce:transition-none'
 
-export function EntryBlock({ blockRef, backgroundReady }: EntryBlockProps) {
+export function EntryBlock({ blockRef, backgroundReady, overlap = false }: EntryBlockProps) {
   const { t } = useTranslation('landing')
 
   return (
@@ -31,7 +34,7 @@ export function EntryBlock({ blockRef, backgroundReady }: EntryBlockProps) {
       id={ENTRY_ID}
       ref={blockRef}
       aria-labelledby={ENTRY_TITLE_ID}
-      className={`${SCROLL_MARGIN} relative isolate mt-20 overflow-hidden rounded-t-3xl bg-ink text-panel [--c-focus:var(--c-mint)] landing:rounded-t-arc`}
+      className={`${SCROLL_MARGIN} relative isolate mt-20 overflow-hidden rounded-t-3xl bg-ink text-panel [--c-focus:var(--c-mint)] landing:rounded-t-arc ${overlap ? 'z-[3] landing:-mt-16' : ''}`}
     >
       <img
         src={backgroundReady ? ctaPort : undefined}

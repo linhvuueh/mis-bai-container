@@ -1,7 +1,7 @@
 import './i18n.ts'
 
 import { MapPin } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 
@@ -12,10 +12,13 @@ import { useForceLightTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
 import { EntryBlock } from './entry-block'
+import { FINAL_FRAME_HEIGHT, FINAL_FRAME_WIDTH, FINAL_FRAMES } from './final-frames.ts'
+import { HaStageCard, HaStaticCard } from './ha-cards'
+import { createHaStore, useHaValue, type HaStore } from './ha-store.ts'
 import { followInPageLink } from './in-page-link.ts'
 import { LandingFooter } from './landing-footer'
 import { LandingNav } from './landing-nav'
-import { CARD, LANDING_WIDE_QUERY, PAGE, SCROLL_MARGIN } from './layout.ts'
+import { CARD, HA_SECTION_CLASS, LANDING_WIDE_QUERY, PAGE, SCROLL_MARGIN } from './layout.ts'
 import { DeviceSlot, FinalFrameSlot, SceneSection, SceneTitle } from './scene'
 import { SceneStoreContext } from './scene-progress.ts'
 import { createSceneStore } from './scene-store.ts'
@@ -24,22 +27,25 @@ import {
   DEVICE_SCENES,
   ENTRY_ID,
   FINAL_FRAME_SCENES,
-  LOG_LINE_COUNT,
   PORT_CARD_ID,
   SCENE_COUNT,
   SCENE_IDS,
   YARD_SCENES,
 } from './scenes.ts'
 import { sceneProgress, type SectionBox } from './scroll.ts'
-import { Stage } from './stage'
+import { haQ, haScene, type HaScene } from './stage3d/timeline-ha.ts'
 import { StageBoundary } from './stage-boundary'
 import { StepList } from './step-list'
 import { useDeferredBackground } from './use-deferred-background.ts'
 import { useMediaQuery, useStageMode } from './use-stage-mode.ts'
 
-// Renderer 3D cảnh 0 (story 9.3): chunk riêng chứa `three`, chỉ được tải khi component này render,
-// tức chỉ ở chế độ `stage` (đã kiểm WebGL và giảm chuyển động).
-const Scene0Stage = lazy(() => import('./stage3d/scene0-stage'))
+// Renderer 3D (story 9.3, 9.4): chunk riêng chứa `three`, chỉ được tải khi component này render,
+// tức chỉ ở chế độ `stage` (đã kiểm WebGL và giảm chuyển động). Một chủ sở hữu renderer cho cả
+// pin cảnh 0 và pin cảnh 4–7.
+const LandingStage = lazy(() => import('./stage3d/landing-stage'))
+
+/** Renderer 3D: đang tải chunk, đã chạy, hay hỏng (cả hai pin hiện bản tĩnh). */
+type StageStatus = 'loading' | 'ready' | 'failed'
 
 // C1 · Landing công khai (story 9.1, UX-DR67–70). Bề mặt: Landing · Chế độ: Thuyết phục · Núm 5/4/3
 // (chuyển động 1 ở story này: chưa có 3D) · Theme: luôn sáng (class `light` và `useForceLightTheme`,
@@ -57,7 +63,11 @@ const Scene0Stage = lazy(() => import('./stage3d/scene0-stage'))
 // Cảnh 0 ở chế độ `stage` (story 9.3) theo bố cục ghim của mockup `.working/scene0`: một pin dính
 // dưới nav chứa canvas 3D và HUD (`aria-hidden`, tải lazy, xem Scene0Pin), chữ hero nằm thẳng trên
 // nền ở nửa trái, khoảng trống 250svh cho camera, rồi nhịp 170svh có thẻ "Bãi tham chiếu" ở đáy.
-// Sân khấu ảnh tĩnh `Stage` của 9.1 vẫn nằm sau cảnh 1–7 tới khi 9.4 thay.
+//
+// Cảnh 4–7 ở chế độ `stage` (story 9.4) như khối `#ha-bai` của mockup: một pin dính (canvas + HUD,
+// `aria-hidden`) rồi bốn section cao 445/395/395/445svh; thẻ của mỗi cảnh nằm trong section của nó
+// (ha-cards.tsx) nhưng đứng cùng một chỗ trong pin và mờ chéo khi đổi cảnh. Canvas là một, chuyển
+// giữa pin cảnh 0 và pin cảnh 4–7 (stage3d/landing-stage.tsx). Bản tĩnh: ảnh khung cuối cạnh thẻ.
 
 const MAIN_ID = 'noi-dung'
 
@@ -70,6 +80,19 @@ export default function Landing() {
   const scenes = useRef<HTMLDivElement>(null)
   const scene0 = useRef<HTMLDivElement>(null)
   const heroActions = useRef<HTMLDivElement>(null)
+  const haBlock = useRef<HTMLDivElement>(null)
+  const [haStore] = useState(createHaStore)
+  const [scene0Host, setScene0Host] = useState<HTMLDivElement | null>(null)
+  const [haHost, setHaHost] = useState<HTMLDivElement | null>(null)
+  // Trạng thái renderer theo chế độ: đổi chế độ (bật/tắt giảm chuyển động) thì về `loading`.
+  const [status, setStatus] = useState<StageStatus>('loading')
+  const [statusMode, setStatusMode] = useState(mode)
+  if (statusMode !== mode) {
+    setStatusMode(mode)
+    setStatus('loading')
+  }
+  const onStageReady = useCallback(() => setStatus((current) => (current === 'failed' ? current : 'ready')), [])
+  const onStageError = useCallback(() => setStatus('failed'), [])
   const deepLinked = useRef(false)
   const { ref: entryRef, ready: backgroundReady, trigger: loadBackground } = useDeferredBackground<HTMLElement>()
 
@@ -86,7 +109,15 @@ export default function Landing() {
       height: element.offsetHeight,
     }))
     store.set(sceneProgress(window.scrollY, window.innerHeight, boxes))
-  }, [stage, store])
+    // Q của khối 4–7 cho thẻ cảnh khi renderer chưa chạy (đang tải, lỗi); renderer tự ghi Q đã làm mượt.
+    const block = haBlock.current
+    const pin = haHost?.parentElement
+    if (block && pin && !haStore.isDriven()) {
+      const nav = parseFloat(getComputedStyle(pin).top) || 0
+      const top = block.getBoundingClientRect().top + window.scrollY
+      haStore.set(haQ(window.scrollY, top - nav, block.offsetHeight, pin.clientHeight))
+    }
+  }, [stage, store, haStore, haHost])
 
   // Đọc tiến độ sau mỗi khung cuộn (gộp bằng requestAnimationFrame), khi đổi cỡ cửa sổ và khi section
   // đổi chiều cao. Chỉ đọc vị trí cuộn: không preventDefault, không scroll-snap.
@@ -181,7 +212,6 @@ export default function Landing() {
     t('scene6.body'),
     t('scene7.body'),
   ]
-  const lastScene = SCENE_COUNT - 1
   const finalFrame = (index: number) =>
     !stage && FINAL_FRAME_SCENES.includes(index) ? <FinalFrameSlot scene={index} /> : null
 
@@ -200,6 +230,22 @@ export default function Landing() {
 
         <main id={MAIN_ID} tabIndex={-1} data-focus-target className={cn(SCROLL_MARGIN, 'focus:outline-none')}>
           {stage && <StepList steps={steps} onGo={(index) => goTo(SCENE_IDS[index])} />}
+          {stage && status !== 'failed' && (
+            <StageBoundary fallback={null} onError={onStageError}>
+              <Suspense fallback={null}>
+                <LandingStage
+                  scene0Host={scene0Host}
+                  haHost={haHost}
+                  scene0Section={scene0}
+                  heroActions={heroActions}
+                  haBlock={haBlock}
+                  haStore={haStore}
+                  onReady={onStageReady}
+                  onError={onStageError}
+                />
+              </Suspense>
+            </StageBoundary>
+          )}
 
           <div ref={scenes}>
             {stage ? (
@@ -207,7 +253,7 @@ export default function Landing() {
                  cao bằng pin, khoảng trống 250svh, nhịp 170svh có thẻ "Bãi tham chiếu" (#bai) ở đáy. */
               <SceneSection index={0} mode={mode}>
                 <div ref={scene0} className="relative">
-                  <Scene0Pin sectionRef={scene0} actionsRef={heroActions} />
+                  <Scene0Pin hostRef={setScene0Host} still={status !== 'ready'} />
                   <div className="relative -mt-[calc(100svh-4rem)] landing:-mt-[calc(100svh-6rem)]">
                     <div
                       className={cn(
@@ -262,63 +308,58 @@ export default function Landing() {
               </SceneSection>
             )}
 
-            <div className={cn(stage && 'relative')}>
-              {stage && <Stage />}
+            {/* Cảnh 1–3: thẻ chữ trong card-top-arc, chỗ trống cho thiết bị mô phỏng (9.2). */}
+            <div className="rounded-t-3xl bg-panel landing:rounded-t-arc">
+              <div className={PAGE}>
+                {DEVICE_SCENES.map((index) => (
+                  <SceneSection
+                    key={index}
+                    index={index}
+                    mode={mode}
+                    className={cn('grid gap-8 py-16 landing:grid-cols-2 landing:py-20', stage && 'min-h-[140svh] content-start')}
+                  >
+                    <div className={cn('min-w-0', stage && 'sticky top-24 self-start landing:top-32')}>
+                      <SceneTitle index={index}>{titles[index]}</SceneTitle>
+                      <p className="mt-6 max-w-[38rem] lead text-slate">{bodies[index]}</p>
+                    </div>
+                    <DeviceSlot scene={index} />
+                  </SceneSection>
+                ))}
+              </div>
+            </div>
 
-              <div className={cn(stage && 'relative -mt-[100svh]')}>
-                {/* Cảnh 1–3: thẻ chữ trong card-top-arc, chỗ trống cho thiết bị mô phỏng (9.2). */}
-                <div className="rounded-t-3xl bg-panel landing:rounded-t-arc">
-                  <div className={PAGE}>
-                    {DEVICE_SCENES.map((index) => (
-                      <SceneSection
-                        key={index}
-                        index={index}
-                        mode={mode}
-                        className={cn('grid gap-8 py-16 landing:grid-cols-2 landing:py-20', stage && 'min-h-[140svh] content-start')}
-                      >
-                        <div className={cn('min-w-0', stage && 'sticky top-24 self-start landing:top-32')}>
-                          <SceneTitle index={index}>{titles[index]}</SceneTitle>
-                          <p className="mt-6 max-w-[38rem] lead text-slate">{bodies[index]}</p>
-                        </div>
-                        <DeviceSlot scene={index} />
-                      </SceneSection>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Cảnh 4–7: hạ bãi, bị giữ, xếp tàu, nhật ký. DOM theo thứ tự 4 → 7. */}
-                <div className={PAGE}>
+            {/* Cảnh 4–7: hạ bãi, bị giữ, xếp tàu, nhật ký. DOM theo thứ tự 4 → 7. */}
+            {stage ? (
+              /* Khối `#ha-bai` của mockup: pin dính dưới nav (canvas + HUD), bốn section 445/395/395/445svh
+                 kéo lên phủ pin. Q của khối = phần cuộn được kể từ lúc pin dính. */
+              <div ref={haBlock} data-ha-block className="relative">
+                <HaPin hostRef={setHaHost} still={status !== 'ready'} store={haStore} />
+                <div className="-mt-[calc(100svh-4rem)] landing:-mt-[calc(100svh-6rem)]">
                   {YARD_SCENES.map((index, position) => (
-                    <SceneSection
-                      key={index}
-                      index={index}
-                      mode={mode}
-                      className={cn(
-                        stage
-                          ? 'flex min-h-[140svh] flex-col py-16 max-landing:justify-end'
-                          : cn('grid gap-6 py-10 landing:grid-cols-[minmax(0,40rem)_1fr]', position === 0 && 'pt-20'),
-                      )}
-                    >
-                      <div
-                        className={cn(
-                          CARD,
-                          'min-w-0 max-w-[40rem]',
-                          stage && (index === lastScene ? 'landing:sticky landing:top-32' : 'sticky max-landing:bottom-4 landing:top-32'),
-                        )}
-                      >
-                        <SceneTitle index={index}>{titles[index]}</SceneTitle>
-                        <p className="mt-4 lead text-slate">{bodies[index]}</p>
-                        {index === lastScene && <TraceLog />}
-                      </div>
-                      {finalFrame(index)}
+                    <SceneSection key={index} index={index} mode={mode} className={cn('relative', HA_SECTION_CLASS[position])}>
+                      <HaStageCard index={index as HaScene} store={haStore} />
                     </SceneSection>
                   ))}
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className={PAGE}>
+                {YARD_SCENES.map((index, position) => (
+                  <SceneSection
+                    key={index}
+                    index={index}
+                    mode={mode}
+                    className={cn('grid gap-6 py-10 landing:grid-cols-[minmax(0,40rem)_1fr]', position === 0 && 'pt-20')}
+                  >
+                    <HaStaticCard index={index as HaScene} />
+                    {finalFrame(index)}
+                  </SceneSection>
+                ))}
+              </div>
+            )}
           </div>
 
-          <EntryBlock blockRef={entryRef} backgroundReady={backgroundReady} />
+          <EntryBlock blockRef={entryRef} backgroundReady={backgroundReady} overlap={stage} />
         </main>
 
         <LandingFooter onGo={goTo} />
@@ -349,26 +390,54 @@ function HeroActions({ onLogin, onGo }: { onLogin: () => void; onGo: (id: string
 
 /** Pin dính của cảnh 0 (chế độ `stage`): nằm ngay dưới nav dính (64px, từ 900px 96px), cao phần
  *  còn lại của khung nhìn, `aria-hidden` (canvas và HUD không mang chữ nào mà thẻ cảnh không có).
- *  Renderer 3D tải lazy; lúc đang tải, hoặc khi tải chunk hay tạo renderer lỗi, hiện bản tĩnh. */
-function Scene0Pin({ sectionRef, actionsRef }: { sectionRef: RefObject<HTMLElement | null>; actionsRef: RefObject<HTMLElement | null> }) {
-  const [failed, setFailed] = useState(false)
-  const still = <Scene0Still />
+ *  Lớp 3D do renderer dùng chung (stage3d/landing-stage.tsx) render vào `hostRef`; lúc đang tải, hoặc
+ *  khi tải chunk hay renderer lỗi, hiện bản tĩnh. */
+function Scene0Pin({ hostRef, still }: { hostRef: (element: HTMLDivElement | null) => void; still: boolean }) {
   return (
     <div
       aria-hidden="true"
       data-scene0-pin
       className="sticky top-16 h-[calc(100svh-4rem)] overflow-hidden landing:top-24 landing:h-[calc(100svh-6rem)]"
     >
-      {failed ? (
-        still
-      ) : (
-        <StageBoundary fallback={still}>
-          <Suspense fallback={still}>
-            <Scene0Stage sectionRef={sectionRef} actionsRef={actionsRef} onError={() => setFailed(true)} />
-          </Suspense>
-        </StageBoundary>
-      )}
+      {still && <Scene0Still />}
+      <div ref={hostRef} className="absolute inset-0" />
     </div>
+  )
+}
+
+/** Pin dính của khối cảnh 4–7 (chế độ `stage`), cùng hình học với pin cảnh 0, `aria-hidden`. Canvas
+ *  dùng chung chuyển vào đây khi khối trong khung nhìn. Bản tĩnh: ảnh khung cuối của cảnh đang hiện. */
+function HaPin({ hostRef, still, store }: { hostRef: (element: HTMLDivElement | null) => void; still: boolean; store: HaStore }) {
+  return (
+    <div
+      aria-hidden="true"
+      data-ha-pin
+      className="sticky top-16 h-[calc(100svh-4rem)] overflow-hidden landing:top-24 landing:h-[calc(100svh-6rem)]"
+    >
+      {still && <HaStill store={store} />}
+      <div ref={hostRef} className="absolute inset-0" />
+    </div>
+  )
+}
+
+const sceneOfQ = (Q: number): HaScene => haScene(Q).scene
+
+/** Bản dự phòng của pin 4–7 khi renderer đang tải hoặc lỗi: ảnh khung cuối của cảnh đang hiện, phủ
+ *  cả pin, tải lười. Dưới 900px là mặt phẳng nền (không tải ảnh), như bản dự phòng của cảnh 0. */
+function HaStill({ store }: { store: HaStore }) {
+  const wide = useMediaQuery(LANDING_WIDE_QUERY)
+  const scene = useHaValue(store, sceneOfQ)
+  if (!wide) return null
+  return (
+    <img
+      src={FINAL_FRAMES[scene]}
+      alt=""
+      width={FINAL_FRAME_WIDTH}
+      height={FINAL_FRAME_HEIGHT}
+      loading="lazy"
+      decoding="async"
+      className="absolute inset-0 block size-full object-cover"
+    />
   )
 }
 
@@ -427,28 +496,6 @@ function PortCard() {
       </dl>
       <p className="mt-4 body-sm text-muted-foreground">{t('scene0.port.note')}</p>
     </article>
-  )
-}
-
-/** Mười dòng nhật ký (LOG_LINE_COUNT) của container nhân vật (cảnh 7), đủ cả mười ở cả hai chế độ;
- *  hiệu ứng sáng dần theo đoạn đường thuộc 9.4. Mốc giờ là dữ liệu minh họa nên dùng <span>, không
- *  <time dateTime>. */
-function TraceLog() {
-  const { t } = useTranslation('landing')
-  const lines = t('scene7.log', { returnObjects: true }).slice(0, LOG_LINE_COUNT)
-
-  return (
-    <ol aria-label={t('scene7.logLabel')} className="mt-6 flex flex-col">
-      {lines.map((line, index) => (
-        <li
-          key={index}
-          className="grid grid-cols-[6.5rem_1fr] gap-3 border-t border-line py-1.5 body-sm text-ink"
-        >
-          <span className="mono-id leading-[1.5] text-muted-foreground">{line.time}</span>
-          <span>{line.text}</span>
-        </li>
-      ))}
-    </ol>
   )
 }
 

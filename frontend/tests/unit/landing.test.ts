@@ -560,22 +560,22 @@ describe('chữ landing theo UX-DR70', () => {
   })
 
   test('không có AGV, không "STS điều khiển", không eyebrow kiểu "01 / 07" trong chữ hiển thị', () => {
-    // Chữ hiển thị: mọi chuỗi của landing.json trừ dòng nhật ký cảnh 7 (mốc giờ "14/11" và "42/42"
-    // là dữ liệu, không phải eyebrow). Bộ đếm "00 / 07" aria-hidden không nằm trong file dịch.
-    const strings: string[] = []
+    // Chữ hiển thị: mọi chuỗi của landing.json. Dòng nhật ký của cảnh 4–7 (`sceneN.log`: mốc giờ
+    // "14/11" và số "42/42" là dữ liệu, không phải eyebrow) chỉ miễn luật eyebrow. Bộ đếm "00 / 07"
+    // aria-hidden không nằm trong file dịch.
+    const strings: { text: string; log: boolean }[] = []
     const collect = (value: unknown, path: string) => {
-      if (path === 'scene7.log') return
-      if (typeof value === 'string') strings.push(value)
+      if (typeof value === 'string') strings.push({ text: value, log: /^scene\d\.log\b/.test(path) })
       else if (value && typeof value === 'object') {
         for (const [key, child] of Object.entries(value)) collect(child, path ? `${path}.${key}` : key)
       }
     }
     collect(landing, '')
     assert.ok(strings.length > 50)
-    for (const text of strings) {
+    for (const { text, log } of strings) {
       assert.ok(!/AGV/.test(text), text)
       assert.ok(!/STS\s+điều khiển/i.test(text), text)
-      assert.ok(!/\d{2}\s*\/\s*\d{2}/.test(text), text)
+      if (!log) assert.ok(!/\d{2}\s*\/\s*\d{2}/.test(text), text)
     }
   })
 })

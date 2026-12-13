@@ -73,9 +73,20 @@ test('giảm chuyển động: bản tĩnh no-stage, không cảnh nào inert, k
   await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'no-stage')
   await expect(page.locator('.no-stage')).toHaveCount(1)
   await expect(page.locator('main [inert]')).toHaveCount(0)
-  await expect(page.locator('[data-stage]')).toHaveCount(0)
+  await expect(page.locator('[data-scene0-pin], [data-ha-pin], canvas')).toHaveCount(0)
+  // Story 9.4: bản tĩnh có ảnh khung cuối của cảnh 0, 4, 5, 6, 7 (trang trí, alt rỗng, tải lười).
+  const frames = page.locator('img[data-final-frame]')
+  await expect(frames).toHaveCount(5)
+  for (const frame of await frames.all()) {
+    await expect(frame).toHaveAttribute('alt', '')
+    await expect(frame).toHaveAttribute('loading', 'lazy')
+  }
   await expect(page.getByRole('navigation', { name: landing.steps.label })).toHaveCount(0)
   await expect(page.getByRole('list', { name: landing.scene7.logLabel }).getByRole('listitem')).toHaveCount(10)
+  // Story 9.4: widget bản tĩnh ở trạng thái cuối cảnh.
+  await expect(page.locator('[data-ha-card="4"]').getByText(landing.scene4.cabin.completed, { exact: true })).toBeVisible()
+  await expect(page.locator('[data-ha-card="5"]').getByText('42 / 42', { exact: true })).toBeVisible()
+  await expect(page.locator('[data-ha-card="6"]').getByText(landing.scene6.plan.approved, { exact: true })).toBeVisible()
 })
 
 test('nút Truy cập hệ thống ở nav cuộn tới Vào hệ thống và gắn ảnh nền trong 1 giây', async ({ page }) => {

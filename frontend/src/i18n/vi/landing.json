@@ -61,17 +61,92 @@
   "scene4": {
     "step": "Hạ bãi",
     "title": "Hạ đúng ô, ghi ngay một dòng",
-    "body": "Lệnh hạ bãi tới màn hình cabin của RTG (cẩu khung bánh lốp). Lái RTG đặt container vào ô F5-31-2-3 rồi bấm Hoàn thành. Sơ đồ bãi cập nhật trong vài giây, nhật ký có thêm một dòng không ai sửa được."
+    "body": "Lệnh hạ bãi tới màn hình cabin của RTG (cẩu khung bánh lốp). Lái RTG đặt container vào ô F5-31-2-3 rồi bấm Hoàn thành. Sơ đồ bãi cập nhật trong vài giây, nhật ký có thêm một dòng không ai sửa được.",
+    "cabin": {
+      "machine": "RTG-07 · Milo",
+      "order": "L-0931 · Hạ bãi",
+      "from": "Làn F5 · bay 31",
+      "to": "F5-31-2-3",
+      "states": ["Đã phát hành", "Đang làm", "Xong"],
+      "complete": "Hoàn thành",
+      "completed": "Đã xong"
+    },
+    "log": [
+      { "time": "10:41:52", "text": "Phát hành lệnh L-0931 · nguồn MIP" },
+      { "time": "10:42:05", "text": "Milo bấm Bắt đầu trên RTG-07" },
+      { "time": "10:42:20", "text": "Nhấc TCXU 075954 3 khỏi xe 51C-123.45" },
+      { "time": "10:42:47", "text": "Đặt vào F5-31-2-3, đủ 4 khóa mở" },
+      { "time": "10:42:51", "text": "Milo bấm Hoàn thành · tồn bãi đã cập nhật" }
+    ],
+    "hud": {
+      "slot": "F5-31-2-3",
+      "lowering": "Đang hạ · <b>TCXU 075954 3</b>",
+      "placed": "Đã đặt · <b>TCXU 075954 3</b>",
+      "done": "Xong · tồn bãi đã cập nhật"
+    }
   },
   "scene5": {
     "step": "Bị giữ",
     "title": "Chưa thông quan thì chưa lên tàu",
-    "body": "Trước khi lập kế hoạch xếp tàu, hệ thống kiểm từng container của chuyến. Container nào thiếu điều kiện bị giữ lại, kèm lý do, cho tới khi được gỡ. Gỡ cờ hải quan phải ghi lý do, kèm tên người gỡ."
+    "body": "Trước khi lập kế hoạch xếp tàu, hệ thống kiểm từng container của chuyến. Container nào thiếu điều kiện bị giữ lại, kèm lý do, cho tới khi được gỡ. Gỡ cờ hải quan phải ghi lý do, kèm tên người gỡ.",
+    "cond": {
+      "code": "TCXU 075954 3",
+      "voyage": "Chuyến Sông Hậu · 2611W ·",
+      "count": "{{n}} / {{total}}",
+      "unit": {
+        "checking": "đang kiểm",
+        "eligible": "đủ điều kiện xếp",
+        "eligibleHeld": "đủ điều kiện xếp · 1 bị giữ"
+      },
+      "badge": {
+        "checking": "Đang kiểm",
+        "held": "Bị giữ",
+        "cleared": "Đủ điều kiện xếp"
+      },
+      "customs": "Cờ hải quan",
+      "customsValue": {
+        "checking": "Đang kiểm",
+        "held": "Chưa đủ",
+        "cleared": "Đủ"
+      },
+      "vgm": "VGM",
+      "vgmValue": "24.600 kg",
+      "seal": "Seal",
+      "sealValue": "VN 88412 khớp",
+      "imdg": "Lớp IMDG",
+      "imdgValue": "Không áp dụng"
+    },
+    "log": [
+      { "time": "10:55:02", "text": "Giữ TCXU 075954 3 · cờ hải quan chưa đủ" },
+      { "time": "11:20:37", "text": "Miko cập nhật cờ hải quan: Đủ · lý do: tờ khai đã thông quan" },
+      { "time": "11:20:38", "text": "Chuyến 2611W: 42/42 đủ điều kiện xếp" }
+    ],
+    "hud": {
+      "held": "Bị giữ · chưa đủ điều kiện qua khu vực giám sát",
+      "cleared": "Đủ điều kiện xếp"
+    }
   },
   "scene6": {
     "step": "Xếp tàu",
     "title": "Duyệt một lần cho cả 42 lệnh",
-    "body": "Kế hoạch xếp chuyến Sông Hậu 2611W có 42 lệnh: 36 theo gợi ý của MIP (bộ tối ưu xếp ô), 3 theo luật dự phòng, 3 do điều độ sửa tay. Sửa dòng nào cũng phải ghi lý do, rồi duyệt cả lô. Lệnh tới cabin RTG theo thứ tự xếp tàu."
+    "body": "Kế hoạch xếp chuyến Sông Hậu 2611W có 42 lệnh: 36 theo gợi ý của MIP (bộ tối ưu xếp ô), 3 theo luật dự phòng, 3 do điều độ sửa tay. Sửa dòng nào cũng phải ghi lý do, rồi duyệt cả lô. Lệnh tới cabin RTG theo thứ tự xếp tàu.",
+    "plan": {
+      "title": "Kế hoạch xếp · Sông Hậu 2611W",
+      "orders": "Số lệnh",
+      "ordersValue": "42",
+      "source": "Nguồn gợi ý",
+      "sourceValue": "MIP 36 · dự phòng 3 · thủ công 3",
+      "edited": "Dòng đã sửa",
+      "editedValue": "3, đủ lý do",
+      "approve": "Duyệt 42 lệnh",
+      "approved": "Đã duyệt · Misu · 11:32"
+    },
+    "route": ["F5-31-2-3", "Cầu tàu", "QC17", "Tàu"],
+    "log": [
+      { "time": "11:32:10", "text": "Misu duyệt kế hoạch xếp 2611W · 42 lệnh, 3 dòng sửa có lý do" },
+      { "time": "11:47:03", "text": "Milo hoàn thành lệnh xếp tàu L-1207 · ô F5-31-2-3 trống" },
+      { "time": "12:05:41", "text": "Kế hoạch 2611W: 42/42 lệnh xong" }
+    ]
   },
   "scene7": {
     "step": "Nhật ký",
@@ -89,7 +164,10 @@
       { "time": "15/11 11:32", "text": "Misu duyệt kế hoạch xếp 2611W" },
       { "time": "15/11 11:47", "text": "Milo hoàn thành lệnh xếp tàu L-1207" },
       { "time": "15/11 12:05", "text": "Kế hoạch 2611W: 42/42 lệnh xong" }
-    ]
+    ],
+    "hud": {
+      "nodes": ["Cổng · gate-in", "F5-31-2-3", "Ra cầu tàu", "QC17 · lên tàu"]
+    }
   },
   "entry": {
     "title": "Vào hệ thống",

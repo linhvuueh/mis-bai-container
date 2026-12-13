@@ -22,13 +22,15 @@ import {
   type LockChipState,
   type StageView,
 } from './timeline.ts'
+import { createHaUpdater, type HaHud } from './ha-update.ts'
+import { haFog, type HaPose } from './timeline-ha.ts'
 import { C, CANVAS_COLOR_HEX, createWorld, ropesTo, setLamp, type PortWorld } from './world.ts'
 
-// Renderer 3D dùng chung của landing (story 9.3): một WebGLRenderer (WebGL2), một EffectComposer
+// Renderer 3D dùng chung của landing (story 9.3, 9.4): một WebGLRenderer (WebGL2), một EffectComposer
 // (RenderPass → GTAO → OutputPass), một camera và cả thế giới dựng sẵn (world.ts). Chuyển từ mockup
 // `.working/scene0/index.html` dòng 755–780 (renderer, ánh sáng), 1225–1265 (hậu kỳ, resize, HUD)
-// và 1266–1345 (`update(q)` cảnh 0). Story 9.4 thêm cập nhật cảnh 4–7 trên cùng đối tượng này
-// (`attachTo` chuyển canvas sang pin cảnh 4–7, `place` đặt nhãn HUD, `world`/`three` là handle).
+// và 1266–1345 (`update(q)` cảnh 0). Cảnh 4–7 (`renderHa`, story 9.4) nằm ở ha-update.ts, chạy trên
+// cùng đối tượng này; `attachTo` chuyển canvas giữa pin cảnh 0 và pin cảnh 4–7 như mockup.
 //
 // Canvas do stage tự tạo (không nhận canvas của React): StrictMode gắn/gỡ hai lần, mỗi lần một
 // canvas và một context mới, `dispose` trả context ngay.
@@ -76,6 +78,9 @@ export interface PortStage {
   setScene0Hud(hud: Scene0Hud | null): void
   /** Đặt cảnh theo q của cảnh 0; trả inset clip (tọa độ canvas) để áp cho canvas và HUD. */
   updateScene0(q: number, input: Scene0Input): ClipInset
+  setHaHud(hud: HaHud | null): void
+  /** Đặt cảnh 4–7 theo Q của khối (`renderHa` của mockup). */
+  updateHa(Q: number): void
   /** Đặt một nhãn HUD vào điểm 3D `p` với độ hiện `alpha`. */
   place(el: HTMLElement, p: THREE.Vector3, alpha: number): void
   render(): void
@@ -158,10 +163,15 @@ function buildPortStage(canvas: HTMLCanvasElement, renderer: THREE.WebGLRenderer
 
   /* ---------- khung ---------- */
   const view: StageView & { canvasH: number } = { w: 1, h: 1, canvasH: 1, mobile: false, navOffset: 0 }
+  let sized = ''
 
   function resize(width: number, height: number, navOffset: number) {
     const w = Math.max(1, Math.round(width))
     const h = Math.max(1, Math.round(height))
+    // Canvas chuyển giữa hai pin cùng cỡ: không cấp phát lại bộ đệm khi không có gì đổi.
+    const key = [w, h, navOffset, window.devicePixelRatio, matchesMedia(window, LANDING_WIDE_QUERY)].join()
+    if (key === sized) return
+    sized = key
     view.w = w
     view.canvasH = h
     view.navOffset = Math.max(0, navOffset)
@@ -191,14 +201,72 @@ function buildPortStage(canvas: HTMLCanvasElement, renderer: THREE.WebGLRenderer
       return
     }
     let x = (v3.x * 0.5 + 0.5) * view.w
-    const y = (-v3.y * 0.5 + 0.5) * view.canvasH
+    let y = (-v3.y * 0.5 + 0.5) * view.canvasH
     if (el.dataset.clamp !== undefined) {
-      const hw = ((el.firstElementChild as HTMLElement | null)?.offsetWidth || 0) / 2 + 8
+      const label = el.firstElementChild as HTMLElement | null
+      const hw = (label?.offsetWidth || 0) / 2 + 8
       x = Math.min(view.w - hw, Math.max(hw, x))
+      // Nav của app nền đặc (mockup trong suốt): nhãn sát mép trên không bị nav che mất nửa.
+      y = Math.max((label?.offsetHeight || 0) / 2 + 8, y)
     }
     el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`
     el.style.opacity = alpha.toFixed(3)
   }
+
+  /* ---------- camera, sương, nắng và bóng bám theo vùng nhìn ---------- */
+  // Dùng chung cho cảnh 0 và 4–7: camera dựng hình cho cả khung ảo rồi chỉ vẽ phần dưới nav.
+  function aim(
+    tgt: THREE.Vector3,
+    pose: { d: number; az: number; el: number; ox: number; oy: number },
+    fogRange: { near: number; far: number },
+  ) {
+    const { d } = pose
+    camera.position.copy(tgt).add(sph(pose.az, pose.el, d))
+    camera.lookAt(tgt)
+    camera.near = Math.max(0.05, d * 0.02)
+    camera.far = d * 6 + 900
+    camera.setViewOffset(view.w, view.h, -pose.ox * view.w, -pose.oy * view.h + view.navOffset, view.w, view.canvasH)
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+    fog.near = fogRange.near
+    fog.far = fogRange.far
+
+    const span = shadowSpan(d)
+    sun.target.position.copy(tgt)
+    sun.position.copy(tgt).addScaledVector(SUN_DIR, span * 2)
+    const sc = sun.shadow.camera
+    sc.left = -span
+    sc.right = span
+    sc.top = span
+    sc.bottom = -span
+    sc.near = 0.5
+    sc.far = span * 4.5
+    sc.updateProjectionMatrix()
+    sun.shadow.bias = -0.0003
+    sun.shadow.normalBias = span * 0.0009
+    renderer.shadowMap.needsUpdate = true
+    if (ao) ao.updateGtaoMaterial({ radius: aoRadius(d) })
+  }
+
+  /* ---------- cảnh 4–7 ---------- */
+  const ha = createHaUpdater({
+    world,
+    place,
+    view,
+    aim: (tgt: THREE.Vector3, pose: HaPose) => aim(tgt, pose, haFog(pose.d)),
+    tokenColor(name, fallback) {
+      const value = canvas.parentElement ? getComputedStyle(canvas.parentElement).getPropertyValue(name).trim() : ''
+      const color = new THREE.Color(fallback)
+      if (value) {
+        try {
+          color.setStyle(value)
+        } catch {
+          // Giá trị token lạ: giữ màu dự phòng (cùng giá trị bảng C).
+        }
+      }
+      return color
+    },
+  })
 
   /* ---------- cập nhật cảnh 0 theo q ---------- */
   const T: Record<CameraTarget, THREE.Vector3> = {
@@ -244,33 +312,7 @@ function buildPortStage(canvas: HTMLCanvasElement, renderer: THREE.WebGLRenderer
     /* camera */
     const pose = cameraPose(q, view, cardNow)
     const tgt = T[pose.from].clone().lerp(T[pose.to], pose.t)
-    camera.position.copy(tgt).add(sph(pose.az, pose.el, pose.d))
-    camera.lookAt(tgt)
-    camera.near = Math.max(0.05, pose.d * 0.02)
-    camera.far = pose.d * 6 + 900
-    camera.setViewOffset(view.w, view.h, -pose.ox * view.w, -pose.oy * view.h + view.navOffset, view.w, view.canvasH)
-    camera.updateProjectionMatrix()
-    camera.updateMatrixWorld()
-    const f = scene0Fog(q, pose.d)
-    fog.near = f.near
-    fog.far = f.far
-
-    /* nắng và bóng bám theo vùng nhìn */
-    const span = shadowSpan(pose.d)
-    sun.target.position.copy(tgt)
-    sun.position.copy(tgt).addScaledVector(SUN_DIR, span * 2)
-    const sc = sun.shadow.camera
-    sc.left = -span
-    sc.right = span
-    sc.top = span
-    sc.bottom = -span
-    sc.near = 0.5
-    sc.far = span * 4.5
-    sc.updateProjectionMatrix()
-    sun.shadow.bias = -0.0003
-    sun.shadow.normalBias = span * 0.0009
-    renderer.shadowMap.needsUpdate = true
-    if (ao) ao.updateGtaoMaterial({ radius: aoRadius(pose.d) })
+    aim(tgt, pose, scene0Fog(q, pose.d))
 
     /* HUD */
     if (hud) {
@@ -323,6 +365,7 @@ function buildPortStage(canvas: HTMLCanvasElement, renderer: THREE.WebGLRenderer
     renderer.forceContextLoss()
     canvas.remove()
     hud = null
+    ha.setHud(null)
   }
 
   return {
@@ -339,6 +382,8 @@ function buildPortStage(canvas: HTMLCanvasElement, renderer: THREE.WebGLRenderer
       lockShown = ''
     },
     updateScene0,
+    setHaHud: ha.setHud,
+    updateHa: ha.update,
     place,
     render() {
       if (!disposed) composer.render()

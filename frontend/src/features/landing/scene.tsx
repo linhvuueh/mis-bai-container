@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 
+import { FINAL_FRAME_HEIGHT, FINAL_FRAME_WIDTH, FINAL_FRAMES } from './final-frames.ts'
 import { SCROLL_MARGIN } from './layout.ts'
 import { useActiveScene } from './scene-progress.ts'
 import { SCENE_IDS, sceneTitleId } from './scenes.ts'
@@ -38,28 +39,42 @@ interface SceneTitleProps {
   index: number
   /** Cảnh 0 là h1 của trang. */
   level?: 1 | 2
+  /** Cỡ chữ thay cho `display-section` (thẻ cảnh 4–7 trong pin, story 9.4). */
+  sizeClass?: string
   children: ReactNode
 }
 
-export function SceneTitle({ index, level = 2, children }: SceneTitleProps) {
+export function SceneTitle({ index, level = 2, sizeClass, children }: SceneTitleProps) {
   const Heading = level === 1 ? 'h1' : 'h2'
   return (
     <Heading
       id={sceneTitleId(index)}
       tabIndex={-1}
       data-focus-target
-      className={cn(level === 1 ? 'display-hero' : 'display-section', 'text-ink')}
+      className={cn(level === 1 ? 'display-hero' : (sizeClass ?? 'display-section'), 'text-ink')}
     >
       {children}
     </Heading>
   )
 }
 
-/** Chỗ ảnh khung cuối của cảnh 0 và 4–7 ở bản tĩnh `.no-stage` (FINAL_FRAME_SCENES). Story 9.4 điền
- *  ảnh; 9.1 để trống. */
+/** Ảnh khung cuối của cảnh 0 và 4–7 ở bản tĩnh `.no-stage` (FINAL_FRAME_SCENES, story 9.4): ảnh
+ *  trang trí (`alt=""`, ý đã có trong thẻ chữ bên cạnh), tải lười, bo góc như card-landing. */
 export function FinalFrameSlot({ scene }: { scene: number }) {
-  void scene
-  return null
+  const src = FINAL_FRAMES[scene]
+  if (!src) return null
+  return (
+    <img
+      src={src}
+      alt=""
+      width={FINAL_FRAME_WIDTH}
+      height={FINAL_FRAME_HEIGHT}
+      loading="lazy"
+      decoding="async"
+      data-final-frame={scene}
+      className="block h-auto w-full min-w-0 self-start rounded-2xl landing:rounded-3xl"
+    />
+  )
 }
 
 /** Chỗ thiết bị mô phỏng của cảnh 1–3 trong `card-top-arc` (DEVICE_SCENES). Story 9.2 lắp

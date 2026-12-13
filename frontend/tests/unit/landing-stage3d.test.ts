@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 
 import {
@@ -21,6 +21,46 @@ import {
   TRUCK_DECK,
   type StageView,
 } from '../../src/features/landing/stage3d/timeline.ts'
+import { HA_SECTION_CLASS } from '../../src/features/landing/layout.ts'
+import { FINAL_FRAME_SCENES } from '../../src/features/landing/scenes.ts'
+import { sceneProgress, type SectionBox } from '../../src/features/landing/scroll.ts'
+import {
+  cabinStates,
+  cabinStep,
+  desat5,
+  desat7,
+  drawAt,
+  HA_BLOCK_SVH,
+  HA_SECTION_SVH,
+  haCameraPose,
+  haCard,
+  haFog,
+  haQ,
+  haScene,
+  haSubQ,
+  holdAlpha,
+  holdState,
+  K4,
+  K5,
+  K6,
+  K7,
+  LOG4_AT,
+  LOG5_AT,
+  LOG6_AT,
+  logLines,
+  nodeShown,
+  planApproved,
+  routeStates,
+  routeStep,
+  slotAlpha,
+  slotMeta,
+  TRACE7_AT,
+  traceLines,
+  VOYAGE_PICK,
+  VOYAGE_TOTAL,
+  voyageCount,
+  voyageRevealed,
+} from '../../src/features/landing/stage3d/timeline-ha.ts'
 
 // Story 9.3: dòng thời gian cảnh 0 (src/features/landing/stage3d/timeline.ts), giá trị y như mockup
 // `.working/scene0/index.html`. Phần three (world.ts, port-stage.ts) và component cần WebGL/DOM:
@@ -31,6 +71,14 @@ const near = (actual: number, expected: number, message?: string) =>
 
 const landing = JSON.parse(readFileSync(new URL('../../src/i18n/vi/landing.json', import.meta.url), 'utf8')) as {
   scene0: { hud: Record<string, string> }
+}
+
+type LogRow = { time: string; text: string }
+const landingHa = JSON.parse(readFileSync(new URL('../../src/i18n/vi/landing.json', import.meta.url), 'utf8')) as {
+  scene4: { log: LogRow[]; cabin: { states: string[] } }
+  scene5: { log: LogRow[]; cond: { badge: Record<string, string> } }
+  scene6: { log: LogRow[]; route: string[]; plan: Record<string, string> }
+  scene7: { log: LogRow[]; hud: { nodes: string[] } }
 }
 
 /** Máy tính 1440×900, nav 96px: canvas cao 804px, khung ảo cao 900px. */
@@ -262,15 +310,322 @@ describe('làm mượt và ranh giới module', () => {
     near(smoothFactor(5), 1 - Math.exp(-0.7))
   })
 
-  test('timeline.ts không import three (test đơn vị chạy không cần WebGL)', () => {
-    const source = readFileSync(new URL('../../src/features/landing/stage3d/timeline.ts', import.meta.url), 'utf8')
-    assert.ok(!/from\s+['"]three/.test(source))
-    assert.ok(!/import\(\s*['"]three/.test(source))
+  test('timeline.ts, timeline-ha.ts không import three (test đơn vị chạy không cần WebGL)', () => {
+    for (const file of ['timeline.ts', 'timeline-ha.ts']) {
+      const source = readFileSync(new URL(`../../src/features/landing/stage3d/${file}`, import.meta.url), 'utf8')
+      assert.ok(!/from\s+['"]three/.test(source), file)
+      assert.ok(!/import\(\s*['"]three/.test(source), file)
+      assert.ok(!/from\s+['"]\.\/(world|port-stage|ha-update)/.test(source), file)
+    }
   })
 
-  test('landing.tsx chỉ nạp stage3d bằng dynamic import', () => {
+  test('landing.tsx chỉ nạp phần 3D bằng dynamic import; import tĩnh từ stage3d chỉ là toán thuần', () => {
     const source = readFileSync(new URL('../../src/features/landing/landing.tsx', import.meta.url), 'utf8')
-    assert.ok(/import\(\s*['"]\.\/stage3d\/scene0-stage['"]\s*\)/.test(source))
-    assert.ok(!/^import[^\n]*stage3d/m.test(source))
+    assert.ok(/import\(\s*['"]\.\/stage3d\/landing-stage['"]\s*\)/.test(source))
+    // Story 9.4: một chủ sở hữu renderer; scene0-stage không còn được nạp riêng.
+    assert.ok(!/import\(\s*['"]\.\/stage3d\/scene0-stage/.test(source))
+    const staticStage3d = [...source.matchAll(/(?:\bfrom|^import)\s+['"]\.\/stage3d\/([^'"]+)['"]/gm)].map((match) => match[1])
+    assert.deepEqual(staticStage3d, ['timeline-ha.ts'])
+  })
+})
+
+/* ---------- story 9.4: khối cảnh 4–7 ---------- */
+
+describe('khối cảnh 4–7: Q, phần tư và chiều cao section', () => {
+  test('cảnh theo phần tư của Q, q con = 4Q − (cảnh − 4) (renderHa)', () => {
+    assert.deepEqual(haScene(0), { scene: 4, q: 0 })
+    near(haScene(0.1).q, 0.4)
+    assert.equal(haScene(0.1).scene, 4)
+    assert.deepEqual(haScene(0.25), { scene: 5, q: 0 })
+    near(haScene(0.4).q, 0.6)
+    assert.equal(haScene(0.6).scene, 6)
+    assert.deepEqual(haScene(0.75), { scene: 7, q: 0 })
+    assert.deepEqual(haScene(1), { scene: 7, q: 1 })
+    assert.equal(haSubQ(0.9, 4), 1)
+    assert.equal(haSubQ(0.1, 6), 0)
+    near(haSubQ(0.6, 6), 0.4)
+  })
+
+  test('Q như readScroll4: phần cuộn được kể từ lúc pin dính, kẹp [0, 1]', () => {
+    assert.equal(haQ(1000, 1000, 16800, 900), 0)
+    assert.equal(haQ(1000 + 15900 / 2, 1000, 16800, 900), 0.5)
+    assert.equal(haQ(99999, 1000, 16800, 900), 1)
+    assert.equal(haQ(0, 1000, 16800, 900), 0)
+  })
+
+  test('445/395/395/445svh, tổng 1680svh; mép section ở 50 + 395k svh', () => {
+    assert.deepEqual(HA_SECTION_SVH, [445, 395, 395, 445])
+    assert.equal(HA_SECTION_SVH.reduce((sum, h) => sum + h, 0), HA_BLOCK_SVH)
+    let edge = 0
+    for (let k = 1; k <= 3; k++) {
+      edge += HA_SECTION_SVH[k - 1]
+      assert.equal(edge, 50 + 395 * k)
+    }
+    assert.deepEqual(
+      HA_SECTION_CLASS.map((name) => Number(/^h-\[(\d+)svh\]$/.exec(name)?.[1])),
+      [...HA_SECTION_SVH],
+    )
+  })
+
+  test('cảnh theo mốc giữa khung nhìn (scroll.ts, cho inert) trùng phần tư Q khi không có nav', () => {
+    const H = 900
+    const svh = H / 100
+    const top = 5000
+    const boxes: SectionBox[] = []
+    let y = top
+    for (const h of HA_SECTION_SVH) {
+      boxes.push({ top: y, height: h * svh })
+      y += h * svh
+    }
+    const blockH = HA_BLOCK_SVH * svh
+    for (let scrollY = top - H / 2 + 1; scrollY < top + blockH - H; scrollY += 7) {
+      const byProbe = sceneProgress(scrollY, H, boxes).active
+      const byQ = haScene(haQ(scrollY, top, blockH, H)).scene - 4
+      const nearEdge = [1, 2, 3].some((k) => Math.abs(scrollY - top - 395 * k * svh) <= 1)
+      if (scrollY >= top && !nearEdge) assert.equal(byProbe, byQ, `scrollY ${scrollY}`)
+    }
+  })
+
+  test('có nav dính: hai cách chọn cảnh lệch nhau không quá cao nav', () => {
+    const H = 900
+    const nav = 96
+    const svh = H / 100
+    const top = 5000
+    const boxes: SectionBox[] = []
+    let y = top
+    for (const h of HA_SECTION_SVH) {
+      boxes.push({ top: y, height: h * svh })
+      y += h * svh
+    }
+    const blockH = HA_BLOCK_SVH * svh
+    for (let scrollY = top; scrollY < top + blockH - H; scrollY += 5) {
+      const byProbe = sceneProgress(scrollY, H, boxes).active
+      const byQ = haScene(haQ(scrollY, top - nav, blockH, H - nav)).scene - 4
+      if (byProbe === byQ) continue
+      const edge = Math.min(...[1, 2, 3].map((k) => Math.abs(scrollY - top - 395 * k * svh)))
+      assert.ok(edge <= nav, `scrollY ${scrollY}: lệch ${edge}px`)
+    }
+  })
+})
+
+describe('cảnh 4–7: dòng nhật ký, cabin, đường đi, đếm chuyến', () => {
+  test('ngưỡng data-at như mockup', () => {
+    assert.deepEqual(LOG4_AT, [0, 0, 0, 0.62, 0.8])
+    assert.deepEqual(LOG5_AT, [0.3, 0.66, 0.8])
+    assert.deepEqual(LOG6_AT, [0.12, 0.37, 0.95])
+    assert.deepEqual(TRACE7_AT, [0.03, 0.05, 0.08, 0.25, 0.38, 0.44, 0.5, 0.56, 0.7, 0.9])
+  })
+
+  test('log: hiện khi q ≥ mốc, nền "mới" trong 0,12 sau mốc; dòng có sẵn từ đầu cảnh 4 không "mới"', () => {
+    assert.deepEqual(
+      logLines(LOG4_AT, 0).map((line) => line.shown),
+      [true, true, true, false, false],
+    )
+    assert.ok(logLines(LOG4_AT, 0).every((line) => !line.fresh))
+    assert.deepEqual(logLines(LOG4_AT, 0.62)[3], { shown: true, fresh: true })
+    assert.deepEqual(logLines(LOG4_AT, 0.75)[3], { shown: true, fresh: false })
+    assert.deepEqual(logLines(LOG4_AT, 1)[4], { shown: true, fresh: false })
+    assert.deepEqual(logLines(LOG5_AT, 0.31)[0], { shown: true, fresh: true })
+    assert.deepEqual(
+      logLines(LOG6_AT, 0.5).map((line) => line.shown),
+      [true, true, false],
+    )
+  })
+
+  test('nhật ký cảnh 7: dòng cuối đã tới mốc là "đang", trước đó "xong"; quá hai dòng là "cũ"', () => {
+    assert.ok(traceLines(0).every((line) => line.state === 'todo' && !line.old))
+    assert.equal(traceLines(0.03)[0].state, 'now')
+    const mid = traceLines(0.5)
+    assert.deepEqual(
+      mid.map((line) => line.state),
+      ['done', 'done', 'done', 'done', 'done', 'done', 'now', 'todo', 'todo', 'todo'],
+    )
+    assert.deepEqual(
+      mid.map((line) => line.old),
+      [true, true, true, true, false, false, false, false, false, false],
+    )
+    assert.equal(traceLines(1)[9].state, 'now')
+  })
+
+  test('cabin RTG-07: Đã phát hành → Đang làm (.05) → Xong (.8); nút thành "Đã xong"', () => {
+    assert.equal(cabinStep(0), 0)
+    assert.equal(cabinStep(0.05), 1)
+    assert.equal(cabinStep(0.79), 1)
+    assert.equal(cabinStep(0.8), 2)
+    assert.deepEqual(cabinStates(0.4), ['done', 'now', 'todo'])
+    assert.deepEqual(haCard(4, 1).cabin, ['done', 'done', 'now'])
+    assert.equal(haCard(4, 0.5).done, false)
+    assert.equal(haCard(4, 1).done, true)
+    assert.equal(slotMeta(0.61), 'lowering')
+    assert.equal(slotMeta(0.62), 'placed')
+    assert.equal(slotMeta(0.8), 'done')
+  })
+
+  test('kiểm chuyến: 0 / 42 đang kiểm → đếm dần (.16–.3) → 41 / 42 · 1 bị giữ (.3) → 42 / 42 (.66)', () => {
+    assert.deepEqual(voyageCount(0.1), { count: 0, unit: 'checking' })
+    assert.deepEqual(voyageCount(0.23), { count: Math.round(VOYAGE_PICK * 0.5), unit: 'eligible' })
+    assert.deepEqual(voyageCount(0.3), { count: 41, unit: 'eligibleHeld' })
+    assert.deepEqual(voyageCount(0.65), { count: 41, unit: 'eligibleHeld' })
+    assert.deepEqual(voyageCount(0.66), { count: VOYAGE_TOTAL, unit: 'eligible' })
+    assert.equal(VOYAGE_TOTAL, 42)
+    assert.equal(holdState(0.29), 'checking')
+    assert.equal(holdState(0.3), 'held')
+    assert.equal(holdState(0.66), 'cleared')
+    assert.equal(holdAlpha(0.29), 0)
+    near(holdAlpha(0.33), 0.5)
+    assert.equal(holdAlpha(0.4), 1)
+    assert.equal(voyageRevealed(0.3), 41)
+    assert.equal(voyageRevealed(0.16), 0)
+  })
+
+  test('bãi ngả xám ở cảnh 5 rồi trả màu; cảnh 7 ngả .9', () => {
+    assert.equal(desat5(0.05), 0)
+    assert.equal(desat5(0.5), 1)
+    near(desat5(0.95), 0.5)
+    assert.equal(desat5(1), 0)
+    assert.equal(desat7(0), 0)
+    near(desat7(1), 0.9)
+  })
+
+  test('kế hoạch: "Duyệt 42 lệnh" → đã duyệt ở .12; đường đi sáng dần theo mốc .37/.68/.95', () => {
+    assert.equal(planApproved(0.11), false)
+    assert.equal(planApproved(0.12), true)
+    assert.equal(routeStep(0.36), 0)
+    assert.equal(routeStep(0.37), 1)
+    assert.equal(routeStep(0.68), 2)
+    assert.equal(routeStep(0.95), 3)
+    assert.deepEqual(routeStates(0.7), ['done', 'done', 'now', 'todo'])
+    assert.deepEqual(haCard(6, 1).route, ['done', 'done', 'done', 'now'])
+  })
+
+  test('trạng thái cuối (bản tĩnh, q = 1)', () => {
+    assert.deepEqual(haCard(5, 1), { hold: 'cleared', count: 42, unit: 'eligible', log: logLines(LOG5_AT, 1) })
+    assert.ok(haCard(5, 1).log.every((line) => line.shown))
+    assert.ok(haCard(6, 1).approved)
+    assert.ok(haCard(6, 1).log.every((line) => line.shown))
+    assert.ok(haCard(4, 1).log.every((line) => line.shown))
+    assert.equal(haCard(7, 1).trace.length, 10)
+  })
+})
+
+describe('cảnh 4–7: vết, HUD, camera', () => {
+  test('đường mực: dừng ở cổng tới .08, tới làn F5 .25, tới ô .38, đứng ở ô tới .58, ra cầu tàu .7, lên tàu .9', () => {
+    const [f3, f6, f9] = [0.2, 0.3, 0.6]
+    assert.equal(drawAt(0, f3, f6, f9), 0)
+    assert.equal(drawAt(0.08, f3, f6, f9), 0)
+    near(drawAt(0.25, f3, f6, f9), f3)
+    near(drawAt(0.38, f3, f6, f9), f6)
+    near(drawAt(0.5, f3, f6, f9), f6)
+    near(drawAt(0.7, f3, f6, f9), f9)
+    assert.equal(drawAt(0.95, f3, f6, f9), 1)
+    near(drawAt(0.165, f3, f6, f9), f3 / 2)
+    assert.equal(nodeShown(0.05, 1, 0), false)
+    assert.equal(nodeShown(0.07, 0.3, 0.3), true)
+    assert.equal(nodeShown(0.5, 0.29, 0.3), false)
+  })
+
+  test('thẻ ô F5-31-2-3 hiện trong .45–.55, không có trên điện thoại', () => {
+    assert.equal(slotAlpha(0.45, false), 0)
+    near(slotAlpha(0.5, false), 0.5)
+    assert.equal(slotAlpha(0.6, false), 1)
+    assert.equal(slotAlpha(0.6, true), 0)
+  })
+
+  test('keyframe camera K4–K7 như mockup', () => {
+    assert.deepEqual(K4[0], { q: 0, d: 54, az: 72, el: 20, tgt: 'box' })
+    assert.deepEqual(K4[3], { q: 1, d: 32, az: 66, el: 41, tgt: 'slot' })
+    assert.deepEqual(
+      K5.map((k) => [k.q, k.d, k.tgt]),
+      [[0, 32, 'slot'], [0.16, 128, 'block'], [0.34, 128, 'block'], [0.52, 30, 'slot'], [0.74, 28, 'slot'], [1, 64, 'slot']],
+    )
+    assert.deepEqual(
+      K6.map((k) => [k.q, k.d, k.az, k.el, k.tgt, k.dm]),
+      [
+        [0, 64, 26, 52, 'slot', undefined],
+        [0.16, 50, 68, 26, 'box', undefined],
+        [0.34, 50, 72, 24, 'box', undefined],
+        [0.42, 180, 30, 55, 'agv', 1.1],
+        [0.66, 180, -10, 55, 'agv', 1.1],
+        [0.74, 120, -55, 22, 'sts', undefined],
+        [1, 112, -40, 24, 'ship', undefined],
+      ],
+    )
+    assert.deepEqual(
+      K7.map((k) => [k.q, k.d, k.az, k.el, k.tgt]),
+      [[0, 112, -40, 24, 'ship'], [0.1, 1560, 8, 63, 'port'], [1, 1500, 2, 65, 'port']],
+    )
+    // Mỗi cảnh bắt đầu đúng chỗ cảnh trước dừng: không giật camera khi đổi cảnh.
+    for (const [end, start] of [[K4, K5], [K5, K6], [K6, K7]] as const) {
+      const a = end[end.length - 1]
+      const b = start[0]
+      assert.deepEqual([a.d, a.az, a.el, a.tgt], [b.d, b.az, b.el, b.tgt])
+    }
+  })
+
+  test('tư thế: máy tính lệch đích sang phải .2; điện thoại xa 1,7 lần và đẩy đích lên (oy −.2)', () => {
+    const desk = haCameraPose(4, 0, false)
+    near(desk.d, 54)
+    assert.deepEqual([desk.az, desk.el, desk.ox, desk.oy, desk.from], [72, 20, 0.2, 0, 'box'])
+    const phone = haCameraPose(4, 0, true)
+    near(phone.d, 54 * 1.7)
+    assert.equal(phone.ox, 0)
+    assert.equal(phone.oy, -0.2)
+    near(haCameraPose(5, 0.25, false).d, 128)
+    near(haCameraPose(6, 0.5, true).d, 180 * 1.1)
+    near(haCameraPose(6, 0, true).d, 64 * 1.7)
+    near(haCameraPose(7, 0, true).d, 112 * 1.6)
+    near(haCameraPose(7, 0, true).oy, -0.2)
+    near(haCameraPose(7, 0.5, true).oy, -0.07)
+    near(haCameraPose(7, 1, true).d, 1500 * 1.85)
+    near(haCameraPose(7, 1, false).d, 1500)
+    // khoảng cách nội suy theo log
+    near(haCameraPose(7, 0.55, false).d, Math.sqrt(1560 * 1500))
+    assert.deepEqual(haFog(10), { near: 32, far: 360 })
+  })
+})
+
+describe('cảnh 4–7: chữ widget, ảnh khung cuối', () => {
+  test('chữ widget qua i18n: số dòng khớp ngưỡng, số liệu cảnh 6 theo AC', () => {
+    const ha = landingHa
+    assert.equal(ha.scene4.log.length, LOG4_AT.length)
+    assert.equal(ha.scene5.log.length, LOG5_AT.length)
+    assert.equal(ha.scene6.log.length, LOG6_AT.length)
+    assert.equal(ha.scene7.log.length, TRACE7_AT.length)
+    assert.deepEqual(ha.scene4.cabin.states, ['Đã phát hành', 'Đang làm', 'Xong'])
+    assert.deepEqual(ha.scene6.route, ['F5-31-2-3', 'Cầu tàu', 'QC17', 'Tàu'])
+    assert.equal(ha.scene6.plan.sourceValue, 'MIP 36 · dự phòng 3 · thủ công 3')
+    assert.equal(ha.scene6.plan.editedValue, '3, đủ lý do')
+    assert.equal(ha.scene6.plan.approve, 'Duyệt 42 lệnh')
+    assert.ok(ha.scene6.plan.approved.startsWith('Đã duyệt · Misu'))
+    assert.equal(ha.scene5.cond.badge.held, 'Bị giữ')
+    assert.equal(ha.scene7.hud.nodes.length, 4)
+    // Không ký tự ✓ ✕ hay chấm màu trong chữ: trạng thái dùng icon lucide.
+    assert.ok(!/[✓✕✗●•]/.test(JSON.stringify(ha)))
+  })
+
+  test('ảnh khung cuối được import cho đúng 5 cảnh 0, 4, 5, 6, 7 và có trong assets', () => {
+    const source = readFileSync(new URL('../../src/features/landing/final-frames.ts', import.meta.url), 'utf8')
+    const imported = [...source.matchAll(/^import (\w+) from '@\/assets\/landing\/final-(\d)\.jpg'$/gm)].map((m) => [m[1], Number(m[2])] as const)
+    assert.deepEqual(
+      imported.map(([, scene]) => scene),
+      [...FINAL_FRAME_SCENES],
+    )
+    for (const [name, scene] of imported) {
+      assert.ok(new RegExp(`^\\s+${scene}: ${name},$`, 'm').test(source), `cảnh ${scene} dùng ${name}`)
+      assert.ok(existsSync(new URL(`../../src/assets/landing/final-${scene}.jpg`, import.meta.url)), `final-${scene}.jpg`)
+    }
+    const scene = readFileSync(new URL('../../src/features/landing/scene.tsx', import.meta.url), 'utf8')
+    for (const attr of ['alt=""', 'loading="lazy"', 'decoding="async"', 'width={FINAL_FRAME_WIDTH}', 'height={FINAL_FRAME_HEIGHT}']) {
+      assert.ok(scene.includes(attr), attr)
+    }
+  })
+
+  test('chỉ landing-stage (lazy) chạm vào phần có three: file landing không lazy không import world/port-stage/ha-update', () => {
+    const dir = new URL('../../src/features/landing/', import.meta.url)
+    for (const file of readdirSync(dir)) {
+      if (!/\.tsx?$/.test(file)) continue
+      const source = readFileSync(new URL(file, dir), 'utf8')
+      assert.ok(!/(?:\bfrom|^import)\s+['"]\.\/stage3d\/(?!timeline)/m.test(source), file)
+    }
   })
 })

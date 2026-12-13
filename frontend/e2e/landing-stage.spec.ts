@@ -19,8 +19,8 @@ test('chỉ cảnh đang hiện hết inert; bấm bước Nhật ký tới cả
 
   await expect(scene(page, 0)).not.toHaveAttribute('inert')
   for (let index = 1; index < 8; index++) await expect(scene(page, index)).toHaveAttribute('inert', '')
-  await expect(page.locator('[data-stage] img')).toBeAttached()
-  await expect(page.locator('[data-stage]')).toHaveAttribute('aria-hidden', 'true')
+  await expect(page.locator('[data-scene0-pin]')).toHaveAttribute('aria-hidden', 'true')
+  await expect(page.locator('[data-ha-pin]')).toHaveAttribute('aria-hidden', 'true')
 
   // Danh sách bước ẩn khỏi màn hình (sr-only) cho tới khi nhận focus: dùng như người dùng bàn phím.
   const steps = page.getByRole('navigation', { name: landing.steps.label })
@@ -79,9 +79,9 @@ test('mở thẳng /#nhat-ky: tới cảnh 7, cảnh 7 hết inert, focus tiêu 
   await expect(page.getByRole('heading', { name: landing.scene7.title })).toBeFocused()
 })
 
-/** Request của chunk renderer 3D: bản build là `scene0-stage-….js`, Vite dev là module
- *  `stage3d/scene0-stage.tsx` và gói `three` đã tiền đóng gói. */
-const THREE_CHUNK = /scene0-stage|\/three(\.js|\/|\?|$)|deps\/three/
+/** Request của chunk renderer 3D dùng chung (story 9.4): bản build là `landing-stage-….js`, Vite dev
+ *  là module `stage3d/landing-stage.tsx` và gói `three` đã tiền đóng gói. */
+const THREE_CHUNK = /landing-stage|\/three(\.js|\/|\?|$)|deps\/three/
 
 test('story 9.3: cảnh 0 có canvas 3D aria-hidden trong pin, chunk three được tải', async ({ page }) => {
   const requests: string[] = []
@@ -150,6 +150,7 @@ async function expectScene0Readable(page: Page, pageErrors: Error[]) {
   await expect(scene(page, 0).getByRole('link', { name: landing.scene0.secondary })).toBeVisible()
   await expect(scene(page, 0).locator('[data-scene0-pin]')).toHaveCount(1)
   await expect(scene(page, 0).locator('[data-scene0-pin] canvas')).toHaveCount(0)
+  await expect(page.locator('canvas')).toHaveCount(0)
   await page.waitForLoadState('networkidle')
   expect(pageErrors, 'không có lỗi trang').toEqual([])
 }
@@ -173,7 +174,7 @@ test('story 9.3: tạo renderer lỗi (WebGL2 trả null) thì hiện bản tĩn
 })
 
 test('story 9.3: tải chunk renderer lỗi thì hiện bản tĩnh, trang vẫn dùng được', async ({ page }) => {
-  await page.route(/scene0-stage/, (route) => route.abort())
+  await page.route(/landing-stage/, (route) => route.abort())
   const pageErrors: Error[] = []
   page.on('pageerror', (error) => pageErrors.push(error))
   await page.setViewportSize({ width: 1440, height: 900 })
@@ -249,10 +250,129 @@ test('điện thoại: sân khấu không có ảnh, ảnh cảng không bị t�
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
-  await expect(page.locator('[data-stage] img')).toHaveCount(0)
+  await expect(page.locator('[data-scene0-pin] img, [data-ha-pin] img')).toHaveCount(0)
   await page.waitForTimeout(1000)
   expect(
     requests.filter((url) => /cta-port/.test(url)),
     'chưa tải ảnh cảng',
   ).toEqual([])
+})
+
+/** Cuộn tới tiến độ Q (0..1) của khối cảnh 4–7: Q = (scrollY − mốc dính) / (cao khối − cao pin),
+ *  mốc dính = đỉnh khối − top của pin (nav dính). */
+async function scrollHaTo(page: Page, Q: number) {
+  // Biểu thức chuỗi: tsconfig của e2e không có lib DOM.
+  await page.evaluate(`(() => {
+    const block = document.querySelector('[data-ha-block]')
+    const pin = document.querySelector('[data-ha-pin]')
+    const nav = parseFloat(getComputedStyle(pin).top) || 0
+    const top = block.getBoundingClientRect().top + window.scrollY
+    window.scrollTo(0, top - nav + ${Q} * (block.offsetHeight - pin.offsetHeight))
+  })()`)
+}
+
+test('story 9.4: cuộn qua cảnh 4–7 chỉ có một canvas, nằm trong pin 4–7; thẻ đúng theo phần tư', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-scene0-pin] canvas')).toHaveCount(1)
+
+  // Giữa mỗi phần tư: đúng một canvas trong trang, nằm trong pin 4–7; thẻ của cảnh đó hiện, section
+  // của cảnh đó hết inert.
+  for (const [index, Q] of [
+    [4, 0.125],
+    [5, 0.375],
+    [6, 0.625],
+    [7, 0.875],
+  ] as const) {
+    await scrollHaTo(page, Q)
+    await expect(page.locator('canvas'), `cảnh ${index}`).toHaveCount(1)
+    await expect(page.locator('[data-ha-pin] canvas'), `cảnh ${index}`).toHaveCount(1)
+    await expect(page.locator('[data-ha-pin] canvas')).toHaveAttribute('aria-hidden', 'true')
+    await expect(page.locator(`[data-ha-card="${index}"][data-on]`)).toHaveCount(1)
+    await expect(page.locator('[data-ha-card][data-on]')).toHaveCount(1)
+    await expect(scene(page, index)).not.toHaveAttribute('inert')
+    // Thẻ nằm trong section của chính cảnh đó (inert đúng theo section).
+    await expect(scene(page, index).locator(`[data-ha-card="${index}"]`)).toHaveCount(1)
+  }
+
+  // Cuộn về đầu trang: canvas về pin cảnh 0, pin 4–7 không còn canvas.
+  await page.evaluate('window.scrollTo(0, 0)')
+  await expect(page.locator('canvas')).toHaveCount(1)
+  await expect(page.locator('[data-scene0-pin] canvas')).toHaveCount(1)
+  await expect(page.locator('[data-ha-pin] canvas')).toHaveCount(0)
+})
+
+test('story 9.4: neo #ha-bai, #ha-bai-2, #ha-bai-3, #nhat-ky theo thứ tự DOM 4→7', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  const ids = await page
+    .locator('[data-ha-block] section[data-scene]')
+    .evaluateAll((sections) => sections.map((section) => section.id))
+  expect(ids).toEqual(['ha-bai', 'ha-bai-2', 'ha-bai-3', 'nhat-ky'])
+})
+
+test('story 9.4: giảm chuyển động có 5 ảnh khung cuối, không canvas, không tải three', async ({ page }) => {
+  const requests: string[] = []
+  page.on('request', (request) => requests.push(request.url()))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/', { waitUntil: 'load' })
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'no-stage')
+  const frames = page.locator('img[data-final-frame]')
+  await expect(frames).toHaveCount(5)
+  expect(await frames.evaluateAll((images) => images.map((image) => image.getAttribute('data-final-frame')))).toEqual([
+    '0',
+    '4',
+    '5',
+    '6',
+    '7',
+  ])
+  await expect(frames.first()).toHaveAttribute('width', '1440')
+  await expect(frames.first()).toHaveAttribute('height', '900')
+  await page.waitForLoadState('networkidle')
+  expect(requests.filter((url) => THREE_CHUNK.test(url)), 'không tải three').toEqual([])
+  await expect(page.locator('canvas')).toHaveCount(0)
+})
+
+test('story 9.4: tải chunk renderer lỗi thì thẻ cảnh 4–7 vẫn đổi và pin 4–7 hiện ảnh khung cuối', async ({ page }) => {
+  await page.route(/landing-stage/, (route) => route.abort())
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await scrollHaTo(page, 0.625)
+  await expect(page.locator('[data-ha-card="6"][data-on]')).toHaveCount(1)
+  await expect(page.locator('[data-ha-pin] img')).toHaveAttribute('src', /final-6/)
+  await expect(page.locator('canvas')).toHaveCount(0)
+})
+
+test('story 9.4: mất context WebGL khi đang ở cảnh 4–7 thì gỡ canvas, pin 4–7 hiện ảnh khung cuối', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await scrollHaTo(page, 0.375)
+  await expect(page.locator('[data-ha-pin] canvas')).toHaveCount(1)
+  // Biểu thức chuỗi: tsconfig của e2e không có lib DOM.
+  await page.evaluate(
+    "document.querySelector('[data-ha-pin] canvas').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()",
+  )
+  await expect(page.locator('canvas')).toHaveCount(0)
+  await expect(page.locator('[data-ha-pin] img')).toHaveCount(1)
+})
+
+test('story 9.4: điện thoại 390×844, cảnh 7 vẫn đọc được đủ 10 dòng nhật ký và thân thẻ cảnh 4–7', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await scrollHaTo(page, 0.875)
+  await expect(page.getByRole('list', { name: landing.scene7.logLabel }).getByRole('listitem')).toHaveCount(10)
+  for (const [index, body] of [
+    [4, landing.scene4.body],
+    [5, landing.scene5.body],
+    [6, landing.scene6.body],
+    [7, landing.scene7.body],
+  ] as const) {
+    await expect(page.locator(`[data-ha-card="${index}"]`).getByText(body, { exact: true })).toBeAttached()
+  }
 })

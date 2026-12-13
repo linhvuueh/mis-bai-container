@@ -11,3 +11,7 @@ export const SCROLL_MARGIN = 'scroll-mt-16 landing:scroll-mt-24'
 
 /** Mốc `landing` (900px) dạng media query, trùng `--breakpoint-landing` trong src/index.css. */
 export const LANDING_WIDE_QUERY = '(min-width: 56.25rem)'
+
+/** Chiều cao section cảnh 4, 5, 6, 7 ở chế độ `stage` (story 9.4), khớp HA_SECTION_SVH của
+ *  stage3d/timeline-ha.ts: tổng 1680svh như `.ha` của mockup. */
+export const HA_SECTION_CLASS = ['h-[445svh]', 'h-[395svh]', 'h-[395svh]', 'h-[445svh]'] as const

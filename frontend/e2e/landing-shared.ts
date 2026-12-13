@@ -25,7 +25,10 @@ export const landing = JSON.parse(readFileSync(new URL('../src/i18n/vi/landing.j
   steps: { label: string }
   scene0: { title: string; primary: string; secondary: string }
   scene1: { title: string }
-  scene7: { step: string; title: string; logLabel: string }
+  scene4: { body: string; cabin: { completed: string } }
+  scene5: { body: string }
+  scene6: { body: string; plan: { approved: string } }
+  scene7: { step: string; title: string; body: string; logLabel: string }
   entry: { customer: { action: string }; staff: { action: string } }
 }
 
