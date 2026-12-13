@@ -13,15 +13,22 @@ test.use({
 })
 
 // WebGL phần mềm của container chậm: ở 1440×900 mỗi khung 3D mất khoảng 2 giây và chặn luồng chính, và
-// vòng vẽ vẽ tiếp tới khi tiến độ làm mượt hội tụ (hàng chục khung sau mỗi lần cuộn). Test cuộn khi canvas
-// đang hiện dùng thời hạn dài hơn; điều kiện kiểm giữ nguyên.
+// vòng vẽ vẽ tiếp tới khi tiến độ làm mượt hội tụ (hàng chục khung sau mỗi lần cuộn); dựng sân khấu chặn
+// luồng chính 4–5 giây. Bước chờ canvas hay chờ khung 3D dùng FRAME_WAIT; điều kiện kiểm giữ nguyên.
 const STAGE_TEST_TIMEOUT = 180_000
 const FRAME_WAIT = { timeout: 30_000 }
+// Lần chờ đầu sau goto (trang tải ở Vite dev, kiểm WebGL): máy bận thì quá 5 giây mặc định mới render.
+const LOAD_WAIT = { timeout: 30_000 }
+
+// Cả file chạy nối tiếp trên một worker (`fullyParallel` của playwright.config.ts rải test ra mọi worker:
+// vài trang WebGL phần mềm cùng lúc làm CPU bão hòa, trang không kịp render). `default` khác `serial`: một
+// test fail không bỏ qua các test sau. Mọi test dùng chung thời hạn dài; điều kiện kiểm giữ nguyên.
+test.describe.configure({ mode: 'default', timeout: STAGE_TEST_TIMEOUT })
 
 test('chỉ cảnh đang hiện hết inert; bấm bước Nhật ký tới cảnh 7 và focus tiêu đề', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
 
   await expect(scene(page, 0)).not.toHaveAttribute('inert')
   for (let index = 1; index < 8; index++) await expect(scene(page, index)).toHaveAttribute('inert', '')
@@ -50,7 +57,7 @@ test('khoảng cách giữa cảnh 0 và cảnh 1 không làm mọi cảnh inert
   await page.route(/landing-stage/, (route) => route.abort())
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   const steps = page.getByRole('navigation', { name: landing.steps.label })
   // Cuộn từng đoạn qua hết các cảnh: lúc nào cũng có đúng một cảnh hết inert.
   const sceneBottom = await page.locator('#nhat-ky').evaluate((element) => element.getBoundingClientRect().bottom)
@@ -65,7 +72,7 @@ test('khoảng cách giữa cảnh 0 và cảnh 1 không làm mọi cảnh inert
 test('bàn phím: Tab đầu tiên là "Bỏ qua tới nội dung", không vào nút của cảnh đang inert', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await page.keyboard.press('Tab')
   const skip = page.getByRole('link', { name: common.skipToContent })
   await expect(skip).toBeFocused()
@@ -84,7 +91,7 @@ test('bàn phím: Tab đầu tiên là "Bỏ qua tới nội dung", không vào 
 test('mở thẳng /#nhat-ky: tới cảnh 7, cảnh 7 hết inert, focus tiêu đề', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/#nhat-ky')
-  await expect(scene(page, 7)).not.toHaveAttribute('inert')
+  await expect(scene(page, 7)).not.toHaveAttribute('inert', LOAD_WAIT)
   await expect(page.getByRole('heading', { name: landing.scene7.title })).toBeFocused()
 })
 
@@ -97,12 +104,12 @@ test('story 9.3: cảnh 0 có canvas 3D aria-hidden trong pin, chunk three đư�
   page.on('request', (request) => requests.push(request.url()))
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
 
   const pin = scene(page, 0).locator('[data-scene0-pin]')
   await expect(pin).toHaveAttribute('aria-hidden', 'true')
   const canvas = pin.locator('canvas')
-  await expect(canvas).toHaveCount(1)
+  await expect(canvas).toHaveCount(1, FRAME_WAIT)
   await expect(canvas).toHaveAttribute('aria-hidden', 'true')
   expect(requests.some((url) => THREE_CHUNK.test(url)), 'đã tải chunk three').toBe(true)
 
@@ -121,16 +128,15 @@ test('story 9.3: cảnh 0 có canvas 3D aria-hidden trong pin, chunk three đư�
 })
 
 test('story 9.3: cuộn hết cảnh 0 thì khung tràn màn và thấy thẻ Bãi tham chiếu', async ({ page }) => {
-  test.setTimeout(STAGE_TEST_TIMEOUT)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
-  await expect(scene(page, 0).locator('canvas')).toHaveCount(1)
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
+  await expect(scene(page, 0).locator('canvas')).toHaveCount(1, FRAME_WAIT)
   // Đáy section cảnh 0 chạm đáy khung nhìn: q = 1.
   await page.evaluate(
     "(() => { const rect = document.querySelector('section[data-scene=\"0\"]').getBoundingClientRect(); window.scrollTo(0, rect.bottom + window.scrollY - window.innerHeight) })()",
   )
-  await expect(page.locator('#bai')).toBeInViewport()
+  await expect(page.locator('#bai')).toBeInViewport(FRAME_WAIT)
   await expect
     .poll(() =>
       scene(page, 0)
@@ -147,7 +153,7 @@ test('story 9.3: giảm chuyển động thì không tải chunk three', async (
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/', { waitUntil: 'load' })
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'no-stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'no-stage', LOAD_WAIT)
   // Chờ mạng yên (mọi chunk lazy đã được hỏi nếu có), thay cho chờ một khoảng cố định.
   await page.waitForLoadState('networkidle')
   expect(requests.filter((url) => THREE_CHUNK.test(url)), 'không tải three').toEqual([])
@@ -180,7 +186,7 @@ test('story 9.3: tạo renderer lỗi (WebGL2 trả null) thì hiện bản tĩn
   page.on('pageerror', (error) => pageErrors.push(error))
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await expectScene0Readable(page, pageErrors)
 })
 
@@ -190,7 +196,7 @@ test('story 9.3: tải chunk renderer lỗi thì hiện bản tĩnh, trang vẫn
   page.on('pageerror', (error) => pageErrors.push(error))
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await expectScene0Readable(page, pageErrors)
 })
 
@@ -202,11 +208,10 @@ function clipVar(page: Page, name: '--ct' | '--cl') {
 }
 
 test('story 9.3: điện thoại 390×844, khung bắt đầu dưới hàng nút hero rồi nở tràn', async ({ page }) => {
-  test.setTimeout(STAGE_TEST_TIMEOUT)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
-  await expect(scene(page, 0).locator('canvas')).toHaveCount(1)
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
+  await expect(scene(page, 0).locator('canvas')).toHaveCount(1, FRAME_WAIT)
   // q = 0: mép trên khung (tọa độ canvas) = đáy hàng nút + 20 − nav 64px, tối đa 72% khung nhìn − nav.
   const actionsBottom = await page.locator('[data-hero-actions]').evaluate((element) => element.getBoundingClientRect().bottom)
   const expectedTop = Math.min(actionsBottom + 20, 844 * 0.72) - 64
@@ -226,7 +231,7 @@ test('story 9.3: nút hero "Truy cập hệ thống" tới Vào hệ thống và
   await page.addInitScript(NEVER_INTERSECTING)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await scene(page, 0).getByRole('link', { name: landing.scene0.primary }).click()
   await expect(page.locator('#dang-nhap')).toBeInViewport()
   await expect(page.locator('#dang-nhap img[data-entry-background]')).toHaveAttribute('src', /cta-port/, { timeout: 1000 })
@@ -235,7 +240,7 @@ test('story 9.3: nút hero "Truy cập hệ thống" tới Vào hệ thống và
 test('story 9.3: nút hero phụ tới cảnh 1, cảnh 1 hết inert và focus tiêu đề', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await scene(page, 0).getByRole('link', { name: landing.scene0.secondary }).click()
   await expect(scene(page, 1)).not.toHaveAttribute('inert')
   await expect(page.getByRole('heading', { name: landing.scene1.title })).toBeFocused()
@@ -244,9 +249,9 @@ test('story 9.3: nút hero phụ tới cảnh 1, cảnh 1 hết inert và focus 
 test('story 9.3: bật giảm chuyển động khi đang xem thì gỡ renderer', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(scene(page, 0).locator('canvas')).toHaveCount(1)
+  await expect(scene(page, 0).locator('canvas')).toHaveCount(1, FRAME_WAIT)
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'no-stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'no-stage', FRAME_WAIT)
   await expect(page.locator('canvas')).toHaveCount(0)
   await expect(page.locator('[data-scene0-pin]')).toHaveCount(0)
 })
@@ -261,7 +266,7 @@ test('điện thoại: sân khấu không có ảnh, ảnh cảng không bị t�
   await page.addInitScript(NEVER_INTERSECTING)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await expect(page.locator('[data-scene0-pin] img, [data-ha-pin] img')).toHaveCount(0)
   await page.waitForTimeout(1000)
   // Ảnh cảng chỉ được tải bởi ảnh nền khối Vào hệ thống, sau khi ảnh nền đã gắn `src` theo luật (ở đây là
@@ -289,11 +294,10 @@ async function scrollHaTo(page: Page, Q: number) {
 }
 
 test('story 9.4: cuộn qua cảnh 4–7 chỉ có một canvas, nằm trong pin 4–7; thẻ đúng theo phần tư', async ({ page }) => {
-  test.setTimeout(STAGE_TEST_TIMEOUT)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
-  await expect(page.locator('[data-scene0-pin] canvas')).toHaveCount(1)
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
+  await expect(page.locator('[data-scene0-pin] canvas')).toHaveCount(1, FRAME_WAIT)
 
   // Giữa mỗi phần tư: đúng một canvas trong trang, nằm trong pin 4–7; thẻ của cảnh đó hiện, section
   // của cảnh đó hết inert.
@@ -325,7 +329,7 @@ test('story 9.4: cuộn qua cảnh 4–7 chỉ có một canvas, nằm trong pin
 test('story 9.4: neo #ha-bai, #ha-bai-2, #ha-bai-3, #nhat-ky theo thứ tự DOM 4→7', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   const ids = await page
     .locator('[data-ha-block] section[data-scene]')
     .evaluateAll((sections) => sections.map((section) => section.id))
@@ -338,7 +342,7 @@ test('story 9.4: giảm chuyển động có 5 ảnh khung cuối, không canvas
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/', { waitUntil: 'load' })
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'no-stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'no-stage', LOAD_WAIT)
   const frames = page.locator('img[data-final-frame]')
   await expect(frames).toHaveCount(5)
   expect(await frames.evaluateAll((images) => images.map((image) => image.getAttribute('data-final-frame')))).toEqual([
@@ -359,7 +363,7 @@ test('story 9.4: tải chunk renderer lỗi thì thẻ cảnh 4–7 vẫn đổi
   await page.route(/landing-stage/, (route) => route.abort())
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await scrollHaTo(page, 0.625)
   await expect(page.locator('[data-ha-card="6"][data-on]')).toHaveCount(1)
   await expect(page.locator('[data-ha-pin] img')).toHaveAttribute('src', /final-6/)
@@ -369,7 +373,7 @@ test('story 9.4: tải chunk renderer lỗi thì thẻ cảnh 4–7 vẫn đổi
 test('story 9.4: mất context WebGL khi đang ở cảnh 4–7 thì gỡ canvas, pin 4–7 hiện ảnh khung cuối', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await scrollHaTo(page, 0.375)
   await expect(page.locator('[data-ha-pin] canvas')).toHaveCount(1)
   // Biểu thức chuỗi: tsconfig của e2e không có lib DOM.
@@ -383,7 +387,7 @@ test('story 9.4: mất context WebGL khi đang ở cảnh 4–7 thì gỡ canvas
 test('story 9.4: điện thoại 390×844, cảnh 7 vẫn đọc được đủ 10 dòng nhật ký và thân thẻ cảnh 4–7', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await scrollHaTo(page, 0.875)
   await expect(page.getByRole('list', { name: landing.scene7.logLabel }).getByRole('listitem')).toHaveCount(10)
   for (const [index, body] of [
@@ -416,7 +420,7 @@ const device = (page: Page, index: 1 | 2 | 3) => page.locator(`figure[data-devic
 test('story 9.2: cảnh 1, bấm "Sai chữ số kiểm tra" thì status đọc lỗi và aria-pressed đổi', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await scrollFlowTo(page, 0.17)
   await expect(scene(page, 1)).not.toHaveAttribute('inert')
   const laptop = device(page, 1)
@@ -437,7 +441,7 @@ test('story 9.2: cảnh 1, bấm "Sai chữ số kiểm tra" thì status đọc 
 test('story 9.2: cảnh 2, ba tình huống ở GATE', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await scrollFlowTo(page, 0.5)
   await expect(scene(page, 2)).not.toHaveAttribute('inert')
   const gate = device(page, 2)
@@ -457,7 +461,7 @@ test('story 9.2: cảnh 2, ba tình huống ở GATE', async ({ page }) => {
 test('story 9.2: cảnh 3 quét theo cuộn, cuối khối đếm 1 ô F5-31-2-3; Reefer đếm 0', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   const sweep = device(page, 3)
 
   // Đầu cảnh 3 (F = 0,7): lượt quét 1, đếm số ô còn trống.
@@ -485,7 +489,7 @@ test('story 9.2: cảnh 3 quét theo cuộn, cuối khối đếm 1 ô F5-31-2-3
 test('story 9.2: nút bước cuộn tới cảnh đó, section đó hết inert, dòng đếm theo', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   // F = 0,1 (vẫn cảnh 1): đã qua hẳn cảnh 0. Ở F = 0,02 còn một dải cảnh 0 trong khung nhìn, renderer vẽ
   // cảnh 0 tới khi q làm mượt hội tụ (khoảng 30 giây với WebGL phần mềm) và cú bấm phải chờ theo.
   await scrollFlowTo(page, 0.1)
@@ -510,7 +514,7 @@ test('story 9.2: nút bước cuộn tới cảnh đó, section đó hết inert
 test('story 9.2: điện thoại 390×844, thiết bị dưới chữ, cảnh 3 tự quét và có "Quét lại"', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
-  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage', LOAD_WAIT)
   await expect(page.locator('[data-flow-pin]')).toHaveCount(0)
   for (const index of [1, 2, 3] as const) {
     await expect(scene(page, index).locator(`figure[data-device="${index}"] figcaption`)).toHaveCount(1)

@@ -105,7 +105,13 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   await page.getByRole('button', { name: common.login.submit, exact: true }).click()
   await expect(page, role).toHaveURL(new RegExp(`${SESSIONS[role].home}$`), { timeout: 15_000 })
   // Phiên GATE mang sẵn làn (e2e/gate-lane.ts): mở ở khung hẹp thì không bị chuyển về /chon-lan.
-  if (role === 'GATE') await selectGateLane(context)
+  // Chờ trang /chon-lan tải xong rồi đóng trước khi chọn làn: mỗi request thường lưu lại cả phiên (mốc
+  // hoạt động, SessionActivityMiddleware), request của trang còn dở mà lưu sau POST thì mất làn vừa chọn.
+  if (role === 'GATE') {
+    await page.waitForLoadState('networkidle')
+    await page.close()
+    await selectGateLane(context)
+  }
   const state = (await context.storageState()).cookies
   cookies.set(role, state)
   await context.close()
@@ -772,6 +778,10 @@ test('bố cục ở 320, 360×800, 390×844 và xoay ngang 844×390: không cu�
 
     await page.goto(`/cho-duyet/${FULL.id}`)
     await expect(approveButton(page)).toBeVisible()
+    // Đo sau khi font web đã nạp: mỗi lần goto là nạp lại trang, máy bận thì Inter về muộn; lúc đổi từ
+    // font dự phòng, một dòng chứng từ ở 360px xuống hai dòng (+24px) sau khi ô lý do đã được cuộn lên
+    // trên thanh đáy, đẩy ô xuống dưới thanh.
+    await page.evaluate('document.fonts.ready.then(() => true)')
     expect(await horizontalOverflow(page), `cuộn ngang ở hồ sơ, ${label}`).toBe(0)
     const detail = await smallestText(page)
     expect(detail.size, `chữ nhỏ nhất ở hồ sơ, ${label}: "${detail.text}"`).toBeGreaterThanOrEqual(15)
