@@ -47,6 +47,7 @@ from mis.containers.rules.visit import Stage
 from mis.operations.management.e2e import IMPORT_PREFIX
 from mis.operations.management.e2e import INVENTORY_PREFIX
 from mis.operations.models import WorkOrder
+from mis.optimization.models import PlacementSuggestion
 from mis.yard import services as yard_services
 from mis.yard.models import SlotClaim
 
@@ -183,6 +184,9 @@ class Command(BaseCommand):
             )
             kept = with_events | with_claims | with_orders
             doomed = [pk for pk in candidates if pk not in kept]
+            # Gợi ý vị trí trỏ tới Container bằng PROTECT (story 5.2): lượt bị xóa không có lệnh,
+            # nên không lệnh nào dùng gợi ý của nó; xóa gợi ý trước.
+            PlacementSuggestion.objects.filter(container_id__in=doomed).delete()
             Container.objects.filter(pk__in=doomed).delete()
             numbers = sorted(candidates[pk] for pk in doomed)
 

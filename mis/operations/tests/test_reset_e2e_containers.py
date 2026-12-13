@@ -14,6 +14,7 @@ from django.core.management.base import CommandError
 from mis.audit.models import AuditEntry
 from mis.audit.models import OperationEvent
 from mis.audit.rules.events import EventCause
+from mis.catalog.models import Block
 from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_vessel_visit
 from mis.common.actors import SYSTEM
@@ -25,6 +26,7 @@ from mis.containers.tests.factories import container_number
 from mis.containers.tests.factories import create_alert
 from mis.containers.tests.factories import create_container
 from mis.operations.models import WorkOrder
+from mis.optimization.models import PlacementSuggestion
 from mis.yard import services as yard_services
 from mis.yard.models import SlotClaim
 from mis.yard.tests.factories import create_claim
@@ -86,6 +88,31 @@ def test_deletes_expected_ezi_visits_without_events(settings):
     assert f"Đã xóa 2 container e2e ({EZI_1}, {EZI_2})." in output
     # Chuyến e2e không còn bị Container giữ (PROTECT): lệnh dọn chuyến chạy được.
     call_command("reset_e2e_vessel_visits", stdout=StringIO())
+
+
+def test_deletes_suggestions_of_deleted_visits(settings):
+    """Gợi ý vị trí (story 5.2) trỏ tới Container bằng PROTECT: lượt không lệnh bị xóa cùng
+    gợi ý của nó; gợi ý của lượt khác còn nguyên."""
+    settings.DEBUG = True
+    create_default_blocks()
+    block = Block.objects.get(code="F1")
+    doomed = create_container(EZI_1)
+    other = create_container(TCX_1)
+    for container in (doomed, other):
+        PlacementSuggestion.objects.create(
+            container=container,
+            block=block,
+            bay=1,
+            row=1,
+            tier=1,
+            source="FALLBACK",
+            fallback_version=1,
+        )
+
+    output = _run()
+
+    assert f"Đã xóa 1 container e2e ({EZI_1})." in output
+    assert list(PlacementSuggestion.objects.values_list("container_id", flat=True)) == [other.pk]
 
 
 def test_keeps_visits_with_operation_events(settings):
