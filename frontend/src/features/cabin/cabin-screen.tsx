@@ -804,9 +804,12 @@ function CabinOrders({
   const targetBlocked = button?.blocked === 'target-changed'
   // "Đã xem": chỉ khi lệnh hiện tại còn `target_change`; lỗi chỉ còn đúng với lệnh lúc gửi.
   const changed = current.target_change !== null
-  // Lỗi của "Đã xem" chỉ còn đúng với lần đổi lúc gửi (ô đích đổi tiếp thì "Thử lại" sẽ gửi `target_version` cũ).
+  // Lỗi có "Thử lại" chỉ còn đúng với lần đổi lúc gửi (ô đích đổi tiếp thì "Thử lại" sẽ gửi `target_version` cũ).
+  // Lỗi không có "Thử lại" (vd. 409 TARGET_CHANGED) giữ qua lần đọc lại mang `target_version` mới.
   const shownAck =
-    changed && ackFailure?.orderId === current.id && ackFailure.targetVersion === current.target_version
+    changed &&
+    ackFailure?.orderId === current.id &&
+    (ackFailure.targetVersion === current.target_version || !ackFailure.view.retry)
       ? ackFailure.view
       : null
   // Đang gửi "Bắt đầu"/"Hoàn thành" hay báo sự cố: "Đã xem" chờ.

@@ -59,10 +59,13 @@ def clear_e2e_vessel_visits() -> list[str]:
         delete_orders_core(Q(vessel_plan__vessel_visit_id__in=ids))
         VesselListItem.objects.filter(vessel_visit_id__in=ids).delete()
         plans = VesselPlan.objects.filter(vessel_visit_id__in=ids)
-        OptimizationJob.objects.filter(
+        jobs = OptimizationJob.objects.filter(
             subject_kind=SubjectKind.VESSEL_PLAN.value,
             subject_id__in=list(plans.values_list("pk", flat=True)),
-        ).delete()
+        )
+        # Gợi ý của job trỏ tới job bằng PROTECT; lệnh dùng gợi ý đã xóa ở trên.
+        PlacementSuggestion.objects.filter(job__in=jobs).delete()
+        jobs.delete()
         plans.delete()
         _release_containers(ids)
     codes = sorted(

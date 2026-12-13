@@ -12,7 +12,9 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 
 from mis.audit.models import AuditEntry
+from mis.catalog.models import Block
 from mis.catalog.models import VesselVisit
+from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_vessel_visit
 from mis.containers.models import Container
 from mis.containers.tests.factories import container_number
@@ -21,6 +23,7 @@ from mis.operations.models import VesselListItem
 from mis.operations.models import VesselPlan
 from mis.operations.models import WorkOrder
 from mis.optimization.models import OptimizationJob
+from mis.optimization.models import PlacementSuggestion
 
 pytestmark = pytest.mark.django_db
 
@@ -49,7 +52,8 @@ def test_deletes_e2e_visits_only(settings):
     # Lệnh dev không ghi nhật ký.
     assert AuditEntry.objects.count() == audit_before
     assert (
-        "Đã xóa 3 chuyến e2e (E2E A1B2C / 245N, E2E A1B2C / 246S, E2E ZZ / 1)." in output
+        "Đã xóa 3 chuyến e2e (E2E A1B2C / 245N, E2E A1B2C / 246S, E2E ZZ / 1)."
+        in output
     )
 
 
@@ -168,3 +172,33 @@ def test_deletes_plans_orders_and_list_items_of_e2e_visits(settings):
         departed.number: None,
     }
     assert "Đã xóa 1 chuyến e2e (E2E A1B2C / 245N)." in output
+
+
+def test_deletes_suggestions_of_the_plan_jobs(settings):
+    """Job của kế hoạch có gợi ý dự phòng (PROTECT tới job): lệnh xóa gợi ý trước rồi
+    xóa job, không ProtectedError; gợi ý của job khác giữ nguyên."""
+    settings.DEBUG = True
+    create_default_blocks()
+    e2e = create_vessel_visit("E2E A1B2C", "245N")
+    other = create_vessel_visit("MSC ANNA", "245N")
+    plan = _plan_with_order(e2e.pk, 1)
+    kept = _plan_with_order(other.pk, 2)
+    block = Block.objects.get(code="F1")
+    for owner, serial in ((plan, 5), (kept, 6)):
+        PlacementSuggestion.objects.create(
+            job=OptimizationJob.objects.get(subject_id=owner.pk),
+            container=create_container(container_number(serial)),
+            block=block,
+            bay=1,
+            row=1,
+            tier=1,
+            source="FALLBACK",
+            fallback_version=1,
+        )
+
+    _run()
+
+    assert _visits() == {("MSC ANNA", "245N")}
+    assert list(
+        PlacementSuggestion.objects.values_list("job__subject_id", flat=True),
+    ) == [kept.pk]
