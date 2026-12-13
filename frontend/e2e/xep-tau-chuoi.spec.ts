@@ -533,7 +533,8 @@ test('chuỗi xếp tàu: import danh sách xếp, duyệt ở D3 ("Bị giữ":
     await expect(loadRow.locator('[data-slot=item-status]')).toHaveText('Đã phát hành')
     await expect(loadRow.locator('[data-slot=item-issue]')).toHaveCount(0)
     const loadRtg = (await loadRow.locator('[data-slot=item-rtg]').textContent())?.trim() ?? ''
-    expect(loadRtg, 'RTG nhận lệnh xếp').toMatch(/^RTG-/)
+    // RTG của block nguồn: RTG seed hay RTG e2e do test thiết bị chạy song song gán vào block.
+    expect(loadRtg, 'RTG nhận lệnh xếp').toMatch(/^(E2E-)?RTG-/)
 
     // ---- 4. RTG xếp lên tàu ở R1 (RTG của block nguồn; khác RTG đã gán thì gán lại).
     await expectOnlyOrder(admin, loadRtg, loadCode)

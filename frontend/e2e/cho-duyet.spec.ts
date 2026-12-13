@@ -807,9 +807,15 @@ test('bố cục ở 320, 360×800, 390×844 và xoay ngang 844×390: không cu�
     const reasonText = await smallestText(page)
     expect(reasonText.size, `chữ nhỏ nhất khi mở ô lý do, ${label}: "${reasonText.text}"`).toBeGreaterThanOrEqual(15)
     if (!landscape) {
-      const inputBox = (await reasonInput(page).boundingBox())!
-      const barBox = (await bar(page).boundingBox())!
-      expect(inputBox.y + inputBox.height, `ô lý do nằm dưới thanh đáy, ${label}`).toBeLessThanOrEqual(barBox.y)
+      // Thanh đáy cao lên khi mở ô lý do rồi trang mới cuộn lại theo (scroll-padding-bottom): chờ ổn định.
+      // Sai số dưới 1px do làm tròn vị trí (chữ 15px, line-height lẻ).
+      await expect
+        .poll(async () => {
+          const inputBox = (await reasonInput(page).boundingBox())!
+          const barBox = (await bar(page).boundingBox())!
+          return inputBox.y + inputBox.height - barBox.y
+        }, { message: `ô lý do nằm dưới thanh đáy, ${label}` })
+        .toBeLessThanOrEqual(1)
     }
   }
   await context.close()

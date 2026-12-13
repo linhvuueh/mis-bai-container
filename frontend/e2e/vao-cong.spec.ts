@@ -101,12 +101,14 @@ const PNG = Buffer.from(
 )
 const photoFile = (name = 'anh.png') => ({ name, mimeType: 'image/png', buffer: PNG })
 
-type RoleKey = 'CUSTOMER' | 'GATE'
+type RoleKey = 'CUSTOMER' | 'GATE' | 'DISPATCHER_ADMIN'
 const SESSIONS: Record<RoleKey, { username: string; home: string; viewport: { width: number; height: number } }> = {
   CUSTOMER: { username: 'e2e-khach-hang', home: '/giao-dich', viewport: DESKTOP },
   // GATE đăng nhập ở điện thoại vào trang chọn làn trước (story 5.1 phần B); sessionOf chọn làn IN-1 qua
   // API nên phiên đã lưu vào thẳng G2.
   GATE: { username: 'e2e-vao-thang', home: '/chon-lan', viewport: PHONE },
+  // Chỉ để tạo chuyến e2e khi CSDL dev không còn chuyến trước cut-off.
+  DISPATCHER_ADMIN: { username: 'e2e-dieu-do', home: '/bai', viewport: DESKTOP },
 }
 
 const cookies = new Map<RoleKey, Awaited<ReturnType<BrowserContext['storageState']>>['cookies']>()
@@ -186,14 +188,38 @@ interface CreatedTransaction {
   seal_no: string | null
 }
 
+/** Lịch tàu seed đã cũ (không còn chuyến trước cut-off): Điều độ e2e thêm một chuyến "E2E …" cut-off sau 2
+ *  ngày (lệnh reset_e2e_vessel_visits xóa sau khi chạy). */
+async function createOpenVisit(browser: Browser): Promise<{ id: number }> {
+  const admin = await openAs(browser, 'DISPATCHER_ADMIN')
+  const cutoff = Date.now() + 2 * 24 * HOUR
+  const iso = (time: number) => new Date(time).toISOString()
+  const response = await admin.context.request.post('/api/vessel-visits', {
+    headers: await writeHeaders(admin.context),
+    data: {
+      vessel_name: `E2E VAO CONG ${randomInt(1000, 10_000)}`,
+      voyage_no: '245N',
+      line: 'MSC',
+      berth: 1,
+      eta: iso(cutoff - HOUR),
+      etb: iso(cutoff + 2 * HOUR),
+      etd: iso(cutoff + 20 * HOUR),
+      cutoff: iso(cutoff),
+    },
+  })
+  expect(response.status(), `thêm chuyến e2e: ${await response.text()}`).toBe(200)
+  const visit = (await response.json()) as { id: number }
+  await admin.context.close()
+  return visit
+}
+
 /** Khách hàng e2e đăng ký hạ hàng xuất vào chuyến đầu tiên còn trước cut-off; GATE e2e duyệt. Trả giao
  *  dịch đã duyệt (có mã lượt `LX-`). */
 async function approvedExportDrop(browser: Browser): Promise<CreatedTransaction> {
   const customer = await openAs(browser, 'CUSTOMER')
   const visits = await customer.context.request.get('/api/vessel-visits?open=true&limit=1')
   expect(visits.status(), `GET /api/vessel-visits ${await visits.text()}`).toBe(200)
-  const vessel = ((await visits.json()) as { items: { id: number }[] }).items[0]
-  expect(vessel, 'CSDL dev cần ít nhất một chuyến còn trước cut-off (lịch tàu seed)').toBeTruthy()
+  const vessel = ((await visits.json()) as { items: { id: number }[] }).items[0] ?? (await createOpenVisit(browser))
   const number = randomEzgNumber()
   const created = await customer.context.request.post('/api/gate-transactions', {
     headers: await writeHeaders(customer.context),

@@ -1436,7 +1436,8 @@ test('bộ chọn ô: mở ở block/bay đang xem (focus vào block), thay chi 
   // Ô đạt và ô không đạt.
   await expect(pickCell(page, 2, 3)).toHaveText('Trống')
   await expect(pickCell(page, 2, 3)).not.toHaveAttribute('aria-disabled')
-  await expect(pickCell(page, 2, 3)).toHaveCSS('border-top-width', '1.5px')
+  // Viền 1.5px: Chromium làm tròn độ dày viền theo điểm ảnh thiết bị (1px ở tỉ lệ 1).
+  await expect(pickCell(page, 2, 3)).toHaveCSS('border-top-width', /^1(\.5)?px$/)
   await expect(pickCell(page, 2, 3)).toHaveAccessibleName(`${transferCode(2, 3)}, Trống`)
   for (const [row, tier, short] of [
     [1, 1, 'Nguồn'],
@@ -2272,7 +2273,10 @@ test('API thật (không giả): block của container e2e có đủ bay, tên �
             claim === undefined
               ? `${cellCode}, Trống`
               : claim.kind === 'RESERVED'
-                ? `${cellCode}, Giữ chỗ`
+                ? // Ô giữ chỗ cho một container đọc kèm số container đó.
+                  claim.container
+                  ? `${cellCode}, Giữ chỗ, ${claim.container.number_display}`
+                  : `${cellCode}, Giữ chỗ`
                 : new RegExp(`^${cellCode}, ${claim.container!.number_display}`)
           await expect(cell(page, row, tier)).toHaveAccessibleName(expected, { timeout: 1000 })
         }
@@ -2395,7 +2399,8 @@ test('API thật: hai Điều độ (hai context) cùng mở bộ chọn trên m
 
     await submitButton(second.page).click()
     await expect(toasts(second.page)).toHaveText(new RegExp(`dời EZEU 000002 1 sang ${target}\\.$`))
-    await expect(sectionCell(second.page, row, tier)).toHaveAccessibleName(`${target}, Giữ chỗ`)
+    // Ô giữ chỗ đọc kèm số container được giữ.
+    await expect(sectionCell(second.page, row, tier)).toHaveAccessibleName(`${target}, Giữ chỗ, EZEU 000002 1`)
 
     await submitButton(first.page).click()
     await expect(pickerError(first.page)).toHaveText(`Ô ${target} vừa được gán cho lệnh khác. Chọn ô khác.`)
@@ -2439,7 +2444,7 @@ test('API thật, luồng chính: Điều độ dời A sang một ô trống c�
     await expect(transferButton(page)).toBeFocused()
     await expect(transferButton(page)).toHaveAttribute('aria-disabled', 'true')
     await expect(transferButton(page)).toHaveAccessibleDescription(fill(yb.transfer.hasOrder, { code }))
-    await expect(sectionCell(page, row, tier)).toHaveAccessibleName(`${target}, Giữ chỗ`)
+    await expect(sectionCell(page, row, tier)).toHaveAccessibleName(`${target}, Giữ chỗ, EZEU 000001 6`)
     await sectionCell(page, row, tier).click()
     await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(fill(yb.panel.reserved, { code }))
     await context.close()
