@@ -30,6 +30,9 @@ export function GroupSubnav({ me, group, label, hint }: { me: Me; group: NavGrou
             <li key={path}>
               <Link
                 to={path}
+                // Router tự đặt aria-current cho mọi trang con của `to` (vd. /bao-cao khi ở /bao-cao/kpi): tắt,
+                // mục đang chọn là mục khớp dài nhất ở trên.
+                activeOptions={{ exact: true }}
                 aria-current={path === current ? 'page' : undefined}
                 className={cn(
                   'flex min-h-11 items-center rounded-md px-3 py-1.5 text-sm leading-[1.25] font-medium text-slate',

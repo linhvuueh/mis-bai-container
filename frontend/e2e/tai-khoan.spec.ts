@@ -1211,6 +1211,7 @@ test('hẹp: dưới 1024px subnav thành ô chọn ở đầu trang; bảng cu�
         common.shell.screens['cau-hinh-bai'],
         common.shell.screens['thiet-bi'],
         common.shell.screens['tai-khoan'],
+        common.shell.screens['api-key'],
       ])
       await expect(picker).toHaveAccessibleDescription(common.admin.subnavHint)
       // Ô chọn ở đầu trang, trên h1.

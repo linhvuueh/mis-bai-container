@@ -52,7 +52,7 @@ const common = JSON.parse(
     emptyState: string
     theme: { group: string; light: string; dark: string }
     account: { logout: string }
-    fieldMenu: { open: string; title: string; close: string }
+    fieldMenu: { open: string; title: string; close: string; nav: string }
     sessionWarning: { title: string; message: string; extend: string }
   }
   x1: {
@@ -236,7 +236,8 @@ async function tabOutOfPage(page: Page) {
  *  không phải poll nên máy chủ gia hạn phiên và gửi lại cookie phiên: test giả "mất cookie" phải
  *  chờ request đó xong rồi mới xóa cookie, không thì cookie quay lại. */
 async function yardOverviewLoaded(page: Page) {
-  await expect(page.locator('[data-slot="freshness"]')).toBeVisible()
+  // Dòng đầu là của sơ đồ bãi; khối kế hoạch chờ duyệt (story 6.2 phần B) có dòng riêng.
+  await expect(page.locator('[data-slot="freshness"]').first()).toBeVisible()
 }
 
 async function horizontalOverflow(page: Page): Promise<number> {
@@ -644,6 +645,13 @@ test('tiếp cận: "Bỏ qua tới nội dung", focus h1, document.title, thứ
   await tabOutOfPage(gate.page)
   await gate.page.keyboard.press('Tab')
   await expect(gate.page.getByRole('link', { name: common.skipToContent })).toBeFocused()
+  // Các mục trên header (theo làn, story 5.8 phần B) rồi nút "Cài đặt".
+  const fieldNav = gate.page.getByRole('banner').getByRole('navigation', { name: common.shell.fieldMenu.nav })
+  const fieldLinks = fieldNav.getByRole('link')
+  for (let index = 0; index < (await fieldLinks.count()); index += 1) {
+    await gate.page.keyboard.press('Tab')
+    await expect(fieldLinks.nth(index)).toBeFocused()
+  }
   await gate.page.keyboard.press('Tab')
   await expect(gate.page.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })).toBeFocused()
   await gate.context.close()

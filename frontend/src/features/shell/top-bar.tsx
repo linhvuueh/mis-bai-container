@@ -50,7 +50,8 @@ export function TopBar({ me }: { me: Me }) {
           <p className="label text-muted-foreground">{t('shell.demoEnvironment')}</p>
         </div>
 
-        <nav aria-label={t('shell.mainNav')} className="min-w-0">
+        {/* Nhiều mục (Điều độ) ở khung hẹp: dải nav cuộn ngang trong chính nó, trang không cuộn ngang. */}
+        <nav aria-label={t('shell.mainNav')} className="max-w-full min-w-0 overflow-x-auto">
           <ul className="inline-flex max-w-full gap-0.5 rounded-full bg-panel p-1">
             {navItemsFor(me.role, wide).map((item) => (
               <li key={item.key} className="min-w-0">

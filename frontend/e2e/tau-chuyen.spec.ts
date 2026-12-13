@@ -433,6 +433,7 @@ test('mở D4: "Quản trị" và /quan-tri mở D4, "Tàu/chuyến" là mục s
     screens['cau-hinh-bai'],
     screens['thiet-bi'],
     screens['tai-khoan'],
+    screens['api-key'],
   ])
   await expect(items.first()).toHaveAttribute('aria-current', 'page')
   await expect(items.nth(1)).not.toHaveAttribute('aria-current', 'page')
@@ -453,7 +454,8 @@ test('mở D4: "Quản trị" và /quan-tri mở D4, "Tàu/chuyến" là mục s
     '08:00 16/11',
     'Đã qua cut-off · 08:00 15/11',
     '3',
-    'Sửa',
+    // Nút "Hủy chuyến" của story 6.6 phần B đứng sau "Sửa".
+    'SửaHủy chuyến',
   ])
   await expect(cell(rowOf(page, code(bella)), 2)).toHaveText('Bến 2')
   await expect(cell(rowOf(page, code(bella)), ORDERS_COLUMN)).toHaveText('0')
@@ -539,7 +541,8 @@ test('thêm (I/O): đủ trường, giờ đúng thứ tự thì về D4, toast,
     '14:00 15/01',
     '08:00 16/01',
     'Đã qua cut-off · 08:00 15/01',
-    'Sửa',
+    '0',
+    'SửaHủy chuyến',
   ])
   // Máy chủ lưu UTC: 12:00 giờ Việt Nam là 05:00 UTC.
   const saved = (await listVisitsApi(context)).find((visit) => visit.vessel_name === vessel)
@@ -1404,7 +1407,8 @@ test.describe('Hủy chuyến', () => {
         posts.push(request)
       }
     })
-    await submit.click()
+    // aria-disabled: Playwright coi là chưa bấm được, bấm ép (người dùng vẫn chạm được).
+    await submit.click({ force: true })
     expect(posts).toEqual([])
 
     await reason.fill('  Hãng tàu báo tàu bỏ chuyến  ')

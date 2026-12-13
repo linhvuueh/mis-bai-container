@@ -418,7 +418,9 @@ test('header GATE điện thoại: "Chờ duyệt (n)" cạnh tên vai trò, man
     () => new Promise<void>(() => {}),
   )
   await slow.page.goto('/cho-duyet')
-  await expect(menuNav(slow.page).getByRole('link').first()).toHaveText(screens['cho-duyet'])
+  // Làn IN: "Vào cổng" đứng trước (story 5.8 phần B); mục chờ duyệt chỉ có chữ, chưa có số.
+  const pendingItem = menuNav(slow.page).getByRole('link', { name: new RegExp(`^${screens['cho-duyet']}`) })
+  await expect(pendingItem).toHaveText(screens['cho-duyet'])
   await slow.context.close()
 
   // Lái RTG: header không có mục điều hướng; menu vẫn mở được.

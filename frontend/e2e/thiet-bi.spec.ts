@@ -394,6 +394,7 @@ test('mở D10: "Thiết bị" là mục subnav sau "Tàu/chuyến", "Cấu hìn
     screens['cau-hinh-bai'],
     screens['thiet-bi'],
     screens['tai-khoan'],
+    screens['api-key'],
   ])
   await items.nth(3).click()
 

@@ -1187,10 +1187,11 @@ for (const width of [1440, 1024]) {
     await expect(kindSelect(page)).toHaveValue(KIND)
     await heading(page).focus()
     const chooseStops = await tabStops(page)
-    // Tên của ô chọn là chữ của mọi lựa chọn (textContent), theo thứ tự `kind`: Container, Tàu/chuyến,
-    // Tồn bãi ban đầu.
+    // Tên của ô chọn là chữ của mọi lựa chọn (textContent, cắt ở 40 ký tự), theo mã loại: Container, Cờ hải
+    // quan, Danh sách dỡ, Danh sách xếp, Tàu/chuyến, Tồn bãi ban đầu.
+    const kindLabels = [CONTAINER_KIND_LABEL, CUSTOMS_KIND_LABEL, DISCHARGE_KIND_LABEL, LOAD_KIND_LABEL, KIND_LABEL, YARD_KIND_LABEL]
     expect(chooseStops.map((stop) => stop.name)).toEqual([
-      `${CONTAINER_KIND_LABEL}${KIND_LABEL}${YARD_KIND_LABEL}`,
+      kindLabels.join('').slice(0, 40),
       im.template,
       expect.any(String),
       im.submit,
