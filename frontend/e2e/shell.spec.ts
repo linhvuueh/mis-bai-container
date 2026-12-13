@@ -1,6 +1,15 @@
 import { readFileSync } from 'node:fs'
 
-import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Route } from '@playwright/test'
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContext,
+  type Locator,
+  type Page,
+  type Request,
+  type Route,
+} from '@playwright/test'
 
 import { frameFor, WIDE_MIN_WIDTH, type Frame } from '../src/features/shell/frame.ts'
 import { E2E_GATE_LANE, LANE_PICKER_PATH } from './gate-lane.ts'
@@ -233,12 +242,29 @@ async function tabOutOfPage(page: Page) {
   throw new Error('Tab 60 lần vẫn chưa ra khỏi trang')
 }
 
-/** D1 (story 2.7) đã nhận lần tải đầu của GET /api/yard/overview (dòng độ mới hiện). Lần tải đầu
- *  không phải poll nên máy chủ gia hạn phiên và gửi lại cookie phiên: test giả "mất cookie" phải
- *  chờ request đó xong rồi mới xóa cookie, không thì cookie quay lại. */
-async function yardOverviewLoaded(page: Page) {
-  // Dòng đầu là của sơ đồ bãi; khối kế hoạch chờ duyệt (story 6.2 phần B) có dòng riêng.
-  await expect(page.locator('[data-slot="freshness"]').first()).toBeVisible()
+/** Theo dõi request API không phải poll (không có `X-MIS-Poll: 1`) của trang; gọi trước `goto`. Máy
+ *  chủ gia hạn phiên và gửi lại cookie phiên ở các request đó (lần tải đầu của D1: sơ đồ bãi, khối
+ *  cần xử lý, làn và cảnh báo), nên test giả "mất cookie" phải chờ chúng xong rồi mới xóa cookie,
+ *  không thì cookie quay lại và C2 đưa thẳng về /bai. Chỉ chờ dòng độ mới đầu tiên thì chưa đủ: khối
+ *  cần xử lý có thể hiện dòng của nó trước khi GET /api/yard/overview trả về. */
+function trackSessionWrites(page: Page) {
+  const pending = new Set<Request>()
+  page.on('request', (request) => {
+    const api = new URL(request.url()).pathname.startsWith('/api/')
+    if (api && request.headers()['x-mis-poll'] !== '1') pending.add(request)
+  })
+  const done = (request: Request) => pending.delete(request)
+  page.on('requestfinished', done)
+  page.on('requestfailed', done)
+  return {
+    /** D1 đã hiện sơ đồ bãi (các khối khác bắt đầu tải cùng lúc) và không còn request nào ở trên chưa xong. */
+    async settled() {
+      // Dòng độ mới của sơ đồ bãi (không phải của khối cần xử lý). Không tìm theo role: lúc dialog cảnh
+      // báo đang mở, getByRole không thấy vùng "Sơ đồ bãi".
+      await expect(page.locator('[data-slot="freshness"]:not([data-slot="attention-panel"] *)')).toBeVisible()
+      await expect.poll(() => pending.size).toBe(0)
+    },
+  }
 }
 
 async function horizontalOverflow(page: Page): Promise<number> {
@@ -1070,9 +1096,10 @@ for (const [label, answer] of [
     await page.route(SESSION_API, (route) =>
       server.failing ? answer(route) : route.fulfill({ json: sessionBody(NEAR_EXPIRY_SECONDS) }),
     )
+    const sessionWrites = trackSessionWrites(page)
     await page.goto('/bai')
     await expect(warningDialog(page)).toBeVisible()
-    await yardOverviewLoaded(page)
+    await sessionWrites.settled()
 
     // Phiên ở máy chủ coi như đã hết (mất cookie), lần hỏi sau lúc hết hạn thì lỗi.
     server.failing = true
@@ -1160,9 +1187,10 @@ test('hết phiên ở /bai: về C2 kèm next và thông điệp, đăng nhập
       ? route.fulfill({ status: 401, json: SESSION_EXPIRED_BODY })
       : route.fulfill({ json: sessionBody(NEAR_EXPIRY_SECONDS) }),
   )
+  const sessionWrites = trackSessionWrites(page)
   await page.goto('/bai')
   await expect(warningDialog(page)).toBeVisible()
-  await yardOverviewLoaded(page)
+  await sessionWrites.settled()
 
   // Không gia hạn; máy chủ kết thúc phiên lúc hết hạn (giả: mất cookie phiên, GET /api/session
   // trả 401 SESSION_EXPIRED). Tua qua lúc hết hạn: bộ theo dõi hỏi máy chủ lần cuối.

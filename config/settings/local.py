@@ -23,6 +23,13 @@ ALLOWED_HOSTS = [
     *env.list("DJANGO_LAN_HOSTS", default=[]),
 ]
 
+# WSGI
+# ------------------------------------------------------------------------------
+# runserver_plus (debugger Werkzeug) bỏ lại kết nối CSDL khi trình duyệt hủy request
+# hoặc view ném lỗi; bản bọc này đóng kết nối như `runserver` của Django (xem
+# config/wsgi_local.py).
+WSGI_APPLICATION = "config.wsgi_local.application"
+
 # EMAIL
 # ------------------------------------------------------------------------------
 # https://docs.djangoproject.com/en/dev/ref/settings/#email-backend
