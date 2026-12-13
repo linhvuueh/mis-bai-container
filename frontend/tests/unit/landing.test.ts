@@ -561,11 +561,12 @@ describe('chữ landing theo UX-DR70', () => {
 
   test('không có AGV, không "STS điều khiển", không eyebrow kiểu "01 / 07" trong chữ hiển thị', () => {
     // Chữ hiển thị: mọi chuỗi của landing.json. Dòng nhật ký của cảnh 4–7 (`sceneN.log`: mốc giờ
-    // "14/11" và số "42/42" là dữ liệu, không phải eyebrow) chỉ miễn luật eyebrow. Bộ đếm "00 / 07"
+    // "14/11" và số "42/42" là dữ liệu, không phải eyebrow) và màn thiết bị mô phỏng của cảnh 1–3
+    // (`sceneN.device.values`: ngày dự kiến "15/11/2026" trên form) chỉ miễn luật eyebrow. Bộ đếm "00 / 07"
     // aria-hidden không nằm trong file dịch.
     const strings: { text: string; log: boolean }[] = []
     const collect = (value: unknown, path: string) => {
-      if (typeof value === 'string') strings.push({ text: value, log: /^scene\d\.log\b/.test(path) })
+      if (typeof value === 'string') strings.push({ text: value, log: /^scene\d\.(log\b|device\.values\b)/.test(path) })
       else if (value && typeof value === 'object') {
         for (const [key, child] of Object.entries(value)) collect(child, path ? `${path}.${key}` : key)
       }

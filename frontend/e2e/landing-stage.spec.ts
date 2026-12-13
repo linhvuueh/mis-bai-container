@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-import { common, landing, NEVER_INTERSECTING, scene } from './landing-shared.ts'
+import { common, horizontalOverflow, landing, NEVER_INTERSECTING, scene } from './landing-shared.ts'
 
 // Story 9.1: landing ở chế độ stage (WebGL phần mềm SwiftShader). Playwright chỉ cho đặt
 // `launchOptions` ở cấp file (đổi launchOptions buộc tạo worker mới), nên các test này tách khỏi
@@ -375,4 +375,134 @@ test('story 9.4: điện thoại 390×844, cảnh 7 vẫn đọc được đủ 
   ] as const) {
     await expect(page.locator(`[data-ha-card="${index}"]`).getByText(body, { exact: true })).toBeAttached()
   }
+})
+
+/* ---------- story 9.2: cảnh 1–3, thiết bị mô phỏng ---------- */
+
+/** Cuộn tới tiến độ F (0..1) của khối cảnh 1–3: F = (scrollY − mốc dính) / (cao khối − cao pin),
+ *  mốc dính = đỉnh khối − top của pin (nav dính). */
+async function scrollFlowTo(page: Page, F: number) {
+  // Biểu thức chuỗi: tsconfig của e2e không có lib DOM.
+  await page.evaluate(`(() => {
+    const block = document.querySelector('[data-flow-block]')
+    const pin = document.querySelector('[data-flow-pin]')
+    const nav = parseFloat(getComputedStyle(pin).top) || 0
+    const top = block.getBoundingClientRect().top + window.scrollY
+    window.scrollTo(0, top - nav + ${F} * (block.offsetHeight - pin.offsetHeight))
+  })()`)
+}
+
+const device = (page: Page, index: 1 | 2 | 3) => page.locator(`figure[data-device="${index}"]`)
+
+test('story 9.2: cảnh 1, bấm "Sai chữ số kiểm tra" thì status đọc lỗi và aria-pressed đổi', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await scrollFlowTo(page, 0.17)
+  await expect(scene(page, 1)).not.toHaveAttribute('inert')
+  const laptop = device(page, 1)
+  await expect(laptop).toHaveAttribute('data-on', 'true')
+  await expect(laptop.locator('figcaption')).toHaveCount(1)
+  await expect(laptop.locator('[aria-hidden="true"]').first()).toBeAttached()
+
+  const group = laptop.getByRole('group', { name: landing.scene1.device.scenariosLabel })
+  const ok = group.getByRole('button', { name: landing.scene1.device.scenarios.ok })
+  const err = group.getByRole('button', { name: landing.scene1.device.scenarios.err })
+  await expect(ok).toHaveAttribute('aria-pressed', 'true')
+  await err.click()
+  await expect(err).toHaveAttribute('aria-pressed', 'true')
+  await expect(ok).toHaveAttribute('aria-pressed', 'false')
+  await expect(laptop.getByRole('status')).toHaveText('Sai chữ số kiểm tra: TCXU 075954 8, chưa gửi được')
+})
+
+test('story 9.2: cảnh 2, ba tình huống ở GATE', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await scrollFlowTo(page, 0.5)
+  await expect(scene(page, 2)).not.toHaveAttribute('inert')
+  const gate = device(page, 2)
+  await expect(gate).toHaveAttribute('data-on', 'true')
+  const group = gate.getByRole('group', { name: landing.scene2.device.scenariosLabel })
+  for (const key of ['seal', 'after', 'ok'] as const) {
+    const button = group.getByRole('button', { name: landing.scene2.device.scenarios[key] })
+    await button.click()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(gate.getByRole('status')).toHaveText(landing.scene2.device.status[key])
+    await expect(gate.locator('[data-gate-state]')).toHaveAttribute('data-gate-state', key)
+  }
+  await group.getByRole('button', { name: landing.scene2.device.scenarios.after }).click()
+  await expect(gate.getByRole('status')).toContainText('F5 – bay 31')
+})
+
+test('story 9.2: cảnh 3 quét theo cuộn, cuối khối đếm 1 ô F5-31-2-3; Reefer đếm 0', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  const sweep = device(page, 3)
+
+  // Đầu cảnh 3 (F = 0,7): lượt quét 1, đếm số ô còn trống.
+  await scrollFlowTo(page, 0.7)
+  await expect(scene(page, 3)).not.toHaveAttribute('inert')
+  await expect(sweep).toHaveAttribute('data-sweep-stage', '1')
+  await expect(sweep.locator('[data-sweep-count]')).toHaveText('691')
+
+  // Cuối khối: lượt cuối, 1 ô MIP chọn, F5-31-2-3.
+  await scrollFlowTo(page, 0.99)
+  await expect(sweep).toHaveAttribute('data-sweep-stage', '9')
+  await expect(sweep.locator('[data-sweep-count]')).toHaveText('1')
+  await expect(sweep.locator('[data-sweep-slot]')).toHaveText('F5-31-2-3')
+  await expect(sweep.getByRole('status')).toContainText("Hàng khô 20': 1 ô MIP chọn, F5-31-2-3")
+
+  const types = sweep.getByRole('group', { name: landing.scene3.device.typesLabel })
+  await types.getByRole('button', { name: landing.scene3.device.types.rf }).click()
+  await expect(types.getByRole('button', { name: landing.scene3.device.types.rf })).toHaveAttribute('aria-pressed', 'true')
+  await expect(sweep.locator('[data-sweep-count]')).toHaveText('0')
+  await expect(sweep.locator('[data-sweep-unit]')).toHaveText(landing.scene3.device.units.rf)
+  // Máy tính: không có nút "Quét lại".
+  await expect(sweep.getByRole('button', { name: landing.scene3.device.replay })).toHaveCount(0)
+})
+
+test('story 9.2: nút bước cuộn tới cảnh đó, section đó hết inert, dòng đếm theo', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await scrollFlowTo(page, 0.02)
+  await expect(scene(page, 1)).not.toHaveAttribute('inert')
+  const steps = page.locator('[data-flow-pin]').getByRole('group', { name: landing.flow.stepsLabel })
+  const third = steps.getByRole('button', { name: landing.scene3.step, exact: true })
+  await third.click()
+  // Cuộn mượt: chờ tới nơi (WebGL phần mềm làm khung hình chậm).
+  await expect(scene(page, 3)).not.toHaveAttribute('inert', { timeout: 15_000 })
+  await expect(scene(page, 1)).toHaveAttribute('inert', '')
+  await expect(third).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('[data-flow-count]')).toHaveText(landing.flow.count.replace('{{n}}', '3'))
+  await expect(page.locator('[data-flow-pin]')).not.toHaveAttribute('aria-hidden')
+
+  const second = steps.getByRole('button', { name: landing.scene2.step, exact: true })
+  await second.click()
+  await expect(scene(page, 2)).not.toHaveAttribute('inert', { timeout: 15_000 })
+  await expect(device(page, 2)).toHaveAttribute('data-on', 'true')
+  await expect(page.locator('figure[data-device][data-on]')).toHaveCount(1)
+})
+
+test('story 9.2: điện thoại 390×844, thiết bị dưới chữ, cảnh 3 tự quét và có "Quét lại"', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
+  await expect(page.locator('[data-flow-pin]')).toHaveCount(0)
+  for (const index of [1, 2, 3] as const) {
+    await expect(scene(page, index).locator(`figure[data-device="${index}"] figcaption`)).toHaveCount(1)
+  }
+  const sweep = device(page, 3)
+  await sweep.locator('svg').scrollIntoViewIfNeeded()
+  const replay = sweep.getByRole('button', { name: landing.scene3.device.replay })
+  await expect(replay).toBeVisible()
+  // 9 lượt × 600ms.
+  await expect(sweep.locator('[data-sweep-count]')).toHaveText('1', { timeout: 10_000 })
+  await expect(sweep.locator('[data-sweep-slot]')).toHaveText('F5-31-2-3')
+  await replay.click()
+  await expect(sweep).toHaveAttribute('data-sweep-stage', /^[0-8]$/)
+  await expect(sweep.locator('[data-sweep-count]')).toHaveText('1', { timeout: 10_000 })
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0)
 })

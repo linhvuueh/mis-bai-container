@@ -11,6 +11,10 @@
   "steps": {
     "label": "Các cảnh"
   },
+  "flow": {
+    "count": "Bước {{n}} / 3",
+    "stepsLabel": "Các bước"
+  },
   "scene0": {
     "step": "Bãi",
     "title": "QUẢN LÝ VÀ ĐIỀU PHỐI KHAI THÁC CẢNG",
@@ -46,17 +50,155 @@
   "scene1": {
     "step": "Đăng ký trước",
     "title": "Đăng ký trước khi xe chạy",
-    "body": "Doanh nghiệp vận tải nhập số container, booking và VGM (khối lượng toàn bộ đã xác minh của container) trên cổng khách hàng. Sai chữ số kiểm tra thì hệ thống báo ngay tại bàn, không đợi xe tới cổng mới phát hiện."
+    "body": "Doanh nghiệp vận tải nhập số container, booking và VGM (khối lượng toàn bộ đã xác minh của container) trên cổng khách hàng. Sai chữ số kiểm tra thì hệ thống báo ngay tại bàn, không đợi xe tới cổng mới phát hiện.",
+    "device": {
+      "caption": "Mô phỏng cổng khách hàng trên laptop: màn Hạ hàng xuất có số container, booking, tờ khai, VGM, chuyến tàu và ngày dự kiến. Chọn một tình huống để xem hệ thống kiểm chữ số kiểm tra của số container.",
+      "bar": "Cổng khách hàng · Hạ hàng xuất",
+      "nav": [
+        "Giao dịch",
+        "Lượt xe"
+      ],
+      "heading": "Hạ hàng xuất",
+      "approved": "Đã duyệt · mã lượt",
+      "visit": "LX-0457",
+      "notSent": "Chưa gửi được",
+      "fields": {
+        "container": "Số container",
+        "booking": "Booking",
+        "declaration": "Tờ khai",
+        "vgm": "VGM",
+        "voyage": "Chuyến tàu",
+        "date": "Ngày dự kiến"
+      },
+      "values": {
+        "booking": "BKG2611-0457",
+        "declaration": "306 1234 5678",
+        "vgm": "24.600 kg",
+        "vgmHint": "Không vượt 30.480 kg",
+        "voyage": "Sông Hậu · 2611W",
+        "date": "15/11/2026"
+      },
+      "hint": {
+        "ok": "Đúng chữ số kiểm tra",
+        "err": "Sai chữ số kiểm tra. Kiểm tra lại 4 chữ cái và 7 chữ số."
+      },
+      "note": {
+        "ok": "GATE đã duyệt. Gửi mã lượt cho tài xế.",
+        "err": "Sửa số container rồi gửi lại."
+      },
+      "send": "Gửi đăng ký",
+      "scenariosLabel": "Thử tình huống ở cổng khách hàng",
+      "scenarios": {
+        "ok": "Nhập đúng",
+        "err": "Sai chữ số kiểm tra"
+      },
+      "status": {
+        "ok": "Nhập đúng: {{container}}, đúng chữ số kiểm tra, đã duyệt với mã lượt LX-0457",
+        "err": "Sai chữ số kiểm tra: {{container}}, chưa gửi được"
+      }
+    }
   },
   "scene2": {
     "step": "Qua cổng",
     "title": "Tới cổng, đối chiếu xong là vào",
-    "body": "Nhân viên cổng (GATE) nhập mã lượt, đối chiếu số container và seal, chụp ảnh container. Seal lệch hồ sơ thì màn hình cảnh báo, gỡ phải ghi lý do. Xác nhận gate-in (cho xe vào cổng) xong, màn hình hiện ngay block và bay để báo tài xế."
+    "body": "Nhân viên cổng (GATE) nhập mã lượt, đối chiếu số container và seal, chụp ảnh container. Seal lệch hồ sơ thì màn hình cảnh báo, gỡ phải ghi lý do. Xác nhận gate-in (cho xe vào cổng) xong, màn hình hiện ngay block và bay để báo tài xế.",
+    "device": {
+      "caption": "Mô phỏng màn GATE trên điện thoại ở làn IN 3: nhập mã lượt LX-0457, đối chiếu số container, seal, biển số và ảnh container, rồi xác nhận gate-in. Chọn một tình huống để xem màn hình đổi theo.",
+      "lane": "Làn IN 3",
+      "task": "Hạ hàng xuất",
+      "visit": "LX-0457",
+      "rows": {
+        "container": "Container",
+        "seal": "Seal",
+        "plate": "Biển số",
+        "photos": "Ảnh container"
+      },
+      "values": {
+        "container": "TCXU 075954 3",
+        "seal": "VN 88412",
+        "plate": "51C-123.45",
+        "photos": "Đã chụp 2 ảnh"
+      },
+      "match": "Khớp",
+      "mismatch": "Lệch",
+      "done": "Xong",
+      "warn": "Sai seal: hồ sơ ghi VN 88421. Gỡ cảnh báo phải ghi lý do.",
+      "confirm": "Xác nhận gate-in",
+      "after": {
+        "lead": "Báo tài xế chạy vào",
+        "target": "F5 – bay 31",
+        "note": "Lệnh hạ bãi đã tới cabin RTG-07",
+        "next": "Lượt xe tiếp theo"
+      },
+      "scenariosLabel": "Thử tình huống ở cổng",
+      "scenarios": {
+        "ok": "Hồ sơ khớp",
+        "seal": "Sai seal",
+        "after": "Sau gate-in"
+      },
+      "status": {
+        "ok": "Hồ sơ khớp: container TCXU 075954 3 và seal VN 88412 khớp hồ sơ, sẵn sàng xác nhận gate-in",
+        "seal": "Sai seal: hồ sơ ghi VN 88421, seal lệch, chưa xác nhận gate-in được",
+        "after": "Sau gate-in: báo tài xế vào F5 – bay 31, lệnh hạ bãi đã tới cabin RTG-07"
+      }
+    }
   },
   "scene3": {
     "step": "Chọn ô",
     "title": "Ô nào cũng phải qua tám ràng buộc",
-    "body": "Trước khi gợi ý một ô, hệ thống kiểm đủ tám ràng buộc cứng. Reefer (container lạnh) cần ổ cắm điện, DG (hàng nguy hiểm) chỉ vào khu DG, không ô nào nhận container lơ lửng. Ô nào trượt một ràng buộc thì bị loại, kèm mã lý do."
+    "body": "Trước khi gợi ý một ô, hệ thống kiểm đủ tám ràng buộc cứng. Reefer (container lạnh) cần ổ cắm điện, DG (hàng nguy hiểm) chỉ vào khu DG, không ô nào nhận container lơ lửng. Ô nào trượt một ràng buộc thì bị loại, kèm mã lý do.",
+    "device": {
+      "caption": "Mô phỏng bộ lọc ô: cả block F5 (75 bay × 6 row, nhìn từ trên) lần lượt qua tám ràng buộc cứng, số ô còn lại giảm từ 1.800 xuống 1 ô MIP chọn. Mặt cắt bay 31 cho thấy ô nào đã có container, ô nào đặt được, và kết quả từng ràng buộc của ô đang xem. Chọn loại container để xem ô nào đặt được.",
+      "block": "F5 · khu hàng xuất",
+      "units": {
+        "block": "ô trong block",
+        "free": "ô còn trống",
+        "tops": "ô ngay trên đỉnh chồng",
+        "zone": "ô đúng loại khu",
+        "pass": "ô qua đủ ràng buộc",
+        "mip": "ô MIP chọn",
+        "rf": "ô ở F5 · reefer chỉ ở H11–H12",
+        "dg": "ô ở F5 · DG chỉ ở khu DG"
+      },
+      "axis": {
+        "first": "bay 1",
+        "focus": "bay 31",
+        "last": "bay 75"
+      },
+      "zoom": "Bay 31 · nhìn từ làn xe",
+      "legend": {
+        "ok": "Đặt được",
+        "no": "Không đặt được",
+        "full": "Đã có container"
+      },
+      "source": {
+        "unscanned": "chưa quét",
+        "checking": "đang kiểm ràng buộc {{n}}/8",
+        "occupied": "ô đã có container",
+        "blocked": "không đặt được",
+        "mip": "nguồn: MIP",
+        "manual": "nguồn: thủ công"
+      },
+      "constraints": [
+        "Một ô, một container",
+        "Không lơ lửng",
+        "Không vượt 4 tier",
+        "Đúng loại khu",
+        "Reefer: khu có ổ cắm",
+        "DG: chỉ ở khu DG",
+        "DG khác lớp không chồng, không kề",
+        "VGM không vượt 30.480 kg"
+      ],
+      "constraint": "{{n}}. {{name}}",
+      "typesLabel": "Loại container",
+      "types": {
+        "gp": "Hàng khô 20'",
+        "rf": "Reefer",
+        "dg": "DG lớp 3"
+      },
+      "replay": "Quét lại",
+      "status": "{{type}}: {{n}} {{unit}}, {{slot}}, {{source}}"
+    }
   },
   "scene4": {
     "step": "Hạ bãi",

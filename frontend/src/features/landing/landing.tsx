@@ -12,6 +12,8 @@ import { useForceLightTheme } from '@/lib/theme'
 import { cn } from '@/lib/utils'
 
 import { EntryBlock } from './entry-block'
+import { FlowStackedScenes, FlowStageBlock } from './flow-block'
+import { flowF } from './flow-model.ts'
 import { FINAL_FRAME_HEIGHT, FINAL_FRAME_WIDTH, FINAL_FRAMES } from './final-frames.ts'
 import { HaStageCard, HaStaticCard } from './ha-cards'
 import { createHaStore, useHaValue, type HaStore } from './ha-store.ts'
@@ -19,12 +21,11 @@ import { followInPageLink } from './in-page-link.ts'
 import { LandingFooter } from './landing-footer'
 import { LandingNav } from './landing-nav'
 import { CARD, HA_SECTION_CLASS, LANDING_WIDE_QUERY, PAGE, SCROLL_MARGIN } from './layout.ts'
-import { DeviceSlot, FinalFrameSlot, SceneSection, SceneTitle } from './scene'
+import { FinalFrameSlot, SceneSection, SceneTitle } from './scene'
 import { SceneStoreContext } from './scene-progress.ts'
 import { createSceneStore } from './scene-store.ts'
 import {
   deepLinkTarget,
-  DEVICE_SCENES,
   ENTRY_ID,
   FINAL_FRAME_SCENES,
   PORT_CARD_ID,
@@ -57,8 +58,13 @@ type StageStatus = 'loading' | 'ready' | 'failed'
 //   Cảnh chưa tới hoặc đã qua đặt `inert`; danh sách bước cho người dùng bàn phím.
 // - `no-stage` (bản tĩnh): mỗi cảnh một section, độ dài cuộn bình thường, không sticky, không ảnh
 //   sân khấu, không cảnh nào `inert`.
-// Các section cảnh liền nhau (khoảng cách nằm trong đệm của section). 9.2 và 9.4 cắm vào
-// DeviceSlot, FinalFrameSlot.
+// Các section cảnh liền nhau (khoảng cách nằm trong đệm của section). 9.4 cắm ảnh khung cuối vào
+// FinalFrameSlot.
+//
+// Cảnh 1–3 (story 9.2, flow-block.tsx) như khối `#quy-trinh` của mockup: ở chế độ `stage` từ 900px
+// một pin dính (dòng đếm, nút bước) rồi ba section 126.67/76.66/126.67svh, chữ và thiết bị của mỗi
+// cảnh nằm trong section của nó nhưng đứng cùng chỗ trong pin và mờ chéo; cảnh 3 quét theo F của
+// khối. Điện thoại và bản tĩnh: section xếp chồng, thiết bị dưới chữ, cảnh 3 tự quét.
 //
 // Cảnh 0 ở chế độ `stage` (story 9.3) theo bố cục ghim của mockup `.working/scene0`: một pin dính
 // dưới nav chứa canvas 3D và HUD (`aria-hidden`, tải lazy, xem Scene0Pin), chữ hero nằm thẳng trên
@@ -84,6 +90,12 @@ export default function Landing() {
   const [haStore] = useState(createHaStore)
   const [scene0Host, setScene0Host] = useState<HTMLDivElement | null>(null)
   const [haHost, setHaHost] = useState<HTMLDivElement | null>(null)
+  // Khối cảnh 1–3 (story 9.2): pin dính chỉ có ở chế độ `stage` từ 900px; F của khối vào store riêng.
+  const wide = useMediaQuery(LANDING_WIDE_QUERY)
+  const flowPinned = stage && wide
+  const flowBlock = useRef<HTMLDivElement>(null)
+  const [flowPin, setFlowPin] = useState<HTMLDivElement | null>(null)
+  const [flowStore] = useState(createHaStore)
   // Trạng thái renderer theo chế độ: đổi chế độ (bật/tắt giảm chuyển động) thì về `loading`.
   const [status, setStatus] = useState<StageStatus>('loading')
   const [statusMode, setStatusMode] = useState(mode)
@@ -117,7 +129,14 @@ export default function Landing() {
       const top = block.getBoundingClientRect().top + window.scrollY
       haStore.set(haQ(window.scrollY, top - nav, block.offsetHeight, pin.clientHeight))
     }
-  }, [stage, store, haStore, haHost])
+    // F của khối cảnh 1–3 (như `onScroll` của mockup): lượt quét cảnh 3 theo thanh cuộn.
+    const flow = flowBlock.current
+    if (flow && flowPin) {
+      const nav = parseFloat(getComputedStyle(flowPin).top) || 0
+      const top = flow.getBoundingClientRect().top + window.scrollY
+      flowStore.set(flowF(window.scrollY, top - nav, flow.offsetHeight, flowPin.clientHeight))
+    }
+  }, [stage, store, haStore, haHost, flowStore, flowPin])
 
   // Đọc tiến độ sau mỗi khung cuộn (gộp bằng requestAnimationFrame), khi đổi cỡ cửa sổ và khi section
   // đổi chiều cao. Chỉ đọc vị trí cuộn: không preventDefault, không scroll-snap.
@@ -308,25 +327,20 @@ export default function Landing() {
               </SceneSection>
             )}
 
-            {/* Cảnh 1–3: thẻ chữ trong card-top-arc, chỗ trống cho thiết bị mô phỏng (9.2). */}
-            <div className="rounded-t-3xl bg-panel landing:rounded-t-arc">
-              <div className={PAGE}>
-                {DEVICE_SCENES.map((index) => (
-                  <SceneSection
-                    key={index}
-                    index={index}
-                    mode={mode}
-                    className={cn('grid gap-8 py-16 landing:grid-cols-2 landing:py-20', stage && 'min-h-[140svh] content-start')}
-                  >
-                    <div className={cn('min-w-0', stage && 'sticky top-24 self-start landing:top-32')}>
-                      <SceneTitle index={index}>{titles[index]}</SceneTitle>
-                      <p className="mt-6 max-w-[38rem] lead text-slate">{bodies[index]}</p>
-                    </div>
-                    <DeviceSlot scene={index} />
-                  </SceneSection>
-                ))}
-              </div>
-            </div>
+            {/* Cảnh 1–3: thiết bị mô phỏng trong card-top-arc (story 9.2, flow-block.tsx). */}
+            {flowPinned ? (
+              <FlowStageBlock
+                titles={titles}
+                bodies={bodies}
+                steps={steps}
+                blockRef={flowBlock}
+                pin={flowPin}
+                onPin={setFlowPin}
+                store={flowStore}
+              />
+            ) : (
+              <FlowStackedScenes titles={titles} bodies={bodies} mode={mode} />
+            )}
 
             {/* Cảnh 4–7: hạ bãi, bị giữ, xếp tàu, nhật ký. DOM theo thứ tự 4 → 7. */}
             {stage ? (

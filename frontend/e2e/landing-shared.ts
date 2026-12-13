@@ -24,7 +24,29 @@ export const landing = JSON.parse(readFileSync(new URL('../src/i18n/vi/landing.j
   }
   steps: { label: string }
   scene0: { title: string; primary: string; secondary: string }
-  scene1: { title: string }
+  flow: { count: string; stepsLabel: string }
+  scene1: {
+    title: string
+    step: string
+    device: {
+      scenariosLabel: string
+      scenarios: Record<'ok' | 'err', string>
+      status: Record<'ok' | 'err', string>
+    }
+  }
+  scene2: {
+    step: string
+    device: {
+      scenariosLabel: string
+      scenarios: Record<'ok' | 'seal' | 'after', string>
+      status: Record<'ok' | 'seal' | 'after', string>
+    }
+  }
+  scene3: {
+    title: string
+    step: string
+    device: { typesLabel: string; types: Record<'gp' | 'rf' | 'dg', string>; replay: string; units: Record<string, string> }
+  }
   scene4: { body: string; cabin: { completed: string } }
   scene5: { body: string }
   scene6: { body: string; plan: { approved: string } }

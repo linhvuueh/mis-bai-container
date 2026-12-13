@@ -76,9 +76,3 @@ export function FinalFrameSlot({ scene }: { scene: number }) {
     />
   )
 }
-
-/** Chỗ thiết bị mô phỏng của cảnh 1–3 trong `card-top-arc` (DEVICE_SCENES). Story 9.2 lắp
- *  `<figure>`; 9.1 để trống. */
-export function DeviceSlot({ scene }: { scene: number }) {
-  return <div data-device-slot={scene} aria-hidden="true" className="hidden min-h-96 landing:block" />
-}

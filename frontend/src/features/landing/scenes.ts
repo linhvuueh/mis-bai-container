@@ -31,7 +31,7 @@ export const NAV_ITEMS = [
   { id: 'nhat-ky', key: 'nhatKy' },
 ] as const
 
-/** Cảnh 1–3: thẻ chữ trong `card-top-arc`, chỗ trống cho thiết bị mô phỏng của story 9.2. */
+/** Cảnh 1–3: thẻ chữ và thiết bị mô phỏng (story 9.2, flow-block.tsx) trong `card-top-arc`. */
 export const DEVICE_SCENES: readonly number[] = [1, 2, 3]
 
 /** Cảnh có ảnh khung cuối ở bản tĩnh `.no-stage` (story 9.4 điền ảnh). */

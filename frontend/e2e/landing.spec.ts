@@ -148,3 +148,45 @@ for (const viewport of [
     else await expect(pill).toBeVisible()
   })
 }
+
+test('story 9.2: bản tĩnh no-stage, ba thiết bị cảnh 1–3 là figure có nút bấm được, cảnh 3 quét xong ngay', async ({
+  page,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'no-stage')
+  await expect(page.locator('[data-flow-block]')).toHaveCount(0)
+
+  const figures = page.locator('figure[data-device]')
+  await expect(figures).toHaveCount(3)
+  for (const figure of await figures.all()) {
+    await expect(figure.locator('figcaption')).toHaveCount(1)
+    await expect(figure.getByRole('status')).toHaveCount(1)
+    await expect(figure.getByRole('group').getByRole('button').first()).toHaveAttribute('aria-pressed', 'true')
+  }
+
+  const laptop = page.locator('figure[data-device="1"]')
+  const err = laptop.getByRole('button', { name: landing.scene1.device.scenarios.err })
+  await err.click()
+  await expect(err).toHaveAttribute('aria-pressed', 'true')
+  await expect(laptop.getByRole('status')).toHaveText('Sai chữ số kiểm tra: TCXU 075954 8, chưa gửi được')
+
+  const gate = page.locator('figure[data-device="2"]')
+  await gate.getByRole('button', { name: landing.scene2.device.scenarios.after }).click()
+  await expect(gate.getByRole('status')).toHaveText(landing.scene2.device.status.after)
+
+  // Giảm chuyển động: quét tức thì tới lượt cuối; có nút "Quét lại".
+  const sweep = page.locator('figure[data-device="3"]')
+  await sweep.scrollIntoViewIfNeeded()
+  await expect(sweep).toHaveAttribute('data-sweep-stage', '9')
+  await expect(sweep.locator('[data-sweep-count]')).toHaveText('1')
+  await expect(sweep.getByRole('button', { name: landing.scene3.device.replay })).toBeVisible()
+  // Bấm một ô mặt cắt: lượt cuối, chọn ô đó.
+  await sweep.locator('[data-cell="6-1"]').click()
+  await expect(sweep).toHaveAttribute('data-sweep-stage', '9')
+  await expect(sweep.locator('[data-sweep-slot]')).toHaveText('F5-31-6-1')
+  await sweep.getByRole('button', { name: landing.scene3.device.types.dg }).click()
+  await expect(sweep.locator('[data-sweep-count]')).toHaveText('0')
+  await expect(sweep.locator('[data-sweep-unit]')).toHaveText(landing.scene3.device.units.dg)
+})
