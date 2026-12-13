@@ -477,7 +477,7 @@ export function SweepDevice({ className, on, mode }: DeviceProps & { mode: Sweep
             <span data-sweep-unit>{t(`scene3.device.units.${unit}`)}</span>
           </span>
         </div>
-        <svg ref={strip} viewBox="0 0 750 120" className="block h-auto w-full">
+        <svg ref={strip} data-sweep-strip viewBox="0 0 750 120" className="block h-auto w-full">
           <defs>
             <pattern id={hatchId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
               <rect width="6" height="6" fill="#ececea" />

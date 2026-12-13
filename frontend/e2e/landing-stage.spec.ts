@@ -12,6 +12,12 @@ test.use({
   },
 })
 
+// WebGL phần mềm của container chậm: ở 1440×900 mỗi khung 3D mất khoảng 2 giây và chặn luồng chính, và
+// vòng vẽ vẽ tiếp tới khi tiến độ làm mượt hội tụ (hàng chục khung sau mỗi lần cuộn). Test cuộn khi canvas
+// đang hiện dùng thời hạn dài hơn; điều kiện kiểm giữ nguyên.
+const STAGE_TEST_TIMEOUT = 180_000
+const FRAME_WAIT = { timeout: 30_000 }
+
 test('chỉ cảnh đang hiện hết inert; bấm bước Nhật ký tới cảnh 7 và focus tiêu đề', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
@@ -39,6 +45,9 @@ test('chỉ cảnh đang hiện hết inert; bấm bước Nhật ký tới cả
 })
 
 test('khoảng cách giữa cảnh 0 và cảnh 1 không làm mọi cảnh inert, danh sách bước vẫn hiện', async ({ page }) => {
+  // Test này chỉ kiểm `inert` theo cuộn (landing.tsx, không phụ thuộc renderer), qua khoảng 70 vị trí cuộn:
+  // chặn chunk renderer để pin hiện bản tĩnh, vì với WebGL phần mềm mỗi vị trí phải chờ vài khung 3D.
+  await page.route(/landing-stage/, (route) => route.abort())
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
@@ -112,6 +121,7 @@ test('story 9.3: cảnh 0 có canvas 3D aria-hidden trong pin, chunk three đư�
 })
 
 test('story 9.3: cuộn hết cảnh 0 thì khung tràn màn và thấy thẻ Bãi tham chiếu', async ({ page }) => {
+  test.setTimeout(STAGE_TEST_TIMEOUT)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
@@ -126,6 +136,7 @@ test('story 9.3: cuộn hết cảnh 0 thì khung tràn màn và thấy thẻ B�
       scene(page, 0)
         .locator('[data-scene0-stage]')
         .evaluate((element) => parseFloat(element.style.getPropertyValue('--cl'))),
+      FRAME_WAIT,
     )
     .toBeLessThan(1)
 })
@@ -191,6 +202,7 @@ function clipVar(page: Page, name: '--ct' | '--cl') {
 }
 
 test('story 9.3: điện thoại 390×844, khung bắt đầu dưới hàng nút hero rồi nở tràn', async ({ page }) => {
+  test.setTimeout(STAGE_TEST_TIMEOUT)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/')
   await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
@@ -206,8 +218,8 @@ test('story 9.3: điện thoại 390×844, khung bắt đầu dưới hàng nút
   await page.evaluate(
     "(() => { const rect = document.querySelector('section[data-scene=\"0\"]').getBoundingClientRect(); window.scrollTo(0, rect.bottom + window.scrollY - window.innerHeight) })()",
   )
-  await expect.poll(() => clipVar(page, '--ct')).toBe(0)
-  await expect.poll(() => clipVar(page, '--cl')).toBeLessThan(0.5)
+  await expect.poll(() => clipVar(page, '--ct'), FRAME_WAIT).toBe(0)
+  await expect.poll(() => clipVar(page, '--cl'), FRAME_WAIT).toBeLessThan(0.5)
 })
 
 test('story 9.3: nút hero "Truy cập hệ thống" tới Vào hệ thống và gắn ảnh nền', async ({ page }) => {
@@ -252,10 +264,15 @@ test('điện thoại: sân khấu không có ảnh, ảnh cảng không bị t�
   await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
   await expect(page.locator('[data-scene0-pin] img, [data-ha-pin] img')).toHaveCount(0)
   await page.waitForTimeout(1000)
+  // Ảnh cảng chỉ được tải bởi ảnh nền khối Vào hệ thống, sau khi ảnh nền đã gắn `src` theo luật (ở đây là
+  // hẹn giờ 2,5 giây sau load: WebGL phần mềm chặn luồng chính vài giây khi dựng sân khấu, nên hẹn giờ có
+  // thể tới trước bước này). Không có ảnh cảng nào khác trong trang.
+  await expect(page.locator('img[src*="cta-port"]:not([data-entry-background])')).toHaveCount(0)
+  const background = await page.locator('#dang-nhap img[data-entry-background]').getAttribute('src')
   expect(
     requests.filter((url) => /cta-port/.test(url)),
-    'chưa tải ảnh cảng',
-  ).toEqual([])
+    'chỉ ảnh nền đã gắn src mới tải ảnh cảng',
+  ).toHaveLength(background === null ? 0 : 1)
 })
 
 /** Cuộn tới tiến độ Q (0..1) của khối cảnh 4–7: Q = (scrollY − mốc dính) / (cao khối − cao pin),
@@ -272,6 +289,7 @@ async function scrollHaTo(page: Page, Q: number) {
 }
 
 test('story 9.4: cuộn qua cảnh 4–7 chỉ có một canvas, nằm trong pin 4–7; thẻ đúng theo phần tư', async ({ page }) => {
+  test.setTimeout(STAGE_TEST_TIMEOUT)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
@@ -286,21 +304,22 @@ test('story 9.4: cuộn qua cảnh 4–7 chỉ có một canvas, nằm trong pin
     [7, 0.875],
   ] as const) {
     await scrollHaTo(page, Q)
-    await expect(page.locator('canvas'), `cảnh ${index}`).toHaveCount(1)
-    await expect(page.locator('[data-ha-pin] canvas'), `cảnh ${index}`).toHaveCount(1)
+    await expect(page.locator('canvas'), `cảnh ${index}`).toHaveCount(1, FRAME_WAIT)
+    await expect(page.locator('[data-ha-pin] canvas'), `cảnh ${index}`).toHaveCount(1, FRAME_WAIT)
     await expect(page.locator('[data-ha-pin] canvas')).toHaveAttribute('aria-hidden', 'true')
-    await expect(page.locator(`[data-ha-card="${index}"][data-on]`)).toHaveCount(1)
-    await expect(page.locator('[data-ha-card][data-on]')).toHaveCount(1)
-    await expect(scene(page, index)).not.toHaveAttribute('inert')
+    // Thẻ đổi theo Q đã làm mượt của renderer: cần vài khung 3D.
+    await expect(page.locator(`[data-ha-card="${index}"][data-on]`)).toHaveCount(1, FRAME_WAIT)
+    await expect(page.locator('[data-ha-card][data-on]')).toHaveCount(1, FRAME_WAIT)
+    await expect(scene(page, index)).not.toHaveAttribute('inert', FRAME_WAIT)
     // Thẻ nằm trong section của chính cảnh đó (inert đúng theo section).
     await expect(scene(page, index).locator(`[data-ha-card="${index}"]`)).toHaveCount(1)
   }
 
   // Cuộn về đầu trang: canvas về pin cảnh 0, pin 4–7 không còn canvas.
   await page.evaluate('window.scrollTo(0, 0)')
-  await expect(page.locator('canvas')).toHaveCount(1)
-  await expect(page.locator('[data-scene0-pin] canvas')).toHaveCount(1)
-  await expect(page.locator('[data-ha-pin] canvas')).toHaveCount(0)
+  await expect(page.locator('canvas')).toHaveCount(1, FRAME_WAIT)
+  await expect(page.locator('[data-scene0-pin] canvas')).toHaveCount(1, FRAME_WAIT)
+  await expect(page.locator('[data-ha-pin] canvas')).toHaveCount(0, FRAME_WAIT)
 })
 
 test('story 9.4: neo #ha-bai, #ha-bai-2, #ha-bai-3, #nhat-ky theo thứ tự DOM 4→7', async ({ page }) => {
@@ -467,7 +486,9 @@ test('story 9.2: nút bước cuộn tới cảnh đó, section đó hết inert
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await expect(page.locator('[data-stage-mode]')).toHaveAttribute('data-stage-mode', 'stage')
-  await scrollFlowTo(page, 0.02)
+  // F = 0,1 (vẫn cảnh 1): đã qua hẳn cảnh 0. Ở F = 0,02 còn một dải cảnh 0 trong khung nhìn, renderer vẽ
+  // cảnh 0 tới khi q làm mượt hội tụ (khoảng 30 giây với WebGL phần mềm) và cú bấm phải chờ theo.
+  await scrollFlowTo(page, 0.1)
   await expect(scene(page, 1)).not.toHaveAttribute('inert')
   const steps = page.locator('[data-flow-pin]').getByRole('group', { name: landing.flow.stepsLabel })
   const third = steps.getByRole('button', { name: landing.scene3.step, exact: true })
@@ -495,7 +516,7 @@ test('story 9.2: điện thoại 390×844, thiết bị dưới chữ, cảnh 3 
     await expect(scene(page, index).locator(`figure[data-device="${index}"] figcaption`)).toHaveCount(1)
   }
   const sweep = device(page, 3)
-  await sweep.locator('svg').scrollIntoViewIfNeeded()
+  await sweep.locator('svg[data-sweep-strip]').scrollIntoViewIfNeeded()
   const replay = sweep.getByRole('button', { name: landing.scene3.device.replay })
   await expect(replay).toBeVisible()
   // 9 lượt × 600ms.

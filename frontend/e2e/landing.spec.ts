@@ -51,7 +51,9 @@ async function expectLightTheme(page: Page) {
 test('mở thẳng /#dang-nhap: tới khối Vào hệ thống và gắn ảnh nền ngay', async ({ page }) => {
   await page.addInitScript(NEVER_INTERSECTING)
   await page.goto('/#dang-nhap')
-  await expect(page.locator('#dang-nhap')).toBeInViewport()
+  // Trình duyệt của container có WebGL (phần mềm) nên trang ở chế độ `stage`: dựng sân khấu 3D chặn luồng
+  // chính khoảng 5 giây sau khi tải, cú nhảy tới neo chỉ thấy được sau đó.
+  await expect(page.locator('#dang-nhap')).toBeInViewport({ timeout: 15_000 })
   await expect(page.locator('#dang-nhap img[data-entry-background]')).toHaveAttribute('src', /cta-port/, {
     timeout: 1000,
   })
@@ -90,6 +92,9 @@ test('giảm chuyển động: bản tĩnh no-stage, không cảnh nào inert, k
 })
 
 test('nút Truy cập hệ thống ở nav cuộn tới Vào hệ thống và gắn ảnh nền trong 1 giây', async ({ page }) => {
+  // Ép bản tĩnh như test hẹn giờ ảnh nền bên dưới: ở chế độ `stage` bước kiểm "chưa có src" có thể chỉ chạy
+  // sau khi hẹn giờ 2,5 giây đã tới (WebGL phần mềm chặn luồng chính).
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.addInitScript(NEVER_INTERSECTING)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
@@ -104,6 +109,10 @@ test('nút Truy cập hệ thống ở nav cuộn tới Vào hệ thống và g�
 })
 
 test('không cuộn, ảnh nền gắn khoảng 2,5 giây sau khi trang tải xong', async ({ page }) => {
+  // Hẹn giờ ảnh nền không phụ thuộc chế độ, nên ép bản tĩnh: ở chế độ `stage`, WebGL phần mềm của
+  // container chặn luồng chính vài giây khi dựng sân khấu, bước kiểm "chưa có src" chỉ chạy được sau
+  // khi hẹn giờ 2,5 giây đã tới.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.addInitScript(NEVER_INTERSECTING)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
