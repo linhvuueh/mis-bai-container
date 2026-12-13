@@ -331,8 +331,8 @@
   }
 }
 
-/* h1 cảnh 0: như display nhưng trần nhỏ hơn từ 900px, để tiêu đề hai vế "Điều phối thông minh, kiểm soát
-   toàn diện." nằm gọn hai dòng và nút vẫn trong màn đầu ở 1280–1440px. */
+/* h1 cảnh 0: như display nhưng trần nhỏ hơn từ 900px, để tiêu đề in hoa "QUẢN LÝ VÀ ĐIỀU PHỐI KHAI THÁC
+   CẢNG" nằm gọn hai dòng và nút vẫn trong màn đầu ở 1280–1440px. */
 @utility display-hero {
   font-family: var(--font-display);
   font-size: clamp(44px, 12.5vw, 72px);

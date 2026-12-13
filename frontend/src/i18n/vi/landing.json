@@ -13,8 +13,8 @@
   },
   "scene0": {
     "step": "Bãi",
-    "title": "Điều phối thông minh, kiểm soát toàn diện.",
-    "subline": "Quản lý tập trung hoạt động cổng và bãi container; kiểm tra điều kiện nghiệp vụ, hỗ trợ phân bổ vị trí lưu bãi và điều phối tác nghiệp. Các quyết định phê duyệt và hoạt động thực hiện được ghi nhận, phục vụ kiểm soát và truy xuất.",
+    "title": "QUẢN LÝ VÀ ĐIỀU PHỐI KHAI THÁC CẢNG",
+    "subline": "Điều phối thông minh, kiểm soát toàn diện.",
     "primary": "Truy cập hệ thống",
     "secondary": "Khám phá quy trình xuất container",
     "port": {
