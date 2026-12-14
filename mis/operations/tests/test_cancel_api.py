@@ -21,7 +21,9 @@ from mis.common.roles import Role
 from mis.identity.tests.factories import UserFactory
 from mis.operations.models import OrderDependency
 from mis.operations.models import WorkOrder
+from mis.operations.rules.work_order import CANCEL_GATED_IN
 from mis.operations.rules.work_order import DependencyCause
+from mis.operations.rules.work_order import OrderOrigin
 from mis.operations.tests.helpers import freeze
 from mis.operations.tests.incidents import NOW
 from mis.operations.tests.incidents import client_of
@@ -218,3 +220,36 @@ def test_io_other_roles_are_denied(chain, role):
     refused(cancel(client_of(role), first), ErrorCode.PERMISSION_DENIED)
 
     assert written() == before
+
+
+# ---------------------------------------------------------------------------
+# Retro Epic 5 A2: lệnh cổng của xe đã vào cổng không hủy được.
+# ---------------------------------------------------------------------------
+
+
+def as_gate_order(order: WorkOrderView, *, gated_in: bool) -> WorkOrderView:
+    """Đổi lệnh thử thành lệnh cổng (`origin=GATE`), đã vào cổng hay chưa."""
+    WorkOrder.objects.filter(pk=order.id).update(
+        origin=OrderOrigin.GATE.value,
+        gated_in_at=NOW if gated_in else None,
+    )
+    return view(order.id)
+
+
+def test_io_a_gated_in_gate_order_is_not_cancelled(admin, chain):
+    first = as_gate_order(chain[0], gated_in=True)
+    before = written()
+
+    body = refused(cancel(admin, first), ErrorCode.INVALID_TRANSITION)
+
+    assert body["message"] == CANCEL_GATED_IN
+    assert written() == before
+
+
+def test_a_gate_order_not_gated_in_yet_is_cancelled(admin, chain):
+    first = as_gate_order(chain[0], gated_in=False)
+
+    body = ok(cancel(admin, first))
+
+    assert body["status"] == "CANCELLED"
+

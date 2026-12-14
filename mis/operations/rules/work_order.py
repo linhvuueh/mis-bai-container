@@ -808,6 +808,28 @@ def retarget_error(current: OrderStatus, *, kind: OrderKind) -> str | None:
     return None
 
 
+# "Hủy lệnh" (retro Epic 5 A2): lệnh cổng của xe đã vào cổng không hủy được. Hủy thì
+# container kẹt `EXPECTED` (hạ hàng) hay lượt kẹt `PICKUP_NOT_DONE` (lấy hàng), giao
+# dịch không bao giờ đóng.
+CANCEL_GATED_IN = "Xe của lệnh này đã vào cổng nên không hủy được lệnh."
+
+
+def cancel_error(
+    current: OrderStatus,
+    *,
+    origin: OrderOrigin,
+    gated_in: bool,
+) -> str | None:
+    """Câu 409 `INVALID_TRANSITION` khi hủy lệnh `origin=GATE` chưa kết thúc mà xe đã
+    vào cổng (`gated_in`: `WorkOrder.gated_in_at` có giá trị); còn lại None (lệnh đã
+    kết thúc để luật chuyển trạng thái báo câu của nó)."""
+    if OrderStatus(current) in TERMINAL:
+        return None
+    if OrderOrigin(origin) is OrderOrigin.GATE and gated_in:
+        return CANCEL_GATED_IN
+    return None
+
+
 # "Chuyển RTG" (story 4.8 phần A): lệnh đang làm giữ RTG; lệnh đã kết thúc không đổi.
 REASSIGN_REFUSED = "Lệnh đang ở trạng thái {current}; không chuyển RTG được."
 REASSIGN_REFUSED_STATUSES: frozenset[OrderStatus] = TERMINAL | {

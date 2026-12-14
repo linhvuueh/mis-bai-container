@@ -11,7 +11,8 @@ Lệnh e2e là lệnh (mọi trạng thái) của lượt container có số b�
 (`mis.operations.management.e2e.CONTAINER_PREFIXES`, dùng chung với các lệnh đặt và dọn
 e2e). Trong một transaction:
 1. khóa dòng các lệnh e2e (id tăng), rồi hủy từng lệnh còn hoạt động qua
-   `services.cancel_order_core` (tác nhân SYSTEM, lý do `CANCEL_REASON`): lõi nhả claim
+   `services.cancel_order_core` (tác nhân SYSTEM, lý do `CANCEL_REASON`, `cleanup=True`:
+   lệnh cổng của xe đã vào cổng cũng hủy được, retro Epic 5 A2): lõi nhả claim
    `RESERVED`, gỡ đánh dấu lấy đi, tạm dừng `HC_2` lệnh khác đang tựa lên ô giữ chỗ và
    gỡ các mục `CASCADE` lan từ lệnh e2e, như mọi lần hủy (có nhật ký
    `WORK_ORDER_CANCEL`);
@@ -81,7 +82,14 @@ def delete_orders_core(condition: Q) -> list[str]:
             .first()
         )
         if current is not None:
-            services.cancel_order_core(SYSTEM, pk, current, CANCEL_REASON)
+            # `cleanup`: lệnh cổng của xe đã vào cổng cũng hủy được (retro Epic 5 A2).
+            services.cancel_order_core(
+                SYSTEM,
+                pk,
+                current,
+                CANCEL_REASON,
+                cleanup=True,
+            )
     OrderDependency.objects.filter(
         Q(order_id__in=ids) | Q(depends_on_id__in=ids),
     ).delete()

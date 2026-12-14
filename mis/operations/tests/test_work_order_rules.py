@@ -517,3 +517,19 @@ def test_is_held_unreleased_blocked_or_suspended_with_a_held_reason():
     # Đã phát hành, chưa tạm dừng: không bị giữ (kể cả `blocked_reason` cũ còn sót).
     assert not is_held(OrderStatus.RELEASED, held, ())
     assert not is_held(OrderStatus.IN_PROGRESS, None, (held,))
+
+
+def test_cancel_error_refuses_only_a_gated_in_gate_order_not_finished():
+    """Retro Epic 5 A2: chỉ lệnh `GATE` chưa kết thúc mà xe đã vào cổng bị từ chối."""
+    refuse = work_order_rules.cancel_error
+    gate = work_order_rules.OrderOrigin.GATE
+    assert refuse(OrderStatus.RELEASED, origin=gate, gated_in=True) == (
+        work_order_rules.CANCEL_GATED_IN
+    )
+    assert refuse(OrderStatus.SUSPENDED, origin=gate, gated_in=True) is not None
+    assert refuse(OrderStatus.RELEASED, origin=gate, gated_in=False) is None
+    for status in (OrderStatus.DONE, OrderStatus.CANCELLED):
+        assert refuse(status, origin=gate, gated_in=True) is None
+    for origin in work_order_rules.OrderOrigin:
+        if origin is not gate:
+            assert refuse(OrderStatus.RELEASED, origin=origin, gated_in=True) is None

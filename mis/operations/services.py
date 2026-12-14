@@ -3051,14 +3051,19 @@ def cancel_order_core(
     order_id: int,
     version: int,
     reason: str | None,
+    *,
+    cleanup: bool = False,
 ) -> OrderOutcome:
     """Hủy lệnh, bắt buộc lý do (hàm lõi; story 4.8 gọi).
 
     Thứ tự: lý do qua `clean_reason` (thiếu: 422 `REASON_REQUIRED`), trước mọi khóa;
     khóa như `transition_core`; `version` cũ thì 409 `STALE_VERSION`; lệnh đã `DONE`
-    hay `CANCELLED` thì 409 `INVALID_TRANSITION`; `CANCELLED`, xóa lý do của lệnh, nhả
-    claim `RESERVED` (`_set_target`), gỡ đánh dấu lấy đi (`yard.clear_leaving`), nhật
-    ký `WORK_ORDER_CANCEL` kèm lý do; lệnh phụ thuộc (Epic 4 chỉ có cạnh `STACK`: chính
+    hay `CANCELLED` thì 409 `INVALID_TRANSITION`; lệnh `origin=GATE` của xe đã vào cổng
+    (`gated_in_at` có giá trị) cũng 409 `INVALID_TRANSITION`
+    (`order_rules.cancel_error`, retro Epic 5 A2), trừ khi `cleanup` (chỉ lệnh dọn dữ
+    liệu e2e truyền); `CANCELLED`, xóa lý do của lệnh, nhả claim `RESERVED`
+    (`_set_target`), gỡ đánh dấu lấy đi (`yard.clear_leaving`), nhật ký
+    `WORK_ORDER_CANCEL` kèm lý do; lệnh phụ thuộc (Epic 4 chỉ có cạnh `STACK`: chính
     là `orphaned`) bị tạm dừng với `HC_2`; mục `CASCADE` của lệnh ở lệnh khác được gỡ.
     Bị từ chối thì không ghi gì.
     """
@@ -3067,6 +3072,14 @@ def cancel_order_core(
     order = _lock_order(order_id)
     if order.version != version:
         raise DomainError(ErrorCode.STALE_VERSION)
+    if not cleanup and (
+        error := order_rules.cancel_error(
+            order_rules.OrderStatus(order.status),
+            origin=order_rules.OrderOrigin(order.origin),
+            gated_in=order.gated_in_at is not None,
+        )
+    ):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     return _apply_transition(
         actor,
         order,

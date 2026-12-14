@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.utils import timezone
 
 from mis.audit.models import AuditEntry
 from mis.audit.rules.events import EventCause
@@ -23,6 +24,7 @@ from mis.identity.tests.factories import UserFactory
 from mis.operations import services
 from mis.operations.models import OrderDependency
 from mis.operations.models import WorkOrder
+from mis.operations.rules.work_order import OrderOrigin
 from mis.operations.tests.orders import RELEASED
 from mis.operations.tests.orders import S
 from mis.operations.tests.orders import assert_claims_match_orders
@@ -111,6 +113,25 @@ def test_deletes_e2e_orders_after_releasing_their_claims(settings, actor):
         in output
     )
 
+
+def test_a_gated_in_gate_order_is_cancelled_and_deleted_too(settings, actor):
+    """Retro Epic 5 A2: API không hủy được lệnh cổng của xe đã vào cổng, nhưng dọn e2e
+    vẫn hủy (`cleanup=True`) rồi xóa nó."""
+    settings.DEBUG = True
+    box = e2e_placed(1, "F5-31-1-1", owner="EZG")
+    order = move_to(actor, create(actor, box, "F6-12-1-1").order, RELEASED)
+    WorkOrder.objects.filter(pk=order.id).update(
+        origin=OrderOrigin.GATE.value,
+        gated_in_at=timezone.now(),
+    )
+
+    _run()
+
+    assert not WorkOrder.objects.filter(pk=order.id).exists()
+    assert reserved_at("F6-12-1-1") is None
+    assert leaving_of(box) is None
+    entry = AuditEntry.objects.get(object_id=order.id, action="WORK_ORDER_CANCEL")
+    assert entry.reason == "Dọn dữ liệu e2e"
 
 def test_a_non_e2e_order_resting_on_an_e2e_reservation_is_suspended(settings, actor):
     """Cạnh STACK non-e2e → e2e (PROTECT): lệnh hủy lệnh e2e qua lõi nên lệnh kia mất
