@@ -326,54 +326,131 @@
     }
   },
   "footer": {
-    "policy": "Chính sách dữ liệu cá nhân",
+    "policy": "Chính sách bảo vệ dữ liệu cá nhân",
     "supportLabel": "Hỗ trợ khách hàng",
     "supportFallback": "liên hệ bộ phận Điều độ của cảng",
     "assumed": "(giả định)",
     "copyright": "© 2026 {{name}}"
   },
   "policy": {
-    "pageTitle": "Chính sách dữ liệu cá nhân",
-    "title": "Chính sách dữ liệu cá nhân",
-    "lead": "Hệ thống điều phối bãi container thu thập dữ liệu cá nhân nào, dùng làm gì, ai được xem và giữ trong bao lâu.",
-    "updated": "Cập nhật: 14/12/2026",
+    "pageTitle": "Chính sách bảo vệ dữ liệu cá nhân",
+    "title": "Chính sách bảo vệ dữ liệu cá nhân",
+    "system": "Hệ thống quản lý và điều phối bãi container",
+    "updated": "Cập nhật lần cuối: 14/12/2026",
+    "lead": "Chính sách này cung cấp thông tin về các loại dữ liệu cá nhân được hệ thống thu thập, mục đích xử lý, phạm vi truy cập, thời hạn lưu trữ và phương thức thực hiện quyền của chủ thể dữ liệu cá nhân.",
     "collected": {
-      "title": "Dữ liệu thu thập",
-      "items": [
-        "Tài khoản: tên đăng nhập, họ tên, vai trò.",
-        "Doanh nghiệp vận tải: tên doanh nghiệp, mã số thuế, người liên hệ, số điện thoại.",
-        "Lượt xe: biển số, tên tài xế, ảnh chụp ở cổng. Khi lưu ảnh, hệ thống bỏ thông tin EXIF và vị trí GPS."
-      ]
+      "title": "1. Phạm vi dữ liệu thu thập",
+      "intro": "Trong quá trình sử dụng hệ thống, các nhóm dữ liệu sau có thể được thu thập và xử lý:",
+      "groups": [
+        {
+          "title": "1.1. Thông tin tài khoản",
+          "items": [
+            "Tên đăng nhập.",
+            "Họ và tên.",
+            "Vai trò và quyền truy cập trong hệ thống."
+          ]
+        },
+        {
+          "title": "1.2. Thông tin doanh nghiệp vận tải",
+          "items": [
+            "Tên doanh nghiệp.",
+            "Mã số thuế.",
+            "Họ tên người liên hệ.",
+            "Số điện thoại liên hệ."
+          ]
+        },
+        {
+          "title": "1.3. Thông tin lượt phương tiện",
+          "items": [
+            "Biển số phương tiện.",
+            "Họ tên tài xế.",
+            "Hình ảnh được ghi nhận tại khu vực cổng.",
+            "Số seal nhập (nếu có)."
+          ]
+        }
+      ],
+      "photoNote": "Đối với hình ảnh được lưu trữ, hệ thống loại bỏ siêu dữ liệu EXIF và thông tin vị trí GPS trước khi lưu."
     },
     "purpose": {
-      "title": "Mục đích",
-      "body": "Dữ liệu chỉ dùng để điều phối cổng và bãi container.",
-      "sharing": "Dữ liệu cá nhân không được chuyển cho bên ngoài. API dành cho hệ thống khác chỉ mang dữ liệu container, không có biển số, tên tài xế hay ảnh."
+      "title": "2. Mục đích xử lý dữ liệu",
+      "intro": "Dữ liệu cá nhân được xử lý nhằm phục vụ các hoạt động nghiệp vụ của hệ thống, bao gồm:",
+      "items": [
+        "Quản lý thông tin tài khoản và phân quyền người dùng.",
+        "Xác thực doanh nghiệp, phương tiện và tài xế khi thực hiện giao dịch tại cổng.",
+        "Hỗ trợ quản lý, điều phối phương tiện và container trong khu vực cảng.",
+        "Ghi nhận lịch sử tác nghiệp, phục vụ công tác kiểm tra, đối soát và truy xuất khi cần thiết."
+      ],
+      "limit": "Dữ liệu cá nhân không được sử dụng ngoài các mục đích đã công bố, trừ trường hợp có căn cứ xử lý phù hợp theo quy định pháp luật.",
+      "sharing": "Các API tích hợp với hệ thống bên ngoài chỉ cung cấp dữ liệu phục vụ nghiệp vụ container theo phạm vi được thiết kế, không bao gồm các trường thông tin biển số, họ tên tài xế và hình ảnh cổng nêu trên."
     },
     "access": {
-      "title": "Ai được xem",
-      "items": [
-        "Chỉ nhân viên cổng (GATE) và Điều độ/Quản trị xem được biển số, tên tài xế và ảnh đầy đủ.",
-        "Quản lý chỉ thấy biển số đã che một phần.",
-        "Khách hàng chỉ thấy lượt xe của doanh nghiệp mình.",
-        "Mỗi lần mở chi tiết một lượt xe với dữ liệu cá nhân đầy đủ đều được ghi vào nhật ký."
-      ]
+      "title": "3. Phạm vi truy cập dữ liệu",
+      "intro": "Việc truy cập dữ liệu được kiểm soát theo vai trò và quyền hạn của từng nhóm người dùng:",
+      "headers": {
+        "group": "Nhóm người dùng",
+        "scope": "Phạm vi truy cập"
+      },
+      "rows": [
+        {
+          "group": "Nhân viên cổng (GATE)",
+          "scope": "Được phép truy cập biển số, họ tên tài xế và hình ảnh đầy đủ của lượt xe phục vụ nghiệp vụ tại cổng."
+        },
+        {
+          "group": "Điều độ/Quản trị",
+          "scope": "Được phép truy cập dữ liệu đầy đủ phục vụ công tác điều phối và quản trị hệ thống."
+        },
+        {
+          "group": "Quản lý",
+          "scope": "Chỉ được xem biển số phương tiện đã được che một phần."
+        },
+        {
+          "group": "Khách hàng",
+          "scope": "Chỉ được truy cập thông tin các lượt xe thuộc doanh nghiệp mình."
+        }
+      ],
+      "audit": "Mọi lần truy cập chi tiết lượt xe có chứa dữ liệu cá nhân đầy đủ đều được ghi nhận vào nhật ký kiểm toán, bao gồm thông tin người thực hiện và thời điểm truy cập."
     },
     "retention": {
-      "title": "Thời hạn lưu",
-      "visit": "Dữ liệu cá nhân của lượt xe (biển số, tên tài xế, số seal nhập, ảnh) bị xóa sau {{days}} ngày kể từ lúc xe ra cổng (xe chưa ra cổng thì từ lần cập nhật cuối của lượt).",
-      "visitNoNumber": "Dữ liệu cá nhân của lượt xe (biển số, tên tài xế, số seal nhập, ảnh) bị xóa theo thời hạn cảng quy định, tính từ lúc xe ra cổng (xe chưa ra cổng thì từ lần cập nhật cuối của lượt).",
-      "photo": "Ảnh chụp ở cổng chưa được xác nhận bị xóa sau {{hours}} giờ.",
-      "photoNoNumber": "Ảnh chụp ở cổng chưa được xác nhận bị xóa theo thời hạn cảng quy định.",
-      "accounts": "Tài khoản và thông tin doanh nghiệp được giữ trong suốt thời gian hệ thống còn sử dụng; tài khoản ngừng dùng bị khóa, không bị xóa. Nhật ký thao tác được giữ lâu dài."
+      "title": "4. Thời hạn lưu trữ dữ liệu",
+      "intro": "Dữ liệu được lưu trữ theo thời hạn tương ứng với từng nhóm thông tin:",
+      "visitTitle": "4.1. Dữ liệu lượt xe",
+      "visit": "Biển số, họ tên tài xế, số seal nhập và hình ảnh liên quan đến lượt xe được xóa sau {{days}} ngày:",
+      "visitNoNumber": "Biển số, họ tên tài xế, số seal nhập và hình ảnh liên quan đến lượt xe được xóa theo thời hạn cảng quy định:",
+      "visitClock": [
+        "Đối với lượt xe đã ra cổng: tính từ thời điểm xe hoàn tất thủ tục ra cổng.",
+        "Đối với lượt xe chưa ra cổng: tính từ thời điểm cập nhật cuối cùng của lượt xe."
+      ],
+      "photoTitle": "4.2. Hình ảnh chưa được xác nhận",
+      "photo": "Hình ảnh ghi nhận tại cổng nhưng chưa được xác nhận sẽ được xóa sau {{hours}} giờ kể từ thời điểm ghi nhận.",
+      "photoNoNumber": "Hình ảnh ghi nhận tại cổng nhưng chưa được xác nhận sẽ được xóa theo thời hạn cảng quy định, tính từ thời điểm ghi nhận.",
+      "accountsTitle": "4.3. Tài khoản và thông tin doanh nghiệp",
+      "accounts": "Thông tin tài khoản và doanh nghiệp được lưu trữ trong thời gian hệ thống còn được sử dụng. Tài khoản ngừng hoạt động sẽ được khóa quyền truy cập và không bị xóa theo quy trình hiện tại.",
+      "auditTitle": "4.4. Nhật ký kiểm toán",
+      "audit": "Nhật ký ghi nhận hoạt động của hệ thống được lưu trữ lâu dài nhằm phục vụ kiểm tra, đối soát và truy xuất lịch sử tác nghiệp."
     },
     "requests": {
-      "title": "Yêu cầu về dữ liệu của bạn",
-      "body": "Muốn hỏi về dữ liệu cá nhân của mình, hoặc đề nghị xem, sửa, xóa, hãy gửi yêu cầu qua kênh hỗ trợ khách hàng. Hệ thống chưa có chức năng để bạn tự làm việc này."
+      "title": "5. Quyền của chủ thể dữ liệu cá nhân",
+      "intro": "Chủ thể dữ liệu cá nhân có thể gửi yêu cầu liên quan đến dữ liệu của mình, bao gồm:",
+      "items": [
+        "Yêu cầu cung cấp thông tin về hoạt động xử lý dữ liệu cá nhân.",
+        "Yêu cầu truy cập và xem dữ liệu cá nhân.",
+        "Yêu cầu chỉnh sửa dữ liệu không chính xác.",
+        "Yêu cầu xóa hoặc hạn chế xử lý dữ liệu theo quy định pháp luật.",
+        "Gửi các yêu cầu khác liên quan đến quyền bảo vệ dữ liệu cá nhân."
+      ],
+      "body": "Hiện tại, hệ thống chưa hỗ trợ thực hiện trực tiếp các yêu cầu này thông qua giao diện người dùng. Chủ thể dữ liệu có thể liên hệ kênh hỗ trợ khách hàng để được tiếp nhận và hướng dẫn xử lý.",
+      "channel": "Kênh hỗ trợ khách hàng:",
+      "phone": "Điện thoại",
+      "email": "Email"
     },
     "basis": {
-      "title": "Căn cứ",
-      "body": "Chính sách này được đối chiếu với Nghị định 13/2023/NĐ-CP về bảo vệ dữ liệu cá nhân."
-    }
+      "title": "6. Căn cứ pháp lý",
+      "intro": "Chính sách này được xây dựng trên cơ sở tham chiếu các quy định pháp luật hiện hành về bảo vệ dữ liệu cá nhân, bao gồm:",
+      "items": [
+        "Luật Bảo vệ dữ liệu cá nhân số 91/2025/QH15.",
+        "Nghị định số 356/2025/NĐ-CP quy định chi tiết một số điều và biện pháp thi hành Luật Bảo vệ dữ liệu cá nhân."
+      ]
+    },
+    "scope": "Chính sách được áp dụng đối với hoạt động xử lý dữ liệu cá nhân trong phạm vi hệ thống quản lý và điều phối bãi container."
   }
 }

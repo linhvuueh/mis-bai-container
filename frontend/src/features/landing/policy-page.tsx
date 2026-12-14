@@ -2,7 +2,7 @@ import './i18n.ts'
 
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import ctaPort from '@/assets/cta-port.jpg'
@@ -13,13 +13,14 @@ import { cn } from '@/lib/utils'
 
 import { LandingFooter } from './landing-footer'
 import { CARD, PAGE } from './layout.ts'
-import { retentionSentences, type Sentence } from './policy.ts'
-import { SupportLine } from './support-line'
+import { retentionSentences, type Sentence, supportContact, telHref } from './policy.ts'
 
-// Trang công khai "Chính sách dữ liệu cá nhân" (/chinh-sach-du-lieu; NFR-17). Mở được khi chưa đăng
+// Trang công khai "Chính sách bảo vệ dữ liệu cá nhân" (/chinh-sach-du-lieu; NFR-17). Chữ theo bản của tác giả
+// (14/12/2026): sáu mục đánh số, mục con là h3, phạm vi truy cập là bảng. Mở được khi chưa đăng
 // nhập và khi đã đăng nhập (route không có beforeLoad chuyển hướng). Chỉ nói điều hệ thống thật sự
 // làm: dữ liệu thu thập, mục đích, ai được xem đầy đủ (mis/gate/rules/personal_data.py), hạn lưu đọc
-// từ GET /api/meta, yêu cầu của chủ thể dữ liệu gửi qua kênh hỗ trợ, căn cứ Nghị định 13/2023/NĐ-CP.
+// từ GET /api/meta, yêu cầu của chủ thể dữ liệu gửi qua kênh hỗ trợ, căn cứ Luật Bảo vệ dữ liệu cá nhân
+// 91/2025/QH15 và Nghị định 356/2025/NĐ-CP. Hạn lưu và kênh hỗ trợ đọc từ meta, không viết số cứng.
 // Meta lỗi hay chậm: phần còn lại vẫn hiện, câu hạn lưu không có số.
 // Bề mặt: Thuyết phục (landing) · Theme: luôn sáng · Một h1, các mục là h2.
 
@@ -35,14 +36,25 @@ export default function PolicyPage() {
   useDocumentTitle(tl('policy.pageTitle'))
 
   const { data: meta } = useQuery(metaQuery)
-  const retention = retentionSentences(meta)
+  const [visitSentence, photoSentence] = retentionSentences(meta)
+  const contact = supportContact(meta)
 
+  const strings = (
+    key: 'policy.purpose.items' | 'policy.retention.visitClock' | 'policy.requests.items' | 'policy.basis.items',
+  ) => tl(key, { returnObjects: true }) as unknown as string[]
+  const para = (text: string, first = false) => <p className={cn(first ? 'mt-3' : 'mt-2', 'body text-pretty')}>{text}</p>
   const list = (items: string[]) => (
-    <ul className="mt-3 flex list-disc flex-col gap-2 pl-5 body text-pretty marker:text-slate">
+    <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 body text-pretty marker:text-slate">
       {items.map((item) => (
         <li key={item}>{item}</li>
       ))}
     </ul>
+  )
+  const sub = (title: string, body: ReactNode) => (
+    <div className="mt-5">
+      <h3 className="body font-semibold text-balance">{title}</h3>
+      {body}
+    </div>
   )
   const sentenceText = (sentence: Sentence): string => {
     switch (sentence.key) {
@@ -54,25 +66,115 @@ export default function PolicyPage() {
         return tl(sentence.key)
     }
   }
+  const assumed = contact?.assumed ? ` ${tl('footer.assumed')}` : ''
+  const contactLink = 'underline decoration-1 underline-offset-[3px] [overflow-wrap:anywhere] hover:decoration-2 focus-visible:decoration-2'
+
+  const groups = tl('policy.collected.groups', { returnObjects: true }) as unknown as { title: string; items: string[] }[]
+  const rows = tl('policy.access.rows', { returnObjects: true }) as unknown as { group: string; scope: string }[]
 
   const bodies: Record<SectionKey, ReactNode> = {
-    collected: list(tl('policy.collected.items', { returnObjects: true }) as string[]),
+    collected: (
+      <>
+        {para(tl('policy.collected.intro'), true)}
+        {groups.map((group) => (
+          <Fragment key={group.title}>{sub(group.title, list(group.items))}</Fragment>
+        ))}
+        {para(tl('policy.collected.photoNote'))}
+      </>
+    ),
     purpose: (
       <>
-        <p className="mt-3 body text-pretty">{tl('policy.purpose.body')}</p>
-        <p className="mt-2 body text-pretty">{tl('policy.purpose.sharing')}</p>
+        {para(tl('policy.purpose.intro'), true)}
+        {list(strings('policy.purpose.items'))}
+        {para(tl('policy.purpose.limit'))}
+        {para(tl('policy.purpose.sharing'))}
       </>
     ),
-    access: list(tl('policy.access.items', { returnObjects: true }) as string[]),
-    // Tài khoản, doanh nghiệp, nhật ký: hệ thống không xóa (tài khoản chỉ bị khóa), câu tĩnh.
-    retention: list([...retention.map(sentenceText), tl('policy.retention.accounts')]),
+    access: (
+      <>
+        {para(tl('policy.access.intro'), true)}
+        <div className="mt-3 min-w-0 overflow-x-auto">
+          <table className="w-full border-collapse text-left body-sm">
+            <thead>
+              <tr className="border-b border-line">
+                <th scope="col" className="py-2 pr-4 align-bottom font-semibold">
+                  {tl('policy.access.headers.group')}
+                </th>
+                <th scope="col" className="py-2 align-bottom font-semibold">
+                  {tl('policy.access.headers.scope')}
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => (
+                <tr key={row.group} className="border-b border-line align-top">
+                  <th scope="row" className="py-2 pr-4 font-medium landing:whitespace-nowrap">
+                    {row.group}
+                  </th>
+                  <td className="py-2 text-pretty">{row.scope}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {para(tl('policy.access.audit'))}
+      </>
+    ),
+    retention: (
+      <>
+        {para(tl('policy.retention.intro'), true)}
+        {sub(
+          tl('policy.retention.visitTitle'),
+          <>
+            {para(sentenceText(visitSentence))}
+            {list(strings('policy.retention.visitClock'))}
+          </>,
+        )}
+        {sub(tl('policy.retention.photoTitle'), para(sentenceText(photoSentence)))}
+        {sub(tl('policy.retention.accountsTitle'), para(tl('policy.retention.accounts')))}
+        {sub(tl('policy.retention.auditTitle'), para(tl('policy.retention.audit')))}
+      </>
+    ),
     requests: (
       <>
-        <p className="mt-3 body text-pretty">{tl('policy.requests.body')}</p>
-        <SupportLine className="mt-2 body font-medium" linkClassName="text-ink" />
+        {para(tl('policy.requests.intro'), true)}
+        {list(strings('policy.requests.items'))}
+        {para(tl('policy.requests.body'))}
+        <div data-support-channels className="mt-3">
+          <p className="body font-semibold">{tl('policy.requests.channel')}</p>
+          {contact ? (
+            <ul className="mt-1 flex list-disc flex-col gap-1 pl-5 body marker:text-slate">
+              {contact.phone && (
+                <li>
+                  {tl('policy.requests.phone')}:{' '}
+                  <a href={telHref(contact.phone)} className={contactLink}>
+                    {contact.phone}
+                  </a>
+                  {assumed}
+                </li>
+              )}
+              {contact.email && (
+                <li>
+                  {tl('policy.requests.email')}:{' '}
+                  <a href={`mailto:${contact.email}`} className={contactLink}>
+                    {contact.email}
+                  </a>
+                  {assumed}
+                </li>
+              )}
+            </ul>
+          ) : (
+            <p className="mt-1 body">{tl('footer.supportFallback')}</p>
+          )}
+        </div>
       </>
     ),
-    basis: <p className="mt-3 body text-pretty">{tl('policy.basis.body')}</p>,
+    basis: (
+      <>
+        {para(tl('policy.basis.intro'), true)}
+        {list(strings('policy.basis.items'))}
+      </>
+    ),
   }
 
   return (
@@ -114,8 +216,9 @@ export default function PolicyPage() {
         <div className={PAGE}>
           <article className={cn(CARD, 'mx-auto max-w-[52rem]')}>
             <h1 className="display-section text-balance">{tl('policy.title')}</h1>
+            <p className="mt-3 body font-medium">{tl('policy.system')}</p>
+            <p className="mt-1 body-sm text-slate">{tl('policy.updated')}</p>
             <p className="mt-4 max-w-[60ch] lead text-pretty text-slate">{tl('policy.lead')}</p>
-            <p className="mt-2 body-sm text-slate">{tl('policy.updated')}</p>
 
             {SECTIONS.map((key) => (
               <section key={key} aria-labelledby={`chinh-sach-${key}`} className="mt-10 max-w-[65ch]">
@@ -125,6 +228,10 @@ export default function PolicyPage() {
                 {bodies[key]}
               </section>
             ))}
+
+            <p className="mt-10 max-w-[65ch] border-t border-line pt-4 body-sm text-pretty text-slate italic">
+              {tl('policy.scope')}
+            </p>
           </article>
         </div>
       </main>

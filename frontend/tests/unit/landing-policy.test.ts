@@ -30,10 +30,13 @@ describe('retentionSentences', () => {
     })
     assert.deepEqual(visit, { key: 'policy.retention.visit', values: { days: 90 } })
     assert.deepEqual(photo, { key: 'policy.retention.photo', values: { hours: 24 } })
-    assert.match(render(visit), /sau 90 ngày kể từ lúc xe ra cổng/)
-    // Xe chưa ra cổng: purge tính từ `updated_at` của lượt (coalesce(gated_out_at, updated_at)).
-    assert.match(render(visit), /xe chưa ra cổng thì từ lần cập nhật cuối của lượt/)
-    assert.match(render(photo), /sau 24 giờ/)
+    assert.match(render(visit), /được xóa sau 90 ngày:/)
+    // Mốc tính: đã ra cổng thì từ lúc ra cổng; chưa ra cổng thì từ lần cập nhật cuối (purge dùng
+    // coalesce(gated_out_at, updated_at)).
+    const clock = (landing.policy as { retention: { visitClock: string[] } }).retention.visitClock
+    assert.match(clock[0], /đã ra cổng: tính từ thời điểm xe hoàn tất thủ tục ra cổng/)
+    assert.match(clock[1], /chưa ra cổng: tính từ thời điểm cập nhật cuối cùng/)
+    assert.match(render(photo), /sau 24 giờ kể từ thời điểm ghi nhận/)
   })
 
   test('đổi setting thành 30 ngày: câu ghi 30 ngày', () => {

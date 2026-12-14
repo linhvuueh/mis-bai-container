@@ -298,7 +298,13 @@ test('trang chính sách mở khi chưa đăng nhập: một h1, các mục h2, 
   await expect(
     main.getByText(fillVars(landing.policy.retention.photo, { hours: meta.gate_photo_unconfirmed_ttl_hours })),
   ).toBeVisible()
-  await expect(main.locator('[data-support-line]')).toHaveText(expectedSupport(meta))
+  // Kênh hỗ trợ ở mục 5: mỗi giá trị một dòng "Điện thoại: …" / "Email: …", kèm "(giả định)" khi cờ bật.
+  const channels = main.locator('[data-support-channels]')
+  const suffix = meta.support_contact_assumed ? ` ${landing.footer.assumed}` : ''
+  if (meta.support_phone) await expect(channels).toContainText(`${landing.policy.requests.phone}: ${meta.support_phone.trim()}${suffix}`)
+  if (meta.support_email) await expect(channels).toContainText(`${landing.policy.requests.email}: ${meta.support_email.trim()}${suffix}`)
+  if (!meta.support_phone && !meta.support_email) await expect(channels).toContainText(landing.footer.supportFallback)
+  await expectSupportLinks(channels, meta)
 
   const back = page.getByRole('banner').getByRole('link', { name: common.backToLanding })
   await expect(back).toHaveAttribute('href', '/')
@@ -314,9 +320,8 @@ test('trang chính sách khi GET /api/meta lỗi: vẫn hiện, câu hạn lưu 
   const main = page.getByRole('main')
   await expect(main.getByText(landing.policy.retention.visitNoNumber)).toBeVisible()
   await expect(main.getByText(landing.policy.retention.photoNoNumber)).toBeVisible()
-  await expect(main.locator('[data-support-line]')).toHaveText(
-    `${landing.footer.supportLabel}: ${landing.footer.supportFallback}`,
-  )
+  await expect(main.locator('[data-support-channels]')).toContainText(landing.footer.supportFallback)
+  await expect(main.locator('[data-support-channels]').getByRole('link')).toHaveCount(0)
 })
 
 test('footer trên trang chính sách: nav về landing kèm neo, bấm Nhật ký tới cảnh nhật ký', async ({ page }) => {

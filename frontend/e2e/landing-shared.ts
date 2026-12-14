@@ -64,6 +64,7 @@ export const landing = JSON.parse(readFileSync(new URL('../src/i18n/vi/landing.j
     pageTitle: string
     title: string
     retention: { visit: string; visitNoNumber: string; photo: string; photoNoNumber: string }
+    requests: { phone: string; email: string }
   }
 }
 
