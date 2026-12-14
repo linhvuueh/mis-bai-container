@@ -64,16 +64,23 @@ from mis.gate.tests.test_gate_out import out_body
 from mis.gate.tests.test_gate_out import out_url
 from mis.gate.tests.test_gate_out import pickup_in
 from mis.gate.tests.test_gate_out import pickup_on_truck
+from mis.gate.tests.test_pickup_flow import ABOVE
+from mis.gate.tests.test_pickup_flow import apply_reshuffle_job
+from mis.gate.tests.test_pickup_flow import buried_pickup_gated_in
 from mis.operations import services as operations_services
 from mis.operations.models import WorkOrder
 from mis.operations.tests.orders import HELD_REASON
 from mis.optimization.models import OptimizationJob
 from mis.operations.tests.orders import assert_claims_match_orders
+from mis.operations.tests.orders import leaving_of
 from mis.operations.tests.orders import placed
 from mis.operations.tests.orders import run
 from mis.operations.tests.orders import start
 from mis.operations.tests.orders import suspend
 from mis.operations.tests.orders import view
+from mis.operations.tests.test_reshuffle_chain import chain
+from mis.operations.tests.test_reshuffle_chain import source_of
+from mis.yard.models import SlotClaim
 
 if TYPE_CHECKING:
     from django.test import Client
@@ -281,6 +288,58 @@ def test_io_stuck_pickup_order_is_cancelled_and_the_container_stays_in_the_yard(
     )
     assert entry.actor_kind == "USER"
     assert entry.reason == REASON
+
+
+def test_io_close_before_the_reshuffle_job_is_applied_creates_no_chain():
+    """CLOSE_BEFORE_APPLY: `YARD_OUT` `PLANNING`/`BURIED`, job `RESHUFFLE` chưa áp
+    dụng; đóng lượt rồi một vòng worker-realtime: job chỉ ra `SUPERSEDED_JOB`."""
+    code, box, above, order = buried_pickup_gated_in()
+    job_id = order.current_job_id
+
+    assert_closed(code, ok(close(code)))
+
+    order.refresh_from_db()
+    assert order.status == "CANCELLED"
+    assert order.current_job_id is None
+    overdue_job(job_id)
+    result = cycle()
+    assert result.step_errors == 0
+    assert job_id in result.applied
+    job = OptimizationJob.objects.get(pk=job_id)
+    assert job.applied_at is not None
+    assert job.apply_result["outcome"] == "SUPERSEDED_JOB"
+    assert not WorkOrder.objects.filter(kind="RESHUFFLE").exists()
+    assert source_of(above) == ABOVE
+    assert stage_of(box.pk) == "IN_YARD"
+
+
+def test_io_close_after_the_chain_was_created_cancels_the_chain():
+    """CLOSE_AFTER_CHAIN: chuỗi đảo đã phát hành, `YARD_OUT` `RELEASED`; đóng lượt hủy
+    cả lệnh lấy ra lẫn lệnh đảo chưa làm, container đè vẫn ở ô cũ."""
+    code, box, above, order = buried_pickup_gated_in()
+    apply_reshuffle_job(code, order)
+    [step] = chain(view(order.pk))
+    assert step.status.value == "RELEASED"
+    assert leaving_of(above) == step.id
+
+    assert_closed(code, ok(close(code)))
+
+    order.refresh_from_db()
+    assert order.status == "CANCELLED"
+    [cancelled] = chain(view(order.pk))
+    assert cancelled.status.value == "CANCELLED"
+    assert not SlotClaim.objects.filter(holder_order_id=step.id).exists()
+    assert leaving_of(above) is None
+    [entry] = AuditEntry.objects.filter(
+        action="WORK_ORDER_CANCEL",
+        object_id=step.id,
+    )
+    assert entry.actor_kind == "USER"
+    assert order.code in entry.reason
+    assert REASON in entry.reason
+    assert source_of(above) == ABOVE
+    assert stage_of(box.pk) == "IN_YARD"
+    assert_claims_match_orders()
 
 
 def test_io_order_cancelled_before_a2_is_left_as_it_is():

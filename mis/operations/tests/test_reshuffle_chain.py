@@ -28,6 +28,7 @@ from mis.common.actors import SYSTEM
 from mis.common.actors import user_actor
 from mis.common.errors import ErrorCode
 from mis.common.roles import Role
+from mis.common.rules.reason import REASON_MAX_LENGTH
 from mis.containers.tests.factories import container_number
 from mis.containers.tests.factories import create_container
 from mis.identity.tests.factories import UserFactory
@@ -39,6 +40,7 @@ from mis.operations.rules.work_order import CabinGuard
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderStatus
 from mis.operations.rules.work_order import ReasonCode
+from mis.operations.tests.orders import HELD_REASON
 from mis.operations.tests.orders import RELEASED
 from mis.operations.tests.orders import S
 from mis.operations.tests.orders import assert_claims_match_orders
@@ -51,6 +53,7 @@ from mis.operations.tests.orders import refused
 from mis.operations.tests.orders import reserved_at
 from mis.operations.tests.orders import run
 from mis.operations.tests.orders import start
+from mis.operations.tests.orders import suspend
 from mis.operations.tests.orders import view
 from mis.optimization import services as optimization_services
 from mis.optimization.models import OptimizationJob
@@ -876,3 +879,127 @@ def test_cabin_counts_only_the_steps_that_are_not_cancelled(actor, rtg):
     current = operator.get("/api/cabin/orders").json()["current"]
     assert current["id"] == order.id
     assert current["reshuffled"] == {"total": 1}
+
+
+# ---------------------------------------------------------------------------
+# Hủy lệnh được phục vụ thì hủy các lệnh đảo chưa làm (retro Epic 5 A5, mục hoãn).
+# ---------------------------------------------------------------------------
+
+CANCEL_REASON = "Khách báo hủy lấy hàng"
+
+
+def cancel_entries(order_id: int) -> list[AuditEntry]:
+    return list(
+        AuditEntry.objects.filter(action="WORK_ORDER_CANCEL", object_id=order_id),
+    )
+
+
+@pytest.mark.parametrize("how", ["in_progress", "suspended_in_progress"])
+def test_io_cancelling_the_served_order_keeps_the_step_in_progress(actor, rtg, how):
+    """STEP_IN_PROGRESS: bước 1 đang làm (hay tạm dừng khi đang làm), bước 2 chưa bắt
+    đầu; Điều độ hủy lệnh chính: bước 1 giữ nguyên, bước 2 `CANCELLED`."""
+    order, (first, second) = chained(actor)
+    started = start(view(first.id))
+    assert started.status is OrderStatus.IN_PROGRESS
+    if how == "suspended_in_progress":
+        suspend([first.id], HELD_REASON)
+    before = view(first.id)
+
+    services.cancel_order(actor, order.id, view(order.id).version, CANCEL_REASON)
+
+    assert view(order.id).status is OrderStatus.CANCELLED
+    kept = view(first.id)
+    assert (kept.status, kept.version) == (before.status, before.version)
+    assert cancel_entries(first.id) == []
+    assert view(second.id).status is OrderStatus.CANCELLED
+    assert len(cancel_entries(second.id)) == 1
+    assert reserved_at("F5-31-1-2") is None
+    assert reserved_at("F5-31-1-1").holder_order_id == first.id
+    assert_claims_match_orders()
+    if how == "in_progress":
+        # Lái RTG vẫn làm xong bước đang làm.
+        assert complete(view(first.id)).status is DONE
+        assert source_of(first.container_id) == "F5-31-1-1"
+
+
+def test_io_cancelling_a_dispatcher_yard_out_cancels_its_chain(actor, rtg):
+    """NON_GATE_CANCEL: lệnh `YARD_OUT` Điều độ tạo có chuỗi hai bước đã phát hành;
+    Điều độ hủy lệnh: cả hai lệnh đảo `CANCELLED`, nhả ô đích và đánh dấu lấy đi, nhật
+    ký từng lệnh (tác nhân, lý do nêu mã lệnh gốc và lý do gốc), không tạm dừng `HC_2`
+    bước nào; container vẫn ở chồng cũ."""
+    placed(1, "F5-31-2-1")
+    box = placed(2, "F5-31-2-2", customs_status="CLEARED")
+    middle = placed(3, "F5-31-2-3")
+    top = placed(4, "F5-31-2-4")
+    order = create(actor, box, None, kind=OrderKind.YARD_OUT).order
+    assert not services.release_order(actor, order.id, order.version).released
+    job = job_of(order)
+    expire(job)
+    apply(order, job)
+    first, second = chain(order)
+
+    services.cancel_order(actor, order.id, view(order.id).version, CANCEL_REASON)
+
+    assert view(order.id).status is OrderStatus.CANCELLED
+    for step in (first, second):
+        assert view(step.id).status is OrderStatus.CANCELLED
+        (entry,) = cancel_entries(step.id)
+        assert (entry.actor_kind, entry.actor_id) == ("USER", actor.id)
+        assert entry.reason == (
+            f"Lệnh {order.code} mà chuỗi đảo phục vụ đã hủy: {CANCEL_REASON}"
+        )
+        assert not AuditEntry.objects.filter(
+            action="WORK_ORDER_SUSPEND",
+            object_id=step.id,
+        ).exists()
+    assert reserved_at("F5-31-1-1") is None
+    assert reserved_at("F5-31-1-2") is None
+    assert {leaving_of(box), leaving_of(middle), leaving_of(top)} == {None}
+    assert source_of(middle) == "F5-31-2-3"
+    assert source_of(top) == "F5-31-2-4"
+    assert_claims_match_orders()
+
+
+def test_cancelling_a_reshuffle_step_does_not_touch_the_served_order(actor, rtg):
+    """Hủy thẳng một lệnh đảo (lệnh `RESHUFFLE`) không lan sang lệnh khác của chuỗi."""
+    order, (first, second) = chained(actor)
+    served = view(order.id)
+
+    services.cancel_order(actor, second.id, second.version, CANCEL_REASON)
+
+    assert view(second.id).status is OrderStatus.CANCELLED
+    assert view(first.id).status is RELEASED
+    assert view(order.id).status is served.status
+
+
+def test_served_cancelled_reason_is_cut_to_the_reason_limit(actor):
+    order = buried_transfer(actor, height=2)
+
+    text = services._served_cancelled_reason(  # noqa: SLF001
+        stored(order.id),
+        "x" * 500,
+    )
+
+    assert len(text) == 500  # noqa: PLR2004
+    assert text.startswith(f"Lệnh {order.code} mà chuỗi đảo phục vụ đã hủy: x")
+    assert text.endswith("…")
+    assert services._served_cancelled_reason(stored(order.id), "") == (  # noqa: SLF001
+        f"Lệnh {order.code} mà chuỗi đảo phục vụ đã hủy."
+    )
+
+
+def test_served_cancelled_reason_at_the_limit_boundary(actor):
+    """Đúng `REASON_MAX_LENGTH` ký tự: giữ nguyên, không "…"; dài hơn một ký tự: cắt
+    còn đúng `REASON_MAX_LENGTH`, kết thúc bằng "…"."""
+    order = stored(buried_transfer(actor, height=2).id)
+    prefix = f"Lệnh {order.code} mà chuỗi đảo phục vụ đã hủy: "
+    fits = "y" * (REASON_MAX_LENGTH - len(prefix))
+
+    exact = services._served_cancelled_reason(order, fits)  # noqa: SLF001
+    over = services._served_cancelled_reason(order, f"{fits}z")  # noqa: SLF001
+
+    assert exact == f"{prefix}{fits}"
+    assert len(exact) == REASON_MAX_LENGTH
+    assert not exact.endswith("…")
+    assert len(over) == REASON_MAX_LENGTH
+    assert over == f"{prefix}{fits[:-1]}…"

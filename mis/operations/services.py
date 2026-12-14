@@ -179,6 +179,7 @@ from mis.common.locks import advisory_xact_lock
 from mis.common.pagination import DEFAULT_LIMIT
 from mis.common.pagination import MAX_LIMIT
 from mis.common.roles import Role
+from mis.common.rules import reason as reason_rules
 from mis.common.rules import shifts as shift_rules
 from mis.common.rules.slot import Slot
 from mis.containers import services as containers_services
@@ -1368,6 +1369,9 @@ TARGET_MISSING = "Lệnh chưa có ô đích."
 CONTAINER_HAS_ORDER_MESSAGE = "Container {number} đã có lệnh {code} đang hoạt động."
 # Lệnh tạm dừng vì claim giữ chỗ mất chỗ tựa (HC-2) do lệnh mã `{code}`.
 ORPHANED_MESSAGE = "Ô giữ chỗ mất chỗ tựa do lệnh {code}."
+# Lý do hủy lệnh đảo chưa làm khi lệnh mã `{code}` mà chuỗi phục vụ bị hủy (retro Epic
+# 5 A5, mục hoãn); có lý do gốc thì nối sau dấu hai chấm.
+SERVED_CANCELLED_MESSAGE = "Lệnh {code} mà chuỗi đảo phục vụ đã hủy"
 
 
 @dataclass(frozen=True, slots=True)
@@ -2368,7 +2372,12 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     (story 4.8). Vào `CANCELLED` thì lệnh không còn job hiện hành (`current_job_id`
     rỗng, story 5.2 phần B): job đang chạy của nó chỉ được đánh dấu `SUPERSEDED_JOB`.
     `extra_after`: các khóa thêm vào `after` của nhật ký (vd. mã lý do khi MIS tự hủy
-    lệnh cổng, story 5.4 phần A)."""
+    lệnh cổng, story 5.4 phần A).
+
+    Lệnh không phải `RESHUFFLE` vào `CANCELLED` thì các lệnh `RESHUFFLE` phục vụ nó mà
+    chưa bắt đầu cũng bị hủy (`_cancel_serving_chain`, retro Epic 5 A5): mọi đường hủy
+    (hủy lệnh, đóng lượt xe, hủy kế hoạch, MIS tự hủy lệnh cổng) dọn chuỗi đảo chưa
+    làm."""
     current = order_rules.OrderStatus(order.status)
     suspended_from = (
         None
@@ -2420,7 +2429,71 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     run = _suspend_orphaned(actor, order, orphaned)
     if ended:
         _release_root(run, order.pk)
+    if (
+        to is order_rules.OrderStatus.CANCELLED
+        and order.kind != order_rules.OrderKind.RESHUFFLE.value
+    ):
+        _cancel_serving_chain(actor, order, reason)
     return OrderOutcome(order=_view(order), orphaned=orphaned)
+
+
+def _served_cancelled_reason(order: WorkOrder, reason: str) -> str:
+    """Lý do hủy lệnh đảo khi lệnh `order` mà chuỗi phục vụ bị hủy: nêu mã lệnh, nối lý
+    do gốc nếu có; quá `REASON_MAX_LENGTH` thì cắt bớt đuôi (thêm "…")."""
+    text = SERVED_CANCELLED_MESSAGE.format(code=order.code)
+    text = f"{text}: {reason}" if reason else f"{text}."
+    limit = reason_rules.REASON_MAX_LENGTH
+    return text if len(text) <= limit else f"{text[: limit - 1]}…"
+
+
+def _cancel_serving_chain(actor: Actor, order: WorkOrder, reason: str) -> None:
+    """Lệnh `order` (không phải `RESHUFFLE`) vừa `CANCELLED`: hủy các lệnh `RESHUFFLE`
+    phục vụ nó (`serves`) mà chưa bắt đầu (retro Epic 5 A5, mục hoãn), để Lái RTG không
+    còn bước đảo vô ích trong hàng đợi và claim ô đích được nhả.
+
+    Luật "hủy được" như hủy kế hoạch tàu (`order_rules.plan_cancellable`: `PLANNING`,
+    `PENDING_APPROVAL`, `RELEASED`, `SUSPENDED` từ `RELEASED`); lệnh đảo đang làm (kể cả
+    tạm dừng khi đang làm) và lệnh đã kết thúc giữ nguyên.
+
+    Khóa theo mẫu lệnh biết sau (AD-28, bước 1c của `common/locks.py`): dòng lệnh
+    `_lock_orders_nowait` (id tăng), rồi block và dòng Container của các lệnh sẽ hủy
+    (`yard.lock_containers_blocks`), rồi đọc lại từng lệnh trước khi hủy. Các khóa này
+    đến sau khóa WorkOrder, block và Container của lệnh được phục vụ, nên có thể ngược
+    thứ tự id: vòng chờ (nếu có) PostgreSQL phát hiện là deadlock, `@entrypoint` chạy
+    lại cả lời gọi một lần, rồi 409 `CONFLICT_RETRY`.
+
+    Hủy từ bước sau về bước trước (id giảm): ô đích bước sau có thể chồng lên ô đích
+    bước trước, hủy bước trước trước thì bước sau bị tạm dừng `HC_2` vô ích. Mỗi lệnh
+    qua `_apply_transition` (cùng tác nhân, nhật ký `WORK_ORDER_CANCEL`, lý do nêu mã
+    lệnh gốc và lý do gốc: `_served_cancelled_reason`), không kiểm `version` hay
+    `cancel_error`."""
+    ids = WorkOrder.objects.filter(
+        kind=order_rules.OrderKind.RESHUFFLE.value,
+        serves_id=order.pk,
+    ).exclude(
+        status__in=[status.value for status in order_rules.TERMINAL],
+    )
+    locked = _lock_orders_nowait(ids.values_list("pk", flat=True))
+    doomed = sorted(
+        (row.pk for row in locked.values() if _plan_cancellable(row)),
+        reverse=True,
+    )
+    if not doomed:
+        return
+    yard_services.lock_containers_blocks(locked[pk].container_id for pk in doomed)
+    text = _served_cancelled_reason(order, reason)
+    for pk in doomed:
+        # Đọc lại: hủy bước trước có thể đã đổi bước này (tạm dừng, `version`).
+        current = WorkOrder.objects.get(pk=pk)
+        if not _plan_cancellable(current):
+            continue
+        _apply_transition(
+            actor,
+            current,
+            order_rules.OrderStatus.CANCELLED,
+            action=ACTION_WORK_ORDER_CANCEL,
+            reason=text,
+        )
 
 
 def transition_core(
@@ -6356,7 +6429,9 @@ def apply_reshuffle_outcome(order_id: int, job_id: int) -> ReshuffleApplication 
        dùng luật dự phòng, không thì `OPTIMIZATION_JOB_APPLY`.
     5. `optimization.mark_applied` trong cùng transaction, `apply_result` =
        `ReshuffleApplication.to_json()`.
-    Không tự hủy chuỗi khi lệnh được phục vụ bị hủy hay đổi ô."""
+    Lệnh được phục vụ bị hủy thì `_apply_transition` hủy các lệnh đảo chưa bắt đầu của
+    chuỗi (`_cancel_serving_chain`); job chưa áp dụng của nó ra `SUPERSEDED_JOB` (lệnh
+    đã mất `current_job_id`). Đổi ô thì không đụng chuỗi."""
     require_transaction()
     order = WorkOrder.objects.select_for_update().filter(pk=order_id).first()
     job = optimization_services.lock_for_apply(job_id)
@@ -6541,8 +6616,9 @@ def cancel_gate_order_on_close_core(
     đang làm (`IN_PROGRESS`, hay `SUSPENDED` từ `IN_PROGRESS`: RTG có thể đang nâng
     container): không đổi gì, `working` True để bên gọi từ chối. Còn lại `CANCELLED` qua
     `_apply_transition` (nhả claim, xóa lý do, `current_job_id` rỗng; job đang chạy chỉ
-    còn được đánh dấu `SUPERSEDED_JOB`), nhật ký `WORK_ORDER_CANCEL` kèm lý do. Lệnh
-    không phải lệnh cổng là ValueError."""
+    còn được đánh dấu `SUPERSEDED_JOB`; các lệnh `RESHUFFLE` chưa bắt đầu của chuỗi đảo
+    phục vụ lệnh cũng bị hủy, lệnh đảo đang làm giữ nguyên), nhật ký
+    `WORK_ORDER_CANCEL` kèm lý do. Lệnh không phải lệnh cổng là ValueError."""
     require_transaction()
     order = _refuse_non_gate(_lock_order(order_id))
     before = order_rules.OrderStatus(order.status)

@@ -15,7 +15,10 @@ e2e). Trong một transaction:
    lệnh cổng của xe đã vào cổng cũng hủy được, retro Epic 5 A2): lõi nhả claim
    `RESERVED`, gỡ đánh dấu lấy đi, tạm dừng `HC_2` lệnh khác đang tựa lên ô giữ chỗ và
    gỡ các mục `CASCADE` lan từ lệnh e2e, như mọi lần hủy (có nhật ký
-   `WORK_ORDER_CANCEL`);
+   `WORK_ORDER_CANCEL`). Lõi cũng hủy các lệnh `RESHUFFLE` chưa bắt đầu đang phục vụ
+   lệnh e2e (`_cancel_serving_chain`, retro Epic 5 A5), mỗi lệnh một nhật ký
+   `WORK_ORDER_CANCEL` riêng; lệnh đảo của container không phải e2e chỉ bị hủy, không
+   bị xóa ở bước 3;
 2. xóa `OrderDependency` còn chạm các lệnh đó, dòng danh sách dỡ/xếp (`VesselListItem`,
    story 6.1) của chúng, và gỡ `serves` của lệnh trỏ tới chúng (các khóa ngoại PROTECT;
    kế hoạch tàu giữ nguyên, `reset_e2e_vessel_visits` xóa kế hoạch của chuyến e2e);

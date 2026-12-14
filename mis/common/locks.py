@@ -57,15 +57,27 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    thêm hoặc sửa dòng LaneAttempt của lượt đã khóa.
    Retro Epic 5 A5, đóng lượt xe (`gate.services.close_truck_visit_core`): khóa lượt,
    rồi dòng GateTransaction của lượt, rồi dòng WorkOrder của lệnh cổng qua
-   `operations.cancel_gate_order_on_close_core` (chỉ khóa WorkOrder), rồi block qua
-   `operations.lock_container_facts` và dòng Container (`containers.lock_container`)
-   ngay trong service của gate, rồi sửa các dòng LaneAttempt của lượt đã khóa: TruckVisit → GateTransaction → WorkOrder → block →
-   Container. Duyệt, từ chối giao dịch khóa GateTransaction rồi Container, cùng chiều;
+   `operations.cancel_gate_order_on_close_core` (khóa WorkOrder; khóa thêm của chuỗi
+   đảo: xem dưới), rồi block qua `operations.lock_container_facts` và dòng Container
+   (`containers.lock_container`) ngay trong service của gate, rồi sửa các dòng
+   LaneAttempt của lượt đã khóa: TruckVisit → GateTransaction → WorkOrder → block →
+   Container. Hủy lệnh cổng (như mọi lần hủy lệnh không phải `RESHUFFLE` qua
+   `operations.services._apply_transition`) còn hủy các lệnh `RESHUFFLE` chưa bắt đầu
+   phục vụ nó (`_cancel_serving_chain`, retro Epic 5 A5 mục hoãn): sau khi đã khóa
+   WorkOrder, block và Container của lệnh được hủy (với đóng lượt: còn trước khi gate
+   khóa block và Container, lúc đó đã giữ nên không chờ), khóa dòng WorkOrder của các
+   bước chuỗi bằng `FOR UPDATE NOWAIT` (id tăng, như lệnh có id chỉ biết sau, bước
+   1c), rồi block và dòng Container của chúng
+   (`yard.lock_containers_blocks`), có thể sau khóa block/Container của lệnh được
+   phục vụ, ngược thứ tự id. Vòng chờ (nếu có) PostgreSQL phát hiện là deadlock;
+   `@entrypoint` chạy lại cả lời gọi một lần, rồi 409 `CONFLICT_RETRY`.
+   Duyệt, từ chối giao dịch khóa GateTransaction rồi Container, cùng chiều;
 1c. khóa dòng WorkOrder (`select_for_update`), nhiều dòng thì theo id tăng dần
    (`operations.services`, story 4.2 phần A; AD-28): trước khóa block. Lệnh mới tạo
    (chưa transaction nào khác thấy) không cần khóa. Lệnh có id chỉ biết sau khi kiểm
-   (`orphaned`, lệnh nhận CASCADE, lệnh `revalidate` báo; story 4.2 phần B) khóa sau
-   các khóa khác bằng `FOR UPDATE NOWAIT`: bận thì `@entrypoint` chạy lại cả lời gọi;
+   (`orphaned`, lệnh nhận CASCADE, lệnh `revalidate` báo; story 4.2 phần B; các bước
+   chuỗi đảo bị hủy theo lệnh được phục vụ, `_cancel_serving_chain`) khóa sau các khóa
+   khác bằng `FOR UPDATE NOWAIT`: bận thì `@entrypoint` chạy lại cả lời gọi;
 1d. khóa dòng OptimizationJob (`select_for_update`; `optimization.services`, story 5.2
    phần A): sau khóa dòng WorkOrder, trước khóa block. Đánh dấu job quá hạn hàng loạt
    dùng `SKIP LOCKED` (không chờ);
