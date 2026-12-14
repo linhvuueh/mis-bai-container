@@ -49,11 +49,15 @@ Gợi ý vị trí (`PlacementSuggestion`):
 Áp dụng job (story 5.2 phần B; vòng `worker-realtime` ở `realtime.py`, service điều
 phối theo `subject_kind` gọi các hàm khóa và ghi):
 - `lease_for_apply_core`: nhận quyền áp dụng (`apply_lease_until`) cho một lô job đã ở
-  trạng thái cuối, chưa áp dụng (`FOR UPDATE SKIP LOCKED`, theo id tăng).
+  trạng thái cuối, chưa áp dụng (`FOR UPDATE SKIP LOCKED`, theo id tăng); tăng
+  `apply_attempts`, không vượt `APPLY_ATTEMPTS_CAP`.
 - `lock_for_apply`: khóa dòng job trong transaction áp dụng; None khi job đã áp dụng.
 - `mark_applied`: ghi `applied_at` (giờ CSDL), `apply_result`, xóa `apply_lease_until`
   trong chính transaction áp dụng. Lần áp dụng lỗi thì rollback cả hai; job được áp
   dụng lại khi quyền áp dụng hết hạn.
+- `abandon_apply_core`: bỏ hẳn job mà cả bước bỏ cuộc (`Applier.give_up`) cũng lỗi mãi
+  (retro Epic 5 A4, mục hoãn): chỉ đánh dấu job đã áp dụng với `APPLY_ABANDONED`,
+  không chạm chủ thể.
 - `find_suggestion`, `jobs_needing_fallback`: truy vấn đọc cho áp dụng và cho bước tính
   sẵn gợi ý dự phòng.
 
@@ -79,6 +83,8 @@ from django.db.models import F
 from django.db.models import Func
 from django.db.models import OuterRef
 from django.db.models import Q
+from django.db.models import Value
+from django.db.models.functions import Least
 
 from mis.audit import services as audit_services
 from mis.catalog import services as catalog_services
@@ -1356,6 +1362,11 @@ def jobs_needing_fallback(subject_kinds: Iterable[SubjectKind]) -> list[JobState
     return [_state(job) for job in jobs]
 
 
+# Trần của `OptimizationJob.apply_attempts` (`PositiveSmallIntegerField`): bộ đếm dừng ở
+# đây thay vì làm câu UPDATE của lease tràn số và hỏng cả lô.
+APPLY_ATTEMPTS_CAP = 32767
+
+
 def lease_for_apply_core(
     subject_kinds: Sequence[SubjectKind],
     limit: int,
@@ -1368,7 +1379,8 @@ def lease_for_apply_core(
     `apply_lease_until` = giờ CSDL + `MIS_JOB_APPLY_LEASE_SECONDS`, nên tiến trình khác
     không nhận lại job đó tới khi hết hạn (lần áp dụng lỗi thì được thử lại sau đó).
     Cùng câu UPDATE tăng `apply_attempts` (retro Epic 5 A4): lần áp dụng rollback vẫn
-    được đếm; `JobState.apply_attempts` của kết quả là giá trị sau khi tăng.
+    được đếm; `JobState.apply_attempts` của kết quả là giá trị sau khi tăng. Bộ đếm
+    dừng ở `APPLY_ATTEMPTS_CAP` (không tràn số, job khác trong lô vẫn được nhận).
     Quyền áp dụng không thay khóa: lần áp dụng vẫn khóa job (`lock_for_apply`) và kiểm
     lại `applied_at` trong khóa."""
     require_transaction()
@@ -1394,11 +1406,14 @@ def lease_for_apply_core(
     until = _db_now() + timedelta(seconds=settings.MIS_JOB_APPLY_LEASE_SECONDS)
     OptimizationJob.objects.filter(pk__in=[row.pk for row in rows]).update(
         apply_lease_until=until,
-        apply_attempts=F("apply_attempts") + 1,
+        # Lấy min trước rồi mới cộng: phép cộng không bao giờ vượt trần, kể cả khi
+        # tham số được gửi kiểu smallint (server-side binding).
+        apply_attempts=Least(F("apply_attempts"), Value(APPLY_ATTEMPTS_CAP - 1)) + 1,
     )
     for row in rows:
-        # Dòng đã khóa `FOR UPDATE`: giá trị sau UPDATE là giá trị đọc cộng một.
-        row.apply_attempts += 1
+        # Dòng đã khóa `FOR UPDATE`: giá trị sau UPDATE là giá trị đọc cộng một (tới
+        # trần).
+        row.apply_attempts = min(row.apply_attempts + 1, APPLY_ATTEMPTS_CAP)
     return [_state(row) for row in rows]
 
 
@@ -1442,3 +1457,25 @@ def mark_applied(job_id: int, result: Mapping[str, Any]) -> None:
     job.apply_result = dict(result)
     job.apply_lease_until = None
     job.save(update_fields=["applied_at", "apply_result", "apply_lease_until"])
+
+
+# `apply_result.outcome` khi `worker-realtime` bỏ hẳn job (`abandon_apply_core`).
+APPLY_ABANDONED = "APPLY_ABANDONED"
+
+
+def abandon_apply_core(job_id: int) -> bool:
+    """Bỏ hẳn job (hàm lõi; retro Epic 5 A4, mục hoãn): vòng `worker-realtime` gọi khi
+    bước bỏ cuộc (`Applier.give_up`) lỗi quá số lần thử. Chỉ chạm dòng job: khóa
+    (`lock_for_apply`), job đã áp dụng ở nơi khác thì không ghi gì, trả False; không
+    thì `mark_applied` với `{"outcome": "APPLY_ABANDONED"}` (job ra khỏi hàng lease),
+    trả True. Chủ thể (lệnh, lượt, kế hoạch) giữ nguyên."""
+    require_transaction()
+    if lock_for_apply(job_id) is None:
+        return False
+    mark_applied(job_id, {"outcome": APPLY_ABANDONED})
+    return True
+
+
+@entrypoint
+def abandon_apply(job_id: int) -> bool:
+    return abandon_apply_core(job_id)

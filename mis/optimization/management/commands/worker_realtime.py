@@ -68,5 +68,5 @@ class Command(BaseCommand):
         reason = "nhận tín hiệu dừng" if stop.is_set() else "chạy một vòng"
         self.stdout.write(
             f"{name} dừng ({reason}), đã chạy {totals.cycles} vòng, áp dụng "
-            f"{totals.applied} job.",
+            f"{totals.applied} job, bỏ hẳn {totals.abandoned} job.",
         )

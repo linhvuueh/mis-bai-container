@@ -536,6 +536,177 @@ def test_a_failing_give_up_is_retried_without_applying_again(
     assert row.apply_attempts == 2  # noqa: PLR2004
 
 
+def test_a_give_up_failing_forever_ends_in_abandoning_the_job(
+    blocks,
+    fake_registry,
+    settings,
+    caplog,
+):
+    """Retro Epic 5 A4 (mục hoãn): `apply` và `give_up` luôn lỗi, N = 2, R =
+    `GIVE_UP_RETRIES`. Lần 1 chỉ `apply` lỗi; lần 2 `apply` lỗi rồi `give_up` lỗi; lần
+    3 … N+R-1 chỉ `give_up`; lần N+R bỏ hẳn: `APPLY_ABANDONED`, log ERROR, vòng sau
+    không nhận lại."""
+    settings.MIS_JOB_APPLY_MAX_ATTEMPTS = 2
+    retries = realtime.GIVE_UP_RETRIES
+    box = create_container(container_number(19))
+    job_id = _finished_job(box.pk, 191)
+
+    def broken(job_id: int, subject_id: int) -> None:
+        msg = "hỏng"
+        raise RuntimeError(msg)
+
+    fake_registry.on_apply = broken
+    fake_registry.on_give_up = broken
+    loop = _loop()
+
+    for attempt in range(1, 2 + retries):
+        cycle = loop.cycle()
+        assert cycle.abandoned == []
+        assert cycle.gave_up == []
+        assert cycle.step_errors == 0
+        assert _job(job_id).applied_at is None
+        assert _job(job_id).apply_attempts == attempt
+        _lease_runs_out(job_id)
+    assert len(fake_registry.gave_up) == retries
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        last = loop.cycle()
+
+    assert last.abandoned == [job_id]
+    assert last.gave_up == []
+    assert last.failed == []
+    assert last.step_errors == 0
+    assert fake_registry.calls == [(job_id, 191), (job_id, 191)]
+    assert len(fake_registry.gave_up) == retries
+    row = _job(job_id)
+    assert row.applied_at is not None
+    assert row.apply_result == {"outcome": "APPLY_ABANDONED"}
+    assert row.apply_lease_until is None
+    assert row.apply_attempts == 2 + retries
+    assert "APPLY_ABANDONED" in caplog.text
+    assert row.code in caplog.text
+    assert any(
+        record.levelno == logging.ERROR and "bỏ hẳn" in record.getMessage()
+        for record in caplog.records
+    )
+    _lease_runs_out(job_id)
+    after = loop.cycle()
+    assert after.abandoned == []
+    assert after.failed == []
+    assert len(fake_registry.gave_up) == retries
+    assert _job(job_id).apply_attempts == 2 + retries
+
+
+def _lease_until_abandon(
+    loop: realtime.Loop,
+    fake_registry,
+    job_id: int,
+    max_attempts: int,
+) -> None:
+    """`apply` và `give_up` luôn lỗi: chạy các vòng 1 … N+R-1 (job chưa áp dụng), mỗi
+    vòng xong thì cho hết quyền áp dụng; vòng kế tiếp là lần nhận bỏ hẳn."""
+
+    def broken(job_id: int, subject_id: int) -> None:
+        msg = "hỏng"
+        raise RuntimeError(msg)
+
+    fake_registry.on_apply = broken
+    fake_registry.on_give_up = broken
+    for _ in range(max_attempts + realtime.GIVE_UP_RETRIES - 1):
+        loop.cycle()
+        _lease_runs_out(job_id)
+    assert _job(job_id).applied_at is None
+
+
+def test_a_failing_abandon_is_retried_on_the_next_lease(
+    blocks,
+    fake_registry,
+    settings,
+    caplog,
+    monkeypatch,
+):
+    """Bước bỏ hẳn cũng lỗi: ghi log, vòng không lỗi, job chưa áp dụng; lần nhận sau
+    (hết quyền áp dụng) bỏ hẳn lại và lần này xong."""
+    settings.MIS_JOB_APPLY_MAX_ATTEMPTS = 1
+    box = create_container(container_number(21))
+    job_id = _finished_job(box.pk, 211)
+    loop = _loop()
+    _lease_until_abandon(loop, fake_registry, job_id, 1)
+
+    def raising(job_id: int) -> bool:
+        msg = "bỏ hẳn hỏng"
+        raise RuntimeError(msg)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(services, "abandon_apply", raising)
+        with caplog.at_level(logging.ERROR, logger=LOGGER):
+            failed = loop.cycle()
+
+    assert failed.step_errors == 0
+    assert failed.abandoned == []
+    assert "bỏ hẳn job" in caplog.text
+    assert "lỗi, thử lại" in caplog.text
+    assert _job(job_id).applied_at is None
+    gave_up = len(fake_registry.gave_up)
+    _lease_runs_out(job_id)
+    retried = loop.cycle()
+
+    assert retried.abandoned == [job_id]
+    assert retried.step_errors == 0
+    assert len(fake_registry.gave_up) == gave_up
+    assert _job(job_id).apply_result == {"outcome": "APPLY_ABANDONED"}
+
+
+def test_an_abandon_that_finds_the_job_applied_is_not_counted(
+    blocks,
+    fake_registry,
+    settings,
+    caplog,
+    monkeypatch,
+):
+    """`abandon_apply` trả False (job đã áp dụng ở nơi khác): không vào
+    `cycle.abandoned`, không log ERROR "đã bỏ hẳn"."""
+    settings.MIS_JOB_APPLY_MAX_ATTEMPTS = 1
+    box = create_container(container_number(22))
+    job_id = _finished_job(box.pk, 221)
+    loop = _loop()
+    _lease_until_abandon(loop, fake_registry, job_id, 1)
+    monkeypatch.setattr(services, "abandon_apply", lambda job_id: False)
+    caplog.clear()
+
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        cycle = loop.cycle()
+
+    assert cycle.abandoned == []
+    assert cycle.step_errors == 0
+    assert "không bỏ hẳn" in caplog.text
+    assert not any(
+        record.levelno == logging.ERROR and "đã bỏ hẳn" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_abandoning_an_already_applied_job_writes_nothing(blocks):
+    """Job đã áp dụng ở nơi khác lúc bỏ hẳn: không ghi gì, trả False."""
+    box = create_container(container_number(20))
+    job_id = _finished_job(box.pk, 201)
+    OptimizationJob.objects.filter(pk=job_id).update(
+        applied_at=Now(),
+        apply_result={"outcome": "PLACED"},
+        apply_attempts=4,
+        apply_lease_until=Now() + timedelta(seconds=30),
+    )
+    before = _job(job_id)
+
+    assert services.abandon_apply(job_id) is False
+
+    row = _job(job_id)
+    assert row.applied_at == before.applied_at
+    assert row.apply_result == {"outcome": "PLACED"}
+    assert row.apply_attempts == 4  # noqa: PLR2004
+    assert row.apply_lease_until == before.apply_lease_until
+    assert row.apply_lease_until is not None
+
+
 @pytest.mark.parametrize("outcome", [None, "SUPERSEDED_JOB"])
 def test_a_give_up_that_gives_nothing_up_is_not_counted(
     blocks,

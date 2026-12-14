@@ -727,6 +727,30 @@ def test_lease_counts_attempts_even_when_the_apply_rolls_back(drop):
     assert OptimizationJob.objects.get(pk=job_id).apply_attempts == 2  # noqa: PLR2004
 
 
+def test_lease_caps_the_attempt_counter_without_failing_the_batch(drop):
+    """Retro Epic 5 A4 (mục hoãn): job đã ở trần `PositiveSmallIntegerField` (32767)
+    được nhận cùng một job khác: câu UPDATE không tràn số, bộ đếm giữ ở trần, job kia
+    vẫn được nhận và đếm bình thường."""
+    capped = _expired(drop)
+    other = _expired(drop)
+    OptimizationJob.objects.filter(pk=capped).update(
+        apply_attempts=services.APPLY_ATTEMPTS_CAP,
+    )
+
+    leased = services.lease_for_apply([GATE_ORDER], 20)
+
+    assert services.APPLY_ATTEMPTS_CAP == 32767  # noqa: PLR2004
+    assert [(job.id, job.apply_attempts) for job in leased] == [
+        (capped, services.APPLY_ATTEMPTS_CAP),
+        (other, 1),
+    ]
+    rows = OptimizationJob.objects.in_bulk([capped, other])
+    assert rows[capped].apply_attempts == services.APPLY_ATTEMPTS_CAP
+    assert rows[capped].apply_lease_until is not None
+    assert rows[other].apply_attempts == 1
+    assert rows[other].apply_lease_until is not None
+
+
 def test_lease_respects_the_batch_size_and_id_order(drop, settings):
     settings.MIS_JOB_APPLY_LEASE_SECONDS = 90
     ids = [_expired(drop) for _ in range(3)]

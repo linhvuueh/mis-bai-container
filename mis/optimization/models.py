@@ -88,7 +88,10 @@ class OptimizationJob(Model):
     apply_lease_until = DateTimeField("Giữ quyền áp dụng tới", null=True, blank=True)
     # Retro Epic 5 A4: số lần đã nhận quyền áp dụng (tăng trong UPDATE của lease, nên
     # vẫn còn khi lần áp dụng rollback). Quá `MIS_JOB_APPLY_MAX_ATTEMPTS` thì
-    # `worker-realtime` bỏ cuộc (`apply_result.outcome = APPLY_FAILED`).
+    # `worker-realtime` bỏ cuộc (`apply_result.outcome = APPLY_FAILED`); thêm
+    # `realtime.GIVE_UP_RETRIES` lần nhận nữa mà vẫn chưa áp dụng thì bỏ hẳn
+    # (`APPLY_ABANDONED`, cũng đặt `applied_at`: "xong việc áp dụng", không phải "thành
+    # công"). Dừng ở trần `services.APPLY_ATTEMPTS_CAP`, không tràn số.
     apply_attempts = PositiveSmallIntegerField("Số lần nhận áp dụng", default=0)
     # Story 7.3 phần A: dữ liệu nội bộ (không trả ra API) và kết quả của bộ tối ưu.
     context = JSONField("Dữ liệu nội bộ", default=dict)

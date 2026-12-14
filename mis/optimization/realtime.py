@@ -17,7 +17,10 @@ vòng, mỗi bước một transaction ngắn riêng (vỏ `@entrypoint`):
    `Applier.give_up` (retro Epic 5 A4): transaction riêng đánh dấu job đã áp dụng
    (`APPLY_FAILED`; job không còn hiện hành: `SUPERSEDED_JOB`). Lệnh cổng của lượt
    còn chờ: như không còn ô; kế hoạch thay thế đang mở: hủy như job không có kết
-   quả; lệnh và kế hoạch khác: chỉ đánh dấu job;
+   quả; lệnh và kế hoạch khác: chỉ đánh dấu job. Job đã nhận quyền áp dụng
+   N + `GIVE_UP_RETRIES` lần mà chưa áp dụng thì lần nhận đó bỏ hẳn job
+   (`services.abandon_apply`: chỉ đánh dấu job `APPLY_ABANDONED`, không chạm chủ
+   thể);
 5. ghi heartbeat `worker-realtime` (`common.worker.beat`) ít nhất mỗi
    `MIS_WORKER_HEARTBEAT_SECONDS`, ngay trong vòng (không có thread nhịp): vòng treo thì
    heartbeat cũ đi và `/api/health` báo `STALE`. Ghi trước bước quét: bước quét chậm
@@ -70,6 +73,15 @@ BATCH_SIZE = 20
 # `operations.ApplyOutcome`; `optimization` không import `operations`, AD-4): job còn
 # hiện hành bị đánh dấu lỗi, hay kế hoạch thay thế đang mở bị hủy (`_fail_replacement`).
 GAVE_UP_OUTCOMES = frozenset({"APPLY_FAILED", "REPLACEMENT_FAILED"})
+# Số lần nhận quyền áp dụng thêm sau lần thứ `MIS_JOB_APPLY_MAX_ATTEMPTS` (N) trước khi
+# bỏ hẳn job: đếm theo lần nhận (`apply_attempts`), không theo số lần `give_up` thật sự
+# lỗi (worker chết giữa lease và `give_up` cũng tính). Các lần nhận N … N +
+# GIVE_UP_RETRIES - 1 thử bỏ cuộc (`Applier.give_up`); job được nhận đúng N +
+# GIVE_UP_RETRIES lần mà vẫn chưa áp dụng thì lần đó bỏ hẳn (`services.abandon_apply`),
+# job ra khỏi hàng lease.
+GIVE_UP_RETRIES = 3
+# `apply_result.outcome` của job bị bỏ hẳn: chỉ đánh dấu job, chủ thể giữ nguyên.
+ABANDONED_OUTCOME = services.APPLY_ABANDONED
 # Setting thời gian của vòng; số không dương thì worker dừng lúc khởi động (cùng
 # setting chu kỳ của các bước quét đã đăng ký, `check_settings`).
 TIMING_SETTINGS = (
@@ -204,15 +216,17 @@ def _drop_connection() -> None:
 class Cycle:
     """Việc của một vòng: id job vừa `EXPIRED`, vừa được ghi gợi ý dự phòng tính sẵn,
     vừa áp dụng xong (kể cả lần gọi không phải ghi gì vì job đã áp dụng), áp dụng lỗi,
-    vừa bỏ cuộc (`give_up` chạy xong, kể cả lần không ghi gì vì job đã áp dụng);
-    kết quả của các bước quét vừa chạy (tên → giá trị trả về) và tên bước quét lỗi;
-    vòng có ghi heartbeat không; số bước lỗi."""
+    vừa bỏ cuộc (`give_up` chạy xong, kể cả lần không ghi gì vì job đã áp dụng),
+    vừa bị bỏ hẳn (đã nhận quyền áp dụng N + `GIVE_UP_RETRIES` lần mà chưa áp dụng;
+    không kể job đã áp dụng ở nơi khác); kết quả của các bước quét vừa chạy (tên →
+    giá trị trả về) và tên bước quét lỗi; vòng có ghi heartbeat không; số bước lỗi."""
 
     expired: list[int] = field(default_factory=list)
     precomputed: list[int] = field(default_factory=list)
     applied: list[int] = field(default_factory=list)
     failed: list[int] = field(default_factory=list)
     gave_up: list[int] = field(default_factory=list)
+    abandoned: list[int] = field(default_factory=list)
     swept: dict[str, object] = field(default_factory=dict)
     sweep_failed: list[str] = field(default_factory=list)
     beat: bool = False
@@ -229,6 +243,7 @@ class Totals:
     applied: int = 0
     failed: int = 0
     gave_up: int = 0
+    abandoned: int = 0
 
     def add(self, cycle: Cycle) -> None:
         self.cycles += 1
@@ -237,6 +252,7 @@ class Totals:
         self.applied += len(cycle.applied)
         self.failed += len(cycle.failed)
         self.gave_up += len(cycle.gave_up)
+        self.abandoned += len(cycle.abandoned)
 
 
 class Loop:
@@ -312,9 +328,13 @@ class Loop:
             applier = applier_for(job.subject_kind)
             if applier is None:
                 continue
-            # Lần bỏ cuộc trước lỗi: chỉ thử bỏ cuộc lại, không áp dụng nữa.
+            # Lần bỏ cuộc trước lỗi: chỉ thử bỏ cuộc lại, không áp dụng nữa; đã nhận
+            # N + `GIVE_UP_RETRIES` lần thì bỏ hẳn.
             if job.apply_attempts > max_attempts:
-                self._give_up(cycle, applier, job)
+                if job.apply_attempts >= max_attempts + GIVE_UP_RETRIES:
+                    self._abandon(cycle, job)
+                else:
+                    self._give_up(cycle, applier, job)
                 continue
             try:
                 applier.apply(job.id, job.subject_id)
@@ -343,9 +363,10 @@ class Loop:
     ) -> None:
         """Bỏ cuộc với job áp dụng lỗi quá số lần (retro Epic 5 A4): `Applier.give_up`
         trong transaction riêng. Lỗi thì ghi log; vòng sau (khi hết quyền áp dụng) thử
-        bỏ cuộc lại. Kết quả None (job đã áp dụng ở nơi khác) hay outcome ngoài
-        `GAVE_UP_OUTCOMES` (vd. `SUPERSEDED_JOB`: job không còn hiện hành): ghi log
-        info, không tính là bỏ cuộc."""
+        bỏ cuộc lại, tới lần nhận N + `GIVE_UP_RETRIES` thì bỏ hẳn job (`_abandon`).
+        Kết quả None (job đã áp dụng ở nơi khác) hay outcome ngoài `GAVE_UP_OUTCOMES`
+        (vd. `SUPERSEDED_JOB`: job không còn hiện hành): ghi log info, không tính là
+        bỏ cuộc."""
         try:
             result = applier.give_up(job.id, job.subject_id)
         except Exception:
@@ -379,6 +400,45 @@ class Loop:
             outcome,
         )
         cycle.gave_up.append(job.id)
+
+    def _abandon(self, cycle: Cycle, job: services.JobState) -> None:
+        """Bỏ hẳn job đã nhận quyền áp dụng N + `GIVE_UP_RETRIES` lần mà chưa áp dụng
+        (retro Epic 5 A4, mục hoãn): `services.abandon_apply` trong transaction riêng
+        chỉ đánh dấu job `APPLY_ABANDONED` (chủ thể giữ nguyên), job ra khỏi hàng lease.
+        Job đã áp dụng ở nơi khác: không ghi gì, ghi log info. Lỗi thì ghi log; vòng
+        sau (khi hết quyền áp dụng) thử lại."""
+        try:
+            abandoned = services.abandon_apply(job.id)
+        except Exception:
+            logger.exception(
+                "%s: bỏ hẳn job %s (%s %s) lỗi, thử lại khi hết quyền áp dụng.",
+                self.instance,
+                job.code,
+                job.subject_kind,
+                job.subject_id,
+            )
+            _drop_connection()
+            return
+        if not abandoned:
+            logger.info(
+                "%s: job %s (%s %s) không bỏ hẳn: đã áp dụng.",
+                self.instance,
+                job.code,
+                job.subject_kind,
+                job.subject_id,
+            )
+            return
+        logger.error(
+            "%s: job %s (%s %s) đã nhận quyền áp dụng %s lần mà chưa áp dụng được, "
+            "đã bỏ hẳn (%s); chủ thể giữ nguyên, cần xử lý tay.",
+            self.instance,
+            job.code,
+            job.subject_kind,
+            job.subject_id,
+            job.apply_attempts,
+            ABANDONED_OUTCOME,
+        )
+        cycle.abandoned.append(job.id)
 
     def _sweep(self, cycle: Cycle) -> None:
         for name in registered_sweeps():
@@ -443,9 +503,10 @@ def run(
             stop.wait(max(0.0, settings.MIS_REALTIME_POLL_SECONDS - elapsed))
     finally:
         logger.info(
-            "%s dừng sau %s vòng, áp dụng %s job.",
+            "%s dừng sau %s vòng, áp dụng %s job, bỏ hẳn %s job.",
             loop.instance,
             totals.cycles,
             totals.applied,
+            totals.abandoned,
         )
     return totals
