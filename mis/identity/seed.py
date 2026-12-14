@@ -1,8 +1,9 @@
 """Phần dữ liệu mẫu của `identity` cho lệnh `manage.py seed_demo` (story 1.9).
 
 Năm tài khoản demo, mỗi vai trò một, cùng mật khẩu MIS_DEMO_PASSWORD và không mang cờ
-phải đổi mật khẩu. Dữ liệu giả lập được đánh dấu bằng chữ "(giả lập)" ở tên doanh
-nghiệp, người liên hệ và `reason` của nhật ký `USER_CREATE` (không thêm cột).
+phải đổi mật khẩu. Tên doanh nghiệp, người liên hệ không mang chữ "(giả lập)" (quyết
+định của tác giả 14/12/2026); dữ liệu mẫu nhận ra qua `reason` "Dữ liệu mẫu" của nhật
+ký `USER_CREATE` (tác nhân Hệ thống) và mã số thuế 0000000001.
 
 CSDL chưa có Điều độ/Quản trị nào thì tạo tài khoản gốc trước (như lệnh
 `ensure_root_admin`, từ MIS_ROOT_USERNAME, MIS_ROOT_PASSWORD), trong cùng transaction:
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
     from mis.common.services import SeedOptions
 
 # `reason` của nhật ký `USER_CREATE` mỗi tài khoản demo.
-DEMO_REASON = "Dữ liệu mẫu (giả lập)"
+DEMO_REASON = "Dữ liệu mẫu"
 
 # Tên đăng nhập viết thường, họ tên viết hoa đầu. Tài khoản Khách hàng lấy tên doanh
 # nghiệp làm tên tài khoản (luật của story 1.7, `identity/rules/accounts.py`).
@@ -39,9 +40,9 @@ ACCOUNTS: tuple[NewAccount, ...] = (
         username="milu",
         role=Role.CUSTOMER,
         company=CompanyData(
-            name="Milu (giả lập)",
+            name="Milu",
             tax_code="0000000001",
-            contact_person="Người liên hệ giả lập",
+            contact_person="Nguyễn Thị Mai",
             contact_phone="0900000001",
         ),
     ),

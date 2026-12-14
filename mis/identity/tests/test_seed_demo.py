@@ -36,11 +36,11 @@ ROOT_PASSWORD = "Mat-khau-goc-1"  # noqa: S105
 LOGIN_URL = "/api/_allauth/browser/v1/auth/login"
 ME_URL = "/api/me"
 ACCOUNTS_URL = "/api/accounts"
-DEMO_REASON = "Dữ liệu mẫu (giả lập)"
+DEMO_REASON = "Dữ liệu mẫu"
 
 # Tên đăng nhập -> (họ tên hiển thị, vai trò). Khách hàng lấy tên doanh nghiệp làm tên.
 EXPECTED = {
-    "milu": ("Milu (giả lập)", Role.CUSTOMER),
+    "milu": ("Milu", Role.CUSTOMER),
     "miko": ("Miko", Role.GATE),
     "milo": ("Milo", Role.RTG_OPERATOR),
     "misu": ("Misu", Role.DISPATCHER_ADMIN),
@@ -132,9 +132,9 @@ def test_milu_belongs_to_a_simulated_company(root, demo_env):
         company.contact_person,
         company.contact_phone,
     ) == (
-        "Milu (giả lập)",
+        "Milu",
         "0000000001",
-        "Người liên hệ giả lập",
+        "Nguyễn Thị Mai",
         "0900000001",
     )
     assert Company.objects.count() == 1
@@ -174,7 +174,7 @@ def test_audit_entries_have_no_password_or_personal_data(root, demo_env):
     milu_after = AuditEntry.objects.get(object_code="milu").after
     assert milu_after == {
         "role": "CUSTOMER",
-        "company": "Milu (giả lập)",
+        "company": "Milu",
         "tax_code": "0000000001",
         "must_change_password": False,
         "changed_personal_fields": ["contact_person", "contact_phone"],
@@ -185,7 +185,7 @@ def test_audit_entries_have_no_password_or_personal_data(root, demo_env):
         "changed_personal_fields": ["name"],
     }
     stored = json.dumps(list(AuditEntry.objects.values()), default=str)
-    for secret in (PASSWORD, "Người liên hệ giả lập", "0900000001", '"Miko"'):
+    for secret in (PASSWORD, "Nguyễn Thị Mai", "0900000001", '"Miko"'):
         assert secret not in stored
     for user in _demo_users():
         assert user.password not in stored

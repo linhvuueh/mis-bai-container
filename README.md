@@ -73,14 +73,14 @@ MIS_ROOT_PASSWORD=<mật khẩu tạm, chỉ dùng local>
 
 | Tên đăng nhập | Tên hiển thị | Vai trò | Màn đầu |
 |---|---|---|---|
-| `milu` | Milu (giả lập) | Khách hàng | Giao dịch (`/giao-dich`) |
+| `milu` | Milu | Khách hàng | Giao dịch (`/giao-dich`) |
 | `miko` | Miko | Cổng | G1 · Chờ duyệt (`/cho-duyet`) |
 | `milo` | Milo | Lái RTG | Cabin RTG (`/cabin`) |
 | `misu` | Misu | Điều độ/Quản trị | Tổng quan bãi (`/bai`) |
 | `mina` | Mina | Quản lý | Tổng quan bãi (`/bai`; Báo cáo `/bao-cao` là mục menu thứ hai, tới khi có S1) |
 
-- `milu` thuộc doanh nghiệp "Milu (giả lập)" (mã số thuế `0000000001`, người liên hệ "Người liên hệ giả lập", số điện thoại `0900000001`). Tài khoản Khách hàng lấy tên doanh nghiệp làm tên hiển thị (luật của màn Tài khoản).
-- Dữ liệu giả lập được đánh dấu bằng chữ "(giả lập)" ở tên doanh nghiệp, người liên hệ, và lý do "Dữ liệu mẫu (giả lập)" của bản ghi nhật ký `USER_CREATE` mỗi tài khoản (tác nhân "Hệ thống"). Bảng không có cột riêng cho việc này.
+- `milu` thuộc doanh nghiệp "Milu" (mã số thuế `0000000001`, người liên hệ "Nguyễn Thị Mai", số điện thoại `0900000001`). Tài khoản Khách hàng lấy tên doanh nghiệp làm tên hiển thị (luật của màn Tài khoản).
+- Tên doanh nghiệp, người liên hệ, tài xế và hãng tàu của dữ liệu mẫu không mang chữ "(giả lập)" (quyết định của tác giả, 14/12/2026). Dữ liệu mẫu nhận ra qua lý do "Dữ liệu mẫu" của bản ghi nhật ký `USER_CREATE` mỗi tài khoản (tác nhân "Hệ thống"), mã số thuế `0000000001`, và với lịch sử giả lập thì qua cờ `simulated` (báo cáo đánh dấu khoảng giả lập). Bảng không có cột riêng cho việc này.
 - Chỉ chạy khi CSDL rỗng: chưa có tài khoản nào ngoài tài khoản gốc (Điều độ/Quản trị tạo đầu tiên) và chưa có doanh nghiệp nào; nhật ký kiểm toán không được xét. Có dữ liệu khác (kể cả tài khoản e2e, hoặc chạy lần hai) thì lệnh in đã có gì, trả mã khác 0 và không ghi gì. Vì vậy CSDL local đang dùng hằng ngày sẽ bị từ chối; demo chạy trên CSDL mới (cách dựng ở dưới).
 - CSDL chưa có Điều độ/Quản trị nào (chưa chạy `ensure_root_admin`) thì lệnh tạo tài khoản gốc trước, từ `MIS_ROOT_USERNAME`, `MIS_ROOT_PASSWORD`, trong cùng transaction; thiếu biến thì báo lỗi nêu tên biến và không ghi gì. Nhờ vậy `misu` không thành Điều độ/Quản trị duy nhất (khi đó `ensure_root_admin` sẽ không bao giờ tạo tài khoản gốc).
 - Chỉ chạy khi `DEBUG=True` (local), vì tài khoản demo dùng chung một mật khẩu và không phải đổi mật khẩu. Ở môi trường khác (vd. một máy demo chạy settings production) phải thêm cờ `--allow-non-local`; chỉ dùng cờ này cho CSDL demo.
@@ -91,7 +91,7 @@ MIS_ROOT_PASSWORD=<mật khẩu tạm, chỉ dùng local>
 Từ story 2.6 lệnh tạo thêm **bãi mẫu** (`mis/operations/seed.py`, kế hoạch thuần ở `mis/operations/rules/seed_plan.py`, seed cố định 42), ghi qua đúng các hàm lõi của bãi, thiết bị, chuyến, container (`place`/`move`/`remove` với `cause = SEED`, đủ 8 HC):
 
 - 24 block mặc định; 7 STS QC15–QC21; 20 RTG RTG-01–RTG-20 (RTG-01–RTG-12 mỗi chiếc phụ trách 2 block, RTG-20 đang bảo trì); 6 chuyến giả lập "MIS …" (một chuyến đã đi, một chuyến còn 4 giờ tới cut-off, một chuyến đã qua cut-off chưa tới ETB, ba chuyến sau).
-- 1.000 container trong bãi, dồn vào F1, F2, F5 (xuất), F7 (nhập), F11 (rỗng, có reefer rỗng), F10 (DG xuất), H11, H12 (reefer), vài container lẻ ở block khác cùng khu; mỗi block dồn có một dải bay lấp 80–95%. Khoảng 12% chưa thông quan. Số container mã chủ sở hữu TCX, MIN, VNL, hãng "TCX (giả lập)"….
+- 1.000 container trong bãi, dồn vào F1, F2, F5 (xuất), F7 (nhập), F11 (rỗng, có reefer rỗng), F10 (DG xuất), H11, H12 (reefer), vài container lẻ ở block khác cùng khu; mỗi block dồn có một dải bay lấp 80–95%. Khoảng 12% chưa thông quan. Số container mã chủ sở hữu TCX, MIN, VNL, hãng "TCX"….
 - Lịch sử 2.700 lượt đã rời cảng (đặt, dời, nhấc; hàng xuất lên tàu, hàng nhập và rỗng ra cổng), một phần số container có nhiều lượt: 9.100 sự kiện vị trí + 2.700 lượt DEPARTED. Mọi bản ghi mang thời điểm lúc chạy lệnh.
 - Bãi đã có block, thiết bị, chuyến hay container thì lệnh từ chối như phần tài khoản. Quy mô đặt ở `MIS_SEED_YARD_SCALE` (1.0; settings test đặt 0.01).
 

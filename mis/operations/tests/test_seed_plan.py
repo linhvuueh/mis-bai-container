@@ -214,7 +214,7 @@ def test_every_number_has_a_valid_check_digit_and_a_simulated_owner(plan):
         assert check_number(visit.number) is None
         assert visit.number[:3] in {"TCX", "MIN", "VNL"}
         assert visit.number[3] == "U"
-        assert visit.line == f"{visit.number[:3]} (giả lập)"
+        assert visit.line == visit.number[:3]
 
 
 def test_in_yard_numbers_are_unique_and_some_numbers_have_several_visits(
@@ -300,7 +300,7 @@ def test_voyages_cover_each_schedule_case(plan):
     for voyage in voyages:
         assert voyage.eta <= voyage.etb <= voyage.etd
         assert voyage.cutoff < voyage.etb
-        assert "giả lập" in voyage.line
+        assert voyage.line in seed_plan.OWNERS
         for code in REAL_LINE_CODES:
             assert code not in voyage.vessel_name.split()
             assert code not in voyage.line.split()
@@ -402,7 +402,7 @@ def hand_plan(plan, steps) -> seed_plan.SeedPlan:
         direction=BlockDirection.EXPORT,
         kind=CargoKind.GP,
         vgm_kg=20_000,
-        line="TCX (giả lập)",
+        line="TCX",
     )
     return seed_plan.SeedPlan(
         now=NOW,

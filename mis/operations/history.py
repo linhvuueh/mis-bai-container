@@ -104,14 +104,14 @@ VESSEL_NAMES = (
     "MIS GL CAT BA",
     "MIS GL LY SON",
 )
-VESSEL_LINE = "GLV (giả lập)"
+VESSEL_LINE = "GLV"
 VESSEL_BERTHS = (1, 2)
 # Lệnh dỡ mỗi chuyến ở quy mô 1 (một chuyến mỗi 2 ngày: khoảng 12 container nhập vào
 # bãi mỗi ngày, cân với số xe lấy hàng nhập của `gate/history.py`).
 DISCHARGE_PER_VESSEL = 24
 # Container nhập mới của danh sách dỡ: chủ sở hữu giả lập.
 DISCHARGE_OWNER = "GLN"
-DISCHARGE_LINE = "GLN (giả lập)"
+DISCHARGE_LINE = "GLN"
 # Lần import giả lập của kế hoạch tàu (`VesselPlan.import_task_id` không có khóa
 # ngoại): bắt đầu từ số lớn để không trùng id BackgroundTask thật.
 IMPORT_ID_BASE = 2_000_000_000

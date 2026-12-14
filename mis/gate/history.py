@@ -86,12 +86,12 @@ IN_LANES = ("IN-1", "IN-2", "IN-3", "IN-4")
 OUT_LANES = ("OUT-1", "OUT-2", "OUT-3", "OUT-4")
 PLATE_PREFIXES = ("51C", "51D", "50H", "61C", "72C", "60C")
 DRIVERS = (
-    "Nguyễn Văn An (giả lập)",
-    "Trần Minh Bảo (giả lập)",
-    "Lê Hoàng Cường (giả lập)",
-    "Phạm Quốc Dũng (giả lập)",
-    "Võ Thành Đạt (giả lập)",
-    "Huỳnh Tấn Phát (giả lập)",
+    "Nguyễn Văn An",
+    "Trần Minh Bảo",
+    "Lê Hoàng Cường",
+    "Phạm Quốc Dũng",
+    "Võ Thành Đạt",
+    "Huỳnh Tấn Phát",
 )
 EXPORT_CUSTOMS_REASON = "Thông quan hàng xuất (lịch sử giả lập)"
 IMPORT_CUSTOMS_REASON = "Thông quan hàng nhập (lịch sử giả lập)"

@@ -182,9 +182,8 @@ def test_counts_of_blocks_equipment_and_voyages():
     assert rtg_of["H11"] == rtg_of["H12"] == "RTG-12"
     assert None not in rtg_of.values()
     assert VesselVisit.objects.count() == 6  # noqa: PLR2004
-    assert all(
-        "giả lập" in line for line in VesselVisit.objects.values_list("line", flat=True)
-    )
+    lines = set(VesselVisit.objects.values_list("line", flat=True))
+    assert lines <= set(seed_plan.OWNERS)
     assert result.created[:4] == (
         "24 block",
         "7 STS (QC15 đến QC21)",
@@ -247,7 +246,7 @@ def test_exports_in_the_yard_have_an_open_voyage_pod_and_seal():
         assert container.pod
         assert container.seal_no
         assert container.vessel_visit.etd > timezone.now()
-        assert container.line.endswith("(giả lập)")
+        assert container.line == container.number[:3]
 
 
 # ---------------------------------------------------------------------------

@@ -13,8 +13,9 @@ Nội dung ở quy mô 1.0:
 - 7 STS QC15-QC21; 20 RTG RTG-01..RTG-20 `[GIẢ ĐỊNH, PRD "khoảng 20"]`: RTG-01..RTG-12
   mỗi chiếc phụ trách 2 block theo thứ tự F1..H12 (đủ 24 block), RTG-13..RTG-20 chưa
   phụ trách block nào, RTG-20 đang bảo trì.
-- 6 chuyến giả lập (tên tàu "MIS ...", hãng "... (giả lập)"): một chuyến đã đi, một
-  chuyến còn 4 giờ tới cut-off, một chuyến đã qua cut-off chưa tới ETB, ba chuyến sau.
+- 6 chuyến giả lập (tên tàu "MIS ...", hãng là một mã chủ sở hữu TCX, MIN, VNL): một
+  chuyến đã đi, một chuyến còn 4 giờ tới cut-off, một chuyến đã qua cut-off chưa tới
+  ETB, ba chuyến sau.
 - Lịch sử: `HISTORY_VISITS` lượt đã rời cảng, lần lượt từng lượt (bãi gần như rỗng):
   tạo lượt, CLEARED, đặt ở tier 1, dời sang ô tier 1 khác cùng khu, nhấc (hàng xuất lên
   tàu; hàng nhập và rỗng lên xe rồi ra cổng). Khoảng 30% lượt dùng lại số container
@@ -27,7 +28,7 @@ Nội dung ở quy mô 1.0:
   "3"), nên hai DG khác lớp không bao giờ sát mặt (HC-7). Khoảng 12% lượt giữ
   NOT_CLEARED, còn lại CLEARED. Đặt theo tier tăng dần trên cả bãi.
 - Số container: chủ sở hữu TCX, MIN, VNL + "U" + 6 số, chữ số kiểm tra theo
-  `containers.rules.iso6346`; hãng của container là "<chủ sở hữu> (giả lập)".
+  `containers.rules.iso6346`; hãng của container là mã chủ sở hữu.
 
 `scale` nhân số container trong bãi và số lượt lịch sử (mỗi nhóm ít nhất 1), không đổi
 cách bố trí: block dồn luôn có ít nhất số container của một bay lấp 80% (nên luôn có
@@ -79,7 +80,6 @@ DEFAULT_BLOCKS_FILE = (
 # VGM tối đa mặc định (setting `MIS_MAX_VGM_KG`); `operations.seed` truyền setting vào.
 DEFAULT_MAX_VGM_KG = 30_480
 
-SIMULATED = "(giả lập)"
 OWNERS = ("TCX", "MIN", "VNL")
 EQUIPMENT_CATEGORY = "U"
 SERIALS = 1_000_000
@@ -456,7 +456,7 @@ def _voyages(now: datetime) -> tuple[VoyageSpec, ...]:
         VoyageSpec(
             vessel_name=template.vessel_name,
             voyage_no=template.voyage_no,
-            line=f"{template.owner} {SIMULATED}",
+            line=template.owner,
             berth=template.berth,
             eta=at(template.eta),
             etb=at(template.etb),
@@ -552,7 +552,7 @@ class _Builder:
             direction=direction,
             kind=kind,
             vgm_kg=vgm_kg,
-            line=f"{number[:3]} {SIMULATED}",
+            line=number[:3],
             imdg_class=imdg_class,
             set_temperature_c=(
                 rng.choice(TEMPERATURES) if kind == CargoKind.RF and laden else None
