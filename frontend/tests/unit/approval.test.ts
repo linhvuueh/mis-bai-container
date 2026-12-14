@@ -97,6 +97,13 @@ describe('decisionOf', () => {
       reason: 'Sai booking',
     })
   })
+
+  test('đã đóng (retro Epic 5 A5): vẫn là đã duyệt, giữ mã GD-', () => {
+    assert.deepEqual(decisionOf({ status: 'CLOSED', code: 'GD-000002', reject_reason: null }), {
+      kind: 'approved',
+      code: 'GD-000002',
+    })
+  })
 })
 
 describe('withPeriod', () => {

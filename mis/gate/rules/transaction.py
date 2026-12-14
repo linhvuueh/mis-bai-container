@@ -59,22 +59,26 @@ class TransactionKind(StrEnum):
 
 
 class TransactionStatus(StrEnum):
-    """Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2)."""
+    """Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2); `APPROVED →
+    CLOSED` khi Điều độ/Quản trị đóng lượt xe của giao dịch (retro Epic 5 A5)."""
 
     PENDING = "PENDING"
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
+    CLOSED = "CLOSED"
 
 
 class TruckVisitStatus(StrEnum):
     """Trạng thái lượt xe (spine): `APPROVED → GATE_IN_PENDING → GATED_IN →
-    GATED_OUT`: chờ xe tới, đang xin ô, xe trong cảng, xe đã ra cổng. Luật chuyển ở
-    `gate/rules/gate_in.py`."""
+    GATED_OUT`: chờ xe tới, đang xin ô, xe trong cảng, xe đã ra cổng. `CLOSED` (retro
+    Epic 5 A5): Điều độ/Quản trị đóng lượt chưa ra cổng, kèm lý do; trạng thái cuối.
+    Luật chuyển ở `gate/rules/gate_in.py`."""
 
     APPROVED = "APPROVED"
     GATE_IN_PENDING = "GATE_IN_PENDING"
     GATED_IN = "GATED_IN"
     GATED_OUT = "GATED_OUT"
+    CLOSED = "CLOSED"
 
 
 class TransactionOrdering(StrEnum):

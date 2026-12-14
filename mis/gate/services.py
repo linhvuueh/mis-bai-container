@@ -134,6 +134,15 @@ Lượt xe D6 và dữ liệu cá nhân (story 5.10 phần A; AD-10, AD-18, AD-2
   ảnh của lượt quá `MIS_GATE_PERSONAL_DATA_RETENTION_DAYS` ngày (đăng ký qua
   `common.purges`).
 
+Đóng lượt xe kẹt (retro Epic 5 A5), Điều độ/Quản trị trên D6:
+- `close_truck_visit` (lõi `close_truck_visit_core`): lượt chưa ra cổng sang `CLOSED`
+  kèm lý do, giao dịch sang `CLOSED` (rời tập "đang mở"); hủy lệnh cổng chưa bắt đầu
+  (`operations.cancel_gate_order_on_close_core`), container hạ hàng `EXPECTED` do giao
+  dịch tạo thì `VOID`, container lấy hàng đã lên xe thì rời cảng qua cổng, lần thử ở
+  làn còn mở thì `DISMISSED`; nhật ký `TRUCK_VISIT_CLOSE`. G2, G4 báo lượt đã đóng
+  (`gate_in.closed_problem`); `complete_pickup` chỉ nhận lượt `APPROVED` nên bỏ qua lượt
+  đã đóng.
+
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
 """
@@ -1917,6 +1926,9 @@ def _status_view(visit: TruckVisit) -> GateInStatusView:
     nhận gate-in: 409 `GATE_IN_NOT_STARTED`. Xe lấy hàng (story 5.7): `HELD` khi đang
     chờ ở làn; đã vào cổng thì ô là ô container đang nằm, không có nguồn ô."""
     status = TruckVisitStatus(visit.status)
+    if problem := gate_in_rules.closed_problem(visit.code, status):
+        # Lượt bị Điều độ đóng (retro Epic 5 A5) giữa lúc G2 hỏi lặp.
+        raise DomainError(ErrorCode.TRUCK_VISIT_NOT_OPEN, problem)
     kind = TransactionKind(
         GateTransaction.objects.values_list("kind", flat=True).get(
             pk=visit.transaction_id,
@@ -3067,28 +3079,18 @@ def _gate_out_mismatch(fields: list[str]) -> DomainError:
     )
 
 
-def _pickup_departs(
+def _container_departs(
     actor: Actor,
-    visit: TruckVisit,
-    row: GateTransaction,
-) -> int:
-    """Bước 6 của gate-out xe lấy hàng: lệnh lấy ra chưa `DONE` là 409
-    `PICKUP_NOT_DONE`; khóa block rồi Container, chưa đủ điều kiện giao là 409
-    `CONTAINER_HELD` (câu UX-DR47). Đủ: container `ON_TRUCK → DEPARTED` (`exit_via
-    GATE`, `containers.services.set_stage`), OperationEvent `GATE_OUT` (`cause ORDER`,
-    `order_kind YARD_OUT`, RTG của lệnh). Trả id lệnh lấy ra."""
-    check = _pickup_check(visit, row, lock=True)
-    if check.blocker is not None:
-        code = (
-            ErrorCode.PICKUP_NOT_DONE
-            if check.blocker.code is gate_out_rules.GateOutBlockerCode.PICKUP_NOT_DONE
-            else ErrorCode.CONTAINER_HELD
-        )
-        raise DomainError(code, check.blocker.message)
-    assert check.progress is not None  # Lệnh đã DONE.
-    assert check.container is not None  # Đã đọc điều kiện giao trong khóa.
+    container_id: int,
+    progress: operations_services.GateOrderProgress,
+) -> None:
+    """Container của xe lấy hàng rời cảng qua cổng (dòng Container đã khóa sau block):
+    `ON_TRUCK → DEPARTED` (`exit_via GATE`, `containers.services.set_stage`),
+    OperationEvent `GATE_OUT` (`cause ORDER`, `order_kind YARD_OUT`, RTG của lệnh lấy
+    ra `progress`). Gate-out xe lấy hàng và đóng lượt xe lấy hàng mà container đã lên
+    xe (retro Epic 5 A5) dùng chung."""
     container = containers_services.set_stage(
-        check.container.pk,
+        container_id,
         Stage.DEPARTED,
         exit_via=ExitVia.GATE,
     )
@@ -3099,11 +3101,32 @@ def _pickup_departs(
         container_id=container.pk,
         container_number=container.number,
         order=EventOrder(
-            order_id=check.progress.order_id,
+            order_id=progress.order_id,
             order_kind=OrderKind.YARD_OUT.value,
-            equipment_id=check.progress.rtg_id,
+            equipment_id=progress.rtg_id,
         ),
     )
+
+
+def _pickup_departs(
+    actor: Actor,
+    visit: TruckVisit,
+    row: GateTransaction,
+) -> int:
+    """Bước 6 của gate-out xe lấy hàng: lệnh lấy ra chưa `DONE` là 409
+    `PICKUP_NOT_DONE`; khóa block rồi Container, chưa đủ điều kiện giao là 409
+    `CONTAINER_HELD` (câu UX-DR47). Đủ: `_container_departs`. Trả id lệnh lấy ra."""
+    check = _pickup_check(visit, row, lock=True)
+    if check.blocker is not None:
+        code = (
+            ErrorCode.PICKUP_NOT_DONE
+            if check.blocker.code is gate_out_rules.GateOutBlockerCode.PICKUP_NOT_DONE
+            else ErrorCode.CONTAINER_HELD
+        )
+        raise DomainError(code, check.blocker.message)
+    assert check.progress is not None  # Lệnh đã DONE.
+    assert check.container is not None  # Đã đọc điều kiện giao trong khóa.
+    _container_departs(actor, check.container.pk, check.progress)
     return check.progress.order_id
 
 
@@ -3366,7 +3389,10 @@ class TruckVisitMonitorView:
     Điều độ/Quản trị (`personal_data_hidden` False): `plate_no` đầy đủ, `driver_name`,
     `photos` (ảnh đã xác nhận, cũ nhất trước). Quản lý (`personal_data_hidden` True):
     `plate_no` bản che (`plate_masked` True), `driver_name` và `photos` None. Chưa nhập
-    biển số / tên tài xế thì None (và `plate_masked` False)."""
+    biển số / tên tài xế thì None (và `plate_masked` False).
+
+    `closed_at`, `close_reason` (retro Epic 5 A5): lúc và lý do Điều độ/Quản trị đóng
+    lượt; None khi lượt chưa đóng. Chỉ D6 có lý do (K3 chỉ thấy trạng thái)."""
 
     code: str
     status: TruckVisitStatus
@@ -3377,6 +3403,8 @@ class TruckVisitMonitorView:
     gated_out_at: datetime | None
     lane_out: LaneRef | None
     slot: BlockBay | None
+    closed_at: datetime | None
+    close_reason: str | None
     plate_no: str | None
     plate_masked: bool
     driver_name: str | None
@@ -3538,6 +3566,8 @@ def get_truck_visit_monitor_core(
         gated_out_at=view.gated_out_at,
         lane_out=view.lane_out,
         slot=view.slot,
+        closed_at=visit.closed_at,
+        close_reason=visit.close_reason or None,
         plate_no=plate,
         plate_masked=plate is not None and not full,
         driver_name=driver,
@@ -3557,6 +3587,165 @@ def get_truck_visit_monitor(
 ) -> TruckVisitMonitorView:
     """Vỏ `@entrypoint` của `get_truck_visit_monitor_core` (GET có thể ghi nhật ký)."""
     return get_truck_visit_monitor_core(actor, code, role=role, poll=poll)
+
+
+# ---------------------------------------------------------------------------
+# Đóng lượt xe kẹt (retro Epic 5 A5; FR-07), Điều độ/Quản trị trên D6.
+# ---------------------------------------------------------------------------
+
+ACTION_TRUCK_VISIT_CLOSE = "TRUCK_VISIT_CLOSE"
+
+
+def _monitor_without_personal_data(actor: Actor, code: str) -> TruckVisitMonitorView:
+    """Chi tiết D6 của lượt, không biển số, tên tài xế hay ảnh (`personal_data_hidden`
+    True), không ghi nhật ký "xem đầy đủ": phản hồi của thao tác ghi được lưu lại cho
+    Idempotency-Key, nên không mang dữ liệu cá nhân (NFR-17). Màn đọc lại chi tiết."""
+    view, visit = _scoped_truck_visit(actor, code)
+    return TruckVisitMonitorView(
+        code=view.code,
+        status=view.status,
+        created_at=view.created_at,
+        transaction=view.transaction,
+        gated_in_at=view.gated_in_at,
+        lane_in=view.lane_in,
+        gated_out_at=view.gated_out_at,
+        lane_out=view.lane_out,
+        slot=view.slot,
+        closed_at=visit.closed_at,
+        close_reason=visit.close_reason or None,
+        plate_no=None,
+        plate_masked=False,
+        driver_name=None,
+        photos=None,
+        personal_data_hidden=True,
+        lane_attempts=_monitor_attempts(visit),
+    )
+
+
+def close_truck_visit_core(
+    actor: Actor,
+    code: str,
+    reason: str | None,
+) -> TruckVisitMonitorView:
+    """Điều độ/Quản trị đóng một lượt xe kẹt, kèm lý do
+    (POST /api/truck-visits/{code}/close; retro Epic 5 A5).
+
+    Thứ tự (bị từ chối ở bước nào cũng không ghi gì):
+    1. lý do qua `clean_reason` trước mọi khóa (thiếu: 422 `REASON_REQUIRED`; sai: 422
+       `VALIDATION_ERROR` ở `reason`);
+    2. khóa dòng TruckVisit (404 khi không có); lượt đã kết thúc (`GATED_OUT`,
+       `CLOSED`): 409 `INVALID_TRANSITION`;
+    3. khóa dòng GateTransaction (trước Container, như từ chối giao dịch);
+    4. lệnh cổng của lượt (nếu có) qua `operations.cancel_gate_order_on_close_core`
+       (chỉ khóa WorkOrder; block rồi Container khóa sau, ở đây): chưa bắt đầu thì hủy
+       kèm lý do; đang làm
+       (`IN_PROGRESS`, hay `SUSPENDED` từ `IN_PROGRESS`): 409 `INVALID_TRANSITION`; đã
+       kết thúc thì giữ;
+    5. xe lấy hàng mà lệnh lấy ra đã `DONE` và container `ON_TRUCK`: container rời cảng
+       qua cổng (`_container_departs`; coi như xe đã chở đi), nhưng lượt không ghi
+       `lane_out`/`gated_out_at` (không phải xe ra cổng thật). Trước đó đọc điều kiện
+       giao như gate-out (`container_eligibility`): container bị giữ thì 409
+       `INVALID_TRANSITION` (Điều độ gỡ giữ trước), không cho rời cảng;
+    6. container hạ hàng `EXPECTED` do giao dịch tạo, không còn giao dịch mở khác:
+       `VOID` (`_void_created_visit`, như từ chối giao dịch); container lấy hàng còn
+       trong bãi giữ `IN_YARD`;
+    7. mọi lần thử ở làn `OPEN` của lượt → `DISMISSED`;
+    8. lượt `CLOSED` (`closed_at`, `close_reason`), giao dịch `CLOSED` (rời tập "đang
+       mở": Khách hàng đăng ký lại cùng container được);
+    9. nhật ký `TRUCK_VISIT_CLOSE` của người đóng, kèm lý do; `before`/`after` có trạng
+       thái lượt, giao dịch, lệnh, container (không dữ liệu cá nhân).
+    Trả chi tiết D6 không dữ liệu cá nhân (`_monitor_without_personal_data`).
+    """
+    require_transaction()
+    reason = clean_reason(reason)
+    visit = _lock_truck_visit(code)
+    status = TruckVisitStatus(visit.status)
+    if problem := gate_in_rules.close_error(visit.code, status):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, problem)
+    row = GateTransaction.objects.select_for_update().get(pk=visit.transaction_id)
+    closing = None
+    if visit.gate_order_id is not None:
+        closing = operations_services.cancel_gate_order_on_close_core(
+            actor,
+            visit.gate_order_id,
+            reason,
+        )
+        if problem := gate_in_rules.close_error(
+            visit.code,
+            status,
+            working_order=closing.order_code if closing.working else None,
+        ):
+            raise DomainError(ErrorCode.INVALID_TRANSITION, problem)
+    operations_services.lock_container_facts(row.container_id)
+    container = containers_services.lock_container(row.container_id)
+    stage_before = Stage(container.stage)
+    if (
+        closing is not None
+        and closing.status_before is OrderStatus.DONE
+        and TransactionKind(row.kind) in rules.PICKUP_KINDS
+        and stage_before is Stage.ON_TRUCK
+    ):
+        eligibility = containers_services.container_eligibility(container)
+        if not eligibility.deliver_ok:
+            raise DomainError(
+                ErrorCode.INVALID_TRANSITION,
+                gate_in_rules.close_held_error(
+                    visit.code,
+                    container.number,
+                    [reason.message for reason in eligibility.deliver_reasons],
+                ),
+            )
+        progress = operations_services.gate_order_progress(closing.order_id)
+        assert progress is not None  # Lệnh vừa khóa ở trên.
+        _container_departs(actor, row.container_id, progress)
+    _void_created_visit(row)
+    stage_after = Stage(containers_services.lock_container(row.container_id).stage)
+    attempt_ids = list(_open_attempts(visit).values_list("pk", flat=True))
+    _open_attempts(visit).update(
+        status=LaneAttemptStatus.DISMISSED.value,
+        closed_at=_db_now_expr(),
+    )
+    now = clock.now()
+    visit.status = TruckVisitStatus.CLOSED.value
+    visit.closed_at = now
+    visit.close_reason = reason
+    visit.updated_at = now
+    visit.save(update_fields=["status", "closed_at", "close_reason", "updated_at"])
+    row.status = TransactionStatus.CLOSED.value
+    row.updated_at = now
+    row.save(update_fields=["status", "updated_at"])
+    before, after = gate_in_rules.close_audit(
+        status=status,
+        transaction_id=row.pk,
+        container_id=row.container_id,
+        container_stage_before=stage_before.value,
+        container_stage_after=stage_after.value,
+        order_id=None if closing is None else closing.order_id,
+        order_status_before=None if closing is None else closing.status_before.value,
+        order_status_after=None if closing is None else closing.status_after.value,
+        lane_attempt_ids=attempt_ids,
+    )
+    audit_services.record(
+        actor,
+        action=ACTION_TRUCK_VISIT_CLOSE,
+        object_type=AUDIT_OBJECT_TRUCK_VISIT,
+        object_id=visit.pk,
+        object_code=visit.code,
+        before=before,
+        after=after,
+        reason=reason,
+    )
+    return _monitor_without_personal_data(actor, visit.code)
+
+
+@entrypoint
+def close_truck_visit(
+    actor: Actor,
+    code: str,
+    reason: str | None,
+) -> TruckVisitMonitorView:
+    """Vỏ `@entrypoint` của `close_truck_visit_core`."""
+    return close_truck_visit_core(actor, code, reason)
 
 
 def personal_data_retention_days() -> int:

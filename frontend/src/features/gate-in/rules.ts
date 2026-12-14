@@ -62,7 +62,7 @@ export function isPickupKind(kind: TransactionKind): boolean {
 }
 
 /** Lý do lượt không gate-in được ở G2 (câu, dải và hành động: lane-errors.ts `lookupBanner`). */
-export type VisitProblem = 'notApproved' | 'rejected' | 'gatedIn' | 'gatedOut'
+export type VisitProblem = 'notApproved' | 'rejected' | 'gatedIn' | 'gatedOut' | 'closed'
 
 export type VisitOutcome =
   | { kind: 'ok' }
@@ -76,10 +76,11 @@ export interface VisitFacts {
   transaction: { kind: TransactionKind; status: TransactionStatus }
 }
 
-/** Lượt tra được có gate-in ở G2 được không (hạ hàng và lấy hàng như nhau): giao dịch chưa duyệt →
- *  `notApproved`; bị từ chối → `rejected`; đã gate-in → `gatedIn`; đã ra → `gatedOut`; đang chờ ô →
- *  `pending`; còn lại hợp lệ. */
+/** Lượt tra được có gate-in ở G2 được không (hạ hàng và lấy hàng như nhau): lượt đã được Điều độ đóng
+ *  (retro Epic 5 A5) → `closed`; giao dịch chưa duyệt → `notApproved`; bị từ chối → `rejected`; đã
+ *  gate-in → `gatedIn`; đã ra → `gatedOut`; đang chờ ô → `pending`; còn lại hợp lệ. */
 export function visitOutcome(visit: VisitFacts): VisitOutcome {
+  if (visit.status === 'CLOSED' || visit.transaction.status === 'CLOSED') return { kind: 'problem', problem: 'closed' }
   if (visit.transaction.status === 'PENDING') return { kind: 'problem', problem: 'notApproved' }
   if (visit.transaction.status === 'REJECTED') return { kind: 'problem', problem: 'rejected' }
   if (visit.status === 'GATED_IN') return { kind: 'problem', problem: 'gatedIn' }
@@ -311,6 +312,19 @@ export function stagePhase(stage: GateInStage): StagePhase {
   if (stage === 'NO_FEASIBLE_SLOT') return 'noSlot'
   if (stage === 'HELD') return 'held'
   return 'waiting'
+}
+
+/** Lỗi của vòng hỏi lặp trạng thái lúc chờ kết quả: lượt chưa từng xác nhận (409
+ *  `GATE_IN_NOT_STARTED`: về bước Xác nhận), không còn lượt (404: về bước Mã lượt), lượt vừa bị Điều độ
+ *  đóng (409 `TRUCK_VISIT_NOT_OPEN`, retro Epic 5 A5: thôi chờ, dải chặn `closed` ở bước Mã lượt); lỗi
+ *  khác (mạng, 5xx) thì chờ tiếp. */
+export type StatusErrorOutcome = 'notStarted' | 'notFound' | 'closed' | null
+
+export function statusErrorOutcome(error: { code: string; status: number | null }): StatusErrorOutcome {
+  if (error.code === 'GATE_IN_NOT_STARTED') return 'notStarted'
+  if (error.status === 404) return 'notFound'
+  if (error.code === 'TRUCK_VISIT_NOT_OPEN') return 'closed'
+  return null
 }
 
 // --- G3 -----------------------------------------------------------------------------------------

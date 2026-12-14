@@ -68,6 +68,8 @@ function sentence(text: string): string {
 export function lookupBanner(problem: VisitProblem, visit: LookupFacts, formatTime: (iso: string) => string): LookupBanner {
   const code = visit.code
   switch (problem) {
+    case 'closed':
+      return { variant: 'blocked', key: 'gateIn.lookup.closed', params: { code }, actions: ['nextVisit'] }
     case 'notApproved':
       return { variant: 'warning', key: 'gateIn.lookup.notApproved', params: { code }, actions: ['openPending', 'nextVisit'] }
     case 'rejected': {
@@ -104,7 +106,7 @@ export function lookupBlocked(state: { problem: boolean; lookupError: 'required'
 
 /** Chip trạng thái lượt trong khối "Xem lượt" (nhãn `audit.truckVisitStatuses.*` như nhật ký, K3). */
 export interface VisitStatusChip {
-  variant: 'success' | 'pending' | 'in-progress' | 'released'
+  variant: 'success' | 'pending' | 'in-progress' | 'released' | 'cancelled'
   labelKey: `audit.truckVisitStatuses.${TruckVisitStatus}`
 }
 
@@ -113,6 +115,7 @@ const VISIT_STATUS_CHIPS: Record<TruckVisitStatus, VisitStatusChip> = {
   GATE_IN_PENDING: { variant: 'pending', labelKey: 'audit.truckVisitStatuses.GATE_IN_PENDING' },
   GATED_IN: { variant: 'in-progress', labelKey: 'audit.truckVisitStatuses.GATED_IN' },
   GATED_OUT: { variant: 'released', labelKey: 'audit.truckVisitStatuses.GATED_OUT' },
+  CLOSED: { variant: 'cancelled', labelKey: 'audit.truckVisitStatuses.CLOSED' },
 }
 
 export function visitStatusChip(status: TruckVisitStatus): VisitStatusChip {

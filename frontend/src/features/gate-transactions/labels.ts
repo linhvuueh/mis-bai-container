@@ -1,6 +1,7 @@
-import type { CargoKind, TransactionKind, TransactionStatus } from '@/client'
-import type { ChipVariant } from '@/components/ui/chip'
-import type { FormField } from '@/features/gate-transactions/rules'
+// Đường dẫn tương đối, chỉ nhập kiểu: test đơn vị (tests/unit/truck-visits.test.ts, tsconfig.node.json
+// không có alias `@/`) import file này.
+import type { CargoKind, TransactionKind, TransactionStatus } from '../../client/types.gen.ts'
+import type { FormField } from './rules.ts'
 
 // Nhãn dùng chung của giao dịch cổng: K1 (cột "Loại"), K2 (nhãn ô của form) và G1 (thẻ chờ duyệt,
 // hồ sơ chứng từ), K3 (trạng thái lượt xe), để một trường mang cùng một tên ở mọi màn.
@@ -45,9 +46,11 @@ export const LABEL_KEYS = {
 } as const satisfies Record<Exclude<FormField, 'document_no'>, string>
 
 /** Chip trạng thái giao dịch (K1, K3): `chip-pending` Chờ duyệt, `chip-success` Đã duyệt,
- *  `chip-blocked` Từ chối. */
+ *  `chip-blocked` Từ chối, `chip-cancelled` Đã đóng (Điều độ đóng lượt xe kẹt, retro Epic 5 A5; lý do
+ *  chỉ ở nhật ký và D6, không hiện cho Khách hàng). */
 export const STATUS_CHIPS = {
   PENDING: { variant: 'pending', labelKey: 'gateTransactions.statuses.PENDING' },
   APPROVED: { variant: 'success', labelKey: 'gateTransactions.statuses.APPROVED' },
   REJECTED: { variant: 'blocked', labelKey: 'gateTransactions.statuses.REJECTED' },
-} as const satisfies Record<TransactionStatus, { variant: ChipVariant; labelKey: string }>
+  CLOSED: { variant: 'cancelled', labelKey: 'gateTransactions.statuses.CLOSED' },
+} as const satisfies Record<TransactionStatus, { variant: 'pending' | 'success' | 'blocked' | 'cancelled'; labelKey: string }>

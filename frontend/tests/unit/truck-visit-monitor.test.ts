@@ -6,11 +6,14 @@ import type { TruckVisitLaneAttemptRefOut, TruckVisitStatus } from '../../src/cl
 import {
   attemptRows,
   attemptStatusKey,
+  canClose,
   canShowMore,
+  CLOSE_TRUCK_VISIT,
   dwellFor,
   FILTER_OPTIONS,
   filterStatus,
   hasOpenAttempt,
+  isFinished,
   MONITOR_MAX_LIMIT,
   MONITOR_PAGE_SIZE,
   nextLimit,
@@ -38,36 +41,38 @@ function fill(template: string, values: Record<string, string | number>): string
   return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(values[key] ?? ''))
 }
 
-const STATUSES: TruckVisitStatus[] = ['APPROVED', 'GATE_IN_PENDING', 'GATED_IN', 'GATED_OUT']
+const STATUSES: TruckVisitStatus[] = ['APPROVED', 'GATE_IN_PENDING', 'GATED_IN', 'GATED_OUT', 'CLOSED']
 
 const GATED_IN_AT = '2026-12-05T02:38:00Z' // 09:38 giờ Việt Nam
 const GATED_OUT_AT = '2026-12-05T03:52:00Z' // 10:52 giờ Việt Nam
 const NOW_1052 = Date.parse(GATED_OUT_AT)
 
 describe('validateMonitorSearch, filterStatus', () => {
-  test('ba bộ lọc ứng với trạng thái máy chủ; không có là "Tất cả"', () => {
+  test('mỗi bộ lọc ứng với một trạng thái máy chủ; không có là "Tất cả"', () => {
     assert.deepEqual(validateMonitorSearch({ 'trang-thai': 'da-ra-cong' }), { 'trang-thai': 'da-ra-cong' })
     assert.equal(filterStatus('da-ra-cong'), 'GATED_OUT')
     assert.equal(filterStatus('dang-trong-cang'), 'GATED_IN')
     assert.equal(filterStatus('cho-xe'), 'APPROVED')
+    assert.equal(filterStatus('dang-xin-o'), 'GATE_IN_PENDING')
+    assert.equal(filterStatus('da-dong'), 'CLOSED')
     assert.equal(filterStatus(undefined), undefined)
   })
 
   test('giá trị lạ trong URL coi như "Tất cả"; khóa luôn được ghi rõ', () => {
-    for (const value of ['GATED_OUT', 'tat-ca', '', 3, null, ['da-ra-cong'], 'toString', '__proto__']) {
+    for (const value of ['GATED_OUT', 'CLOSED', 'tat-ca', '', 3, null, ['da-ra-cong'], 'toString', '__proto__']) {
       assert.deepEqual(validateMonitorSearch({ 'trang-thai': value }), { 'trang-thai': undefined }, String(value))
     }
     assert.deepEqual(validateMonitorSearch({}), { 'trang-thai': undefined })
   })
 
-  test('lựa chọn theo thứ tự Tất cả · Đang trong cảng · Đã ra cổng · Chờ xe, chữ có trong file dịch', () => {
+  test('lựa chọn theo thứ tự Tất cả · Đang trong cảng · Đã ra cổng · Chờ xe · Đang xin ô · Đã đóng, chữ có trong file dịch', () => {
     assert.deepEqual(
       FILTER_OPTIONS.map((option) => option.value),
-      [undefined, 'dang-trong-cang', 'da-ra-cong', 'cho-xe'],
+      [undefined, 'dang-trong-cang', 'da-ra-cong', 'cho-xe', 'dang-xin-o', 'da-dong'],
     )
     assert.deepEqual(
       FILTER_OPTIONS.map((option) => text(option.key)),
-      ['Tất cả', 'Đang trong cảng', 'Đã ra cổng', 'Chờ xe'],
+      ['Tất cả', 'Đang trong cảng', 'Đã ra cổng', 'Chờ xe', 'Đang xin ô', 'Đã đóng'],
     )
   })
 })
@@ -91,11 +96,11 @@ describe('chip trạng thái', () => {
   test('mỗi trạng thái một chip, chữ có trong file dịch', () => {
     assert.deepEqual(
       STATUSES.map((status) => statusChip(status).variant),
-      ['pending', 'pending', 'in-progress', 'success'],
+      ['pending', 'pending', 'in-progress', 'success', 'cancelled'],
     )
     assert.deepEqual(
       STATUSES.map((status) => text(statusChip(status).key)),
-      ['Chờ xe', 'Đang xin ô', 'Đang trong cảng', 'Đã ra cổng'],
+      ['Chờ xe', 'Đang xin ô', 'Đang trong cảng', 'Đã ra cổng', 'Đã đóng'],
     )
   })
 
@@ -105,6 +110,39 @@ describe('chip trạng thái', () => {
     assert.equal(hasOpenAttempt([{ status: 'RESOLVED' }, { status: 'OPEN' }]), true)
     assert.equal(hasOpenAttempt([{ status: 'RESOLVED' }, { status: 'DISMISSED' }]), false)
     assert.equal(hasOpenAttempt([]), false)
+  })
+})
+
+describe('đóng lượt xe (retro Epic 5 A5)', () => {
+  const dispatcher = [CLOSE_TRUCK_VISIT, 'get_truck_visit_monitor']
+
+  test('chỉ người có quyền close_truck_visit, lượt chưa ra cổng, chưa đóng', () => {
+    assert.equal(CLOSE_TRUCK_VISIT, 'close_truck_visit')
+    assert.deepEqual(
+      STATUSES.map((status) => canClose(dispatcher, status)),
+      [true, true, true, false, false],
+    )
+    assert.equal(canClose(['get_truck_visit_monitor'], 'GATED_IN'), false)
+    assert.equal(canClose([], 'APPROVED'), false)
+  })
+
+  test('lượt đã ra cổng hay đã đóng là xong (thôi poll); còn lại chưa', () => {
+    assert.deepEqual(
+      STATUSES.map((status) => isFinished(status)),
+      [false, false, false, true, true],
+    )
+  })
+
+  test('lượt đã đóng không tính thời gian trong cảng', () => {
+    assert.equal(dwellFor({ status: 'CLOSED', gated_in_at: GATED_IN_AT, gated_out_at: null }, NOW_1052), null)
+  })
+
+  test('chữ của khối đóng lượt có trong file dịch', () => {
+    for (const key of ['open', 'placeholder', 'submit', 'submitting', 'keep', 'retry', 'heading', 'closedAt', 'reason']) {
+      text(`truckVisitMonitor.close.${key}`)
+    }
+    assert.match(text('truckVisitMonitor.close.placeholder'), /^Ví dụ:/)
+    assert.match(fill(text('truckVisitMonitor.close.question'), { code: 'LX-000123' }), /^Đóng lượt LX-000123\?/)
   })
 })
 

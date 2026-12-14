@@ -89,8 +89,9 @@ xóa `target_change`.
 Lệnh cổng của gate-in hạ hàng (story 5.4 phần A): `gate` gọi `create_gate_order_core`
 (lệnh `YARD_IN` `origin = GATE` kèm job GATE_ORDER), `mark_gated_in_core`
 (`WorkOrder.gated_in_at`, hạng 2 của hàng đợi), `cancel_gate_order_core` (MIS hủy với
-lý do `NO_FEASIBLE_SLOT`), `gate_order_progress` (tiến độ job cho G2) và
-`register_gate_order_applier`. Cabin "Hoàn thành" lệnh `YARD_IN` gọi `yard.place`.
+lý do `NO_FEASIBLE_SLOT`), `cancel_gate_order_on_close_core` (Điều độ/Quản trị đóng
+lượt xe kẹt, retro Epic 5 A5: hủy lệnh chưa làm kèm lý do), `gate_order_progress` (tiến
+độ job cho G2) và `register_gate_order_applier`. Cabin "Hoàn thành" lệnh `YARD_IN` gọi `yard.place`.
 
 Chuỗi đảo chuyển (story 5.6 phần A): phát hành hoặc "Bắt đầu" lệnh lấy một container còn
 bị đè yêu cầu job `RESHUFFLE` (`_request_reshuffle`); `apply_job` phân theo loại job,
@@ -6510,6 +6511,67 @@ def cancel_gate_order_core(order_id: int) -> WorkOrderView:
         extra_after={GATE_ORDER_CANCEL_CODE_KEY: reason.code.value},
     )
     return outcome.order
+
+
+@dataclass(frozen=True, slots=True)
+class GateOrderClosing:
+    """Lệnh cổng của lượt xe Điều độ/Quản trị vừa đóng (retro Epic 5 A5): trạng thái
+    trước và sau (`status_after` khác `status_before` chỉ khi vừa hủy). `working`: lệnh
+    đang làm (`IN_PROGRESS`, hay `SUSPENDED` tạm dừng khi đang làm), không hủy."""
+
+    order_id: int
+    order_code: str
+    status_before: order_rules.OrderStatus
+    status_after: order_rules.OrderStatus
+    working: bool
+
+
+def cancel_gate_order_on_close_core(
+    actor: Actor,
+    order_id: int,
+    reason: str,
+) -> GateOrderClosing:
+    """Hủy lệnh cổng khi Điều độ/Quản trị đóng lượt xe của nó (retro Epic 5 A5; hàm lõi,
+    gate gọi sau khi đã khóa lượt và giao dịch).
+
+    Như `cancel_gate_order_core` nhưng tác nhân là người dùng và lý do là lý do đóng lượt
+    (bên gọi đã qua `clean_reason`); không kiểm `version`, bỏ qua `cancel_error` (xe đã
+    vào cổng vẫn hủy được: chính lượt xe đang được đóng). Khóa như `cancel_order_core`
+    (lệnh, block, Container). Lệnh đã kết thúc (`DONE`, `CANCELLED`): không đổi gì. Lệnh
+    đang làm (`IN_PROGRESS`, hay `SUSPENDED` từ `IN_PROGRESS`: RTG có thể đang nâng
+    container): không đổi gì, `working` True để bên gọi từ chối. Còn lại `CANCELLED` qua
+    `_apply_transition` (nhả claim, xóa lý do, `current_job_id` rỗng; job đang chạy chỉ
+    còn được đánh dấu `SUPERSEDED_JOB`), nhật ký `WORK_ORDER_CANCEL` kèm lý do. Lệnh
+    không phải lệnh cổng là ValueError."""
+    require_transaction()
+    order = _refuse_non_gate(_lock_order(order_id))
+    before = order_rules.OrderStatus(order.status)
+    suspended_from = (
+        None
+        if order.suspended_from is None
+        else order_rules.OrderStatus(order.suspended_from)
+    )
+    working = before is order_rules.OrderStatus.IN_PROGRESS or (
+        before is order_rules.OrderStatus.SUSPENDED
+        and suspended_from is order_rules.OrderStatus.IN_PROGRESS
+    )
+    after = before
+    if not working and before not in order_rules.TERMINAL:
+        _apply_transition(
+            actor,
+            order,
+            order_rules.OrderStatus.CANCELLED,
+            action=ACTION_WORK_ORDER_CANCEL,
+            reason=reason,
+        )
+        after = order_rules.OrderStatus.CANCELLED
+    return GateOrderClosing(
+        order_id=order.pk,
+        order_code=order.code,
+        status_before=before,
+        status_after=after,
+        working=working,
+    )
 
 
 def gate_order_progress(order_id: int) -> GateOrderProgress | None:

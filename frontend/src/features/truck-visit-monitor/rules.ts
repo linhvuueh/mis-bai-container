@@ -15,7 +15,8 @@ import { photoAltParams } from '../gate-photos/rules.ts'
 // Luật thuần của D6 · Lượt xe (/luot-xe-cong; story 5.10 phần B; UX-DR57, UX-DR39): bộ lọc trạng thái
 // trong URL, số dòng nạp ("Xem thêm"), chip trạng thái lượt, thời gian trong cảng của một dòng, phần dữ
 // liệu cá nhân của trang chi tiết (máy chủ đã che theo vai trò, màn không tự che), nhãn ảnh, các lần thử
-// ở làn. Không gọi API, không đọc i18n: trả khóa dịch và tham số, màn dịch.
+// ở làn, ai thấy nút "Đóng lượt xe" (retro Epic 5 A5). Không gọi API, không đọc i18n: trả khóa dịch và
+// tham số, màn dịch.
 
 // ---------------------------------------------------------------------------------------
 // Bộ lọc trạng thái (`?trang-thai=`)
@@ -26,6 +27,9 @@ export const STATUS_FILTERS = {
   'dang-trong-cang': 'GATED_IN',
   'da-ra-cong': 'GATED_OUT',
   'cho-xe': 'APPROVED',
+  // Retro Epic 5 A5: Điều độ tìm lượt kẹt ở "Đang xin ô" và xem lại lượt đã đóng.
+  'dang-xin-o': 'GATE_IN_PENDING',
+  'da-dong': 'CLOSED',
 } as const satisfies Record<string, TruckVisitStatus>
 
 export type StatusFilter = keyof typeof STATUS_FILTERS
@@ -47,12 +51,15 @@ export function filterStatus(filter: StatusFilter | undefined): TruckVisitStatus
   return filter === undefined ? undefined : STATUS_FILTERS[filter]
 }
 
-/** Các lựa chọn của bộ lọc theo thứ tự hiện: Tất cả · Đang trong cảng · Đã ra cổng · Chờ xe. */
+/** Các lựa chọn của bộ lọc theo thứ tự hiện: Tất cả · Đang trong cảng · Đã ra cổng · Chờ xe · Đang xin ô ·
+ *  Đã đóng. */
 export const FILTER_OPTIONS = [
   { value: undefined, key: 'truckVisitMonitor.filter.all' },
   { value: 'dang-trong-cang', key: 'truckVisitMonitor.filter.dang-trong-cang' },
   { value: 'da-ra-cong', key: 'truckVisitMonitor.filter.da-ra-cong' },
   { value: 'cho-xe', key: 'truckVisitMonitor.filter.cho-xe' },
+  { value: 'dang-xin-o', key: 'truckVisitMonitor.filter.dang-xin-o' },
+  { value: 'da-dong', key: 'truckVisitMonitor.filter.da-dong' },
 ] as const satisfies readonly { value: StatusFilter | undefined; key: string }[]
 
 // ---------------------------------------------------------------------------------------
@@ -78,7 +85,7 @@ export function canShowMore(limit: number, shown: number, count: number): boolea
 // ---------------------------------------------------------------------------------------
 
 export interface MonitorChip {
-  variant: 'pending' | 'in-progress' | 'success' | 'warning'
+  variant: 'pending' | 'in-progress' | 'success' | 'warning' | 'cancelled'
   key: `truckVisitMonitor.statuses.${TruckVisitStatus}` | 'truckVisitMonitor.waiting'
 }
 
@@ -87,11 +94,29 @@ const STATUS_CHIPS: Record<TruckVisitStatus, MonitorChip> = {
   GATE_IN_PENDING: { variant: 'pending', key: 'truckVisitMonitor.statuses.GATE_IN_PENDING' },
   GATED_IN: { variant: 'in-progress', key: 'truckVisitMonitor.statuses.GATED_IN' },
   GATED_OUT: { variant: 'success', key: 'truckVisitMonitor.statuses.GATED_OUT' },
+  CLOSED: { variant: 'cancelled', key: 'truckVisitMonitor.statuses.CLOSED' },
 }
 
-/** Chip theo trạng thái lượt: chờ xe, đang xin ô (chờ), đang trong cảng, đã ra cổng. */
+/** Chip theo trạng thái lượt: chờ xe, đang xin ô (chờ), đang trong cảng, đã ra cổng, đã đóng. */
 export function statusChip(status: TruckVisitStatus): MonitorChip {
   return STATUS_CHIPS[status]
+}
+
+// ---------------------------------------------------------------------------------------
+// Đóng lượt xe (retro Epic 5 A5)
+// ---------------------------------------------------------------------------------------
+
+/** operation_id của API đóng lượt (`me.permissions`): chỉ Điều độ/Quản trị. */
+export const CLOSE_TRUCK_VISIT = 'close_truck_visit'
+
+/** Lượt đã kết thúc (ra cổng hoặc bị đóng): dữ liệu không đổi nữa, màn thôi poll. */
+export function isFinished(status: TruckVisitStatus): boolean {
+  return status === 'GATED_OUT' || status === 'CLOSED'
+}
+
+/** Nút "Đóng lượt xe" hiện khi tài khoản có quyền và lượt chưa kết thúc. */
+export function canClose(permissions: readonly string[], status: TruckVisitStatus): boolean {
+  return permissions.includes(CLOSE_TRUCK_VISIT) && !isFinished(status)
 }
 
 /** Chip "Đang chờ ở làn" kèm chip trạng thái khi lượt có lần thử ở làn đang mở. */

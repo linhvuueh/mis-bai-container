@@ -43,6 +43,7 @@ import {
   sealTextInput,
   serverCheckErrors,
   stagePhase,
+  statusErrorOutcome,
   stepState,
   STEP_KEYS,
   usedFallback,
@@ -170,6 +171,12 @@ describe('visitOutcome (lượt hợp lệ cho G2)', () => {
     assert.deepEqual(visitOutcome(at('APPROVED', 'REJECTED')), { kind: 'problem', problem: 'rejected' })
     assert.deepEqual(visitOutcome(at('GATED_IN', 'APPROVED')), { kind: 'problem', problem: 'gatedIn' })
     assert.deepEqual(visitOutcome(at('GATED_OUT', 'APPROVED')), { kind: 'problem', problem: 'gatedOut' })
+  })
+
+  test('lượt Điều độ đã đóng (retro Epic 5 A5): closed, trước mọi lý do khác', () => {
+    for (const kind of ['EXPORT_DROP', 'IMPORT_PICKUP'] as const) {
+      assert.deepEqual(visitOutcome({ status: 'CLOSED', transaction: { kind, status: 'CLOSED' } }), { kind: 'problem', problem: 'closed' }, kind)
+    }
   })
 
   test('đang chờ ô (GATE_IN_PENDING): vào thẳng trạng thái chờ', () => {
@@ -509,6 +516,16 @@ function lookupText(banner: ReturnType<typeof lookupBanner>): string {
 }
 
 describe('dải tra lượt (UX-DR47)', () => {
+  test('lượt đã đóng: banner-blocked, câu như máy chủ, chỉ "Lượt xe tiếp theo"', () => {
+    const banner = lookupBanner('closed', lookupFacts(), hhmm)
+    assert.equal(banner.variant, 'blocked')
+    assert.equal(
+      lookupText(banner),
+      'Lượt xe LX-000457 đã được Điều độ đóng, không làm tiếp ở cổng được. Khách hàng cần đăng ký giao dịch mới.',
+    )
+    assert.deepEqual(banner.actions, ['nextVisit'])
+  })
+
   test('chưa duyệt: banner-warning đúng câu, "Mở Chờ duyệt" và "Lượt xe tiếp theo"', () => {
     const banner = lookupBanner('notApproved', lookupFacts(), hhmm)
     assert.equal(banner.variant, 'warning')
@@ -580,10 +597,29 @@ describe('dải tra lượt (UX-DR47)', () => {
   test('"Xem lượt": chip trạng thái lượt có chữ trong file dịch', () => {
     assert.equal(visitStatusChip('GATED_IN').variant, 'in-progress')
     assert.equal(visitStatusChip('GATED_OUT').variant, 'released')
+    assert.equal(visitStatusChip('CLOSED').variant, 'cancelled')
     assert.deepEqual(
-      (['APPROVED', 'GATE_IN_PENDING', 'GATED_IN', 'GATED_OUT'] as const).map((status) => text(visitStatusChip(status).labelKey)),
-      ['Đã duyệt', 'Chờ ô', 'Đã vào cổng', 'Đã ra cổng'],
+      (['APPROVED', 'GATE_IN_PENDING', 'GATED_IN', 'GATED_OUT', 'CLOSED'] as const).map((status) =>
+        text(visitStatusChip(status).labelKey),
+      ),
+      ['Đã duyệt', 'Chờ ô', 'Đã vào cổng', 'Đã ra cổng', 'Đã đóng'],
     )
+  })
+})
+
+describe('statusErrorOutcome (lỗi của vòng hỏi lặp lúc chờ kết quả)', () => {
+  test('chưa xác nhận: về bước Xác nhận; không còn lượt: về bước Mã lượt', () => {
+    assert.equal(statusErrorOutcome({ code: 'GATE_IN_NOT_STARTED', status: 409 }), 'notStarted')
+    assert.equal(statusErrorOutcome({ code: 'NOT_FOUND', status: 404 }), 'notFound')
+  })
+
+  test('lượt vừa bị Điều độ đóng (409 TRUCK_VISIT_NOT_OPEN): thôi chờ, dải "đã đóng"', () => {
+    assert.equal(statusErrorOutcome({ code: 'TRUCK_VISIT_NOT_OPEN', status: 409 }), 'closed')
+  })
+
+  test('mạng, 5xx: chờ tiếp', () => {
+    assert.equal(statusErrorOutcome({ code: 'NETWORK_ERROR', status: null }), null)
+    assert.equal(statusErrorOutcome({ code: 'INTERNAL_ERROR', status: 500 }), null)
   })
 })
 

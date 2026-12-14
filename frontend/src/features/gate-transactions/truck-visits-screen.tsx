@@ -65,7 +65,7 @@ export function TruckVisitsScreen({ me }: { me: Me }) {
   const shown = page?.items.length ?? 0
   const empty = page !== undefined && page.items.length === 0
 
-  /** "Đăng ký lại": ghi đè nháp K2 bằng dữ liệu của giao dịch bị từ chối, rồi mở K2. */
+  /** "Đăng ký lại": ghi đè nháp K2 bằng dữ liệu của giao dịch bị từ chối hay đã đóng, rồi mở K2. */
   function reregister(transaction: TransactionOut) {
     writeDraft(me.username, draftFromTransaction(transaction))
     void navigate({ to: '/giao-dich/dang-ky' })
@@ -152,7 +152,8 @@ interface RowActionsProps {
   onReregister: (transaction: TransactionOut) => void
 }
 
-/** Hành động của một dòng: "Sao chép mã lượt" (đã duyệt) hoặc "Đăng ký lại" (từ chối). */
+/** Hành động của một dòng: "Sao chép mã lượt" (đã duyệt) hoặc "Đăng ký lại" (từ chối, hay lượt bị Điều
+ *  độ đóng: retro Epic 5 A5, khách cần đăng ký giao dịch mới). */
 function RowActions({ transaction, size, canCreate, onReregister }: RowActionsProps) {
   const { t } = useTranslation()
   const code = transaction.truck_visit_code
@@ -160,7 +161,7 @@ function RowActions({ transaction, size, canCreate, onReregister }: RowActionsPr
   if (transaction.status === 'APPROVED' && code) {
     return <CopyCodeButton code={code} targetId={codeElementId(transaction)} size={size} />
   }
-  if (transaction.status === 'REJECTED' && canCreate) {
+  if ((transaction.status === 'REJECTED' || transaction.status === 'CLOSED') && canCreate) {
     return (
       <Button type="button" variant="secondary" size={size} onClick={() => onReregister(transaction)}>
         <RotateCcw aria-hidden="true" />

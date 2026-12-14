@@ -5234,7 +5234,7 @@ export type TransactionListQuery = {
      *
      * Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.
      */
-    status?: Array<'PENDING' | 'APPROVED' | 'REJECTED'>;
+    status?: Array<'PENDING' | 'APPROVED' | 'REJECTED' | 'CLOSED'>;
 };
 
 /**
@@ -5346,7 +5346,7 @@ export type TransactionOut = {
      */
     set_temperature_c: number | null;
     /**
-     * PENDING (chờ duyệt), APPROVED (đã duyệt), REJECTED (từ chối).
+     * PENDING (chờ duyệt), APPROVED (đã duyệt), REJECTED (từ chối), CLOSED (lượt xe của giao dịch đã bị Điều độ đóng; đăng ký lại được).
      */
     status: TransactionStatus;
     /**
@@ -5403,9 +5403,10 @@ export type TransactionRejectIn = {
 /**
  * TransactionStatus
  *
- * Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2).
+ * Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2); `APPROVED →
+ * CLOSED` khi Điều độ/Quản trị đóng lượt xe của giao dịch (retro Epic 5 A5).
  */
-export type TransactionStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type TransactionStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CLOSED';
 
 /**
  * TransactionVisitOut
@@ -5430,7 +5431,7 @@ export type TransactionVisitOut = {
      */
     slot: BlockBayOut | null;
     /**
-     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng).
+     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng), CLOSED (Điều độ đã đóng lượt, xe không làm tiếp ở cổng).
      */
     status: TruckVisitStatus;
 };
@@ -5604,6 +5605,21 @@ export type TransferSlotsQuery = {
 };
 
 /**
+ * TruckVisitCloseIn
+ *
+ * Body của đóng lượt xe. Không gửi body (hoặc body null) cũng là thiếu lý do: 422
+ * REASON_REQUIRED.
+ */
+export type TruckVisitCloseIn = {
+    /**
+     * Reason
+     *
+     * Lý do đóng lượt, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán và hiện ở D6, không hiện cho Khách hàng.
+     */
+    reason?: string | null;
+};
+
+/**
  * TruckVisitLaneAttemptRefOut
  *
  * Một lần thử ở làn của lượt (không dữ liệu cá nhân).
@@ -5709,7 +5725,7 @@ export type TruckVisitMonitorItemOut = {
      */
     lane_out: LaneRefOut | null;
     /**
-     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng).
+     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng), CLOSED (Điều độ đã đóng lượt, xe không làm tiếp ở cổng).
      */
     status: TruckVisitStatus;
     /**
@@ -5729,6 +5745,18 @@ export type TruckVisitMonitorItemOut = {
  * không ảnh.
  */
 export type TruckVisitMonitorOut = {
+    /**
+     * Close Reason
+     *
+     * Lý do đóng lượt; lượt chưa đóng: null. Khách hàng không thấy.
+     */
+    close_reason: string | null;
+    /**
+     * Closed At
+     *
+     * Lúc Điều độ/Quản trị đóng lượt (UTC); lượt chưa đóng: null.
+     */
+    closed_at: string | null;
     /**
      * Code
      *
@@ -5802,7 +5830,7 @@ export type TruckVisitMonitorOut = {
      */
     slot: BlockBayOut | null;
     /**
-     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng).
+     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng), CLOSED (Điều độ đã đóng lượt, xe không làm tiếp ở cổng).
      */
     status: TruckVisitStatus;
     /**
@@ -5892,7 +5920,7 @@ export type TruckVisitOut = {
      */
     slot: BlockBayOut | null;
     /**
-     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng).
+     * APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng), CLOSED (Điều độ đã đóng lượt, xe không làm tiếp ở cổng).
      */
     status: TruckVisitStatus;
     /**
@@ -5930,10 +5958,11 @@ export type TruckVisitPhotoRefOut = {
  * TruckVisitStatus
  *
  * Trạng thái lượt xe (spine): `APPROVED → GATE_IN_PENDING → GATED_IN →
- * GATED_OUT`: chờ xe tới, đang xin ô, xe trong cảng, xe đã ra cổng. Luật chuyển ở
- * `gate/rules/gate_in.py`.
+ * GATED_OUT`: chờ xe tới, đang xin ô, xe trong cảng, xe đã ra cổng. `CLOSED` (retro
+ * Epic 5 A5): Điều độ/Quản trị đóng lượt chưa ra cổng, kèm lý do; trạng thái cuối.
+ * Luật chuyển ở `gate/rules/gate_in.py`.
  */
-export type TruckVisitStatus = 'APPROVED' | 'GATE_IN_PENDING' | 'GATED_IN' | 'GATED_OUT';
+export type TruckVisitStatus = 'APPROVED' | 'GATE_IN_PENDING' | 'GATED_IN' | 'GATED_OUT' | 'CLOSED';
 
 /**
  * UserRefOut
@@ -7896,7 +7925,7 @@ export type ListGateTransactionsData = {
          *
          * Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.
          */
-        status?: Array<'PENDING' | 'APPROVED' | 'REJECTED'>;
+        status?: Array<'PENDING' | 'APPROVED' | 'REJECTED' | 'CLOSED'>;
         /**
          * TransactionOrdering
          *
@@ -8974,6 +9003,35 @@ export type GetTruckVisitResponses = {
 };
 
 export type GetTruckVisitResponse = GetTruckVisitResponses[keyof GetTruckVisitResponses];
+
+export type CloseTruckVisitData = {
+    body?: TruckVisitCloseIn | null;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/truck-visits/{code}/close';
+};
+
+export type CloseTruckVisitResponses = {
+    /**
+     * OK
+     */
+    200: TruckVisitMonitorOut;
+};
+
+export type CloseTruckVisitResponse = CloseTruckVisitResponses[keyof CloseTruckVisitResponses];
 
 export type GetTruckVisitMonitorData = {
     body?: never;

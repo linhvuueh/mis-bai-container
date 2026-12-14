@@ -64,6 +64,7 @@ import {
   sealTextInput,
   serverCheckErrors,
   stagePhase,
+  statusErrorOutcome,
   STEP_KEYS,
   visitCodeOf,
   visitDigits,
@@ -88,7 +89,7 @@ import { useFrame } from '@/features/shell/use-frame'
 import { useAction } from '@/lib/actions'
 import { useConnection } from '@/lib/connection'
 import { formatContainerNumber } from '@/lib/container-number'
-import { ErrorCode, toApiError } from '@/lib/errors'
+import { toApiError } from '@/lib/errors'
 import { formatTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
@@ -274,9 +275,16 @@ function GateInWizard({ me }: { me: Me }) {
     }
   }
   // Lần đọc đầu (sau khi tải lại trang) báo lượt chưa từng xác nhận hay không còn: bỏ cờ đã xác nhận.
+  // Lượt vừa bị Điều độ đóng (retro Epic 5 A5): thôi chờ, về bước Mã lượt với dải chặn "đã đóng".
   const statusError = waiting && status.error ? toApiError(status.error) : null
-  if (statusError && (statusError.code === ErrorCode.GATE_IN_NOT_STARTED || statusError.status === 404)) {
-    const notFound = statusError.status === 404
+  const statusOutcome = statusError ? statusErrorOutcome(statusError) : null
+  if (statusOutcome === 'closed' && visit !== null) {
+    setProblem({ problem: 'closed', visit: { ...visit, status: 'CLOSED' } })
+    setVisit(null)
+    setViewing(false)
+    setDraft((current) => ({ ...current, step: 0, confirmed: false, confirmedAt: null }))
+  } else if (statusOutcome === 'notStarted' || statusOutcome === 'notFound') {
+    const notFound = statusOutcome === 'notFound'
     setDraft((current) => ({ ...current, step: notFound ? 0 : LAST_STEP, confirmed: false, confirmedAt: null }))
   }
 

@@ -230,6 +230,10 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
           source: t('queue.source', { returnObjects: true }) as LabelMap,
           lane_attempt: t('audit.laneAttemptKinds', { returnObjects: true }) as LabelMap,
           kind: t('audit.laneAttemptKinds', { returnObjects: true }) as LabelMap,
+          // Đóng lượt xe (`TRUCK_VISIT_CLOSE`, retro Epic 5 A5): trạng thái giao dịch, container, lệnh cổng.
+          transaction_status: t('gateTransactions.statuses', { returnObjects: true }) as LabelMap,
+          container_stage: t('containers.stages', { returnObjects: true }) as LabelMap,
+          order_status: t('dashboard.orders.status', { returnObjects: true }) as LabelMap,
         },
       },
       // Nhật ký kế hoạch tàu (story 6.1, 6.2): `VESSEL_PLAN_STATUS` ghi trạng thái trước/sau là mã

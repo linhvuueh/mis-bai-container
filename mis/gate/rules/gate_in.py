@@ -9,6 +9,8 @@
 - `LaneAttempt` (lần thử ở làn chưa xong): loại theo AD-24 và trạng thái
   `OPEN → RESOLVED | DISMISSED`.
 - Endpoint trạng thái: `gate_in_stage`.
+- Đóng lượt xe (retro Epic 5 A5): `close_error` (lượt chưa kết thúc, lệnh cổng không
+  đang làm), `closed_problem` (G2, G4 báo lượt đã đóng), nhật ký `close_audit`.
 - Gate-in xe lấy hàng (story 5.7 phần A): `confirm_problem` nhận cả loại lấy hàng,
   `clean_pickup_entry` (biển số, tên tài xế; xe vào rỗng nên không có số container,
   seal), `PickupOutcome` (`GATED_IN` hoặc `HELD`: container chưa đủ điều kiện giao),
@@ -43,6 +45,7 @@ from mis.containers.rules.visit import AlertKind
 from mis.gate.rules.transaction import DROP_KINDS
 from mis.gate.rules.transaction import PICKUP_KINDS
 from mis.gate.rules.transaction import TransactionKind
+from mis.gate.rules.transaction import TransactionStatus
 from mis.gate.rules.transaction import TruckVisitStatus
 
 if TYPE_CHECKING:
@@ -86,6 +89,24 @@ HOLD_NOT_OPEN = (
 NO_MISMATCH = (
     "Số container và seal khớp hồ sơ giao dịch, không có gì để cho xe chờ. Xác nhận "
     "gate-in như thường."
+)
+# Đóng lượt xe (retro Epic 5 A5).
+VISIT_CLOSED = (
+    "Lượt xe {code} đã được Điều độ đóng, không làm tiếp ở cổng được. Khách hàng cần "
+    "đăng ký giao dịch mới."
+)
+CLOSE_FINISHED = "Lượt xe {code} {state}, không đóng được nữa."
+CLOSE_FINISHED_STATES = {
+    TruckVisitStatus.GATED_OUT: "đã ra cổng",
+    TruckVisitStatus.CLOSED: "đã đóng",
+}
+CLOSE_ORDER_WORKING = (
+    "Lệnh {order} của lượt xe {code} đang làm (RTG có thể đang nâng container). Chờ "
+    "lệnh xong rồi mới đóng lượt."
+)
+CLOSE_CONTAINER_HELD = (
+    "Container {container} của lượt xe {code} đang bị giữ: {reasons} Đóng lượt sẽ cho "
+    "container rời cảng, nên Điều độ cần gỡ giữ container trước rồi mới đóng lượt."
 )
 LANE_ATTEMPT_CLOSED = (
     "Lần thử ở làn này đã đóng (đã vào cổng hoặc đã bỏ khỏi danh sách)."
@@ -162,15 +183,28 @@ class HoldOutcome(StrEnum):
     HELD_AT_LANE = "HELD_AT_LANE"
 
 
+# Mọi trạng thái chưa kết thúc còn sang được `CLOSED` (Điều độ/Quản trị đóng lượt xe,
+# retro Epic 5 A5); `GATED_OUT` và `CLOSED` là trạng thái cuối.
 _TRANSITIONS: dict[TruckVisitStatus, frozenset[TruckVisitStatus]] = {
     TruckVisitStatus.APPROVED: frozenset(
-        {TruckVisitStatus.GATE_IN_PENDING, TruckVisitStatus.GATED_IN},
+        {
+            TruckVisitStatus.GATE_IN_PENDING,
+            TruckVisitStatus.GATED_IN,
+            TruckVisitStatus.CLOSED,
+        },
     ),
     TruckVisitStatus.GATE_IN_PENDING: frozenset(
-        {TruckVisitStatus.GATED_IN, TruckVisitStatus.APPROVED},
+        {
+            TruckVisitStatus.GATED_IN,
+            TruckVisitStatus.APPROVED,
+            TruckVisitStatus.CLOSED,
+        },
     ),
-    TruckVisitStatus.GATED_IN: frozenset({TruckVisitStatus.GATED_OUT}),
+    TruckVisitStatus.GATED_IN: frozenset(
+        {TruckVisitStatus.GATED_OUT, TruckVisitStatus.CLOSED},
+    ),
     TruckVisitStatus.GATED_OUT: frozenset(),
+    TruckVisitStatus.CLOSED: frozenset(),
 }
 
 _LANE_ATTEMPT_TRANSITIONS: dict[LaneAttemptStatus, frozenset[LaneAttemptStatus]] = {
@@ -190,6 +224,80 @@ def truck_visit_transition_allowed(
     return TruckVisitStatus(target) in _TRANSITIONS[TruckVisitStatus(current)]
 
 
+def closed_problem(code: str, status: TruckVisitStatus) -> str | None:
+    """Câu 409 `TRUCK_VISIT_NOT_OPEN` của G2, G4 khi lượt đã bị Điều độ/Quản trị đóng
+    (retro Epic 5 A5): không làm tiếp gì ở cổng. Lượt khác: None."""
+    if TruckVisitStatus(status) is TruckVisitStatus.CLOSED:
+        return VISIT_CLOSED.format(code=code)
+    return None
+
+
+def close_error(
+    code: str,
+    status: TruckVisitStatus,
+    *,
+    working_order: str | None = None,
+) -> str | None:
+    """Câu 409 `INVALID_TRANSITION` khi Điều độ/Quản trị không đóng được lượt (retro
+    Epic 5 A5); None khi được.
+
+    - Lượt đã kết thúc (`GATED_OUT`, `CLOSED`): không đóng lại.
+    - Lệnh cổng của lượt đang làm (`working_order`: mã lệnh khi lệnh `IN_PROGRESS`, hay
+      `SUSPENDED` tạm dừng khi đang làm; RTG có thể đang nâng container): chờ lệnh
+      xong."""
+    status = TruckVisitStatus(status)
+    if not truck_visit_transition_allowed(status, TruckVisitStatus.CLOSED):
+        return CLOSE_FINISHED.format(code=code, state=CLOSE_FINISHED_STATES[status])
+    if working_order is not None:
+        return CLOSE_ORDER_WORKING.format(code=code, order=working_order)
+    return None
+
+
+def close_held_error(code: str, container: str, reasons: list[str]) -> str:
+    """Câu 409 `INVALID_TRANSITION` khi đóng lượt lấy hàng mà container đã lên xe
+    (`ON_TRUCK`, sẽ rời cảng) nhưng đang bị giữ theo điều kiện giao như gate-out
+    (`CONTAINER_HELD`): Điều độ gỡ giữ trước."""
+    text = " ".join(reason.strip() for reason in reasons if reason.strip())
+    return CLOSE_CONTAINER_HELD.format(code=code, container=container, reasons=text)
+
+
+def close_audit(  # noqa: PLR0913 (đủ các phần của một bản ghi, gọi bằng tên)
+    *,
+    status: TruckVisitStatus,
+    transaction_id: int,
+    container_id: int,
+    container_stage_before: str,
+    container_stage_after: str,
+    order_id: int | None,
+    order_status_before: str | None,
+    order_status_after: str | None,
+    lane_attempt_ids: list[int],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`before`, `after` của nhật ký `TRUCK_VISIT_CLOSE` (lý do ở `AuditEntry.reason`):
+    trạng thái lượt, giao dịch, lệnh cổng, container; các lần thử ở làn vừa bỏ. Chỉ id
+    và trạng thái, không biển số, tên tài xế hay seal nhập (NFR-17)."""
+    before: dict[str, Any] = {
+        "status": TruckVisitStatus(status).value,
+        "transaction_id": transaction_id,
+        "transaction_status": TransactionStatus.APPROVED.value,
+        "container_id": container_id,
+        "container_stage": container_stage_before,
+        "order_id": order_id,
+        "order_status": order_status_before,
+    }
+    after: dict[str, Any] = {
+        "status": TruckVisitStatus.CLOSED.value,
+        "transaction_id": transaction_id,
+        "transaction_status": TransactionStatus.CLOSED.value,
+        "container_id": container_id,
+        "container_stage": container_stage_after,
+        "order_id": order_id,
+        "order_status": order_status_after,
+        "dismissed_lane_attempt_ids": sorted(lane_attempt_ids),
+    }
+    return before, after
+
+
 def lane_attempt_transition_allowed(
     current: LaneAttemptStatus,
     target: LaneAttemptStatus,
@@ -206,7 +314,10 @@ def confirm_problem(
 ) -> str | None:
     """Câu 409 `TRUCK_VISIT_NOT_OPEN` khi lượt không xác nhận gate-in được (lượt không
     `APPROVED`); None khi được. Hạ hàng và lấy hàng (story 5.7 phần A) đều được; lượt
-    lấy hàng đang chờ ở làn (`HELD`) vẫn `APPROVED` nên xác nhận lại được."""
+    lấy hàng đang chờ ở làn (`HELD`) vẫn `APPROVED` nên xác nhận lại được. Lượt đã đóng
+    (retro Epic 5 A5): câu riêng `VISIT_CLOSED`."""
+    if problem := closed_problem(code, status):
+        return problem
     kind = TransactionKind(kind)
     if (kind in DROP_KINDS or kind in PICKUP_KINDS) and (
         TruckVisitStatus(status) is TruckVisitStatus.APPROVED
@@ -486,7 +597,9 @@ def hold_problem(
 ) -> str | None:
     """Câu 409 `TRUCK_VISIT_NOT_OPEN` khi lượt không cho chờ ở làn được: chỉ lượt hạ
     hàng `APPROVED` (lượt lấy hàng chờ ở làn qua xác nhận gate-in, story 5.7); None khi
-    được."""
+    được. Lượt đã đóng (retro Epic 5 A5): câu riêng `VISIT_CLOSED`."""
+    if problem := closed_problem(code, status):
+        return problem
     if TransactionKind(kind) in DROP_KINDS and (
         TruckVisitStatus(status) is TruckVisitStatus.APPROVED
     ):

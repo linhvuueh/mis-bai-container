@@ -221,6 +221,7 @@
       "gatedIn": "{{code}} đã gate-in. Xe ra ở làn OUT.",
       "gatedOut": "{{code}} đã gate-out.",
       "gatedOutAt": "{{code}} đã gate-out lúc {{time}}.",
+      "closed": "Lượt xe {{code}} đã được Điều độ đóng, không làm tiếp ở cổng được. Khách hàng cần đăng ký giao dịch mới.",
       "blocked": "Sửa mã lượt để tra lại.",
       "actions": {
         "openPending": "Mở Chờ duyệt",
@@ -453,6 +454,7 @@
       "GATE_PHOTO_DELETE": "Xóa ảnh gate",
       "GATE_PHOTO_VIEW_FULL": "Xem ảnh gate",
       "TRUCK_VISIT_VIEW_FULL": "Xem lượt xe đầy đủ",
+      "TRUCK_VISIT_CLOSE": "Đóng lượt xe",
       "GATE_IN_CONFIRM": "Xác nhận gate-in",
       "GATE_IN_COMPLETE": "Xe vào cổng (MIS phát hành lệnh cổng)",
       "GATE_IN_NO_FEASIBLE_SLOT": "Không còn ô cho xe vào cổng",
@@ -566,7 +568,11 @@
       "lane_attempt": "Lần thử ở làn",
       "lane_attempt_id": "Id lần thử ở làn",
       "kind": "Loại lần thử",
-      "alert_id": "Id cảnh báo"
+      "alert_id": "Id cảnh báo",
+      "transaction_status": "Trạng thái giao dịch",
+      "container_stage": "Trạng thái container",
+      "order_status": "Trạng thái lệnh cổng",
+      "dismissed_lane_attempt_ids": "Id lần thử ở làn đã bỏ"
     },
     "containerFields": {
       "alert_id": "Id cảnh báo",
@@ -577,7 +583,8 @@
       "APPROVED": "Đã duyệt",
       "GATE_IN_PENDING": "Chờ ô",
       "GATED_IN": "Đã vào cổng",
-      "GATED_OUT": "Đã ra cổng"
+      "GATED_OUT": "Đã ra cổng",
+      "CLOSED": "Đã đóng"
     },
     "planStatuses": {
       "COMPUTING": "Đang tạo gợi ý",
@@ -670,7 +677,8 @@
     "statuses": {
       "PENDING": "Chờ duyệt",
       "APPROVED": "Đã duyệt",
-      "REJECTED": "Từ chối"
+      "REJECTED": "Từ chối",
+      "CLOSED": "Đã đóng"
     },
     "cargoKinds": {
       "GP": "Hàng khô (GP)",
@@ -882,7 +890,9 @@
       "all": "Tất cả",
       "dang-trong-cang": "Đang trong cảng",
       "da-ra-cong": "Đã ra cổng",
-      "cho-xe": "Chờ xe"
+      "cho-xe": "Chờ xe",
+      "dang-xin-o": "Đang xin ô",
+      "da-dong": "Đã đóng"
     },
     "columns": {
       "code": "Mã lượt",
@@ -898,7 +908,8 @@
       "APPROVED": "Chờ xe",
       "GATE_IN_PENDING": "Đang xin ô",
       "GATED_IN": "Đang trong cảng",
-      "GATED_OUT": "Đã ra cổng"
+      "GATED_OUT": "Đã ra cổng",
+      "CLOSED": "Đã đóng"
     },
     "waiting": "Đang chờ ở làn",
     "detail": {
@@ -946,6 +957,18 @@
         "RESOLVED_OUT": "Đã gate-out",
         "DISMISSED": "Đã bỏ"
       }
+    },
+    "close": {
+      "open": "Đóng lượt xe",
+      "question": "Đóng lượt {{code}}? Lượt sẽ không làm tiếp ở cổng được; lệnh chưa làm bị hủy, container khai báo hạ chưa vào cảng bị vô hiệu. Khách hàng đăng ký lại giao dịch mới nếu cần.",
+      "placeholder": "Ví dụ: Xe đã rời khỏi cảng từ chiều qua, không quay lại.",
+      "submit": "Đóng lượt xe",
+      "submitting": "Đang đóng lượt…",
+      "keep": "Giữ lượt",
+      "retry": "Thử lại",
+      "heading": "Đóng lượt",
+      "closedAt": "Giờ đóng",
+      "reason": "Lý do"
     }
   },
   "vesselPlans": {

@@ -27,6 +27,9 @@ const common = JSON.parse(readFileSync(new URL('../../src/i18n/vi/common.json', 
   gateLane: { directions: LabelMap }
   queue: { source: LabelMap }
   yardBlock: { alertKinds: LabelMap }
+  gateTransactions: { statuses: LabelMap }
+  containers: { stages: LabelMap }
+  dashboard: { orders: { status: LabelMap } }
 }
 
 // Nhãn dựng như audit-screen.tsx (ngày giờ và số thay bằng hàm đơn giản: không phải điều cần kiểm ở đây).
@@ -47,6 +50,9 @@ const LABELS: ChangeLabels = {
         source: common.queue.source,
         lane_attempt: common.audit.laneAttemptKinds,
         kind: common.audit.laneAttemptKinds,
+        transaction_status: common.gateTransactions.statuses,
+        container_stage: common.containers.stages,
+        order_status: common.dashboard.orders.status,
       },
     },
     Container: { fields: common.audit.containerFields, values: { kind: common.yardBlock.alertKinds } },
@@ -166,6 +172,35 @@ describe('nhật ký lỗi ở làn cổng', () => {
         after: 'Sai số container ở làn IN 3 (LX-000457)',
       },
     ])
+  })
+})
+
+// Retro Epic 5 A5: Điều độ đóng lượt xe kẹt (TruckVisit), trạng thái trước/sau là mã.
+describe('nhật ký đóng lượt xe', () => {
+  test('nhãn hành động TRUCK_VISIT_CLOSE', () => {
+    assert.equal(labelOf(common.audit.actions, 'TRUCK_VISIT_CLOSE'), 'Đóng lượt xe')
+  })
+
+  test('trạng thái lượt, giao dịch, container, lệnh cổng có nhãn và giá trị tiếng Việt', () => {
+    const lines = changeLines(
+      { status: 'GATED_IN', transaction_status: 'APPROVED', container_stage: 'ON_TRUCK', order_status: 'DONE' },
+      { status: 'CLOSED', transaction_status: 'CLOSED', container_stage: 'DEPARTED', order_status: 'DONE' },
+      LABELS,
+      'TruckVisit',
+    )
+    assert.deepEqual(
+      lines.map(({ label, before, after }) => [label, before, after]),
+      [
+        ['Trạng thái lượt', 'Đã vào cổng', 'Đã đóng'],
+        ['Trạng thái giao dịch', 'Đã duyệt', 'Đã đóng'],
+        ['Trạng thái container', common.containers.stages.ON_TRUCK, common.containers.stages.DEPARTED],
+        ['Trạng thái lệnh cổng', 'Hoàn thành', 'Hoàn thành'],
+      ],
+    )
+  })
+
+  test('id lần thử ở làn đã bỏ có nhãn', () => {
+    assert.equal(labelOf(common.audit.truckVisitFields, 'dismissed_lane_attempt_ids'), 'Id lần thử ở làn đã bỏ')
   })
 })
 

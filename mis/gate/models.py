@@ -27,8 +27,14 @@ from django.db.models import UniqueConstraint
 # `gate/tests/test_models.py` giữ hai bên khớp nhau.
 KINDS = ("EXPORT_DROP", "IMPORT_PICKUP", "EMPTY_DROP", "EMPTY_PICKUP")
 KIND_EXPORT_DROP = "EXPORT_DROP"
-STATUSES = ("PENDING", "APPROVED", "REJECTED")
-TRUCK_VISIT_STATUSES = ("APPROVED", "GATE_IN_PENDING", "GATED_IN", "GATED_OUT")
+STATUSES = ("PENDING", "APPROVED", "REJECTED", "CLOSED")
+TRUCK_VISIT_STATUSES = (
+    "APPROVED",
+    "GATE_IN_PENDING",
+    "GATED_IN",
+    "GATED_OUT",
+    "CLOSED",
+)
 # Mã `GD-`/`LX-` của `common.codes.next_code`: tiền tố, gạch nối, ít nhất 6 chữ số.
 CODE_MAX_LENGTH = 20
 OPEN_STATUSES = ("PENDING", "APPROVED")
@@ -38,6 +44,8 @@ IMDG_CLASS_MAX_LENGTH = 3
 SEAL_NO_MAX_LENGTH = 20
 LINE_MAX_LENGTH = 60
 REJECT_REASON_MAX_LENGTH = 500
+# Lý do đóng lượt xe (retro Epic 5 A5), bằng `common.rules.reason`.
+CLOSE_REASON_MAX_LENGTH = 500
 # Gate-in (story 5.4 phần A), chép từ `gate/rules/gate_in.py` và `catalog` (mã làn).
 GATED_STATUSES = ("GATED_IN", "GATED_OUT")
 LANE_CODE_MAX_LENGTH = 8
@@ -68,7 +76,9 @@ class GateTransaction(Model):
     """Một giao dịch cổng Khách hàng đăng ký trước khi xe tới (FR-04, FR-05; story 3.1).
 
     Chỉ `gate.services` ghi. Loại giao dịch: hạ hàng xuất, lấy hàng nhập, hạ rỗng, lấy
-    rỗng. Trạng thái `PENDING → APPROVED | REJECTED` (duyệt, từ chối ở story 3.2).
+    rỗng. Trạng thái `PENDING → APPROVED | REJECTED` (duyệt, từ chối ở story 3.2);
+    `APPROVED → CLOSED` khi Điều độ/Quản trị đóng lượt xe của giao dịch (retro Epic 5
+    A5): giao dịch rời tập "đang mở", container đăng ký lại được.
     `container` là lượt container (dòng `containers.Container`) mà giao dịch gắn vào:
     hạ hàng tạo hoặc dùng lại lượt EXPECTED qua `containers.services.ensure_visit()`,
     lấy hàng gắn lượt đang IN_YARD.
@@ -233,7 +243,8 @@ class GateTransaction(Model):
             ),
             # Trường quyết khớp trạng thái (story 3.2): chờ thì chưa có mã, chưa ai
             # quyết; duyệt thì có mã `GD-`, lúc và người duyệt; từ chối thì không mã,
-            # có lúc, người và lý do. Trạng thái lạ để ràng buộc enum báo.
+            # có lúc, người và lý do; đã đóng (retro Epic 5 A5) giữ mã và người duyệt
+            # như lúc duyệt. Trạng thái lạ để ràng buộc enum báo.
             CheckConstraint(
                 condition=~Q(status__in=STATUSES)
                 | Q(
@@ -243,7 +254,7 @@ class GateTransaction(Model):
                     decided_by__isnull=True,
                 )
                 | Q(
-                    status="APPROVED",
+                    status__in=("APPROVED", "CLOSED"),
                     code__isnull=False,
                     decided_at__isnull=False,
                     decided_by__isnull=False,
@@ -295,6 +306,12 @@ class TruckVisit(Model):
 
     Gate-out (story 5.8 phần A): `lane_out` mã làn ra lúc xác nhận gate-out,
     `gated_out_at` giờ CSDL lúc đó; lượt `GATED_OUT` luôn có cả hai.
+
+    Đóng lượt (retro Epic 5 A5): Điều độ/Quản trị đóng lượt chưa ra cổng (`APPROVED`,
+    `GATE_IN_PENDING`, `GATED_IN`) kèm lý do: lượt `CLOSED` (trạng thái cuối),
+    `closed_at` giờ lúc đóng, `close_reason` lý do (không phải dữ liệu cá nhân; Khách
+    hàng không thấy). Lượt đóng không có `lane_out`/`gated_out_at`: không phải xe ra
+    cổng thật. `gate_order` giữ lệnh cổng cũ (đã hủy hoặc đã xong) để tra lại.
     """
 
     code = CharField("Mã lượt xe", max_length=CODE_MAX_LENGTH, unique=True)
@@ -352,6 +369,13 @@ class TruckVisit(Model):
         default="",
     )
     gated_out_at = DateTimeField("Thời điểm ra cổng", null=True, blank=True)
+    closed_at = DateTimeField("Thời điểm đóng", null=True, blank=True)
+    close_reason = CharField(
+        "Lý do đóng",
+        max_length=CLOSE_REASON_MAX_LENGTH,
+        blank=True,
+        default="",
+    )
 
     class Meta:
         verbose_name = "Lượt xe"
@@ -372,6 +396,14 @@ class TruckVisit(Model):
                 condition=~Q(status="GATED_OUT")
                 | (Q(gated_out_at__isnull=False) & ~Q(lane_out="")),
                 name="gate_truckvisit_gated_out_has_time",
+            ),
+            # Lượt đã đóng (retro Epic 5 A5) có giờ đóng và lý do; lượt khác thì không.
+            CheckConstraint(
+                condition=(
+                    Q(status="CLOSED", closed_at__isnull=False) & ~Q(close_reason="")
+                )
+                | (~Q(status="CLOSED") & Q(closed_at__isnull=True, close_reason="")),
+                name="gate_truckvisit_closed_has_time",
             ),
             # Lượt chờ ô luôn trỏ tới lệnh cổng đang xin ô cho nó.
             CheckConstraint(

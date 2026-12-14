@@ -2,7 +2,8 @@
 
 - Ai được gate-out: `read_problem` (G4 đọc lượt `GATED_IN`/`GATED_OUT`),
   `confirm_problem` (chỉ lượt `GATED_IN`; lượt đã ra cổng nêu giờ ra, giờ Việt Nam),
-  `hold_problem` ("Cho xe chờ" ở làn OUT: chỉ xe lấy hàng `GATED_IN`).
+  `hold_problem` ("Cho xe chờ" ở làn OUT: chỉ xe lấy hàng `GATED_IN`). Lượt đã bị
+  Điều độ đóng (`CLOSED`, retro Epic 5 A5): cả ba báo câu "đã đóng" riêng.
 - Đối chiếu ở làn OUT: `clean_plate`, `plate_mismatch` (biển số so với lúc gate-in sau
   cùng cách chuẩn hóa, không tính `-`, `.` và dấu cách); xe lấy hàng thêm
   `clean_cargo` (số container bắt buộc, seal), `cargo_mismatches` (số container so với
@@ -102,6 +103,8 @@ def _status_problem(
     status = TruckVisitStatus(status)
     if status is TruckVisitStatus.GATED_IN:
         return None
+    if problem := gate_in_rules.closed_problem(code, status):
+        return problem
     if status is TruckVisitStatus.GATED_OUT and gated_out_at is not None:
         return ALREADY_OUT.format(code=code, time=gated_out_time(gated_out_at))
     return NOT_GATED_IN.format(code=code)
@@ -109,7 +112,10 @@ def _status_problem(
 
 def read_problem(code: str, status: TruckVisitStatus) -> str | None:
     """Câu 409 `TRUCK_VISIT_NOT_OPEN` khi G4 không đọc được lượt: chỉ lượt `GATED_IN`
-    hoặc `GATED_OUT` (đã ra cổng vẫn đọc được); None khi được."""
+    hoặc `GATED_OUT` (đã ra cổng vẫn đọc được); None khi được. Lượt đã đóng (retro Epic
+    5 A5): câu riêng `gate_in.VISIT_CLOSED`."""
+    if problem := gate_in_rules.closed_problem(code, status):
+        return problem
     if TruckVisitStatus(status) in {
         TruckVisitStatus.GATED_IN,
         TruckVisitStatus.GATED_OUT,

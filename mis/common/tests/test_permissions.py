@@ -229,6 +229,7 @@ def test_current_rows():
             {Role.DISPATCHER_ADMIN, Role.MANAGER},
         ),
         "get_truck_visit_monitor": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
+        "close_truck_visit": frozenset({Role.DISPATCHER_ADMIN}),
         "list_vessel_plans": frozenset({Role.DISPATCHER_ADMIN}),
         "get_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
         "list_plan_item_slots": frozenset({Role.DISPATCHER_ADMIN}),
@@ -968,6 +969,13 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "/api/truck-visits/LX-999999/monitor",
         None,
         HTTPStatus.NOT_FOUND,
+    ),
+    # Đóng lượt xe kẹt (retro Epic 5 A5). Không gửi Idempotency-Key: 422, không đổi gì.
+    "close_truck_visit": (
+        "post",
+        "/api/truck-visits/LX-999999/close",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
     # Kế hoạch tàu D3 (story 6.2 phần A). Danh sách: 200 (chỉ đọc). Chi tiết của mã
     # không có: 404.

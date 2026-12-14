@@ -61,6 +61,8 @@ from mis.gate.schemas import TransactionListQuery
 from mis.gate.schemas import TransactionOut
 from mis.gate.schemas import TransactionPageOut
 from mis.gate.schemas import TransactionRejectIn
+from mis.gate.schemas import TruckVisitCloseFingerprint
+from mis.gate.schemas import TruckVisitCloseIn
 from mis.gate.schemas import TruckVisitMonitorOut
 from mis.gate.schemas import TruckVisitMonitorPageOut
 from mis.gate.schemas import TruckVisitMonitorQuery
@@ -75,6 +77,7 @@ if TYPE_CHECKING:
     from mis.gate.services import LaneAttemptView
     from mis.gate.services import LaneHoldView
     from mis.gate.services import TransactionView
+    from mis.gate.services import TruckVisitMonitorView
 
 router = Router(tags=["gate-transactions"])
 
@@ -258,6 +261,58 @@ def get_truck_visit_monitor(request, code: str):
         role=getattr(request.user, "role", None),
         poll=is_poll_request(request),
     )
+
+
+# Mã lượt nằm trong `request_hash` (TruckVisitCloseFingerprint), không trong `route`:
+# `route` của Idempotency-Key là `close_truck_visit/0`.
+CLOSE_TRUCK_VISIT_TARGET = 0
+
+
+def _monitor_body(view: TruckVisitMonitorView) -> dict[str, Any]:
+    """Body JSON của `TruckVisitMonitorOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return TruckVisitMonitorOut.model_validate(view).model_dump(mode="json")
+
+
+@router.post(
+    "/truck-visits/{code}/close",
+    response=TruckVisitMonitorOut,
+    operation_id="close_truck_visit",
+    tags=["truck-visits"],
+)
+def close_truck_visit(
+    request,
+    code: str,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: TruckVisitCloseIn | None = None,
+):
+    """Điều độ/Quản trị đóng một lượt xe chưa ra cổng (lượt kẹt), kèm lý do. Lượt và
+    giao dịch của lượt sang CLOSED (Khách hàng đăng ký lại cùng container được); lệnh
+    cổng chưa bắt đầu bị hủy; container hạ hàng chờ vào bãi do giao dịch tạo thì bị hủy
+    (VOID); container lấy hàng đã lên xe thì rời cảng qua cổng; container còn trong
+    bãi giữ nguyên; lần thử ở làn còn mở bị bỏ. Ghi nhật ký TRUCK_VISIT_CLOSE kèm lý
+    do. Trả chi tiết D6 của lượt, không dữ liệu cá nhân (`personal_data_hidden` true).
+
+    Bắt buộc header `Idempotency-Key` (mã lượt so theo dạng chuẩn). Thiếu lý do: 422
+    REASON_REQUIRED. Lý do quá dài: 422 VALIDATION_ERROR ở `reason`. Không có lượt:
+    404. Lượt đã ra cổng hoặc đã đóng, hay lệnh cổng đang làm (RTG đang nâng
+    container): 409 INVALID_TRANSITION. Bị từ chối thì không ghi gì.
+    """
+    reply = services.close_truck_visit.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            TruckVisitCloseFingerprint(
+                code=normalize_truck_visit_code(code),
+                body=payload,
+            ),
+            target=CLOSE_TRUCK_VISIT_TARGET,
+            body=_monitor_body,
+        ),
+        user_actor(request.user),
+        code,
+        None if payload is None else payload.reason,
+    )
+    return Status(reply.status, reply.body)
 
 
 @router.get(

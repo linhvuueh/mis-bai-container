@@ -45,6 +45,43 @@ def test_truck_visit_transitions(current, target, allowed):
     assert rules.truck_visit_transition_allowed(current, target) is allowed
 
 
+CLOSED = TruckVisitStatus.CLOSED
+
+
+@pytest.mark.parametrize("status", list(TruckVisitStatus), ids=str)
+def test_only_unfinished_visits_close_and_closed_is_final(status):
+    """Retro Epic 5 A5: `APPROVED`, `GATE_IN_PENDING`, `GATED_IN` → `CLOSED`;
+    `GATED_OUT`, `CLOSED` là trạng thái cuối."""
+    closable = status in {APPROVED, PENDING, GATED_IN}
+    assert rules.truck_visit_transition_allowed(status, CLOSED) is closable
+    assert not rules.truck_visit_transition_allowed(CLOSED, status)
+    problem = rules.close_error("LX-000001", status)
+    if closable:
+        assert problem is None
+    else:
+        assert problem is not None
+        assert "LX-000001" in problem
+
+
+def test_close_is_refused_while_the_gate_order_is_working():
+    problem = rules.close_error("LX-000001", GATED_IN, working_order="L-000042")
+
+    assert problem is not None
+    assert "L-000042" in problem
+    assert "LX-000001" in problem
+
+
+def test_closed_visit_has_its_own_message_at_g2():
+    for kind in TransactionKind:
+        assert rules.confirm_problem("LX-000001", kind, CLOSED) == (
+            rules.VISIT_CLOSED.format(code="LX-000001")
+        )
+        assert rules.hold_problem("LX-000001", kind, CLOSED) == (
+            rules.VISIT_CLOSED.format(code="LX-000001")
+        )
+    assert rules.closed_problem("LX-000001", APPROVED) is None
+
+
 def test_lane_attempt_closes_once():
     open_, resolved, dismissed = LaneAttemptStatus
     assert rules.lane_attempt_transition_allowed(open_, resolved)

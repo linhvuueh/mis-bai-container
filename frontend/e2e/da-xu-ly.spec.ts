@@ -235,9 +235,9 @@ test('máy tính 1280×800: nav-pill "Đã xử lý" đang chọn sau "Chờ duy
   for (const index of [0, 1, 3]) await expect(pills.nth(index)).not.toHaveAttribute('aria-current', 'page')
   await expect(menuButton(page)).toHaveCount(0)
 
-  // Yêu cầu đúng: hai trạng thái đã quyết, mới xử lý trước, 200 dòng, không lọc "của tôi".
+  // Yêu cầu đúng: ba trạng thái đã quyết (kể cả đã duyệt mà lượt bị đóng), mới xử lý trước, 200 dòng, không lọc "của tôi".
   await expect.poll(() => seen.length).toBeGreaterThan(0)
-  expect(seen[0].getAll('status').sort()).toEqual(['APPROVED', 'REJECTED'])
+  expect(seen[0].getAll('status').sort()).toEqual(['APPROVED', 'CLOSED', 'REJECTED'])
   expect(seen[0].get('limit')).toBe('200')
   expect(seen[0].get('mine')).toBeNull()
 

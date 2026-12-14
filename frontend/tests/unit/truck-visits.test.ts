@@ -7,6 +7,7 @@ import {
   parseDraft,
   type ReregisterSource,
 } from '../../src/features/gate-transactions/draft.ts'
+import { STATUS_CHIPS } from '../../src/features/gate-transactions/labels.ts'
 import { checkValues, createPayload, dateRange, fieldsFor } from '../../src/features/gate-transactions/rules.ts'
 import {
   gateTime,
@@ -132,6 +133,8 @@ describe('showsHold', () => {
         assert.equal(showsHold({ kind, status: 'APPROVED', container_condition: held }, visitStatus), true, `${kind} ${visitStatus}`)
       }
       assert.equal(showsHold({ kind, status: 'APPROVED', container_condition: held }, 'GATED_OUT'), false, kind)
+      // Lượt Điều độ đã đóng (retro Epic 5 A5): xe không làm tiếp, không hiện "Bị giữ".
+      assert.equal(showsHold({ kind, status: 'CLOSED', container_condition: held }, 'CLOSED'), false, kind)
     }
     assert.equal(showsHold({ kind: 'EXPORT_DROP', status: 'APPROVED', container_condition: held }, 'GATED_IN'), false)
   })
@@ -383,5 +386,12 @@ describe('draftFromTransaction', () => {
       vessel_visit_id: 7,
       expected_date: '2026-11-29',
     })
+  })
+})
+
+describe('chip trạng thái giao dịch (K1, K3)', () => {
+  test('đã đóng (retro Epic 5 A5): chip-cancelled "Đã đóng"', () => {
+    assert.equal(STATUS_CHIPS.CLOSED.variant, 'cancelled')
+    assert.equal(text(STATUS_CHIPS.CLOSED.labelKey), 'Đã đóng')
   })
 })

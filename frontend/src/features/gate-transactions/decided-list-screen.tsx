@@ -24,8 +24,9 @@ import { cn } from '@/lib/utils'
 // Chế độ: Hiện trường (điện thoại, núm 1/1/4) hoặc Vận hành (máy tính ≥ 1024px, khung top bar, núm
 // 2/2/7) · Theme: theo nút Sáng/Tối. Câu hỏi chính: giao dịch nào vừa được xử lý, ai xử lý, kết quả
 // ra sao? Khối lớn nhất là danh sách giao dịch đã duyệt hoặc từ chối của mọi doanh nghiệp, mới xử lý
-// trước như máy chủ trả (GET /api/gate-transactions?status=APPROVED&status=REJECTED
-// &ordering=-decided_at&limit=200, thêm `mine=true` khi lọc "Của tôi"), tự cập nhật qua
+// trước như máy chủ trả (GET /api/gate-transactions?status=APPROVED&status=REJECTED&status=CLOSED
+// &ordering=-decided_at&limit=200, thêm `mine=true` khi lọc "Của tôi"; `CLOSED` là giao dịch đã duyệt
+// mà lượt bị Điều độ đóng, retro Epic 5 A5, vẫn hiện với chip "Đã đóng"), tự cập nhật qua
 // `usePolledQuery` kèm dòng độ mới. Màn chỉ đọc: không có thao tác sửa hay hoàn tác.
 //
 // Mỗi dòng: lúc xử lý (`HH:mm dd/MM/yyyy`, giờ Việt Nam), kết quả (`chip-success` "Đã duyệt" /
@@ -55,7 +56,7 @@ export function DecidedListScreen({ me, mine }: { me: Me; mine: boolean }) {
       unwrap(
         listGateTransactions({
           query: {
-            status: ['APPROVED', 'REJECTED'],
+            status: ['APPROVED', 'REJECTED', 'CLOSED'],
             ordering: '-decided_at',
             limit: DECIDED_LIST_LIMIT,
             ...(mine ? { mine: true } : {}),

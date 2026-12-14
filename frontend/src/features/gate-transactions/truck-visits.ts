@@ -29,7 +29,9 @@ export function showsHold(
   return (
     PICKUP_KINDS.includes(transaction.kind) &&
     transaction.status !== 'REJECTED' &&
+    transaction.status !== 'CLOSED' &&
     visitStatus !== 'GATED_OUT' &&
+    visitStatus !== 'CLOSED' &&
     transaction.container_condition.held
   )
 }

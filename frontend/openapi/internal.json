@@ -7397,16 +7397,17 @@
           "status": {
             "description": "Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.",
             "items": {
-              "description": "Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2).",
+              "description": "Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2); `APPROVED →\nCLOSED` khi Điều độ/Quản trị đóng lượt xe của giao dịch (retro Epic 5 A5).",
               "enum": [
                 "PENDING",
                 "APPROVED",
-                "REJECTED"
+                "REJECTED",
+                "CLOSED"
               ],
               "title": "TransactionStatus",
               "type": "string"
             },
-            "maxItems": 3,
+            "maxItems": 4,
             "title": "Status",
             "type": "array"
           }
@@ -7596,7 +7597,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/TransactionStatus",
-            "description": "PENDING (chờ duyệt), APPROVED (đã duyệt), REJECTED (từ chối)."
+            "description": "PENDING (chờ duyệt), APPROVED (đã duyệt), REJECTED (từ chối), CLOSED (lượt xe của giao dịch đã bị Điều độ đóng; đăng ký lại được)."
           },
           "truck_visit_code": {
             "anyOf": [
@@ -7716,11 +7717,12 @@
         "type": "object"
       },
       "TransactionStatus": {
-        "description": "Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2).",
+        "description": "Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2); `APPROVED →\nCLOSED` khi Điều độ/Quản trị đóng lượt xe của giao dịch (retro Epic 5 A5).",
         "enum": [
           "PENDING",
           "APPROVED",
-          "REJECTED"
+          "REJECTED",
+          "CLOSED"
         ],
         "title": "TransactionStatus",
         "type": "string"
@@ -7767,7 +7769,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/TruckVisitStatus",
-            "description": "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng)."
+            "description": "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng), CLOSED (Điều độ đã đóng lượt, xe không làm tiếp ở cổng)."
           }
         },
         "required": [
@@ -7987,6 +7989,25 @@
         "title": "TransferSlotsQuery",
         "type": "object"
       },
+      "TruckVisitCloseIn": {
+        "description": "Body của đóng lượt xe. Không gửi body (hoặc body null) cũng là thiếu lý do: 422\nREASON_REQUIRED.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do đóng lượt, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán và hiện ở D6, không hiện cho Khách hàng.",
+            "title": "Reason"
+          }
+        },
+        "title": "TruckVisitCloseIn",
+        "type": "object"
+      },
       "TruckVisitLaneAttemptRefOut": {
         "description": "Một lần thử ở làn của lượt (không dữ liệu cá nhân).",
         "properties": {
@@ -8127,7 +8148,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/TruckVisitStatus",
-            "description": "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng)."
+            "description": "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng), CLOSED (Điều độ đã đóng lượt, xe không làm tiếp ở cổng)."
           },
           "waiting": {
             "description": "Lượt có lần thử ở làn đang mở (OPEN, \"Xe đang chờ\").",
@@ -8154,6 +8175,31 @@
       "TruckVisitMonitorOut": {
         "description": "Chi tiết lượt xe (D6): đủ trường của lượt xe, thêm dữ liệu cá nhân theo vai trò\nvà các lần thử ở làn. Điều độ/Quản trị nhận đầy đủ (lần mở không phải poll ghi\nnhật ký TRUCK_VISIT_VIEW_FULL); Quản lý nhận biển số đã che, không tên tài xế,\nkhông ảnh.",
         "properties": {
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do đóng lượt; lượt chưa đóng: null. Khách hàng không thấy.",
+            "title": "Close Reason"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lúc Điều độ/Quản trị đóng lượt (UTC); lượt chưa đóng: null.",
+            "title": "Closed At"
+          },
           "code": {
             "description": "Mã lượt xe `LX-`, vd. `LX-000457`.",
             "title": "Code",
@@ -8283,7 +8329,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/TruckVisitStatus",
-            "description": "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng)."
+            "description": "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng), CLOSED (Điều độ đã đóng lượt, xe không làm tiếp ở cổng)."
           },
           "transaction": {
             "$ref": "#/components/schemas/TransactionOut",
@@ -8300,6 +8346,8 @@
           "gated_out_at",
           "lane_out",
           "slot",
+          "closed_at",
+          "close_reason",
           "plate_no",
           "plate_masked",
           "driver_name",
@@ -8440,7 +8488,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/TruckVisitStatus",
-            "description": "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng)."
+            "description": "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), GATED_OUT (xe đã ra cổng), CLOSED (Điều độ đã đóng lượt, xe không làm tiếp ở cổng)."
           },
           "transaction": {
             "$ref": "#/components/schemas/TransactionOut",
@@ -8489,12 +8537,13 @@
         "type": "object"
       },
       "TruckVisitStatus": {
-        "description": "Trạng thái lượt xe (spine): `APPROVED → GATE_IN_PENDING → GATED_IN →\nGATED_OUT`: chờ xe tới, đang xin ô, xe trong cảng, xe đã ra cổng. Luật chuyển ở\n`gate/rules/gate_in.py`.",
+        "description": "Trạng thái lượt xe (spine): `APPROVED → GATE_IN_PENDING → GATED_IN →\nGATED_OUT`: chờ xe tới, đang xin ô, xe trong cảng, xe đã ra cổng. `CLOSED` (retro\nEpic 5 A5): Điều độ/Quản trị đóng lượt chưa ra cổng, kèm lý do; trạng thái cuối.\nLuật chuyển ở `gate/rules/gate_in.py`.",
         "enum": [
           "APPROVED",
           "GATE_IN_PENDING",
           "GATED_IN",
-          "GATED_OUT"
+          "GATED_OUT",
+          "CLOSED"
         ],
         "title": "TruckVisitStatus",
         "type": "string"
@@ -11790,16 +11839,17 @@
             "schema": {
               "description": "Trạng thái, lặp được (vd. `?status=PENDING&status=APPROVED`); không truyền thì mọi trạng thái. Giá trị lạ: 422 ở `status`.",
               "items": {
-                "description": "Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2).",
+                "description": "Trạng thái giao dịch: `PENDING → APPROVED | REJECTED` (story 3.2); `APPROVED →\nCLOSED` khi Điều độ/Quản trị đóng lượt xe của giao dịch (retro Epic 5 A5).",
                 "enum": [
                   "PENDING",
                   "APPROVED",
-                  "REJECTED"
+                  "REJECTED",
+                  "CLOSED"
                 ],
                 "title": "TransactionStatus",
                 "type": "string"
               },
-              "maxItems": 3,
+              "maxItems": 4,
               "title": "Status",
               "type": "array"
             }
@@ -13940,6 +13990,73 @@
           }
         ],
         "summary": "Get Truck Visit",
+        "tags": [
+          "truck-visits"
+        ]
+      }
+    },
+    "/api/truck-visits/{code}/close": {
+      "post": {
+        "description": "Điều độ/Quản trị đóng một lượt xe chưa ra cổng (lượt kẹt), kèm lý do. Lượt và\ngiao dịch của lượt sang CLOSED (Khách hàng đăng ký lại cùng container được); lệnh\ncổng chưa bắt đầu bị hủy; container hạ hàng chờ vào bãi do giao dịch tạo thì bị hủy\n(VOID); container lấy hàng đã lên xe thì rời cảng qua cổng; container còn trong\nbãi giữ nguyên; lần thử ở làn còn mở bị bỏ. Ghi nhật ký TRUCK_VISIT_CLOSE kèm lý\ndo. Trả chi tiết D6 của lượt, không dữ liệu cá nhân (`personal_data_hidden` true).\n\nBắt buộc header `Idempotency-Key` (mã lượt so theo dạng chuẩn). Thiếu lý do: 422\nREASON_REQUIRED. Lý do quá dài: 422 VALIDATION_ERROR ở `reason`. Không có lượt:\n404. Lượt đã ra cổng hoặc đã đóng, hay lệnh cổng đang làm (RTG đang nâng\ncontainer): 409 INVALID_TRANSITION. Bị từ chối thì không ghi gì.",
+        "operationId": "close_truck_visit",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/TruckVisitCloseIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TruckVisitMonitorOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Close Truck Visit",
         "tags": [
           "truck-visits"
         ]

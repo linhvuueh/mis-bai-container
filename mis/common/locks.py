@@ -54,7 +54,13 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    container qua `operations.lock_container_facts`, rồi dòng Container (đọc điều kiện
    giao, đổi `stage`): TruckVisit → GatePhoto → block → Container. "Cho xe chờ" ở làn
    OUT (`hold_at_gate_out_core`) khóa lượt rồi block và Container theo cùng cách, rồi
-   thêm hoặc sửa dòng LaneAttempt của lượt đã khóa;
+   thêm hoặc sửa dòng LaneAttempt của lượt đã khóa.
+   Retro Epic 5 A5, đóng lượt xe (`gate.services.close_truck_visit_core`): khóa lượt,
+   rồi dòng GateTransaction của lượt, rồi dòng WorkOrder của lệnh cổng qua
+   `operations.cancel_gate_order_on_close_core` (chỉ khóa WorkOrder), rồi block qua
+   `operations.lock_container_facts` và dòng Container (`containers.lock_container`)
+   ngay trong service của gate, rồi sửa các dòng LaneAttempt của lượt đã khóa: TruckVisit → GateTransaction → WorkOrder → block →
+   Container. Duyệt, từ chối giao dịch khóa GateTransaction rồi Container, cùng chiều;
 1c. khóa dòng WorkOrder (`select_for_update`), nhiều dòng thì theo id tăng dần
    (`operations.services`, story 4.2 phần A; AD-28): trước khóa block. Lệnh mới tạo
    (chưa transaction nào khác thấy) không cần khóa. Lệnh có id chỉ biết sau khi kiểm

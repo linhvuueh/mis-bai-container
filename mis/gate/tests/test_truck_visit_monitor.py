@@ -46,6 +46,8 @@ PLATE_MASKED = "51C-***.45"
 DRIVER = "Lê Tấn Dũng"
 SEAL = "SL-77"
 DETAIL_EXTRA_FIELDS = {
+    "closed_at",
+    "close_reason",
     "plate_no",
     "plate_masked",
     "driver_name",

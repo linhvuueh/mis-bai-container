@@ -83,7 +83,8 @@ export function documentRows(transaction: DocumentSource): DocumentRow[] {
   return rows
 }
 
-/** Kết quả đã quyết của giao dịch; còn chờ duyệt thì null. */
+/** Kết quả đã quyết của giao dịch; còn chờ duyệt thì null. Giao dịch đã đóng (retro Epic 5 A5) từng
+ *  được duyệt nên vẫn là `approved` (giữ mã giao dịch). */
 export type Decision = { kind: 'approved'; code: string } | { kind: 'rejected'; reason: string }
 
 export function decisionOf(
@@ -93,6 +94,7 @@ export function decisionOf(
     case 'PENDING':
       return null
     case 'APPROVED':
+    case 'CLOSED':
       return { kind: 'approved', code: transaction.code ?? '' }
     case 'REJECTED':
       return { kind: 'rejected', reason: transaction.reject_reason ?? '' }

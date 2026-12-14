@@ -1,13 +1,15 @@
-import { Link } from '@tanstack/react-router'
-import { ChevronLeft, Eye, EyeOff } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate, useRouter } from '@tanstack/react-router'
+import { ChevronLeft, Eye, EyeOff, OctagonX } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getTruckVisitMonitor, type TruckVisitMonitorOut } from '@/client'
+import { closeTruckVisit, getTruckVisitMonitor, type TruckVisitMonitorOut } from '@/client'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { Freshness } from '@/components/ui/freshness'
 import { LoadError } from '@/components/ui/load-error'
+import { hasReason, ReasonField, ReasonMissingNote } from '@/components/ui/reason-field'
 import { attemptKindChip } from '@/features/gate-in/lane-errors'
 import { photoFileUrl } from '@/features/gate-photos/rules'
 import { KIND_KEYS } from '@/features/gate-transactions/labels'
@@ -17,8 +19,10 @@ import { truckVisitMonitorKeys } from '@/features/truck-visit-monitor/queries'
 import {
   attemptRows,
   attemptStatusKey,
+  canClose,
   dwellFor,
   hasOpenAttempt,
+  isFinished,
   personalView,
   statusChip,
   WAITING_CHIP,
@@ -26,12 +30,14 @@ import {
   type PhotoRow,
   type StatusFilter,
 } from '@/features/truck-visit-monitor/rules'
+import { useAction, type ActionCall } from '@/lib/actions'
 import { unwrap } from '@/lib/api'
-import { toApiError } from '@/lib/errors'
+import { ErrorCode, toApiError, type ApiError } from '@/lib/errors'
 import { formatMinuteDateTime, formatShortDateTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { usePolledQuery } from '@/lib/polled-query'
 import { useServerNow } from '@/lib/server-clock'
+import { loginTarget } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
 // D6 · Lượt xe, chi tiết (/luot-xe-cong/<mã LX>; UX-DR57, UX-DR39, AD-18; story 5.10 phần B), trang con
@@ -60,20 +66,29 @@ import { cn } from '@/lib/utils'
 // - Chưa có dữ liệu (chưa nhập, hay đã dọn sau 90 ngày): "—".
 //
 // 404: "Không tìm thấy lượt xe này." kèm link về danh sách. Lỗi khác lần đầu: câu lỗi kèm "Thử lại".
+//
+// Đóng lượt xe kẹt (retro Epic 5 A5): Điều độ/Quản trị (`me.permissions` có `close_truck_visit`) thấy nút
+// "Đóng lượt xe" khi lượt chưa ra cổng, chưa đóng. Bấm thì mở khối ngay dưới (không dialog): câu nêu hệ quả,
+// ô lý do bắt buộc, [Đóng lượt xe] (nút ngoại lệ) [Giữ lượt]. Gửi POST /api/truck-visits/{code}/close
+// `{reason}` qua `useAction` (Idempotency-Key). Thành công: đóng khối, đọc lại chi tiết (phản hồi không
+// mang dữ liệu cá nhân nên màn không dùng nó); lượt hiện "Đã đóng", nút biến mất, khối "Đóng lượt" nêu giờ
+// và lý do. Lỗi lý do (422) hiện dưới ô; lỗi khác (409 lệnh đang làm, lượt vừa ra cổng…) hiện nguyên câu
+// máy chủ trong khối, mạng/5xx kèm "Thử lại"; 409 thì đọc lại chi tiết ngầm. 401: về trang đăng nhập.
+// Lượt đã đóng cũng thôi poll như lượt đã ra cổng.
 
 const NO_VALUE = '—'
 const CODE_ID = 'd6-ma-luot'
 
 export function TruckVisitMonitorDetailScreen({ me, code, filter }: { me: Me; code: string; filter: StatusFilter | undefined }) {
   const { t } = useTranslation()
-  // Lượt đã ra cổng thì thôi poll (không quay lại trạng thái trước); "Làm mới" vẫn tải lại.
-  const [gatedOut, setGatedOut] = useState(false)
+  // Lượt đã ra cổng hay đã đóng thì thôi poll (không quay lại trạng thái trước); "Làm mới" vẫn tải lại.
+  const [finished, setFinished] = useState(false)
   const visit = usePolledQuery<TruckVisitMonitorOut>({
     queryKey: truckVisitMonitorKeys.detail(code),
     queryFn: (request) => unwrap(getTruckVisitMonitor({ path: { code }, ...request })),
-    paused: gatedOut,
+    paused: finished,
   })
-  if (visit.data?.status === 'GATED_OUT' && !gatedOut) setGatedOut(true)
+  if (visit.data && isFinished(visit.data.status) && !finished) setFinished(true)
   const loadError = visit.error ? toApiError(visit.error) : null
   const notFound = loadError?.status === 404
 
@@ -99,7 +114,7 @@ export function TruckVisitMonitorDetailScreen({ me, code, filter }: { me: Me; co
           <div className="flex justify-end">
             <Freshness updatedAt={visit.updatedAt} stale={visit.stale} refreshing={visit.refreshing} onRefresh={visit.refresh} />
           </div>
-          <VisitDetail visit={visit.data} />
+          <VisitDetail visit={visit.data} me={me} />
         </>
       ) : loadError ? (
         <LoadError
@@ -130,7 +145,7 @@ function BackLink({ filter }: { filter: StatusFilter | undefined }) {
   )
 }
 
-function VisitDetail({ visit }: { visit: TruckVisitMonitorOut }) {
+function VisitDetail({ visit, me }: { visit: TruckVisitMonitorOut; me: Me }) {
   const { t } = useTranslation()
   const now = useServerNow()
   const transaction = visit.transaction
@@ -156,7 +171,19 @@ function VisitDetail({ visit }: { visit: TruckVisitMonitorOut }) {
             </Chip>
           )}
         </span>
+        {canClose(me.permissions, visit.status) && <CloseVisitAction code={visit.code} />}
       </section>
+
+      {visit.status === 'CLOSED' && (
+        <Block id="d6-dong-luot" heading={t('truckVisitMonitor.close.heading')}>
+          <Row label={t('truckVisitMonitor.close.closedAt')}>
+            <FullTime value={visit.closed_at} slot="closed-at" />
+          </Row>
+          <Row label={t('truckVisitMonitor.close.reason')}>
+            <span data-slot="close-reason">{visit.close_reason || NO_VALUE}</span>
+          </Row>
+        </Block>
+      )}
 
       <Block id="d6-giao-dich" heading={t('truckVisitMonitor.detail.transaction')}>
         <Row label={t('truckVisitMonitor.detail.transactionCode')}>
@@ -277,6 +304,134 @@ function VisitDetail({ visit }: { visit: TruckVisitMonitorOut }) {
         )}
       </section>
     </div>
+  )
+}
+
+/** Lỗi thuộc ô lý do: `REASON_REQUIRED`, hoặc lỗi theo trường `reason` của máy chủ. */
+function reasonErrorOf(error: ApiError | null): string | undefined {
+  if (!error) return undefined
+  const messages = error.fields.reason
+  if (messages && messages.length > 0) return messages.join(' ')
+  if (error.code === ErrorCode.REASON_REQUIRED) return error.message
+  return undefined
+}
+
+/** "Đóng lượt xe" (retro Epic 5 A5): nút mở khối ngay dưới, khối có câu hệ quả, ô lý do bắt buộc,
+ *  [Đóng lượt xe] (ngoại lệ) [Giữ lượt]. Nơi gọi đã kiểm quyền và trạng thái. */
+function CloseVisitAction({ code }: { code: string }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const router = useRouter()
+  const formId = useId()
+  const noteId = useId()
+  const openRef = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const returnFocus = useRef(false)
+
+  const call: ActionCall<{ reason: string }, TruckVisitMonitorOut> = (vars, options) =>
+    closeTruckVisit({ path: { code }, body: { reason: vars.reason }, ...options })
+  const action = useAction(call, {
+    onSuccess: () => {
+      setOpen(false)
+      setReason('')
+      void queryClient.invalidateQueries({ queryKey: ['truck-visit-monitor'] })
+    },
+    onError: (error) => {
+      if (error.status === 401) void navigate(loginTarget(router.state.location))
+      // 409: lượt vừa đổi (ra cổng, lệnh bắt đầu làm…): đọc lại chi tiết ngầm.
+      else if (error.status === 409) void queryClient.invalidateQueries({ queryKey: ['truck-visit-monitor'] })
+    },
+  })
+
+  // Đóng khối bằng "Giữ lượt": trả focus về nút mở.
+  useEffect(() => {
+    if (!open && returnFocus.current) {
+      returnFocus.current = false
+      openRef.current?.focus()
+    }
+  }, [open])
+
+  const reasonError = reasonErrorOf(action.error)
+  const blocked = !hasReason(reason)
+
+  function cancel() {
+    if (action.pending) return
+    action.reset()
+    setReason('')
+    returnFocus.current = true
+    setOpen(false)
+  }
+
+  function changeReason(value: string) {
+    setReason(value)
+    if (action.error && (action.retryable || reasonErrorOf(action.error) !== undefined)) action.reset()
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (action.pending || blocked) return
+    if (action.retryable) action.retry()
+    else action.run({ reason: reason.trim() })
+  }
+
+  if (!open) {
+    return (
+      <Button ref={openRef} type="button" variant="exception" data-slot="close-visit-open" onClick={() => setOpen(true)}>
+        {t('truckVisitMonitor.close.open')}
+      </Button>
+    )
+  }
+
+  return (
+    <form
+      id={formId}
+      noValidate
+      onSubmit={submit}
+      aria-label={t('truckVisitMonitor.close.open')}
+      data-slot="close-visit-form"
+      className="flex w-full max-w-xl flex-col gap-4 rounded-lg border border-line p-4"
+    >
+      <p className="body-sm text-pretty text-ink">{t('truckVisitMonitor.close.question', { code })}</p>
+      <ReasonField
+        name="reason"
+        value={reason}
+        onChange={changeReason}
+        placeholder={t('truckVisitMonitor.close.placeholder')}
+        error={reasonError}
+        readOnly={action.pending}
+        focusOnMount
+      />
+      {reasonError === undefined && action.error && action.error.status !== 401 && (
+        <div role="alert" data-slot="close-visit-error" className="flex flex-col items-start gap-3">
+          <p className="body-sm flex items-start gap-2 font-medium text-destructive">
+            <OctagonX aria-hidden="true" className="mt-px size-5 shrink-0" />
+            <span className="min-w-0 break-words">{action.error.message}</span>
+          </p>
+          {action.retryable && (
+            <Button type="button" variant="secondary" pending={action.pending} onClick={action.retry}>
+              {t('truckVisitMonitor.close.retry')}
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button
+          type="submit"
+          variant="exception"
+          pending={action.pending}
+          aria-disabled={blocked || undefined}
+          aria-describedby={blocked ? noteId : undefined}
+        >
+          {action.pending ? t('truckVisitMonitor.close.submitting') : t('truckVisitMonitor.close.submit')}
+        </Button>
+        <Button type="button" variant="secondary" aria-disabled={action.pending || undefined} onClick={cancel}>
+          {t('truckVisitMonitor.close.keep')}
+        </Button>
+        {blocked && <ReasonMissingNote id={noteId} />}
+      </div>
+    </form>
   )
 }
 

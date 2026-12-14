@@ -20,6 +20,8 @@ import { cn } from '@/lib/utils'
 //   câu "Container đã lên xe, xe chờ ra cổng." (không hiện khi container bị giữ).
 // - Đã gate-out: `chip-success` "Đã gate-out · 10:52" kèm "Thời gian trong cảng: …" (src/lib/dwell.ts).
 // - Từ chối: `chip-blocked` kèm "Lý do: …" của GATE.
+// - Đã đóng (Điều độ đóng lượt xe kẹt, retro Epic 5 A5): `chip-cancelled` "Đã đóng", không kèm lý do
+//   (lý do chỉ ở nhật ký và D6) và không hiện "Bị giữ".
 // - Lấy hàng nhập hoặc lấy rỗng chưa bị từ chối, xe chưa ra cổng, mà máy chủ báo container bị giữ
 //   (`container_condition.held`, truck-visits.ts `showsHold`): thêm `chip-blocked` "Bị giữ" kèm từng
 //   lý do của máy chủ. Màn không tự tính điều kiện.

@@ -16,6 +16,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from mis.catalog.tests.factories import create_vessel_visit
+from mis.common.rules import reason as reason_rules
 from mis.containers.rules import visit as visit_rules
 from mis.containers.rules.facts import CargoKind
 from mis.containers.tests.factories import container_number
@@ -167,6 +168,35 @@ def test_invalid_values_are_refused(values: dict[str, Any], constraint: str):
 
 def test_truck_visit_literals_match_the_rules():
     assert tuple(rules.TruckVisitStatus) == models.TRUCK_VISIT_STATUSES
+    assert reason_rules.REASON_MAX_LENGTH == models.CLOSE_REASON_MAX_LENGTH
+
+
+def test_closed_visit_needs_its_time_and_reason_and_others_have_none():
+    """Retro Epic 5 A5: lượt `CLOSED` có `closed_at` và `close_reason`; lượt khác
+    không; giao dịch `CLOSED` giữ mã và người duyệt."""
+    row = create_row(**approved())
+    visit = TruckVisit.objects.create(code="LX-900003", transaction=row)
+    name = "gate_truckvisit_closed_has_time"
+    for values in (
+        {"status": "CLOSED"},
+        {"status": "CLOSED", "closed_at": timezone.now()},
+        {"status": "CLOSED", "close_reason": "Lý do"},
+        {"closed_at": timezone.now()},
+        {"close_reason": "Lý do"},
+    ):
+        with transaction.atomic(), pytest.raises(IntegrityError, match=violates(name)):
+            TruckVisit.objects.filter(pk=visit.pk).update(**values)
+    TruckVisit.objects.filter(pk=visit.pk).update(
+        status="CLOSED",
+        closed_at=timezone.now(),
+        close_reason="Lý do",
+    )
+    GateTransaction.objects.filter(pk=row.pk).update(status="CLOSED")
+    with (
+        transaction.atomic(),
+        pytest.raises(IntegrityError, match=violates(models.DECISION_MATCHES_STATUS)),
+    ):
+        GateTransaction.objects.filter(pk=row.pk).update(code=None)
 
 
 def test_truck_visit_defaults_and_one_per_transaction():

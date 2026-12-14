@@ -251,7 +251,8 @@ class ContainerConditionOut(Schema):
 
 TRUCK_VISIT_STATUS_DESCRIPTION = (
     "APPROVED (chờ xe tới), GATE_IN_PENDING (đang xin ô), GATED_IN (xe trong cảng), "
-    "GATED_OUT (xe đã ra cổng)."
+    "GATED_OUT (xe đã ra cổng), CLOSED (Điều độ đã đóng lượt, xe không làm tiếp ở "
+    "cổng)."
 )
 
 
@@ -290,7 +291,10 @@ class TransactionOut(Schema):
     )
     kind: TransactionKind
     status: TransactionStatus = Field(
-        description="PENDING (chờ duyệt), APPROVED (đã duyệt), REJECTED (từ chối).",
+        description=(
+            "PENDING (chờ duyệt), APPROVED (đã duyệt), REJECTED (từ chối), CLOSED "
+            "(lượt xe của giao dịch đã bị Điều độ đóng; đăng ký lại được)."
+        ),
     )
     company: CompanyRefOut = Field(description="Doanh nghiệp đăng ký.")
     container_number: str = Field(description="Số container dạng lưu: liền, chữ hoa.")
@@ -1004,6 +1008,12 @@ class TruckVisitMonitorOut(TruckVisitOut):
     nhật ký TRUCK_VISIT_VIEW_FULL); Quản lý nhận biển số đã che, không tên tài xế,
     không ảnh."""
 
+    closed_at: datetime | None = Field(
+        description="Lúc Điều độ/Quản trị đóng lượt (UTC); lượt chưa đóng: null.",
+    )
+    close_reason: str | None = Field(
+        description="Lý do đóng lượt; lượt chưa đóng: null. Khách hàng không thấy.",
+    )
     plate_no: str | None = Field(
         description=(
             "Biển số: đầy đủ với Điều độ/Quản trị, bản che (vd. `51C-***.45`) với Quản "
@@ -1023,3 +1033,33 @@ class TruckVisitMonitorOut(TruckVisitOut):
     lane_attempts: list[TruckVisitLaneAttemptRefOut] = Field(
         description="Mọi lần thử ở làn của lượt, mới nhất trước.",
     )
+
+
+# ---------------------------------------------------------------------------
+# Đóng lượt xe kẹt (retro Epic 5 A5): POST /api/truck-visits/{code}/close.
+# ---------------------------------------------------------------------------
+
+
+class TruckVisitCloseIn(Schema):
+    """Body của đóng lượt xe. Không gửi body (hoặc body null) cũng là thiếu lý do: 422
+    REASON_REQUIRED."""
+
+    # Không đặt ràng buộc ở schema: thiếu hay rỗng là 422 REASON_REQUIRED, quá dài là
+    # 422 VALIDATION_ERROR ở `reason`, cả hai do services kiểm, sau bước giành
+    # Idempotency-Key.
+    reason: str | None = Field(
+        None,
+        description=(
+            "Lý do đóng lượt, bắt buộc, tối đa 500 ký tự (bỏ khoảng trắng đầu/cuối); "
+            "thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán và hiện "
+            "ở D6, không hiện cho Khách hàng."
+        ),
+    )
+
+
+class TruckVisitCloseFingerprint(Schema):
+    """Không phải body của endpoint: mã lượt (dạng chuẩn) và body của đóng lượt xe đi
+    vào `request_hash` của Idempotency-Key."""
+
+    code: str
+    body: TruckVisitCloseIn | None
