@@ -24,7 +24,7 @@ import {
   composeSeal,
   confirmBody,
   containerMatches,
-  FALLBACK_HINT_AFTER_MS,
+  fallbackHintAfterMs,
   GATE_IN_FAST_POLL_MS,
   GATE_IN_FAST_WINDOW_MS,
   GATE_IN_PATH,
@@ -308,12 +308,25 @@ describe('chờ kết quả', () => {
     assert.equal(pollDelay(1_000_000, null, 5_000), 5_000)
   })
 
-  test('"Đang xác nhận…" 5 giây đầu; sau 5 giây hoặc stage FALLBACK: "Đang dùng luật dự phòng…"', () => {
-    assert.equal(FALLBACK_HINT_AFTER_MS, 5_000)
-    assert.equal(waitingKey(0, 'WAITING_OPTIMIZER'), 'gateIn.waiting.confirming')
-    assert.equal(waitingKey(4_999, null), 'gateIn.waiting.confirming')
-    assert.equal(waitingKey(5_000, 'WAITING_OPTIMIZER'), 'gateIn.waiting.fallback')
-    assert.equal(waitingKey(1_000, 'FALLBACK'), 'gateIn.waiting.fallback')
+  test('ngưỡng gợi ý dự phòng lấy từ job_deadline_single_seconds của meta; chưa có meta hay số hỏng thì null', () => {
+    assert.equal(fallbackHintAfterMs(5), 5_000)
+    assert.equal(fallbackHintAfterMs(8), 8_000)
+    assert.equal(fallbackHintAfterMs(0), 0)
+    assert.equal(fallbackHintAfterMs(undefined), null)
+    assert.equal(fallbackHintAfterMs(-1), null)
+    assert.equal(fallbackHintAfterMs(Number.NaN), null)
+  })
+
+  test('"Đang xác nhận…" tới ngưỡng; từ ngưỡng hoặc stage FALLBACK: "Đang dùng luật dự phòng…"', () => {
+    assert.equal(waitingKey(0, 'WAITING_OPTIMIZER', 5_000), 'gateIn.waiting.confirming')
+    assert.equal(waitingKey(4_999, null, 5_000), 'gateIn.waiting.confirming')
+    assert.equal(waitingKey(5_000, 'WAITING_OPTIMIZER', 5_000), 'gateIn.waiting.fallback')
+    assert.equal(waitingKey(7_999, 'WAITING_OPTIMIZER', 8_000), 'gateIn.waiting.confirming')
+    assert.equal(waitingKey(8_000, 'WAITING_OPTIMIZER', 8_000), 'gateIn.waiting.fallback')
+    assert.equal(waitingKey(1_000, 'FALLBACK', 5_000), 'gateIn.waiting.fallback')
+    // Chưa có meta: chỉ máy chủ (`stage = FALLBACK`) mới đổi chữ.
+    assert.equal(waitingKey(60_000, 'WAITING_OPTIMIZER', null), 'gateIn.waiting.confirming')
+    assert.equal(waitingKey(0, 'FALLBACK', null), 'gateIn.waiting.fallback')
     assert.equal(text('gateIn.waiting.confirming'), 'Đang xác nhận…')
     assert.equal(text('gateIn.waiting.fallback'), 'Đang dùng luật dự phòng…')
   })

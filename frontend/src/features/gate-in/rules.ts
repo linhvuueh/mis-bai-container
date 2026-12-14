@@ -30,7 +30,7 @@ import type { FastPoll } from '../../lib/poll-interval.ts'
 // - Bước: 4 bước "Mã lượt · Đối chiếu · Ảnh · Xác nhận"; chỉ bước đã qua (trước bước đang làm) chạm được,
 //   xác nhận xong thì khóa cả bốn.
 // - Chờ kết quả: nhịp 1 giây trong 30 giây kể từ lúc xác nhận (`gateInFastPoll`), "Đang dùng luật dự
-//   phòng…" sau 5 giây hoặc khi `stage = FALLBACK` (`waitingKey`); `stage` cuối quyết định màn (`stagePhase`).
+//   phòng…" sau hạn job SINGLE của meta hoặc khi `stage = FALLBACK` (`waitingKey`); `stage` cuối quyết định màn (`stagePhase`).
 // - G3: block–bay ("F5 – bay 31"), dòng RTG, chip nguồn (`PlacementSource`, khác `TargetSource` của hàng đợi).
 
 /** Route của G2 (cũng là route của nháp form và nháp ảnh). */
@@ -274,18 +274,31 @@ export const GATE_IN_FAST_POLL_MS = 1_000
 /** Trần của nhịp nhanh, tính từ lúc xác nhận: phủ ngưỡng xấu nhất 11 giây của NFR-11, dư cho mạng chậm. */
 export const GATE_IN_FAST_WINDOW_MS = 30_000
 
-/** Sau chừng này (từ lúc xác nhận) mà chưa có ô thì báo "Đang dùng luật dự phòng…" (hạn job 5 giây). */
-export const FALLBACK_HINT_AFTER_MS = 5_000
+/** Sau bao lâu (ms, từ lúc xác nhận) mà chưa có ô thì báo "Đang dùng luật dự phòng…": theo hạn job
+ *  SINGLE `job_deadline_single_seconds` của GET /api/meta, đo từ lúc máy khách xác nhận nên chỉ xấp xỉ mốc
+ *  hạn job trên máy chủ (AD-19, không viết số cứng). Chưa có meta, hoặc
+ *  số không hợp lệ, thì null: không đổi chữ theo thời gian, chỉ đổi khi máy chủ báo `stage = FALLBACK`. */
+export function fallbackHintAfterMs(jobDeadlineSingleSeconds: number | undefined): number | null {
+  if (jobDeadlineSingleSeconds === undefined || !Number.isFinite(jobDeadlineSingleSeconds) || jobDeadlineSingleSeconds < 0) {
+    return null
+  }
+  return jobDeadlineSingleSeconds * 1_000
+}
 
 /** Nhịp nhanh có trần của `usePolledQuery` cho lần xác nhận lúc `confirmedAt` (ms, `Date.now()`). */
 export function gateInFastPoll(confirmedAt: number): FastPoll {
   return { intervalMs: GATE_IN_FAST_POLL_MS, untilMs: confirmedAt + GATE_IN_FAST_WINDOW_MS }
 }
 
-/** Chữ trong lúc chờ: "Đang xác nhận…" 5 giây đầu; sau 5 giây, hoặc khi `stage = FALLBACK`, "Đang dùng
- *  luật dự phòng…". */
-export function waitingKey(elapsedMs: number, stage: GateInStage | null): 'gateIn.waiting.confirming' | 'gateIn.waiting.fallback' {
-  return stage === 'FALLBACK' || elapsedMs >= FALLBACK_HINT_AFTER_MS ? 'gateIn.waiting.fallback' : 'gateIn.waiting.confirming'
+/** Chữ trong lúc chờ: "Đang xác nhận…" tới ngưỡng `hintAfterMs` (`fallbackHintAfterMs`); từ ngưỡng, hoặc
+ *  khi `stage = FALLBACK`, "Đang dùng luật dự phòng…". `hintAfterMs` null: chỉ theo `stage`. */
+export function waitingKey(
+  elapsedMs: number,
+  stage: GateInStage | null,
+  hintAfterMs: number | null,
+): 'gateIn.waiting.confirming' | 'gateIn.waiting.fallback' {
+  if (stage === 'FALLBACK') return 'gateIn.waiting.fallback'
+  return hintAfterMs !== null && elapsedMs >= hintAfterMs ? 'gateIn.waiting.fallback' : 'gateIn.waiting.confirming'
 }
 
 /** Màn theo `stage`: chưa có kết quả (chờ tiếp), đã có ô hay lệnh lấy ra (G3), không còn ô (về bước

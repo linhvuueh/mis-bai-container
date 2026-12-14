@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -50,7 +50,7 @@ import {
   composeSeal,
   confirmBody,
   containerMatches,
-  FALLBACK_HINT_AFTER_MS,
+  fallbackHintAfterMs,
   GATE_IN_PATH,
   GATE_IN_STEPS,
   gateInFastPoll,
@@ -91,6 +91,7 @@ import { formatContainerNumber } from '@/lib/container-number'
 import { ErrorCode, toApiError } from '@/lib/errors'
 import { formatTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
+import { metaQuery } from '@/lib/meta'
 import { setPolledQueryData, usePolledQuery } from '@/lib/polled-query'
 import { loginTarget } from '@/lib/session'
 import { cn } from '@/lib/utils'
@@ -113,7 +114,7 @@ import { cn } from '@/lib/utils'
 //   ô ở bước Đối chiếu; dữ liệu giữ nguyên. Mất kết nối (`useConnection`): khóa nút, dải "Mất kết nối, đang
 //   thử lại".
 // - Chờ kết quả: phản hồi 200 của xác nhận là dữ liệu đầu; hỏi lặp GET …/gate-in qua `usePolledQuery` mỗi 1
-//   giây trong 30 giây kể từ lúc xác nhận, rồi 3 giây. Nút "Đang xác nhận…" 5 giây đầu, sau đó (hoặc khi
+//   giây trong 30 giây kể từ lúc xác nhận, rồi 3 giây. Nút "Đang xác nhận…" tới hạn job (meta), sau đó (hoặc khi
 //   `stage = FALLBACK`) "Đang dùng luật dự phòng…". Bốn bước bị khóa. `PLACED`: G3 (success-view.tsx) ngay
 //   trong route này. `NO_FEASIBLE_SLOT`: về bước Xác nhận, mở khóa, `banner-blocked` "Không còn ô hợp lệ
 //   trong khu xuất…"; bấm lại là lần gửi mới (khóa mới).
@@ -221,7 +222,7 @@ function GateInWizard({ me }: { me: Me }) {
   const [result, setResult] = useState<GateInStatusOut | null>(null)
   /** Lần dữ liệu trạng thái đã xử lý (mỗi bản dữ liệu mới của vòng hỏi lặp xử lý một lần). */
   const [handled, setHandled] = useState<GateInStatusOut | null>(null)
-  /** Giờ xác nhận mà mốc 5 giây "Đang dùng luật dự phòng…" đã tới (-1: không rõ giờ xác nhận). */
+  /** Giờ xác nhận mà mốc hạn job "Đang dùng luật dự phòng…" đã tới (-1: không rõ giờ xác nhận). */
   const [fallbackDueFor, setFallbackDueFor] = useState<number | null>(null)
 
   const mounted = useRef(true)
@@ -287,16 +288,18 @@ function GateInWizard({ me }: { me: Me }) {
   })
   const lost = connection.lost
 
-  // Mốc 5 giây kể từ lúc xác nhận: chữ chờ đổi sang "Đang dùng luật dự phòng…".
+  // Mốc hạn job SINGLE (meta) kể từ lúc xác nhận: chữ chờ đổi sang "Đang dùng luật dự phòng…". Chưa có
+  // meta thì không hẹn giờ; `stage = FALLBACK` của máy chủ vẫn đổi chữ.
+  const hintAfterMs = fallbackHintAfterMs(useQuery({ ...metaQuery, retry: true }).data?.job_deadline_single_seconds)
   useEffect(() => {
-    if (!waiting) return
+    if (!waiting || hintAfterMs === null) return
     const at = draft.confirmedAt
-    const delay = at === null ? 0 : Math.max(0, at + FALLBACK_HINT_AFTER_MS - Date.now())
+    const delay = at === null ? 0 : Math.max(0, at + hintAfterMs - Date.now())
     const timer = window.setTimeout(() => setFallbackDueFor(at ?? -1), delay)
     return () => window.clearTimeout(timer)
-  }, [waiting, draft.confirmedAt])
-  const fallbackDue = waiting && fallbackDueFor === (draft.confirmedAt ?? -1)
-  const waitingText = t(waitingKey(fallbackDue ? FALLBACK_HINT_AFTER_MS : 0, status.data?.stage ?? null))
+  }, [waiting, draft.confirmedAt, hintAfterMs])
+  const fallbackDue = waiting && hintAfterMs !== null && fallbackDueFor === (draft.confirmedAt ?? -1)
+  const waitingText = t(waitingKey(fallbackDue ? hintAfterMs : 0, status.data?.stage ?? null, hintAfterMs))
 
   // --- Xác nhận --------------------------------------------------------------------------------------
   const confirm = useAction((vars: ConfirmVars, options) => confirmCall(vars, options), {
