@@ -51,7 +51,7 @@ export default function PolicyPage() {
     </ul>
   )
   const sub = (title: string, body: ReactNode) => (
-    <div className="mt-5">
+    <div className="mt-5 pl-5">
       <h3 className="body font-semibold text-balance">{title}</h3>
       {body}
     </div>
