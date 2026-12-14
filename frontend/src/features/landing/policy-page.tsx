@@ -42,9 +42,9 @@ export default function PolicyPage() {
   const strings = (
     key: 'policy.purpose.items' | 'policy.retention.visitClock' | 'policy.requests.items' | 'policy.basis.items',
   ) => tl(key, { returnObjects: true }) as unknown as string[]
-  const para = (text: string, first = false) => <p className={cn(first ? 'mt-3' : 'mt-2', 'body text-pretty')}>{text}</p>
+  const para = (text: string, first = false) => <p className={cn(first ? 'mt-3' : 'mt-2', 'body text-justify')}>{text}</p>
   const list = (items: string[]) => (
-    <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 body text-pretty marker:text-slate">
+    <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 body text-justify marker:text-slate">
       {items.map((item) => (
         <li key={item}>{item}</li>
       ))}
@@ -218,10 +218,10 @@ export default function PolicyPage() {
             <h1 className="display-section text-balance">{tl('policy.title')}</h1>
             <p className="mt-3 body font-medium">{tl('policy.system')}</p>
             <p className="mt-1 body-sm text-slate">{tl('policy.updated')}</p>
-            <p className="mt-4 max-w-[60ch] lead text-pretty text-slate">{tl('policy.lead')}</p>
+            <p className="mt-4 lead text-justify text-slate">{tl('policy.lead')}</p>
 
             {SECTIONS.map((key) => (
-              <section key={key} aria-labelledby={`chinh-sach-${key}`} className="mt-10 max-w-[65ch]">
+              <section key={key} aria-labelledby={`chinh-sach-${key}`} className="mt-10">
                 <h2 id={`chinh-sach-${key}`} className="title text-balance">
                   {tl(`policy.${key}.title`)}
                 </h2>
@@ -229,7 +229,7 @@ export default function PolicyPage() {
               </section>
             ))}
 
-            <p className="mt-10 max-w-[65ch] border-t border-line pt-4 body-sm text-pretty text-slate italic">
+            <p className="mt-10 border-t border-line pt-4 body-sm text-justify text-slate italic">
               {tl('policy.scope')}
             </p>
           </article>
