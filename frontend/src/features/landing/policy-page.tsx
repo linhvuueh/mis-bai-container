@@ -215,10 +215,12 @@ export default function PolicyPage() {
       <main id={MAIN_ID} tabIndex={-1} className="flex-1 py-8 focus:outline-none landing:py-20">
         <div className={PAGE}>
           <article className={cn(CARD, 'mx-auto max-w-[52rem]')}>
-            <h1 className="display-section text-balance">{tl('policy.title')}</h1>
-            <p className="mt-3 body font-medium">{tl('policy.system')}</p>
-            <p className="mt-1 body-sm text-slate">{tl('policy.updated')}</p>
-            <p className="mt-4 lead text-justify text-slate">{tl('policy.lead')}</p>
+            <header className="text-center">
+              <h1 className="display-section text-balance">{tl('policy.title')}</h1>
+              <p className="mt-3 body font-medium">{tl('policy.system')}</p>
+              <p className="mt-1 body-sm text-slate">{tl('policy.updated')}</p>
+              <p className="mt-4 lead text-balance text-slate">{tl('policy.lead')}</p>
+            </header>
 
             {SECTIONS.map((key) => (
               <section key={key} aria-labelledby={`chinh-sach-${key}`} className="mt-10">
