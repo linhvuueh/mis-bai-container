@@ -5545,6 +5545,12 @@ class ApplyOutcome(StrEnum):
     # Job `VESSEL_BATCH` của kế hoạch thay thế (story 6.6) lỗi, quá hạn hay không có
     # gợi ý nào: kế hoạch thay thế bị hủy, không dùng luật dự phòng.
     REPLACEMENT_FAILED = "REPLACEMENT_FAILED"
+    # Retro Epic 5 A4: áp dụng lỗi quá `MIS_JOB_APPLY_MAX_ATTEMPTS` lần, `worker-realtime`
+    # bỏ cuộc (`Applier.give_up`) với job còn hiện hành. Lệnh cổng của lượt còn chờ
+    # gate-in: `gate` đi đường "không giữ được ô". Lệnh thường và kế hoạch tàu thường:
+    # chỉ đánh dấu job, lệnh/kế hoạch không đổi, Điều độ xử lý. (Kế hoạch thay thế đang
+    # mở đi `_fail_replacement`, outcome `REPLACEMENT_FAILED`.)
+    APPLY_FAILED = "APPLY_FAILED"
 
 
 class FallbackReason(StrEnum):
@@ -5897,6 +5903,44 @@ def apply_job(
     if job.kind is JobKind.RESHUFFLE:
         return apply_reshuffle_outcome(subject_id, job_id)
     return apply_job_outcome(subject_id, job_id)
+
+
+def give_up_job_core(order_id: int, job_id: int) -> JobApplication | None:
+    """Bỏ cuộc với job của lệnh áp dụng lỗi quá `MIS_JOB_APPLY_MAX_ATTEMPTS` lần (hàm
+    lõi; retro Epic 5 A4; `give_up_job` và `gate.give_up_gate_in_core` gọi). Khóa dòng
+    lệnh, rồi dòng job (`optimization.lock_for_apply`, kiểm lại `applied_at` trong
+    khóa): job đã áp dụng thì None, không ghi gì. Job không phải của lệnh: ValueError.
+    Job không còn hiện hành (lệnh không có, không `PLANNING`, hay `current_job_id`
+    khác job; như `apply_job_outcome`): chỉ đánh dấu job `SUPERSEDED_JOB`. Còn lại
+    đánh dấu job `APPLY_FAILED`; lệnh (và container `BURIED` của job `RESHUFFLE`)
+    không đổi, như `NO_FEASIBLE_SLOT`."""
+    require_transaction()
+    order = WorkOrder.objects.select_for_update().filter(pk=order_id).first()
+    job = optimization_services.lock_for_apply(job_id)
+    if job is None:
+        return None
+    if job.subject_id != order_id or job.subject_kind not in ORDER_SUBJECT_KINDS:
+        msg = (
+            f"Job {job.code} thuộc {job.subject_kind} {job.subject_id}, "
+            f"không phải lệnh {order_id}."
+        )
+        raise ValueError(msg)
+    current = (
+        order is not None
+        and order.status == order_rules.OrderStatus.PLANNING
+        and order.current_job_id == job.id
+    )
+    outcome = ApplyOutcome.APPLY_FAILED if current else ApplyOutcome.SUPERSEDED_JOB
+    result = JobApplication(outcome=outcome, order_id=order_id)
+    optimization_services.mark_applied(job.id, result.to_json())
+    return result
+
+
+@entrypoint
+def give_up_job(job_id: int, subject_id: int) -> JobApplication | None:
+    """`Applier.give_up` của chủ thể `ORDER` (`subject_id` là id lệnh): vỏ
+    `@entrypoint` của `give_up_job_core`."""
+    return give_up_job_core(subject_id, job_id)
 
 
 # ---------------------------------------------------------------------------
@@ -6631,14 +6675,21 @@ def ensure_pickup_order(actor: Actor, container_id: int) -> PickupOrder:
     )
 
 
-def register_gate_order_applier(apply: Callable[[int, int], object]) -> None:
+def register_gate_order_applier(
+    apply: Callable[[int, int], object],
+    give_up: Callable[[int, int], object],
+) -> None:
     """Đăng ký cách áp dụng job chủ thể `GATE_ORDER` cho `worker-realtime` (gọi từ
     `gate.apps.ready()`; `gate` không import được `optimization`). Container cần xếp
-    là container của lệnh cổng (`placement_containers`); `apply(job_id, order_id)` là
-    vỏ `@entrypoint` của `gate`."""
+    là container của lệnh cổng (`placement_containers`); `apply(job_id, order_id)` và
+    `give_up(job_id, order_id)` (retro Epic 5 A4) là vỏ `@entrypoint` của `gate`."""
     realtime.register(
         SubjectKind.GATE_ORDER,
-        realtime.Applier(containers=placement_containers, apply=apply),
+        realtime.Applier(
+            containers=placement_containers,
+            apply=apply,
+            give_up=give_up,
+        ),
     )
 
 
@@ -7503,6 +7554,54 @@ def apply_vessel_plan_job(job_id: int, plan_id: int) -> PlanApplication | None:
     """`Applier.apply` của chủ thể `VESSEL_PLAN` (`plan_id` là id kế hoạch): vỏ
     `@entrypoint` của `apply_vessel_plan_outcome` (tác nhân SYSTEM)."""
     return apply_vessel_plan_outcome(plan_id, job_id)
+
+
+def give_up_vessel_plan_job_core(plan_id: int, job_id: int) -> PlanApplication | None:
+    """Bỏ cuộc với job `VESSEL_BATCH` áp dụng lỗi quá `MIS_JOB_APPLY_MAX_ATTEMPTS` lần
+    (hàm lõi; retro Epic 5 A4). Khóa như `apply_vessel_plan_outcome` (kế hoạch, mọi
+    WorkOrder của kế hoạch theo id tăng, rồi job; kiểm lại `applied_at` trong khóa):
+    job đã áp dụng thì None, không ghi gì. Job không phải của kế hoạch: ValueError.
+    Job không còn hiện hành (kế hoạch không có, không `COMPUTING`, hay
+    `current_job_id` khác job): chỉ đánh dấu job `SUPERSEDED_JOB`. Kế hoạch thay thế
+    đang mở (story 6.6): `_fail_replacement` như job không có kết quả (kế hoạch
+    `CANCELLED` kèm `failure`, outcome `REPLACEMENT_FAILED`). Còn lại chỉ đánh dấu job
+    `APPLY_FAILED`; kế hoạch giữ `COMPUTING` (Điều độ hủy rồi tạo lại bằng nút có
+    sẵn)."""
+    require_transaction()
+    plan = VesselPlan.objects.select_for_update().filter(pk=plan_id).first()
+    orders = list(
+        WorkOrder.objects.select_for_update()
+        .filter(vessel_plan_id=plan_id)
+        .order_by("pk"),
+    )
+    job = optimization_services.lock_for_apply(job_id)
+    if job is None:
+        return None
+    if job.subject_id != plan_id or job.subject_kind is not SubjectKind.VESSEL_PLAN:
+        msg = (
+            f"Job {job.code} thuộc {job.subject_kind} {job.subject_id}, "
+            f"không phải kế hoạch {plan_id}."
+        )
+        raise ValueError(msg)
+    if (
+        plan is None
+        or plan.status != plan_rules.PlanStatus.COMPUTING.value
+        or plan.current_job_id != job.id
+    ):
+        result = PlanApplication(outcome=ApplyOutcome.SUPERSEDED_JOB, plan_id=plan_id)
+    elif _replacement_pending(plan):
+        result = _fail_replacement(plan, job, _plan_rows(plan.pk, orders, job.id))
+    else:
+        result = PlanApplication(outcome=ApplyOutcome.APPLY_FAILED, plan_id=plan_id)
+    optimization_services.mark_applied(job.id, result.to_json())
+    return result
+
+
+@entrypoint
+def give_up_vessel_plan_job(job_id: int, plan_id: int) -> PlanApplication | None:
+    """`Applier.give_up` của chủ thể `VESSEL_PLAN`: vỏ `@entrypoint` của
+    `give_up_vessel_plan_job_core`."""
+    return give_up_vessel_plan_job_core(plan_id, job_id)
 
 
 # ---------------------------------------------------------------------------

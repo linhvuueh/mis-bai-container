@@ -479,6 +479,13 @@ MIS_EXPECTED_WORKERS = ("worker-tasks", "worker-realtime")
 # thử lại khi hết hạn. Số không dương thì worker dừng lúc khởi động.
 MIS_REALTIME_POLL_SECONDS = 1
 MIS_JOB_APPLY_LEASE_SECONDS = 30
+# Retro Epic 5 A4: mỗi lần nhận quyền áp dụng một job được đếm (`apply_attempts`). Lần
+# thứ MIS_JOB_APPLY_MAX_ATTEMPTS vẫn lỗi thì worker bỏ cuộc: job đánh dấu đã áp dụng
+# (`outcome = APPLY_FAILED`). Lệnh cổng của lượt còn chờ: như không còn ô (hủy lệnh, lượt
+# về APPROVED). Kế hoạch thay thế đang mở: hủy như job không có kết quả. Lệnh và kế
+# hoạch tàu khác: chỉ đánh dấu job, chủ thể không đổi, Điều độ xử lý.
+# 3 lần với lease 30 giây là khoảng 1 phút. Số không dương thì worker dừng lúc khởi động.
+MIS_JOB_APPLY_MAX_ATTEMPTS = 3
 # Bước quét định kỳ của `worker-realtime` (story 6.5 phần A; `realtime.register_sweep`):
 # mỗi chừng này giây quét lệnh xếp tàu bị giữ đã hết vướng mà phản ứng gắn vào thao tác
 # gốc bỏ qua (dòng bận), rồi phát hành. Số không dương thì worker dừng lúc khởi động.

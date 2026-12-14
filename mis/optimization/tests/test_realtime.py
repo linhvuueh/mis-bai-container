@@ -19,6 +19,7 @@ import signal
 from datetime import timedelta
 from http import HTTPStatus
 from io import StringIO
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -32,6 +33,7 @@ from mis.audit.models import AuditEntry
 from mis.catalog.tests.factories import create_default_blocks
 from mis.common.actors import SYSTEM
 from mis.common.actors import user_actor
+from mis.common.entrypoint import entrypoint
 from mis.common.models import BackgroundTask
 from mis.common.models import WorkerHeartbeat
 from mis.common.roles import Role
@@ -107,6 +109,7 @@ def test_operations_registers_the_order_applier():
 
     assert applier is not None
     assert applier.apply is operations_services.apply_job
+    assert applier.give_up is operations_services.give_up_job
     assert applier.containers is operations_services.placement_containers
     assert realtime.registered_kinds() == (
         SubjectKind.GATE_ORDER,
@@ -122,24 +125,33 @@ def test_operations_registers_the_vessel_plan_applier():
 
     assert applier is not None
     assert applier.apply is operations_services.apply_vessel_plan_job
+    assert applier.give_up is operations_services.give_up_vessel_plan_job
     assert applier.containers is operations_services.vessel_plan_containers
 
 
 def test_gate_registers_the_gate_order_applier_through_operations():
     """Story 5.4 phần A: `gate.apps.ready()` gọi
-    `operations.register_gate_order_applier(complete_gate_in)`."""
+    `operations.register_gate_order_applier(complete_gate_in, give_up_gate_in)`."""
     applier = realtime.applier_for(SubjectKind.GATE_ORDER)
 
     assert applier is not None
     assert applier.apply is gate_services.complete_gate_in
+    assert applier.give_up is gate_services.give_up_gate_in
     assert applier.containers is operations_services.placement_containers
     # Gọi lại (Django có thể gọi `ready()` hai lần) thì bỏ qua.
-    operations_services.register_gate_order_applier(gate_services.complete_gate_in)
+    operations_services.register_gate_order_applier(
+        gate_services.complete_gate_in,
+        gate_services.give_up_gate_in,
+    )
     assert realtime.applier_for(SubjectKind.GATE_ORDER) == applier
 
 
 def test_registering_another_applier_for_a_subject_kind_is_refused():
-    applier = realtime.Applier(containers=lambda _: [], apply=lambda *_: None)
+    applier = realtime.Applier(
+        containers=lambda _: [],
+        apply=lambda *_: None,
+        give_up=lambda *_: None,
+    )
 
     with pytest.raises(ValueError, match="ORDER"):
         realtime.register(ORDER, applier)
@@ -152,6 +164,7 @@ def test_registering_the_same_applier_again_is_accepted():
     same = realtime.Applier(
         containers=operations_services.placement_containers,
         apply=operations_services.apply_job,
+        give_up=operations_services.give_up_job,
     )
 
     realtime.register(ORDER, same)
@@ -162,13 +175,17 @@ def test_registering_the_same_applier_again_is_accepted():
 @pytest.fixture
 def fake_registry(monkeypatch):
     """Bảng điều phối chỉ có `ORDER` với `Applier` giả: `containers` trả container ghi
-    trong `subjects`, `apply` ghi lời gọi vào `calls` rồi chạy `on_apply` (nếu có)."""
+    trong `subjects`, `apply` ghi lời gọi vào `calls` rồi chạy `on_apply` (nếu có);
+    `give_up` ghi lời gọi vào `gave_up` rồi trả kết quả của `on_give_up` (nếu có), không
+    thì `_fake_give_up` (đánh dấu job `APPLY_FAILED`)."""
 
     class Fake:
         def __init__(self) -> None:
             self.subjects: dict[int, list[int]] = {}
             self.calls: list[tuple[int, int]] = []
             self.on_apply = None
+            self.gave_up: list[tuple[int, int]] = []
+            self.on_give_up = None
 
         def containers(self, subject_id: int) -> list[int]:
             return self.subjects.get(subject_id, [])
@@ -178,13 +195,33 @@ def fake_registry(monkeypatch):
             if self.on_apply is not None:
                 self.on_apply(job_id, subject_id)
 
+        def give_up(self, job_id: int, subject_id: int) -> object:
+            self.gave_up.append((job_id, subject_id))
+            if self.on_give_up is not None:
+                return self.on_give_up(job_id, subject_id)
+            return _fake_give_up(job_id, subject_id)
+
     fake = Fake()
     monkeypatch.setattr(realtime, "_APPLIERS", {})
     realtime.register(
         ORDER,
-        realtime.Applier(containers=fake.containers, apply=fake.apply),
+        realtime.Applier(
+            containers=fake.containers,
+            apply=fake.apply,
+            give_up=fake.give_up,
+        ),
     )
     return fake
+
+
+@entrypoint
+def _fake_give_up(job_id: int, subject_id: int) -> object:
+    """Bỏ cuộc giả (chủ thể không có thật): khóa job, đã áp dụng thì None, không thì
+    đánh dấu `APPLY_FAILED`."""
+    if services.lock_for_apply(job_id) is None:
+        return None
+    services.mark_applied(job_id, {"outcome": "APPLY_FAILED", "order_id": subject_id})
+    return SimpleNamespace(outcome="APPLY_FAILED")
 
 
 def _finished_job(container_id: int, subject_id: int) -> int:
@@ -405,6 +442,163 @@ def test_a_failing_job_is_logged_and_retried_after_its_lease(
     assert {call[0] for call in fake_registry.calls} == {failing, working}
 
 
+def _lease_runs_out(*job_ids: int) -> None:
+    OptimizationJob.objects.filter(pk__in=job_ids).update(
+        apply_lease_until=Now() - timedelta(seconds=1),
+    )
+
+
+def test_a_job_failing_max_attempts_times_is_given_up(
+    blocks,
+    fake_registry,
+    settings,
+    caplog,
+):
+    """Retro Epic 5 A4 (tiêu chí nghiệm thu 1): applier luôn lỗi, N = 3. Lần 1-2 chỉ
+    lỗi; lần 3 lỗi thì bỏ cuộc: job có `applied_at`, `outcome = APPLY_FAILED`, vòng sau
+    không nhận lại."""
+    settings.MIS_JOB_APPLY_MAX_ATTEMPTS = 3
+    box = create_container(container_number(15))
+    job_id = _finished_job(box.pk, 151)
+
+    def broken(job_id: int, subject_id: int) -> None:
+        msg = "áp dụng hỏng"
+        raise RuntimeError(msg)
+
+    fake_registry.on_apply = broken
+    loop = _loop()
+
+    for attempt in (1, 2):
+        cycle = loop.cycle()
+        assert cycle.failed == [job_id]
+        assert cycle.gave_up == []
+        assert _job(job_id).applied_at is None
+        assert _job(job_id).apply_attempts == attempt
+        _lease_runs_out(job_id)
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        third = loop.cycle()
+
+    assert third.failed == [job_id]
+    assert third.gave_up == [job_id]
+    row = _job(job_id)
+    assert row.applied_at is not None
+    assert row.apply_attempts == 3  # noqa: PLR2004
+    assert row.apply_result == {"outcome": "APPLY_FAILED", "order_id": 151}
+    assert row.apply_lease_until is None
+    assert "APPLY_FAILED" in caplog.text
+    assert row.code in caplog.text
+    _lease_runs_out(job_id)
+    after = loop.cycle()
+    assert after.failed == []
+    assert after.gave_up == []
+    assert len(fake_registry.calls) == 3  # noqa: PLR2004
+
+
+def test_a_failing_give_up_is_retried_without_applying_again(
+    blocks,
+    fake_registry,
+    settings,
+    caplog,
+):
+    """Bỏ cuộc cũng lỗi: rollback, ghi log; vòng sau (attempts > N) chỉ chạy bỏ cuộc,
+    không gọi `apply` nữa."""
+    settings.MIS_JOB_APPLY_MAX_ATTEMPTS = 1
+    box = create_container(container_number(16))
+    job_id = _finished_job(box.pk, 161)
+
+    def broken(job_id: int, subject_id: int) -> None:
+        msg = "hỏng"
+        raise RuntimeError(msg)
+
+    fake_registry.on_apply = broken
+    fake_registry.on_give_up = broken
+    loop = _loop()
+
+    with caplog.at_level(logging.ERROR, logger=LOGGER):
+        first = loop.cycle()
+
+    assert first.failed == [job_id]
+    assert first.gave_up == []
+    assert first.step_errors == 0
+    assert "bỏ cuộc với job" in caplog.text
+    assert _job(job_id).applied_at is None
+    fake_registry.on_give_up = None
+    _lease_runs_out(job_id)
+    second = loop.cycle()
+
+    assert second.failed == []
+    assert second.applied == []
+    assert second.gave_up == [job_id]
+    assert fake_registry.calls == [(job_id, 161)]
+    assert fake_registry.gave_up == [(job_id, 161), (job_id, 161)]
+    row = _job(job_id)
+    assert row.apply_result["outcome"] == "APPLY_FAILED"
+    assert row.apply_attempts == 2  # noqa: PLR2004
+
+
+@pytest.mark.parametrize("outcome", [None, "SUPERSEDED_JOB"])
+def test_a_give_up_that_gives_nothing_up_is_not_counted(
+    blocks,
+    fake_registry,
+    settings,
+    caplog,
+    outcome,
+):
+    """`give_up` trả None (job đã áp dụng ở nơi khác) hay `SUPERSEDED_JOB`: log info,
+    không log ERROR "đã bỏ cuộc", không vào `cycle.gave_up`."""
+    settings.MIS_JOB_APPLY_MAX_ATTEMPTS = 1
+    box = create_container(container_number(18))
+    job_id = _finished_job(box.pk, 181)
+
+    def broken(job_id: int, subject_id: int) -> None:
+        msg = "hỏng"
+        raise RuntimeError(msg)
+
+    fake_registry.on_apply = broken
+    fake_registry.on_give_up = lambda *_: (
+        None if outcome is None else SimpleNamespace(outcome=outcome)
+    )
+
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        cycle = _loop().cycle()
+
+    assert cycle.failed == [job_id]
+    assert cycle.gave_up == []
+    assert fake_registry.gave_up == [(job_id, 181)]
+    assert "không bỏ cuộc" in caplog.text
+    assert "đã bỏ cuộc" not in caplog.text
+
+
+def test_a_job_succeeding_before_max_attempts_is_not_given_up(
+    blocks,
+    fake_registry,
+    settings,
+):
+    """Lỗi lần 1, thành công lần 2 (N = 3): áp dụng như cũ, `apply_attempts` = 2."""
+    settings.MIS_JOB_APPLY_MAX_ATTEMPTS = 3
+    box = create_container(container_number(17))
+    job_id = _finished_job(box.pk, 171)
+    attempts: list[int] = []
+
+    def flaky(job_id: int, subject_id: int) -> None:
+        attempts.append(job_id)
+        if len(attempts) == 1:
+            msg = "lỗi tạm"
+            raise RuntimeError(msg)
+
+    fake_registry.on_apply = flaky
+    loop = _loop()
+
+    assert loop.cycle().failed == [job_id]
+    _lease_runs_out(job_id)
+    second = loop.cycle()
+
+    assert second.applied == [job_id]
+    assert second.gave_up == []
+    assert fake_registry.gave_up == []
+    assert _job(job_id).apply_attempts == 2  # noqa: PLR2004
+
+
 def test_a_failing_precompute_is_logged_and_the_cycle_goes_on(
     blocks,
     fake_registry,
@@ -594,6 +788,7 @@ def test_a_failing_sweep_is_recorded_and_the_loop_goes_on(
 def test_run_refuses_non_positive_settings(settings):
     settings.MIS_REALTIME_POLL_SECONDS = 0
     settings.MIS_JOB_APPLY_LEASE_SECONDS = -1
+    settings.MIS_JOB_APPLY_MAX_ATTEMPTS = 0
     # Setting chu kỳ của bước quét đã đăng ký (`operations`, story 6.5 phần A).
     settings.MIS_HELD_RELEASE_SWEEP_SECONDS = 0
 
@@ -602,6 +797,7 @@ def test_run_refuses_non_positive_settings(settings):
 
     assert "MIS_REALTIME_POLL_SECONDS" in str(caught.value)
     assert "MIS_JOB_APPLY_LEASE_SECONDS" in str(caught.value)
+    assert "MIS_JOB_APPLY_MAX_ATTEMPTS" in str(caught.value)
     assert "MIS_HELD_RELEASE_SWEEP_SECONDS" in str(caught.value)
     assert not WorkerHeartbeat.objects.exists()
 

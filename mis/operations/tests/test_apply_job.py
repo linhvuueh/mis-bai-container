@@ -24,15 +24,21 @@ from django.db.models.functions import Now
 from mis.audit.models import AuditEntry
 from mis.audit.models import OperationEvent
 from mis.catalog.tests.factories import create_default_blocks
+from mis.catalog.tests.factories import create_vessel_visit
 from mis.common.actors import SYSTEM
+from mis.common.actors import user_actor
 from mis.common.errors import ErrorCode
+from mis.common.roles import Role
 from mis.containers.tests.factories import container_number
 from mis.containers.tests.factories import create_container
+from mis.identity.tests.factories import UserFactory
 from mis.operations import services
+from mis.operations.models import VesselPlan
 from mis.operations.models import WorkOrder
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderOrigin
 from mis.operations.rules.work_order import OrderStatus
+from mis.operations.rules.work_order import ReasonCode
 from mis.operations.rules.work_order import TargetSource
 from mis.operations.tests.orders import HELD_REASON
 from mis.operations.tests.orders import S
@@ -47,6 +53,10 @@ from mis.operations.tests.orders import run
 from mis.operations.tests.orders import start
 from mis.operations.tests.orders import suspend
 from mis.operations.tests.orders import view
+from mis.operations.tests.plans import discharge_box
+from mis.operations.tests.plans import expire_job
+from mis.operations.tests.plans import make_plan
+from mis.operations.tests.plans import plan_orders
 from mis.optimization import services as optimization_services
 from mis.optimization.models import OptimizationJob
 from mis.optimization.models import PlacementSuggestion
@@ -690,6 +700,164 @@ def test_applying_an_open_job_is_a_value_error():
 
     with pytest.raises(ValueError, match="chưa áp dụng được"):
         apply(order, job)
+
+
+# ---------------------------------------------------------------------------
+# Bỏ cuộc sau khi áp dụng lỗi quá số lần (retro Epic 5 A4): `give_up_job`,
+# `give_up_vessel_plan_job`.
+# ---------------------------------------------------------------------------
+
+
+def test_give_up_marks_the_job_apply_failed_and_leaves_the_order():
+    """ORDER `SINGLE`: chỉ đánh dấu job `APPLY_FAILED`, lệnh giữ `PLANNING` như
+    `NO_FEASIBLE_SLOT`; không nhật ký nào."""
+    order, job = with_job(1)
+    expire(job)
+    optimization_services.lease_for_apply([SubjectKind.ORDER], 20)
+    before = row(order)
+    audit_count = AuditEntry.objects.count()
+
+    result = services.give_up_job(job.id, order.id)
+
+    assert result is not None
+    assert result.outcome is services.ApplyOutcome.APPLY_FAILED
+    stored = job_row(job)
+    assert stored.applied_at is not None
+    assert stored.apply_result["outcome"] == "APPLY_FAILED"
+    assert stored.apply_result["order_id"] == order.id
+    assert stored.apply_lease_until is None
+    assert row(order) == before
+    assert view(order.id).status == OrderStatus.PLANNING
+    assert AuditEntry.objects.count() == audit_count
+    # Vòng sau không nhận lại job.
+    assert optimization_services.lease_for_apply([SubjectKind.ORDER], 20) == []
+
+
+def test_give_up_of_an_already_applied_job_writes_nothing():
+    """Đua: job đã áp dụng xong trước khi bỏ cuộc khóa: không ghi gì."""
+    order, job = with_job(1)
+    expire(job)
+    apply(order, job)
+    stored = row(order)
+    applied = job_row(job)
+
+    assert services.give_up_job(job.id, order.id) is None
+
+    again = job_row(job)
+    assert (again.applied_at, again.apply_result) == (
+        applied.applied_at,
+        applied.apply_result,
+    )
+    assert again.apply_result["outcome"] == "PLACED"
+    assert row(order) == stored
+
+
+def test_give_up_of_a_job_no_longer_current_only_supersedes_it():
+    """Job không còn hiện hành của lệnh (có job mới): `SUPERSEDED_JOB`, không phải
+    `APPLY_FAILED`; lệnh không đổi."""
+    order, job = with_job(1)
+    expire(job)
+    services.create_placement_job(order.id)
+    before = row(order)
+
+    result = services.give_up_job(job.id, order.id)
+
+    assert result is not None
+    assert result.outcome is services.ApplyOutcome.SUPERSEDED_JOB
+    assert job_row(job).apply_result["outcome"] == "SUPERSEDED_JOB"
+    assert row(order) == before
+
+
+def test_give_up_of_a_job_of_another_order_is_a_value_error():
+    _, job = with_job(1)
+    other = planning_order(2)
+    expire(job)
+
+    with pytest.raises(ValueError, match="không phải lệnh"):
+        services.give_up_job(job.id, other.id)
+    assert job_row(job).applied_at is None
+
+
+def job_row_by_id(job_id: int) -> OptimizationJob:
+    return OptimizationJob.objects.get(pk=job_id)
+
+
+def test_give_up_of_a_reshuffle_job_keeps_buried_and_a_new_job_follows():
+    """ORDER `RESHUFFLE`: chỉ đánh dấu job; lệnh giữ `PLANNING` bị chặn `BURIED`;
+    phát hành lại thì `_request_reshuffle` tạo job mới (job cũ đã áp dụng)."""
+    actor = user_actor(UserFactory.create(role=Role.DISPATCHER_ADMIN))
+    bottom = placed(311, "F5-31-2-1")
+    placed(312, "F5-31-2-2")
+    order = create(actor, bottom, "F6-12-3-1").order
+    outcome = services.release_order(actor, order.id, order.version)
+    assert outcome.order.blocked_reason.code is ReasonCode.BURIED
+    job_id = WorkOrder.objects.get(pk=order.id).current_job_id
+    assert job_id is not None
+    reshuffle = job_row_by_id(job_id)
+    assert reshuffle.kind == JobKind.RESHUFFLE.value
+    OptimizationJob.objects.filter(pk=job_id).update(
+        deadline_at=Now() - timedelta(seconds=1),
+    )
+    optimization_services.expire_overdue_jobs()
+
+    result = services.give_up_job(job_id, order.id)
+
+    assert result is not None
+    assert result.outcome is services.ApplyOutcome.APPLY_FAILED
+    assert job_row_by_id(job_id).apply_result["outcome"] == "APPLY_FAILED"
+    kept = view(order.id)
+    assert kept.status == OrderStatus.PLANNING
+    assert kept.blocked_reason.code is ReasonCode.BURIED
+    assert not WorkOrder.objects.filter(kind="RESHUFFLE").exists()
+    services.release_order(actor, order.id, kept.version)
+    new_job_id = WorkOrder.objects.get(pk=order.id).current_job_id
+    assert new_job_id not in {None, job_id}
+    new_job = job_row_by_id(new_job_id)
+    assert new_job.kind == JobKind.RESHUFFLE.value
+    assert new_job.applied_at is None
+
+
+def test_give_up_of_a_vessel_plan_job_keeps_the_plan_computing():
+    """VESSEL_PLAN: chỉ đánh dấu job `APPLY_FAILED`; kế hoạch giữ `COMPUTING`, lệnh dỡ
+    giữ `PLANNING` (Điều độ hủy rồi tạo lại bằng nút có sẵn)."""
+    voyage = create_vessel_visit("SONGHAU", "2611W")
+    plan = make_plan(voyage, [discharge_box(serial, voyage) for serial in (41, 42)])
+    job = expire_job(plan)
+    before = [(order.pk, order.status) for order in plan_orders(plan)]
+
+    result = services.give_up_vessel_plan_job(job.pk, plan.pk)
+
+    assert result is not None
+    assert result.outcome is services.ApplyOutcome.APPLY_FAILED
+    job.refresh_from_db()
+    assert job.applied_at is not None
+    assert job.apply_result["outcome"] == "APPLY_FAILED"
+    assert job.apply_result["plan_id"] == plan.pk
+    plan.refresh_from_db()
+    assert plan.status == "COMPUTING"
+    assert plan.current_job_id == job.pk
+    assert [(order.pk, order.status) for order in plan_orders(plan)] == before
+    assert all(status == "PLANNING" for _, status in before)
+    # Gọi lại: job đã áp dụng, không ghi gì.
+    assert services.give_up_vessel_plan_job(job.pk, plan.pk) is None
+
+
+def test_give_up_of_a_vessel_plan_job_no_longer_current_only_supersedes_it():
+    """Kế hoạch không còn `COMPUTING` với job này (đã hủy): `SUPERSEDED_JOB`, kế hoạch
+    không đổi."""
+    voyage = create_vessel_visit("SONGHAU", "2611W")
+    plan = make_plan(voyage, [discharge_box(43, voyage)])
+    job = expire_job(plan)
+    VesselPlan.objects.filter(pk=plan.pk).update(status="CANCELLED")
+
+    result = services.give_up_vessel_plan_job(job.pk, plan.pk)
+
+    assert result is not None
+    assert result.outcome is services.ApplyOutcome.SUPERSEDED_JOB
+    job.refresh_from_db()
+    assert job.apply_result["outcome"] == "SUPERSEDED_JOB"
+    plan.refresh_from_db()
+    assert plan.status == "CANCELLED"
 
 
 # ---------------------------------------------------------------------------

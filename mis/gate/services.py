@@ -76,6 +76,9 @@ Gate-in xe hạ hàng (story 5.4 phần A; AD-24):
   `operations.apply_job_outcome`: giữ được ô thì lượt `GATED_IN` + OperationEvent
   `GATE_IN`; không còn ô thì MIS hủy lệnh, lượt về `APPROVED`, mở LaneAttempt
   `NO_FEASIBLE_SLOT`.
+- `give_up_gate_in` (lõi `give_up_gate_in_core`; retro Epic 5 A4): `Applier.give_up`
+  `GATE_ORDER`, áp dụng lỗi quá `MIS_JOB_APPLY_MAX_ATTEMPTS` lần: job `APPLY_FAILED`,
+  lượt còn chờ gate-in thì đi đường không còn ô như trên.
 - `gate_in_status` (GATE, Điều độ/Quản trị): `stage` cho G2 hỏi lặp.
 
 Lỗi ở làn cổng và "Xe đang chờ" (story 5.5 phần A; AD-24):
@@ -2425,10 +2428,11 @@ def _no_feasible_slot(
     order_id: int,
     application: operations_services.JobApplication,
 ) -> None:
-    """Áp dụng không giữ được ô (`NO_FEASIBLE_SLOT`, hoặc `BLOCKED`): MIS hủy lệnh cổng
-    (`operations.cancel_gate_order_core`), lượt về `APPROVED` không còn `gate_order`,
-    mở `LaneAttempt` `NO_FEASIBLE_SLOT` ở làn vào (đã có dòng `OPEN` thì giữ), nhật ký
-    SYSTEM."""
+    """Áp dụng không giữ được ô (`NO_FEASIBLE_SLOT`, `BLOCKED`, hoặc `APPLY_FAILED` khi
+    `worker-realtime` bỏ cuộc, retro Epic 5 A4; chỉ đọc `application.outcome`): MIS
+    hủy lệnh cổng (`operations.cancel_gate_order_core`), lượt về `APPROVED` không còn
+    `gate_order`, mở `LaneAttempt` `NO_FEASIBLE_SLOT` ở làn vào (đã có dòng `OPEN` thì
+    giữ), nhật ký SYSTEM."""
     operations_services.cancel_gate_order_core(order_id)
     visit.status = TruckVisitStatus.APPROVED.value
     visit.gate_order_id = None
@@ -2504,6 +2508,44 @@ def complete_gate_in(
 ) -> operations_services.JobApplication | None:
     """Vỏ `@entrypoint` của `complete_gate_in_core`."""
     return complete_gate_in_core(job_id, order_id)
+
+
+def give_up_gate_in_core(
+    job_id: int,
+    order_id: int,
+) -> operations_services.JobApplication | None:
+    """Bỏ cuộc với job `GATE_ORDER` áp dụng lỗi quá `MIS_JOB_APPLY_MAX_ATTEMPTS` lần
+    (`Applier.give_up` của `worker-realtime`, retro Epic 5 A4).
+
+    Khóa dòng TruckVisit có `gate_order = order_id` trước, rồi
+    `operations.give_up_job_core` (khóa lệnh, rồi job, kiểm lại `applied_at`; đánh dấu
+    job `APPLY_FAILED`, hay `SUPERSEDED_JOB` khi job không còn hiện hành của lệnh).
+    Job đã áp dụng: None, không ghi gì. Kết quả `APPLY_FAILED` và lượt còn
+    `GATE_IN_PENDING` thì đi đường không giữ được ô (`_no_feasible_slot`: hủy lệnh, lượt
+    về `APPROVED`, `LaneAttempt` `NO_FEASIBLE_SLOT`); còn lại lượt không đổi."""
+    require_transaction()
+    visit = (
+        TruckVisit.objects.select_for_update().filter(gate_order_id=order_id).first()
+    )
+    application = operations_services.give_up_job_core(order_id, job_id)
+    if (
+        application is None
+        or application.outcome is not operations_services.ApplyOutcome.APPLY_FAILED
+        or visit is None
+        or visit.status != TruckVisitStatus.GATE_IN_PENDING.value
+    ):
+        return application
+    _no_feasible_slot(visit, order_id, application)
+    return application
+
+
+@entrypoint
+def give_up_gate_in(
+    job_id: int,
+    order_id: int,
+) -> operations_services.JobApplication | None:
+    """Vỏ `@entrypoint` của `give_up_gate_in_core`."""
+    return give_up_gate_in_core(job_id, order_id)
 
 
 def gate_in_status(code: str) -> GateInStatusView:

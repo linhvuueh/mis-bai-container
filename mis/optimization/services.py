@@ -75,6 +75,7 @@ from django.conf import settings
 from django.db import connection
 from django.db.models import DateTimeField
 from django.db.models import Exists
+from django.db.models import F
 from django.db.models import Func
 from django.db.models import OuterRef
 from django.db.models import Q
@@ -134,6 +135,9 @@ class JobState:
     # Lúc job được áp dụng (story 5.6: yêu cầu chuỗi đảo chuyển giữ job chưa áp dụng);
     # None khi chưa.
     applied_at: datetime | None = None
+    # Số lần đã nhận quyền áp dụng (retro Epic 5 A4); với kết quả của
+    # `lease_for_apply_core` là giá trị sau khi tăng.
+    apply_attempts: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +184,7 @@ def _state(job: OptimizationJob, *, late: bool = False) -> JobState:
         lease_until=job.lease_until,
         late=late,
         applied_at=job.applied_at,
+        apply_attempts=job.apply_attempts,
     )
 
 
@@ -1362,6 +1367,8 @@ def lease_for_apply_core(
     transaction khác khóa thì để lần sau (`SKIP LOCKED`, không chờ). Đặt
     `apply_lease_until` = giờ CSDL + `MIS_JOB_APPLY_LEASE_SECONDS`, nên tiến trình khác
     không nhận lại job đó tới khi hết hạn (lần áp dụng lỗi thì được thử lại sau đó).
+    Cùng câu UPDATE tăng `apply_attempts` (retro Epic 5 A4): lần áp dụng rollback vẫn
+    được đếm; `JobState.apply_attempts` của kết quả là giá trị sau khi tăng.
     Quyền áp dụng không thay khóa: lần áp dụng vẫn khóa job (`lock_for_apply`) và kiểm
     lại `applied_at` trong khóa."""
     require_transaction()
@@ -1387,7 +1394,11 @@ def lease_for_apply_core(
     until = _db_now() + timedelta(seconds=settings.MIS_JOB_APPLY_LEASE_SECONDS)
     OptimizationJob.objects.filter(pk__in=[row.pk for row in rows]).update(
         apply_lease_until=until,
+        apply_attempts=F("apply_attempts") + 1,
     )
+    for row in rows:
+        # Dòng đã khóa `FOR UPDATE`: giá trị sau UPDATE là giá trị đọc cộng một.
+        row.apply_attempts += 1
     return [_state(row) for row in rows]
 
 

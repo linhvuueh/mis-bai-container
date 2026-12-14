@@ -769,6 +769,167 @@ def test_io_applying_when_the_visit_is_no_longer_pending_changes_nothing():
     assert WorkOrder.objects.get(pk=order.pk).status == "PLANNING"
 
 
+# ---------------------------------------------------------------------------
+# Áp dụng lỗi mãi: bỏ cuộc sau MIS_JOB_APPLY_MAX_ATTEMPTS lần (retro Epic 5 A4).
+# ---------------------------------------------------------------------------
+
+WAITING_URL = "/api/gate/lane-attempts/waiting"
+
+
+def test_io_a_job_failing_every_time_is_given_up_like_no_feasible_slot(
+    settings,
+    monkeypatch,
+):
+    """Lượt `GATE_IN_PENDING`, job lỗi mãi (N = 3): lần 3 bỏ cuộc: job `APPLY_FAILED`,
+    MIS hủy lệnh, lượt về `APPROVED`, `LaneAttempt` `NO_FEASIBLE_SLOT`; G2 ra stage
+    `NO_FEASIBLE_SLOT` và lượt hiện trong "Xe đang chờ"."""
+    settings.MIS_JOB_APPLY_MAX_ATTEMPTS = 3
+    client, code, _ = confirmed()
+    order = gate_order(code)
+    job = job_of(order)
+
+    def broken(*args: object, **kwargs: object) -> None:
+        msg = "áp dụng hỏng"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(operations_services, "apply_job_outcome", broken)
+    overdue(order)
+
+    for attempt in (1, 2, 3):
+        result = cycle()
+        assert result.failed == [job.pk]
+        if attempt < 3:  # noqa: PLR2004
+            assert result.gave_up == []
+            assert visit(code).status == "GATE_IN_PENDING"
+            assert ok(client.get(url(code)))["stage"] == "FALLBACK"
+            OptimizationJob.objects.filter(pk=job.pk).update(
+                apply_lease_until=Now() - timedelta(seconds=1),
+            )
+    assert result.gave_up == [job.pk]
+
+    job.refresh_from_db()
+    assert job.applied_at is not None
+    assert job.apply_result["outcome"] == "APPLY_FAILED"
+    order.refresh_from_db()
+    assert order.status == "CANCELLED"
+    current = visit(code)
+    assert current.status == "APPROVED"
+    assert current.gate_order_id is None
+    [attempt_row] = LaneAttempt.objects.filter(truck_visit=current)
+    assert (attempt_row.kind, attempt_row.status, attempt_row.lane) == (
+        "NO_FEASIBLE_SLOT",
+        "OPEN",
+        "IN-1",
+    )
+    [entry] = entries("GATE_IN_NO_FEASIBLE_SLOT")
+    assert entry.actor_kind == "SYSTEM"
+    assert entry.after["outcome"] == "APPLY_FAILED"
+    [cancel] = AuditEntry.objects.filter(
+        action="WORK_ORDER_CANCEL",
+        object_id=order.pk,
+    )
+    assert cancel.actor_kind == "SYSTEM"
+    payload = ok(client.get(url(code)))
+    assert payload["stage"] == "NO_FEASIBLE_SLOT"
+    assert payload["status"] == "APPROVED"
+    items = ok(client.get(WAITING_URL))["items"]
+    assert [(item["truck_visit_code"], item["kind"]) for item in items] == [
+        (code, "NO_FEASIBLE_SLOT"),
+    ]
+    # Vòng sau không nhận lại job.
+    OptimizationJob.objects.filter(pk=job.pk).update(
+        apply_lease_until=Now() - timedelta(seconds=1),
+    )
+    after = cycle()
+    assert after.failed == []
+    assert after.gave_up == []
+
+
+def test_io_giving_up_when_the_visit_is_no_longer_pending_only_marks_the_job():
+    _, code, _ = confirmed()
+    order = gate_order(code)
+    job = job_of(order)
+    overdue(order)
+    optimization_services.expire_overdue_jobs()
+    TruckVisit.objects.filter(code=code).update(status="APPROVED")
+    before = written()
+
+    result = gate_services.give_up_gate_in(job.pk, order.pk)
+
+    assert result is not None
+    assert result.outcome is operations_services.ApplyOutcome.APPLY_FAILED
+    job.refresh_from_db()
+    assert job.applied_at is not None
+    assert job.apply_result["outcome"] == "APPLY_FAILED"
+    assert WorkOrder.objects.get(pk=order.pk).status == "PLANNING"
+    assert written() == before
+    assert not entries("GATE_IN_NO_FEASIBLE_SLOT")
+
+
+def test_giving_up_a_stale_job_of_a_live_gate_order_leaves_the_visit_pending():
+    """Job cũ của lệnh cổng còn sống (lệnh đã có job mới): `SUPERSEDED_JOB`, lệnh
+    không bị hủy, lượt vẫn `GATE_IN_PENDING`."""
+    _, code, _ = confirmed()
+    order = gate_order(code)
+    old_job = job_of(order)
+    operations_services.create_placement_job(order.pk, SubjectKind.GATE_ORDER)
+    OptimizationJob.objects.filter(pk=old_job.pk).update(
+        deadline_at=Now() - timedelta(seconds=1),
+    )
+    optimization_services.expire_overdue_jobs()
+
+    result = gate_services.give_up_gate_in(old_job.pk, order.pk)
+
+    assert result is not None
+    assert result.outcome is operations_services.ApplyOutcome.SUPERSEDED_JOB
+    old_job.refresh_from_db()
+    assert old_job.apply_result["outcome"] == "SUPERSEDED_JOB"
+    assert WorkOrder.objects.get(pk=order.pk).status == "PLANNING"
+    assert visit(code).status == "GATE_IN_PENDING"
+    assert visit(code).gate_order_id == order.pk
+    assert not LaneAttempt.objects.filter(truck_visit__code=code).exists()
+    assert not entries("GATE_IN_NO_FEASIBLE_SLOT")
+
+
+def test_giving_up_when_the_gate_order_already_ended_closes_the_job():
+    """Lệnh cổng đã kết thúc mà lượt còn `GATE_IN_PENDING`: không lỗi, job đóng
+    (`SUPERSEDED_JOB`), không hủy lệnh lần nữa."""
+    _, code, _ = confirmed()
+    order = gate_order(code)
+    job = job_of(order)
+    overdue(order)
+    optimization_services.expire_overdue_jobs()
+    WorkOrder.objects.filter(pk=order.pk).update(status="CANCELLED")
+
+    result = gate_services.give_up_gate_in(job.pk, order.pk)
+
+    assert result is not None
+    assert result.outcome is operations_services.ApplyOutcome.SUPERSEDED_JOB
+    job.refresh_from_db()
+    assert job.applied_at is not None
+    assert visit(code).status == "GATE_IN_PENDING"
+    assert not entries("GATE_IN_NO_FEASIBLE_SLOT")
+
+
+def test_giving_up_an_already_applied_gate_job_writes_nothing():
+    """Đua: job đã áp dụng xong (lượt đã vào cổng) trước khi bỏ cuộc khóa."""
+    _, code, _ = confirmed()
+    order = gate_order(code)
+    job = job_of(order)
+    apply_now(code)
+    assert visit(code).status == "GATED_IN"
+    job.refresh_from_db()
+    applied = (job.applied_at, job.apply_result)
+    before = written()
+
+    assert gate_services.give_up_gate_in(job.pk, order.pk) is None
+
+    job.refresh_from_db()
+    assert (job.applied_at, job.apply_result) == applied
+    assert written() == before
+    assert visit(code).status == "GATED_IN"
+
+
 def _complete(job_id: int, order_id: int):
     optimization_services.expire_overdue_jobs()
     return gate_services.complete_gate_in(job_id, order_id)

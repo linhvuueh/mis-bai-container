@@ -695,6 +695,38 @@ def test_lease_is_not_taken_twice_until_it_runs_out(drop):
     assert [job.id for job in services.lease_for_apply([GATE_ORDER], 20)] == [job_id]
 
 
+def test_lease_counts_attempts_even_when_the_apply_rolls_back(drop):
+    """Retro Epic 5 A4: mỗi lần nhận quyền áp dụng tăng `apply_attempts` trong UPDATE
+    của lease (transaction riêng), nên lần áp dụng rollback vẫn được đếm. Kết quả mang
+    giá trị sau khi tăng."""
+    job_id = _expired(drop)
+    assert OptimizationJob.objects.get(pk=job_id).apply_attempts == 0
+
+    first = services.lease_for_apply([GATE_ORDER], 20)
+
+    assert [job.apply_attempts for job in first] == [1]
+
+    @entrypoint
+    def failing_apply() -> None:
+        services.mark_applied(job_id, APPLY_RESULT)
+        msg = "áp dụng hỏng"
+        raise RuntimeError(msg)
+
+    with pytest.raises(RuntimeError):
+        failing_apply()
+    row = OptimizationJob.objects.get(pk=job_id)
+    assert row.applied_at is None
+    assert row.apply_attempts == 1
+    OptimizationJob.objects.filter(pk=job_id).update(
+        apply_lease_until=Now() - timedelta(seconds=1),
+    )
+
+    second = services.lease_for_apply([GATE_ORDER], 20)
+
+    assert [job.apply_attempts for job in second] == [2]
+    assert OptimizationJob.objects.get(pk=job_id).apply_attempts == 2  # noqa: PLR2004
+
+
 def test_lease_respects_the_batch_size_and_id_order(drop, settings):
     settings.MIS_JOB_APPLY_LEASE_SECONDS = 90
     ids = [_expired(drop) for _ in range(3)]

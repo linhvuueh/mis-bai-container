@@ -12,7 +12,12 @@ vòng, mỗi bước một transaction ngắn riêng (vỏ `@entrypoint`):
 3. nhận quyền áp dụng một lô job đã ở trạng thái cuối (`services.lease_for_apply`,
    `SKIP LOCKED`);
 4. áp dụng từng job qua `Applier.apply` của loại chủ thể (vỏ `@entrypoint` của module
-   chủ thể, một transaction mỗi job);
+   chủ thể, một transaction mỗi job). Lần nhận thứ `MIS_JOB_APPLY_MAX_ATTEMPTS` vẫn
+   lỗi, hoặc job đã nhận quá số lần đó (bỏ cuộc lần trước lỗi), thì gọi
+   `Applier.give_up` (retro Epic 5 A4): transaction riêng đánh dấu job đã áp dụng
+   (`APPLY_FAILED`; job không còn hiện hành: `SUPERSEDED_JOB`). Lệnh cổng của lượt
+   còn chờ: như không còn ô; kế hoạch thay thế đang mở: hủy như job không có kết
+   quả; lệnh và kế hoạch khác: chỉ đánh dấu job;
 5. ghi heartbeat `worker-realtime` (`common.worker.beat`) ít nhất mỗi
    `MIS_WORKER_HEARTBEAT_SECONDS`, ngay trong vòng (không có thread nhịp): vòng treo thì
    heartbeat cũ đi và `/api/health` báo `STALE`. Ghi trước bước quét: bước quét chậm
@@ -25,7 +30,7 @@ vòng, mỗi bước một transaction ngắn riêng (vỏ `@entrypoint`):
    `@entrypoint`), trả số việc đã làm để ghi log; hàm lỗi thì ghi log, đi tiếp.
 Một bước hay một job lỗi thì ghi log (`logger.exception`), bỏ kết nối có thể đã hỏng,
 rồi đi tiếp; vòng không chết. Job áp dụng lỗi đã rollback (`applied_at` vẫn rỗng): vòng
-sau nhận lại khi quyền áp dụng hết hạn.
+sau nhận lại khi quyền áp dụng hết hạn, tới khi bỏ cuộc (bước 4).
 
 `worker-realtime` không bao giờ nhận BackgroundTask (việc của `worker-tasks`).
 
@@ -61,12 +66,17 @@ logger = logging.getLogger(__name__)
 DEFAULT_NAME = "worker-realtime"
 # Số job tối đa mỗi vòng ở bước tính sẵn và bước nhận quyền áp dụng.
 BATCH_SIZE = 20
+# `apply_result.outcome` khi `Applier.give_up` thật sự bỏ cuộc (giá trị chép từ
+# `operations.ApplyOutcome`; `optimization` không import `operations`, AD-4): job còn
+# hiện hành bị đánh dấu lỗi, hay kế hoạch thay thế đang mở bị hủy (`_fail_replacement`).
+GAVE_UP_OUTCOMES = frozenset({"APPLY_FAILED", "REPLACEMENT_FAILED"})
 # Setting thời gian của vòng; số không dương thì worker dừng lúc khởi động (cùng
 # setting chu kỳ của các bước quét đã đăng ký, `check_settings`).
 TIMING_SETTINGS = (
     "MIS_REALTIME_POLL_SECONDS",
     "MIS_JOB_APPLY_LEASE_SECONDS",
     "MIS_WORKER_HEARTBEAT_SECONDS",
+    "MIS_JOB_APPLY_MAX_ATTEMPTS",
 )
 
 
@@ -84,10 +94,17 @@ class Applier:
     - `apply(job_id, subject_id)`: vỏ `@entrypoint` áp dụng kết quả của job lên chủ thể
       trong transaction riêng (khóa chủ thể, `services.lock_for_apply`, ghi, rồi
       `services.mark_applied`).
+    - `give_up(job_id, subject_id)`: vỏ `@entrypoint` bỏ cuộc với job áp dụng lỗi quá
+      `MIS_JOB_APPLY_MAX_ATTEMPTS` lần (retro Epic 5 A4), transaction riêng: khóa chủ
+      thể rồi job theo thứ tự khóa toàn cục, kiểm lại `applied_at` trong khóa (đã áp
+      dụng thì không ghi gì: trả None), `services.mark_applied`, trả kết quả có
+      `outcome` (`GAVE_UP_OUTCOMES` khi thật sự bỏ cuộc; `SUPERSEDED_JOB` khi job không
+      còn hiện hành).
     """
 
     containers: Callable[[int], Sequence[int]]
     apply: Callable[[int, int], object]
+    give_up: Callable[[int, int], object]
 
 
 _APPLIERS: dict[SubjectKind, Applier] = {}
@@ -186,7 +203,8 @@ def _drop_connection() -> None:
 @dataclass(slots=True)
 class Cycle:
     """Việc của một vòng: id job vừa `EXPIRED`, vừa được ghi gợi ý dự phòng tính sẵn,
-    vừa áp dụng xong (kể cả lần gọi không phải ghi gì vì job đã áp dụng), áp dụng lỗi;
+    vừa áp dụng xong (kể cả lần gọi không phải ghi gì vì job đã áp dụng), áp dụng lỗi,
+    vừa bỏ cuộc (`give_up` chạy xong, kể cả lần không ghi gì vì job đã áp dụng);
     kết quả của các bước quét vừa chạy (tên → giá trị trả về) và tên bước quét lỗi;
     vòng có ghi heartbeat không; số bước lỗi."""
 
@@ -194,6 +212,7 @@ class Cycle:
     precomputed: list[int] = field(default_factory=list)
     applied: list[int] = field(default_factory=list)
     failed: list[int] = field(default_factory=list)
+    gave_up: list[int] = field(default_factory=list)
     swept: dict[str, object] = field(default_factory=dict)
     sweep_failed: list[str] = field(default_factory=list)
     beat: bool = False
@@ -209,6 +228,7 @@ class Totals:
     precomputed: int = 0
     applied: int = 0
     failed: int = 0
+    gave_up: int = 0
 
     def add(self, cycle: Cycle) -> None:
         self.cycles += 1
@@ -216,6 +236,7 @@ class Totals:
         self.precomputed += len(cycle.precomputed)
         self.applied += len(cycle.applied)
         self.failed += len(cycle.failed)
+        self.gave_up += len(cycle.gave_up)
 
 
 class Loop:
@@ -286,24 +307,78 @@ class Loop:
         kinds = registered_kinds()
         if not kinds:
             return
+        max_attempts = settings.MIS_JOB_APPLY_MAX_ATTEMPTS
         for job in services.lease_for_apply(kinds, BATCH_SIZE):
             applier = applier_for(job.subject_kind)
             if applier is None:
+                continue
+            # Lần bỏ cuộc trước lỗi: chỉ thử bỏ cuộc lại, không áp dụng nữa.
+            if job.apply_attempts > max_attempts:
+                self._give_up(cycle, applier, job)
                 continue
             try:
                 applier.apply(job.id, job.subject_id)
             except Exception:
                 logger.exception(
-                    "%s: áp dụng job %s (%s %s) lỗi, thử lại khi hết quyền áp dụng.",
+                    "%s: áp dụng job %s (%s %s) lỗi lần %s/%s.",
                     self.instance,
                     job.code,
                     job.subject_kind,
                     job.subject_id,
+                    job.apply_attempts,
+                    max_attempts,
                 )
                 _drop_connection()
                 cycle.failed.append(job.id)
+                if job.apply_attempts == max_attempts:
+                    self._give_up(cycle, applier, job)
                 continue
             cycle.applied.append(job.id)
+
+    def _give_up(
+        self,
+        cycle: Cycle,
+        applier: Applier,
+        job: services.JobState,
+    ) -> None:
+        """Bỏ cuộc với job áp dụng lỗi quá số lần (retro Epic 5 A4): `Applier.give_up`
+        trong transaction riêng. Lỗi thì ghi log; vòng sau (khi hết quyền áp dụng) thử
+        bỏ cuộc lại. Kết quả None (job đã áp dụng ở nơi khác) hay outcome ngoài
+        `GAVE_UP_OUTCOMES` (vd. `SUPERSEDED_JOB`: job không còn hiện hành): ghi log
+        info, không tính là bỏ cuộc."""
+        try:
+            result = applier.give_up(job.id, job.subject_id)
+        except Exception:
+            logger.exception(
+                "%s: bỏ cuộc với job %s (%s %s) lỗi, thử lại khi hết quyền áp dụng.",
+                self.instance,
+                job.code,
+                job.subject_kind,
+                job.subject_id,
+            )
+            _drop_connection()
+            return
+        outcome = getattr(result, "outcome", None)
+        if outcome not in GAVE_UP_OUTCOMES:
+            logger.info(
+                "%s: job %s (%s %s) không bỏ cuộc: %s.",
+                self.instance,
+                job.code,
+                job.subject_kind,
+                job.subject_id,
+                "đã áp dụng" if result is None else outcome,
+            )
+            return
+        logger.error(
+            "%s: job %s (%s %s) áp dụng lỗi %s lần, đã bỏ cuộc (%s).",
+            self.instance,
+            job.code,
+            job.subject_kind,
+            job.subject_id,
+            job.apply_attempts,
+            outcome,
+        )
+        cycle.gave_up.append(job.id)
 
     def _sweep(self, cycle: Cycle) -> None:
         for name in registered_sweeps():

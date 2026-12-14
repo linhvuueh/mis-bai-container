@@ -18,6 +18,7 @@ class GateConfig(AppConfig):
         from mis.gate.services import complete_gate_in  # noqa: PLC0415
         from mis.gate.services import count_open_visit_transactions  # noqa: PLC0415
         from mis.gate.services import gate_in_lock_timeout_ms  # noqa: PLC0415
+        from mis.gate.services import give_up_gate_in  # noqa: PLC0415
         from mis.gate.services import purge_personal_data  # noqa: PLC0415
         from mis.gate.services import purge_unconfirmed_photos  # noqa: PLC0415
         from mis.operations import services as operations_services  # noqa: PLC0415
@@ -31,8 +32,12 @@ class GateConfig(AppConfig):
         purges.register(PERSONAL_DATA_PURGE)(purge_personal_data)
         # Story 5.4 phần A: worker-realtime áp dụng job GATE_ORDER qua
         # `complete_gate_in` (`gate` không import `optimization`: đăng ký qua
-        # `operations`).
-        operations_services.register_gate_order_applier(complete_gate_in)
+        # `operations`). Áp dụng lỗi quá số lần thì bỏ cuộc qua `give_up_gate_in`
+        # (retro Epic 5 A4).
+        operations_services.register_gate_order_applier(
+            complete_gate_in,
+            give_up_gate_in,
+        )
         # Story 6.6 phần B: hủy chuyến đếm giao dịch cổng đang mở của chuyến.
         operations_services.register_open_gate_counter(count_open_visit_transactions)
         # Setting lock_timeout sai (0, số âm) thì dừng ngay lúc khởi động.

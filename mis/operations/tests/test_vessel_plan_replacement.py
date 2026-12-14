@@ -460,6 +460,33 @@ def test_job_without_result_cancels_the_replacement(
     ok(approve(admin, plan))
 
 
+def test_giving_up_the_replacement_job_cancels_the_replacement(voyage, actor):
+    """Retro Epic 5 A4: bỏ cuộc với job của kế hoạch thay thế đang mở đi đúng đường
+    `_fail_replacement` (kế hoạch `CANCELLED` kèm `failure`, có trong
+    `failed_replacement_plans`); kế hoạch cũ chạy tiếp."""
+    plan = pending_plan(voyage, 1)
+    change_schedule(actor, voyage, **later_cutoff(voyage))
+    replacement = replacement_of(plan)
+    job = expire_job(replacement)
+
+    result = services.give_up_vessel_plan_job(job.pk, replacement.pk)
+
+    assert result is not None
+    assert result.outcome is services.ApplyOutcome.REPLACEMENT_FAILED
+    job.refresh_from_db()
+    assert job.applied_at is not None
+    assert job.apply_result["outcome"] == "REPLACEMENT_FAILED"
+    replacement.refresh_from_db()
+    assert replacement.status == "CANCELLED"
+    assert replacement.failure == {"code": "EXPIRED", "message": NO_RESULT}
+    assert all(row.status == "CANCELLED" for row in rows_of(replacement))
+    assert [item.code for item in services.failed_replacement_plans()] == [
+        replacement.code,
+    ]
+    plan.refresh_from_db()
+    assert plan.status == "PENDING_APPROVAL"
+
+
 # ---------------------------------------------------------------------------
 # Duyệt kế hoạch thay thế.
 # ---------------------------------------------------------------------------

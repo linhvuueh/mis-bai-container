@@ -86,6 +86,10 @@ class OptimizationJob(Model):
     applied_at = DateTimeField("Thời điểm áp dụng", null=True, blank=True)
     apply_result = JSONField("Kết quả áp dụng", null=True, blank=True)
     apply_lease_until = DateTimeField("Giữ quyền áp dụng tới", null=True, blank=True)
+    # Retro Epic 5 A4: số lần đã nhận quyền áp dụng (tăng trong UPDATE của lease, nên
+    # vẫn còn khi lần áp dụng rollback). Quá `MIS_JOB_APPLY_MAX_ATTEMPTS` thì
+    # `worker-realtime` bỏ cuộc (`apply_result.outcome = APPLY_FAILED`).
+    apply_attempts = PositiveSmallIntegerField("Số lần nhận áp dụng", default=0)
     # Story 7.3 phần A: dữ liệu nội bộ (không trả ra API) và kết quả của bộ tối ưu.
     context = JSONField("Dữ liệu nội bộ", default=dict)
     result = JSONField("Kết quả bộ tối ưu nộp", null=True, blank=True)

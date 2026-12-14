@@ -21,12 +21,14 @@ class OperationsConfig(AppConfig):
         imports.register(DISCHARGE_LIST)
         imports.register(LOAD_LIST)
         # Story 5.2 phần B: `worker-realtime` áp dụng job có chủ thể là lệnh tác nghiệp
-        # qua `operations.services.apply_job`.
+        # qua `operations.services.apply_job`; áp dụng lỗi quá số lần thì bỏ cuộc qua
+        # `give_up_job` (retro Epic 5 A4).
         realtime.register(
             SubjectKind.ORDER,
             realtime.Applier(
                 containers=services.placement_containers,
                 apply=services.apply_job,
+                give_up=services.give_up_job,
             ),
         )
         # Story 6.2 phần A: job `VESSEL_BATCH` của kế hoạch tàu, qua
@@ -36,6 +38,7 @@ class OperationsConfig(AppConfig):
             realtime.Applier(
                 containers=services.vessel_plan_containers,
                 apply=services.apply_vessel_plan_job,
+                give_up=services.give_up_vessel_plan_job,
             ),
         )
         # Story 6.5 phần A: quét định kỳ lệnh xếp tàu bị giữ đã hết vướng.
