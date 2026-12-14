@@ -5,6 +5,7 @@ import { Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import ctaPort from '@/assets/cta-port.jpg'
 import { useDocumentTitle } from '@/lib/document-title'
 import { metaQuery } from '@/lib/meta'
 import { useForceLightTheme } from '@/lib/theme'
@@ -75,7 +76,20 @@ export default function PolicyPage() {
   }
 
   return (
-    <div className="light flex min-h-svh flex-col bg-canvas text-ink">
+    <div className="light relative isolate flex min-h-svh flex-col bg-canvas text-ink">
+      {/* Nền là ảnh render bãi container (cùng ảnh khối "Vào hệ thống"), đứng yên khi cuộn. Dưới 900px
+          bị ẩn; `lazy` nên điện thoại không tải ảnh (nền trơn, như luật ảnh của landing). */}
+      <img
+        src={ctaPort}
+        alt=""
+        aria-hidden="true"
+        width={1920}
+        height={1080}
+        loading="lazy"
+        decoding="async"
+        data-policy-background
+        className="pointer-events-none fixed inset-0 -z-10 hidden size-full object-cover object-[58%_50%] landing:block"
+      />
       <a
         href={`#${MAIN_ID}`}
         className="sr-only rounded-md bg-ink px-4 py-3 font-medium text-panel no-underline focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-40"
@@ -83,7 +97,7 @@ export default function PolicyPage() {
         {t('skipToContent')}
       </a>
 
-      <header className="border-b border-line bg-canvas">
+      <header className="border-b border-line bg-canvas landing:bg-canvas/85 landing:backdrop-blur-md">
         <div className={cn(PAGE, 'flex h-16 items-center justify-between gap-4 landing:h-24')}>
           <p className="text-base leading-[1.25] font-medium">{t('app.name')}</p>
           {/* Link chữ màu mực, gạch chân 1px cách 3px, hover và focus đậm 2px (DESIGN.md); cao 44px. */}
@@ -98,7 +112,7 @@ export default function PolicyPage() {
 
       <main id={MAIN_ID} tabIndex={-1} className="flex-1 py-8 focus:outline-none landing:py-20">
         <div className={PAGE}>
-          <article className={cn(CARD, 'max-w-[52rem]')}>
+          <article className={cn(CARD, 'mx-auto max-w-[52rem]')}>
             <h1 className="display-section text-balance">{tl('policy.title')}</h1>
             <p className="mt-4 max-w-[60ch] lead text-pretty text-slate">{tl('policy.lead')}</p>
             <p className="mt-2 body-sm text-slate">{tl('policy.updated')}</p>
