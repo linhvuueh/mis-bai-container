@@ -36,6 +36,8 @@ import { NO_RTG, queueAnnouncement, type AnnouncementWords, type PendingButton, 
 
 /** Quyền "Chọn ô mới" (operation_id trong `me.permissions`): chỉ Điều độ/Quản trị. */
 export const RETARGET_WORK_ORDER = 'retarget_work_order'
+/** Quyền "Bỏ" một lần thử ở làn (GATE; Điều độ/Quản trị trên thẻ "Ở làn cổng", retro Epic 5 A1). */
+export const DISMISS_LANE_ATTEMPT = 'dismiss_lane_attempt'
 
 /** Khóa bản chụp của cột (không có lọc): `receiveQueue` coi mọi lần nhận là cùng một danh sách. */
 export const ATTENTION_VIEW_KEY = ''
@@ -190,6 +192,12 @@ export function alertChipVariant(kind: AlertKind): 'blocked' | 'warning' {
  *  `resolve_container_alert`; còn lại (Quản lý, `HC_VIOLATION`) `open` ("Mở container", D7). */
 export function alertAction(item: Pick<AlertAttentionItemOut, 'resolvable' | 'kind'>, permissions: readonly string[]): 'resolve' | 'open' {
   return item.resolvable && item.kind !== 'HC_VIOLATION' && permissions.includes(RESOLVE_CONTAINER_ALERT) ? 'resolve' : 'open'
+}
+
+/** Thẻ "Ở làn cổng" có nút "Bỏ" khi người dùng có quyền `dismiss_lane_attempt` (Điều độ/Quản trị; Quản
+ *  lý không có). Mọi loại lần thử đều bỏ được, máy chủ không kiểm thêm loại. */
+export function canDismissLaneAttempt(permissions: readonly string[]): boolean {
+  return permissions.includes(DISMISS_LANE_ATTEMPT)
 }
 
 /** Cột trống khi không có mục nào ở cả năm nhóm (các nhóm của lane-and-alerts chưa tải hay lỗi coi như

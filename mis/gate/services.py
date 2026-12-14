@@ -99,8 +99,11 @@ Gate-in xe lấy hàng (story 5.7 phần A; AD-24, FR-06):
   chưa đủ thì mở LaneAttempt `HELD`, lượt vẫn `APPROVED` (giữ làn vào, biển số, tên tài
   xế, ảnh đã gắn chính thức).
 - `complete_pickup` (bước 4 của `update_container_facts_core`): container vừa đủ điều
-  kiện giao thì mọi lượt `HELD` của nó vào cổng như trên, tác nhân SYSTEM thay mặt
-  người cập nhật dữ kiện.
+  kiện giao thì các lượt có dòng `HELD` `OPEN` mở từ đầu ca hiện tại vào cổng như trên,
+  tác nhân SYSTEM thay mặt người cập nhật dữ kiện. Dòng `HELD` của ca trước (xe có thể
+  đã bỏ về) không được tự cho vào cổng; nó vẫn `OPEN` ở "Cần xử lý" của D1 tới khi GATE
+  hoặc Điều độ/Quản trị bỏ, hoặc GATE xác nhận lại lượt (`_open_held` đóng dòng cũ, mở
+  dòng mới).
 - `list_waiting_attempts` có thêm dòng `HELD` vừa `RESOLVED` (10 phút gần nhất) kèm mã
   lệnh lấy ra.
 
@@ -1147,9 +1150,11 @@ def complete_pickup(actor: Actor, container_id: int) -> None:
     `operations.services.on_facts_changed`, cùng transaction (story 5.7 phần A).
 
     Container vừa đủ điều kiện giao mà có xe lấy hàng đang chờ ở làn (lượt `APPROVED`
-    có LaneAttempt `HELD` `OPEN`; dòng `DISMISSED` không tính) thì cho các xe đó vào
-    cổng. Tác nhân ghi là SYSTEM thay mặt người cập nhật dữ kiện (`actor` USER: chính
-    người đó; SYSTEM: giữ `on_behalf_of`, vd. import G6 chạy thay mặt người commit).
+    có LaneAttempt `HELD` `OPEN` mở từ đầu ca hiện tại, cùng mốc với "Xe đang chờ"
+    `list_waiting_attempts`; dòng `DISMISSED` và dòng của ca trước không tính: xe có
+    thể đã bỏ về) thì cho các xe đó vào cổng. Tác nhân ghi là SYSTEM thay mặt người
+    cập nhật dữ kiện (`actor` USER: chính người đó; SYSTEM: giữ `on_behalf_of`, vd.
+    import G6 chạy thay mặt người commit).
 
     - Container chưa đủ điều kiện giao: không làm gì.
     - Lượt khóa bằng `FOR UPDATE SKIP LOCKED` (đang giữ khóa block và Container, khóa
@@ -1167,9 +1172,11 @@ def complete_pickup(actor: Actor, container_id: int) -> None:
     container = containers_services.lock_container(container_id)
     if not containers_services.container_eligibility(container).deliver_ok:
         return
+    since = gate_in_rules.waiting_since(clock.now(), shift_clock())
     held = LaneAttempt.objects.filter(
         kind=LaneAttemptKind.HELD.value,
         status=LaneAttemptStatus.OPEN.value,
+        created_at__gte=since,
         truck_visit__transaction__container_id=container_id,
     ).values("truck_visit_id")
     visits = list(
@@ -1182,7 +1189,11 @@ def complete_pickup(actor: Actor, container_id: int) -> None:
     system = system_actor_for(owner_id(actor))
     for visit in visits:
         # Đọc lại trong khóa: lần xác nhận vừa commit có thể đã cho lượt vào cổng.
-        if not _open_attempts(visit).filter(kind=LaneAttemptKind.HELD.value).exists():
+        current_held = _open_attempts(visit).filter(
+            kind=LaneAttemptKind.HELD.value,
+            created_at__gte=since,
+        )
+        if not current_held.exists():
             continue
         try:
             with transaction.atomic():
@@ -2238,19 +2249,41 @@ def _complete_pickup_visit(
     operations_services.lock_container_facts(container_id)
     container = containers_services.lock_container(container_id)
     if not containers_services.container_eligibility(container).deliver_ok:
-        _open_held(visit)
+        _open_held(actor, visit)
         return PickupOutcome.HELD, None
     order = operations_services.ensure_pickup_order(actor, container_id)
     _pickup_gated_in(actor, visit, container_id, order)
     return PickupOutcome.GATED_IN, order
 
 
-def _open_held(visit: TruckVisit) -> None:
-    """Mở LaneAttempt `HELD` `OPEN` ở làn vào của lượt; đã có dòng `OPEN` loại này thì
-    giữ (không mở dòng thứ hai), chỉ chuyển nó sang làn vào hiện tại khi GATE xác nhận
-    lại ở làn khác (xe hiện ở "Xe đang chờ" của làn nó đang đứng). Không mở Alert."""
+def _open_held(actor: Actor, visit: TruckVisit) -> None:
+    """Mở LaneAttempt `HELD` `OPEN` ở làn vào của lượt; đã có dòng `OPEN` loại này mở
+    từ đầu ca hiện tại thì giữ (không mở dòng thứ hai), chỉ chuyển nó sang làn vào hiện
+    tại khi GATE xác nhận lại ở làn khác (xe hiện ở "Xe đang chờ" của làn nó đang đứng).
+    Dòng `OPEN` của ca trước thì đóng (`DISMISSED`, có `closed_at`, nhật ký
+    `LANE_ATTEMPT_DISMISS` của `actor` như `dismiss_lane_attempt_core`) rồi mở dòng mới:
+    dòng cũ không hiện ở "Xe đang chờ" và `complete_pickup` không nhận nó. Lượt đã
+    khóa. Không mở Alert."""
     kind = LaneAttemptKind.HELD
+    since = gate_in_rules.waiting_since(clock.now(), shift_clock())
     existing = _open_attempts(visit).filter(kind=kind.value).first()
+    if existing is not None and existing.created_at < since:
+        existing.status = LaneAttemptStatus.DISMISSED.value
+        existing.closed_at = clock.now()
+        existing.save(update_fields=["status", "closed_at"])
+        audit_services.record(
+            actor,
+            action=ACTION_LANE_ATTEMPT_DISMISS,
+            object_type=AUDIT_OBJECT_TRUCK_VISIT,
+            object_id=visit.pk,
+            object_code=visit.code,
+            after=gate_in_rules.lane_attempt_audit(
+                lane_attempt_id=existing.pk,
+                kind=kind,
+                lane=existing.lane,
+            ),
+        )
+        existing = None
     if existing is not None:
         if existing.lane != visit.lane_in:
             existing.lane = visit.lane_in
@@ -2721,7 +2754,8 @@ def list_open_lane_attempts() -> list[LaneAttemptView]:
 
 
 def dismiss_lane_attempt_core(actor: Actor, attempt_id: int) -> LaneAttemptView:
-    """GATE bỏ một lần thử khỏi "Xe đang chờ"
+    """GATE bỏ một lần thử khỏi "Xe đang chờ", hoặc Điều độ/Quản trị bỏ trên thẻ "Ở làn
+    cổng" của D1 (retro Epic 5 A1; mọi loại lần thử)
     (POST /api/gate/lane-attempts/{id}/dismiss).
 
     Khóa dòng lượt xe của lần thử rồi chính lần thử (cùng thứ tự với xác nhận gate-in);

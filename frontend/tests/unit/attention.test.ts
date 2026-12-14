@@ -21,6 +21,7 @@ import {
   attentionEmpty,
   attentionLink,
   attentionRows,
+  canDismissLaneAttempt,
   kindChip,
   laneAttentionRows,
   laneKindChip,
@@ -234,6 +235,15 @@ describe('Ở làn cổng, Cảnh báo mở (story 5.5 phần B)', () => {
     const manager = ['list_lane_and_alert_attention']
     assert.equal(alertAction(alertItem(1, 'SEAL_MISMATCH'), manager), 'open')
     assert.equal(alertAction(alertItem(2, 'HC_VIOLATION'), manager), 'open')
+  })
+
+  test('"Bỏ khỏi danh sách" trên thẻ "Ở làn cổng" (retro Epic 5 A1): Điều độ/Quản trị có, Quản lý không', () => {
+    assert.equal(canDismissLaneAttempt(['list_lane_and_alert_attention', 'dismiss_lane_attempt']), true)
+    assert.equal(canDismissLaneAttempt(['list_lane_and_alert_attention']), false)
+    assert.deepEqual(
+      ['dismiss', 'dismissing', 'dismissRetry'].map((key) => t(`yardOverview.attention.${key}`)),
+      ['Bỏ khỏi danh sách', 'Đang bỏ…', 'Thử lại'],
+    )
   })
 
   test('cột trống chỉ khi cả năm nhóm không có mục; chữ nhóm và hành động trong file dịch', () => {

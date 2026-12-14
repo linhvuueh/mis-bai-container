@@ -1,5 +1,19 @@
-import { Link } from '@tanstack/react-router'
-import { ArrowRight, Box, ClipboardList, History, ListPlus, Map as MapIcon, Pause, Play, Plus, RefreshCw, Rows3, Truck } from 'lucide-react'
+import { Link, useNavigate, useRouter } from '@tanstack/react-router'
+import {
+  ArrowRight,
+  Box,
+  ClipboardList,
+  History,
+  ListPlus,
+  Map as MapIcon,
+  OctagonX,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Rows3,
+  Truck,
+} from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FocusEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -10,6 +24,7 @@ import { Freshness } from '@/components/ui/freshness'
 import { LoadError } from '@/components/ui/load-error'
 import { AlertResolveAction, FactsNoticeBanner } from '@/features/containers/container-facts-actions'
 import { useFactsBlocks, type FactsBlockControl } from '@/features/containers/use-facts-blocks'
+import { dismissCall } from '@/features/gate-in/queries'
 import { failureLabelKey } from '@/features/vessel-plans/rules'
 import {
   ATTENTION_VIEW_KEY,
@@ -20,6 +35,7 @@ import {
   attentionEmpty,
   attentionLink,
   attentionRows,
+  canDismissLaneAttempt,
   kindChip,
   laneAttentionRows,
   laneKindChip,
@@ -39,8 +55,10 @@ import {
 } from '@/features/yard-overview/attention'
 import { useAttention, useLaneAndAlertAttention } from '@/features/yard-overview/queries'
 import { pendingButton, receiveQueue, releaseQueue, type QueueView } from '@/features/work-orders/queue'
+import { useAction } from '@/lib/actions'
 import { formatInteger, formatShortDateTime, formatTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
+import { loginTarget } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
 // Cột "Cần xử lý" của D1 (FR-15, UX-DR52, UX-DR28; story 4.7 phần C): 360px bên phải heatmap từ 1280px,
@@ -61,8 +79,11 @@ import { cn } from '@/lib/utils'
 //   thì giữ danh sách cũ (dòng độ mới báo cũ); trống là "Không có mục cần xử lý.".
 // - Story 5.5 phần B: sau các nhóm lệnh là hai nhóm từ GET /api/attention/lane-and-alerts (poll 3 giây,
 //   cùng nút tạm dừng), nhóm trống thì ẩn, mỗi mục đúng một hành động:
-//   - "Ở làn cổng": chip loại lần thử, mã lượt · làn, container, giờ mở; "Xem lượt xe" (chi tiết D6
-//     /luot-xe-cong/<mã LX>, story 5.10 phần B).
+//   - "Ở làn cổng": chip loại lần thử, mã lượt · làn, container, giờ và ngày mở; "Xem lượt xe" (chi tiết D6
+//     /luot-xe-cong/<mã LX>, story 5.10 phần B). Có quyền `dismiss_lane_attempt` (Điều độ/Quản trị,
+//     không phải Quản lý; retro Epic 5 A1) thì thêm nút "Bỏ khỏi danh sách" (POST /api/gate/lane-attempts/{id}/dismiss,
+//     như "Bỏ khỏi danh sách" của GATE): dọn dòng xe đã bỏ về, kể cả dòng của ca trước. Bỏ xong, hay
+//     dòng đã đóng (409) hoặc không còn (404), thì nhóm tải lại; lỗi hiện câu của máy chủ trong thẻ.
 //   - "Cảnh báo mở": chip theo `kind_label`, container, nội dung, giờ mở; "Gỡ cảnh báo" (khối lý do ngay
 //     trong thẻ, dùng lại `AlertResolveAction`; gỡ xong thì dải trên nhóm và nhóm tải lại) khi gỡ được và
 //     có quyền, còn lại "Mở container".
@@ -86,6 +107,7 @@ export function AttentionPanel({ me }: { me: Me }) {
   const [paused, setPaused] = useState(false)
   const attention = useAttention(paused)
   const canRetarget = me.permissions.includes(RETARGET_WORK_ORDER)
+  const canDismissLane = canDismissLaneAttempt(me.permissions)
   const laneAlert = useLaneAndAlertAttention(paused)
   const laneRows = laneAttentionRows(laneAlert.data?.lane_items ?? [])
   const alertRows = alertAttentionRows(laneAlert.data?.alert_items ?? [])
@@ -261,7 +283,7 @@ export function AttentionPanel({ me }: { me: Me }) {
               {laneRows.length > 0 && (
                 <AttentionGroup slot="attention-lane-group" heading={t('yardOverview.attention.laneGroup')} listLabel={t('yardOverview.attention.laneListLabel')}>
                   {laneRows.map((row) => (
-                    <LaneCard key={row.key} row={row} />
+                    <LaneCard key={row.key} row={row} canDismiss={canDismissLane} onChanged={laneAlert.refresh} />
                   ))}
                 </AttentionGroup>
               )}
@@ -407,10 +429,32 @@ function ViewVisitLink({ code }: { code: string }) {
   )
 }
 
-/** Thẻ "Ở làn cổng": chip loại lần thử, mã lượt · làn, container, giờ mở, "Xem lượt xe". */
-function LaneCard({ row }: { row: LaneAttentionRow }) {
+/** Thẻ "Ở làn cổng": chip loại lần thử, mã lượt · làn, container, giờ và ngày mở (dòng của ca trước, ngày
+ *  trước nhận ra được), "Xem lượt xe", và "Bỏ khỏi danh sách" khi có
+ *  quyền (`canDismiss`). `onChanged`: tải lại nhóm sau khi bỏ xong hay khi dòng đã đóng/không còn. */
+function LaneCard({ row, canDismiss, onChanged }: { row: LaneAttentionRow; canDismiss: boolean; onChanged: () => void }) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
+  const router = useRouter()
+  const titleId = useId()
   const chip = laneKindChip(row)
+  const dismiss = useAction((id: number, options) => dismissCall(id, options), {
+    onSuccess: onChanged,
+    onError: (error) => {
+      if (error.status === 401) {
+        void navigate(loginTarget(router.state.location))
+        return
+      }
+      if (error.status === 404 || error.status === 409) onChanged()
+    },
+  })
+  const error = dismiss.error && dismiss.error.status !== 401 ? dismiss.error : null
+
+  function runDismiss() {
+    if (dismiss.pending) return
+    if (dismiss.retryable) dismiss.retry()
+    else dismiss.run(row.id)
+  }
   return (
     <li data-slot="attention-lane-item" data-key={row.key} data-visit={row.truck_visit_code} className="flex min-w-0 flex-col gap-2 py-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -418,7 +462,7 @@ function LaneCard({ row }: { row: LaneAttentionRow }) {
           {t(chip.labelKey)}
         </Chip>
       </div>
-      <h4 data-slot="attention-lane-title" className="body font-semibold text-ink [overflow-wrap:anywhere]">
+      <h4 id={titleId} data-slot="attention-lane-title" className="body font-semibold text-ink [overflow-wrap:anywhere]">
         <span className="mono-id">{row.truck_visit_code}</span> · {row.lane_label}
       </h4>
       <dl className="body-sm grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1">
@@ -428,10 +472,35 @@ function LaneCard({ row }: { row: LaneAttentionRow }) {
         </dd>
         <dt className="text-slate">{t('yardOverview.attention.openedAt')}</dt>
         <dd data-slot="attention-lane-time" className="tabular-nums">
-          {formatTime(row.created_at)}
+          {formatShortDateTime(row.created_at)}
         </dd>
       </dl>
-      <ViewVisitLink code={row.truck_visit_code} />
+      {error && (
+        <p role="alert" data-slot="attention-lane-error" className="body-sm flex items-start gap-2 font-medium text-pretty break-words text-destructive">
+          <OctagonX aria-hidden="true" className="mt-px size-5 shrink-0" />
+          <span className="min-w-0">{error.message}</span>
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <ViewVisitLink code={row.truck_visit_code} />
+        {canDismiss && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="row"
+            data-slot="attention-lane-dismiss"
+            aria-describedby={titleId}
+            pending={dismiss.pending}
+            onClick={runDismiss}
+          >
+            {dismiss.pending
+              ? t('yardOverview.attention.dismissing')
+              : dismiss.retryable
+                ? t('yardOverview.attention.dismissRetry')
+                : t('yardOverview.attention.dismiss')}
+          </Button>
+        )}
+      </div>
     </li>
   )
 }

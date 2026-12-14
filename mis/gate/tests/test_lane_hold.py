@@ -612,8 +612,13 @@ def test_dismissing_an_unknown_attempt_is_not_found():
     refused(dismiss(client, 999_999), ErrorCode.NOT_FOUND)
 
 
-@pytest.mark.parametrize("role", NOT_GATE)
-def test_only_gate_dismisses(role):
+@pytest.mark.parametrize(
+    "role",
+    [role for role in NOT_GATE if role != Role.DISPATCHER_ADMIN],
+)
+def test_only_gate_and_dispatcher_dismiss(role):
+    """Retro Epic 5 A1: Điều độ/Quản trị cũng bỏ được (thẻ "Ở làn cổng" của D1);
+    Quản lý, Khách hàng, Lái RTG thì 403."""
     code = drop_code()
     client, _ = gate_user_at()
     held = ok(hold(client, code, seal=SEAL_CARRIED))
@@ -621,6 +626,35 @@ def test_only_gate_dismisses(role):
     refused(
         dismiss(client_for(role), held["lane_attempt_id"]),
         ErrorCode.PERMISSION_DENIED,
+    )
+
+
+def test_io_dispatcher_dismisses_an_attempt():
+    """Điều độ/Quản trị bỏ một lần thử `OPEN` (mọi loại): 200 `DISMISSED`, nhật ký
+    `LANE_ATTEMPT_DISMISS` ghi người bỏ; bỏ lại dòng đã đóng: 409."""
+    code = drop_code()
+    client, _ = gate_user_at()
+    held = ok(hold(client, code, seal=SEAL_CARRIED))
+    dispatcher = UserFactory.create(role=Role.DISPATCHER_ADMIN)
+    dispatcher_client = logged_in(dispatcher)
+
+    payload = ok(dismiss(dispatcher_client, held["lane_attempt_id"]))
+
+    assert payload["status"] == "DISMISSED"
+    assert payload["closed_at"] is not None
+    attempt = LaneAttempt.objects.get(pk=held["lane_attempt_id"])
+    assert attempt.status == "DISMISSED"
+    [entry] = entries("LANE_ATTEMPT_DISMISS")
+    assert (entry.actor_id, entry.object_code) == (dispatcher.pk, code)
+    assert entry.after == {
+        "lane_attempt_id": attempt.pk,
+        "kind": "SEAL_MISMATCH",
+        "lane": "IN-1",
+    }
+    assert ok(client.get(WAITING_URL))["items"] == []
+    refused(
+        dismiss(dispatcher_client, attempt.pk),
+        ErrorCode.LANE_ATTEMPT_CLOSED,
     )
 
 

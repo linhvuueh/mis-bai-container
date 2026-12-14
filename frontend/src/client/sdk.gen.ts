@@ -704,8 +704,8 @@ export const listWaitingLaneAttempts = <ThrowOnError extends boolean = false>(op
 /**
  * Dismiss Lane Attempt
  *
- * GATE bỏ một lần thử khỏi "Xe đang chờ" (DISMISSED). Cảnh báo trên container giữ
- * nguyên. Bắt buộc header `Idempotency-Key`. Không có lần thử: 404. Lần thử đã đóng
+ * GATE bỏ một lần thử khỏi "Xe đang chờ", hoặc Điều độ/Quản trị bỏ trên thẻ "Ở làn
+ * cổng" của D1 (DISMISSED, mọi loại lần thử). Cảnh báo trên container giữ nguyên. Bắt buộc header `Idempotency-Key`. Không có lần thử: 404. Lần thử đã đóng
  * (đã vào cổng hoặc đã bỏ): 409 LANE_ATTEMPT_CLOSED.
  */
 export const dismissLaneAttempt = <ThrowOnError extends boolean = false>(options: Options<DismissLaneAttemptData, ThrowOnError>): RequestResult<DismissLaneAttemptResponses, unknown, ThrowOnError> => (options.client ?? client).post<DismissLaneAttemptResponses, unknown, ThrowOnError>({

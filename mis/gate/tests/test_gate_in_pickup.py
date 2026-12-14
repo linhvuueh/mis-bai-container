@@ -30,6 +30,7 @@ from mis.common.actors import SYSTEM
 from mis.common.actors import user_actor
 from mis.common.errors import ErrorCode
 from mis.common.roles import Role
+from mis.common.services import shift_clock
 from mis.common.tests.import_helpers import commit
 from mis.common.tests.import_helpers import get_import
 from mis.common.tests.import_helpers import run_worker
@@ -40,8 +41,10 @@ from mis.containers.rules.visit import CustomsStatus
 from mis.containers.tests.factories import create_alert
 from mis.gate import services as gate_services
 from mis.gate.models import GatePhoto
+from mis.gate.models import GateTransaction
 from mis.gate.models import LaneAttempt
 from mis.gate.models import TruckVisit
+from mis.gate.rules import gate_in as gate_in_rules
 from mis.gate.rules.facts import SetCustoms
 from mis.gate.tests.test_api import customer
 from mis.gate.tests.test_api import logged_in
@@ -758,6 +761,121 @@ def test_confirming_again_at_another_lane_moves_the_held_row_there():
     assert ok(gate_at("IN-1").get(WAITING_URL))["items"] == []
     [item] = ok(gate_at("IN-2").get(WAITING_URL))["items"]
     assert (item["truck_visit_code"], item["status"]) == (code, "RESOLVED")
+
+
+# ---------------------------------------------------------------------------
+# Retro Epic 5 A1: dòng HELD của ca trước không được tự cho vào cổng.
+# ---------------------------------------------------------------------------
+
+
+def push_held_to_last_shift(code: str) -> None:
+    """Đẩy dòng `HELD` `OPEN` của lượt về trước đầu ca hiện tại (xe bị giữ ca trước)."""
+    since = gate_in_rules.waiting_since(timezone.now(), shift_clock())
+    LaneAttempt.objects.filter(truck_visit__code=code, kind="HELD").update(
+        created_at=since - timedelta(minutes=1),
+    )
+
+
+def test_io_held_in_this_shift_is_gated_in():
+    code, box = held_code()
+    client, user = gate_user()
+
+    customs(client, box.pk, {"status": "CLEARED", "reason": REASON})
+
+    assert_gated_in(code, box)
+    assert_completed_by_system_for(code, user)
+
+
+def test_io_held_in_the_last_shift_is_not_gated_in():
+    """Xe bị giữ ca trước có thể đã bỏ về: container được thông quan thì lượt vẫn
+    `APPROVED`, không lệnh, không nhật ký, dòng vẫn `OPEN` (còn ở "Cần xử lý" D1)."""
+    code, box = held_code()
+    push_held_to_last_shift(code)
+    client, _ = gate_user()
+
+    customs(client, box.pk, {"status": "CLEARED", "reason": REASON})
+
+    assert_still_held(code, box)
+    assert entries("GATE_IN_COMPLETE") == []
+
+
+def test_io_only_the_visit_held_in_this_shift_is_gated_in():
+    """Hai lượt cùng container: lượt giữ ca trước (giao dịch đổi loại để đăng ký được
+    lượt thứ hai) và lượt giữ ca này. Chỉ lượt ca này vào cổng."""
+    old, box = held_code()
+    push_held_to_last_shift(old)
+    GateTransaction.objects.filter(truck_visit__code=old).update(kind="EMPTY_PICKUP")
+    customer_client, _ = customer()
+    response = post(customer_client, pickup_body(container_number=box.number))
+    assert response.status_code == HTTPStatus.OK, response.json()
+    current = approved_code(response.json()["id"])
+    _, payload = confirmed_pickup(current)
+    assert payload["stage"] == "HELD"
+    client, _ = gate_user()
+
+    customs(client, box.pk, {"status": "CLEARED", "reason": REASON})
+
+    assert_gated_in(current, box)
+    [entry] = entries("GATE_IN_COMPLETE")
+    assert entry.object_code == current
+    assert visit(old).status == "APPROVED"
+    assert [attempt.status for attempt in held_attempts(old)] == ["OPEN"]
+
+
+def test_io_confirming_again_in_a_later_shift_replaces_the_held_row():
+    """GATE xác nhận lại lượt có `HELD` `OPEN` ca trước, container vẫn chưa đủ điều
+    kiện: dòng cũ `DISMISSED` (có `closed_at`), dòng `HELD` mới ở làn hiện tại, xe hiện
+    ở "Xe đang chờ"; thông quan sau đó thì vào cổng."""
+    code, box = held_code()
+    push_held_to_last_shift(code)
+    client = gate_at("IN-2")
+    assert ok(client.get(WAITING_URL))["items"] == []
+
+    payload = ok(confirm(client, code, pickup_body_of([photo(client, code)])))
+
+    assert payload["stage"] == "HELD"
+    old, new = held_attempts(code)
+    assert (old.status, old.lane) == ("DISMISSED", "IN-1")
+    assert old.closed_at is not None
+    assert (new.status, new.lane) == ("OPEN", "IN-2")
+    [entry] = entries("LANE_ATTEMPT_DISMISS")
+    assert (entry.object_type, entry.object_code) == ("TruckVisit", code)
+    assert entry.after == {
+        "lane_attempt_id": old.pk,
+        "kind": "HELD",
+        "lane": "IN-1",
+    }
+    [item] = ok(client.get(WAITING_URL))["items"]
+    assert (item["id"], item["truck_visit_code"]) == (new.pk, code)
+
+    customs(gate_user()[0], box.pk, {"status": "CLEARED", "reason": REASON})
+
+    current = visit(code)
+    assert current.status == "GATED_IN"
+    assert [attempt.status for attempt in held_attempts(code)] == [
+        "DISMISSED",
+        "RESOLVED",
+    ]
+
+
+def test_dispatcher_dismisses_an_old_held_row():
+    """Điều độ/Quản trị bỏ dòng `HELD` của ca trước từ D1: `DISMISSED`, nhật ký ghi
+    Điều độ; Quản lý thì 403."""
+    code, _ = held_code()
+    push_held_to_last_shift(code)
+    [attempt] = held_attempts(code)
+    refused(
+        dismiss(logged_in(UserFactory.create(role=Role.MANAGER)), attempt.pk),
+        ErrorCode.PERMISSION_DENIED,
+    )
+    dispatcher = UserFactory.create(role=Role.DISPATCHER_ADMIN)
+
+    payload = ok(dismiss(logged_in(dispatcher), attempt.pk))
+
+    assert payload["status"] == "DISMISSED"
+    [entry] = entries("LANE_ATTEMPT_DISMISS")
+    assert (entry.actor_id, entry.object_code) == (dispatcher.pk, code)
+    assert entry.after["kind"] == "HELD"
 
 
 # ---------------------------------------------------------------------------

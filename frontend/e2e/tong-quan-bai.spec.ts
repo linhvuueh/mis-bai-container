@@ -89,6 +89,9 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       alertGroup: string
       openContainer: string
       viewVisit: string
+      dismiss: string
+      dismissing: string
+      dismissRetry: string
       laneError: string
       planGroup: string
       viewPlan: string
@@ -1542,15 +1545,78 @@ test('Cần xử lý (Điều độ): nhóm "Ở làn cổng" (NO_FEASIBLE_SLOT,
   await context.close()
 })
 
-test('Cần xử lý (Quản lý): hai nhóm hiện như Điều độ, nhưng mọi mục cảnh báo chỉ có "Mở container"; nhóm trống thì ẩn', async ({ browser }) => {
+test('Cần xử lý (Điều độ, retro Epic 5 A1): thẻ "Ở làn cổng" có "Bỏ khỏi danh sách", bấm thì POST dismiss và nhóm tải lại; lỗi 5xx hiện câu máy chủ kèm "Thử lại"', async ({
+  browser,
+}) => {
+  const FAILED = { code: 'INTERNAL_ERROR', message: 'Máy chủ đang bận, thử lại sau.', fields: {} }
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
+  const server = {
+    lane_items: [laneAttentionJson(931, 'HELD'), { ...laneAttentionJson(932, 'SEAL_MISMATCH'), truck_visit_code: 'LX-000458' }],
+    alert_items: [],
+  }
+  let laneFetches = 0
+  await mockLaneAlerts(page, () => {
+    laneFetches += 1
+    return { json: server }
+  })
+  const dismisses: number[] = []
+  let failNext = false
+  await page.route(
+    (url) => /^\/api\/gate\/lane-attempts\/\d+\/dismiss$/.test(url.pathname),
+    (route) => {
+      const id = Number(new URL(route.request().url()).pathname.split('/')[4])
+      dismisses.push(id)
+      if (failNext) {
+        failNext = false
+        return route.fulfill({ status: 503, json: FAILED })
+      }
+      server.lane_items = server.lane_items.filter((item) => item.id !== id)
+      return route.fulfill({ json: { ...laneAttentionJson(id, 'HELD'), status: 'DISMISSED', closed_at: new Date().toISOString() } })
+    },
+  )
+  await page.goto('/bai')
+
+  await expect(laneCards(page)).toHaveCount(2)
+  const held = attentionPanel(page).locator('[data-key="lane-931"]')
+  const seal = attentionPanel(page).locator('[data-key="lane-932"]')
+  await expect(held.locator('[data-slot="attention-lane-dismiss"]')).toHaveText(yo.attention.dismiss)
+
+  // Bỏ dòng 931: POST đúng id, nhóm tải lại, thẻ biến mất.
+  const before = laneFetches
+  await held.getByRole('button', { name: yo.attention.dismiss, exact: true }).click()
+  await expect(held).toHaveCount(0, { timeout: 1_000 })
+  expect(laneFetches).toBeGreaterThan(before)
+  expect(dismisses).toEqual([931])
+
+  // Bỏ dòng 932 lỗi 5xx: câu của máy chủ ở thẻ, nút thành "Thử lại"; thử lại được thì thẻ biến mất.
+  failNext = true
+  await seal.getByRole('button', { name: yo.attention.dismiss, exact: true }).click()
+  await expect(seal.locator('[data-slot="attention-lane-error"]')).toHaveText(FAILED.message)
+  await expect(seal.locator('[data-slot="attention-lane-dismiss"]')).toHaveText(yo.attention.dismissRetry)
+  await seal.getByRole('button', { name: yo.attention.dismissRetry, exact: true }).click()
+  await expect(seal).toHaveCount(0, { timeout: 1_000 })
+  expect(dismisses).toEqual([931, 932, 932])
+  await context.close()
+})
+
+test('Cần xử lý (Quản lý): hai nhóm hiện như Điều độ, nhưng mọi mục cảnh báo chỉ có "Mở container", thẻ "Ở làn cổng" không có "Bỏ khỏi danh sách"; nhóm trống thì ẩn', async ({
+  browser,
+}) => {
   const { context, page } = await openAs(browser, 'MANAGER')
   await mockOverview(page, () => ({ json: overviewJson(sampleBlocks()) }))
   await mockLaneAlerts(page, () => ({
-    json: { lane_items: [], alert_items: [alertAttentionJson(931, 'SEAL_MISMATCH'), alertAttentionJson(932, 'HC_VIOLATION')] },
+    json: {
+      lane_items: [laneAttentionJson(931, 'HELD')],
+      alert_items: [alertAttentionJson(931, 'SEAL_MISMATCH'), alertAttentionJson(932, 'HC_VIOLATION')],
+    },
   }))
   await page.goto('/bai')
   await expect(alertCards(page)).toHaveCount(2)
-  await expect(attentionPanel(page).getByRole('heading', { name: yo.attention.laneGroup, exact: true })).toHaveCount(0)
+  await expect(laneCards(page)).toHaveCount(1)
+  await expect(laneCards(page).first().getByRole('button')).toHaveCount(0)
+  await expect(laneCards(page).first().locator('[data-slot="attention-lane-dismiss"]')).toHaveCount(0)
+  await expect(attentionPanel(page).getByRole('heading', { name: yo.attention.planGroup, exact: true })).toHaveCount(0)
   for (const key of ['alert-931', 'alert-932']) {
     const card = attentionPanel(page).locator(`[data-key="${key}"]`)
     await expect(card.getByRole('button')).toHaveCount(0)

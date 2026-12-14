@@ -218,7 +218,7 @@ def test_current_rows():
         "get_gate_in_status": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
         "hold_at_lane": frozenset({Role.GATE}),
         "list_waiting_lane_attempts": frozenset({Role.GATE}),
-        "dismiss_lane_attempt": frozenset({Role.GATE}),
+        "dismiss_lane_attempt": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
         "list_lane_and_alert_attention": frozenset(
             {Role.DISPATCHER_ADMIN, Role.MANAGER},
         ),

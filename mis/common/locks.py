@@ -34,7 +34,11 @@ Thứ tự khóa toàn cục, giữ đúng để hai thao tác không chờ nhau
    (block rồi Container); gỡ sai seal lúc xác nhận gate-in mở/gỡ Alert theo cùng cách
    sau khi đã tạo lệnh cổng (TruckVisit → GatePhoto → WorkOrder → OptimizationJob →
    block → Container; khóa lại block và dòng Container đã giữ thì không chờ).
-   "Bỏ khỏi danh sách" (`dismiss_lane_attempt_core`) khóa lượt rồi dòng LaneAttempt.
+   "Bỏ khỏi danh sách" (`dismiss_lane_attempt_core`) khóa lượt rồi dòng LaneAttempt;
+   "Bỏ" của Điều độ/Quản trị trên thẻ "Ở làn cổng" của D1 gọi cùng hàm lõi, cùng thứ
+   tự khóa. Xác nhận gate-in xe lấy hàng mà container chưa đủ điều kiện
+   (`gate.services._open_held`) đóng dòng `HELD` của ca trước trong lúc đang giữ khóa
+   lượt (không khóa thêm gì).
    Story 5.7 phần A, xe lấy hàng: xác nhận gate-in khóa lượt, ảnh, rồi block và dòng
    Container (đọc điều kiện giao), rồi `operations.ensure_pickup_order` tạo lệnh mới
    (lệnh mới chưa ai thấy) hoặc khóa lệnh `YARD_OUT` sẵn có bằng `NOWAIT`. Ngược thứ tự
