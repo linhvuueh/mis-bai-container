@@ -83,6 +83,19 @@ class Meta:
     job_deadline_vessel_batch_seconds: int
     # Dung lượng tối đa của một ảnh gate tải lên (story 5.3 phần A).
     gate_photo_max_bytes: int
+    # Hạn lưu dữ liệu cá nhân của lượt xe và của ảnh chưa xác nhận (story 5.10 phần A),
+    # nêu trên trang "Chính sách dữ liệu cá nhân".
+    gate_personal_data_retention_days: int
+    gate_photo_unconfirmed_ttl_hours: int
+    # Kênh hỗ trợ khách hàng (footer landing, trang chính sách); None khi chưa đặt.
+    support_phone: str | None
+    support_email: str | None
+    support_contact_assumed: bool
+
+
+def _optional_text(value: str | None) -> str | None:
+    """Chuỗi cấu hình đã bỏ khoảng trắng hai đầu; rỗng thì None."""
+    return (value or "").strip() or None
 
 
 def get_meta() -> Meta:
@@ -102,6 +115,11 @@ def get_meta() -> Meta:
         job_deadline_reshuffle_seconds=settings.MIS_JOB_DEADLINE_RESHUFFLE_SECONDS,
         job_deadline_vessel_batch_seconds=settings.MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS,
         gate_photo_max_bytes=settings.MIS_GATE_PHOTO_MAX_BYTES,
+        gate_personal_data_retention_days=settings.MIS_GATE_PERSONAL_DATA_RETENTION_DAYS,
+        gate_photo_unconfirmed_ttl_hours=settings.MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS,
+        support_phone=_optional_text(settings.MIS_SUPPORT_PHONE),
+        support_email=_optional_text(settings.MIS_SUPPORT_EMAIL),
+        support_contact_assumed=bool(settings.MIS_SUPPORT_CONTACT_ASSUMED),
     )
 
 

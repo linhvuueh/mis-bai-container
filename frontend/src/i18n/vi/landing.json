@@ -324,5 +324,56 @@
       "body": "GATE, lái RTG, điều độ và quản lý. Mỗi người thấy đúng phần việc theo vai trò của mình.",
       "action": "Đăng nhập nội bộ"
     }
+  },
+  "footer": {
+    "policy": "Chính sách dữ liệu cá nhân",
+    "supportLabel": "Hỗ trợ khách hàng",
+    "supportFallback": "liên hệ bộ phận Điều độ của cảng",
+    "assumed": "(giả định)",
+    "copyright": "© 2026 {{name}}"
+  },
+  "policy": {
+    "pageTitle": "Chính sách dữ liệu cá nhân",
+    "title": "Chính sách dữ liệu cá nhân",
+    "lead": "Hệ thống điều phối bãi container thu thập dữ liệu cá nhân nào, dùng làm gì, ai được xem và giữ trong bao lâu.",
+    "updated": "Cập nhật: 14/12/2026",
+    "collected": {
+      "title": "Dữ liệu thu thập",
+      "items": [
+        "Tài khoản: tên đăng nhập, họ tên, vai trò.",
+        "Doanh nghiệp vận tải: tên doanh nghiệp, mã số thuế, người liên hệ, số điện thoại.",
+        "Lượt xe: biển số, tên tài xế, ảnh chụp ở cổng. Khi lưu ảnh, hệ thống bỏ thông tin EXIF và vị trí GPS."
+      ]
+    },
+    "purpose": {
+      "title": "Mục đích",
+      "body": "Dữ liệu chỉ dùng để điều phối cổng và bãi container.",
+      "sharing": "Dữ liệu cá nhân không được chuyển cho bên ngoài. API dành cho hệ thống khác chỉ mang dữ liệu container, không có biển số, tên tài xế hay ảnh."
+    },
+    "access": {
+      "title": "Ai được xem",
+      "items": [
+        "Chỉ nhân viên cổng (GATE) và Điều độ/Quản trị xem được biển số, tên tài xế và ảnh đầy đủ.",
+        "Quản lý chỉ thấy biển số đã che một phần.",
+        "Khách hàng chỉ thấy lượt xe của doanh nghiệp mình.",
+        "Mỗi lần mở chi tiết một lượt xe với dữ liệu cá nhân đầy đủ đều được ghi vào nhật ký."
+      ]
+    },
+    "retention": {
+      "title": "Thời hạn lưu",
+      "visit": "Dữ liệu cá nhân của lượt xe (biển số, tên tài xế, số seal nhập, ảnh) bị xóa sau {{days}} ngày kể từ lúc xe ra cổng (xe chưa ra cổng thì từ lần cập nhật cuối của lượt).",
+      "visitNoNumber": "Dữ liệu cá nhân của lượt xe (biển số, tên tài xế, số seal nhập, ảnh) bị xóa theo thời hạn cảng quy định, tính từ lúc xe ra cổng (xe chưa ra cổng thì từ lần cập nhật cuối của lượt).",
+      "photo": "Ảnh chụp ở cổng chưa được xác nhận bị xóa sau {{hours}} giờ.",
+      "photoNoNumber": "Ảnh chụp ở cổng chưa được xác nhận bị xóa theo thời hạn cảng quy định.",
+      "accounts": "Tài khoản và thông tin doanh nghiệp được giữ trong suốt thời gian hệ thống còn sử dụng; tài khoản ngừng dùng bị khóa, không bị xóa. Nhật ký thao tác được giữ lâu dài."
+    },
+    "requests": {
+      "title": "Yêu cầu về dữ liệu của bạn",
+      "body": "Muốn hỏi về dữ liệu cá nhân của mình, hoặc đề nghị xem, sửa, xóa, hãy gửi yêu cầu qua kênh hỗ trợ khách hàng. Hệ thống chưa có chức năng để bạn tự làm việc này."
+    },
+    "basis": {
+      "title": "Căn cứ",
+      "body": "Chính sách này được đối chiếu với Nghị định 13/2023/NĐ-CP về bảo vệ dữ liệu cá nhân."
+    }
   }
 }

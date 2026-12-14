@@ -3900,11 +3900,23 @@ export type MetaOut = {
      */
     cutoff_warning_hours: number;
     /**
+     * Gate Personal Data Retention Days
+     *
+     * Dữ liệu cá nhân của lượt xe (biển số, tên tài xế, seal nhập, ảnh) bị xóa sau chừng này ngày kể từ lúc xe ra cổng; xe chưa ra cổng thì từ lần cập nhật cuối của lượt (setting MIS_GATE_PERSONAL_DATA_RETENTION_DAYS).
+     */
+    gate_personal_data_retention_days: number;
+    /**
      * Gate Photo Max Bytes
      *
      * Dung lượng tối đa của một ảnh gate tải lên, byte (setting MIS_GATE_PHOTO_MAX_BYTES); quá thì 400 PHOTO_TOO_LARGE.
      */
     gate_photo_max_bytes: number;
+    /**
+     * Gate Photo Unconfirmed Ttl Hours
+     *
+     * Ảnh gate chưa xác nhận (chưa gắn vào gate-in) bị xóa sau chừng này giờ (setting MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS).
+     */
+    gate_photo_unconfirmed_ttl_hours: number;
     /**
      * Import Max Bytes
      *
@@ -3961,6 +3973,24 @@ export type MetaOut = {
      * Session Idle Timeout Seconds
      */
     session_idle_timeout_seconds: number;
+    /**
+     * Support Contact Assumed
+     *
+     * Số và email hỗ trợ là giá trị giả định, màn ghi kèm "(giả định)" (setting MIS_SUPPORT_CONTACT_ASSUMED).
+     */
+    support_contact_assumed: boolean;
+    /**
+     * Support Email
+     *
+     * Email hỗ trợ khách hàng (setting MIS_SUPPORT_EMAIL); null khi chưa đặt.
+     */
+    support_email: string | null;
+    /**
+     * Support Phone
+     *
+     * Số điện thoại hỗ trợ khách hàng (setting MIS_SUPPORT_PHONE); null khi chưa đặt.
+     */
+    support_phone: string | null;
     /**
      * Transaction Max Days Ahead
      *

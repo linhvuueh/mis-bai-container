@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 import { common, horizontalOverflow, landing, NEVER_INTERSECTING, SCENE_IDS } from './landing-shared.ts'
 
@@ -198,4 +198,174 @@ test('story 9.2: bản tĩnh no-stage, ba thiết bị cảnh 1–3 là figure c
   await sweep.getByRole('button', { name: landing.scene3.device.types.dg }).click()
   await expect(sweep.locator('[data-sweep-count]')).toHaveText('0')
   await expect(sweep.locator('[data-sweep-unit]')).toHaveText(landing.scene3.device.units.dg)
+})
+
+// Footer landing và trang công khai "Chính sách dữ liệu cá nhân" (spec-footer-chinh-sach-du-lieu-ca-nhan).
+// Hạn lưu và kênh hỗ trợ đọc từ GET /api/meta của chính máy chủ đang chạy.
+
+const POLICY_PATH = '/chinh-sach-du-lieu'
+
+interface PolicyMeta {
+  gate_personal_data_retention_days: number
+  gate_photo_unconfirmed_ttl_hours: number
+  support_phone: string | null
+  support_email: string | null
+  support_contact_assumed: boolean
+}
+
+function fillVars(template: string, values: Record<string, string | number>): string {
+  return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => String(values[key] ?? ''))
+}
+
+async function readPolicyMeta(page: Page): Promise<PolicyMeta> {
+  const response = await page.request.get('/api/meta')
+  expect(response.ok()).toBe(true)
+  return (await response.json()) as PolicyMeta
+}
+
+/** Dòng "Hỗ trợ khách hàng" mong đợi theo meta: số, email kèm "(giả định)", hoặc câu liên hệ Điều độ. */
+function expectedSupport(meta: PolicyMeta): RegExp {
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const label = `${escape(landing.footer.supportLabel)}: `
+  const values = [meta.support_phone, meta.support_email]
+    .map((value) => value?.trim().replace(/\s+/g, ' ') ?? '')
+    .filter((value) => value !== '')
+  if (values.length === 0) return new RegExp(`${label}${escape(landing.footer.supportFallback)}`)
+  const suffix = meta.support_contact_assumed ? ` ${escape(landing.footer.assumed)}` : ''
+  return new RegExp(`${label}${values.map((value) => `${escape(value)}${suffix}`).join(' · ')}`)
+}
+
+/** Link `tel:` và `mailto:` của dòng hỗ trợ khớp meta. */
+async function expectSupportLinks(line: Locator, meta: PolicyMeta) {
+  const phone = meta.support_phone?.trim()
+  const email = meta.support_email?.trim()
+  if (phone) await expect(line.getByRole('link', { name: phone })).toHaveAttribute('href', /^tel:\+?\d+$/)
+  if (email) await expect(line.getByRole('link', { name: email })).toHaveAttribute('href', `mailto:${email}`)
+  if (!phone && !email) await expect(line.getByRole('link')).toHaveCount(0)
+}
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 1440, height: 900 },
+]) {
+  test(`footer ${viewport.width}px: link chính sách, hỗ trợ khách hàng, bản quyền; bấm link tới trang chính sách`, async ({
+    page,
+  }) => {
+    const meta = await readPolicyMeta(page)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await page.setViewportSize(viewport)
+    await page.goto('/')
+    await page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+
+    const footer = page.getByRole('contentinfo')
+    const policyLink = footer.getByRole('link', { name: landing.footer.policy, exact: true })
+    await expect(policyLink).toBeVisible()
+    await expect(policyLink).toHaveAttribute('href', POLICY_PATH)
+    await expect(footer.locator('[data-support-line]')).toBeVisible()
+    await expect(footer.locator('[data-support-line]')).toHaveText(expectedSupport(meta))
+    await expectSupportLinks(footer.locator('[data-support-line]'), meta)
+    await expect(footer.getByText(fillVars(landing.footer.copyright, { name: common.app.name }))).toBeVisible()
+    expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0)
+
+    // Focus nhìn thấy: vòng 2px (mint trên nền mực).
+    await policyLink.focus()
+    await expect(policyLink).toHaveCSS('outline-style', 'solid')
+    await expect(policyLink).toHaveCSS('outline-width', '2px')
+
+    await policyLink.click()
+    await expect(page).toHaveURL(new RegExp(`${POLICY_PATH}$`))
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(landing.policy.title)
+  })
+}
+
+test('trang chính sách mở khi chưa đăng nhập: một h1, các mục h2, hạn lưu theo meta, link về trang chủ', async ({
+  page,
+}) => {
+  const meta = await readPolicyMeta(page)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(POLICY_PATH)
+
+  await expect(page).toHaveURL(new RegExp(`${POLICY_PATH}$`))
+  await expect(page).toHaveTitle(fillVars(common.app.documentTitle, { page: landing.policy.pageTitle }))
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(landing.policy.title)
+  await expect(page.getByRole('heading', { level: 2 })).toHaveCount(6)
+
+  const main = page.getByRole('main')
+  await expect(
+    main.getByText(fillVars(landing.policy.retention.visit, { days: meta.gate_personal_data_retention_days })),
+  ).toBeVisible()
+  await expect(
+    main.getByText(fillVars(landing.policy.retention.photo, { hours: meta.gate_photo_unconfirmed_ttl_hours })),
+  ).toBeVisible()
+  await expect(main.locator('[data-support-line]')).toHaveText(expectedSupport(meta))
+
+  const back = page.getByRole('banner').getByRole('link', { name: common.backToLanding })
+  await expect(back).toHaveAttribute('href', '/')
+  await back.click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(landing.scene0.title)
+})
+
+test('trang chính sách khi GET /api/meta lỗi: vẫn hiện, câu hạn lưu không có số', async ({ page }) => {
+  await page.route('**/api/meta', (route) => route.abort())
+  await page.goto(POLICY_PATH)
+
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(landing.policy.title)
+  const main = page.getByRole('main')
+  await expect(main.getByText(landing.policy.retention.visitNoNumber)).toBeVisible()
+  await expect(main.getByText(landing.policy.retention.photoNoNumber)).toBeVisible()
+  await expect(main.locator('[data-support-line]')).toHaveText(
+    `${landing.footer.supportLabel}: ${landing.footer.supportFallback}`,
+  )
+})
+
+test('footer trên trang chính sách: nav về landing kèm neo, bấm Nhật ký tới cảnh nhật ký', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(POLICY_PATH)
+
+  const footerNav = page.getByRole('contentinfo').getByRole('navigation', { name: landing.nav.footerLabel })
+  await expect(footerNav.getByRole('link')).toHaveText([landing.nav.bai, landing.nav.quyTrinh, landing.nav.nhatKy])
+  for (const [name, href] of [
+    [landing.nav.bai, '/#bai'],
+    [landing.nav.quyTrinh, '/#quy-trinh'],
+    [landing.nav.nhatKy, '/#nhat-ky'],
+  ]) {
+    await expect(footerNav.getByRole('link', { name, exact: true })).toHaveAttribute('href', href)
+  }
+
+  await footerNav.getByRole('link', { name: landing.nav.nhatKy, exact: true }).click()
+  await expect(page).toHaveURL(/\/#nhat-ky$/)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(landing.scene0.title)
+  await expect(page.locator('#nhat-ky')).toBeInViewport()
+})
+
+test('trang chính sách luôn sáng dù thiết bị đã chọn theme tối', async ({ page }) => {
+  await page.context().addInitScript("window.localStorage.setItem('mis-theme', 'dark')")
+  await page.goto(POLICY_PATH)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(landing.policy.title)
+  await expectLightTheme(page)
+})
+
+test('trang chính sách ở 390px không cuộn ngang', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto(POLICY_PATH)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(landing.policy.title)
+  await page.evaluate('window.scrollTo(0, document.documentElement.scrollHeight)')
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0)
+})
+
+test('đã đăng nhập vẫn mở được trang chính sách, không bị chuyển tới màn đầu', async ({ page }) => {
+  const password = process.env.MIS_E2E_PASSWORD ?? ''
+  expect(password, 'e2e cần MIS_E2E_PASSWORD (env_file .envs/.local/.django)').not.toBe('')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/dang-nhap')
+  await page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true }).fill('e2e-dieu-do')
+  await page.getByLabel(`${common.login.password} ${common.form.required}`, { exact: true }).fill(password)
+  await page.getByRole('button', { name: common.login.submit, exact: true }).click()
+  await expect(page).not.toHaveURL(/\/dang-nhap/)
+
+  await page.goto(POLICY_PATH)
+  await expect(page).toHaveURL(new RegExp(`${POLICY_PATH}$`))
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(landing.policy.title)
 })

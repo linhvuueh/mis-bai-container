@@ -563,10 +563,11 @@ describe('chữ landing theo UX-DR70', () => {
     // Chữ hiển thị: mọi chuỗi của landing.json. Dòng nhật ký của cảnh 4–7 (`sceneN.log`: mốc giờ
     // "14/11" và số "42/42" là dữ liệu, không phải eyebrow) và màn thiết bị mô phỏng của cảnh 1–3
     // (`sceneN.device.values`: ngày dự kiến "15/11/2026" trên form) chỉ miễn luật eyebrow. Bộ đếm "00 / 07"
-    // aria-hidden không nằm trong file dịch.
+    // aria-hidden không nằm trong file dịch. Số hiệu văn bản pháp luật ở trang chính sách (`policy.basis`,
+    // "Nghị định 13/2023/NĐ-CP") và ngày cập nhật (`policy.updated`) cũng chỉ miễn luật eyebrow.
     const strings: { text: string; log: boolean }[] = []
     const collect = (value: unknown, path: string) => {
-      if (typeof value === 'string') strings.push({ text: value, log: /^scene\d\.(log\b|device\.values\b)/.test(path) })
+      if (typeof value === 'string') strings.push({ text: value, log: /^(scene\d\.(log\b|device\.values\b)|policy\.(basis|updated)\b)/.test(path) })
       else if (value && typeof value === 'object') {
         for (const [key, child] of Object.entries(value)) collect(child, path ? `${path}.${key}` : key)
       }

@@ -26,3 +26,12 @@ MIS_DEMO_PASSWORD=Demo-mat-khau-local-2026
 # Mở bản demo trên điện thoại cùng Wi-Fi: IP LAN của máy chạy Docker (xem bằng ipconfig),
 # phân cách bằng dấu phẩy. Điện thoại mở http://<IP>:5173. Để trống nếu chỉ dùng localhost.
 DJANGO_LAN_HOSTS=
+
+# Kênh "Hỗ trợ khách hàng" ở footer landing và trang "Chính sách dữ liệu cá nhân" (GET /api/meta).
+# Để trống cả hai thì màn chỉ ghi "liên hệ bộ phận Điều độ của cảng". Giá trị dưới đây là giả định
+# (email dùng tên miền dành riêng cho ví dụ, RFC 2606), không phải kênh thật của tổ chức nào.
+# MIS_SUPPORT_CONTACT_ASSUMED=yes (mặc định) thì màn ghi "(giả định)" sau số và email; đặt no
+# khi đã điền kênh thật.
+MIS_SUPPORT_PHONE=028 0000 0000
+MIS_SUPPORT_EMAIL=hotro@example.com
+MIS_SUPPORT_CONTACT_ASSUMED=yes

@@ -518,6 +518,13 @@ MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS = 24
 # `updated_at`) cũ hơn chừng này ngày thì `worker-tasks` xóa biển số, tên tài xế, seal
 # nhập và mọi ảnh gate (dòng lẫn file), theo giờ CSDL.
 MIS_GATE_PERSONAL_DATA_RETENTION_DAYS = 90
+# Kênh "Hỗ trợ khách hàng" ở footer landing và trang "Chính sách dữ liệu cá nhân" (SPA
+# đọc qua GET /api/meta, `support_*`). Biến rỗng hoặc không đặt thì None: màn chỉ ghi
+# "liên hệ bộ phận Điều độ của cảng". MIS_SUPPORT_CONTACT_ASSUMED bật (mặc định) thì màn
+# ghi "(giả định)" sau số và email: bản local dùng giá trị giả định, không phải kênh thật.
+MIS_SUPPORT_PHONE = env.str("MIS_SUPPORT_PHONE", default="").strip() or None
+MIS_SUPPORT_EMAIL = env.str("MIS_SUPPORT_EMAIL", default="").strip() or None
+MIS_SUPPORT_CONTACT_ASSUMED = env.bool("MIS_SUPPORT_CONTACT_ASSUMED", default=True)
 # File kết quả của việc nền (story 5.10 phần A; AD-21; mis/common/worker.py
 # `purge_task_files`): file trong kho riêng dưới `task-files/` của task đã kết thúc quá
 # chừng này ngày thì `worker-tasks` xóa (quy ước `result["file"]` ở

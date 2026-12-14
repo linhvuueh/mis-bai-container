@@ -5534,9 +5534,19 @@
             "title": "Cutoff Warning Hours",
             "type": "integer"
           },
+          "gate_personal_data_retention_days": {
+            "description": "Dữ liệu cá nhân của lượt xe (biển số, tên tài xế, seal nhập, ảnh) bị xóa sau chừng này ngày kể từ lúc xe ra cổng; xe chưa ra cổng thì từ lần cập nhật cuối của lượt (setting MIS_GATE_PERSONAL_DATA_RETENTION_DAYS).",
+            "title": "Gate Personal Data Retention Days",
+            "type": "integer"
+          },
           "gate_photo_max_bytes": {
             "description": "Dung lượng tối đa của một ảnh gate tải lên, byte (setting MIS_GATE_PHOTO_MAX_BYTES); quá thì 400 PHOTO_TOO_LARGE.",
             "title": "Gate Photo Max Bytes",
+            "type": "integer"
+          },
+          "gate_photo_unconfirmed_ttl_hours": {
+            "description": "Ảnh gate chưa xác nhận (chưa gắn vào gate-in) bị xóa sau chừng này giờ (setting MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS).",
+            "title": "Gate Photo Unconfirmed Ttl Hours",
             "type": "integer"
           },
           "import_max_bytes": {
@@ -5590,6 +5600,35 @@
             "title": "Session Idle Timeout Seconds",
             "type": "integer"
           },
+          "support_contact_assumed": {
+            "description": "Số và email hỗ trợ là giá trị giả định, màn ghi kèm \"(giả định)\" (setting MIS_SUPPORT_CONTACT_ASSUMED).",
+            "title": "Support Contact Assumed",
+            "type": "boolean"
+          },
+          "support_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Email hỗ trợ khách hàng (setting MIS_SUPPORT_EMAIL); null khi chưa đặt.",
+            "title": "Support Email"
+          },
+          "support_phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Số điện thoại hỗ trợ khách hàng (setting MIS_SUPPORT_PHONE); null khi chưa đặt.",
+            "title": "Support Phone"
+          },
           "transaction_max_days_ahead": {
             "description": "Ngày dự kiến của giao dịch cổng từ hôm nay tới hôm nay + chừng này ngày (giờ máy chủ, Asia/Ho_Chi_Minh; setting MIS_TRANSACTION_MAX_DAYS_AHEAD).",
             "title": "Transaction Max Days Ahead",
@@ -5610,7 +5649,12 @@
           "job_deadline_single_seconds",
           "job_deadline_reshuffle_seconds",
           "job_deadline_vessel_batch_seconds",
-          "gate_photo_max_bytes"
+          "gate_photo_max_bytes",
+          "gate_personal_data_retention_days",
+          "gate_photo_unconfirmed_ttl_hours",
+          "support_phone",
+          "support_email",
+          "support_contact_assumed"
         ],
         "title": "MetaOut",
         "type": "object"

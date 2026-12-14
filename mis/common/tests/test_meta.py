@@ -38,6 +38,11 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
         "job_deadline_reshuffle_seconds",
         "job_deadline_vessel_batch_seconds",
         "gate_photo_max_bytes",
+        "gate_personal_data_retention_days",
+        "gate_photo_unconfirmed_ttl_hours",
+        "support_phone",
+        "support_email",
+        "support_contact_assumed",
     }
     assert body["session_idle_timeout_seconds"] == 1800  # noqa: PLR2004
     assert body["session_expiry_warning_seconds"] == 120  # noqa: PLR2004
@@ -57,6 +62,15 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
     assert body["job_deadline_vessel_batch_seconds"] == 120  # noqa: PLR2004
     # Story 5.3 phần A: ảnh gate tối đa 10 MB.
     assert body["gate_photo_max_bytes"] == 10 * 1024 * 1024
+    # Trang "Chính sách dữ liệu cá nhân": dữ liệu cá nhân của lượt xe giữ 90 ngày, ảnh
+    # chưa xác nhận 24 giờ (story 5.10 phần A).
+    assert body["gate_personal_data_retention_days"] == 90  # noqa: PLR2004
+    assert body["gate_photo_unconfirmed_ttl_hours"] == 24  # noqa: PLR2004
+    # Kênh hỗ trợ đến từ env của máy chạy test (bản local có giá trị giả định): chỉ kiểm
+    # kiểu ở đây, giá trị kiểm ở test đặt setting bên dưới.
+    assert body["support_phone"] is None or isinstance(body["support_phone"], str)
+    assert body["support_email"] is None or isinstance(body["support_email"], str)
+    assert isinstance(body["support_contact_assumed"], bool)
 
     server_now = datetime.fromisoformat(body["server_now"])
     assert server_now.tzinfo is not None
@@ -84,6 +98,11 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     settings.MIS_JOB_DEADLINE_RESHUFFLE_SECONDS = 9
     settings.MIS_JOB_DEADLINE_VESSEL_BATCH_SECONDS = 300
     settings.MIS_GATE_PHOTO_MAX_BYTES = 4096
+    settings.MIS_GATE_PERSONAL_DATA_RETENTION_DAYS = 30
+    settings.MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS = 12
+    settings.MIS_SUPPORT_PHONE = "0900 000 000"
+    settings.MIS_SUPPORT_EMAIL = "hotro@example.com"
+    settings.MIS_SUPPORT_CONTACT_ASSUMED = False
 
     body = client.get(META_URL).json()
 
@@ -100,6 +119,24 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     assert body["job_deadline_reshuffle_seconds"] == 9  # noqa: PLR2004
     assert body["job_deadline_vessel_batch_seconds"] == 300  # noqa: PLR2004
     assert body["gate_photo_max_bytes"] == 4096  # noqa: PLR2004
+    assert body["gate_personal_data_retention_days"] == 30  # noqa: PLR2004
+    assert body["gate_photo_unconfirmed_ttl_hours"] == 12  # noqa: PLR2004
+    assert body["support_phone"] == "0900 000 000"
+    assert body["support_email"] == "hotro@example.com"
+    assert body["support_contact_assumed"] is False
+
+
+@pytest.mark.parametrize("blank", ["", "   ", None])
+def test_meta_blank_support_contact_is_null(client: Client, settings, blank):
+    """Biến hỗ trợ rỗng (hoặc chỉ có khoảng trắng): meta trả null, màn chỉ ghi "liên hệ
+    bộ phận Điều độ của cảng"."""
+    settings.MIS_SUPPORT_PHONE = blank
+    settings.MIS_SUPPORT_EMAIL = blank
+
+    body = client.get(META_URL).json()
+
+    assert body["support_phone"] is None
+    assert body["support_email"] is None
 
 
 def test_password_validators_are_only_the_min_length_shown_on_screen(settings):

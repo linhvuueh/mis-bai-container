@@ -9,9 +9,16 @@ import type { Page } from '@playwright/test'
 // Chữ mong đợi đọc từ file dịch, để test không chép chuỗi tiếng Việt.
 
 export const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
+  app: { name: string; documentTitle: string }
   skipToContent: string
   backToLanding: string
-  login: { entry: Record<'noi-bo' | 'khach-hang', { heading: string }> }
+  form: { required: string }
+  login: {
+    entry: Record<'noi-bo' | 'khach-hang', { heading: string }>
+    username: string
+    password: string
+    submit: string
+  }
 }
 export const landing = JSON.parse(readFileSync(new URL('../src/i18n/vi/landing.json', import.meta.url), 'utf8')) as {
   nav: {
@@ -52,6 +59,12 @@ export const landing = JSON.parse(readFileSync(new URL('../src/i18n/vi/landing.j
   scene6: { body: string; plan: { approved: string } }
   scene7: { step: string; title: string; body: string; logLabel: string }
   entry: { customer: { action: string }; staff: { action: string } }
+  footer: { policy: string; supportLabel: string; supportFallback: string; assumed: string; copyright: string }
+  policy: {
+    pageTitle: string
+    title: string
+    retention: { visit: string; visitNoNumber: string; photo: string; photoNoNumber: string }
+  }
 }
 
 export const SCENE_IDS = ['ix', 'quy-trinh', 'quy-trinh-2', 'quy-trinh-3', 'ha-bai', 'ha-bai-2', 'ha-bai-3', 'nhat-ky']
