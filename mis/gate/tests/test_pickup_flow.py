@@ -9,8 +9,11 @@ bắt đầu/hoàn thành từng lệnh đảo rồi lệnh lấy ra (`start_ord
 → gate-out G4 qua HTTP (story 5.8). Mỗi chuyển trạng thái được khẳng định ngay sau bước
 gây ra nó; không bước nào ghi thẳng trạng thái trung gian.
 
-Test thứ hai dựng nhánh F3(a): container bị giữ hải quan trong lúc lệnh lấy ra chờ chuỗi
-đảo, rồi được thông quan lại (đổi cờ qua API dữ kiện thật).
+Các test sau dựng nhánh F3(a): container bị giữ hải quan trong lúc lệnh lấy ra chờ chuỗi
+đảo, nên lệnh lấy ra bị giữ (`HELD`) khi áp dụng chuỗi, rồi được thông quan lại (đổi cờ
+qua API dữ kiện thật): lệnh lấy ra tự phát hành ngay trong lần đổi dữ kiện
+(`on_facts_changed` → `release_held_loads`, cùng cơ chế với lệnh `LOAD` bị giữ), dù
+chuỗi đảo đã xong hay còn bước chưa làm.
 
 Bãi, làn, cách đăng ký và duyệt như `test_gate_in_pickup.py` (24 block, RTG-01 phụ trách
 mọi block, 8 làn). Bất biến claim-lệnh (AD-6) kiểm sau mọi test.
@@ -23,6 +26,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from mis.audit.models import AuditEntry
 from mis.audit.models import OperationEvent
 from mis.common.errors import DomainError
 from mis.common.errors import ErrorCode
@@ -45,11 +49,15 @@ from mis.gate.tests.test_gate_out import out_body
 from mis.operations import services as operations_services
 from mis.operations.rules.work_order import CabinGuard
 from mis.operations.rules.work_order import OrderStatus
+from mis.operations.rules.work_order import ReasonCode
+from mis.operations.tests.orders import HELD_REASON
 from mis.operations.tests.orders import _operator_on
 from mis.operations.tests.orders import assert_claims_match_orders
 from mis.operations.tests.orders import complete
 from mis.operations.tests.orders import placed
 from mis.operations.tests.orders import start
+from mis.operations.tests.orders import suspend
+from mis.operations.tests.orders import unsuspend
 from mis.operations.tests.orders import view
 from mis.operations.tests.test_reshuffle_chain import chain
 from mis.operations.tests.test_reshuffle_chain import source_of
@@ -58,6 +66,7 @@ from mis.optimization.models import OptimizationJob
 if TYPE_CHECKING:
     from mis.containers.models import Container
     from mis.operations.models import WorkOrder
+    from mis.operations.services import WorkOrderView
 
 pytestmark = pytest.mark.django_db
 
@@ -287,30 +296,114 @@ def test_flow_customs_hold_during_reshuffle_wait_keeps_yard_out_held():
     held_after_chain()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "F3(a) retro Epic 5: lệnh YARD_OUT bị giữ (HELD) khi áp dụng chuỗi đảo vì "
-        "container hết đủ điều kiện giao không tự phát hành lại khi container đủ "
-        "điều kiện giao trở lại (on_facts_changed chỉ nhả lệnh LOAD; complete_pickup "
-        "chỉ xét lượt APPROVED; không bước quét nào nhả YARD_OUT)."
-    ),
-)
-def test_flow_customs_hold_during_reshuffle_wait_then_cleared():
-    # Bước dựng (G2 → giữ hải quan → áp dụng job → xong chuỗi đảo) được kiểm ở test
-    # `..._keeps_yard_out_held` (không xfail).
-    code, box, order = held_after_chain()
-
-    # Thông quan lại, rồi một vòng worker-realtime (các bước quét định kỳ): lệnh lấy ra
-    # phải được phát hành lại.
-    set_customs(box, "CLEARED")
-    result = cycle()
-    assert result.step_errors == 0
+def assert_released_by_system(order: WorkOrder) -> None:
+    """Lệnh lấy ra đã tự phát hành: `RELEASED`, lý do rỗng, đúng một nhật ký
+    `WORK_ORDER_RELEASE` của lệnh, tác nhân SYSTEM."""
     order.refresh_from_db()
     assert order.status == "RELEASED", order.blocked_reason
     assert order.blocked_reason == {}
+    [release] = AuditEntry.objects.filter(
+        action="WORK_ORDER_RELEASE",
+        object_type="WorkOrder",
+        object_id=order.pk,
+    )
+    assert release.actor_kind == "SYSTEM"
+
+
+def held_with_chain_pending() -> tuple[
+    str,
+    Container,
+    Container,
+    WorkOrder,
+    WorkOrderView,
+]:
+    """G2 → GATE đổi hải quan `NOT_CLEARED` → áp dụng job: lệnh lấy ra
+    `PLANNING`/`HELD`, bước đảo duy nhất `RELEASED` chưa làm. Trả (mã lượt, container,
+    container đè, lệnh lấy ra, bước đảo)."""
+    code, box, above, order = buried_pickup_gated_in()
+    set_customs(box, "NOT_CLEARED")
+    apply_reshuffle_job(code, order)
+    order.refresh_from_db()
+    assert order.status == "PLANNING"
+    assert order.blocked_reason.get("code") == "HELD", order.blocked_reason
+    [step] = chain(view(order.pk))
+    assert step.status is RELEASED
+    return code, box, above, order, step
+
+
+def test_flow_customs_hold_during_reshuffle_wait_then_cleared():
+    # Bước dựng (G2 → giữ hải quan → áp dụng job → xong chuỗi đảo) được kiểm ở test
+    # `..._keeps_yard_out_held`.
+    code, box, order = held_after_chain()
+
+    # Thông quan lại: lệnh lấy ra tự phát hành ngay trong lần đổi dữ kiện.
+    set_customs(box, "CLEARED")
+    assert_released_by_system(order)
+
+    # Một vòng worker-realtime sau đó không ghi lại lệnh, không phát hành lần nữa.
+    version = order.version
+    result = cycle()
+    assert result.step_errors == 0
+    assert_released_by_system(order)
+    assert order.version == version
 
     # Lệnh lấy ra làm xong được, xe ra cổng.
+    finish_yard_out(order, box)
+    gate_out_departs(code, box, order)
+
+
+def test_flow_customs_cleared_again_before_the_reshuffle_chain_runs():
+    """CLEARED_CHAIN_PENDING: thông quan lại khi chuỗi đảo còn bước chưa làm. Lệnh lấy
+    ra phát hành (container đang được chuỗi cùng gốc lấy đi không tính là đè), nhưng
+    bắt đầu trước khi chuỗi xong bị `ORDER_WAITING`; không job `RESHUFFLE` mới."""
+    code, box, above, order, step = held_with_chain_pending()
+    jobs = OptimizationJob.objects.filter(kind="RESHUFFLE").count()
+
+    set_customs(box, "CLEARED")
+
+    assert_released_by_system(order)
+    assert OptimizationJob.objects.filter(kind="RESHUFFLE").count() == jobs
+    assert cycle().step_errors == 0
+    assert_released_by_system(order)
+    assert OptimizationJob.objects.filter(kind="RESHUFFLE").count() == jobs
+    assert source_of(above) == ABOVE
+    assert_claims_match_orders()
+    error = refused_as_waiting(order.pk)
+    assert step.code in error.message
+
+    run_chain(order, above)
+    assert view(order.pk).status is RELEASED
+    finish_yard_out(order, box)
+    gate_out_departs(code, box, order)
+
+
+def test_flow_customs_cleared_while_the_chain_step_is_suspended():
+    """Bước đảo bị tạm dừng trong lúc lệnh lấy ra `HELD`: thông quan lại chưa phát hành
+    được (bước trên còn tạm dừng), lệnh giữ nguyên `HELD` và quét lặp không ghi gì; gỡ
+    tạm dừng bước đảo thì lần quét sau phát hành, xe đi hết luồng."""
+    code, box, above, order, step = held_with_chain_pending()
+    assert suspend([step.id], HELD_REASON) == (step.id,)
+    version = order.version
+
+    set_customs(box, "CLEARED")
+
+    audit = AuditEntry.objects.count()
+    for _ in range(2):
+        assert operations_services.sweep_held_loads() == 0
+    order.refresh_from_db()
+    assert order.status == "PLANNING"
+    assert order.blocked_reason.get("code") == "HELD", order.blocked_reason
+    assert order.version == version
+    assert AuditEntry.objects.count() == audit
+
+    # Gỡ tạm dừng không tự phát hành lệnh lấy ra; lần quét sau làm.
+    unsuspend(step.id, ReasonCode.HELD, step.id)
+    assert view(step.id).status is RELEASED
+    order.refresh_from_db()
+    assert order.status == "PLANNING"
+    assert operations_services.sweep_held_loads() == 1
+    assert_released_by_system(order)
+
+    run_chain(order, above)
     finish_yard_out(order, box)
     gate_out_departs(code, box, order)

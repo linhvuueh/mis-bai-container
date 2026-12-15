@@ -109,7 +109,10 @@ và chuyển lệnh, kế hoạch sang `PENDING_APPROVAL`; `list_vessel_plans`,
 
 Lệnh xếp tàu bị giữ tự phát hành (story 6.5 phần A): lõi `release_held_loads` gắn lệnh
 `LOAD` vào claim nguồn khi container đã trong bãi, cập nhật lý do giữ và phát hành khi
-hết vướng (lệnh không thuộc kế hoạch, hoặc kế hoạch `APPROVED`). Ba chỗ gọi:
+hết vướng (lệnh không thuộc kế hoạch, hoặc kế hoạch `APPROVED`); lệnh `YARD_OUT` chưa
+phát hành (`PLANNING`/`PENDING_APPROVAL`) bị giữ (`HELD`) cũng tự phát hành theo cùng
+đường (retro Epic 5 F3(a)), còn lệnh đã `SUSPENDED` vì `HELD` thì không tự gỡ tạm dừng.
+Ba chỗ gọi:
 `on_facts_changed` (G5/G6, sửa tồn bãi), `complete_core` khi container vừa vào bãi
 (`YARD_IN`/`DISCHARGE`), và bước quét `sweep_held_loads` của `worker-realtime`. Gate-in
 được cho container có lệnh `LOAD` chưa phát hành mà chưa vào bãi; cabin hoàn thành lệnh
@@ -914,7 +917,8 @@ class FactsReaction:
     (HC_VIOLATION của `yard.revalidate`), và điều kiện của lượt đọc **sau** khi kiểm
     lại (`containers.services.panel_facts`: "Bị giữ" kèm lý do, đủ điều kiện
     xếp/giao, cảnh báo đang mở). Gate trả `facts` làm phản hồi. `orders_released`: id
-    các lệnh `LOAD` bị giữ vừa được phát hành (`release_held_loads`, story 6.5)."""
+    các lệnh `LOAD`/`YARD_OUT` bị giữ vừa được phát hành (`release_held_loads`, story
+    6.5; retro Epic 5 F3(a))."""
 
     alerts_opened: tuple[AlertKind, ...]
     alerts_resolved: tuple[AlertKind, ...]
@@ -961,11 +965,13 @@ def on_facts_changed(container_id: int) -> FactsReaction:
        story 4.2 phần B): lệnh giữ claim đó bị tạm dừng với mã HC tương ứng
        (`suspend_core`, tác nhân SYSTEM, khóa NOWAIT). Hết vi phạm thì không tự gỡ.
     3. Đọc điều kiện của lượt sau bước 1 (`MIS_MAX_VGM_KG`).
-    4. Lệnh `LOAD` bị giữ của lượt (story 6.5 phần A): `release_held_loads(container,
-       best_effort=True)` gắn lệnh vào claim nguồn khi container đã trong bãi, cập nhật
-       lý do giữ, phát hành khi hết vướng (lệnh không thuộc kế hoạch, hoặc kế hoạch
-       `APPROVED`). Dòng lệnh bận hay một lệnh bị từ chối thì bỏ qua lệnh đó (quét định
-       kỳ của `worker-realtime` làm sau); thao tác gốc không hỏng vì bước này.
+    4. Lệnh `LOAD` và `YARD_OUT` chưa phát hành (`PLANNING`/`PENDING_APPROVAL`) bị giữ
+       của lượt (story 6.5 phần A; retro Epic 5 F3(a); lệnh đã `SUSPENDED` vì `HELD`
+       không tự gỡ): `release_held_loads(container, best_effort=True)` gắn lệnh `LOAD`
+       vào claim nguồn khi container đã trong bãi, cập nhật lý do giữ, phát hành khi hết
+       vướng (lệnh không thuộc kế hoạch, hoặc kế hoạch `APPROVED`). Dòng lệnh bận hay
+       một lệnh bị từ chối thì bỏ qua lệnh đó (quét định kỳ của `worker-realtime` làm
+       sau); thao tác gốc không hỏng vì bước này.
     Epic sau gắn thêm phản ứng ở đây mà không đổi chữ ký.
     """
     require_transaction()
@@ -2860,7 +2866,8 @@ def release_order(actor: Actor, order_id: int, version: int) -> OrderOutcome:
 
 
 # ---------------------------------------------------------------------------
-# Lệnh xếp tàu bị giữ tự phát hành (FR-12, AD-9, AD-28; story 6.5 phần A).
+# Lệnh xếp tàu bị giữ tự phát hành (FR-12, AD-9, AD-28; story 6.5 phần A), cả lệnh
+# `YARD_OUT` bị giữ (retro Epic 5 F3(a)).
 # ---------------------------------------------------------------------------
 
 
@@ -2871,15 +2878,24 @@ SERIALIZATION_FAILURE = "40001"
 # serialization_failure.
 SKIPPABLE_SQLSTATES = RETRYABLE_SQLSTATES | {SERIALIZATION_FAILURE}
 
+# Loại lệnh lấy container đi mà lệnh bị giữ (`HELD`) tự phát hành khi hết vướng: `LOAD`
+# (story 6.5 phần A) và `YARD_OUT` (xe lấy hàng hay Điều độ tạo; retro Epic 5 F3(a)).
+# Phần riêng của `LOAD` (gắn claim nguồn, kế hoạch tàu, `NOT_IN_YARD`) chỉ cho `LOAD`.
+HELD_RELEASE_KINDS: tuple[str, ...] = (
+    order_rules.OrderKind.LOAD.value,
+    order_rules.OrderKind.YARD_OUT.value,
+)
+
 
 def _unreleased_loads(container_id: int) -> list[WorkOrder]:
-    """Lệnh `LOAD` chưa phát hành (`PLANNING`/`PENDING_APPROVAL`) của lượt, id tăng,
-    trừ dòng của kế hoạch thay thế đang mở (story 6.6: chưa gắn claim nguồn tới lúc
-    duyệt). Đọc không khóa."""
+    """Lệnh `LOAD`/`YARD_OUT` chưa phát hành (`PLANNING`/`PENDING_APPROVAL`) của lượt,
+    id tăng, trừ dòng của kế hoạch thay thế đang mở (story 6.6: chưa gắn claim nguồn
+    tới lúc duyệt; lệnh `YARD_OUT` không thuộc kế hoạch nên không bị lọc). Đọc không
+    khóa."""
     return list(
         WorkOrder.objects.filter(
             container_id=container_id,
-            kind=order_rules.OrderKind.LOAD.value,
+            kind__in=HELD_RELEASE_KINDS,
             status__in=[status.value for status in order_rules.UNRELEASED],
         )
         .filter(_outside_open_replacements())
@@ -2888,11 +2904,11 @@ def _unreleased_loads(container_id: int) -> list[WorkOrder]:
 
 
 def _is_held_load_candidate(order: WorkOrder) -> bool:
-    """Ứng viên phát hành của `release_held_loads`: lệnh `LOAD` chưa phát hành
-    (`PLANNING`/`PENDING_APPROVAL`) mà `blocked_reason` mã `HELD`. Lý do rỗng không
-    phải ứng viên (lệnh chờ người phát hành, vd. Điều độ tạo tay); bị chặn vì mã khác
-    (HC, `CASCADE`, `BURIED`) thì có đường gỡ riêng."""
-    if order.kind != order_rules.OrderKind.LOAD.value:
+    """Ứng viên phát hành của `release_held_loads`: lệnh `LOAD` hay `YARD_OUT` chưa
+    phát hành (`PLANNING`/`PENDING_APPROVAL`) mà `blocked_reason` mã `HELD`. Lý do rỗng
+    không phải ứng viên (lệnh chờ người phát hành, vd. Điều độ tạo tay); mã khác (HC,
+    `CASCADE`, `BURIED`) cũng không. Gỡ `CASCADE` không tự phát hành lệnh."""
+    if order.kind not in HELD_RELEASE_KINDS:
         return False
     if order_rules.OrderStatus(order.status) not in order_rules.UNRELEASED:
         return False
@@ -2927,23 +2943,34 @@ def _attach_load(actor: Actor, order: WorkOrder) -> None:
 
 
 def _release_held_load(order_id: int) -> bool:
-    """Một lệnh `LOAD` chưa phát hành của `release_held_loads` (đang trong savepoint của
-    bên gọi). Trả True khi lệnh vừa được phát hành."""
+    """Một lệnh `LOAD`/`YARD_OUT` chưa phát hành của `release_held_loads` (đang trong
+    savepoint của bên gọi). Trả True khi lệnh vừa được phát hành.
+
+    Lệnh `YARD_OUT` mà lý do tính được là `CASCADE` (bước đảo phục vụ nó đang tạm dừng)
+    thì không ghi gì, giữ `HELD` để lần quét sau thử lại: gỡ `CASCADE` chỉ xóa
+    `blocked_reason`, không phát hành lệnh, nên ghi đè `HELD` là lệnh hết làm ứng viên
+    và kẹt. Lệnh `LOAD` vẫn ghi `CASCADE` như mọi lý do khác."""
     order = _lock_orders_nowait([order_id]).get(order_id)
-    if order is None:
-        return False
     if (
-        order.kind != order_rules.OrderKind.LOAD.value
+        order is None
+        or order.kind not in HELD_RELEASE_KINDS
         or order_rules.OrderStatus(order.status) not in order_rules.UNRELEASED
     ):
         return False
-    _attach_load(SYSTEM, order)
+    if order.kind == order_rules.OrderKind.LOAD.value:
+        _attach_load(SYSTEM, order)
     if not _is_held_load_candidate(order):
         return False
     blocked = _release_blocker(order)
     allowed = _plan_allows_release(order)
     if blocked is None and allowed:
         return release_core(SYSTEM, order.pk, order.version).released
+    if (
+        order.kind == order_rules.OrderKind.YARD_OUT.value
+        and blocked is not None
+        and blocked.code is order_rules.ReasonCode.CASCADE
+    ):
+        return False
     wanted = order_rules.blocked_to_json(blocked)
     if wanted == dict(order.blocked_reason or {}):
         return False
@@ -2972,29 +2999,35 @@ def _release_held_load(order_id: int) -> bool:
 
 
 def release_held_loads(container_id: int, *, best_effort: bool) -> tuple[int, ...]:
-    """Lệnh `LOAD` chưa phát hành của lượt `container_id` gắn vào claim nguồn, lệnh bị
-    giữ tự phát hành khi hết vướng (hàm lõi; `on_facts_changed`, `complete_core` khi
-    container vừa vào bãi, quét định kỳ `sweep_held_loads`). Bên gọi đã khóa block của
-    claim và dòng Container. Trả id các lệnh vừa phát hành.
+    """Lệnh `LOAD` chưa phát hành của lượt `container_id` gắn vào claim nguồn, lệnh
+    `LOAD` và `YARD_OUT` bị giữ tự phát hành khi hết vướng (hàm lõi; `on_facts_changed`,
+    `complete_core` khi container vừa vào bãi, quét định kỳ `sweep_held_loads`). Bên
+    gọi đã khóa block của claim và dòng Container. Trả id các lệnh vừa phát hành. Tên
+    giữ từ story 6.5; `YARD_OUT` thêm ở retro Epic 5 F3(a) (xe lấy hàng chờ chuỗi đảo
+    mà container bị giữ rồi đủ điều kiện giao trở lại).
 
-    Từng lệnh `LOAD` `PLANNING`/`PENDING_APPROVAL` của lượt, theo id tăng, mỗi lệnh
-    một savepoint:
+    Từng lệnh `LOAD`/`YARD_OUT` `PLANNING`/`PENDING_APPROVAL` của lượt, theo id tăng,
+    mỗi lệnh một savepoint:
     1. khóa dòng lệnh `FOR UPDATE NOWAIT` (`_lock_orders_nowait`: bên gọi đã giữ
        block và Container, lệnh có id chỉ biết sau khi kiểm; AD-28 bước 1c), đọc lại;
-    2. gắn vào claim nguồn, với mọi lý do bị chặn (`_attach_load`): container `IN_YARD`
-       mà claim chưa mang dấu rời của lệnh này thì `yard.mark_leaving`, lệnh giữ chỗ
-       phía trên mất chỗ tựa bị tạm dừng `HC_2`;
+    2. chỉ lệnh `LOAD`: gắn vào claim nguồn, với mọi lý do bị chặn (`_attach_load`):
+       container `IN_YARD` mà claim chưa mang dấu rời của lệnh này thì
+       `yard.mark_leaving`, lệnh giữ chỗ phía trên mất chỗ tựa bị tạm dừng `HC_2`
+       (`YARD_OUT` đã đánh dấu rời lúc tạo);
     3. chỉ lệnh mang `blocked_reason` mã `HELD` đi tiếp (lý do rỗng: lệnh chờ người
-       phát hành; mã khác có đường gỡ riêng). Kiểm phát hành chỉ đọc
-       (`_release_blocker`). Đạt, và lệnh không thuộc kế hoạch hoặc kế hoạch `APPROVED`
-       (không khóa VesselPlan): `release_core(SYSTEM)` (RTG theo block nguồn, nhật ký
-       `WORK_ORDER_RELEASE`);
+       phát hành; mã khác không xét ở đây, và gỡ `CASCADE` chỉ xóa lý do chứ không tự
+       phát hành lệnh). Kiểm phát hành chỉ đọc
+       (`_release_blocker`: `LOAD` cần đủ điều kiện xếp, `YARD_OUT` đủ điều kiện giao).
+       Đạt, và lệnh không thuộc kế hoạch hoặc kế hoạch `APPROVED` (không khóa
+       VesselPlan; `YARD_OUT` không thuộc kế hoạch): `release_core(SYSTEM)` (RTG theo
+       block nguồn, nhật ký `WORK_ORDER_RELEASE`);
     4. không phát hành mà lý do tính được khác `blocked_reason` đang lưu: ghi lý do
        mới, `version` + 1, nhật ký `WORK_ORDER_BLOCK` (`WORK_ORDER_UNBLOCK` khi lý do
        mới rỗng: hết vướng nhưng kế hoạch chưa duyệt), tác nhân SYSTEM. Lý do mới là
        `BURIED` và kế hoạch cho phát hành thì yêu cầu chuỗi đảo chuyển như
        `release_core`. Lý do không đổi thì không ghi gì: quét lặp lại không sinh nhật
-       ký, không tăng `version`.
+       ký, không tăng `version`. Riêng `YARD_OUT` mà lý do mới là `CASCADE` (bước đảo
+       phục vụ nó đang tạm dừng): không ghi, giữ `HELD` để lần quét sau thử lại.
     `best_effort`: `DomainError`, hay lỗi CSDL thử lại được (khóa bận 55P03, deadlock
     40P01, serialization 40001) thì cuộn savepoint của lệnh đó, ghi log mức info (mã
     lệnh, mã lỗi) và đi tiếp (lần quét sau làm); không thì lỗi đi lên bên gọi."""
@@ -3009,7 +3042,7 @@ def release_held_loads(container_id: int, *, best_effort: bool) -> tuple[int, ..
             if not best_effort:
                 raise
             logger.info(
-                "Bỏ qua lệnh xếp %s (lỗi %s), để lần quét sau.",
+                "Bỏ qua lệnh bị giữ %s (lỗi %s), để lần quét sau.",
                 order.code,
                 error.code,
             )
@@ -3018,7 +3051,7 @@ def release_held_loads(container_id: int, *, best_effort: bool) -> tuple[int, ..
             if not best_effort or state not in SKIPPABLE_SQLSTATES:
                 raise
             logger.info(
-                "Bỏ qua lệnh xếp %s (SQLSTATE %s), để lần quét sau.",
+                "Bỏ qua lệnh bị giữ %s (SQLSTATE %s), để lần quét sau.",
                 order.code,
                 state,
             )
@@ -3027,31 +3060,37 @@ def release_held_loads(container_id: int, *, best_effort: bool) -> tuple[int, ..
 
 def held_load_container_ids() -> list[int]:
     """Lượt cần quét định kỳ (`sweep_held_loads`; chỉ đọc, không khóa), id tăng: có
-    lệnh `LOAD` chưa phát hành mà
-    - container đang nằm trong bãi (claim `OCCUPIED`) mà claim chưa mang dấu rời của
-      lệnh (cần gắn vào claim nguồn), hoặc
-    - lệnh mang `HELD` và không thuộc kế hoạch hoặc kế hoạch `APPROVED`, hoặc
-    - lệnh mang `HELD` kèm `NOT_IN_YARD` mà container nay đã nằm trong bãi.
+    lệnh `LOAD` hay `YARD_OUT` chưa phát hành mà
+    - (chỉ `LOAD`) container đang nằm trong bãi (claim `OCCUPIED`) mà claim chưa mang
+      dấu rời của lệnh (cần gắn vào claim nguồn), hoặc
+    - lệnh mang `HELD` và không thuộc kế hoạch (mọi lệnh `YARD_OUT`) hoặc kế hoạch
+      `APPROVED`, hoặc
+    - lệnh `LOAD` mang `HELD` kèm `NOT_IN_YARD` mà container nay đã nằm trong bãi.
     Dòng của kế hoạch thay thế đang mở không tính (story 6.6)."""
     rows = list(
         WorkOrder.objects.filter(
-            kind=order_rules.OrderKind.LOAD.value,
+            kind__in=HELD_RELEASE_KINDS,
             status__in=[status.value for status in order_rules.UNRELEASED],
         )
         .filter(_outside_open_replacements())
         .values_list(
             "pk",
+            "kind",
             "container_id",
             "vessel_plan_id",
             "vessel_plan__status",
             "blocked_reason",
         ),
     )
-    leaving = yard_services.leaving_orders({row[1] for row in rows})
+    leaving = yard_services.leaving_orders({row[2] for row in rows})
     wanted: set[int] = set()
-    for order_id, container_id, plan_id, plan_status, blocked_json in rows:
+    for order_id, kind, container_id, plan_id, plan_status, blocked_json in rows:
         in_yard = container_id in leaving
-        if in_yard and leaving[container_id] != order_id:
+        if (
+            kind == order_rules.OrderKind.LOAD.value
+            and in_yard
+            and leaving[container_id] != order_id
+        ):
             wanted.add(container_id)
             continue
         blocked = order_rules.blocked_from_json(blocked_json)
@@ -3069,15 +3108,15 @@ def held_load_container_ids() -> list[int]:
 @entrypoint
 def release_held_loads_of(container_id: int) -> tuple[int, ...]:
     """Một lượt của bước quét (`sweep_held_loads`), transaction riêng: khóa các lệnh
-    `LOAD` chưa phát hành của lượt (`FOR UPDATE SKIP LOCKED`, id tăng; không khóa được
-    lệnh nào thì để lượt quét sau), rồi block của claim và dòng Container
+    `LOAD`/`YARD_OUT` chưa phát hành của lượt (`FOR UPDATE SKIP LOCKED`, id tăng; không
+    khóa được lệnh nào thì để lượt quét sau), rồi block của claim và dòng Container
     (`yard.lock_container_claim_blocks`, thứ tự AD-28), rồi `release_held_loads(...,
     best_effort=True)`. Trả id các lệnh vừa phát hành."""
     locked = list(
         WorkOrder.objects.select_for_update(skip_locked=True)
         .filter(
             container_id=container_id,
-            kind=order_rules.OrderKind.LOAD.value,
+            kind__in=HELD_RELEASE_KINDS,
             status__in=[status.value for status in order_rules.UNRELEASED],
         )
         .filter(_outside_open_replacements())
@@ -3108,13 +3147,13 @@ def sweep_held_loads() -> int:
             released += len(release_held_loads_of(container_id))
         except DomainError as error:
             logger.info(
-                "Quét lệnh xếp: bỏ qua lượt %s (lỗi %s), để lần quét sau.",
+                "Quét lệnh bị giữ: bỏ qua lượt %s (lỗi %s), để lần quét sau.",
                 container_id,
                 error.code,
             )
         except Exception:
             logger.exception(
-                "Quét lệnh xếp: lượt %s lỗi, đi tiếp lượt sau.",
+                "Quét lệnh bị giữ: lượt %s lỗi, đi tiếp lượt sau.",
                 container_id,
             )
     return released

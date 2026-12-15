@@ -7,7 +7,9 @@ theo dữ kiện; tạo lệnh `YARD_IN` cho container có lệnh `LOAD` chưa p
 `NOT_CLEARED`); quét định kỳ phát hành và chạy lại không ghi gì; dòng lệnh bận bị bỏ
 qua mà thao tác gốc vẫn commit; cabin hoàn thành lệnh `LOAD` (`DEPARTED`/`VESSEL`,
 `REMOVE`, cuộn lại khi lỗi); `load_order` ở API chi tiết container; lệnh `LOAD` tự
-phát hành sắp cut-off đứng đầu cabin.
+phát hành sắp cut-off đứng đầu cabin. Lệnh `YARD_OUT` bị giữ dùng cùng cơ chế (retro
+Epic 5 F3(a)): còn bị giữ chỉ ghi lý do đổi, quét bắt kịp và phát hành, lệnh không mang
+`HELD` không phải ứng viên.
 
 Bãi có 24 block mặc định ghi thẳng bằng ORM; RTG-05 phụ trách F5 (block xuất). Kế
 hoạch dựng bằng các hàm lõi của import danh sách xếp (`tests/plans.py`). Giờ máy chủ
@@ -55,6 +57,8 @@ from mis.operations.models import VesselPlan
 from mis.operations.models import WorkOrder
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderOrigin
+from mis.operations.rules.work_order import Reason
+from mis.operations.rules.work_order import ReasonCode
 from mis.operations.rules.work_order import TargetSource
 from mis.operations.rules.work_order import cascade
 from mis.operations.tests.helpers import client_for
@@ -718,6 +722,150 @@ def test_the_sweep_takes_at_most_a_batch_of_containers(
     assert load_of(second).status == "PENDING_APPROVAL"
     assert services.sweep_held_loads() == 1
     assert load_of(second).status == "RELEASED"
+
+
+# ---------------------------------------------------------------------------
+# Lệnh YARD_OUT bị giữ (retro Epic 5 F3(a)): cùng cơ chế với lệnh LOAD.
+# ---------------------------------------------------------------------------
+
+
+def yard_out_of(box: Container) -> WorkOrder:
+    return WorkOrder.objects.get(container=box, kind="YARD_OUT")
+
+
+def held_yard_out(dispatcher: Actor, serial: int) -> tuple[Container, WorkOrder]:
+    """Lệnh `YARD_OUT` của Điều độ cho container chưa thông quan ở F5 kèm cảnh báo sai
+    seal đang mở; lần kiểm phát hành của Điều độ bị giữ (`HELD`: hải quan, cảnh báo)."""
+    box = placed(serial, f"F5-{serial}-1-1", customs_status="NOT_CLEARED")
+    box.alerts.create(kind="SEAL_MISMATCH", detail="Lệch seal.", data={})
+    created = create(dispatcher, box, None, OrderKind.YARD_OUT).order
+    assert not services.release_order(dispatcher, created.id, created.version).released
+    order = yard_out_of(box)
+    assert order.status == "PLANNING"
+    assert held_codes(order) == ["NOT_CLEARED", "OPEN_ALERT"]
+    return box, order
+
+
+def test_io_a_held_yard_out_that_stays_held_only_records_a_changed_reason(
+    rtg,
+    dispatcher,
+):
+    """STILL_HELD: thông quan nhưng còn cảnh báo mở: không phát hành, lý do giữ ghi lại
+    một lần (nhật ký `SYSTEM`); quét lặp không ghi gì."""
+    box, order = held_yard_out(dispatcher, 41)
+    version = order.version
+
+    clear_customs(dispatcher, box)
+
+    order.refresh_from_db()
+    assert order.status == "PLANNING"
+    assert held_codes(order) == ["OPEN_ALERT"]
+    assert order.version == version + 1
+    assert entries("WORK_ORDER_BLOCK", order)[-1].actor_kind == "SYSTEM"
+    assert not entries("WORK_ORDER_RELEASE", order)
+    audit = AuditEntry.objects.count()
+    assert services.held_load_container_ids() == [box.pk]
+    assert services.sweep_held_loads() == 0
+    assert services.sweep_held_loads() == 0
+    order.refresh_from_db()
+    assert order.version == version + 1
+    assert AuditEntry.objects.count() == audit
+
+
+def test_io_the_sweep_catches_up_on_a_held_yard_out(rtg, dispatcher):
+    """SWEEP_CATCHES_UP: container đã đủ điều kiện giao mà không qua phản ứng (vd. lần
+    đổi dữ kiện bỏ qua vì dòng lệnh bận): quét phát hành lệnh `YARD_OUT`; lần quét sau
+    không ghi gì."""
+    box, order = held_yard_out(dispatcher, 42)
+    Container.objects.filter(pk=box.pk).update(customs_status="CLEARED")
+    box.alerts.all().delete()
+
+    assert services.held_load_container_ids() == [box.pk]
+    assert services.sweep_held_loads() == 1
+
+    order.refresh_from_db()
+    assert order.status == "RELEASED"
+    assert order.blocked_reason == {}
+    assert order.rtg_id == rtg.pk
+    [release] = entries("WORK_ORDER_RELEASE", order)
+    assert release.actor_kind == "SYSTEM"
+    assert leaving_of(box) == order.pk
+    audit = AuditEntry.objects.count()
+    assert services.held_load_container_ids() == []
+    assert services.sweep_held_loads() == 0
+    assert AuditEntry.objects.count() == audit
+
+
+def test_customs_clearance_on_a_buried_held_yard_out_requests_a_reshuffle(
+    rtg,
+    dispatcher,
+):
+    """Hết `HELD` mà container bị đè thật: lý do sang `BURIED` (nhật ký `SYSTEM`), yêu
+    cầu chuỗi đảo chuyển, lệnh chưa phát hành."""
+    box = placed(44, "F5-44-1-1", customs_status="NOT_CLEARED")
+    top = placed(45, "F5-44-1-2")
+    created = create(dispatcher, box, None, OrderKind.YARD_OUT).order
+    assert not services.release_order(dispatcher, created.id, created.version).released
+    order = yard_out_of(box)
+    assert held_codes(order) == ["NOT_CLEARED"]
+    assert order.current_job_id is None
+
+    clear_customs(dispatcher, box)
+
+    order.refresh_from_db()
+    assert order.status == "PLANNING"
+    assert order.blocked_reason["code"] == "BURIED"
+    assert order.current_job_id is not None
+    job = OptimizationJob.objects.get(pk=order.current_job_id)
+    assert (job.kind, job.subject_kind, job.subject_id) == (
+        "RESHUFFLE",
+        "ORDER",
+        order.pk,
+    )
+    assert [entry["container_number"] for entry in job.payload["request"]["place"]] == [
+        top.number,
+    ]
+    assert entries("WORK_ORDER_BLOCK", order)[-1].actor_kind == "SYSTEM"
+
+
+@pytest.mark.parametrize("buried", [False, True], ids=["empty", "buried"])
+def test_io_a_yard_out_without_a_held_reason_is_never_auto_released(
+    rtg,
+    dispatcher,
+    buried,
+):
+    """NON_HELD_YARD_OUT: lệnh `YARD_OUT` `PLANNING` lý do rỗng (chờ Điều độ phát hành)
+    hay `BURIED` không phải ứng viên: thông quan rồi quét vẫn không phát hành, không
+    ghi gì, không vào danh sách quét."""
+    box = placed(43, "F5-43-1-1", customs_status="NOT_CLEARED")
+    create(dispatcher, box, None, OrderKind.YARD_OUT)
+    order = yard_out_of(box)
+    assert (order.status, order.blocked_reason) == ("PLANNING", {})
+    if buried:
+        reason = Reason(
+            code=ReasonCode.BURIED,
+            params={"above": ["F5-43-1-2"]},
+            root=order.pk,
+        ).to_json()
+        WorkOrder.objects.filter(pk=order.pk).update(blocked_reason=reason)
+        order.refresh_from_db()
+    blocked = order.blocked_reason
+    version = order.version
+    audit = list(
+        AuditEntry.objects.filter(object_type="WorkOrder", object_id=order.pk),
+    )
+
+    clear_customs(dispatcher, box)
+    assert services.held_load_container_ids() == []
+    assert services.sweep_held_loads() == 0
+
+    order.refresh_from_db()
+    assert (order.status, order.blocked_reason) == ("PLANNING", blocked)
+    assert order.version == version
+    assert (
+        list(AuditEntry.objects.filter(object_type="WorkOrder", object_id=order.pk))
+        == audit
+    )
 
 
 # ---------------------------------------------------------------------------
