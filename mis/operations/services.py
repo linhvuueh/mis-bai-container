@@ -2224,9 +2224,12 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
     1. khóa block của mọi claim của container và block của ô đích, rồi dòng Container
        (`yard.lock_container_claim_blocks`; lệnh mới chưa ai thấy nên không cần khóa);
        không có container thì 404; container đã có lệnh đang hoạt động (`ACTIVE`) thì
-       409 `CONTAINER_HAS_ORDER` nêu mã lệnh đó. Ngoại lệ (story 6.5 phần A): tạo
-       `YARD_IN`/`DISCHARGE` cho container chưa `IN_YARD` thì bỏ qua lệnh `LOAD` chưa
-       phát hành (`PLANNING`/`PENDING_APPROVAL`, bị giữ chờ container vào bãi);
+       409 `CONTAINER_HAS_ORDER` nêu mã lệnh đó. Dòng của kế hoạch thay thế đang mở
+       không tính (`_outside_open_replacements`): lệnh cũ của nó còn hoạt động thì tự
+       chặn, đã xong hay đã hủy thì dòng bị hủy lúc duyệt. Ngoại lệ (story 6.5 phần
+       A): tạo `YARD_IN`/`DISCHARGE` cho container chưa `IN_YARD` thì bỏ qua lệnh
+       `LOAD` chưa phát hành (`PLANNING`/`PENDING_APPROVAL`, bị giữ chờ container vào
+       bãi);
     2. thêm dòng WorkOrder (`common.codes`, tiền tố `L`);
     3. loại lấy container khỏi ô (`TRANSFER`, `LOAD`, `YARD_OUT`, `RESHUFFLE`):
        `yard.mark_leaving` (container không nằm trong bãi: 409 `INVALID_TRANSITION`; đã
@@ -2267,6 +2270,7 @@ def create_order_core(  # noqa: PLR0913 (chữ ký của spec 4.2, gọi bằng 
     container = containers_services.lock_container(container_id)
     in_yard = container.stage == Stage.IN_YARD.value
     active_orders = WorkOrder.objects.filter(
+        _outside_open_replacements(),
         container_id=container_id,
         status__in=[status.value for status in order_rules.ACTIVE],
     )
@@ -3325,11 +3329,12 @@ def _paused_codes(
 
 def _refuse_unmovable(container_id: int) -> None:
     """Bộ chọn ô từ chối như lúc ghi khi mọi ô đều sẽ bị từ chối: container đã có lệnh
-    đang hoạt động (409 `CONTAINER_HAS_ORDER` nêu mã lệnh, như `create_order_core`).
-    Container bị đè không còn bị từ chối (story 5.6: lệnh được tạo và chờ chuỗi đảo
-    chuyển). Chỉ đọc, không khóa."""
+    đang hoạt động (409 `CONTAINER_HAS_ORDER` nêu mã lệnh, như `create_order_core`,
+    trừ dòng của kế hoạch thay thế đang mở). Container bị đè không còn bị từ chối
+    (story 5.6: lệnh được tạo và chờ chuỗi đảo chuyển). Chỉ đọc, không khóa."""
     active = (
         WorkOrder.objects.filter(
+            _outside_open_replacements(),
             container_id=container_id,
             status__in=[status.value for status in order_rules.ACTIVE],
         )
@@ -9168,9 +9173,9 @@ def _pending_replacement_plan_ids() -> Any:
 
 def _outside_open_replacements() -> Q:
     """Điều kiện lọc WorkOrder: không thuộc kế hoạch thay thế đang mở (story 6.6). Dòng
-    của kế hoạch thay thế chưa duyệt chưa là lệnh tác nghiệp: hàng đợi D5, sửa tồn bãi,
-    mặt cắt bay, chuỗi đảo chuyển, kiểm danh sách dỡ/xếp, lệnh xếp bị giữ, D7 và số
-    lệnh của D4 đều chỉ thấy lệnh cũ."""
+    của kế hoạch thay thế chưa duyệt chưa là lệnh tác nghiệp: tạo lệnh, bộ chọn ô "Dời
+    container", hàng đợi D5, sửa tồn bãi, mặt cắt bay, chuỗi đảo chuyển, kiểm danh sách
+    dỡ/xếp, lệnh xếp bị giữ, D7 và số lệnh của D4 đều chỉ thấy lệnh cũ."""
     return ~Q(vessel_plan_id__in=_pending_replacement_plan_ids())
 
 
