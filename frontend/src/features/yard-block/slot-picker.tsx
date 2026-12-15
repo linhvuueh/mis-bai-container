@@ -2,6 +2,7 @@ import { Ban, OctagonX } from 'lucide-react'
 import { useId, useRef, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Banner } from '@/components/ui/banner'
 import { Button } from '@/components/ui/button'
 import { InputField } from '@/components/ui/input-field'
 import { SelectField } from '@/components/ui/select-field'
@@ -50,11 +51,11 @@ export interface SlotPickerWords {
 }
 
 /** Phần thân của bộ chọn: select block/bay, lỗi tải danh sách block, lưới (hoặc lỗi tải, skeleton),
- *  ô gõ mã ô, dòng tóm tắt ô đang chọn. */
+ *  ô gõ mã ô, dòng tóm tắt ô đang chọn, cảnh báo của ô đó (không chặn lưu). */
 export function SlotPickerFields({ picker, words }: { picker: SlotPicker; words: SlotPickerWords }) {
   const { t } = useTranslation()
   const id = useId()
-  const { view, target, loadError, blockRef } = picker
+  const { view, target, targetWarning, loadError, blockRef } = picker
   const { blocks, slots, grid, cursor, shown, typed, typedError, checking, loadUnauthorized } = picker.internal
   const { setTyped, pickView, changeBlock, choose, moveCursor, check } = picker.internal
 
@@ -165,6 +166,11 @@ export function SlotPickerFields({ picker, words }: { picker: SlotPicker; words:
       <p data-slot="transfer-target" className="body font-medium text-ink [overflow-wrap:anywhere]">
         {target === null ? words.noTarget : words.target(target)}
       </p>
+      {targetWarning !== null && (
+        <Banner variant="warning" data-slot="target-warning">
+          {targetWarning}
+        </Banner>
+      )}
     </>
   )
 }

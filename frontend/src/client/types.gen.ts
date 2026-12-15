@@ -5606,6 +5606,12 @@ export type TransferSlotOut = {
      * Lý do không đạt, mã HC theo số tăng; rỗng khi ô đạt.
      */
     violations: Array<SlotIssueOut>;
+    /**
+     * Warning
+     *
+     * Cảnh báo khi chọn ô này (vẫn chọn được). Chỉ có ở bộ chọn ô Sửa ô đích: lệnh đã bắt đầu giữ RTG cũ mà RTG đó không phụ trách block của ô.
+     */
+    warning?: string | null;
 };
 
 /**

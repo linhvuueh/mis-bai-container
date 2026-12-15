@@ -184,6 +184,7 @@ def test_io_bay_of_another_block(admin):
         "eligible": True,
         "violations": [],
         "rests_on": None,
+        "warning": None,
     }
     taken = by_code["F6-12-1-1"]
     assert taken["state"] == "OCCUPIED"

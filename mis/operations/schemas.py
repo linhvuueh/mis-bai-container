@@ -426,6 +426,13 @@ class TransferSlotOut(Schema):
             "thì null."
         ),
     )
+    warning: str | None = Field(
+        None,
+        description=(
+            "Cảnh báo khi chọn ô này (vẫn chọn được). Chỉ có ở bộ chọn ô Sửa ô đích: "
+            "lệnh đã bắt đầu giữ RTG cũ mà RTG đó không phụ trách block của ô."
+        ),
+    )
 
 
 class WorkOrderContainerOut(Schema):

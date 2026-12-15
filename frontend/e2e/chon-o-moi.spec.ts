@@ -159,6 +159,8 @@ function conflict(code: string, message: string, extra: Record<string, unknown> 
 }
 
 interface Mock {
+  /** Cảnh báo của mọi ô ở một block (máy chủ: lệnh đã bắt đầu giữ RTG không phụ trách block đó). */
+  warning?: (block: string) => string | null
   /** Danh sách "Cần xử lý" theo lần đọc (1, 2, …). */
   attention?: (attempt: number) => Answer
   /** Trả lời POST …/retarget theo lần gửi; 'abort': lỗi mạng. */
@@ -171,7 +173,7 @@ interface Mock {
 }
 
 /** Giả mọi API của trang. Trả danh sách request để kiểm query, header, body. */
-async function mockPage(page: Page, { attention, retarget, held = () => [], slotsError, checkError }: Mock = {}) {
+async function mockPage(page: Page, { attention, retarget, held = () => [], slotsError, checkError, warning = () => null }: Mock = {}) {
   const requests = { attention: [] as Request[], slots: [] as URL[], checks: [] as URL[], retargets: [] as Request[] }
   await page.route(
     (url) => url.pathname === ATTENTION_PATH,
@@ -192,7 +194,9 @@ async function mockPage(page: Page, { attention, retarget, held = () => [], slot
       requests.slots.push(url)
       const failure = slotsError?.()
       if (failure) return route.fulfill({ status: failure.status ?? 200, json: failure.json })
-      return route.fulfill({ json: slotsJson(url.searchParams.get('block') ?? '', Number(url.searchParams.get('bay')), held()) })
+      const block = url.searchParams.get('block') ?? ''
+      const bay = slotsJson(block, Number(url.searchParams.get('bay')), held())
+      return route.fulfill({ json: { ...bay, slots: bay.slots.map((item) => ({ ...item, warning: warning(block) })) } })
     },
   )
   await page.route(
@@ -211,7 +215,7 @@ async function mockPage(page: Page, { attention, retarget, held = () => [], slot
           json: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.', fields: { slot: ['Mã ô sai dạng.'] } },
         })
       }
-      return route.fulfill({ json: item })
+      return route.fulfill({ json: { ...item, warning: warning(item.slot.block_code) } })
     },
   )
   await page.route(
@@ -349,6 +353,44 @@ test('chọn ô khi lệnh còn lý do tạm dừng khác: toast thêm "Lệnh v
   await submitButton(page).click()
   await expect(page).toHaveURL(/\/bai$/)
   await expect(toasts(page)).toHaveText(`${fill(rt.done, { slot: 'F5-31-4-1', code: ORDER_CODE })} ${rt.stillPaused}`)
+  await context.close()
+})
+
+test('ô ở block RTG của lệnh không phụ trách: cảnh báo theo ô đang chọn (xem bay khác vẫn còn), vẫn lưu được; chọn ô block cũ thì hết', async ({
+  browser,
+}) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const sentence = 'Lệnh đã bắt đầu nên vẫn do RTG-07 làm, nhưng RTG-07 không phụ trách block F5.'
+  const requests = await mockPage(page, { warning: (block) => (block === 'F5' ? sentence : null) })
+  await openPage(page)
+  const warning = form(page).locator('[data-slot="target-warning"]')
+  const blockSelect = form(page).getByRole('combobox', { name: common.yardBlock.transfer.block })
+
+  await pickCell(page, 2, 1).click()
+  await expect(warning).toHaveCount(0)
+
+  // Mở F5: chưa chọn ô nào ở đó thì chưa cảnh báo.
+  await blockSelect.selectOption('F5')
+  await expect(pickCell(page, 3, 1)).toBeVisible()
+  await expect(warning).toHaveCount(0)
+  await pickCell(page, 3, 1).click()
+  await expect(warning).toHaveText(sentence)
+
+  // Quay lại xem F6, ô đang chọn vẫn ở F5: cảnh báo còn. Chọn ô F6 thì hết.
+  await blockSelect.selectOption('F6')
+  await expect(targetLine(page)).toHaveText(fill(rt.target, { slot: 'F5-12-3-1' }))
+  await expect(warning).toHaveText(sentence)
+  await pickCell(page, 2, 1).click()
+  await expect(warning).toHaveCount(0)
+
+  // Ô gõ tay cũng cảnh báo; lưu vẫn được.
+  await form(page).getByRole('textbox', { name: common.yardBlock.transfer.typed }).fill('F5-12-4-1')
+  await form(page).getByRole('button', { name: common.yardBlock.transfer.check, exact: true }).click()
+  await expect(warning).toHaveText(sentence)
+  await reasonInput(page).fill('Block cũ hết chỗ')
+  await submitButton(page).click()
+  await expect(page).toHaveURL(/\/bai$/)
+  expect(requests.retargets[0].postDataJSON()).toMatchObject({ target: 'F5-12-4-1' })
   await context.close()
 })
 

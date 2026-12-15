@@ -281,6 +281,47 @@ def test_a_started_order_keeps_its_rtg_in_another_block(
     assert WorkOrder.objects.get(pk=order.id).target_change is not None
 
 
+def _warnings(client, order_id: int, block: str) -> set[str | None]:
+    """Cảnh báo của mọi ô một bay và của một ô gõ tay ở `block`."""
+    bay = ok(client.get(slots_path(order_id, f"target-slots?block={block}&bay=5")))
+    one = ok(
+        client.get(slots_path(order_id, f"target-slots/check?slot={block}-5-1-1")),
+    )
+    return {item["warning"] for item in bay["slots"]} | {one["warning"]}
+
+
+@pytest.mark.parametrize("paused", [False, True])
+def test_picker_warns_when_a_started_order_leaves_the_blocks_of_its_rtg(
+    admin,
+    operator,
+    other_rtg,
+    actor,
+    paused,
+):
+    order = move_to(actor, released(actor, OrderKind.DISCHARGE), IN_PROGRESS)
+    if paused:
+        ok(incident(operator, order, "SLOT_TAKEN"))
+
+    assert _warnings(admin, order.id, "f4") == {
+        "Lệnh đã bắt đầu nên vẫn do RTG-07 làm, nhưng RTG-07 không phụ trách block F4.",
+    }
+    assert _warnings(admin, order.id, "F5") == {None}
+
+
+def test_picker_does_not_warn_when_the_rtg_follows_the_block(
+    admin,
+    rtg,
+    other_rtg,
+    actor,
+):
+    """Lệnh chưa bắt đầu được chọn lại RTG; lệnh dời làm việc ở block nguồn."""
+    waiting = released(actor, OrderKind.YARD_IN)
+    moving = move_to(actor, transfer(actor, 2, "F5-31-1-1", "F5-45-1-1"), IN_PROGRESS)
+
+    assert _warnings(admin, waiting.id, "F4") == {None}
+    assert _warnings(admin, moving.id, "F4") == {None}
+
+
 def test_a_transfer_keeps_the_rtg_of_its_source_block(admin, rtg, other_rtg, actor):
     order = transfer(actor, 1, "F5-31-1-1", OLD)
 

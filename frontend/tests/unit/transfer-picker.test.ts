@@ -66,7 +66,7 @@ function bay(slots: TransferSlotOut[], extra: Partial<TransferSlotsOut> = {}): T
 }
 
 function cell(state: PickerCell['state'], violations: SlotIssueOut[], eligible = state !== 'MISSING' && violations.length === 0): PickerCell {
-  return { at: { row: 3, tier: 2 }, code: 'F6-12-3-2', state, eligible, violations }
+  return { at: { row: 3, tier: 2 }, code: 'F6-12-3-2', state, eligible, violations, warning: null }
 }
 
 describe('buildPickerGrid', () => {
@@ -116,6 +116,14 @@ describe('buildPickerGrid', () => {
 })
 
 describe('pickerCellOf', () => {
+  test('cảnh báo của máy chủ đi theo ô; không có trường đó (bộ chọn của D2, D3) thì null', () => {
+    const item = slot(3, 1, 'EMPTY', [], 'H2', 5)
+    assert.equal(pickerCellOf(item).warning, null)
+    const cell = pickerCellOf({ ...item, warning: 'RTG-07 không phụ trách block H2.' })
+    assert.equal(cell.warning, 'RTG-07 không phụ trách block H2.')
+    assert.equal(cell.eligible, true)
+  })
+
   test('kết quả "Kiểm" một ô: vị trí và mã từ ô máy chủ trả', () => {
     const result = pickerCellOf(slot(3, 1, 'EMPTY', [], 'H2', 5))
     assert.deepEqual(result.at, { row: 3, tier: 1 })

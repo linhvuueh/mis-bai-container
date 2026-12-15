@@ -22,6 +22,8 @@ export interface PickerCell {
   state: SlotState | 'MISSING'
   eligible: boolean
   violations: SlotIssueOut[]
+  /** Câu cảnh báo của máy chủ khi chọn ô này (vẫn chọn được); không có thì null. */
+  warning: string | null
 }
 
 export interface PickerGrid {
@@ -69,7 +71,7 @@ export function buildPickerGrid(data: PickerBay, view: PickerView): PickerGrid |
       const item = slots.get(`${row}-${tier}`)
       grid[tier - 1][row - 1] = item
         ? pickerCellOf(item)
-        : { at, code: `${block}-${data.bay}-${row}-${tier}`, state: 'MISSING', eligible: false, violations: [] }
+        : { at, code: `${block}-${data.bay}-${row}-${tier}`, state: 'MISSING', eligible: false, violations: [], warning: null }
     }
   }
   return { block, bay: data.bay, rows, tiers, grid }
@@ -84,6 +86,7 @@ export function pickerCellOf(item: TransferSlotOut): PickerCell {
     state: item.state,
     eligible: item.eligible,
     violations: item.violations,
+    warning: item.warning ?? null,
   }
 }
 

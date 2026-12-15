@@ -1423,12 +1423,13 @@ class SlotIssue:
 class SlotEvaluation:
     """Đánh giá một ô đích cho lệnh dời container: trạng thái ô, các lý do không đạt
     (rỗng là đạt), và lệnh giữ claim `RESERVED` ngay dưới (`rests_on`: lệnh mới sẽ phụ
-    thuộc lệnh đó)."""
+    thuộc lệnh đó). `warning`: câu cảnh báo do `operations` thêm (vẫn chọn được ô)."""
 
     slot: Slot
     state: SlotState
     violations: tuple[SlotIssue, ...]
     rests_on: int | None
+    warning: str | None = None
 
     @property
     def eligible(self) -> bool:

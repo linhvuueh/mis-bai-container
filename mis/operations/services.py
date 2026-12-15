@@ -4623,6 +4623,33 @@ def _unplaced(order: WorkOrder) -> bool:
     )
 
 
+STARTED_OUTSIDE_RTG_BLOCKS = (
+    "Lệnh đã bắt đầu nên vẫn do {rtg} làm, nhưng {rtg} không phụ trách block {block}."
+)
+
+
+def _started_rtg_warning(order: WorkOrder, block_code: str) -> str | None:
+    """Cảnh báo của bộ chọn ô "Sửa ô đích": lệnh dỡ tàu, hạ bãi đã bắt đầu giữ RTG dù ô
+    sang block khác (AD-9, `_repick_rtg_after_retarget`), nên báo khi RTG đó không phụ
+    trách block của ô. Không chặn việc chọn (người dùng chốt 15/12/2026). None khi không
+    cần báo. Đọc không khóa."""
+    if (
+        order.rtg_id is None
+        or order_rules.OrderKind(order.kind) in order_rules.SOURCE_BLOCK_KINDS
+        or order_rules.not_started(
+            order_rules.OrderStatus(order.status),
+            None
+            if order.suspended_from is None
+            else order_rules.OrderStatus(order.suspended_from),
+        )
+    ):
+        return None
+    rtg = catalog_services.equipment_by_ids([order.rtg_id])[order.rtg_id]
+    if block_code in rtg.blocks:
+        return None
+    return STARTED_OUTSIDE_RTG_BLOCKS.format(rtg=rtg.code, block=block_code)
+
+
 def list_target_slots(
     order_id: int,
     block_code: str,
@@ -4636,7 +4663,8 @@ def list_target_slots(
     bãi (`_unplaced`): không có ô nguồn (`yard.evaluate_unplaced_order_slots`). Không có
     lệnh: 404; lệnh không sửa ô đích được (`_retargetable_order`), hay lệnh lấy
     container khỏi ô mà container không nằm trong bãi: 409 `INVALID_TRANSITION`; block
-    hay bay sai: 422 ở `block`/`bay`. Chỉ đọc."""
+    hay bay sai: 422 ở `block`/`bay`. Mỗi ô kèm cảnh báo RTG (`_started_rtg_warning`).
+    Chỉ đọc."""
     order = _retargetable_order(order_id)
     evaluation: yard_services.BayEvaluation | yard_services.UnplacedBayEvaluation
     if _unplaced(order):
@@ -4658,9 +4686,13 @@ def list_target_slots(
         (slot.rests_on for slot in evaluation.slots),
         exclude=frozenset({order.pk}),
     )
+    warning = _started_rtg_warning(order, evaluation.block_code)
     return replace(
         evaluation,
-        slots=tuple(_with_paused_below(slot, paused) for slot in evaluation.slots),
+        slots=tuple(
+            replace(_with_paused_below(slot, paused), warning=warning)
+            for slot in evaluation.slots
+        ),
     )
 
 
@@ -4684,9 +4716,12 @@ def check_target_slot(order_id: int, slot: str) -> yard_services.SlotEvaluation:
             leaving=_leaves_source(order),
             field=SLOT_FIELD,
         )
-    return _with_paused_below(
-        evaluation,
-        _paused_codes([evaluation.rests_on], exclude=frozenset({order.pk})),
+    return replace(
+        _with_paused_below(
+            evaluation,
+            _paused_codes([evaluation.rests_on], exclude=frozenset({order.pk})),
+        ),
+        warning=_started_rtg_warning(order, target.block_code),
     )
 
 

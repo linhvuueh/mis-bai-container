@@ -51,6 +51,8 @@ export interface SlotPicker {
   /** Ô đang chọn (mã ô); có thể ở bay khác bay đang xem. */
   target: string | null
   setTarget: (target: string | null) => void
+  /** Cảnh báo của ô đang chọn (theo ô, không theo bay đang xem); không có thì null. */
+  targetWarning: string | null
   setTypedError: (error: string | null) => void
   /** Lỗi tải bay đang xem; null là không lỗi. */
   loadError: ApiError | null
@@ -115,6 +117,7 @@ export function useSlotPicker(options: UseSlotPickerOptions): SlotPicker {
 
   const [view, setView] = useState<PickerView>({ block: options.initial.block.toUpperCase(), bay: options.initial.bay })
   const [target, setTarget] = useState<string | null>(null)
+  const [warning, setWarning] = useState<string | null>(null)
   const [cursor, setCursor] = useState<GridPosition>({ row: 1, tier: 1 })
   /** Ô không đạt đang hiện lý do (mã ô). */
   const [shown, setShown] = useState<string | null>(null)
@@ -165,6 +168,7 @@ export function useSlotPicker(options: UseSlotPickerOptions): SlotPicker {
     dropPendingCheck()
     setShown(null)
     setTarget(cell.code)
+    setWarning(cell.warning)
     setTypedError(null)
     options.onPicked()
   }
@@ -196,6 +200,7 @@ export function useSlotPicker(options: UseSlotPickerOptions): SlotPicker {
       changeView({ block: item.slot.block_code, bay: item.slot.bay })
       setCursor(result.at)
       setTarget(result.code)
+      setWarning(result.warning)
       options.onPicked()
     } catch (caught) {
       if (seq !== checkSeq.current) return
@@ -218,6 +223,7 @@ export function useSlotPicker(options: UseSlotPickerOptions): SlotPicker {
     view,
     target,
     setTarget,
+    targetWarning: target === null ? null : warning,
     setTypedError,
     loadError,
     dropPendingCheck,
