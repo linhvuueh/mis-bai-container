@@ -1013,6 +1013,21 @@ def plan_cancellable(
     return current in UNRELEASED or released_not_started(current, suspended_from)
 
 
+def hand_touched(
+    *,
+    rtg_pinned: bool,
+    target_source: TargetSource | None,
+    reasons: Iterable[Reason],
+) -> bool:
+    """Người đã can thiệp vào lệnh (retro Epic 6 B6): RTG gán tay, ô đích sửa tay, hay
+    đang có sự cố Lái RTG báo. Tàu đổi lịch thì lệnh đó không bị thay bằng lệnh mới."""
+    return (
+        rtg_pinned
+        or target_source is TargetSource.MANUAL
+        or any(reason.code in INCIDENT_REASONS.values() for reason in reasons)
+    )
+
+
 def needs_rtg_recompute(  # noqa: PLR0913 (đủ dữ kiện của một lệnh, gọi bằng tên)
     scope: RtgRecompute,
     *,

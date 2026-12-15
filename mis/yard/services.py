@@ -1057,6 +1057,19 @@ def _own_reservations(holder_order_id: int) -> list[SlotClaim]:
     )
 
 
+def hand_over_reservation(from_order_id: int, to_order_id: int) -> None:
+    """Claim `RESERVED` của lệnh `from_order_id` đổi sang lệnh `to_order_id` (hàm lõi;
+    kế hoạch thay thế giữ đúng ô của lệnh cũ, retro Epic 6 B6). Cùng ô, cùng container,
+    cùng `seq`, nên claim nằm trên không mất chỗ tựa. Bên gọi đã khóa block và dòng
+    Container, và bảo đảm hai lệnh cùng container."""
+    require_transaction()
+    own = _own_reservations(from_order_id)
+    lock_blocks({claim.block_id for claim in own})
+    SlotClaim.objects.filter(pk__in=[claim.pk for claim in own]).update(
+        holder_order_id=to_order_id,
+    )
+
+
 def _orphaned_by_vacating(
     yard: _Yard,
     slots: Iterable[Slot],

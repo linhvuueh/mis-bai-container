@@ -1584,9 +1584,11 @@ export const getVesselPlan = <ThrowOnError extends boolean = false>(options: Opt
  * và số dòng ở lại; ghi nhật ký.
  *
  * Kế hoạch thay thế (tàu đổi lịch, `supersedes_code`): trong cùng lần ghi, MIS hủy các
- * lệnh chưa bắt đầu của kế hoạch cũ, giữ ô đề xuất của từng dòng (dòng vi phạm HC ở
- * lại kèm lý do; dòng có lệnh cũ đã bắt đầu bị hủy), kế hoạch cũ sang Đã thay thế, rồi
- * phát hành như trên.
+ * lệnh chưa bắt đầu của kế hoạch cũ, trừ lệnh đang có sự cố, có RTG gán tay hay ô đích
+ * sửa tay (và lệnh mà ô của chúng tựa lên): các lệnh đó giữ nguyên, chuyển sang kế
+ * hoạch này. Rồi MIS giữ ô đề xuất của từng dòng (dòng vi phạm HC ở lại kèm lý do;
+ * dòng có lệnh cũ đã bắt đầu hay được giữ thì bị hủy), kế hoạch cũ sang Đã thay thế,
+ * và phát hành như trên.
  *
  * Bắt buộc header `Idempotency-Key`. Không có kế hoạch: 404. Kế hoạch đang tạo gợi ý,
  * đã hủy hoặc đã thay thế, đang có kế hoạch thay thế chờ duyệt, kế hoạch cũ của kế

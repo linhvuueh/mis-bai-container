@@ -1109,7 +1109,7 @@
       "listSupersedes": "Thay thế {{code}}",
       "open": "Lịch tàu đã đổi: kế hoạch thay thế <link>{{code}}</link> đang chờ duyệt. Sửa dòng và tính lại bị khóa tới khi kế hoạch thay thế được duyệt hoặc hủy.",
       "openComputing": "Lịch tàu đã đổi: kế hoạch thay thế <link>{{code}}</link> đang tạo gợi ý. Sửa dòng và tính lại bị khóa tới khi kế hoạch thay thế được duyệt hoặc hủy.",
-      "note": "Ô đề xuất chưa được giữ chỗ; khi duyệt, lệnh chưa bắt đầu của {{code}} bị hủy, ô được giữ theo thứ tự, dòng không giữ được ô ở lại chờ duyệt.",
+      "note": "Ô đề xuất chưa được giữ chỗ; khi duyệt, lệnh chưa bắt đầu của {{code}} bị hủy, ô được giữ theo thứ tự, dòng không giữ được ô ở lại chờ duyệt. Lệnh đang có sự cố, RTG gán tay hoặc ô đích sửa tay được giữ nguyên và chuyển sang kế hoạch này.",
       "failureBack": "Kế hoạch cũ <link>{{code}}</link> giữ nguyên.",
       "failures": {
         "EXPIRED": "Bộ tối ưu quá hạn, không trả kết quả",
