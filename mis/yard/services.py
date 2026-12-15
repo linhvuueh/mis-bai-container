@@ -1797,13 +1797,31 @@ def evaluate_order_slot(
 
 def buried_state_now(container_id: int) -> BuriedState | None:
     """Bản chỉ đọc, không khóa của `buried_state`; None khi không nằm trong bãi."""
-    claim = _occupied_claim(container_id)
-    if claim is None:
-        return None
-    yard = _yard_of(catalog_services.block_snapshots([claim.block_id]))
-    if claim.block_id not in yard.blocks:
-        return None
-    return _buried_state(yard, claim)
+    return buried_states_now([container_id]).get(container_id)
+
+
+def buried_states_now(container_ids: Iterable[int]) -> dict[int, BuriedState]:
+    """`buried_state_now` cho nhiều lượt: đọc claim rồi bãi dự kiến của mọi block liên
+    quan một lần; lượt không nằm trong bãi thì không có khóa. Chỉ đọc, không khóa."""
+    ids = sorted(set(container_ids))
+    if not ids:
+        return {}
+    claims = list(
+        SlotClaim.objects.filter(
+            container_id__in=ids,
+            kind=hc.ClaimKind.OCCUPIED.value,
+        ),
+    )
+    if not claims:
+        return {}
+    yard = _yard_of(
+        catalog_services.block_snapshots({claim.block_id for claim in claims}),
+    )
+    return {
+        claim.container_id: _buried_state(yard, claim)
+        for claim in claims
+        if claim.block_id in yard.blocks
+    }
 
 
 def buried_now(container_id: int) -> tuple[Slot, ...]:

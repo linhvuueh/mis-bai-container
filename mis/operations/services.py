@@ -2907,6 +2907,67 @@ def _unreleased_loads(container_id: int) -> list[WorkOrder]:
     )
 
 
+def _is_buried(order: WorkOrder) -> bool:
+    """`blocked_reason` của lệnh chưa phát hành có mã `BURIED` không."""
+    blocked = order_rules.blocked_from_json(order.blocked_reason)
+    return blocked is not None and blocked.code is order_rules.ReasonCode.BURIED
+
+
+def _buried_retry_due(
+    order: WorkOrder,
+    outcome: str | None,
+    above: Sequence[Claim],
+) -> bool:
+    """Lệnh `LOAD`/`YARD_OUT` chưa phát hành đang `BURIED` có nên phát hành lại không
+    (retro Epic 6 B3), khi chồng của nó nay là `above`. `outcome`: kết quả lần áp dụng
+    job `RESHUFFLE` hiện hành của lệnh, None khi không có job hay job chưa áp dụng.
+
+    - Job chưa áp dụng (hay chưa từng yêu cầu chuỗi): không, kết quả của job lo.
+    - Không còn gì đè (`_blocking_above`): có, vd. container phía trên vừa xếp xong.
+    - Một container phía trên còn lệnh: không, chuỗi đảo chưa tạo được.
+    - Phía trên không còn lệnh nào, mà lần trước ra `ABOVE_HAS_ORDER` hoặc tập ô đè nay
+      khác tập ghi ở `blocked_reason`: có, để xin chuỗi đảo mới.
+    - Còn lại không: chồng không đổi thì Điều độ phát hành lại khi bãi có ô trống
+      (`NO_FEASIBLE_SLOT`) hay sau khi xem lỗi (`APPLY_FAILED`)."""
+    blocked = order_rules.blocked_from_json(order.blocked_reason)
+    if outcome is None or blocked is None or not _is_buried(order):
+        return False
+    blocking = _blocking_above(order, above)
+    if not blocking:
+        return True
+    if _above_order_code(blocking) is not None:
+        return False
+    return outcome == ApplyOutcome.ABOVE_HAS_ORDER.value or {
+        str(claim.slot) for claim in blocking
+    } != set(blocked.params.get("above", ()))
+
+
+def _retry_buried(order: WorkOrder) -> bool:
+    """Phát hành lại lệnh `BURIED` (dòng lệnh, block, Container đã khóa) khi
+    `_buried_retry_due` và kế hoạch cho phát hành: `release_core(SYSTEM)` phát hành, hay
+    ghi lý do mới (còn bị đè thì yêu cầu chuỗi đảo mới). Trả True khi vừa phát hành.
+    Bước đảo phục vụ lệnh đang tạm dừng (`_upstream_blocker`) thì chờ lần quét sau: ghi
+    `CASCADE` đè lên `BURIED` thì gỡ xong lệnh mất lý do và không còn là ứng viên. Đọc
+    job không khóa: mọi lần áp dụng đều khóa dòng lệnh trước, nên kết quả đã đứng
+    yên."""
+    if (
+        order.current_job_id is None
+        or not _is_buried(order)
+        or not _plan_allows_release(order)
+    ):
+        return False
+    job_id = order.current_job_id
+    outcome = optimization_services.reshuffle_outcomes([job_id]).get(job_id)
+    state = yard_services.buried_state(order.container_id)
+    if (
+        state is None
+        or not _buried_retry_due(order, outcome, state.above)
+        or _upstream_blocker(order) is not None
+    ):
+        return False
+    return release_core(SYSTEM, order.pk, order.version).released
+
+
 def _is_held_load_candidate(order: WorkOrder) -> bool:
     """Ứng viên phát hành của `release_held_loads`: lệnh `LOAD` hay `YARD_OUT` chưa
     phát hành (`PLANNING`/`PENDING_APPROVAL`) mà `blocked_reason` mã `HELD`. Lý do rỗng
@@ -2964,7 +3025,7 @@ def _release_held_load(order_id: int) -> bool:
     if order.kind == order_rules.OrderKind.LOAD.value:
         _attach_load(SYSTEM, order)
     if not _is_held_load_candidate(order):
-        return False
+        return _retry_buried(order)
     blocked = _release_blocker(order)
     allowed = _plan_allows_release(order)
     if blocked is None and allowed:
@@ -3019,8 +3080,11 @@ def release_held_loads(container_id: int, *, best_effort: bool) -> tuple[int, ..
        `yard.mark_leaving`, lệnh giữ chỗ phía trên mất chỗ tựa bị tạm dừng `HC_2`
        (`YARD_OUT` đã đánh dấu rời lúc tạo);
     3. chỉ lệnh mang `blocked_reason` mã `HELD` đi tiếp (lý do rỗng: lệnh chờ người
-       phát hành; mã khác không xét ở đây, và gỡ `CASCADE` chỉ xóa lý do chứ không tự
-       phát hành lệnh). Kiểm phát hành chỉ đọc
+       phát hành; gỡ `CASCADE` chỉ xóa lý do chứ không tự phát hành lệnh). Riêng lệnh
+       `BURIED` mà chồng phía trên đã đổi sau lần đảo chuyển trước thì phát hành lại
+       (`_retry_buried`, retro Epic 6 B3: xếp cả chồng thì lần lượt từ trên xuống; việc
+       này chờ lần quét kế, tối đa `MIS_HELD_RELEASE_SWEEP_SECONDS` sau khi container
+       phía trên rời đi). Kiểm phát hành chỉ đọc
        (`_release_blocker`: `LOAD` cần đủ điều kiện xếp, `YARD_OUT` đủ điều kiện giao).
        Đạt, và lệnh không thuộc kế hoạch hoặc kế hoạch `APPROVED` (không khóa
        VesselPlan; `YARD_OUT` không thuộc kế hoạch): `release_core(SYSTEM)` (RTG theo
@@ -3062,14 +3126,49 @@ def release_held_loads(container_id: int, *, best_effort: bool) -> tuple[int, ..
     return tuple(released)
 
 
+def _buried_retry_container_ids() -> set[int]:
+    """Lượt có lệnh `LOAD`/`YARD_OUT` chưa phát hành đang `BURIED` nên phát hành lại
+    (`_buried_retry_due`), kế hoạch cho phát hành. Chỉ đọc, không khóa: lệnh, job, rồi
+    chồng của các container trong một lần đọc bãi."""
+    approved = plan_rules.PlanStatus.APPROVED.value
+    orders = list(
+        WorkOrder.objects.filter(
+            Q(vessel_plan_id__isnull=True) | Q(vessel_plan__status=approved),
+            kind__in=HELD_RELEASE_KINDS,
+            status__in=[status.value for status in order_rules.UNRELEASED],
+            blocked_reason__code=order_rules.ReasonCode.BURIED.value,
+            current_job_id__isnull=False,
+        ),
+    )
+    outcomes = optimization_services.reshuffle_outcomes(
+        order.current_job_id for order in orders if order.current_job_id is not None
+    )
+    orders = [order for order in orders if order.current_job_id in outcomes]
+    states = yard_services.buried_states_now(order.container_id for order in orders)
+    return {
+        order.container_id
+        for order in orders
+        if (state := states.get(order.container_id)) is not None
+        and _buried_retry_due(
+            order,
+            outcomes.get(order.current_job_id or 0),
+            state.above,
+        )
+    }
+
+
 def held_load_container_ids() -> list[int]:
-    """Lượt cần quét định kỳ (`sweep_held_loads`; chỉ đọc, không khóa), id tăng: có
+    """Lượt cần quét định kỳ (`sweep_held_loads`; chỉ đọc, không khóa): lượt có lệnh bị
+    đè nên phát hành lại đứng trước (chỉ bước quét lo chúng, nên không để lệnh bị giữ
+    lâu chiếm hết lô), rồi các lượt khác, mỗi nhóm id tăng. Một lượt có mặt khi có
     lệnh `LOAD` hay `YARD_OUT` chưa phát hành mà
     - (chỉ `LOAD`) container đang nằm trong bãi (claim `OCCUPIED`) mà claim chưa mang
       dấu rời của lệnh (cần gắn vào claim nguồn), hoặc
     - lệnh mang `HELD` và không thuộc kế hoạch (mọi lệnh `YARD_OUT`) hoặc kế hoạch
       `APPROVED`, hoặc
-    - lệnh `LOAD` mang `HELD` kèm `NOT_IN_YARD` mà container nay đã nằm trong bãi.
+    - lệnh `LOAD` mang `HELD` kèm `NOT_IN_YARD` mà container nay đã nằm trong bãi, hoặc
+    - lệnh `BURIED` (không thuộc kế hoạch hoặc kế hoạch `APPROVED`) mà chồng phía trên
+      đã đổi sau lần đảo chuyển trước (`_buried_retry_due`; retro Epic 6 B3).
     Dòng của kế hoạch thay thế đang mở không tính (story 6.6)."""
     rows = list(
         WorkOrder.objects.filter(
@@ -3087,6 +3186,7 @@ def held_load_container_ids() -> list[int]:
         ),
     )
     leaving = yard_services.leaving_orders({row[2] for row in rows})
+    buried = _buried_retry_container_ids()
     wanted: set[int] = set()
     for order_id, kind, container_id, plan_id, plan_status, blocked_json in rows:
         in_yard = container_id in leaving
@@ -3106,7 +3206,7 @@ def held_load_container_ids() -> list[int]:
             or (plan_rules.is_not_in_yard(blocked) and in_yard)
         ):
             wanted.add(container_id)
-    return sorted(wanted)
+    return [*sorted(buried), *sorted(wanted - buried)]
 
 
 @entrypoint
@@ -8965,11 +9065,16 @@ def _kept_entries(errors: Mapping[int, str | None]) -> list[dict[str, object]]:
     return entries
 
 
-def _any_held(kept: Mapping[int, str | None]) -> bool:
-    """Có dòng ở lại (không lỗi) mang `blocked_reason` mã `HELD` không."""
-    held = order_rules.ReasonCode.HELD.value
+def _any_waiting(kept: Mapping[int, str | None]) -> bool:
+    """Có dòng ở lại (không lỗi) rồi sẽ tự phát hành không: `blocked_reason` mã `HELD`
+    (chờ hết vướng, story 6.5) hay `BURIED` (chờ chuỗi đảo chuyển hay container phía
+    trên đi, retro Epic 6 B3)."""
+    waiting = {
+        order_rules.ReasonCode.HELD.value,
+        order_rules.ReasonCode.BURIED.value,
+    }
     return any(
-        (order.blocked_reason or {}).get("code") == held
+        (order.blocked_reason or {}).get("code") in waiting
         for order in WorkOrder.objects.filter(
             pk__in=[row_id for row_id, error in kept.items() if error is None],
         )
@@ -8992,11 +9097,13 @@ def approve_plan_core(actor: Actor, code: str) -> PlanApproval:
        claim `RESERVED` giữ nguyên) hoặc ở lại kèm lý do (dòng tựa lên dòng ở lại:
        `CASCADE`).
     4. Kế hoạch `PENDING_APPROVAL → APPROVED` khi có ít nhất một lệnh phát hành, hoặc
-       có ít nhất một dòng ở lại vì bị giữ (`blocked_reason` mã `HELD`, vd. lệnh xếp
-       của container chưa vào bãi hay chưa đủ điều kiện xếp; story 6.5: lệnh đó chỉ tự
-       phát hành khi kế hoạch đã `APPROVED`). Không lệnh nào phát hành và không dòng ở
-       lại nào bị giữ (chỉ thiếu ô, vi phạm HC, …) thì giữ `PENDING_APPROVAL` (còn hủy,
-       tính lại được). Đã `APPROVED` thì giữ. `updated_at`.
+       có ít nhất một dòng ở lại vì bị giữ hay bị đè (`blocked_reason` mã `HELD`, vd.
+       lệnh xếp của container chưa vào bãi hay chưa đủ điều kiện xếp, hoặc `BURIED`:
+       các lệnh đó tự phát hành sau, và chỉ khi kế hoạch đã `APPROVED`). Không lệnh nào
+       phát hành và không dòng ở lại nào bị giữ hay bị đè (chỉ thiếu ô,
+       vi phạm HC, …) thì giữ `PENDING_APPROVAL` (còn hủy, tính lại được). Đã
+       `APPROVED` thì giữ. `updated_at`. Dòng `BURIED` mà chuỗi đảo không tìm được ô
+       (`NO_FEASIBLE_SLOT`) thì duyệt lại để xin chuỗi mới.
     5. Nhật ký `VESSEL_PLAN_APPROVE` (người gọi): trạng thái trước/sau, số lệnh phát
        hành, số dòng ở lại và danh sách dòng ở lại (`_kept_entries`: mã lý do, hay mã
        lỗi khi `release_core` ném lỗi). Ghi cả khi không lệnh nào phát hành.
@@ -9062,7 +9169,7 @@ def _release_plan_rows(  # noqa: PLR0913, PLR0917 (bước chung của hai lõi 
         approved
         if released
         or status is approved
-        or _any_held(kept)
+        or _any_waiting(kept)
         or (approve_empty and not kept)
         else status
     )
@@ -9817,7 +9924,7 @@ def _approve_replacement(actor: Actor, seen: VesselPlan) -> PlanApproval:  # noq
     5. Kế hoạch cũ `SUPERSEDED`; nhật ký `VESSEL_PLAN_SUPERSEDE` (người gọi) kèm mã kế
        hoạch thay thế và mã các lệnh chuyển sang.
     6. Phát hành các dòng như `approve_plan_core` (`_approve_rows`: thứ tự tier,
-       CASCADE, `_any_held`); kế hoạch thay thế sang `APPROVED` theo đúng luật đó, và
+       CASCADE, `_any_waiting`); kế hoạch thay thế sang `APPROVED` theo đúng luật đó, và
        cũng sang `APPROVED` khi sau bước 4 không còn dòng nào chờ phát hành (mọi dòng
        bị hủy: việc thay đã xong).
     7. Nhật ký `VESSEL_PLAN_APPROVE` (thêm `supersedes`). Trả như duyệt thường.

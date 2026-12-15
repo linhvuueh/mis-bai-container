@@ -1095,6 +1095,25 @@ def find_job(job_id: int) -> JobState | None:
     return None if job is None else _state(job)
 
 
+def reshuffle_outcomes(job_ids: Iterable[int]) -> dict[int, str]:
+    """`apply_result.outcome` của các job `RESHUFFLE` đã áp dụng trong `job_ids`, theo
+    id (chuỗi rỗng khi kết quả không có mã); job loại khác hay chưa áp dụng thì không
+    có khóa. Chỉ đọc, không khóa, không nạp payload; không có id nào thì không truy
+    vấn."""
+    ids = sorted(set(job_ids))
+    if not ids:
+        return {}
+    rows = OptimizationJob.objects.filter(
+        pk__in=ids,
+        kind=JobKind.RESHUFFLE.value,
+        applied_at__isnull=False,
+    ).values_list("pk", "apply_result")
+    return {
+        job_id: str(result.get("outcome", "")) if isinstance(result, dict) else ""
+        for job_id, result in rows
+    }
+
+
 def unsettled_jobs() -> list[JobState]:
     """Mọi job chưa áp dụng (`applied_at` rỗng): còn mở (`NEW`/`CLAIMED`) hoặc đã ở
     trạng thái cuối mà vòng `worker-realtime` chưa áp dụng, theo id tăng. Chỉ đọc,
