@@ -12,6 +12,7 @@ import { loginPath } from './login-path.ts'
 //   thật cũng ghi nhật ký, nên file này không gọi tới máy chủ cho các API đó.
 // - Quản lý: máy chủ trả biển số đã che; màn hiện đúng bản che kèm chú thích, không có nút ảnh, không
 //   gọi API ảnh, trong DOM không có biển số đầy đủ (UX-DR39).
+// - "Đóng lượt xe" (retro Epic 5 A5): nút theo quyền và trạng thái, lý do bắt buộc, 422, 409, gửi lại.
 // - Vai trò khác (GATE, Khách hàng) mở D6 thì thấy X1, không gọi API lượt xe.
 //
 // Chữ giao diện đọc từ file dịch; câu của máy chủ ghi thẳng ở đây.
@@ -25,6 +26,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   shell: { mainNav: string; screens: LabelMap }
   x1: { forbidden: { heading: string } }
   loadError: { retry: string }
+  errors: { network: string }
+  reasonField: { label: string; missing: string }
   gateIn: { attemptKinds: LabelMap }
   gatePhotos: { alt: string }
   gateOut: { dwell: LabelMap }
@@ -43,6 +46,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     filter: LabelMap
     statuses: LabelMap
     detail: LabelMap
+    close: LabelMap
     photos: { listLabel: string; view: string; hide: string; loadError: string; sources: LabelMap }
     attempts: { heading: string; tableLabel: string; empty: string; statuses: LabelMap }
   }
@@ -567,6 +571,225 @@ test('chi tiết: lượt chưa có lần thử ở làn thì "Chưa có lần t
   await expect(error.getByRole('button', { name: common.loadError.retry, exact: true })).toBeVisible()
   await expect(list.getByRole('img')).toHaveCount(0)
   expect(photos).toEqual(['/api/gate/photos/11/file'])
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// "Đóng lượt xe" (retro Epic 5 A5), POST .../close giả: không lượt thật nào bị đóng
+// ---------------------------------------------------------------------------------------
+
+const CLOSE_REASON = 'Xe đã rời khỏi cảng từ chiều qua, không quay lại.'
+const CLOSED_AT = '2026-12-05T03:52:00Z' // 10:52 05/12 giờ Việt Nam
+const closedDetail = () => detailJson({ status: 'CLOSED', closed_at: CLOSED_AT, close_reason: CLOSE_REASON })
+
+const openButton = (page: Page) => page.locator('[data-slot=close-visit-open]')
+const closeForm = (page: Page) => page.locator('[data-slot=close-visit-form]')
+const reasonInput = (page: Page) =>
+  closeForm(page).getByLabel(`${common.reasonField.label} ${common.form.required}`, { exact: true })
+const submitButton = (page: Page) => closeForm(page).getByRole('button', { name: tvm.close.submit, exact: true })
+
+type CloseAnswer = { status?: number; json: unknown } | 'abort'
+
+/** POST đóng lượt giả; `respond` nhận số thứ tự của lần gửi (từ 1). */
+async function mockClose(page: Page, respond: (n: number) => CloseAnswer) {
+  const requests: Request[] = []
+  await page.route(
+    (url) => url.pathname === '/api/truck-visits/LX-000457/close',
+    (route) => {
+      requests.push(route.request())
+      const answer = respond(requests.length)
+      if (answer === 'abort') return route.abort('connectionfailed')
+      return route.fulfill({ status: answer.status ?? 200, json: answer.json })
+    },
+  )
+  return requests
+}
+
+const keyOf = (request: Request) => request.headerValue('idempotency-key')
+
+/** Mở chi tiết LX-000457 bằng Điều độ rồi mở khối "Đóng lượt xe". */
+async function openCloseForm(browser: Browser, detail: () => unknown, respond: (n: number) => CloseAnswer) {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  const reads = await mockDetail(page, 'LX-000457', () => ({ json: detail() }))
+  const posts = await mockClose(page, respond)
+  await page.goto('/luot-xe-cong/LX-000457')
+  await openButton(page).click()
+  await expect(closeForm(page)).toBeVisible()
+  return { context, page, reads, posts }
+}
+
+test('"Đóng lượt xe": Điều độ thấy nút khi lượt chưa kết thúc, không thấy khi đã ra cổng hay đã đóng; Quản lý không thấy', async ({
+  browser,
+}) => {
+  for (const [role, status, count] of [
+    ['DISPATCHER_ADMIN', 'APPROVED', 1],
+    ['DISPATCHER_ADMIN', 'GATE_IN_PENDING', 1],
+    ['DISPATCHER_ADMIN', 'GATED_IN', 1],
+    ['DISPATCHER_ADMIN', 'GATED_OUT', 0],
+    ['DISPATCHER_ADMIN', 'CLOSED', 0],
+    ['MANAGER', 'GATED_IN', 0],
+  ] as const) {
+    const { context, page } = await openAs(browser, role)
+    const base = role === 'MANAGER' ? MANAGER_DETAIL : detailJson()
+    await mockDetail(page, 'LX-000457', () => ({ json: { ...base, status } }))
+    await page.goto('/luot-xe-cong/LX-000457')
+    // Chờ chi tiết hiện xong rồi mới đếm nút.
+    await expect(page.locator('[data-slot=monitor-status]')).toHaveAttribute('data-status', status)
+    await expect(openButton(page), `${role} ${status}`).toHaveCount(count)
+    await context.close()
+  }
+})
+
+test('"Đóng lượt xe": lý do trống hoặc chỉ khoảng trắng thì không gửi; "Giữ lượt" đóng khối, bỏ lý do đã gõ, trả focus về nút mở', async ({
+  browser,
+}) => {
+  const { context, page, posts } = await openCloseForm(browser, () => detailJson(), () => ({ json: closedDetail() }))
+  await expect(closeForm(page)).toContainText(fill(tvm.close.question, { code: 'LX-000457' }))
+  await expect(reasonInput(page)).toBeFocused()
+  for (const value of ['', '   ']) {
+    await reasonInput(page).fill(value)
+    await expect(submitButton(page)).toHaveAttribute('aria-disabled', 'true')
+    await expect(submitButton(page)).toHaveAccessibleDescription(common.reasonField.missing)
+    await reasonInput(page).press('Enter')
+    // `force`: nút `aria-disabled` vẫn nhận bấm của người dùng, Playwright thì chờ nút bật.
+    await submitButton(page).click({ force: true })
+  }
+  await page.waitForTimeout(300)
+  expect(posts).toHaveLength(0)
+  await expect(closeForm(page)).toBeVisible()
+
+  await reasonInput(page).fill(CLOSE_REASON)
+  await expect(submitButton(page)).not.toHaveAttribute('aria-disabled', 'true')
+  await closeForm(page).getByRole('button', { name: tvm.close.keep, exact: true }).click()
+  await expect(closeForm(page)).toHaveCount(0)
+  await expect(openButton(page)).toBeFocused()
+  await openButton(page).click()
+  await expect(reasonInput(page)).toHaveValue('')
+  expect(posts).toHaveLength(0)
+  await context.close()
+})
+
+test('"Đóng lượt xe" thành công: gửi một lần lý do đã bỏ khoảng trắng thừa kèm Idempotency-Key; chip "Đã đóng", khối "Đóng lượt" có giờ và lý do, hết nút', async ({
+  browser,
+}) => {
+  let closed = false
+  const { context, page, posts } = await openCloseForm(
+    browser,
+    () => (closed ? closedDetail() : detailJson()),
+    () => {
+      closed = true
+      return { json: closedDetail() }
+    },
+  )
+  const block = page.getByRole('region', { name: tvm.close.heading, exact: true })
+  await expect(block).toHaveCount(0)
+  await reasonInput(page).fill(`  ${CLOSE_REASON} `)
+  await submitButton(page).click()
+
+  await expect(page.locator('[data-slot=monitor-status]')).toHaveAttribute('data-status', 'CLOSED')
+  await expect(page.locator('[data-slot=monitor-status]')).toContainText(tvm.statuses.CLOSED)
+  await expect(block.locator('[data-slot=closed-at]')).toHaveText('10:52 05/12/2026')
+  await expect(block.locator('[data-slot=close-reason]')).toHaveText(CLOSE_REASON)
+  await expect(closeForm(page)).toHaveCount(0)
+  await expect(openButton(page)).toHaveCount(0)
+
+  expect(posts).toHaveLength(1)
+  expect(posts[0].method()).toBe('POST')
+  expect(posts[0].postDataJSON()).toEqual({ reason: CLOSE_REASON })
+  expect(await keyOf(posts[0])).toMatch(/^[0-9a-f-]{36}$/)
+  await context.close()
+})
+
+test('"Đóng lượt xe" 422: câu lỗi hiện ngay dưới ô lý do, giữ chữ đã gõ; sửa lý do thì hết lỗi', async ({ browser }) => {
+  // Không dùng câu "Tối đa 500 ký tự.": gợi ý của ô vốn đã có câu đó.
+  const message = 'Có ký tự không hợp lệ.'
+  const { context, page, posts } = await openCloseForm(browser, () => detailJson(), () => ({
+    status: 422,
+    json: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.', fields: { reason: [message] } },
+  }))
+  await reasonInput(page).fill(CLOSE_REASON)
+  await submitButton(page).click()
+
+  await expect(reasonInput(page)).toHaveAttribute('aria-invalid', 'true')
+  await expect(reasonInput(page)).toHaveAccessibleDescription(new RegExp(message))
+  await expect(reasonInput(page)).toHaveValue(CLOSE_REASON)
+  // Lỗi thuộc ô thì không lặp lại ở khối lỗi chung.
+  await expect(page.locator('[data-slot=close-visit-error]')).toHaveCount(0)
+
+  await reasonInput(page).fill('Xe hỏng')
+  await expect(reasonInput(page)).not.toHaveAttribute('aria-invalid', 'true')
+  await expect(closeForm(page)).not.toContainText(message)
+  expect(posts).toHaveLength(1)
+  await context.close()
+})
+
+test('"Đóng lượt xe" 409: hiện câu của máy chủ, không có "Thử lại", đọc lại chi tiết ngay; lượt vừa ra cổng thì nút biến mất', async ({
+  browser,
+}) => {
+  const working =
+    'Lệnh L-000123 của lượt xe LX-000457 đang làm (RTG có thể đang nâng container). Chờ lệnh xong rồi mới đóng lượt.'
+  let gatedOut = false
+  const { context, page, reads, posts } = await openCloseForm(
+    browser,
+    () => (gatedOut ? detailJson({ status: 'GATED_OUT', gated_out_at: GATED_OUT_AT, lane_out: LANE_OUT }) : detailJson()),
+    (n) => {
+      if (n === 2) gatedOut = true
+      const message = n === 1 ? working : 'Lượt xe LX-000457 đã ra cổng, không đóng được nữa.'
+      return { status: 409, json: { code: 'INVALID_TRANSITION', message, fields: {} } }
+    },
+  )
+  await reasonInput(page).fill(CLOSE_REASON)
+  // Bấm ngay sau một lần poll (nhịp 3 giây): lần đọc tới trong 1,5 giây là do 409, không phải do poll.
+  const before = reads.length
+  await expect.poll(() => reads.length, { timeout: 8_000, intervals: [50] }).toBeGreaterThan(before)
+  const atSubmit = reads.length
+  await submitButton(page).click()
+  await expect.poll(() => reads.length, { timeout: 1_500, intervals: [50] }).toBeGreaterThan(atSubmit)
+
+  const error = page.locator('[data-slot=close-visit-error]')
+  await expect(error).toHaveText(working)
+  await expect(error.getByRole('button')).toHaveCount(0)
+  await expect(reasonInput(page)).toHaveValue(CLOSE_REASON)
+
+  await submitButton(page).click()
+  await expect(page.locator('[data-slot=monitor-status]')).toHaveAttribute('data-status', 'GATED_OUT')
+  await expect(closeForm(page)).toHaveCount(0)
+  await expect(openButton(page)).toHaveCount(0)
+  // Máy chủ đã trả lời thì lần bấm sau là yêu cầu mới: khác key.
+  expect(posts).toHaveLength(2)
+  expect(await keyOf(posts[1])).not.toBe(await keyOf(posts[0]))
+  await context.close()
+})
+
+test('"Đóng lượt xe" mất mạng rồi 5xx: "Thử lại" gửi lại đúng lý do và đúng Idempotency-Key, lần ba thành công', async ({ browser }) => {
+  let closed = false
+  const { context, page, posts } = await openCloseForm(
+    browser,
+    () => (closed ? closedDetail() : detailJson()),
+    (n) => {
+      if (n === 1) return 'abort'
+      if (n === 2) return { status: 500, json: SERVER_ERROR }
+      closed = true
+      return { json: closedDetail() }
+    },
+  )
+  await reasonInput(page).fill(CLOSE_REASON)
+  await submitButton(page).click()
+  const error = page.locator('[data-slot=close-visit-error]')
+  const retry = error.getByRole('button', { name: tvm.close.retry, exact: true })
+  await expect(error).toContainText(common.errors.network)
+  await retry.click()
+  await expect(error).toContainText(SERVER_ERROR.message)
+  await retry.click()
+  await expect(page.locator('[data-slot=monitor-status]')).toHaveAttribute('data-status', 'CLOSED')
+
+  expect(posts).toHaveLength(3)
+  const key = await keyOf(posts[0])
+  expect(key).toBeTruthy()
+  for (const post of posts) {
+    expect(await keyOf(post)).toBe(key)
+    expect(post.postDataJSON()).toEqual({ reason: CLOSE_REASON })
+  }
   await context.close()
 })
 
