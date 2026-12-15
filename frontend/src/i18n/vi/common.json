@@ -1009,13 +1009,17 @@
       "computing": "Đang tạo gợi ý vị trí…",
       "computingLimit": "Tối đa {{n}} giây",
       "fallback": "Bộ tối ưu không trả kết quả trong {{n}} giây. Kế hoạch dùng luật dự phòng.",
+      "fallbackNoLimit": "Bộ tối ưu không trả kết quả đúng hạn. Kế hoạch dùng luật dự phòng.",
+      "gaveUpChip": "Không tạo được gợi ý vị trí",
+      "gaveUp": "MIS không ghi được kết quả vào kế hoạch và đã dừng. Hủy kế hoạch này rồi import lại danh sách.",
+      "replacementGaveUp": "MIS không ghi được kết quả vào kế hoạch và đã dừng. Hủy kế hoạch này; {{code}} giữ nguyên.",
       "viewOnMap": "Xem trên sơ đồ bãi",
       "loading": "Đang tải kế hoạch…",
       "loadError": "Không tải được kế hoạch.",
       "notFound": "Không tìm thấy kế hoạch này.",
       "backToList": "Về danh sách kế hoạch tàu",
-      "computingOverdue": "Đã quá {{n}} giây, MIS đang áp dụng luật dự phòng…",
-      "replacementComputingOverdue": "Đã quá {{n}} giây; kế hoạch thay thế không dùng luật dự phòng — nếu bộ tối ưu không trả kết quả, kế hoạch này bị hủy và {{code}} giữ nguyên."
+      "computingOverdue": "Đã quá hạn tính, MIS đang áp dụng luật dự phòng…",
+      "replacementComputingOverdue": "Đã quá hạn tính. Kế hoạch thay thế không dùng luật dự phòng: nếu bộ tối ưu không trả kết quả, kế hoạch này bị hủy và {{code}} giữ nguyên."
     },
     "summary": {
       "label": "Tóm tắt kế hoạch",

@@ -8768,8 +8768,13 @@
             "description": "Kế hoạch thay thế bị hủy vì bộ tối ưu không trả kết quả: mã và câu lý do; không có: null."
           },
           "fallback_used": {
-            "description": "Kế hoạch dùng luật dự phòng: job hiện hành đã áp dụng và kết thúc ở EXPIRED hoặc FAILED.",
+            "description": "Kế hoạch có ô từ luật dự phòng: job hiện hành kết thúc ở EXPIRED hoặc FAILED và MIS đã áp dụng xong. Còn COMPUTING, MIS đã thôi áp dụng, hay kế hoạch thay thế bị hủy vì job lỗi: false.",
             "title": "Fallback Used",
+            "type": "boolean"
+          },
+          "gave_up": {
+            "description": "Kế hoạch còn COMPUTING nhưng MIS đã thôi áp dụng kết quả của job (áp dụng lỗi nhiều lần): không còn gì chạy, cần hủy kế hoạch.",
+            "title": "Gave Up",
             "type": "boolean"
           },
           "items": {
@@ -8818,6 +8823,11 @@
             "description": "Số lệnh xếp chưa hủy.",
             "title": "Load Count",
             "type": "integer"
+          },
+          "open_replacement": {
+            "description": "Chính kế hoạch này là kế hoạch thay thế chưa duyệt: sửa dòng và tính lại bị từ chối (409), chỉ duyệt hay hủy được.",
+            "title": "Open Replacement",
+            "type": "boolean"
           },
           "order_count": {
             "description": "Số lệnh chưa hủy của kế hoạch.",
@@ -8890,6 +8900,8 @@
           "replacement_code",
           "failure",
           "latest_replacement",
+          "gave_up",
+          "open_replacement",
           "job"
         ],
         "title": "VesselPlanDetailOut",

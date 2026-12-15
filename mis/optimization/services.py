@@ -144,6 +144,14 @@ class JobState:
     # Số lần đã nhận quyền áp dụng (retro Epic 5 A4); với kết quả của
     # `lease_for_apply_core` là giá trị sau khi tăng.
     apply_attempts: int = 0
+    # `apply_result.outcome` của job đã áp dụng (chuỗi trống khi chưa áp dụng).
+    apply_outcome: str = ""
+
+    @property
+    def gave_up(self) -> bool:
+        """`worker-realtime` đã thôi áp dụng job này: không còn gì chạy, chủ thể giữ
+        nguyên (retro Epic 6 B7)."""
+        return self.apply_outcome in {APPLY_FAILED, APPLY_ABANDONED}
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +199,7 @@ def _state(job: OptimizationJob, *, late: bool = False) -> JobState:
         late=late,
         applied_at=job.applied_at,
         apply_attempts=job.apply_attempts,
+        apply_outcome=str((job.apply_result or {}).get("outcome") or ""),
     )
 
 
@@ -1480,6 +1489,9 @@ def mark_applied(job_id: int, result: Mapping[str, Any]) -> None:
 
 # `apply_result.outcome` khi `worker-realtime` bỏ hẳn job (`abandon_apply_core`).
 APPLY_ABANDONED = "APPLY_ABANDONED"
+# `apply_result.outcome` khi bỏ cuộc mà chủ thể giữ nguyên (giá trị chép từ
+# `operations.ApplyOutcome`; `optimization` không import `operations`, AD-4).
+APPLY_FAILED = "APPLY_FAILED"
 
 
 def abandon_apply_core(job_id: int) -> bool:

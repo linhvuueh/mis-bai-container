@@ -842,6 +842,22 @@ def test_give_up_of_a_vessel_plan_job_keeps_the_plan_computing():
     assert services.give_up_vessel_plan_job(job.pk, plan.pk) is None
 
 
+def test_d3_says_the_plan_gave_up_only_after_the_give_up(admin):
+    """Retro Epic 6 B7: `gave_up` cho D3 biết không còn gì chạy."""
+    voyage = create_vessel_visit("SONGHAU", "2611W")
+    plan = make_plan(voyage, [discharge_box(44, voyage)])
+    job = expire_job(plan)
+    url = f"/api/vessel-plans/{plan.code}"
+    assert admin.get(url).json()["gave_up"] is False
+
+    services.give_up_vessel_plan_job(job.pk, plan.pk)
+
+    body = admin.get(url).json()
+    assert (body["status"], body["gave_up"]) == ("COMPUTING", True)
+    assert body["fallback_used"] is False
+    assert body["cancel_count"] == 1
+
+
 def test_give_up_of_a_vessel_plan_job_no_longer_current_only_supersedes_it():
     """Kế hoạch không còn `COMPUTING` với job này (đã hủy): `SUPERSEDED_JOB`, kế hoạch
     không đổi."""

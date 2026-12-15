@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ChevronLeft, Map as MapIcon, TriangleAlert } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -23,9 +23,9 @@ import {
   canDo,
   canEditRow,
   canRecomputePlan,
+  computingNote,
   failureLabelKey,
   hasOpenReplacement,
-  isOpenReplacement,
   isPlanFinal,
   isPlanHighlightable,
   isReplacement,
@@ -33,10 +33,9 @@ import {
   itemTargetDisplay,
   mapBlock,
   missingReasonCount,
-  PLAN_JOB_LIMIT_SECONDS,
+  planJobLimit,
   planStatusChip,
   reasonNote,
-  showFallbackBanner,
   showRtgColumn,
   type ApproveActionInfo,
   type PlanStatusFilter,
@@ -48,6 +47,7 @@ import { unwrap } from '@/lib/api'
 import { toApiError } from '@/lib/errors'
 import { formatInteger } from '@/lib/format'
 import type { Me } from '@/lib/me'
+import { metaQuery } from '@/lib/meta'
 import { usePolledQuery } from '@/lib/polled-query'
 import { useServerNow } from '@/lib/server-clock'
 import { cn } from '@/lib/utils'
@@ -57,12 +57,12 @@ import { cn } from '@/lib/utils'
 // nhất là bảng lệnh. Sửa dòng, tính lại, hủy ở story 6.3 phần B; duyệt ở story 6.4 phần B (xem dưới).
 //
 // - Đầu trang: mã (h1 `font-mono`), chuyến, trạng thái. Đang COMPUTING: chip `in-progress` "Đang tạo gợi ý
-//   vị trí…" kèm dòng "Tối đa 120 giây"; quá hạn job (`job_deadline` trước giờ máy chủ) thì dòng đổi thành
-//   "Đã quá 120 giây, MIS đang áp dụng luật dự phòng…".
+//   vị trí…" kèm dòng "Tối đa N giây" (hạn đọc từ GET /api/meta); quá hạn job (`job_deadline` trước giờ
+//   máy chủ) thì dòng đổi thành "Đã quá hạn tính, MIS đang áp dụng luật dự phòng…".
 // - Đọc GET /api/vessel-plans/{code} qua `usePolledQuery` (3 giây); kế hoạch đã hủy hay đã bị thay thì
 //   thôi poll (dòng độ mới ghi "Đã tạm dừng cập nhật"; "Làm mới" vẫn dùng được). Poll lỗi thì giữ dữ liệu
 //   cũ, dòng độ mới báo cũ.
-// - `fallback_used`: `banner-info` "Bộ tối ưu không trả kết quả trong 120 giây. Kế hoạch dùng luật dự
+// - `fallback_used`: `banner-info` "Bộ tối ưu không trả kết quả trong N giây. Kế hoạch dùng luật dự
 //   phòng."
 // - Thanh tóm tắt: Số lệnh, Đã sửa tay, Nguồn dự phòng, Cảnh báo.
 // - Bảng lệnh theo thứ tự máy chủ trả: mã lệnh, loại, container, ô đích ("—" khi chưa có), nguồn (chip
@@ -104,13 +104,14 @@ import { cn } from '@/lib/utils'
 // - Kế hoạch thay thế: đầu trang thêm "Kế hoạch thay thế cho KH-…" (link tới kế hoạch cũ). Còn mở (đang
 //   tạo gợi ý hay chờ duyệt): banner info nói ô đề xuất chưa giữ chỗ và điều xảy ra khi duyệt; không có
 //   "Sửa dòng"/"Yêu cầu tính lại" (máy chủ từ chối), vẫn có "Duyệt N lệnh" và "Hủy kế hoạch". Đang tạo gợi
-//   ý mà quá hạn: câu riêng (không dùng luật dự phòng; job không có kết quả thì kế hoạch này bị hủy). Bị
+//   ý mà quá hạn: câu riêng (không dùng luật dự phòng; job không có kết quả thì kế hoạch này bị hủy).
+//   MIS đã thôi áp dụng kết quả (`gave_up`, mọi kế hoạch): chip "Không tạo được gợi ý vị trí" và câu nhờ hủy. Bị
 //   hủy vì job không có kết quả (`failure`): banner cảnh báo kèm nhãn lỗi, câu của máy chủ và link về kế
 //   hoạch cũ. Không bao giờ có banner "dùng luật dự phòng".
 // - Kế hoạch cũ có kế hoạch thay thế mở (`replacement_code`, nguồn của khóa): banner info kèm link tới kế
 //   hoạch thay thế, câu "đang tạo gợi ý"/"đang chờ duyệt" theo `latest_replacement.status`; sửa dòng, tính
 //   lại bị khóa trước; duyệt không có (`approve_count` 0); câu hỏi hủy thêm vế kế hoạch thay thế cũng bị
-//   hủy. Kế hoạch đã bị thay (kế hoạch thay thế mới nhất đã duyệt): dòng "Đã được thay bằng KH-…". Kế
+//   hủy. Kế hoạch đã bị thay (chỉ bằng cách duyệt kế hoạch thay thế mới nhất): dòng "Đã được thay bằng KH-…". Kế
 //   hoạch còn chờ duyệt/đã duyệt mà kế hoạch thay thế mới nhất bị hủy vì không có kết quả: banner cảnh báo
 //   kèm link tới kế hoạch thay thế. Hủy chính kế hoạch thay thế đang mở: câu hỏi riêng (ô đề xuất chưa giữ
 //   chỗ, kế hoạch cũ giữ nguyên).
@@ -225,15 +226,15 @@ function PlanDetail({
   const now = useServerNow()
   const headerRef = useRef<HTMLElement>(null)
   const computing = plan.status === 'COMPUTING'
-  const deadline = plan.job_deadline ? Date.parse(plan.job_deadline) : Number.NaN
-  const overdue = computing && Number.isFinite(deadline) && deadline < now
+  const note = computingNote(plan, now)
   const block = isPlanHighlightable(plan.status) ? mapBlock(plan.items) : null
 
   const showRecompute = canDo(me.permissions, 'recompute') && canRecomputePlan(plan)
   const replacement = isReplacement(plan)
-  const openReplacement = isOpenReplacement(plan)
+  const openReplacement = plan.open_replacement
   const latest = plan.latest_replacement
-  const n = formatInteger(PLAN_JOB_LIMIT_SECONDS)
+  const jobLimit = planJobLimit(useQuery({ ...metaQuery, retry: true }).data?.job_deadline_vessel_batch_seconds)
+  const n = jobLimit === null ? null : formatInteger(jobLimit)
   const showCancel = canDo(me.permissions, 'cancel') && canCancelPlan(plan.status)
   const canEdit = canDo(me.permissions, 'retarget')
   const approve = approveAction(plan, me.permissions)
@@ -364,16 +365,21 @@ function PlanDetail({
           {plan.job && <PlanJobLine job={plan.job} />}
           {computing ? (
             <div data-slot="plan-computing" className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <Chip variant="in-progress">{t('vesselPlans.detail.computing')}</Chip>
-              <span data-slot="plan-computing-limit" className="body-sm text-pretty text-slate">
-                {!overdue
-                  ? t('vesselPlans.detail.computingLimit', { n })
-                  : replacement
-                    ? t('vesselPlans.detail.replacementComputingOverdue', {
-                        n,
-                        code: plan.supersedes_code ?? '',
-                      })
-                    : t('vesselPlans.detail.computingOverdue', { n })}
+              {note === 'gaveUp' ? (
+                <Chip variant="warning">{t('vesselPlans.detail.gaveUpChip')}</Chip>
+              ) : (
+                <Chip variant="in-progress">{t('vesselPlans.detail.computing')}</Chip>
+              )}
+              <span data-slot="plan-computing-limit" data-note={note} className="body-sm text-pretty text-slate">
+                {note === 'gaveUp'
+                  ? openReplacement
+                    ? t('vesselPlans.detail.replacementGaveUp', { code: plan.supersedes_code ?? '' })
+                    : t('vesselPlans.detail.gaveUp')
+                  : note === 'overdue'
+                    ? t('vesselPlans.detail.computingOverdue')
+                    : note === 'replacementOverdue'
+                      ? t('vesselPlans.detail.replacementComputingOverdue', { code: plan.supersedes_code ?? '' })
+                      : n !== null && t('vesselPlans.detail.computingLimit', { n })}
               </span>
             </div>
           ) : (
@@ -492,7 +498,7 @@ function PlanDetail({
         </Banner>
       )}
 
-      {plan.status === 'SUPERSEDED' && latest?.status === 'APPROVED' && (
+      {plan.status === 'SUPERSEDED' && latest !== null && (
         <Banner variant="info" data-slot="plan-superseded-by">
           {withLink(
             t('vesselPlans.replacement.supersededBy', { code: latest.code }),
@@ -536,9 +542,9 @@ function PlanDetail({
         </Banner>
       )}
 
-      {showFallbackBanner(plan) && (
+      {plan.fallback_used && (
         <Banner variant="info" data-slot="plan-fallback">
-          {t('vesselPlans.detail.fallback', { n })}
+          {n === null ? t('vesselPlans.detail.fallbackNoLimit') : t('vesselPlans.detail.fallback', { n })}
         </Banner>
       )}
 
@@ -547,6 +553,7 @@ function PlanDetail({
       <ItemsTable
         planCode={plan.code}
         planStatus={plan.status}
+        openReplacement={openReplacement}
         items={plan.items}
         showRtg={showRtgColumn(plan.status, plan.items)}
         edit={
@@ -744,12 +751,14 @@ interface ItemsTableEdit {
 function ItemsTable({
   planCode,
   planStatus,
+  openReplacement,
   items,
   showRtg,
   edit,
 }: {
   planCode: string
   planStatus: VesselPlanDetailOut['status']
+  openReplacement: boolean
   items: readonly VesselPlanItemOut[]
   /** Có cột "RTG" (RTG nhận lệnh): ít nhất một dòng đã có RTG, hay kế hoạch đã duyệt. */
   showRtg: boolean
@@ -800,7 +809,7 @@ function ItemsTable({
         // Story 6.6 phần C: dòng chưa có ô đích mà có ô đề xuất hiện ô đề xuất kèm nhãn nhỏ: "đề xuất" (kế
         // hoạch thay thế chưa duyệt, ô chưa giữ chỗ) hay "đề xuất không giữ được" (bị từ chối lúc duyệt).
         // Dòng hay kế hoạch đã hủy/đã bị thay thì gạch ngang.
-        const display = itemTargetDisplay(row, planStatus)
+        const display = itemTargetDisplay(row, { status: planStatus, open_replacement: openReplacement })
         if (display.kind === 'target') {
           return (
             <span data-slot="item-target" className="mono-id text-ink">

@@ -1282,8 +1282,9 @@ class VesselPlanDetailOut(VesselPlanRowOut):
     )
     fallback_used: bool = Field(
         description=(
-            "Kế hoạch dùng luật dự phòng: job hiện hành đã áp dụng và kết thúc ở "
-            "EXPIRED hoặc FAILED."
+            "Kế hoạch có ô từ luật dự phòng: job hiện hành kết thúc ở EXPIRED hoặc "
+            "FAILED và MIS đã áp dụng xong. Còn COMPUTING, MIS đã thôi áp dụng, hay kế "
+            "hoạch thay thế bị hủy vì job lỗi: false."
         ),
     )
     summary: VesselPlanSummaryOut
@@ -1319,6 +1320,18 @@ class VesselPlanDetailOut(VesselPlanRowOut):
         description=(
             "Kế hoạch thay thế mới nhất của kế hoạch này (mọi trạng thái: đang mở, đã "
             "duyệt, bị hủy); chưa từng có: null."
+        ),
+    )
+    gave_up: bool = Field(
+        description=(
+            "Kế hoạch còn COMPUTING nhưng MIS đã thôi áp dụng kết quả của job (áp dụng "
+            "lỗi nhiều lần): không còn gì chạy, cần hủy kế hoạch."
+        ),
+    )
+    open_replacement: bool = Field(
+        description=(
+            "Chính kế hoạch này là kế hoạch thay thế chưa duyệt: sửa dòng và tính lại "
+            "bị từ chối (409), chỉ duyệt hay hủy được."
         ),
     )
     job: OptimizerJobOut | None = Field(

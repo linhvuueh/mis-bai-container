@@ -233,6 +233,8 @@ type PlanJson = ReturnType<typeof rowJson> & {
   replacement_code: string | null
   failure: { code: string; message: string } | null
   latest_replacement: { code: string; status: string; failure_code: string | null } | null
+  gave_up: boolean
+  open_replacement: boolean
   job?: OptimizerJobOut | null
 }
 
@@ -249,6 +251,9 @@ function detailJson(extra: Partial<PlanJson> = {}): PlanJson {
     replacement_code: null,
     failure: null,
     latest_replacement: null,
+    gave_up: false,
+    // Như máy chủ: kế hoạch có `supersedes_code` còn đang tính hay chờ duyệt (test đổi được qua `extra`).
+    open_replacement: extra.supersedes_code != null && ['COMPUTING', 'PENDING_APPROVAL'].includes(extra.status ?? 'PENDING_APPROVAL'),
     ...extra,
   }
 }
@@ -655,13 +660,32 @@ test('kế hoạch COMPUTING: chip "Đang tạo gợi ý vị trí…" kèm "T�
   await context.close()
 })
 
-test('kế hoạch COMPUTING đã quá hạn job: dòng "Tối đa 120 giây" đổi thành "Đã quá 120 giây…"', async ({ browser }) => {
+test('kế hoạch COMPUTING đã quá hạn job: dòng "Tối đa 120 giây" đổi thành "Đã quá hạn tính…"', async ({ browser }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
   await mockPlan(page, () => ({
     json: detailJson({ status: 'COMPUTING', status_label: STATUS_LABELS.COMPUTING, job_deadline: '2020-01-01T00:00:00Z' }),
   }))
   await page.goto('/ke-hoach-tau/KH-000012')
-  await expect(page.locator('[data-slot=plan-computing-limit]')).toHaveText(fill(vp.detail.computingOverdue, { n: 120 }))
+  await expect(page.locator('[data-slot=plan-computing-limit]')).toHaveText(vp.detail.computingOverdue)
+  await context.close()
+})
+
+test('kế hoạch COMPUTING mà MIS đã dừng: chip và câu nhờ hủy, không nói "đang áp dụng luật dự phòng"; vẫn có "Hủy kế hoạch"', async ({ browser }) => {
+  const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
+  await mockPlan(page, () => ({
+    json: detailJson({
+      status: 'COMPUTING',
+      status_label: STATUS_LABELS.COMPUTING,
+      job_deadline: '2020-01-01T00:00:00Z',
+      gave_up: true,
+      approve_count: 0,
+    }),
+  }))
+  await page.goto('/ke-hoach-tau/KH-000012')
+  const computing = page.locator('[data-slot=plan-computing]')
+  await expect(computing).toContainText(vp.detail.gaveUpChip)
+  await expect(page.locator('[data-slot=plan-computing-limit]')).toHaveText(vp.detail.gaveUp)
+  await expect(page.getByRole('button', { name: vp.actions.cancel.open })).toBeVisible()
   await context.close()
 })
 
@@ -1914,7 +1938,6 @@ test.describe('Kế hoạch thay thế', () => {
     const failed = replacementJson({
       status: 'CANCELLED',
       status_label: STATUS_LABELS.CANCELLED,
-      fallback_used: true,
       failure: { code: 'NO_RESULT', message: NO_RESULT },
       items: [],
       order_count: 0,
@@ -1948,8 +1971,8 @@ test.describe('Kế hoạch thay thế', () => {
     await page.goto('/ke-hoach-tau/KH-000014')
 
     const limit = page.locator('[data-slot=plan-computing-limit]')
-    await expect(limit).toHaveText(fill(vp.detail.replacementComputingOverdue, { n: 120, code: 'KH-000012' }))
-    await expect(limit).not.toHaveText(fill(vp.detail.computingOverdue, { n: 120 }))
+    await expect(limit).toHaveText(fill(vp.detail.replacementComputingOverdue, { code: 'KH-000012' }))
+    await expect(limit).not.toHaveText(vp.detail.computingOverdue)
     await expect(page.locator('[data-slot=plan-fallback]')).toHaveCount(0)
     await expect(recomputeButton(page)).toHaveCount(0)
     await context.close()

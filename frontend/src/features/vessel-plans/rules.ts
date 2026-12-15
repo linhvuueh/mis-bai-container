@@ -296,13 +296,13 @@ export function cancelPlanQuestion(
   plan: {
     code: string
     cancel_count: number
-    status: PlanStatus
+    open_replacement: boolean
     supersedes_code: string | null
     replacement_code: string | null
   },
   words: CancelQuestionWords,
 ): string {
-  if (plan.supersedes_code != null && isOpenReplacement(plan)) {
+  if (plan.supersedes_code != null && plan.open_replacement) {
     return words.openReplacement(plan.code, plan.cancel_count, plan.supersedes_code)
   }
   const question = words.question(plan.code, plan.cancel_count)
@@ -383,11 +383,11 @@ export function issueDisplay(issue: VesselPlanIssueOut, heldLabel: string): Issu
 // Kế hoạch thay thế (story 6.6 phần C)
 // ---------------------------------------------------------------------------------------
 
-/** Phần của chi tiết kế hoạch mà luật khóa đọc: trạng thái, mã kế hoạch cũ mà kế hoạch này thay
- *  (`supersedes_code`), mã kế hoạch thay thế đang mở của kế hoạch này (`replacement_code`). */
+/** Phần của chi tiết kế hoạch mà luật khóa đọc: trạng thái, chính nó là kế hoạch thay thế chưa duyệt
+ *  (`open_replacement`, máy chủ tính), mã kế hoạch thay thế đang mở của kế hoạch này (`replacement_code`). */
 export interface PlanLockInfo {
   status: PlanStatus
-  supersedes_code: string | null
+  open_replacement: boolean
   replacement_code: string | null
 }
 
@@ -396,33 +396,43 @@ export function isReplacement(plan: { supersedes_code: string | null }): boolean
   return plan.supersedes_code != null
 }
 
-/** Kế hoạch thay thế còn mở: đang tạo gợi ý hay chờ duyệt. Dòng của nó chỉ có ô đề xuất (chưa giữ chỗ),
- *  máy chủ từ chối sửa dòng và tính lại; chỉ duyệt hay hủy. */
-export function isOpenReplacement(plan: Pick<PlanLockInfo, 'status' | 'supersedes_code'>): boolean {
-  return isReplacement(plan) && (plan.status === 'COMPUTING' || plan.status === 'PENDING_APPROVAL')
-}
-
 /** Kế hoạch cũ đang có kế hoạch thay thế mở: máy chủ từ chối sửa dòng, tính lại và duyệt (409) tới khi kế
  *  hoạch thay thế được duyệt hay hủy. */
 export function hasOpenReplacement(plan: { replacement_code: string | null }): boolean {
   return plan.replacement_code != null
 }
 
-/** Sửa dòng và tính lại bị khóa trước (không chờ máy chủ trả 409): kế hoạch thay thế đang mở, hay kế hoạch
- *  cũ có kế hoạch thay thế mở. Duyệt dựa vào `approve_count` của máy chủ (0 trên kế hoạch cũ có kế hoạch
- *  thay thế mở); hủy vẫn được trên cả hai. */
+/** Sửa dòng và tính lại bị khóa trước (không chờ máy chủ trả 409): kế hoạch thay thế chưa duyệt (dòng của nó
+ *  chỉ có ô đề xuất, chưa giữ chỗ), hay kế hoạch cũ có kế hoạch thay thế mở. Kế hoạch thay thế đã duyệt mà
+ *  chưa phát hành được dòng nào vẫn "Chờ duyệt" nhưng là kế hoạch thường: không khóa. Duyệt dựa vào
+ *  `approve_count` của máy chủ (0 trên kế hoạch cũ có kế hoạch thay thế mở); hủy vẫn được trên cả hai. */
 export function planLocked(plan: PlanLockInfo): boolean {
-  return isOpenReplacement(plan) || hasOpenReplacement(plan)
+  return plan.open_replacement || hasOpenReplacement(plan)
 }
 
-/** Banner "dùng luật dự phòng" chỉ cho kế hoạch thường: kế hoạch thay thế không bao giờ dùng luật dự phòng
- *  (job lỗi hay quá hạn thì kế hoạch thay thế bị hủy, kế hoạch cũ giữ nguyên). */
-export function showFallbackBanner(plan: { fallback_used: boolean; supersedes_code: string | null }): boolean {
-  return plan.fallback_used && !isReplacement(plan)
+/** Dòng dưới chip của kế hoạch `COMPUTING`:
+ *  - `gaveUp`: MIS đã thôi áp dụng kết quả (`gave_up`), không còn gì chạy;
+ *  - `limit`: còn trong hạn;
+ *  - `overdue`: quá hạn job, MIS sắp dùng luật dự phòng; `replacementOverdue` với kế hoạch thay thế chưa
+ *    duyệt (không dùng luật dự phòng). Kế hoạch thay thế đã duyệt rồi tính lại là kế hoạch thường.
+ *  `jobDeadline`: `job_deadline` của máy chủ; `now`: giờ máy chủ (ms). */
+export type ComputingNote = 'gaveUp' | 'limit' | 'overdue' | 'replacementOverdue'
+
+export function computingNote(
+  plan: { gave_up: boolean; job_deadline: string | null; open_replacement: boolean },
+  now: number,
+): ComputingNote {
+  if (plan.gave_up) return 'gaveUp'
+  const deadline = plan.job_deadline ? Date.parse(plan.job_deadline) : Number.NaN
+  if (!(Number.isFinite(deadline) && deadline < now)) return 'limit'
+  return plan.open_replacement ? 'replacementOverdue' : 'overdue'
 }
 
-/** Hạn mặc định của job gợi ý vị trí theo lô (giây); mọi câu "120 giây" của D3 lấy số từ đây (`{{n}}`). */
-export const PLAN_JOB_LIMIT_SECONDS = 120
+/** Hạn của job gợi ý vị trí theo lô (giây) để ghi vào câu, theo `job_deadline_vessel_batch_seconds` của GET
+ *  /api/meta (AD-19, không viết số cứng). Chưa có meta hay số không hợp lệ: null, câu bỏ con số. */
+export function planJobLimit(seconds: number | undefined): number | null {
+  return seconds !== undefined && Number.isFinite(seconds) && seconds > 0 ? seconds : null
+}
 
 export type ItemTargetDisplay =
   | { kind: 'target'; code: string }
@@ -433,18 +443,18 @@ export type ItemTargetDisplay =
 /** Cột "Ô đích" của một dòng:
  *  - `none` (gạch ngang): dòng đã hủy, hay kế hoạch đã hủy/đã bị thay (ô đề xuất không còn nghĩa gì);
  *  - `target`: ô đích thật (đã giữ chỗ);
- *  - `refused`: kế hoạch đã duyệt mà dòng còn ô đề xuất, không có ô đích (ô đề xuất không giữ được lúc duyệt;
- *    chip vấn đề nói lý do);
+ *  - `refused`: kế hoạch không còn là kế hoạch thay thế chưa duyệt mà dòng còn ô đề xuất, không có ô đích (ô
+ *    đề xuất không giữ được lúc duyệt; chip vấn đề nói lý do);
  *  - `proposed`: ô đề xuất của kế hoạch thay thế chưa duyệt (chưa giữ chỗ);
  *  - còn lại `none`. */
 export function itemTargetDisplay(
   row: { status: OrderStatus; target: Pick<SlotSchema, 'code'> | null; proposed_target: string | null },
-  planStatus: PlanStatus,
+  plan: Pick<PlanLockInfo, 'status' | 'open_replacement'>,
 ): ItemTargetDisplay {
-  if (row.status === 'CANCELLED' || planStatus === 'CANCELLED' || planStatus === 'SUPERSEDED') return { kind: 'none' }
+  if (row.status === 'CANCELLED' || plan.status === 'CANCELLED' || plan.status === 'SUPERSEDED') return { kind: 'none' }
   if (row.target) return { kind: 'target', code: row.target.code }
   if (row.proposed_target) {
-    return planStatus === 'APPROVED' ? { kind: 'refused', code: row.proposed_target } : { kind: 'proposed', code: row.proposed_target }
+    return { kind: plan.open_replacement ? 'proposed' : 'refused', code: row.proposed_target }
   }
   return { kind: 'none' }
 }

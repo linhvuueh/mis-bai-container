@@ -19,13 +19,12 @@ import {
   failureLabelKey,
   FILTER_OPTIONS,
   filterStatus,
+  computingNote,
   hasOpenReplacement,
-  isOpenReplacement,
   isReplacement,
   itemTargetDisplay,
-  PLAN_JOB_LIMIT_SECONDS,
+  planJobLimit,
   planLocked,
-  showFallbackBanner,
   isPlanBay,
   isPlanCell,
   isPlanFinal,
@@ -146,15 +145,42 @@ describe('trạng thái kế hoạch', () => {
   })
 
   test('câu banner dự phòng và chip đang tạo đúng chữ của story', () => {
-    assert.equal(text('vesselPlans.detail.fallback').replace('{{n}}', String(PLAN_JOB_LIMIT_SECONDS)), 'Bộ tối ưu không trả kết quả trong 120 giây. Kế hoạch dùng luật dự phòng.')
+    assert.equal(text('vesselPlans.detail.fallback').replace('{{n}}', '120'), 'Bộ tối ưu không trả kết quả trong 120 giây. Kế hoạch dùng luật dự phòng.')
     assert.equal(text('vesselPlans.detail.computing'), 'Đang tạo gợi ý vị trí…')
-    assert.equal(text('vesselPlans.detail.computingLimit').replace('{{n}}', String(PLAN_JOB_LIMIT_SECONDS)), 'Tối đa 120 giây')
+    assert.equal(text('vesselPlans.detail.computingLimit').replace('{{n}}', '120'), 'Tối đa 120 giây')
     assert.equal(text('shell.screens.ke-hoach-tau'), 'Kế hoạch tàu')
     assert.equal(text('audit.planStatuses.PENDING_APPROVAL'), 'Chờ duyệt')
-    assert.equal(text('vesselPlans.detail.computingOverdue').replace('{{n}}', String(PLAN_JOB_LIMIT_SECONDS)), 'Đã quá 120 giây, MIS đang áp dụng luật dự phòng…')
+    assert.equal(text('vesselPlans.detail.computingOverdue'), 'Đã quá hạn tính, MIS đang áp dụng luật dự phòng…')
     for (const key of ['forbidden', 'notFound', 'error', 'computing', 'cancelled', 'superseded', 'noTargets', 'legend']) {
       assert.match(text(`yardBlock.plan.${key}`), /{{code}}/, key)
     }
+  })
+})
+
+describe('dòng dưới chip của kế hoạch đang tính (retro Epic 6 B7)', () => {
+  const now = Date.parse('2026-12-15T03:00:00Z')
+  const plan = { gave_up: false, job_deadline: '2026-12-15T03:01:00Z', open_replacement: false }
+
+  test('còn hạn, quá hạn, kế hoạch thay thế quá hạn', () => {
+    assert.equal(computingNote(plan, now), 'limit')
+    assert.equal(computingNote({ ...plan, job_deadline: null }, now), 'limit')
+    assert.equal(computingNote({ ...plan, job_deadline: '2026-12-15T02:59:00Z' }, now), 'overdue')
+    assert.equal(
+      computingNote({ ...plan, job_deadline: '2026-12-15T02:59:00Z', open_replacement: true }, now),
+      'replacementOverdue',
+    )
+  })
+
+  test('MIS đã dừng: không nói "đang áp dụng luật dự phòng" dù quá hạn', () => {
+    const stopped = { ...plan, gave_up: true, job_deadline: '2026-12-15T02:59:00Z' }
+    assert.equal(computingNote(stopped, now), 'gaveUp')
+    assert.equal(computingNote({ ...stopped, open_replacement: true }, now), 'gaveUp')
+    assert.match(text('vesselPlans.detail.gaveUp'), /Hủy kế hoạch này/)
+  })
+
+  test('số giây lấy từ meta; chưa có hay không hợp lệ thì bỏ con số', () => {
+    assert.equal(planJobLimit(90), 90)
+    for (const value of [undefined, Number.NaN, 0, -1]) assert.equal(planJobLimit(value), null)
   })
 })
 
@@ -238,7 +264,7 @@ function actionRow(kind: OrderKind, status: OrderStatus, source: TargetSource | 
 
 /** Kế hoạch thường (không thay kế hoạch nào, không có kế hoạch thay thế mở) ở trạng thái `status`. */
 function planOf(status: PlanStatus, lock: Partial<Omit<PlanLockInfo, 'status'>> = {}): PlanLockInfo {
-  return { status, supersedes_code: null, replacement_code: null, ...lock }
+  return { status, open_replacement: false, replacement_code: null, ...lock }
 }
 
 const ALL_PLAN_STATUSES: PlanStatus[] = ['COMPUTING', 'PENDING_APPROVAL', 'APPROVED', 'CANCELLED', 'SUPERSEDED']
@@ -321,7 +347,7 @@ describe('"Hủy kế hoạch"', () => {
   test('câu hỏi nêu mã và số lệnh (cancel_count của máy chủ)', () => {
     const template = text('vesselPlans.actions.cancel.question')
     const question = cancelPlanQuestion(
-      { code: 'KH-000012', cancel_count: 3, status: 'PENDING_APPROVAL', supersedes_code: null, replacement_code: null },
+      { code: 'KH-000012', cancel_count: 3, open_replacement: false, supersedes_code: null, replacement_code: null },
       cancelWords(template),
     )
     assert.equal(question, 'Hủy kế hoạch KH-000012? 3 lệnh sẽ bị hủy và các ô giữ chỗ được nhả.')
@@ -329,7 +355,7 @@ describe('"Hủy kế hoạch"', () => {
 
   test('story 6.6: kế hoạch có kế hoạch thay thế mở thì thêm vế kế hoạch thay thế cũng bị hủy', () => {
     const question = cancelPlanQuestion(
-      { code: 'KH-000001', cancel_count: 2, status: 'APPROVED', supersedes_code: null, replacement_code: 'KH-000002' },
+      { code: 'KH-000001', cancel_count: 2, open_replacement: false, supersedes_code: null, replacement_code: 'KH-000002' },
       cancelWords(text('vesselPlans.actions.cancel.question')),
     )
     assert.equal(
@@ -340,16 +366,19 @@ describe('"Hủy kế hoạch"', () => {
 
   test('story 6.6: hủy chính kế hoạch thay thế đang mở thì câu riêng (ô đề xuất chưa giữ chỗ, kế hoạch cũ giữ nguyên)', () => {
     const words = cancelWords(text('vesselPlans.actions.cancel.question'))
-    for (const status of ['COMPUTING', 'PENDING_APPROVAL'] as const) {
-      assert.equal(
-        cancelPlanQuestion({ code: 'KH-000002', cancel_count: 2, status, supersedes_code: 'KH-000001', replacement_code: null }, words),
-        'Hủy kế hoạch thay thế KH-000002? 2 lệnh đề xuất bị hủy; kế hoạch cũ KH-000001 giữ nguyên.',
-        status,
-      )
-    }
+    assert.equal(
+      cancelPlanQuestion(
+        { code: 'KH-000002', cancel_count: 2, open_replacement: true, supersedes_code: 'KH-000001', replacement_code: null },
+        words,
+      ),
+      'Hủy kế hoạch thay thế KH-000002? 2 lệnh đề xuất bị hủy; kế hoạch cũ KH-000001 giữ nguyên.',
+    )
     // Kế hoạch thay thế đã duyệt thì như kế hoạch thường.
     assert.match(
-      cancelPlanQuestion({ code: 'KH-000002', cancel_count: 1, status: 'APPROVED', supersedes_code: 'KH-000001', replacement_code: null }, words),
+      cancelPlanQuestion(
+        { code: 'KH-000002', cancel_count: 1, open_replacement: false, supersedes_code: 'KH-000001', replacement_code: null },
+        words,
+      ),
       /^Hủy kế hoạch KH-000002\? 1 lệnh sẽ bị hủy/,
     )
   })
@@ -578,17 +607,9 @@ describe('story 6.5 phần B: cột "Vấn đề" của dòng bị giữ', () =>
 describe('story 6.6 phần C: kế hoạch thay thế', () => {
   const discharge = actionRow('DISCHARGE', 'PENDING_APPROVAL', 'SUGGESTION')
 
-  test('nhận biết kế hoạch thay thế, kế hoạch thay thế mở, kế hoạch cũ có kế hoạch thay thế mở', () => {
-    assert.equal(isReplacement(planOf('PENDING_APPROVAL')), false)
-    assert.equal(isReplacement(planOf('APPROVED', { supersedes_code: 'KH-000001' })), true)
-    for (const status of ALL_PLAN_STATUSES) {
-      assert.equal(
-        isOpenReplacement(planOf(status, { supersedes_code: 'KH-000001' })),
-        status === 'COMPUTING' || status === 'PENDING_APPROVAL',
-        status,
-      )
-      assert.equal(isOpenReplacement(planOf(status)), false, status)
-    }
+  test('nhận biết kế hoạch thay thế, kế hoạch cũ có kế hoạch thay thế mở', () => {
+    assert.equal(isReplacement({ supersedes_code: null }), false)
+    assert.equal(isReplacement({ supersedes_code: 'KH-000001' }), true)
     assert.equal(hasOpenReplacement(planOf('PENDING_APPROVAL', { replacement_code: 'KH-000002' })), true)
     assert.equal(hasOpenReplacement(planOf('PENDING_APPROVAL')), false)
   })
@@ -596,17 +617,13 @@ describe('story 6.6 phần C: kế hoạch thay thế', () => {
   test('planLocked theo từng trạng thái: kế hoạch thay thế mở, kế hoạch cũ có kế hoạch thay thế mở', () => {
     for (const status of ALL_PLAN_STATUSES) {
       assert.equal(planLocked(planOf(status)), false, status)
-      assert.equal(
-        planLocked(planOf(status, { supersedes_code: 'KH-000001' })),
-        status === 'COMPUTING' || status === 'PENDING_APPROVAL',
-        status,
-      )
+      assert.equal(planLocked(planOf(status, { open_replacement: true })), true, status)
       assert.equal(planLocked(planOf(status, { replacement_code: 'KH-000002' })), true, status)
     }
   })
 
   test('"Sửa dòng" và "Yêu cầu tính lại" bị khóa khi planLocked', () => {
-    const replacement = planOf('PENDING_APPROVAL', { supersedes_code: 'KH-000001' })
+    const replacement = planOf('PENDING_APPROVAL', { open_replacement: true })
     const old = planOf('PENDING_APPROVAL', { replacement_code: 'KH-000002' })
     const oldApproved = planOf('APPROVED', { replacement_code: 'KH-000002' })
     assert.equal(canEditRow(replacement, discharge), false)
@@ -614,9 +631,9 @@ describe('story 6.6 phần C: kế hoạch thay thế', () => {
     assert.equal(canEditRow(oldApproved, discharge), false)
     assert.equal(canRecomputePlan(replacement), false)
     assert.equal(canRecomputePlan(old), false)
-    // Kế hoạch thay thế đã duyệt: thao tác như kế hoạch đã duyệt thường.
-    assert.equal(canEditRow(planOf('APPROVED', { supersedes_code: 'KH-000001' }), discharge), true)
     assert.equal(canEditRow(planOf('PENDING_APPROVAL'), discharge), true)
+    // Kể cả kế hoạch thay thế đã duyệt mà chưa phát hành được dòng nào (retro Epic 6 B7): máy chủ trả
+    // `open_replacement` false dù trạng thái còn "Chờ duyệt".
     assert.equal(canRecomputePlan(planOf('PENDING_APPROVAL')), true)
     // Kế hoạch vừa có kế hoạch thay thế: bản nháp đang mở bị bỏ (trừ dòng đang gửi).
     const drafts = [newDraft(1, 1)]
@@ -631,30 +648,27 @@ describe('story 6.6 phần C: kế hoạch thay thế', () => {
     assert.equal(approveAction({ status: 'PENDING_APPROVAL', approve_count: 0 }, all), null)
   })
 
-  test('banner dự phòng chỉ cho kế hoạch thường', () => {
-    assert.equal(showFallbackBanner({ fallback_used: true, supersedes_code: null }), true)
-    assert.equal(showFallbackBanner({ fallback_used: false, supersedes_code: null }), false)
-    assert.equal(showFallbackBanner({ fallback_used: true, supersedes_code: 'KH-000001' }), false)
-  })
-
   test('itemTargetDisplay: ô đích, ô đề xuất, đề xuất không giữ được, không có', () => {
     const pending = { status: 'PENDING_APPROVAL' as const }
     const target = { ...pending, target: { code: 'F7-1-1-1' }, proposed_target: null }
     const proposed = { ...pending, target: null, proposed_target: 'F7-2-1-1' }
-    assert.deepEqual(itemTargetDisplay(target, 'PENDING_APPROVAL'), { kind: 'target', code: 'F7-1-1-1' })
+    const plan = (status: PlanStatus, open_replacement = false) => ({ status, open_replacement })
+    assert.deepEqual(itemTargetDisplay(target, plan('PENDING_APPROVAL')), { kind: 'target', code: 'F7-1-1-1' })
     // Có ô đích thì ô đích thắng (ô đề xuất cũ không hiện).
-    assert.deepEqual(itemTargetDisplay({ ...target, proposed_target: 'F7-2-1-1' }, 'APPROVED'), { kind: 'target', code: 'F7-1-1-1' })
-    assert.deepEqual(itemTargetDisplay(proposed, 'PENDING_APPROVAL'), { kind: 'proposed', code: 'F7-2-1-1' })
-    assert.deepEqual(itemTargetDisplay(proposed, 'COMPUTING'), { kind: 'proposed', code: 'F7-2-1-1' })
+    assert.deepEqual(itemTargetDisplay({ ...target, proposed_target: 'F7-2-1-1' }, plan('APPROVED')), { kind: 'target', code: 'F7-1-1-1' })
+    assert.deepEqual(itemTargetDisplay(proposed, plan('PENDING_APPROVAL', true)), { kind: 'proposed', code: 'F7-2-1-1' })
+    assert.deepEqual(itemTargetDisplay(proposed, plan('COMPUTING', true)), { kind: 'proposed', code: 'F7-2-1-1' })
     // Kế hoạch đã duyệt mà dòng còn ô đề xuất, không ô đích: bị từ chối lúc duyệt.
-    assert.deepEqual(itemTargetDisplay(proposed, 'APPROVED'), { kind: 'refused', code: 'F7-2-1-1' })
+    assert.deepEqual(itemTargetDisplay(proposed, plan('APPROVED')), { kind: 'refused', code: 'F7-2-1-1' })
+    // Duyệt mà không dòng nào phát hành: kế hoạch còn "Chờ duyệt" nhưng ô đề xuất đã bị từ chối.
+    assert.deepEqual(itemTargetDisplay(proposed, plan('PENDING_APPROVAL')), { kind: 'refused', code: 'F7-2-1-1' })
     // Dòng đã hủy, kế hoạch đã hủy hay đã bị thay: gạch ngang.
-    assert.deepEqual(itemTargetDisplay({ ...proposed, status: 'CANCELLED' }, 'PENDING_APPROVAL'), { kind: 'none' })
-    assert.deepEqual(itemTargetDisplay(proposed, 'CANCELLED'), { kind: 'none' })
-    assert.deepEqual(itemTargetDisplay(proposed, 'SUPERSEDED'), { kind: 'none' })
-    assert.deepEqual(itemTargetDisplay(target, 'CANCELLED'), { kind: 'none' })
-    assert.deepEqual(itemTargetDisplay({ ...pending, target: null, proposed_target: null }, 'PENDING_APPROVAL'), { kind: 'none' })
-    assert.deepEqual(itemTargetDisplay({ ...pending, target: null, proposed_target: '' }, 'APPROVED'), { kind: 'none' })
+    assert.deepEqual(itemTargetDisplay({ ...proposed, status: 'CANCELLED' }, plan('PENDING_APPROVAL')), { kind: 'none' })
+    assert.deepEqual(itemTargetDisplay(proposed, plan('CANCELLED')), { kind: 'none' })
+    assert.deepEqual(itemTargetDisplay(proposed, plan('SUPERSEDED')), { kind: 'none' })
+    assert.deepEqual(itemTargetDisplay(target, plan('CANCELLED')), { kind: 'none' })
+    assert.deepEqual(itemTargetDisplay({ ...pending, target: null, proposed_target: null }, plan('PENDING_APPROVAL')), { kind: 'none' })
+    assert.deepEqual(itemTargetDisplay({ ...pending, target: null, proposed_target: '' }, plan('APPROVED')), { kind: 'none' })
     assert.equal(text('vesselPlans.items.proposed'), 'đề xuất')
     assert.equal(text('vesselPlans.items.refused'), 'đề xuất không giữ được')
     assert.equal(text('vesselPlans.items.replaces'), 'thay {{code}}')
@@ -683,8 +697,8 @@ describe('story 6.6 phần C: kế hoạch thay thế', () => {
     assert.match(text('vesselPlans.replacement.note'), /^Ô đề xuất chưa được giữ chỗ;/)
     const overdue = text('vesselPlans.detail.replacementComputingOverdue')
     assert.equal(
-      overdue.replace('{{n}}', String(PLAN_JOB_LIMIT_SECONDS)).replace('{{code}}', 'KH-000001'),
-      'Đã quá 120 giây; kế hoạch thay thế không dùng luật dự phòng — nếu bộ tối ưu không trả kết quả, kế hoạch này bị hủy và KH-000001 giữ nguyên.',
+      overdue.replace('{{code}}', 'KH-000001'),
+      'Đã quá hạn tính. Kế hoạch thay thế không dùng luật dự phòng: nếu bộ tối ưu không trả kết quả, kế hoạch này bị hủy và KH-000001 giữ nguyên.',
     )
     assert.notEqual(overdue, text('vesselPlans.detail.computingOverdue'))
   })

@@ -6144,9 +6144,15 @@ export type VesselPlanDetailOut = {
     /**
      * Fallback Used
      *
-     * Kế hoạch dùng luật dự phòng: job hiện hành đã áp dụng và kết thúc ở EXPIRED hoặc FAILED.
+     * Kế hoạch có ô từ luật dự phòng: job hiện hành kết thúc ở EXPIRED hoặc FAILED và MIS đã áp dụng xong. Còn COMPUTING, MIS đã thôi áp dụng, hay kế hoạch thay thế bị hủy vì job lỗi: false.
      */
     fallback_used: boolean;
+    /**
+     * Gave Up
+     *
+     * Kế hoạch còn COMPUTING nhưng MIS đã thôi áp dụng kết quả của job (áp dụng lỗi nhiều lần): không còn gì chạy, cần hủy kế hoạch.
+     */
+    gave_up: boolean;
     /**
      * Items
      */
@@ -6171,6 +6177,12 @@ export type VesselPlanDetailOut = {
      * Số lệnh xếp chưa hủy.
      */
     load_count: number;
+    /**
+     * Open Replacement
+     *
+     * Chính kế hoạch này là kế hoạch thay thế chưa duyệt: sửa dòng và tính lại bị từ chối (409), chỉ duyệt hay hủy được.
+     */
+    open_replacement: boolean;
     /**
      * Order Count
      *

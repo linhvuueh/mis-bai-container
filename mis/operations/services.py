@@ -8341,7 +8341,10 @@ class VesselPlanDetail(VesselPlanRow):
     của D3, story 6.4). `replacement_code`: kế hoạch thay thế đang mở của kế hoạch này
     (story 6.6), None khi không có; `failure`: lý do job của kế hoạch thay thế không có
     kết quả (None khi không có); `latest_replacement`: kế hoạch thay thế mới nhất của
-    kế hoạch này, mọi trạng thái (None khi chưa từng có)."""
+    kế hoạch này, mọi trạng thái (None khi chưa từng có). `gave_up`: kế hoạch còn
+    `COMPUTING` mà `worker-realtime` đã bỏ cuộc với job hiện hành, không còn gì chạy
+    nữa. `open_replacement`: chính kế hoạch này là kế hoạch thay thế
+    chưa duyệt (`_replacement_pending`; retro Epic 6 B7)."""
 
     job_deadline: datetime | None
     fallback_used: bool
@@ -8352,6 +8355,8 @@ class VesselPlanDetail(VesselPlanRow):
     replacement_code: str | None
     failure: PlanFailure | None
     latest_replacement: LatestReplacement | None
+    gave_up: bool
+    open_replacement: bool
     # Story 7.3 phần B: job tối ưu hiện hành của kế hoạch (mã, trạng thái, muộn, lý do
     # lỗi, giờ kết thúc); None khi kế hoạch chưa có job.
     job: JobSummary | None = None
@@ -8597,14 +8602,21 @@ def get_vessel_plan(code: str) -> VesselPlanDetail:
     thường và khoảng trắng đầu/cuối). Không có: 404 `NOT_FOUND`. Chỉ đọc.
 
     - `job_deadline`: hạn của job hiện hành khi kế hoạch `COMPUTING`, không thì None.
-    - `fallback_used`: job hiện hành đã áp dụng và kết thúc ở `EXPIRED`/`FAILED` (bộ
+    - `fallback_used`: kế hoạch đã có kết quả từ luật dự phòng, tức không còn
+      `COMPUTING`, không phải kế hoạch thay thế bị hủy vì job lỗi (`failure`), và job
+      hiện hành đã áp dụng (không phải bỏ cuộc), kết thúc ở `EXPIRED`/`FAILED` (bộ
       tối ưu không trả kết quả trong hạn, banner của D3); job `SUCCEEDED` mà vài dòng
       dùng dự phòng vẫn là False (các dòng đó mang nguồn `FALLBACK`).
+    - `gave_up`: kế hoạch `COMPUTING` mà `worker-realtime` đã thôi áp dụng job hiện
+      hành (`JobState.gave_up`): không còn gì chạy, chỉ còn hủy kế hoạch. Xét theo kết
+      quả ghi trên job, không theo `applied_at`: kế hoạch và job đọc bằng hai câu SQL,
+      job vừa áp dụng xong ở giữa không phải là bỏ cuộc.
     - `items`: mọi lệnh chưa hủy theo thứ tự kế hoạch (`VesselListItem.id`).
     - `cancel_count`: số lệnh hủy kế hoạch lúc này sẽ hủy (`_cancel_count`).
     - `approve_count`: số dòng duyệt lúc này sẽ xét (`_approve_count`).
     - `supersedes_code`, `replacement_code` (kế hoạch thay thế đang mở), `failure`,
-      `latest_replacement` (kế hoạch thay thế mới nhất, mọi trạng thái) (story 6.6);
+      `latest_replacement` (kế hoạch thay thế mới nhất, mọi trạng thái),
+      `open_replacement` (chính nó là kế hoạch thay thế chưa duyệt) (story 6.6);
       mỗi dòng thêm `proposed_target` và `replaces_code`.
     - `job` (job hiện hành của kế hoạch) và `optimizer` của mỗi dòng (job, nguồn cuối
       cùng, lý do qua bộ tối ưu; story 7.3 phần B), nạp theo lô.
@@ -8630,8 +8642,11 @@ def get_vessel_plan(code: str) -> VesselPlanDetail:
         **{field.name: getattr(row, field.name) for field in dataclass_fields(row)},
         job_deadline=job.deadline_at if computing and job is not None else None,
         fallback_used=(
-            job is not None
+            not computing
+            and not plan.failure
+            and job is not None
             and job.applied_at is not None
+            and not job.gave_up
             and job.status in PLAN_FALLBACK_STATUSES
         ),
         summary=_plan_summary(orders),
@@ -8652,6 +8667,8 @@ def get_vessel_plan(code: str) -> VesselPlanDetail:
             else None
         ),
         latest_replacement=_latest_replacement(plan),
+        gave_up=computing and job is not None and job.gave_up,
+        open_replacement=_replacement_pending(plan),
         job=(
             None
             if plan.current_job_id is None
@@ -8945,7 +8962,8 @@ def recompute_plan_core(
        không ghi gì. Dòng sửa tay giữ nguyên ô.
     3. Khóa block và dòng Container của các dòng (`yard.lock_containers_blocks`); mỗi
        dòng nhả ô (`_set_target(None)`: lệnh vẫn `PENDING_APPROVAL`, không ô đích), gỡ
-       `NO_FEASIBLE_SLOT`/HC (`_clear_plan_block`), `version` + 1, nhật ký
+       `NO_FEASIBLE_SLOT`/HC (`_clear_plan_block`) và ô đề xuất đã bị từ chối,
+       `version` + 1, nhật ký
        `WORK_ORDER_PLAN_TARGET` (người gọi, lý do của lần tính lại). Lệnh khác mất chỗ
        tựa (`orphaned`, không thuộc các dòng) bị tạm dừng / chặn `HC_2` như
        `retarget_core`.
@@ -8980,8 +8998,16 @@ def recompute_plan_core(
         befores.append((order, _audit_state(order)))
         lost = _set_target(order, None, None)
         _clear_plan_block(order)
+        # Kế hoạch từng là kế hoạch thay thế: ô đề xuất bị từ chối lúc duyệt hết nghĩa.
+        _clear_proposed(order)
         order.version += 1
-        _save(order, "blocked_reason", "version")
+        _save(
+            order,
+            "blocked_reason",
+            "version",
+            "proposed_block",
+            *ORDER_PROPOSED.columns,
+        )
         orphaned.append((order, lost))
     run = _Suspension(actor, rows)
     for order, lost in orphaned:
@@ -10242,8 +10268,8 @@ def _hand_over_slots(
     dừng `HC_2`. `replaced`: lệnh cũ sắp bị hủy, theo id.
 
     Xét theo tier tăng. Bỏ qua (đi đường thường: hủy rồi `_place_proposed`) khi ô tựa
-    lên ô của một lệnh cũ sắp nhả, hay ô nay vi phạm HC. Kế hoạch, lệnh, block và Container
-    đã khóa."""
+    lên ô của một lệnh cũ sắp nhả, hay ô nay vi phạm HC. Kế hoạch, lệnh, block và
+    Container đã khóa."""
     same: list[tuple[Slot, WorkOrder, WorkOrder]] = []
     for row in rows:
         old = replaced.get(row.replaces_id or 0)

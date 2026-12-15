@@ -68,6 +68,8 @@ DETAIL_FIELDS = ROW_FIELDS | {
     "replacement_code",
     "failure",
     "latest_replacement",
+    "gave_up",
+    "open_replacement",
     "job",
 }
 ITEM_FIELDS = {

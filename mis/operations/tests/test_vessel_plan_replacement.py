@@ -1024,6 +1024,40 @@ def test_proposal_outside_a_shrunk_block_keeps_the_row(voyage, actor, admin, rtg
     assert proposed_code(second) == "F7-9-1-1"
 
 
+def test_detail_says_whether_the_plan_is_an_open_replacement(voyage, actor, admin, rtg):
+    """Retro Epic 6 B7: duyệt mà không dòng nào phát hành thì kế hoạch còn "Chờ duyệt"
+    nhưng đã là kế hoạch thường, D3 mở lại sửa dòng và tính lại."""
+    plan = pending_plan(voyage, 1)
+    assert detail(admin, plan)["open_replacement"] is False
+    change_schedule(actor, voyage, **later_cutoff(voyage))
+    replacement = proposed_replacement(plan, ("F7-9-1-1",))
+    assert detail(admin, replacement)["open_replacement"] is True
+    assert detail(admin, plan)["open_replacement"] is False
+    Block.objects.filter(code="F7").update(bays=4)
+
+    ok(approve(admin, replacement))
+
+    body = detail(admin, replacement)
+    assert (body["status"], body["open_replacement"]) == ("PENDING_APPROVAL", False)
+    assert body["items"][0]["proposed_target"] == "F7-9-1-1"
+    body = ok(recompute(admin, replacement))
+    assert (body["status"], body["open_replacement"]) == ("COMPUTING", False)
+    assert body["items"][0]["proposed_target"] is None
+
+
+def test_a_plan_whose_job_was_just_applied_has_not_given_up(voyage, monkeypatch):
+    """Kế hoạch đọc trước lúc `worker-realtime` ghi, job đọc sau: không báo dừng."""
+    plan = make_plan(voyage, [discharge_box(1, voyage)])
+    apply_plan(plan, expire_job(plan))
+    stale = VesselPlan.objects.get(pk=plan.pk)
+    stale.status = "COMPUTING"
+    monkeypatch.setattr(services, "_plan_by_code", lambda *_args, **_kwargs: stale)
+
+    body = services.get_vessel_plan(plan.code)
+
+    assert (body.gave_up, body.fallback_used) == (False, False)
+
+
 def test_approving_after_the_old_plan_was_superseded_uses_the_normal_path(
     voyage,
     actor,
