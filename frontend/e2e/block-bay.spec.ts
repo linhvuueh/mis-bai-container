@@ -101,6 +101,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       cancel: string
       retry: string
       done: { MOVE: string; PLACE: string; REMOVE: string }
+      cancelled: string
       suspended: string
       resumed: string
     }
@@ -1831,6 +1832,7 @@ function correctionOut(body: CorrectionBody, extra: { suspended?: string[]; resu
     to: body.kind === 'REMOVE' || body.slot === null ? null : slotJson(body.slot),
     suspended: extra.suspended ?? [],
     resumed: extra.resumed ?? [],
+    cancelled: [],
   }
 }
 

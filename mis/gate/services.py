@@ -1013,10 +1013,11 @@ def approve_transaction(actor: Actor, transaction_id: int) -> TransactionView:
 
 
 def _void_created_visit(row: GateTransaction) -> bool:
-    """Từ chối: lượt container do giao dịch này tạo (`visit_created`) mà còn EXPECTED
-    và không còn giao dịch mở nào khác thì chuyển sang VOID
-    (`containers.services.set_stage`). Khóa lượt sau dòng giao dịch (thứ tự khóa toàn
-    cục). Trả lượt có bị VOID không."""
+    """Từ chối giao dịch hay đóng lượt xe: lượt container do giao dịch này tạo
+    (`visit_created`) mà còn EXPECTED, không còn giao dịch mở nào khác và không còn lệnh
+    chưa kết thúc (vd. container cũng nằm trong danh sách dỡ tàu) thì chuyển sang VOID
+    (`containers.services.set_stage`); bên gọi đã hủy lệnh cổng của chính giao dịch.
+    Khóa lượt sau dòng giao dịch (thứ tự khóa toàn cục). Trả lượt có bị VOID không."""
     if not row.visit_created:
         return False
     visit = containers_services.lock_container(row.container_id)
@@ -1032,6 +1033,7 @@ def _void_created_visit(row: GateTransaction) -> bool:
         visit_created=row.visit_created,
         visit_stage=Stage(visit.stage),
         other_open_transactions=others,
+        open_orders=operations_services.has_open_orders(row.container_id),
     ):
         return False
     containers_services.set_stage(row.container_id, Stage.VOID)
@@ -1049,7 +1051,8 @@ def reject_transaction_core(
     do sai thì 422 `VALIDATION_ERROR` ở `reason` (kiểm trước khi khóa); không có giao
     dịch thì 404; không còn PENDING thì 409 `INVALID_TRANSITION`.
 
-    Lượt EXPECTED do giao dịch tạo (và không còn giao dịch mở khác) chuyển sang VOID;
+    Lượt EXPECTED do giao dịch tạo (không còn giao dịch mở khác hay lệnh chưa kết thúc)
+    chuyển sang VOID;
     lượt dùng lại hay lượt đang trong bãi giữ nguyên. Ghi `GATE_TRANSACTION_REJECT` với
     lý do.
     """
@@ -2100,7 +2103,9 @@ def confirm_gate_in_core(
     3. làm sạch biển số, tên tài xế, số container (thiếu hay rỗng: 422 ở
        `container_number`), seal (422 `VALIDATION_ERROR`);
     4. số container hoặc seal lệch hồ sơ giao dịch: 409 `GATE_IN_MISMATCH`, `fields`
-       nêu trường lệch. Ngoại lệ (story 5.5 phần A): chỉ seal lệch và có
+       nêu trường lệch. Container đã ở trong bãi (sửa tồn bãi đã ghi nhận nó, retro
+       Epic 6 B5): 409 `TRUCK_VISIT_NOT_OPEN`, vì lệnh hạ bãi không hoàn thành được.
+       Ngoại lệ (story 5.5 phần A): chỉ seal lệch và có
        `seal_override_reason` (qua `clean_reason`; sai thì 422 ở
        `seal_override_reason`) thì đi tiếp; lệch số container thì lý do không giúp gì;
     5. khóa ảnh trong `photo_ids` (rỗng hoặc có ảnh không thuộc lượt: 422
@@ -2148,6 +2153,14 @@ def confirm_gate_in_core(
     override = _seal_override_reason(mismatched, confirmation.seal_override_reason)
     if mismatched and override is None:
         raise _mismatch_error(mismatched)
+    if Stage(row.container.stage) is Stage.IN_YARD:
+        raise DomainError(
+            ErrorCode.TRUCK_VISIT_NOT_OPEN,
+            gate_in_rules.ALREADY_IN_YARD.format(
+                number=row.container.number,
+                code=visit.code,
+            ),
+        )
     photo_ids = _lock_confirmed_photos(visit, confirmation.photo_ids)
     _resolve_open_attempts(visit)
     start = operations_services.create_gate_order_core(actor, row.container_id)
@@ -3646,9 +3659,9 @@ def close_truck_visit_core(
        `lane_out`/`gated_out_at` (không phải xe ra cổng thật). Trước đó đọc điều kiện
        giao như gate-out (`container_eligibility`): container bị giữ thì 409
        `INVALID_TRANSITION` (Điều độ gỡ giữ trước), không cho rời cảng;
-    6. container hạ hàng `EXPECTED` do giao dịch tạo, không còn giao dịch mở khác:
-       `VOID` (`_void_created_visit`, như từ chối giao dịch); container lấy hàng còn
-       trong bãi giữ `IN_YARD`;
+    6. container hạ hàng `EXPECTED` do giao dịch tạo, không còn giao dịch mở khác hay
+       lệnh khác chưa kết thúc: `VOID` (`_void_created_visit`, như từ chối giao
+       dịch); container lấy hàng còn trong bãi giữ `IN_YARD`;
     7. mọi lần thử ở làn `OPEN` của lượt → `DISMISSED`;
     8. lượt `CLOSED` (`closed_at`, `close_reason`), giao dịch `CLOSED` (rời tập "đang
        mở": Khách hàng đăng ký lại cùng container được);

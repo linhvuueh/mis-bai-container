@@ -590,14 +590,17 @@ def voids_visit(
     visit_created: bool,
     visit_stage: Stage,
     other_open_transactions: bool,
+    open_orders: bool,
 ) -> bool:
-    """Từ chối giao dịch thì lượt container chuyển sang VOID khi và chỉ khi: giao dịch
-    này tạo lượt (`visit_created`), lượt còn EXPECTED và không còn giao dịch mở nào
-    khác trên lượt. Ngoài ra lượt giữ nguyên."""
+    """Từ chối giao dịch hay đóng lượt xe thì lượt container chuyển sang VOID khi và chỉ
+    khi: giao dịch này tạo lượt (`visit_created`), lượt còn EXPECTED, không còn giao
+    dịch mở nào khác và không còn lệnh chưa kết thúc (`open_orders`, vd. lệnh dỡ tàu;
+    retro Epic 6 B5) trên lượt. Ngoài ra lượt giữ nguyên."""
     return (
         visit_created
         and Stage(visit_stage) == Stage.EXPECTED
         and not other_open_transactions
+        and not open_orders
     )
 
 

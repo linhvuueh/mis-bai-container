@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from enum import StrEnum
 
+from mis.common.rules.reason import REASON_MAX_LENGTH
+
 
 class CorrectionKind(StrEnum):
     """Kiểu sửa tồn bãi."""
@@ -47,11 +49,25 @@ STALE_SLOT = "Container {number} không còn ở {slot}. Tải lại ô."
 ORDER_IN_PROGRESS = (
     "Container đang được lệnh {code} làm. Báo sự cố hoặc hủy lệnh trước."
 )
+TRUCK_AT_GATE = (
+    "Xe chở container này đang làm thủ tục ở cổng vào (lệnh {code}). Đợi xe vào cổng "
+    "xong rồi sửa tồn bãi."
+)
 ORDER_PENDING = "Container còn lệnh {code}. Hủy lệnh trước."
 # Lý do `HC_1` của lệnh giữ chỗ ở ô đích sửa.
 SLOT_NOW_OCCUPIED = "Ô {slot} có container sau khi sửa tồn bãi."
 # Lý do `HC_2` của lệnh có ô giữ chỗ tựa lên ô container vừa rời.
 ORPHANED_BY_CORRECTION = "Ô giữ chỗ mất chỗ tựa do sửa tồn bãi container {number}."
+
+
+# Lý do hủy lệnh đưa container vào bãi khi "Ghi nhận" container đã ở trong bãi.
+ENTRY_CANCELLED = "Sửa tồn bãi: container đã ở trong bãi. {reason}"
+
+
+def entry_cancel_reason(reason: str) -> str:
+    """Lý do ghi ở lệnh `DISCHARGE`/`YARD_IN` bị hủy khi "Ghi nhận" container chờ vào
+    bãi (retro Epic 6 B5), kèm lý do sửa tồn bãi; cắt ở `REASON_MAX_LENGTH`."""
+    return ENTRY_CANCELLED.format(reason=reason)[:REASON_MAX_LENGTH]
 
 
 def field_errors(

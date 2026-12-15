@@ -69,6 +69,8 @@ from mis.gate.tests.test_pickup_flow import apply_reshuffle_job
 from mis.gate.tests.test_pickup_flow import buried_pickup_gated_in
 from mis.operations import services as operations_services
 from mis.operations.models import WorkOrder
+from mis.operations.rules.work_order import OrderKind
+from mis.operations.rules.work_order import OrderOrigin
 from mis.operations.tests.orders import HELD_REASON
 from mis.optimization.models import OptimizationJob
 from mis.operations.tests.orders import assert_claims_match_orders
@@ -251,6 +253,77 @@ def test_io_approved_drop_without_order_voids_the_expected_container():
         "EXPECTED",
         "VOID",
     )
+
+
+def test_close_keeps_an_expected_container_that_still_has_a_discharge_order():
+    """Retro Epic 6 B5: container cũng có lệnh dỡ tàu thì không `VOID` (lệnh đó sẽ không
+    hoàn thành được)."""
+    code = drop_code()
+    row = transaction_of(code)
+    discharge = discharge_order(row.container_id)
+
+    assert_closed(code, ok(close(code)))
+
+    assert stage_of(row.container_id) == "EXPECTED"
+    discharge.refresh_from_db()
+    assert discharge.status == "PLANNING"
+
+
+def place_in_yard(code: str, slot: str = "F5-40-1-1"):
+    """Điều độ ghi nhận container của lượt ở một ô bằng sửa tồn bãi."""
+    return client_for(Role.DISPATCHER_ADMIN).post(
+        "/api/inventory-corrections",
+        data={
+            "kind": "PLACE",
+            "container_number": transaction_of(code).container.number,
+            "slot": slot,
+            "expected_slot": None,
+            "reason": "Kiểm bãi",
+        },
+        content_type="application/json",
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+
+
+def test_correction_is_refused_while_the_truck_waits_for_a_slot_at_the_lane():
+    """Retro Epic 6 B5: hủy lệnh cổng lúc này để lượt xe kẹt `GATE_IN_PENDING`."""
+    _, code, _ = confirmed()
+    order = gate_order(code)
+
+    body = refused(place_in_yard(code), ErrorCode.INVALID_TRANSITION)
+
+    assert order.code in body["message"]
+    order.refresh_from_db()
+    assert order.status == "PLANNING"
+
+
+def test_gate_in_is_refused_when_the_container_is_already_in_the_yard():
+    """Lượt đã duyệt, container được ghi nhận trong bãi trước khi xe tới: không tạo lệnh
+    hạ bãi (không hoàn thành được)."""
+    code = drop_code()
+    ok(place_in_yard(code))
+    client = gate_at()
+
+    body = refused(
+        confirm(client, code, drop_body([photo(client, code)])),
+        ErrorCode.TRUCK_VISIT_NOT_OPEN,
+    )
+
+    assert "đã được ghi nhận ở trong bãi" in body["message"]
+    assert visit(code).status == "APPROVED"
+    assert not WorkOrder.objects.exists()
+
+
+def discharge_order(container_id: int) -> WorkOrder:
+    outcome = run(
+        lambda: operations_services.create_order_core(
+            SYSTEM,
+            OrderKind.DISCHARGE,
+            container_id,
+            OrderOrigin.DISPATCHER,
+        ),
+    )
+    return WorkOrder.objects.get(pk=outcome.order.id)
 
 
 def overdue_job(job_id: int) -> None:

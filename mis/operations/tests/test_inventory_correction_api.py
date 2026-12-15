@@ -25,6 +25,7 @@ from mis.containers.tests.factories import create_container
 from mis.identity.tests.factories import UserFactory
 from mis.operations.rules import inventory_correction as correction_rules
 from mis.operations.rules.inventory_correction import CorrectionKind
+from mis.operations.rules.work_order import OrderKind
 from mis.operations.tests.helpers import freeze
 from mis.operations.tests.incidents import NOW
 from mis.operations.tests.incidents import client_of
@@ -35,12 +36,17 @@ from mis.operations.tests.incidents import post
 from mis.operations.tests.incidents import refused
 from mis.operations.tests.incidents import transfer
 from mis.operations.tests.incidents import written
+from mis.operations.tests.orders import HELD_REASON
 from mis.operations.tests.orders import RELEASED
 from mis.operations.tests.orders import SUSPENDED
 from mis.operations.tests.orders import assert_claims_match_orders
+from mis.operations.tests.orders import create
 from mis.operations.tests.orders import leaving_of
+from mis.operations.tests.orders import move_to
 from mis.operations.tests.orders import placed
 from mis.operations.tests.orders import reserved_at
+from mis.operations.tests.orders import start
+from mis.operations.tests.orders import suspend
 from mis.operations.tests.orders import view
 from mis.yard.models import CLAIM_SLOT
 from mis.yard.models import SlotClaim
@@ -490,6 +496,79 @@ def test_place_an_expected_container_into_a_reserved_slot(admin, actor, rtg):
     assert slot_of(box) == "F5-35-1-1"
 
 
+@pytest.mark.parametrize("kind", [OrderKind.DISCHARGE, OrderKind.YARD_IN])
+@pytest.mark.parametrize("slot", ["F5-35-1-1", "F5-37-1-1"])
+def test_placing_an_expected_container_cancels_its_entry_order(
+    admin, actor, rtg, kind, slot,
+):
+    """Retro Epic 6 B5: lệnh đưa container vào bãi bị hủy, kể cả khi ghi nhận ở chính ô
+    đích của lệnh; lệnh cùng ô đích không còn gì để tạm dừng."""
+    box = create_container(container_number(5), vgm_kg=20_000)
+    order = move_to(actor, create(actor, box, "F5-35-1-1", kind).order, RELEASED)
+
+    body = ok(correct(admin, "PLACE", box.number, slot=slot))
+
+    assert body["cancelled"] == [order.code]
+    assert (body["suspended"], body["resumed"]) == ([], [])
+    assert view(order.id).status.value == "CANCELLED"
+    assert view(order.id).suspend_reasons == ()
+    assert reserved_at("F5-35-1-1") is None
+    assert slot_of(box) == slot
+    entry = AuditEntry.objects.get(action="WORK_ORDER_CANCEL")
+    assert entry.object_code == order.code
+    assert entry.reason == f"Sửa tồn bãi: container đã ở trong bãi. {REASON}"
+
+
+def test_an_order_above_a_cancelled_entry_order_is_suspended_hc_2(admin, actor, rtg):
+    box = create_container(container_number(5), vgm_kg=20_000)
+    entry = move_to(
+        actor, create(actor, box, "F5-35-1-1", OrderKind.DISCHARGE).order, RELEASED,
+    )
+    above = transfer(actor, 2, "F5-32-1-1", "F5-35-1-2")
+
+    body = ok(correct(admin, "PLACE", box.number, slot="F5-37-1-1"))
+
+    assert body["cancelled"] == [entry.code]
+    assert body["suspended"] == [above.code]
+    assert view(above.id).status is SUSPENDED
+    assert [name for name, _ in reasons_of(above.id)] == ["HC_2"]
+
+
+def test_an_entry_order_suspended_while_in_progress_is_cancelled(admin, actor, rtg):
+    """Lái RTG báo sự cố giữa chừng rồi Điều độ ghi nhận container đã ở trong bãi."""
+    box = create_container(container_number(5), vgm_kg=20_000)
+    order = move_to(
+        actor,
+        create(actor, box, "F5-35-1-1", OrderKind.DISCHARGE).order,
+        RELEASED,
+    )
+    start(order)
+    suspend([order.id], HELD_REASON)
+    assert view(order.id).suspended_from.value == "IN_PROGRESS"
+
+    body = ok(correct(admin, "PLACE", box.number, slot="F5-37-1-1"))
+
+    assert body["cancelled"] == [order.code]
+    assert view(order.id).status.value == "CANCELLED"
+
+
+def test_a_refused_placement_keeps_the_entry_order(admin, actor, rtg):
+    """Ô lơ lửng: 409, lệnh không bị hủy."""
+    box = create_container(container_number(5), vgm_kg=20_000)
+    order = move_to(
+        actor, create(actor, box, "F5-35-1-1", OrderKind.DISCHARGE).order, RELEASED,
+    )
+    before = written()
+
+    refused(
+        correct(admin, "PLACE", box.number, slot="F5-37-1-3"),
+        ErrorCode.HC_VIOLATION,
+    )
+
+    assert view(order.id).status is RELEASED
+    assert written() == before
+
+
 @pytest.mark.parametrize("stage", [None, "DEPARTED", "ON_TRUCK"])
 def test_io_place_without_an_open_visit_is_422(admin, stage):
     number = container_number(7)
@@ -645,6 +724,10 @@ def test_d7_lifecycle_shows_the_correction(admin):
 # ---------------------------------------------------------------------------
 # Luật thuần (`operations.rules.inventory_correction`).
 # ---------------------------------------------------------------------------
+
+
+def test_the_entry_cancel_reason_fits_the_audit_field():
+    assert len(correction_rules.entry_cancel_reason("x" * 500)) == 500  # noqa: PLR2004
 
 
 def test_field_errors_follow_the_kind():

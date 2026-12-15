@@ -442,8 +442,19 @@ def test_voids_visit_only_a_created_expected_visit_without_other_transactions(
             visit_created=visit_created,
             visit_stage=stage,
             other_open_transactions=other_open,
+            open_orders=False,
         )
         is expected
+    )
+
+
+def test_voids_visit_never_when_an_order_is_still_open():
+    """Retro Epic 6 B5: lượt còn lệnh dỡ tàu chưa kết thúc."""
+    assert not rules.voids_visit(
+        visit_created=True,
+        visit_stage=Stage.EXPECTED,
+        other_open_transactions=False,
+        open_orders=True,
     )
 
 

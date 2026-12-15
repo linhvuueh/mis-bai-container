@@ -43,7 +43,7 @@ import { cn } from '@/lib/utils'
 //   lúc lưu, không có lưới chọn ô) và "Gỡ khỏi bãi" (dòng hậu quả; container còn lệnh thì lựa chọn này
 //   `aria-disabled` kèm "Container còn lệnh {mã}. Hủy lệnh trước.").
 // - Ô trống, ô giữ chỗ: chỉ "Ghi nhận container ở ô này" (ô nhập số container); ô giữ chỗ thêm dòng "Lệnh
-//   {mã} đang giữ ô này sẽ tạm dừng.".
+//   {mã} đang giữ ô này sẽ tạm dừng…". Luôn có dòng báo lệnh đưa container vào bãi sẽ bị hủy.
 // - Ô lý do bắt buộc (`ReasonField`); nút lưu `aria-disabled` kèm câu khi chưa nhập ô mới / số container hay
 //   chưa có lý do ("Cần lý do để lưu"). Nút ghi theo kiểu ("Dời container", "Ghi nhận", "Gỡ khỏi bãi"),
 //   đang gửi thì "Đang lưu…", `aria-busy`, giữ cỡ.
@@ -98,6 +98,7 @@ export function CorrectionPanel({ cell, onClose }: { cell: CorrectionCell; onClo
         MOVE: (number, slot) => t('yardBlock.correction.done.MOVE', { number, slot }),
         PLACE: (number, slot) => t('yardBlock.correction.done.PLACE', { number, slot }),
         REMOVE: (number) => t('yardBlock.correction.done.REMOVE', { number }),
+        cancelled: (codes) => t('yardBlock.correction.cancelled', { codes }),
         suspended: (codes) => t('yardBlock.correction.suspended', { codes }),
         resumed: (codes) => t('yardBlock.correction.resumed', { codes }),
       }),
@@ -269,6 +270,9 @@ export function CorrectionPanel({ cell, onClose }: { cell: CorrectionCell; onClo
             error={fieldErrors.container_number}
             inputClassName="font-mono"
           />
+          <p className="body-sm text-pretty text-ink" data-slot="correction-entry">
+            {t('yardBlock.correction.placeEffect')}
+          </p>
           {cell.state === 'reserved' && cell.holderOrderCode !== null && (
             <p className="body-sm text-pretty text-ink" data-slot="correction-holder">
               {t('yardBlock.correction.holder', { code: cell.holderOrderCode })}

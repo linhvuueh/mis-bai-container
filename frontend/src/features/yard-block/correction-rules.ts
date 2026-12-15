@@ -104,6 +104,8 @@ export interface CorrectionToastWords {
   PLACE: (number: string, slot: string) => string
   /** "Đã sửa tồn bãi: {{number}} gỡ khỏi bãi." */
   REMOVE: (number: string) => string
+  /** "Đã hủy {{codes}}, container đã ở trong bãi." */
+  cancelled: (codes: string) => string
   /** "Tạm dừng {{codes}}." */
   suspended: (codes: string) => string
   /** "Chạy tiếp {{codes}}." */
@@ -111,9 +113,9 @@ export interface CorrectionToastWords {
 }
 
 /** Câu toast sau khi lưu: số container dạng hiển thị, ô theo máy chủ trả (thiếu thì ô đã gửi), rồi các
- *  lệnh vừa tạm dừng và vừa chạy tiếp (có thì mới thêm). */
+ *  lệnh vừa hủy, vừa tạm dừng và vừa chạy tiếp (có thì mới thêm). */
 export function correctionToast(
-  result: Pick<InventoryCorrectionOut, 'kind' | 'container_number' | 'to' | 'suspended' | 'resumed'>,
+  result: Pick<InventoryCorrectionOut, 'kind' | 'container_number' | 'to' | 'suspended' | 'resumed' | 'cancelled'>,
   sent: Pick<InventoryCorrectionIn, 'slot'>,
   words: CorrectionToastWords,
 ): string {
@@ -122,6 +124,7 @@ export function correctionToast(
   const parts = [
     result.kind === 'MOVE' ? words.MOVE(number, slot) : result.kind === 'PLACE' ? words.PLACE(number, slot) : words.REMOVE(number),
   ]
+  if (result.cancelled.length > 0) parts.push(words.cancelled(result.cancelled.join(', ')))
   if (result.suspended.length > 0) parts.push(words.suspended(result.suspended.join(', ')))
   if (result.resumed.length > 0) parts.push(words.resumed(result.resumed.join(', ')))
   return parts.join(' ')

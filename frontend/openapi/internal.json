@@ -4685,6 +4685,14 @@
       "InventoryCorrectionOut": {
         "description": "Kết quả sửa tồn bãi. Endpoint đặt `by_alias=True` để khóa ra là `from`.",
         "properties": {
+          "cancelled": {
+            "description": "Mã các lệnh dỡ tàu, hạ bãi vừa bị Hủy vì container đã được ghi nhận ở trong bãi (PLACE container chờ vào bãi).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Cancelled",
+            "type": "array"
+          },
           "container_number": {
             "description": "Số container dạng lưu: liền, chữ hoa.",
             "title": "Container Number",
@@ -4738,7 +4746,8 @@
           "from",
           "to",
           "suspended",
-          "resumed"
+          "resumed",
+          "cancelled"
         ],
         "title": "InventoryCorrectionOut",
         "type": "object"

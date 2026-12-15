@@ -1747,7 +1747,8 @@
       "slotPlaceholder": "Ví dụ: F6-12-3-1",
       "number": "Số container",
       "numberPlaceholder": "Ví dụ: TCXU 075954 3",
-      "holder": "Lệnh {{code}} đang giữ ô này sẽ tạm dừng.",
+      "placeEffect": "Container đang chờ vào bãi thì lệnh dỡ tàu hay hạ bãi của nó sẽ bị hủy.",
+      "holder": "Lệnh {{code}} đang giữ ô này sẽ tạm dừng, hoặc bị hủy nếu là lệnh đưa chính container này vào bãi.",
       "removeEffect": "Gỡ {{number}} khỏi bãi. Container được ghi là đã rời cảng.",
       "reasonPlaceholder": "Ví dụ: Kiểm bãi thấy container nằm ở F6-12-3-1",
       "needSlot": "Nhập ô mới trước.",
@@ -1765,6 +1766,7 @@
         "PLACE": "Đã sửa tồn bãi: {{number}} ghi nhận ở {{slot}}.",
         "REMOVE": "Đã sửa tồn bãi: {{number}} gỡ khỏi bãi."
       },
+      "cancelled": "Đã hủy {{codes}}, container đã ở trong bãi.",
       "suspended": "Tạm dừng {{codes}}.",
       "resumed": "Chạy tiếp {{codes}}."
     },

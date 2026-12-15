@@ -46,6 +46,8 @@ from mis.gate.tests.test_api import post
 from mis.identity.tests.factories import UserFactory
 from mis.identity.tests.test_accounts import run_together
 from mis.identity.tests.test_accounts import split_outcomes
+from mis.operations.rules.work_order import OrderKind
+from mis.operations.tests.orders import create as create_order
 
 if TYPE_CHECKING:
     from django.test import Client
@@ -378,6 +380,26 @@ def test_reject_keeps_a_reused_visit():
 
     assert response.status_code == HTTPStatus.OK
     assert response.json()["status"] == "REJECTED"
+    assert Container.objects.get().stage == "EXPECTED"
+    [entry] = decision_entries("GATE_TRANSACTION_REJECT")
+    assert entry.after["visit_voided"] is False
+
+
+def test_reject_keeps_a_created_visit_that_still_has_a_discharge_order():
+    """Retro Epic 6 B5: lượt còn lệnh dỡ tàu chưa kết thúc thì không `VOID`."""
+    _, transaction_id = export_drop()
+    row = GateTransaction.objects.get(pk=transaction_id)
+    assert row.visit_created is True
+    create_order(
+        user_actor(UserFactory.create()),
+        row.container,
+        None,
+        OrderKind.DISCHARGE,
+    )
+
+    response = reject(client_for(Role.GATE), transaction_id, {"reason": REASON})
+
+    assert response.status_code == HTTPStatus.OK
     assert Container.objects.get().stage == "EXPECTED"
     [entry] = decision_entries("GATE_TRANSACTION_REJECT")
     assert entry.after["visit_voided"] is False

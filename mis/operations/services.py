@@ -5580,7 +5580,8 @@ _PLACEABLE_STAGES = frozenset({Stage.EXPECTED, Stage.IN_YARD})
 class InventoryCorrection:
     """Kết quả 200 của sửa tồn bãi (`InventoryCorrectionOut`): kiểu sửa, số container
     (dạng lưu), ô trước và sau (None khi container không ở ô nào), mã các lệnh vừa bị
-    tạm dừng và các lệnh vừa được gỡ lý do "Container không đúng vị trí"."""
+    tạm dừng, các lệnh vừa được gỡ lý do "Container không đúng vị trí", và các lệnh đưa
+    container vào bãi vừa bị hủy vì container đã ở trong bãi (retro Epic 6 B5)."""
 
     kind: correction_rules.CorrectionKind
     container_number: str
@@ -5588,6 +5589,7 @@ class InventoryCorrection:
     to_slot: Slot | None
     suspended: tuple[str, ...]
     resumed: tuple[str, ...]
+    cancelled: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -5708,10 +5710,20 @@ def _refuse_busy_container(
     kind: correction_rules.CorrectionKind,
     own: list[WorkOrder],
 ) -> None:
-    """Container có lệnh `IN_PROGRESS`: 409 `INVALID_TRANSITION` (mọi kiểu sửa). Gỡ khỏi
-    bãi khi container còn lệnh chưa xong: 409 `INVALID_TRANSITION` nêu mã lệnh (không
-    tự hủy, không tạm dừng)."""
+    """Container có lệnh `IN_PROGRESS`: 409 `INVALID_TRANSITION` (mọi kiểu sửa). Lệnh
+    cổng `YARD_IN` mà xe chưa vào cổng (đang chờ ô ở làn vào, retro Epic 6 B5): 409,
+    vì hủy lệnh lúc này để lượt xe kẹt ở làn. Gỡ khỏi bãi khi container còn lệnh chưa
+    xong: 409 `INVALID_TRANSITION` nêu mã lệnh (không tự hủy, không tạm dừng)."""
     for order in own:
+        if (
+            order.kind == order_rules.OrderKind.YARD_IN.value
+            and order.origin == order_rules.OrderOrigin.GATE.value
+            and order.gated_in_at is None
+        ):
+            raise DomainError(
+                ErrorCode.INVALID_TRANSITION,
+                correction_rules.TRUCK_AT_GATE.format(code=order.code),
+            )
         if order.status == order_rules.OrderStatus.IN_PROGRESS.value:
             raise DomainError(
                 ErrorCode.INVALID_TRANSITION,
@@ -5836,6 +5848,41 @@ def _free_correction_slot(
     return holder, released
 
 
+def _cancel_entry_orders(
+    actor: Actor,
+    own: Iterable[WorkOrder],
+    reason: str,
+) -> tuple[tuple[str, ...], tuple[int, ...]]:
+    """Container chờ vào bãi vừa được "Ghi nhận" ở một ô (retro Epic 6 B5): hủy các lệnh
+    đưa nó vào bãi (`DISCHARGE`, `YARD_IN`; đã khóa, không `IN_PROGRESS`), vì việc của
+    lệnh đã xong ngoài thực tế và lệnh không hoàn thành được nữa (`yard.place` chỉ nhận
+    container Dự kiến). Lệnh tạm dừng khi đang làm cũng bị hủy: container không còn trên
+    RTG. Nhả ô giữ chỗ, nhật ký `WORK_ORDER_CANCEL` kèm lý do sửa tồn bãi. Không qua
+    `cancel_error`: luật "xe đã vào cổng" để container không kẹt Dự kiến, ở đây
+    container đã vào bãi. Trả mã các lệnh đã hủy và id các lệnh mất chỗ tựa vừa bị tạm
+    dừng."""
+    entering = {
+        order_rules.OrderKind.DISCHARGE.value,
+        order_rules.OrderKind.YARD_IN.value,
+    }
+    text = correction_rules.entry_cancel_reason(reason)
+    codes = []
+    orphaned: list[int] = []
+    for order in own:
+        if order.kind not in entering:
+            continue
+        outcome = _apply_transition(
+            actor,
+            order,
+            order_rules.OrderStatus.CANCELLED,
+            action=ACTION_WORK_ORDER_CANCEL,
+            reason=text,
+        )
+        codes.append(order.code)
+        orphaned += outcome.orphaned
+    return tuple(codes), tuple(orphaned)
+
+
 def _follow_own_orders(
     actor: Actor,
     run: _Suspension,
@@ -5893,9 +5940,11 @@ def correct_inventory_core(  # noqa: PLR0913 (các trường của body, gọi b
     3. khóa (`_lock_correction`: lệnh, block, Container);
     4. `MOVE`/`REMOVE`: container không còn ở `expected_slot`: 409 `STALE_VERSION`;
     5. `PLACE` vào đúng ô hiện tại: 422 ở `slot`;
-    6. container có lệnh `IN_PROGRESS`, hay `REMOVE` khi còn lệnh chưa xong: 409
+    6. container có lệnh `IN_PROGRESS`, xe chở nó đang chờ ô ở làn vào, hay `REMOVE`
+       khi còn lệnh chưa xong: 409
        `INVALID_TRANSITION` (`_refuse_busy_container`).
-    Ghi (AD-4), một transaction:
+    Ghi (AD-4), một transaction (`PLACE` của lượt `EXPECTED`: trước hết hủy lệnh
+    `DISCHARGE` hay `YARD_IN` của nó, `_cancel_entry_orders`):
     1. lệnh đang hoạt động giữ claim `RESERVED` ở `slot` (kể cả lệnh của chính
        container): `_set_target(None)` rồi tạm dừng `HC_1` "Ô {ô} có container sau khi
        sửa tồn bãi." (nhóm `CHOOSE_SLOT`, hiện ở "Cần xử lý");
@@ -5933,6 +5982,18 @@ def correct_inventory_core(  # noqa: PLR0913 (các trường của body, gọi b
         key=lambda order: order.pk,
     )
     _refuse_busy_container(data.kind, own)
+    cancelled: tuple[str, ...] = ()
+    unsupported: tuple[int, ...] = ()
+    if stage is Stage.EXPECTED:
+        cancelled, unsupported = _cancel_entry_orders(actor, own, clean)
+        # Hủy ghi trên object khác (lệnh mất chỗ tựa, lệnh được gỡ `CASCADE`).
+        for order in locked.values():
+            order.refresh_from_db()
+        own = [
+            order
+            for order in own
+            if order_rules.OrderStatus(order.status) in order_rules.ACTIVE
+        ]
 
     run = _Suspension(actor, locked.values())
     holder, released = _free_correction_slot(run, data, locked)
@@ -5975,7 +6036,12 @@ def correct_inventory_core(  # noqa: PLR0913 (các trường của body, gọi b
     )
     direct = [*([] if holder is None else [holder.pk]), *released, *vacated, *leaving]
     suspended = [
-        order_id for order_id in dict.fromkeys(direct) if order_id in run.changed
+        *unsupported,
+        *(
+            order_id
+            for order_id in dict.fromkeys(direct)
+            if order_id in run.changed and order_id not in unsupported
+        ),
     ]
     codes = dict(
         WorkOrder.objects.filter(pk__in=[*suspended, *resumed]).values_list(
@@ -5990,6 +6056,7 @@ def correct_inventory_core(  # noqa: PLR0913 (các trường của body, gọi b
         to_slot=data.slot,
         suspended=tuple(codes[order_id] for order_id in suspended),
         resumed=tuple(codes[order_id] for order_id in resumed),
+        cancelled=cancelled,
     )
 
 
@@ -10328,6 +10395,13 @@ def _containers_with_open_orders(
         .order_by()
         .values_list("container_id", flat=True),
     )
+
+
+def has_open_orders(container_id: int) -> bool:
+    """Lượt container còn lệnh chưa kết thúc không (mọi loại, mọi nguồn). `gate` hỏi
+    trước khi `VOID` lượt (retro Epic 6 B5): lượt đã VOID thì lệnh của nó không hoàn
+    thành được nữa."""
+    return bool(_containers_with_open_orders([container_id]))
 
 
 def vessel_visit_cancel_impact(actor: Actor, visit_id: int) -> VesselVisitCancelImpact:

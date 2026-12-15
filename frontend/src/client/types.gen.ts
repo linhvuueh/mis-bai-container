@@ -3251,6 +3251,12 @@ export type InventoryCorrectionIn = {
  */
 export type InventoryCorrectionOut = {
     /**
+     * Cancelled
+     *
+     * Mã các lệnh dỡ tàu, hạ bãi vừa bị Hủy vì container đã được ghi nhận ở trong bãi (PLACE container chờ vào bãi).
+     */
+    cancelled: Array<string>;
+    /**
      * Container Number
      *
      * Số container dạng lưu: liền, chữ hoa.

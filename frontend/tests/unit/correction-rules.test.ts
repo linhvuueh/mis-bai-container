@@ -38,6 +38,7 @@ const WORDS: CorrectionToastWords = {
   MOVE: (number, at) => `Đã sửa tồn bãi: ${number} dời sang ${at}.`,
   PLACE: (number, at) => `Đã sửa tồn bãi: ${number} ghi nhận ở ${at}.`,
   REMOVE: (number) => `Đã sửa tồn bãi: ${number} gỡ khỏi bãi.`,
+  cancelled: (codes) => `Đã hủy ${codes}, container đã ở trong bãi.`,
   suspended: (codes) => `Tạm dừng ${codes}.`,
   resumed: (codes) => `Chạy tiếp ${codes}.`,
 }
@@ -118,7 +119,7 @@ describe('body gửi', () => {
 })
 
 describe('toast', () => {
-  const base = { container_number: 'TCXU0759543', suspended: [] as string[], resumed: [] as string[] }
+  const base = { container_number: 'TCXU0759543', suspended: [] as string[], resumed: [] as string[], cancelled: [] as string[] }
 
   test('dời, ghi nhận theo ô máy chủ trả (thiếu thì ô đã gửi); gỡ không có ô', () => {
     assert.equal(
@@ -130,6 +131,17 @@ describe('toast', () => {
       'Đã sửa tồn bãi: TCXU 075954 3 ghi nhận ở F6-12-3-1.',
     )
     assert.equal(correctionToast({ ...base, kind: 'REMOVE', to: null }, { slot: null }, WORDS), 'Đã sửa tồn bãi: TCXU 075954 3 gỡ khỏi bãi.')
+  })
+
+  test('ghi nhận container chờ vào bãi: nêu lệnh đưa vào bãi vừa bị hủy, trước lệnh tạm dừng', () => {
+    assert.equal(
+      correctionToast(
+        { ...base, kind: 'PLACE', to: slot('F6-12-3-1'), cancelled: ['L-000007'], suspended: ['L-000931'] },
+        { slot: 'F6-12-3-1' },
+        WORDS,
+      ),
+      'Đã sửa tồn bãi: TCXU 075954 3 ghi nhận ở F6-12-3-1. Đã hủy L-000007, container đã ở trong bãi. Tạm dừng L-000931.',
+    )
   })
 
   test('thêm lệnh vừa tạm dừng, rồi lệnh vừa chạy tiếp', () => {

@@ -90,6 +90,11 @@ NO_MISMATCH = (
     "Số container và seal khớp hồ sơ giao dịch, không có gì để cho xe chờ. Xác nhận "
     "gate-in như thường."
 )
+# Gate-in hạ hàng khi container đã được ghi nhận trong bãi (sửa tồn bãi, retro Epic 6
+# B5).
+ALREADY_IN_YARD = (
+    "Container {number} đã được ghi nhận ở trong bãi. Báo Điều độ đóng lượt xe {code}."
+)
 # Đóng lượt xe (retro Epic 5 A5).
 VISIT_CLOSED = (
     "Lượt xe {code} đã được Điều độ đóng, không làm tiếp ở cổng được. Khách hàng cần "

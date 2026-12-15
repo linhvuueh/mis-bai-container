@@ -1114,6 +1114,12 @@ class InventoryCorrectionOut(Schema):
             "(chạy tiếp nếu không còn lý do khác)."
         ),
     )
+    cancelled: list[str] = Field(
+        description=(
+            "Mã các lệnh dỡ tàu, hạ bãi vừa bị Hủy vì container đã được ghi nhận ở "
+            "trong bãi (PLACE container chờ vào bãi)."
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------
