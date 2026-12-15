@@ -2099,13 +2099,17 @@ export const reassignWorkOrder = <ThrowOnError extends boolean = false>(options:
  * khác, vi phạm HC) được gỡ, lệnh chạy tiếp (về trạng thái trước khi dừng) và lệnh
  * phụ thuộc cũng chạy tiếp, trừ khi còn lý do khác (vd. container bị giữ: lệnh vẫn
  * Tạm dừng, ô vẫn đổi). Lệnh đang ở cabin (Đã phát hành, Đang làm, Tạm dừng) thì ghi
- * `target_change` cho Lái RTG bấm Đã xem. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.
+ * `target_change` cho Lái RTG bấm Đã xem. Lệnh dỡ tàu, hạ bãi chưa bắt đầu mà ô sang
+ * block khác thì chọn lại RTG theo block mới, trừ lệnh đã gán RTG bằng tay; block đó
+ * không có RTG hoạt động thì lệnh chưa có RTG và hiện ở Cần xử lý. Đổi RTG thì không
+ * còn `target_change`. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.
  *
  * Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422
  * ở `target`. Không có lệnh: 404. `version` cũ: 409 STALE_VERSION. Lệnh đã Hoàn
- * thành/Đã hủy, hoặc loại lệnh không có ô đích trong bãi: 409 INVALID_TRANSITION. Ô
- * vừa bị giữ: 409 SLOT_TAKEN. Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô
- * phụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED.
+ * thành/Đã hủy, loại lệnh không có ô đích trong bãi, hoặc dòng chưa phát hành
+ * của kế hoạch tàu (sửa ở kế hoạch): 409 INVALID_TRANSITION. Ô vừa bị giữ: 409
+ * SLOT_TAKEN. Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang
+ * tạm dừng: 409 ORDER_BLOCKED.
  */
 export const retargetWorkOrder = <ThrowOnError extends boolean = false>(options: Options<RetargetWorkOrderData, ThrowOnError>): RequestResult<RetargetWorkOrderResponses, unknown, ThrowOnError> => (options.client ?? client).post<RetargetWorkOrderResponses, unknown, ThrowOnError>({
     security: [{
@@ -2155,11 +2159,13 @@ export const startWorkOrder = <ThrowOnError extends boolean = false>(options: Op
  *
  * Bộ chọn ô của "Sửa ô đích": đánh giá mọi ô của một bay làm ô đích mới cho một
  * lệnh chưa xong (cùng dạng với bộ chọn ô dời container). Ô giữ chỗ của chính lệnh
- * coi như trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.
+ * coi như trống. Lệnh dỡ tàu, hạ bãi có container chưa vào bãi: `container.slot` là
+ * null. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.
  *
  * Không có lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, loại lệnh không có ô đích trong bãi,
- * hoặc container không nằm trong bãi: 409 INVALID_TRANSITION. Block không có: 422 ở
- * `block`. Bay ngoài block: 422 ở `bay`.
+ * dòng chưa phát hành của kế hoạch tàu (sửa ở kế hoạch), hoặc lệnh dời hay đảo mà
+ * container không nằm trong bãi: 409 INVALID_TRANSITION. Block không có: 422 ở `block`. Bay ngoài block:
+ * 422 ở `bay`.
  */
 export const listTargetSlots = <ThrowOnError extends boolean = false>(options: Options<ListTargetSlotsData, ThrowOnError>): RequestResult<ListTargetSlotsResponses, unknown, ThrowOnError> => (options.client ?? client).get<ListTargetSlotsResponses, unknown, ThrowOnError>({
     security: [{
@@ -2177,8 +2183,9 @@ export const listTargetSlots = <ThrowOnError extends boolean = false>(options: O
  * Đánh giá một mã ô gõ tay như một ô của bộ chọn ô "Sửa ô đích". Chỉ đọc.
  *
  * Mã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không
- * có lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, hoặc loại lệnh không có ô đích trong bãi:
- * 409 INVALID_TRANSITION.
+ * có lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, loại lệnh không có ô đích trong bãi, dòng
+ * chưa phát hành của kế hoạch tàu (sửa ở kế hoạch), hoặc lệnh dời hay đảo mà container
+ * không nằm trong bãi: 409 INVALID_TRANSITION.
  */
 export const checkTargetSlot = <ThrowOnError extends boolean = false>(options: Options<CheckTargetSlotData, ThrowOnError>): RequestResult<CheckTargetSlotResponses, unknown, ThrowOnError> => (options.client ?? client).get<CheckTargetSlotResponses, unknown, ThrowOnError>({
     security: [{

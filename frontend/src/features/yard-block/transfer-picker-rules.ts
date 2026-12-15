@@ -37,7 +37,7 @@ export interface PickerGrid {
 
 const HC_CODE = /^HC-\d+$/
 
-/** Một bay đã đánh giá, phần lưới đọc (không cần container): TransferSlotsOut của D2/D5 hay
+/** Một bay đã đánh giá, phần lưới đọc (không cần container): TransferSlotsOut của D2, TargetSlotsOut của D5 hay
  *  PlanItemSlotsOut của dòng kế hoạch tàu (D3). */
 export type PickerBay = Omit<TransferSlotsOut, 'container'>
 

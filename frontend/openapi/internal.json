@@ -7115,6 +7115,45 @@
         "title": "TargetChangeOut",
         "type": "object"
       },
+      "TargetContainerOut": {
+        "description": "Container của lệnh đang sửa ô đích và ô hiện tại của nó.",
+        "properties": {
+          "id": {
+            "description": "Id lượt container.",
+            "title": "Id",
+            "type": "integer"
+          },
+          "number": {
+            "description": "Số container dạng lưu: liền, chữ hoa.",
+            "title": "Number",
+            "type": "string"
+          },
+          "number_display": {
+            "description": "Dạng hiển thị, vd. `TCXU 075954 3`.",
+            "title": "Number Display",
+            "type": "string"
+          },
+          "slot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlotSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ô hiện tại (ô nguồn); container chưa vào bãi (lệnh dỡ tàu, hạ bãi) thì null."
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "number_display",
+          "slot"
+        ],
+        "title": "TargetContainerOut",
+        "type": "object"
+      },
       "TargetSlotCheckQuery": {
         "description": "Tham số query của `GET /api/work-orders/{id}/target-slots/check`.",
         "properties": {
@@ -7129,6 +7168,55 @@
           "slot"
         ],
         "title": "TargetSlotCheckQuery",
+        "type": "object"
+      },
+      "TargetSlotsOut": {
+        "description": "Mọi ô của một bay (mọi row, mọi tier tới số tier của block), sắp theo row rồi\ntier, làm ô đích mới cho một lệnh có sẵn.",
+        "properties": {
+          "bay": {
+            "title": "Bay",
+            "type": "integer"
+          },
+          "block_code": {
+            "title": "Block Code",
+            "type": "string"
+          },
+          "container": {
+            "$ref": "#/components/schemas/TargetContainerOut"
+          },
+          "rows": {
+            "description": "Số row của bố cục.",
+            "title": "Rows",
+            "type": "integer"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/TransferSlotOut"
+            },
+            "title": "Slots",
+            "type": "array"
+          },
+          "tier_limit": {
+            "description": "Giới hạn tier; ô vượt giới hạn không đạt (HC-3).",
+            "title": "Tier Limit",
+            "type": "integer"
+          },
+          "tiers": {
+            "description": "Số tier của bố cục.",
+            "title": "Tiers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "container",
+          "block_code",
+          "bay",
+          "rows",
+          "tiers",
+          "tier_limit",
+          "slots"
+        ],
+        "title": "TargetSlotsOut",
         "type": "object"
       },
       "TargetSlotsQuery": {
@@ -15429,7 +15517,7 @@
     },
     "/api/work-orders/{order_id}/retarget": {
       "post": {
-        "description": "Sửa ô đích của một lệnh chưa xong (cả lệnh Đang làm), kèm `version` và lý do\n(\"Chọn ô mới\" cho lệnh Tạm dừng vì ô đích cũng dùng endpoint này). Ô giữ chỗ chuyển\nsang ô mới. Lệnh Tạm dừng: lý do thuộc ô đích (sự cố ô đích đã có container, sự cố\nkhác, vi phạm HC) được gỡ, lệnh chạy tiếp (về trạng thái trước khi dừng) và lệnh\nphụ thuộc cũng chạy tiếp, trừ khi còn lý do khác (vd. container bị giữ: lệnh vẫn\nTạm dừng, ô vẫn đổi). Lệnh đang ở cabin (Đã phát hành, Đang làm, Tạm dừng) thì ghi\n`target_change` cho Lái RTG bấm Đã xem. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422\nở `target`. Không có lệnh: 404. `version` cũ: 409 STALE_VERSION. Lệnh đã Hoàn\nthành/Đã hủy, hoặc loại lệnh không có ô đích trong bãi: 409 INVALID_TRANSITION. Ô\nvừa bị giữ: 409 SLOT_TAKEN. Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô\nphụ thuộc lệnh đang tạm dừng: 409 ORDER_BLOCKED.",
+        "description": "Sửa ô đích của một lệnh chưa xong (cả lệnh Đang làm), kèm `version` và lý do\n(\"Chọn ô mới\" cho lệnh Tạm dừng vì ô đích cũng dùng endpoint này). Ô giữ chỗ chuyển\nsang ô mới. Lệnh Tạm dừng: lý do thuộc ô đích (sự cố ô đích đã có container, sự cố\nkhác, vi phạm HC) được gỡ, lệnh chạy tiếp (về trạng thái trước khi dừng) và lệnh\nphụ thuộc cũng chạy tiếp, trừ khi còn lý do khác (vd. container bị giữ: lệnh vẫn\nTạm dừng, ô vẫn đổi). Lệnh đang ở cabin (Đã phát hành, Đang làm, Tạm dừng) thì ghi\n`target_change` cho Lái RTG bấm Đã xem. Lệnh dỡ tàu, hạ bãi chưa bắt đầu mà ô sang\nblock khác thì chọn lại RTG theo block mới, trừ lệnh đã gán RTG bằng tay; block đó\nkhông có RTG hoạt động thì lệnh chưa có RTG và hiện ở Cần xử lý. Đổi RTG thì không\ncòn `target_change`. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Mã ô sai: 422\nở `target`. Không có lệnh: 404. `version` cũ: 409 STALE_VERSION. Lệnh đã Hoàn\nthành/Đã hủy, loại lệnh không có ô đích trong bãi, hoặc dòng chưa phát hành\ncủa kế hoạch tàu (sửa ở kế hoạch): 409 INVALID_TRANSITION. Ô vừa bị giữ: 409\nSLOT_TAKEN. Vi phạm HC: 409 HC_VIOLATION kèm `hc_violations`. Ô phụ thuộc lệnh đang\ntạm dừng: 409 ORDER_BLOCKED.",
         "operationId": "retarget_work_order",
         "parameters": [
           {
@@ -15553,7 +15641,7 @@
     },
     "/api/work-orders/{order_id}/target-slots": {
       "get": {
-        "description": "Bộ chọn ô của \"Sửa ô đích\": đánh giá mọi ô của một bay làm ô đích mới cho một\nlệnh chưa xong (cùng dạng với bộ chọn ô dời container). Ô giữ chỗ của chính lệnh\ncoi như trống. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.\n\nKhông có lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, loại lệnh không có ô đích trong bãi,\nhoặc container không nằm trong bãi: 409 INVALID_TRANSITION. Block không có: 422 ở\n`block`. Bay ngoài block: 422 ở `bay`.",
+        "description": "Bộ chọn ô của \"Sửa ô đích\": đánh giá mọi ô của một bay làm ô đích mới cho một\nlệnh chưa xong (cùng dạng với bộ chọn ô dời container). Ô giữ chỗ của chính lệnh\ncoi như trống. Lệnh dỡ tàu, hạ bãi có container chưa vào bãi: `container.slot` là\nnull. Chỉ đọc, không khóa: máy chủ kiểm lại lúc ghi.\n\nKhông có lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, loại lệnh không có ô đích trong bãi,\ndòng chưa phát hành của kế hoạch tàu (sửa ở kế hoạch), hoặc lệnh dời hay đảo mà\ncontainer không nằm trong bãi: 409 INVALID_TRANSITION. Block không có: 422 ở `block`. Bay ngoài block:\n422 ở `bay`.",
         "operationId": "list_target_slots",
         "parameters": [
           {
@@ -15599,7 +15687,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TransferSlotsOut"
+                  "$ref": "#/components/schemas/TargetSlotsOut"
                 }
               }
             },
@@ -15619,7 +15707,7 @@
     },
     "/api/work-orders/{order_id}/target-slots/check": {
       "get": {
-        "description": "Đánh giá một mã ô gõ tay như một ô của bộ chọn ô \"Sửa ô đích\". Chỉ đọc.\n\nMã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không\ncó lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, hoặc loại lệnh không có ô đích trong bãi:\n409 INVALID_TRANSITION.",
+        "description": "Đánh giá một mã ô gõ tay như một ô của bộ chọn ô \"Sửa ô đích\". Chỉ đọc.\n\nMã ô sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot`. Không\ncó lệnh: 404. Lệnh đã Hoàn thành/Đã hủy, loại lệnh không có ô đích trong bãi, dòng\nchưa phát hành của kế hoạch tàu (sửa ở kế hoạch), hoặc lệnh dời hay đảo mà container\nkhông nằm trong bãi: 409 INVALID_TRANSITION.",
         "operationId": "check_target_slot",
         "parameters": [
           {

@@ -428,6 +428,12 @@ class TransferSlotOut(Schema):
     )
 
 
+class WorkOrderContainerOut(Schema):
+    id: int = Field(description="Id lượt container.")
+    number: str = Field(description="Số container dạng lưu: liền, chữ hoa.")
+    number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
+
+
 class TransferContainerOut(Schema):
     """Container sắp dời và ô hiện tại của nó."""
 
@@ -462,6 +468,43 @@ class TransferSlotsOut(Schema):
         }
 
 
+class TargetContainerOut(WorkOrderContainerOut):
+    """Container của lệnh đang sửa ô đích và ô hiện tại của nó."""
+
+    slot: SlotSchema | None = Field(
+        description=(
+            "Ô hiện tại (ô nguồn); container chưa vào bãi (lệnh dỡ tàu, hạ bãi) thì "
+            "null."
+        ),
+    )
+
+
+class TargetSlotsOut(Schema):
+    """Mọi ô của một bay (mọi row, mọi tier tới số tier của block), sắp theo row rồi
+    tier, làm ô đích mới cho một lệnh có sẵn."""
+
+    container: TargetContainerOut
+    block_code: str
+    bay: int
+    rows: int = Field(description="Số row của bố cục.")
+    tiers: int = Field(description="Số tier của bố cục.")
+    tier_limit: int = Field(
+        description="Giới hạn tier; ô vượt giới hạn không đạt (HC-3).",
+    )
+    slots: list[TransferSlotOut]
+
+    @staticmethod
+    def resolve_container(obj: Any) -> dict[str, Any]:
+        """Từ `yard.services.BayEvaluation` hay `UnplacedBayEvaluation` (không có ô
+        nguồn)."""
+        return {
+            "id": obj.container.id,
+            "number": obj.container.number,
+            "number_display": obj.container.number_display,
+            "slot": getattr(obj, "source", None),
+        }
+
+
 class TransferCreateIn(Schema):
     """Tạo một lệnh dời container tới ô đích đã chọn. Không cần lý do."""
 
@@ -476,12 +519,6 @@ class TransferCreateIn(Schema):
             "chuỗi đảo chuyển."
         ),
     )
-
-
-class WorkOrderContainerOut(Schema):
-    id: int = Field(description="Id lượt container.")
-    number: str = Field(description="Số container dạng lưu: liền, chữ hoa.")
-    number_display: str = Field(description="Dạng hiển thị, vd. `TCXU 075954 3`.")
 
 
 class TargetChangeOut(Schema):

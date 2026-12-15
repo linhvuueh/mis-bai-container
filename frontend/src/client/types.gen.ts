@@ -5058,6 +5058,36 @@ export type TargetChangeOut = {
 };
 
 /**
+ * TargetContainerOut
+ *
+ * Container của lệnh đang sửa ô đích và ô hiện tại của nó.
+ */
+export type TargetContainerOut = {
+    /**
+     * Id
+     *
+     * Id lượt container.
+     */
+    id: number;
+    /**
+     * Number
+     *
+     * Số container dạng lưu: liền, chữ hoa.
+     */
+    number: string;
+    /**
+     * Number Display
+     *
+     * Dạng hiển thị, vd. `TCXU 075954 3`.
+     */
+    number_display: string;
+    /**
+     * Ô hiện tại (ô nguồn); container chưa vào bãi (lệnh dỡ tàu, hạ bãi) thì null.
+     */
+    slot: SlotSchema | null;
+};
+
+/**
  * TargetSlotCheckQuery
  *
  * Tham số query của `GET /api/work-orders/{id}/target-slots/check`.
@@ -5069,6 +5099,46 @@ export type TargetSlotCheckQuery = {
      * Mã ô gõ tay, dạng block-bay-row-tier (vd. F6-12-3-1). Sai dạng, block không có, hoặc bay, row, tier ngoài block: 422 ở `slot` kèm câu.
      */
     slot: string;
+};
+
+/**
+ * TargetSlotsOut
+ *
+ * Mọi ô của một bay (mọi row, mọi tier tới số tier của block), sắp theo row rồi
+ * tier, làm ô đích mới cho một lệnh có sẵn.
+ */
+export type TargetSlotsOut = {
+    /**
+     * Bay
+     */
+    bay: number;
+    /**
+     * Block Code
+     */
+    block_code: string;
+    container: TargetContainerOut;
+    /**
+     * Rows
+     *
+     * Số row của bố cục.
+     */
+    rows: number;
+    /**
+     * Slots
+     */
+    slots: Array<TransferSlotOut>;
+    /**
+     * Tier Limit
+     *
+     * Giới hạn tier; ô vượt giới hạn không đạt (HC-3).
+     */
+    tier_limit: number;
+    /**
+     * Tiers
+     *
+     * Số tier của bố cục.
+     */
+    tiers: number;
 };
 
 /**
@@ -9779,7 +9849,7 @@ export type ListTargetSlotsResponses = {
     /**
      * OK
      */
-    200: TransferSlotsOut;
+    200: TargetSlotsOut;
 };
 
 export type ListTargetSlotsResponse = ListTargetSlotsResponses[keyof ListTargetSlotsResponses];

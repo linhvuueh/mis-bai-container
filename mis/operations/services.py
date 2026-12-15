@@ -67,7 +67,7 @@ rồi gỡ lý do nhóm `CHOOSE_SLOT` qua `unsuspend_core`). Cabin chọn lệnh
 chưa kết thúc và ghi `target_change` (lần đổi ô đích Lái RTG chưa xem); "Chuyển RTG"
 (`reassign_core`, gán tay, `rtg_pinned`); hủy lệnh từ API (`cancel_work_order`, qua
 `cancel_order_core`); "Đã xem" (`ack_target_core`). `target_change` chỉ ghi ở
-`retarget_core`, xóa ở `ack_target_core` và khi lệnh `DONE`/`CANCELLED`
+`retarget_core`, xóa ở `ack_target_core`, khi đổi RTG và khi lệnh `DONE`/`CANCELLED`
 (`_apply_transition`); "Hoàn thành" bị chặn (409 `TARGET_NOT_ACKED`) khi còn lần đổi.
 
 Sửa tồn bãi (story 4.9 phần A): `correct_inventory_core` (dời, ghi nhận, gỡ khỏi bãi)
@@ -4577,14 +4577,36 @@ def _retarget_error(order: WorkOrder) -> str | None:
     )
 
 
+ORDER_IN_UNRELEASED_PLAN = (
+    "Lệnh {code} thuộc kế hoạch tàu {plan} và chưa phát hành; sửa ô đích ở màn Kế "
+    "hoạch tàu."
+)
+
+
+def _unreleased_plan_row_error(order: WorkOrder) -> str | None:
+    """Câu 409 khi "Sửa ô đích" ngoài màn D3 một dòng chưa phát hành của kế hoạch tàu
+    (kể cả kế hoạch thay thế đang mở, dòng chưa giữ ô nào); None khi không. Dòng đó chỉ
+    sửa qua `retarget_plan_item_core`, nơi kiểm trạng thái kế hoạch, kế hoạch thay thế
+    và gỡ cảnh báo của dòng (đối xứng với `PLAN_ITEM_RELEASED`)."""
+    if (
+        order.vessel_plan_id is None
+        or order_rules.OrderStatus(order.status) not in order_rules.UNRELEASED
+    ):
+        return None
+    plan_code = VesselPlan.objects.values_list("code", flat=True).get(
+        pk=order.vessel_plan_id,
+    )
+    return ORDER_IN_UNRELEASED_PLAN.format(code=order.code, plan=plan_code)
+
+
 def _retargetable_order(order_id: int) -> WorkOrder:
     """Lệnh của bộ chọn ô "Sửa ô đích" (đọc không khóa): không có thì 404; không sửa ô
     đích được (cùng luật với lúc ghi: lệnh đã `DONE`/`CANCELLED`, loại không có ô đích
-    trong bãi) thì 409 `INVALID_TRANSITION`."""
+    trong bãi, dòng chưa phát hành của kế hoạch tàu) thì 409 `INVALID_TRANSITION`."""
     order = WorkOrder.objects.filter(pk=order_id).first()
     if order is None:
         raise DomainError(ErrorCode.NOT_FOUND)
-    if error := _retarget_error(order):
+    if error := _retarget_error(order) or _unreleased_plan_row_error(order):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     return order
 
@@ -4593,27 +4615,45 @@ def _leaves_source(order: WorkOrder) -> bool:
     return order_rules.OrderKind(order.kind) in order_rules.LEAVING_KINDS
 
 
+def _unplaced(order: WorkOrder) -> bool:
+    """Lệnh đưa container vào bãi (`DISCHARGE`, `YARD_IN`) mà container chưa vào bãi:
+    bộ chọn ô không có ô nguồn (retro Epic 6 B1). Đọc không khóa."""
+    return not _leaves_source(order) and not yard_services.occupied_slots(
+        [order.container_id],
+    )
+
+
 def list_target_slots(
     order_id: int,
     block_code: str,
     bay: int,
-) -> yard_services.BayEvaluation:
+) -> yard_services.BayEvaluation | yard_services.UnplacedBayEvaluation:
     """Bộ chọn ô của "Sửa ô đích" (GET /api/work-orders/{id}/target-slots): như
     `list_transfer_slots` nhưng cho lệnh có sẵn (`yard.evaluate_order_slots`: bỏ claim
     `RESERVED` của chính lệnh; ô nguồn đánh dấu đang rời chỉ khi loại lệnh thuộc
     `LEAVING_KINDS`), cộng lý do "ô phía dưới giữ chỗ cho lệnh đang tạm dừng" (không
-    tính lệnh chỉ dừng theo chính lệnh này). Không có lệnh: 404; lệnh đã kết thúc hoặc
-    loại không có ô đích trong bãi: 409 `INVALID_TRANSITION`; container không nằm
-    trong bãi: 409 `INVALID_TRANSITION`; block hay bay sai: 422 ở `block`/`bay`. Chỉ
-    đọc."""
+    tính lệnh chỉ dừng theo chính lệnh này). Lệnh dỡ tàu, hạ bãi có container chưa vào
+    bãi (`_unplaced`): không có ô nguồn (`yard.evaluate_unplaced_order_slots`). Không có
+    lệnh: 404; lệnh không sửa ô đích được (`_retargetable_order`), hay lệnh lấy
+    container khỏi ô mà container không nằm trong bãi: 409 `INVALID_TRANSITION`; block
+    hay bay sai: 422 ở `block`/`bay`. Chỉ đọc."""
     order = _retargetable_order(order_id)
-    evaluation = yard_services.evaluate_order_slots(
-        order.pk,
-        order.container_id,
-        block_code,
-        bay,
-        leaving=_leaves_source(order),
-    )
+    evaluation: yard_services.BayEvaluation | yard_services.UnplacedBayEvaluation
+    if _unplaced(order):
+        evaluation = yard_services.evaluate_unplaced_order_slots(
+            order.pk,
+            order.container_id,
+            block_code,
+            bay,
+        )
+    else:
+        evaluation = yard_services.evaluate_order_slots(
+            order.pk,
+            order.container_id,
+            block_code,
+            bay,
+            leaving=_leaves_source(order),
+        )
     paused = _paused_codes(
         (slot.rests_on for slot in evaluation.slots),
         exclude=frozenset({order.pk}),
@@ -4629,13 +4669,21 @@ def check_target_slot(order_id: int, slot: str) -> yard_services.SlotEvaluation:
     `Slot` (sai dạng: 422 ở `slot`), rồi đánh giá như `list_target_slots`."""
     target = _parse_slot(slot, SLOT_FIELD)
     order = _retargetable_order(order_id)
-    evaluation = yard_services.evaluate_order_slot(
-        order.pk,
-        order.container_id,
-        target,
-        leaving=_leaves_source(order),
-        field=SLOT_FIELD,
-    )
+    if _unplaced(order):
+        evaluation = yard_services.evaluate_unplaced_order_slot(
+            order.pk,
+            order.container_id,
+            target,
+            field=SLOT_FIELD,
+        )
+    else:
+        evaluation = yard_services.evaluate_order_slot(
+            order.pk,
+            order.container_id,
+            target,
+            leaving=_leaves_source(order),
+            field=SLOT_FIELD,
+        )
     return _with_paused_below(
         evaluation,
         _paused_codes([evaluation.rests_on], exclude=frozenset({order.pk})),
@@ -4711,6 +4759,34 @@ def _record_target_change(
     return True
 
 
+def _repick_rtg_after_retarget(order: WorkOrder, old: Slot | None) -> bool:
+    """Ô đích vừa sang block khác: chọn lại RTG (`_pick_rtg`; chưa lưu) cho lệnh làm
+    việc ở block đích (`DISCHARGE`, `YARD_IN`) đã phát hành mà chưa bắt đầu, không gán
+    tay (AD-9, retro Epic 6 B1). Lệnh chưa phát hành chọn RTG lúc phát hành; lệnh đang
+    làm giữ RTG (container có thể đang trên RTG). Đổi RTG thì xóa `target_change` (Lái
+    RTG mới chưa từng biết ô cũ, như `_recompute_rtg`). Trả True khi `rtg_id` đổi."""
+    slot = _target_slot(order)
+    if (
+        order.rtg_pinned
+        or order_rules.OrderKind(order.kind) in order_rules.SOURCE_BLOCK_KINDS
+        or slot is None
+        or (old is not None and old.block_code == slot.block_code)
+        or not order_rules.released_not_started(
+            order_rules.OrderStatus(order.status),
+            None
+            if order.suspended_from is None
+            else order_rules.OrderStatus(order.suspended_from),
+        )
+    ):
+        return False
+    new_rtg = _pick_rtg(order)
+    if new_rtg == order.rtg_id:
+        return False
+    order.rtg_id = new_rtg
+    order.target_change = None
+    return True
+
+
 def retarget_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     actor: Actor,
     order_id: int,
@@ -4719,7 +4795,7 @@ def retarget_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     reason: str | None,
     *,
     extra_after: Mapping[str, object] | None = None,
-    clear_plan_block: bool = False,
+    plan_item: bool = False,
 ) -> WorkOrderSummary:
     """Sửa ô đích của một lệnh chưa kết thúc (hàm lõi; POST
     /api/work-orders/{id}/retarget; "Chọn ô mới" của story 4.7, mở rộng ở 4.8). Bắt
@@ -4732,8 +4808,9 @@ def retarget_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     2. khóa lệnh, block (gồm block của ô mới), Container (`_lock_order`, AD-28); không
        có lệnh: 404;
     3. `version` cũ: 409 `STALE_VERSION`;
-    4. lệnh đã `DONE`/`CANCELLED`, hay loại không có ô đích trong bãi (`LOAD`,
-       `YARD_OUT`): 409 `INVALID_TRANSITION`.
+    4. lệnh đã `DONE`/`CANCELLED`, loại không có ô đích trong bãi (`LOAD`,
+       `YARD_OUT`), hay dòng chưa phát hành của kế hoạch tàu khi không gọi từ màn D3
+       (`plan_item`; `_unreleased_plan_row_error`): 409 `INVALID_TRANSITION`.
     Ghi:
     - `_set_target(ô mới, MANUAL)` (ô đổi thì `target_version` + 1): lệnh giữ claim
       (`HOLDS_TARGET`) thì claim dời theo; ô đã bị giữ thì 409 `SLOT_TAKEN`; vi phạm
@@ -4743,12 +4820,14 @@ def retarget_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
       dừng (chỉ xét `rests_on` của ô mới): 409 `ORDER_BLOCKED`.
     - Ô đổi thật, lệnh ở `RELEASED`/`IN_PROGRESS`/`SUSPENDED` và có ô cũ: ghi
       `target_change` (`_record_target_change`; giữ `from` của lần đổi chưa xem).
+    - Ô sang block khác: chọn lại RTG cho lệnh dỡ tàu, hạ bãi chưa bắt đầu
+      (`_repick_rtg_after_retarget`); đổi RTG thì không còn `target_change`.
     - `version` + 1; lệnh mất chỗ tựa (`orphaned`) bị tạm dừng `HC_2`.
     - Lệnh `SUSPENDED`: gỡ mọi lý do nhóm `CHOOSE_SLOT` qua `unsuspend_core`; hết lý do
       thì lệnh về `suspended_from` và mục `CASCADE` của nó ở lệnh khác được gỡ; lý do
       khác (vd. `HELD`) còn thì lệnh vẫn `SUSPENDED`. `INCIDENT_WRONG_POSITION` không
       bao giờ bị gỡ ở đây (story 4.9).
-    - `clear_plan_block` (sửa dòng kế hoạch tàu, story 6.3): gỡ `blocked_reason`
+    - `plan_item` (sửa dòng kế hoạch tàu, story 6.3): gỡ `blocked_reason`
       `NO_FEASIBLE_SLOT`/HC của lệnh (`_clear_plan_block`) trước khi lưu.
     - Nhật ký `WORK_ORDER_RETARGET`: trước (ô cũ), sau (ô mới, trạng thái cuối) kèm
       `lifted_reasons` (mã các lý do vừa gỡ) và các khóa của `extra_after` (vd. mã kế
@@ -4762,7 +4841,10 @@ def retarget_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     order = _lock_order(order_id, [slot])
     if order.version != version:
         raise DomainError(ErrorCode.STALE_VERSION)
-    if error := _retarget_error(order):
+    error = _retarget_error(order)
+    if error is None and not plan_item:
+        error = _unreleased_plan_row_error(order)
+    if error:
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     status = order_rules.OrderStatus(order.status)
     lifted = order_rules.choose_slot_reasons(
@@ -4794,7 +4876,9 @@ def retarget_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
         old=old,
     ):
         fields.append("target_change")
-    if clear_plan_block and _clear_plan_block(order):
+    if _repick_rtg_after_retarget(order, old):
+        fields += ["rtg", "target_change"]
+    if plan_item and _clear_plan_block(order):
         fields.append("blocked_reason")
     order.version += 1
     _save(order, *fields)
@@ -8386,7 +8470,7 @@ def retarget_plan_item_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng t�
        `HC_VIOLATION`, `ORDER_BLOCKED`, 422 ở `target`): nguồn `MANUAL`, `_set_target`
        xóa `current_job_id` của lệnh (job sau không ghi đè dòng này), `version` + 1,
        nhật ký `WORK_ORDER_RETARGET` kèm lý do và mã kế hoạch.
-    3. Gỡ `NO_FEASIBLE_SLOT`/HC của dòng (`clear_plan_block`, trước nhật ký của
+    3. Gỡ `NO_FEASIBLE_SLOT`/HC của dòng (`plan_item`, trước nhật ký của
        `retarget_core`); `plan.updated_at`.
     Trả dòng sau khi sửa. Bị từ chối thì không ghi gì."""
     require_transaction()
@@ -8408,7 +8492,7 @@ def retarget_plan_item_core(  # noqa: PLR0913 (tham số sau `*` gọi bằng t�
         version,
         clean,
         extra_after={AUDIT_PLAN_CODE: plan.code},
-        clear_plan_block=True,
+        plan_item=True,
     )
     final = WorkOrder.objects.get(pk=order.pk)
     plan.updated_at = clock.now()
