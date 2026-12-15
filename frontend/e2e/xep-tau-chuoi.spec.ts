@@ -9,10 +9,6 @@ import { selectGateLane } from './gate-lane.ts'
 import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK, RTG_SHIFT_LOCK } from './locks.ts'
 import { loginPath } from './login-path.ts'
 
-// LƯU Ý: spec này CHƯA CHẠY lần nào (story 6.5 phần B viết, không chạy e2e trên CSDL dev). Cần chạy trong
-// CI (`scripts/check.sh e2e`, có bước dọn dữ liệu e2e trước và sau Playwright) và sửa theo kết quả lần
-// chạy đầu.
-//
 // Story 6.5 phần B: chuỗi xếp tàu đầu-cuối trên máy chủ và worker thật (Epic 6, "Test Playwright cả chuỗi
 // trong CI"), một test, có ghi CSDL. Chuỗi đi đường chính của story: danh sách xếp có trước khi container
 // tới, lệnh xếp "Bị giữ" rồi tự phát hành khi hết vướng.
