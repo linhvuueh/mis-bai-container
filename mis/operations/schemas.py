@@ -739,8 +739,8 @@ class CabinOrderOut(Schema):
         description="Cut-off của chuyến tàu; chỉ lệnh xếp tàu (LOAD), còn lại null.",
     )
     sts: str | None = Field(
-        description="Mã STS của lệnh xếp/dỡ tàu; kế hoạch tàu (Epic 6) mới cấp, nay "
-        "luôn null.",
+        description="Mã STS của lệnh xếp/dỡ tàu; luôn null vì file danh sách dỡ/xếp "
+        "không có cột STS.",
     )
     started_by_me: bool = Field(
         description="Chính người gọi đã bấm Bắt đầu lệnh này.",

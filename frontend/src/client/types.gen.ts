@@ -1261,7 +1261,7 @@ export type CabinOrderOut = {
     /**
      * Sts
      *
-     * Mã STS của lệnh xếp/dỡ tàu; kế hoạch tàu (Epic 6) mới cấp, nay luôn null.
+     * Mã STS của lệnh xếp/dỡ tàu; luôn null vì file danh sách dỡ/xếp không có cột STS.
      */
     sts: string | null;
     /**
