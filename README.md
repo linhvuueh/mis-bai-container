@@ -285,7 +285,14 @@ Trước khi đổi gì, script kiểm: tên file chỉ là tên trong `/backups
 
 Bước nạp dừng ở lỗi SQL đầu tiên và trả mã khác 0 (script đưa cho `psql` của starter một file `PSQLRC` có `\set ON_ERROR_STOP on`). Khi đó script in CSDL đích đang ở đâu: chưa bị đổi (lỗi trước bước xóa), đã xóa mà chưa tạo lại, hoặc đã tạo lại nhưng nạp dở (dữ liệu không đầy đủ). Với CSDL đang dùng, script còn in lệnh lấy lại dữ liệu từ bản sao an toàn và lệnh bật lại các dịch vụ đã dừng. Lỗi của lệnh starter hiện nguyên.
 
-**Khôi phục thử có ảnh (story 5.3, chờ chạy):** _chưa chạy. Cần: stack dựng lại sau story 5.3 (`dc up -d` để `django` và hai worker có volume `/private_files`, đã migrate `gate 0003`), có ít nhất một ảnh gate; chạy `bash scripts/backup.sh`, rồi `bash scripts/restore.sh <tên file> --db mis_restore_check` và (nếu muốn thử cả kho file) `bash scripts/restore.sh <tên file>`; ghi lại tên hai file, số file của kho, số tài khoản và bản ghi nhật ký, và ảnh vẫn mở được qua `GET /api/gate/photos/{id}/file`._
+**Kết quả khôi phục thử có ảnh, 15/12/2026** (story 5.3; CSDL local đang dùng, 1.350 dòng ảnh gate, 2.694 file trong kho):
+
+| Bước | Kết quả |
+|---|---|
+| `bash scripts/backup.sh` | `backup_2026_12_15T04_25_20.sql.gz` và `backup_2026_12_15T04_25_20.private_files.tar.gz` (2.694 file); CSDL `mis`: 30 tài khoản, 14.614 bản ghi nhật ký |
+| `bash scripts/restore.sh backup_2026_12_15T04_25_20.sql.gz --db mis_restore_check` | Thành công, không lỗi SQL. CSDL tạm và CSDL `mis` cùng số dòng và cùng mã băm md5 ở tài khoản, nhật ký, ảnh gate, lượt xe, lệnh tác nghiệp, container, migration và trigger; đã xóa CSDL tạm |
+| Khôi phục vào CSDL đang dùng: `bash scripts/restore.sh backup_2026_12_15T04_25_20.sql.gz` | Trước khi chạy, đặt thêm một file đánh dấu vào `/private_files`. Script tự tạo bản sao an toàn, dừng `django`, `worker-tasks`, `worker-realtime`, khôi phục CSDL và kho file, bật lại; mã thoát 0. Sau đó các mã băm md5 của CSDL như trên, SHA-256 của 2.694 file (tên và nội dung) trùng lúc sao lưu; file đánh dấu không còn, tức kho file được thay thật |
+| Ảnh sau khi khôi phục | 1.350 dòng ảnh đều có file và đọc được; `GET /api/gate/photos/{id}/file` trả 200 `image/jpeg` cho tài khoản GATE, 401 khi chưa đăng nhập; `/api/health` trả 200 |
 
 **Kết quả khôi phục thử, 23/11/2026** (CSDL local đang dùng sau các lần chạy e2e):
 

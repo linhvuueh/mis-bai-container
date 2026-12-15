@@ -3344,7 +3344,7 @@ test('API thật, luồng chính: Điều độ tạo lệnh dời cho container
       .getByRole('grid')
       .locator(`[data-cell="${target.row}-${target.tier}"]`)
     await adminPage.goto(`/bai/${target.block_code}/${target.bay}`)
-    await expect(cell).toHaveAccessibleName(`${target.code}, Giữ chỗ`)
+    await expect(cell).toHaveAccessibleName(`${target.code}, Giữ chỗ, ${E2E_DISPLAY}`)
 
     // Bắt đầu → Đang làm → (hết 1 giây khóa) Hoàn thành.
     await primary(page).click()
