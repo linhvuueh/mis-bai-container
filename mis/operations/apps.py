@@ -41,8 +41,9 @@ class OperationsConfig(AppConfig):
                 give_up=services.give_up_vessel_plan_job,
             ),
         )
-        # Story 6.5 phần A: quét định kỳ lệnh xếp tàu bị giữ đã hết vướng, cả lệnh
-        # `YARD_OUT` chưa phát hành bị giữ (retro Epic 5 F3(a)).
+        # Story 6.5 phần A: quét định kỳ lệnh xếp tàu và lệnh lấy ra (`YARD_OUT`, retro
+        # Epic 5 F3(a)) bị giữ hay bị đè đã hết vướng, cả khi đã tạm dừng (retro Epic 6
+        # B3, B4).
         realtime.register_sweep(
             services.HELD_LOADS_SWEEP,
             services.sweep_held_loads,

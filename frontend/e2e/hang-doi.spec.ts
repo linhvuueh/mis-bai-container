@@ -63,6 +63,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       reassignLabel: string
       cancel: string
       cancelLabel: string
+      resume: string
+      resumeLabel: string
       inProgress: string
       gone: string
       pinned: string
@@ -74,6 +76,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       retargetPanel: Record<string, string>
       reassignPanel: Record<string, string>
       cancelPanel: Record<string, string>
+      resumePanel: Record<string, string>
     }
   }
 }
@@ -129,6 +132,8 @@ interface ItemJson {
   priority_reason: string
   issue: string | null
   held: boolean
+  // Retro Epic 6 B4: lệnh tạm dừng vì sự cố "Khác", có nút "Tiếp tục lệnh".
+  resumable: boolean
   created_at: string
   version: number
   target_change: { from: string; by: string; at: string } | null
@@ -166,6 +171,7 @@ function item(id: number, extra: Partial<ItemJson> = {}): ItemJson {
     priority_reason: `Tạo lúc 10:${String(id).padStart(2, '0')}`,
     issue: null,
     held: false,
+    resumable: false,
     created_at: '2026-11-29T03:00:00Z',
     version: 1,
     target_change: null,
@@ -963,7 +969,7 @@ function workOrderJson(row: ItemJson, status: string = row.status) {
 }
 
 type Answer = { status?: number; json?: unknown }
-type ActionName = 'retarget' | 'reassign' | 'cancel'
+type ActionName = 'retarget' | 'reassign' | 'cancel' | 'resume'
 
 function conflict(code: string, message: string, extra: Record<string, unknown> = {}): Answer {
   return { status: 409, json: { code, message, fields: {}, ...extra } }
@@ -979,10 +985,16 @@ interface ActionMock {
   held?: () => readonly string[]
 }
 
-/** Giả GET /api/blocks, …/target-slots(/check) và ba POST điều chỉnh. Mặc định POST đổi `server.items` như
+/** Giả GET /api/blocks, …/target-slots(/check) và các POST điều chỉnh. Mặc định POST đổi `server.items` như
  *  máy chủ thật (đọc lại hàng đợi thấy thay đổi) và trả WorkOrderOut. */
 async function mockActions(page: Page, server: FakeServer, { answer = {}, held = () => [] }: ActionMock = {}) {
-  const requests = { slots: [] as URL[], retarget: [] as Request[], reassign: [] as Request[], cancel: [] as Request[] }
+  const requests = {
+    slots: [] as URL[],
+    retarget: [] as Request[],
+    reassign: [] as Request[],
+    cancel: [] as Request[],
+    resume: [] as Request[],
+  }
   const rowById = (id: number) => server.items.find((row) => row.id === id)
   await page.route(
     (url) => url.pathname === BLOCK_LIST_PATH,
@@ -1008,7 +1020,7 @@ async function mockActions(page: Page, server: FakeServer, { answer = {}, held =
     },
   )
   await page.route(
-    (url) => /^\/api\/work-orders\/\d+\/(retarget|reassign|cancel)$/.test(url.pathname),
+    (url) => /^\/api\/work-orders\/\d+\/(retarget|reassign|cancel|resume)$/.test(url.pathname),
     async (route) => {
       const [, , , id, name] = new URL(route.request().url()).pathname.split('/') as [string, string, string, string, ActionName]
       requests[name].push(route.request())
@@ -1020,6 +1032,18 @@ async function mockActions(page: Page, server: FakeServer, { answer = {}, held =
       if (name === 'cancel') {
         server.items = server.items.filter((entry) => entry !== row)
         return route.fulfill({ json: workOrderJson({ ...row, version: row.version + 1 }, 'CANCELLED') })
+      }
+      if (name === 'resume') {
+        const resumed: ItemJson = {
+          ...row,
+          status: 'RELEASED',
+          status_label: STATUS_LABELS.RELEASED,
+          issue: null,
+          resumable: false,
+          version: row.version + 1,
+        }
+        server.items = server.items.map((entry) => (entry === row ? resumed : entry))
+        return route.fulfill({ json: workOrderJson(resumed) })
       }
       const changed: ItemJson =
         name === 'retarget'
@@ -1247,6 +1271,42 @@ test('Hủy lệnh: câu xác nhận đúng mã, container, ô; [Giữ lệnh] �
   await expect(codes(page)).toHaveText(['L-0931', 'L-0934'])
   await expect(panel(page)).toHaveCount(0)
   // Nút của hàng đã rời: focus về bảng.
+  await expect(table(page)).toBeFocused()
+  await context.close()
+})
+
+test('Tiếp tục lệnh: chỉ có ở lệnh tạm dừng vì sự cố "Khác"; gửi lý do thì lệnh chạy tiếp, nút biến mất, focus về bảng', async ({
+  browser,
+}) => {
+  const { context, page, requests } = await openActions(browser, {}, {
+    items: [
+      item(33),
+      item(36, {
+        kind: 'LOAD',
+        kind_label: 'Xếp tàu',
+        target: null,
+        target_source: null,
+        status: 'SUSPENDED',
+        status_label: STATUS_LABELS.SUSPENDED,
+        issue: 'Sự cố khác: Kẹt khóa gù.',
+        resumable: true,
+      }),
+    ],
+  })
+  await expect(opener(page, qa.resumeLabel, 'L-0933')).toHaveCount(0)
+  await opener(page, qa.resumeLabel, 'L-0936').click()
+  await expect(panel(page)).toHaveAttribute('data-action', 'resume')
+  await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(fill(qa.resumePanel.heading, { code: 'L-0936' }))
+  await reasonInput(page).fill('Đã dọn vật cản')
+  await panelButton(page, qa.resumePanel.submit).click()
+
+  await expect(toasts(page)).toHaveText(fill(qa.resumePanel.done, { code: 'L-0936' }))
+  expect(requests.resume).toHaveLength(1)
+  expect(requests.resume[0].headers()['idempotency-key']).toMatch(UUID)
+  expect(requests.resume[0].postDataJSON()).toEqual({ version: 1, reason: 'Đã dọn vật cản' })
+  await expect(rowOf(page, 'L-0936')).toContainText(STATUS_LABELS.RELEASED)
+  await expect(opener(page, qa.resumeLabel, 'L-0936')).toHaveCount(0)
+  await expect(panel(page)).toHaveCount(0)
   await expect(table(page)).toBeFocused()
   await context.close()
 })

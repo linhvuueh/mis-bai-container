@@ -10,6 +10,7 @@ import {
   listEquipment,
   listTargetSlots,
   reassignWorkOrder,
+  resumeWorkOrder,
   retargetWorkOrder,
   type WorkOrderOut,
   type WorkOrderQueueItemOut,
@@ -27,7 +28,7 @@ import { useSlotPicker, type SlotPicker } from '@/features/yard-block/slot-picke
 import type { PickerView } from '@/features/yard-block/transfer-picker-rules'
 import { unwrap } from '@/lib/api'
 
-// Ba khối điều chỉnh lệnh mở ngay dưới một hàng của D5 · Hàng đợi (hàng mở rộng của data-table; FR-12c,
+// Các khối điều chỉnh lệnh mở ngay dưới một hàng của D5 · Hàng đợi (hàng mở rộng của data-table; FR-12c,
 // UX-DR30, UX-DR34; story 4.8 phần B), theo mẫu khối đổi trạng thái thiết bị của D11
 // (equipment-status-panel.tsx): không dialog, mỗi lúc một khối (màn giữ khối đang mở).
 //
@@ -37,6 +38,8 @@ import { unwrap } from '@/lib/api'
 // - "Chuyển RTG": nhóm radio các RTG đang hoạt động (GET /api/equipment, bỏ RTG hiện tại), mỗi lựa chọn
 //   "RTG-09 · F5, F6"; ô lý do; gửi POST …/{id}/reassign `{rtg_id, version, reason}`. Không có RTG nào
 //   khác đang hoạt động: một câu, không có nút lưu.
+// - "Tiếp tục lệnh" (retro Epic 6 B4; chỉ ở lệnh tạm dừng vì sự cố "Khác"): câu sự cố của lệnh, ô lý do bắt buộc;
+//   gửi POST …/{id}/resume `{version, reason}`. Còn lý do tạm dừng khác thì toast nói lệnh vẫn tạm dừng.
 // - "Hủy lệnh": câu xác nhận nêu lệnh, container và ô container giữ nguyên; ô lý do; [Hủy lệnh] (nút
 //   ngoại lệ, viền đỏ) [Giữ lệnh]; gửi POST …/{id}/cancel `{version, reason}`.
 //
@@ -62,6 +65,8 @@ export interface QueueActionPanelProps extends PanelCallbacks {
 
 export function QueueActionPanel(props: QueueActionPanelProps) {
   switch (props.kind) {
+    case 'resume':
+      return <ResumePanel {...props} />
     case 'retarget':
       return <RetargetPanel {...props} />
     case 'reassign':
@@ -334,13 +339,67 @@ function ReassignPanel(props: QueueActionPanelProps) {
 }
 
 // ---------------------------------------------------------------------------------------
-// Hủy lệnh
+// Tiếp tục lệnh
 // ---------------------------------------------------------------------------------------
 
-interface CancelVars {
+interface VersionedReason {
   version: number
   reason: string
 }
+
+function ResumePanel(props: QueueActionPanelProps) {
+  const { row, id, onClose } = props
+  const { t } = useTranslation()
+  const reasonId = useId()
+  const submitRef = useRef<HTMLButtonElement>(null)
+
+  const panel = usePanelAction<VersionedReason, WorkOrderOut>({
+    call: (body, options) => resumeWorkOrder({ path: { order_id: row.id }, body, ...options }),
+    toast: (result) => actionToast('resume', result, row.code, toastWords(t)),
+    props,
+  })
+  const busy = panel.action.pending
+  const block = saveBlock('resume', null, panel.reason)
+
+  function submit() {
+    if (busy || block !== null) return
+    panel.submit({ version: row.version, reason: panel.reason.trim() })
+  }
+
+  return (
+    <PanelFrame
+      id={id}
+      kind="resume"
+      heading={t('queue.actions.resumePanel.heading', { code: row.code })}
+      pending={busy}
+      onClose={onClose}
+    >
+      <p className="body-sm -mt-2 text-pretty text-slate">{t('queue.actions.resumePanel.intro')}</p>
+      <ReasonField
+        id={reasonId}
+        value={panel.reason}
+        onChange={panel.changeReason}
+        error={panel.reasonError ?? undefined}
+        placeholder={t('queue.actions.resumePanel.reasonPlaceholder')}
+        readOnly={busy}
+      />
+      <FailureAlert panel={panel} submitRef={submitRef} />
+      <PanelActions
+        submitRef={submitRef}
+        submitLabel={busy ? t('queue.actions.resumePanel.submitting') : t('queue.actions.resumePanel.submit')}
+        pending={busy}
+        block={block}
+        closeLabel={t('queue.actions.close')}
+        onSubmit={submit}
+        onClose={onClose}
+      />
+    </PanelFrame>
+  )
+}
+
+// ---------------------------------------------------------------------------------------
+// Hủy lệnh
+// ---------------------------------------------------------------------------------------
 
 function CancelPanel(props: QueueActionPanelProps) {
   const { row, id, onClose } = props
@@ -348,7 +407,7 @@ function CancelPanel(props: QueueActionPanelProps) {
   const reasonId = useId()
   const submitRef = useRef<HTMLButtonElement>(null)
 
-  const panel = usePanelAction<CancelVars, WorkOrderOut>({
+  const panel = usePanelAction<VersionedReason, WorkOrderOut>({
     call: (body, options) => cancelWorkOrder({ path: { order_id: row.id }, body, ...options }),
     toast: (result) => actionToast('cancel', result, row.code, toastWords(t)),
     props,
@@ -393,6 +452,8 @@ function CancelPanel(props: QueueActionPanelProps) {
 
 function toastWords(t: TFunction): ToastWords {
   return {
+    resume: (code: string, stillSuspended: boolean) =>
+      t(stillSuspended ? 'queue.actions.resumePanel.doneStillSuspended' : 'queue.actions.resumePanel.done', { code }),
     retarget: (code: string, slot: string) => t('queue.actions.retargetPanel.done', { code, slot }),
     reassign: (code: string, rtg: string) => t('queue.actions.reassignPanel.done', { code, rtg }),
     cancel: (code: string) => t('queue.actions.cancelPanel.done', { code }),

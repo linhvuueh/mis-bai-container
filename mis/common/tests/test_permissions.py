@@ -206,6 +206,7 @@ def test_current_rows():
         "retarget_work_order": frozenset({Role.DISPATCHER_ADMIN}),
         "reassign_work_order": frozenset({Role.DISPATCHER_ADMIN}),
         "cancel_work_order": frozenset({Role.DISPATCHER_ADMIN}),
+        "resume_work_order": frozenset({Role.DISPATCHER_ADMIN}),
         "ack_target_change": frozenset({Role.RTG_OPERATOR}),
         "correct_inventory": frozenset({Role.DISPATCHER_ADMIN}),
         "select_gate_lane": frozenset({Role.GATE}),
@@ -842,6 +843,13 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
     "cancel_work_order": (
         "post",
         "/api/work-orders/999999999/cancel",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # "Tiếp tục lệnh" (retro Epic 6 B4).
+    "resume_work_order": (
+        "post",
+        "/api/work-orders/999999999/resume",
         {},
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),

@@ -2696,6 +2696,8 @@
     "resume": "Tiếp tục",
     "actions": {
       "column": "Thao tác",
+      "resume": "Tiếp tục lệnh",
+      "resumeLabel": "Tiếp tục lệnh {{code}}",
       "retarget": "Sửa ô đích",
       "retargetLabel": "Sửa ô đích {{code}}",
       "reassign": "Chuyển RTG",
@@ -2738,6 +2740,16 @@
         "submit": "Chuyển RTG",
         "submitting": "Đang chuyển…",
         "done": "Đã chuyển {{code}} sang {{rtg}}."
+      },
+      "resumePanel": {
+        "heading": "Tiếp tục lệnh {{code}}",
+        "intro": "Dùng khi sự cố Lái RTG báo đã xử lý xong. Lệnh trở lại trạng thái trước khi tạm dừng.",
+        "reasonPlaceholder": "Ví dụ: Đã dọn vật cản, RTG làm tiếp được",
+        "submit": "Tiếp tục lệnh",
+        "submitting": "Đang lưu…",
+        "done": "Lệnh {{code}} chạy tiếp.",
+        "doneStillSuspended": "Đã gỡ sự cố của lệnh {{code}}. Lệnh vẫn tạm dừng vì còn lý do khác.",
+        "withdrawn": "Lệnh {{code}} không còn tạm dừng vì sự cố Khác."
       },
       "cancelPanel": {
         "question": "Hủy lệnh {{code}}? Container {{number}} giữ nguyên ở {{slot}}.",

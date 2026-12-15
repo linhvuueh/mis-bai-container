@@ -6685,6 +6685,33 @@
         "title": "ReportFormat",
         "type": "string"
       },
+      "ResumeIn": {
+        "description": "Tiếp tục lệnh tạm dừng vì sự cố \"Khác\". Bắt buộc lý do.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.",
+            "title": "Reason"
+          },
+          "version": {
+            "description": "`version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "ResumeIn",
+        "type": "object"
+      },
       "RetargetIn": {
         "description": "Chọn ô mới cho lệnh Tạm dừng vì ô đích. Bắt buộc lý do.",
         "properties": {
@@ -8886,7 +8913,7 @@
         "type": "object"
       },
       "VesselPlanIssueOut": {
-        "description": "Vấn đề của một dòng kế hoạch (lý do lệnh bị chặn).",
+        "description": "Vấn đề của một dòng kế hoạch (lý do lệnh bị chặn, hay đang tạm dừng).",
         "properties": {
           "message": {
             "description": "Câu tiếng Việt, vd. \"Không còn ô hợp lệ cho container\".",
@@ -8928,7 +8955,7 @@
                 "type": "null"
               }
             ],
-            "description": "Vấn đề của dòng (vd. không còn ô hợp lệ, container bị giữ); không có thì null."
+            "description": "Vấn đề của dòng (vd. không còn ô hợp lệ, container bị giữ), cả của lệnh đang tạm dừng; không có thì null."
           },
           "kind": {
             "$ref": "#/components/schemas/OrderKind"
@@ -9979,6 +10006,11 @@
             "title": "Priority Reason",
             "type": "string"
           },
+          "resumable": {
+            "description": "Lệnh tạm dừng vì sự cố \"Khác\" của Lái RTG: Điều độ/Quản trị cho chạy tiếp được (POST /api/work-orders/{id}/resume). Lệnh có thể còn lý do tạm dừng khác.",
+            "title": "Resumable",
+            "type": "boolean"
+          },
           "rtg_code": {
             "anyOf": [
               {
@@ -10069,6 +10101,7 @@
           "priority_reason",
           "issue",
           "held",
+          "resumable",
           "created_at",
           "version",
           "target_change",
@@ -15522,6 +15555,68 @@
           }
         ],
         "summary": "Reassign Work Order",
+        "tags": [
+          "work-orders"
+        ]
+      }
+    },
+    "/api/work-orders/{order_id}/resume": {
+      "post": {
+        "description": "Cho lệnh tạm dừng vì sự cố \"Khác\" chạy tiếp khi sự cố đã xử lý xong, kèm\n`version` và lý do. Lệnh về trạng thái trước khi tạm dừng, lệnh đang dừng theo nó cũng được\ngỡ; lệnh còn lý do tạm dừng khác thì vẫn Tạm dừng. Trả 200 kèm lệnh; ghi nhật ký\nkèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có lệnh:\n404. `version` cũ: 409 STALE_VERSION. Lệnh không tạm dừng vì sự cố \"Khác\": 409\nINVALID_TRANSITION.",
+        "operationId": "resume_work_order",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkOrderOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Resume Work Order",
         "tags": [
           "work-orders"
         ]

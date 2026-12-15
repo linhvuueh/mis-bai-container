@@ -647,6 +647,13 @@ class WorkOrderQueueItemOut(Schema):
             'chip "Bị giữ" trước câu `issue`.'
         ),
     )
+    resumable: bool = Field(
+        description=(
+            'Lệnh tạm dừng vì sự cố "Khác" của Lái RTG: Điều độ/Quản trị cho chạy tiếp '
+            "được (POST /api/work-orders/{id}/resume). Lệnh có thể còn lý do tạm dừng "
+            "khác."
+        ),
+    )
     created_at: dt.datetime
     version: int
     target_change: TargetChangeOut | None = Field(
@@ -1012,6 +1019,13 @@ class CancelIn(Schema):
     reason: str | None = Field(None, description=REASON_DESCRIPTION)
 
 
+class ResumeIn(Schema):
+    """Tiếp tục lệnh tạm dừng vì sự cố "Khác". Bắt buộc lý do."""
+
+    version: StrictInt = Field(description=VERSION_DESCRIPTION)
+    reason: str | None = Field(None, description=REASON_DESCRIPTION)
+
+
 class TargetAckIn(Schema):
     """Lái RTG bấm "Đã xem" lần đổi ô đích, kèm phiên bản ô đích đang hiện."""
 
@@ -1148,7 +1162,7 @@ class VesselPlanPageOut(Schema):
 
 
 class VesselPlanIssueOut(Schema):
-    """Vấn đề của một dòng kế hoạch (lý do lệnh bị chặn)."""
+    """Vấn đề của một dòng kế hoạch (lý do lệnh bị chặn, hay đang tạm dừng)."""
 
     reason_code: ReasonCode
     message: str = Field(
@@ -1177,8 +1191,8 @@ class VesselPlanItemOut(Schema):
     )
     issue: VesselPlanIssueOut | None = Field(
         description=(
-            "Vấn đề của dòng (vd. không còn ô hợp lệ, container bị giữ); không có thì "
-            "null."
+            "Vấn đề của dòng (vd. không còn ô hợp lệ, container bị giữ), cả của lệnh "
+            "đang tạm dừng; không có thì null."
         ),
     )
     version: int = Field(

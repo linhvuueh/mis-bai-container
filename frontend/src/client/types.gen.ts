@@ -4711,6 +4711,26 @@ export type ReportExportStartedOut = {
 export type ReportFormat = 'XLSX' | 'PDF';
 
 /**
+ * ResumeIn
+ *
+ * Tiếp tục lệnh tạm dừng vì sự cố "Khác". Bắt buộc lý do.
+ */
+export type ResumeIn = {
+    /**
+     * Reason
+     *
+     * Lý do, bắt buộc, tối đa 500 ký tự; thiếu hoặc rỗng thì 422 REASON_REQUIRED. Ghi vào nhật ký kiểm toán.
+     */
+    reason?: string | null;
+    /**
+     * Version
+     *
+     * `version` đọc được lần trước; khác bản hiện tại thì 409 STALE_VERSION.
+     */
+    version: number;
+};
+
+/**
  * RetargetIn
  *
  * Chọn ô mới cho lệnh Tạm dừng vì ô đích. Bắt buộc lý do.
@@ -6208,7 +6228,7 @@ export type VesselPlanFailureOut = {
 /**
  * VesselPlanIssueOut
  *
- * Vấn đề của một dòng kế hoạch (lý do lệnh bị chặn).
+ * Vấn đề của một dòng kế hoạch (lý do lệnh bị chặn, hay đang tạm dừng).
  */
 export type VesselPlanIssueOut = {
     /**
@@ -6238,7 +6258,7 @@ export type VesselPlanItemOut = {
      */
     id: number;
     /**
-     * Vấn đề của dòng (vd. không còn ô hợp lệ, container bị giữ); không có thì null.
+     * Vấn đề của dòng (vd. không còn ô hợp lệ, container bị giữ), cả của lệnh đang tạm dừng; không có thì null.
      */
     issue: VesselPlanIssueOut | null;
     kind: OrderKind;
@@ -7002,6 +7022,12 @@ export type WorkOrderQueueItemOut = {
      * Dòng lý do của vị trí trong hàng đợi, vd. "Cut-off còn 4 giờ 20 phút", "Xe đã gate-in 10:38" (từ Epic 5), "Lệnh dỡ tàu", "Tạo lúc 10:38", "Đảo chuyển cho lệnh L-0931". Frontend hiển thị nguyên văn.
      */
     priority_reason: string;
+    /**
+     * Resumable
+     *
+     * Lệnh tạm dừng vì sự cố "Khác" của Lái RTG: Điều độ/Quản trị cho chạy tiếp được (POST /api/work-orders/{id}/resume). Lệnh có thể còn lý do tạm dừng khác.
+     */
+    resumable: boolean;
     /**
      * Rtg Code
      *
@@ -9767,6 +9793,35 @@ export type ReassignWorkOrderResponses = {
 };
 
 export type ReassignWorkOrderResponse = ReassignWorkOrderResponses[keyof ReassignWorkOrderResponses];
+
+export type ResumeWorkOrderData = {
+    body: ResumeIn;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query?: never;
+    url: '/api/work-orders/{order_id}/resume';
+};
+
+export type ResumeWorkOrderResponses = {
+    /**
+     * OK
+     */
+    200: WorkOrderOut;
+};
+
+export type ResumeWorkOrderResponse = ResumeWorkOrderResponses[keyof ResumeWorkOrderResponses];
 
 export type RetargetWorkOrderData = {
     body: RetargetIn;

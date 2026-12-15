@@ -111,8 +111,9 @@ Lệnh xếp tàu bị giữ tự phát hành (story 6.5 phần A): lõi `releas
 `LOAD` vào claim nguồn khi container đã trong bãi, cập nhật lý do giữ và phát hành khi
 hết vướng (lệnh không thuộc kế hoạch, hoặc kế hoạch `APPROVED`); lệnh `YARD_OUT` chưa
 phát hành (`PLANNING`/`PENDING_APPROVAL`) bị giữ (`HELD`) cũng tự phát hành theo cùng
-đường (retro Epic 5 F3(a)), còn lệnh đã `SUSPENDED` vì `HELD` thì không tự gỡ tạm dừng.
-Ba chỗ gọi:
+đường (retro Epic 5 F3(a)); lệnh bị đè (`BURIED`) thử lại khi chồng phía trên đổi (retro
+Epic 6 B3); lệnh đã `SUSPENDED` vì `HELD` hay `BURIED` thì chạy tiếp khi hết vướng, và
+Điều độ tự gỡ sự cố "Khác" bằng `resume_work_order` (retro Epic 6 B4). Ba chỗ gọi:
 `on_facts_changed` (G5/G6, sửa tồn bãi), `complete_core` khi container vừa vào bãi
 (`YARD_IN`/`DISCHARGE`), và bước quét `sweep_held_loads` của `worker-realtime`. Gate-in
 được cho container có lệnh `LOAD` chưa phát hành mà chưa vào bãi; cabin hoàn thành lệnh
@@ -157,6 +158,7 @@ from django.db import transaction
 from django.db.models import Count
 from django.db.models import Max
 from django.db.models import Q
+from django.db.models import QuerySet
 
 from mis.audit import services as audit_services
 from mis.audit.rules.events import EventCause
@@ -965,13 +967,13 @@ def on_facts_changed(container_id: int) -> FactsReaction:
        story 4.2 phần B): lệnh giữ claim đó bị tạm dừng với mã HC tương ứng
        (`suspend_core`, tác nhân SYSTEM, khóa NOWAIT). Hết vi phạm thì không tự gỡ.
     3. Đọc điều kiện của lượt sau bước 1 (`MIS_MAX_VGM_KG`).
-    4. Lệnh `LOAD` và `YARD_OUT` chưa phát hành (`PLANNING`/`PENDING_APPROVAL`) bị giữ
-       của lượt (story 6.5 phần A; retro Epic 5 F3(a); lệnh đã `SUSPENDED` vì `HELD`
-       không tự gỡ): `release_held_loads(container, best_effort=True)` gắn lệnh `LOAD`
-       vào claim nguồn khi container đã trong bãi, cập nhật lý do giữ, phát hành khi hết
-       vướng (lệnh không thuộc kế hoạch, hoặc kế hoạch `APPROVED`). Dòng lệnh bận hay
-       một lệnh bị từ chối thì bỏ qua lệnh đó (quét định kỳ của `worker-realtime` làm
-       sau); thao tác gốc không hỏng vì bước này.
+    4. Lệnh `LOAD` và `YARD_OUT` bị giữ của lượt (story 6.5 phần A; retro Epic 5
+       F3(a)): `release_held_loads(container, best_effort=True)` gắn lệnh `LOAD` chưa
+       phát hành vào claim nguồn khi container đã trong bãi, cập nhật lý do giữ, phát
+       hành khi hết vướng (lệnh không thuộc kế hoạch, hoặc kế hoạch `APPROVED`); lệnh đã
+       phát hành rồi `SUSPENDED` vì `HELD` mà nay đủ điều kiện thì chạy tiếp (retro Epic
+       6 B4). Dòng lệnh bận hay một lệnh bị từ chối thì bỏ qua lệnh đó (quét định kỳ của
+       `worker-realtime` làm sau); thao tác gốc không hỏng vì bước này.
     Epic sau gắn thêm phản ứng ở đây mà không đổi chữ ký.
     """
     require_transaction()
@@ -2079,8 +2081,9 @@ def unsuspend_core(
     *,
     actor: Actor = SYSTEM,
 ) -> OrderOutcome:
-    """Gỡ lý do (code, root) của lệnh `order_id` (hàm lõi; story sau gọi khi hết vướng,
-    vd. chọn ô mới ở 4.7). Không tự gỡ khi dữ kiện hết vi phạm.
+    """Gỡ lý do (code, root) của lệnh `order_id` (hàm lõi; gọi khi hết vướng, vd. chọn
+    ô mới ở 4.7, hay `_resume_waiting` khi container đủ điều kiện trở lại). Lý do HC
+    không tự gỡ khi dữ kiện hết vi phạm.
 
     - Khóa dòng lệnh `FOR UPDATE` (bên gọi đã khóa nó theo thứ tự AD-28, hoặc đây là
       khóa đầu tiên); không có lệnh thì 404. Lệnh khác gặp khóa NOWAIT.
@@ -2891,26 +2894,45 @@ HELD_RELEASE_KINDS: tuple[str, ...] = (
 )
 
 
-def _unreleased_loads(container_id: int) -> list[WorkOrder]:
-    """Lệnh `LOAD`/`YARD_OUT` chưa phát hành (`PLANNING`/`PENDING_APPROVAL`) của lượt,
-    id tăng, trừ dòng của kế hoạch thay thế đang mở (story 6.6: chưa gắn claim nguồn
-    tới lúc duyệt; lệnh `YARD_OUT` không thuộc kế hoạch nên không bị lọc). Đọc không
-    khóa."""
-    return list(
-        WorkOrder.objects.filter(
-            container_id=container_id,
-            kind__in=HELD_RELEASE_KINDS,
-            status__in=[status.value for status in order_rules.UNRELEASED],
-        )
-        .filter(_outside_open_replacements())
-        .order_by("pk"),
-    )
+# Lý do tạm dừng tự gỡ khi hết vướng (`_resume_waiting`, retro Epic 6 B4).
+AUTO_RESUME_CODES: tuple[order_rules.ReasonCode, ...] = (
+    order_rules.ReasonCode.HELD,
+    order_rules.ReasonCode.BURIED,
+)
 
 
-def _is_buried(order: WorkOrder) -> bool:
-    """`blocked_reason` của lệnh chưa phát hành có mã `BURIED` không."""
-    blocked = order_rules.blocked_from_json(order.blocked_reason)
-    return blocked is not None and blocked.code is order_rules.ReasonCode.BURIED
+def _suspended_for(*codes: order_rules.ReasonCode) -> Q:
+    """Điều kiện: lệnh `SUSPENDED` có mục mang một trong các mã `codes`."""
+    reasons = Q()
+    for code in codes:
+        reasons |= Q(suspend_reasons__contains=[{"code": code.value}])
+    return Q(status=order_rules.OrderStatus.SUSPENDED.value) & reasons
+
+
+def _waiting_orders() -> QuerySet[WorkOrder]:
+    """Lệnh `LOAD`/`YARD_OUT` mà `release_held_loads` xét: chưa phát hành
+    (`PLANNING`/`PENDING_APPROVAL`), hoặc `SUSPENDED` vì bị giữ hay bị đè; trừ dòng của
+    kế hoạch thay thế đang mở (story 6.6: chưa gắn claim nguồn tới lúc duyệt; lệnh
+    `YARD_OUT` không thuộc kế hoạch nên không bị lọc)."""
+    return WorkOrder.objects.filter(
+        Q(status__in=[status.value for status in order_rules.UNRELEASED])
+        | _suspended_for(*AUTO_RESUME_CODES),
+        kind__in=HELD_RELEASE_KINDS,
+    ).filter(_outside_open_replacements())
+
+
+def _buried_reason(order: WorkOrder) -> order_rules.Reason | None:
+    """Mục `BURIED` mà lệnh đang mang: `blocked_reason` (lệnh chưa phát hành) hoặc trong
+    `suspend_reasons` (lệnh `SUSPENDED`); None khi không có."""
+    buried = order_rules.ReasonCode.BURIED
+    status = order_rules.OrderStatus(order.status)
+    if status in order_rules.UNRELEASED:
+        blocked = order_rules.blocked_from_json(order.blocked_reason)
+        return blocked if blocked is not None and blocked.code is buried else None
+    if status is order_rules.OrderStatus.SUSPENDED:
+        reasons = order_rules.reasons_from_json(order.suspend_reasons)
+        return next((reason for reason in reasons if reason.code is buried), None)
+    return None
 
 
 def _buried_retry_due(
@@ -2918,19 +2940,21 @@ def _buried_retry_due(
     outcome: str | None,
     above: Sequence[Claim],
 ) -> bool:
-    """Lệnh `LOAD`/`YARD_OUT` chưa phát hành đang `BURIED` có nên phát hành lại không
-    (retro Epic 6 B3), khi chồng của nó nay là `above`. `outcome`: kết quả lần áp dụng
-    job `RESHUFFLE` hiện hành của lệnh, None khi không có job hay job chưa áp dụng.
+    """Lệnh `LOAD`/`YARD_OUT` đang `BURIED` (chưa phát hành, hay `SUSPENDED`) có nên thử
+    lại không (retro Epic 6 B3, B4), khi chồng của nó nay là `above`. `outcome`: kết quả
+    lần áp dụng job `RESHUFFLE` hiện hành của lệnh, None khi không có job hay job chưa áp
+    dụng.
 
     - Job chưa áp dụng (hay chưa từng yêu cầu chuỗi): không, kết quả của job lo.
     - Không còn gì đè (`_blocking_above`): có, vd. container phía trên vừa xếp xong.
     - Một container phía trên còn lệnh: không, chuỗi đảo chưa tạo được.
     - Phía trên không còn lệnh nào, mà lần trước ra `ABOVE_HAS_ORDER` hoặc tập ô đè nay
-      khác tập ghi ở `blocked_reason`: có, để xin chuỗi đảo mới.
+      khác tập ghi ở lý do `BURIED`: có, để xin chuỗi đảo mới.
     - Còn lại không: chồng không đổi thì Điều độ phát hành lại khi bãi có ô trống
-      (`NO_FEASIBLE_SLOT`) hay sau khi xem lỗi (`APPLY_FAILED`)."""
-    blocked = order_rules.blocked_from_json(order.blocked_reason)
-    if outcome is None or blocked is None or not _is_buried(order):
+      (`NO_FEASIBLE_SLOT`) hay sau khi xem lỗi (`APPLY_FAILED`). Lệnh `SUSPENDED` chưa có
+      nút đó: dời container phía trên hoặc hủy lệnh (mục hoãn ở `deferred-work.md`)."""
+    reason = _buried_reason(order)
+    if outcome is None or reason is None:
         return False
     blocking = _blocking_above(order, above)
     if not blocking:
@@ -2939,7 +2963,17 @@ def _buried_retry_due(
         return False
     return outcome == ApplyOutcome.ABOVE_HAS_ORDER.value or {
         str(claim.slot) for claim in blocking
-    } != set(blocked.params.get("above", ()))
+    } != set(reason.params.get("above", ()))
+
+
+def _buried_outcome(order: WorkOrder) -> str | None:
+    """Kết quả lần áp dụng job `RESHUFFLE` hiện hành của lệnh (`_buried_retry_due`);
+    None khi không có job hay job chưa áp dụng. Đọc không khóa: mọi lần áp dụng đều khóa
+    dòng lệnh trước, nên kết quả đã đứng yên khi bên gọi giữ khóa dòng lệnh."""
+    job_id = order.current_job_id
+    if job_id is None:
+        return None
+    return optimization_services.reshuffle_outcomes([job_id]).get(job_id)
 
 
 def _retry_buried(order: WorkOrder) -> bool:
@@ -2947,38 +2981,99 @@ def _retry_buried(order: WorkOrder) -> bool:
     `_buried_retry_due` và kế hoạch cho phát hành: `release_core(SYSTEM)` phát hành, hay
     ghi lý do mới (còn bị đè thì yêu cầu chuỗi đảo mới). Trả True khi vừa phát hành.
     Bước đảo phục vụ lệnh đang tạm dừng (`_upstream_blocker`) thì chờ lần quét sau: ghi
-    `CASCADE` đè lên `BURIED` thì gỡ xong lệnh mất lý do và không còn là ứng viên. Đọc
-    job không khóa: mọi lần áp dụng đều khóa dòng lệnh trước, nên kết quả đã đứng
-    yên."""
-    if (
-        order.current_job_id is None
-        or not _is_buried(order)
-        or not _plan_allows_release(order)
-    ):
+    `CASCADE` đè lên `BURIED` thì gỡ xong lệnh mất lý do giữ chỗ trong hàng chờ."""
+    if _buried_reason(order) is None or not _plan_allows_release(order):
         return False
-    job_id = order.current_job_id
-    outcome = optimization_services.reshuffle_outcomes([job_id]).get(job_id)
     state = yard_services.buried_state(order.container_id)
     if (
         state is None
-        or not _buried_retry_due(order, outcome, state.above)
+        or not _buried_retry_due(order, _buried_outcome(order), state.above)
         or _upstream_blocker(order) is not None
     ):
         return False
     return release_core(SYSTEM, order.pk, order.version).released
 
 
+def _resume_waiting(order: WorkOrder) -> None:
+    """Lệnh `LOAD`/`YARD_OUT` đã phát hành rồi `SUSPENDED` vì container bị giữ hay bị đè
+    (dòng lệnh, block, Container đã khóa): gỡ lý do đã hết để lệnh chạy tiếp (retro Epic
+    6 B4).
+
+    - `HELD` mà container đủ điều kiện trở lại (`_held_blocker`): gỡ; còn bị giữ mà lý
+      do đã khác thì ghi lý do mới, để màn hình nêu đúng điều còn vướng.
+    - `BURIED` mà `_buried_retry_due`: không còn gì đè thì gỡ; còn bị đè (chồng đã đổi,
+      không container nào phía trên còn lệnh) thì ghi chồng mới vào lý do rồi yêu cầu
+      chuỗi đảo chuyển mới (`_request_reshuffle`), trừ khi lệnh phía trên còn tạm dừng
+      (`_upstream_blocker`: chờ lần quét sau).
+    Lệnh còn lý do khác thì vẫn `SUSPENDED` (`unsuspend_core`)."""
+    held = next(
+        (
+            reason
+            for reason in order_rules.reasons_from_json(order.suspend_reasons)
+            if reason.code is order_rules.ReasonCode.HELD
+        ),
+        None,
+    )
+    if held is not None:
+        blocked = _held_blocker(order)
+        if blocked is None:
+            unsuspend_core(order.pk, held.code, held.root or order.pk)
+            # `unsuspend_core` ghi trên object khác.
+            order.refresh_from_db()
+        else:
+            _update_reason_params(order, held.code, blocked.params)
+    buried = _buried_reason(order)
+    state = yard_services.buried_state(order.container_id)
+    if (
+        buried is None
+        or state is None
+        or not _buried_retry_due(order, _buried_outcome(order), state.above)
+    ):
+        return
+    blocking = _blocking_above(order, state.above)
+    if not blocking:
+        unsuspend_core(order.pk, buried.code, buried.root or order.pk)
+    elif _upstream_blocker(order) is None:
+        above = [str(claim.slot) for claim in blocking]
+        _update_reason_params(order, buried.code, {"above": above})
+        _request_reshuffle(order)
+
+
+def _update_reason_params(
+    order: WorkOrder,
+    code: order_rules.ReasonCode,
+    params: Mapping[str, Any],
+) -> None:
+    """Ghi `params` mới vào mục `code` của lệnh `SUSPENDED` (dòng đã khóa), như
+    `release_core` ghi lại `blocked_reason`: lý do giữ đang có hiệu lực, hay các ô đang
+    đè (lần quét sau so với đúng chồng mà chuỗi đảo vừa được yêu cầu). Không đổi thì
+    không ghi gì."""
+    current = order_rules.reasons_from_json(order.suspend_reasons)
+    reasons = tuple(
+        replace(reason, params=dict(params)) if reason.code is code else reason
+        for reason in current
+    )
+    if order_rules.reasons_to_json(reasons) == order_rules.reasons_to_json(current):
+        return
+    before = _audit_state(order)
+    _set_reasons(order, reasons)
+    _Suspension(SYSTEM, [order]).write(order, before, ACTION_WORK_ORDER_SUSPEND)
+
+
 def _is_held_load_candidate(order: WorkOrder) -> bool:
     """Ứng viên phát hành của `release_held_loads`: lệnh `LOAD` hay `YARD_OUT` chưa
-    phát hành (`PLANNING`/`PENDING_APPROVAL`) mà `blocked_reason` mã `HELD`. Lý do rỗng
-    không phải ứng viên (lệnh chờ người phát hành, vd. Điều độ tạo tay); mã khác (HC,
-    `CASCADE`, `BURIED`) cũng không. Gỡ `CASCADE` không tự phát hành lệnh."""
+    phát hành (`PLANNING`/`PENDING_APPROVAL`) mà `blocked_reason` mã `HELD`, hoặc lý do
+    rỗng mà lệnh thuộc kế hoạch `APPROVED` (đã duyệt, vd. vừa được gỡ `CASCADE`; retro
+    Epic 6 B4). Lệnh ngoài kế hoạch có lý do rỗng không phải ứng viên (chờ người phát
+    hành, vd. Điều độ tạo tay); mã khác (HC, `CASCADE`, `BURIED`) cũng không."""
     if order.kind not in HELD_RELEASE_KINDS:
         return False
     if order_rules.OrderStatus(order.status) not in order_rules.UNRELEASED:
         return False
     blocked = order_rules.blocked_from_json(order.blocked_reason)
-    return blocked is not None and blocked.code is order_rules.ReasonCode.HELD
+    if blocked is None:
+        return order.vessel_plan_id is not None and _plan_allows_release(order)
+    return blocked.code is order_rules.ReasonCode.HELD
 
 
 def _plan_allows_release(order: WorkOrder) -> bool:
@@ -3007,21 +3102,28 @@ def _attach_load(actor: Actor, order: WorkOrder) -> None:
     _suspend_orphaned(actor, order, leaving)
 
 
-def _release_held_load(order_id: int) -> bool:
-    """Một lệnh `LOAD`/`YARD_OUT` chưa phát hành của `release_held_loads` (đang trong
-    savepoint của bên gọi). Trả True khi lệnh vừa được phát hành.
-
-    Lệnh `YARD_OUT` mà lý do tính được là `CASCADE` (bước đảo phục vụ nó đang tạm dừng)
-    thì không ghi gì, giữ `HELD` để lần quét sau thử lại: gỡ `CASCADE` chỉ xóa
-    `blocked_reason`, không phát hành lệnh, nên ghi đè `HELD` là lệnh hết làm ứng viên
-    và kẹt. Lệnh `LOAD` vẫn ghi `CASCADE` như mọi lý do khác."""
+def _advance_waiting(order_id: int) -> bool:
+    """Một lệnh `LOAD`/`YARD_OUT` của `release_held_loads` (đang trong savepoint của bên
+    gọi): khóa dòng lệnh rồi `_resume_waiting` khi đã tạm dừng, `_release_held_load` khi
+    chưa phát hành. Trả True khi lệnh vừa được phát hành (chạy tiếp thì False)."""
     order = _lock_orders_nowait([order_id]).get(order_id)
-    if (
-        order is None
-        or order.kind not in HELD_RELEASE_KINDS
-        or order_rules.OrderStatus(order.status) not in order_rules.UNRELEASED
-    ):
+    if order is None or order.kind not in HELD_RELEASE_KINDS:
         return False
+    if order.status == order_rules.OrderStatus.SUSPENDED.value:
+        _resume_waiting(order)
+        return False
+    unreleased = order_rules.OrderStatus(order.status) in order_rules.UNRELEASED
+    return unreleased and _release_held_load(order)
+
+
+def _release_held_load(order: WorkOrder) -> bool:
+    """Lệnh `LOAD`/`YARD_OUT` chưa phát hành của `_advance_waiting` (dòng đã khóa). Trả
+    True khi lệnh vừa được phát hành.
+
+    Lệnh đang `HELD` mà lý do tính được là `CASCADE` (bước đảo phục vụ nó đang tạm dừng)
+    thì không ghi gì, giữ `HELD` để lần quét sau thử lại: lý do lan từ lệnh khác không
+    ghi đè lý do giữ của chính lệnh (gỡ `CASCADE` chỉ xóa `blocked_reason`, không phát
+    hành lệnh, nên ghi đè là lệnh kẹt)."""
     if order.kind == order_rules.OrderKind.LOAD.value:
         _attach_load(SYSTEM, order)
     if not _is_held_load_candidate(order):
@@ -3031,7 +3133,7 @@ def _release_held_load(order_id: int) -> bool:
     if blocked is None and allowed:
         return release_core(SYSTEM, order.pk, order.version).released
     if (
-        order.kind == order_rules.OrderKind.YARD_OUT.value
+        order.blocked_reason
         and blocked is not None
         and blocked.code is order_rules.ReasonCode.CASCADE
     ):
@@ -3065,22 +3167,24 @@ def _release_held_load(order_id: int) -> bool:
 
 def release_held_loads(container_id: int, *, best_effort: bool) -> tuple[int, ...]:
     """Lệnh `LOAD` chưa phát hành của lượt `container_id` gắn vào claim nguồn, lệnh
-    `LOAD` và `YARD_OUT` bị giữ tự phát hành khi hết vướng (hàm lõi; `on_facts_changed`,
-    `complete_core` khi container vừa vào bãi, quét định kỳ `sweep_held_loads`). Bên
-    gọi đã khóa block của claim và dòng Container. Trả id các lệnh vừa phát hành. Tên
-    giữ từ story 6.5; `YARD_OUT` thêm ở retro Epic 5 F3(a) (xe lấy hàng chờ chuỗi đảo
-    mà container bị giữ rồi đủ điều kiện giao trở lại).
+    `LOAD` và `YARD_OUT` bị giữ tự phát hành, hay chạy tiếp khi đã tạm dừng, khi hết
+    vướng (hàm lõi; `on_facts_changed`, `complete_core` khi container vừa vào bãi, quét
+    định kỳ `sweep_held_loads`). Bên gọi đã khóa block của claim và dòng
+    Container. Trả id các lệnh vừa phát hành. Tên giữ từ story 6.5; `YARD_OUT` thêm
+    ở retro Epic 5 F3(a) (xe lấy hàng chờ chuỗi đảo mà container bị giữ rồi đủ điều
+    kiện giao trở lại).
 
-    Từng lệnh `LOAD`/`YARD_OUT` `PLANNING`/`PENDING_APPROVAL` của lượt, theo id tăng,
-    mỗi lệnh một savepoint:
+    Từng lệnh của lượt (`_waiting_orders`), theo id tăng, mỗi lệnh một savepoint:
     1. khóa dòng lệnh `FOR UPDATE NOWAIT` (`_lock_orders_nowait`: bên gọi đã giữ
-       block và Container, lệnh có id chỉ biết sau khi kiểm; AD-28 bước 1c), đọc lại;
+       block và Container, lệnh có id chỉ biết sau khi kiểm; AD-28 bước 1c), đọc lại.
+       Lệnh `SUSPENDED` vì bị giữ hay bị đè: `_resume_waiting` (retro Epic 6 B4), không
+       qua các bước sau, không tính vào kết quả trả về;
     2. chỉ lệnh `LOAD`: gắn vào claim nguồn, với mọi lý do bị chặn (`_attach_load`):
        container `IN_YARD` mà claim chưa mang dấu rời của lệnh này thì
        `yard.mark_leaving`, lệnh giữ chỗ phía trên mất chỗ tựa bị tạm dừng `HC_2`
        (`YARD_OUT` đã đánh dấu rời lúc tạo);
-    3. chỉ lệnh mang `blocked_reason` mã `HELD` đi tiếp (lý do rỗng: lệnh chờ người
-       phát hành; gỡ `CASCADE` chỉ xóa lý do chứ không tự phát hành lệnh). Riêng lệnh
+    3. chỉ lệnh mang `blocked_reason` mã `HELD`, hoặc lý do rỗng mà thuộc kế hoạch
+       `APPROVED`, đi tiếp (lý do rỗng ngoài kế hoạch: lệnh chờ người phát hành). Lệnh
        `BURIED` mà chồng phía trên đã đổi sau lần đảo chuyển trước thì phát hành lại
        (`_retry_buried`, retro Epic 6 B3: xếp cả chồng thì lần lượt từ trên xuống; việc
        này chờ lần quét kế, tối đa `MIS_HELD_RELEASE_SWEEP_SECONDS` sau khi container
@@ -3094,17 +3198,17 @@ def release_held_loads(container_id: int, *, best_effort: bool) -> tuple[int, ..
        mới rỗng: hết vướng nhưng kế hoạch chưa duyệt), tác nhân SYSTEM. Lý do mới là
        `BURIED` và kế hoạch cho phát hành thì yêu cầu chuỗi đảo chuyển như
        `release_core`. Lý do không đổi thì không ghi gì: quét lặp lại không sinh nhật
-       ký, không tăng `version`. Riêng `YARD_OUT` mà lý do mới là `CASCADE` (bước đảo
-       phục vụ nó đang tạm dừng): không ghi, giữ `HELD` để lần quét sau thử lại.
+       ký, không tăng `version`. Lý do mới là `CASCADE` (bước đảo phục vụ nó đang tạm
+       dừng) mà lệnh đang `HELD`: không ghi, giữ `HELD` để lần quét sau thử lại.
     `best_effort`: `DomainError`, hay lỗi CSDL thử lại được (khóa bận 55P03, deadlock
     40P01, serialization 40001) thì cuộn savepoint của lệnh đó, ghi log mức info (mã
     lệnh, mã lỗi) và đi tiếp (lần quét sau làm); không thì lỗi đi lên bên gọi."""
     require_transaction()
     released: list[int] = []
-    for order in _unreleased_loads(container_id):
+    for order in _waiting_orders().filter(container_id=container_id).order_by("pk"):
         try:
             with transaction.atomic():
-                if _release_held_load(order.pk):
+                if _advance_waiting(order.pk):
                     released.append(order.pk)
         except DomainError as error:
             if not best_effort:
@@ -3127,16 +3231,19 @@ def release_held_loads(container_id: int, *, best_effort: bool) -> tuple[int, ..
 
 
 def _buried_retry_container_ids() -> set[int]:
-    """Lượt có lệnh `LOAD`/`YARD_OUT` chưa phát hành đang `BURIED` nên phát hành lại
-    (`_buried_retry_due`), kế hoạch cho phát hành. Chỉ đọc, không khóa: lệnh, job, rồi
-    chồng của các container trong một lần đọc bãi."""
+    """Lượt có lệnh `LOAD`/`YARD_OUT` đang `BURIED` nên thử lại (`_buried_retry_due`):
+    chưa phát hành mà kế hoạch cho phát hành, hoặc `SUSPENDED`. Chỉ đọc, không khóa:
+    lệnh, job, rồi chồng của các container trong một lần đọc bãi."""
+    buried = order_rules.ReasonCode.BURIED
     approved = plan_rules.PlanStatus.APPROVED.value
+    unreleased = Q(
+        status__in=[status.value for status in order_rules.UNRELEASED],
+        blocked_reason__code=buried.value,
+    ) & (Q(vessel_plan_id__isnull=True) | Q(vessel_plan__status=approved))
     orders = list(
         WorkOrder.objects.filter(
-            Q(vessel_plan_id__isnull=True) | Q(vessel_plan__status=approved),
+            unreleased | _suspended_for(buried),
             kind__in=HELD_RELEASE_KINDS,
-            status__in=[status.value for status in order_rules.UNRELEASED],
-            blocked_reason__code=order_rules.ReasonCode.BURIED.value,
             current_job_id__isnull=False,
         ),
     )
@@ -3166,9 +3273,12 @@ def held_load_container_ids() -> list[int]:
       dấu rời của lệnh (cần gắn vào claim nguồn), hoặc
     - lệnh mang `HELD` và không thuộc kế hoạch (mọi lệnh `YARD_OUT`) hoặc kế hoạch
       `APPROVED`, hoặc
+    - lệnh thuộc kế hoạch `APPROVED` mà lý do rỗng (vd. vừa được gỡ `CASCADE`), hoặc
     - lệnh `LOAD` mang `HELD` kèm `NOT_IN_YARD` mà container nay đã nằm trong bãi, hoặc
     - lệnh `BURIED` (không thuộc kế hoạch hoặc kế hoạch `APPROVED`) mà chồng phía trên
-      đã đổi sau lần đảo chuyển trước (`_buried_retry_due`; retro Epic 6 B3).
+      đã đổi sau lần đảo chuyển trước (`_buried_retry_due`; retro Epic 6 B3);
+    hoặc khi lượt có lệnh đã `SUSPENDED` vì `HELD`, hay vì `BURIED` mà chồng phía trên
+    đã đổi (retro Epic 6 B4).
     Dòng của kế hoạch thay thế đang mở không tính (story 6.6)."""
     rows = list(
         WorkOrder.objects.filter(
@@ -3198,32 +3308,36 @@ def held_load_container_ids() -> list[int]:
             wanted.add(container_id)
             continue
         blocked = order_rules.blocked_from_json(blocked_json)
-        if blocked is None or blocked.code is not order_rules.ReasonCode.HELD:
-            continue
-        if (
-            plan_id is None
-            or plan_status == plan_rules.PlanStatus.APPROVED.value
-            or (plan_rules.is_not_in_yard(blocked) and in_yard)
-        ):
+        approved = plan_status == plan_rules.PlanStatus.APPROVED.value
+        if blocked is None:
+            due = approved
+        else:
+            due = blocked.code is order_rules.ReasonCode.HELD and (
+                plan_id is None
+                or approved
+                or (plan_rules.is_not_in_yard(blocked) and in_yard)
+            )
+        if due:
             wanted.add(container_id)
+    wanted |= set(
+        _waiting_orders()
+        .filter(_suspended_for(order_rules.ReasonCode.HELD))
+        .values_list("container_id", flat=True),
+    )
     return [*sorted(buried), *sorted(wanted - buried)]
 
 
 @entrypoint
 def release_held_loads_of(container_id: int) -> tuple[int, ...]:
     """Một lượt của bước quét (`sweep_held_loads`), transaction riêng: khóa các lệnh
-    `LOAD`/`YARD_OUT` chưa phát hành của lượt (`FOR UPDATE SKIP LOCKED`, id tăng; không
-    khóa được lệnh nào thì để lượt quét sau), rồi block của claim và dòng Container
-    (`yard.lock_container_claim_blocks`, thứ tự AD-28), rồi `release_held_loads(...,
-    best_effort=True)`. Trả id các lệnh vừa phát hành."""
+    của lượt mà `release_held_loads` xét (`_waiting_orders`; `FOR UPDATE SKIP LOCKED`,
+    id tăng; không khóa được lệnh nào thì để lượt quét sau), rồi block của claim và dòng
+    Container (`yard.lock_container_claim_blocks`, thứ tự AD-28), rồi
+    `release_held_loads(..., best_effort=True)`. Trả id các lệnh vừa phát hành."""
     locked = list(
-        WorkOrder.objects.select_for_update(skip_locked=True)
-        .filter(
-            container_id=container_id,
-            kind__in=HELD_RELEASE_KINDS,
-            status__in=[status.value for status in order_rules.UNRELEASED],
-        )
-        .filter(_outside_open_replacements())
+        _waiting_orders()
+        .select_for_update(skip_locked=True)
+        .filter(container_id=container_id)
         .order_by("pk")
         .only("pk"),
     )
@@ -3755,6 +3869,8 @@ class QueueRow:
     target_change: TargetChange | None = None
     # Story 6.5 phần B: lệnh bị giữ (`order_rules.is_held`; D5 hiện chip "Bị giữ").
     held: bool = False
+    # Retro Epic 6 B4: lệnh tạm dừng vì sự cố "Khác", Điều độ bấm "Tiếp tục lệnh" được.
+    resumable: bool = False
     # Story 7.3 phần B: job, nguồn cuối cùng và lý do qua bộ tối ưu (D5 "Chi tiết tối
     # ưu"); None khi lệnh không qua bộ tối ưu (hay cabin, không nạp).
     optimizer: OptimizerInfo | None = None
@@ -3901,6 +4017,7 @@ def _queue_rows(
                 priority_reason=entry.reason,
                 issue=queue_rules.issue_text(blocked, suspended),
                 held=order_rules.is_held(status, blocked, suspended),
+                resumable=order_rules.resume_error(status, suspended) is None,
                 created_at=order.created_at,
                 version=order.version,
                 cut_off=entry.item.cut_off,
@@ -5058,10 +5175,11 @@ def retarget_order(
 
 # ---------------------------------------------------------------------------
 # Chuyển RTG, hủy lệnh, "Đã xem" ô đích đổi (story 4.8 phần A; FR-12c, AD-9,
-# UX-DR19).
+# UX-DR19), "Tiếp tục lệnh" (retro Epic 6 B4).
 # ---------------------------------------------------------------------------
 
 ACTION_WORK_ORDER_REASSIGN = "WORK_ORDER_REASSIGN"
+ACTION_WORK_ORDER_RESUME = "WORK_ORDER_RESUME"
 ACTION_WORK_ORDER_TARGET_ACK = "WORK_ORDER_TARGET_ACK"
 
 
@@ -5173,6 +5291,62 @@ def cancel_work_order(
     bắt buộc, nhả claim, gỡ đánh dấu lấy đi, lệnh tựa lên ô bị `HC_2`, gỡ `CASCADE`,
     xóa `target_change`, nhật ký `WORK_ORDER_CANCEL`), trả lệnh cho `WorkOrderOut`."""
     return _summary(cancel_order_core(actor, order_id, version, reason).order)
+
+
+def resume_core(
+    actor: Actor,
+    order_id: int,
+    version: int,
+    reason: str | None,
+) -> WorkOrderSummary:
+    """ "Tiếp tục lệnh" ở Hàng đợi (hàm lõi; POST /api/work-orders/{id}/resume; retro
+    Epic 6 B4): gỡ sự cố "Khác" mà Lái RTG đã báo, khi người ngoài hiện trường xử lý xong.
+    Các lý do tạm dừng khác có cách gỡ riêng (chọn ô mới, sửa tồn bãi, tự gỡ).
+
+    Thứ tự:
+    1. lý do qua `clean_reason` (422 `REASON_REQUIRED` / 422 ở `reason`), trước mọi
+       khóa;
+    2. khóa dòng lệnh (không có: 404); `version` cũ: 409 `STALE_VERSION`;
+    3. lệnh không `SUSPENDED`, hay không có mục `INCIDENT_OTHER` của chính nó: 409
+       `INVALID_TRANSITION` kèm câu (`order_rules.resume_error`).
+    Ghi: `unsuspend_core` (lệnh hết lý do thì về trạng thái trước khi tạm dừng và lệnh
+    phụ thuộc được gỡ `CASCADE`; còn lý do khác thì vẫn `SUSPENDED`), rồi nhật ký
+    `WORK_ORDER_RESUME` kèm lý do. Bị từ chối thì không ghi gì."""
+    require_transaction()
+    clean = common_services.clean_reason(reason)
+    order = _lock_order_row(order_id)
+    if order.version != version:
+        raise DomainError(ErrorCode.STALE_VERSION)
+    reasons = order_rules.reasons_from_json(order.suspend_reasons)
+    status = order_rules.OrderStatus(order.status)
+    if error := order_rules.resume_error(status, reasons):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
+    before = _audit_state(order)
+    for item in order_rules.resumable_reasons(reasons):
+        unsuspend_core(order.pk, item.code, item.root or order.pk, actor=actor)
+    final = WorkOrder.objects.get(pk=order.pk)
+    audit_services.record(
+        actor,
+        action=ACTION_WORK_ORDER_RESUME,
+        object_type=AUDIT_OBJECT_WORK_ORDER,
+        object_id=final.pk,
+        object_code=final.code,
+        before=before,
+        after=_audit_state(final),
+        reason=clean,
+    )
+    return _summary(_view(final))
+
+
+@entrypoint
+def resume_work_order(
+    actor: Actor,
+    order_id: int,
+    version: int,
+    reason: str | None,
+) -> WorkOrderSummary:
+    """Vỏ `@entrypoint` của `resume_core`."""
+    return resume_core(actor, order_id, version, reason)
 
 
 def ack_target_core(
@@ -8250,10 +8424,20 @@ def pending_approval_plans() -> list[VesselPlanRow]:
 
 
 def _plan_issue(order: WorkOrder) -> PlanIssue | None:
-    blocked = order_rules.blocked_from_json(order.blocked_reason)
-    if blocked is None:
+    """Vấn đề của một dòng kế hoạch: `blocked_reason` của lệnh chưa phát hành, hoặc của
+    lệnh `SUSPENDED` (retro Epic 6 B4) mục tạm dừng đầu tiên, mục của chính lệnh đứng
+    trước mục lan (`CASCADE`); None khi không có."""
+    reason = order_rules.blocked_from_json(order.blocked_reason)
+    if reason is None:
+        reasons = order_rules.reasons_from_json(order.suspend_reasons)
+        reason = min(
+            reasons,
+            key=lambda item: item.code is order_rules.ReasonCode.CASCADE,
+            default=None,
+        )
+    if reason is None:
         return None
-    return PlanIssue(reason_code=blocked.code, message=queue_rules.reason_text(blocked))
+    return PlanIssue(reason_code=reason.code, message=queue_rules.reason_text(reason))
 
 
 def _plan_items(
@@ -8336,7 +8520,7 @@ def _plan_summary(orders: Sequence[WorkOrder]) -> VesselPlanSummary:
         order_count=len(orders),
         edited_count=sources.count(order_rules.TargetSource.MANUAL.value),
         fallback_count=sources.count(order_rules.TargetSource.FALLBACK.value),
-        warning_count=sum(1 for order in orders if order.blocked_reason),
+        warning_count=sum(1 for order in orders if _plan_issue(order) is not None),
     )
 
 

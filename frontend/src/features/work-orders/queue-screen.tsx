@@ -26,7 +26,9 @@ import { QueueActionPanel } from '@/features/work-orders/queue-action-panels'
 import {
   ACTION_PERMISSIONS,
   actionGone,
+  actionApplies,
   actionLock,
+  actionWithdrawn,
   oldTargetLine,
   openerId,
   panelId,
@@ -128,7 +130,7 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
   const [expanded, setExpanded] = useState<ReadonlySet<number>>(() => new Set())
   const [actionPending, setActionPending] = useState(false)
   // Kèm khóa lọc: đổi lọc (kể cả qua URL) thì câu không còn hiện.
-  const [gone, setGone] = useState<{ code: string; key: string } | null>(null)
+  const [gone, setGone] = useState<{ code: string; key: string; withdrawn?: boolean } | null>(null)
   // Đọc lại hàng đợi và áp ngay dù đang giữ thứ tự (`refreshQueueNow`: sau khi chính người dùng vừa đổi
   // lệnh, "Tải lại", máy chủ báo lệnh đã khác). `pending`: đang đọc, danh sách về lúc này áp ngay;
   // `settled`: đọc xong (được, lỗi, hay về đúng bản cũ), lần render kế tiếp áp danh sách mới nhất (kể cả
@@ -164,15 +166,19 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
     setView(releaseQueue(view))
   }
   // Khối đang mở: đổi lọc thì đóng; lệnh của khối không còn trong danh sách mới nhất (kể cả danh sách đang
-  // chờ) thì đóng và báo một câu, focus về nút của hàng (hàng còn hiện tới khi danh sách chờ được áp).
+  // chờ), hay không còn cần thao tác của khối (người khác đã cho lệnh chạy tiếp), thì đóng và báo một câu, focus về nút của hàng (hàng còn hiện tới khi danh sách chờ được áp).
   // Đang gửi thì không đóng: phản hồi phải về tới khối.
   if (open !== null && view !== null && !queue.switching && !actionPending) {
     if (view.key !== open.key) {
       setOpen(null)
-    } else if (actionGone(open, (view.pending ?? view.snapshot).rows)) {
-      setRestoreFocus({ target: open, seq: (restoreFocus?.seq ?? 0) + 1 })
-      setOpen(null)
-      setGone({ code: open.code, key: open.key })
+    } else {
+      const latest = (view.pending ?? view.snapshot).rows
+      const withdrawn = actionWithdrawn(open, latest)
+      if (withdrawn || actionGone(open, latest)) {
+        setRestoreFocus({ target: open, seq: (restoreFocus?.seq ?? 0) + 1 })
+        setOpen(null)
+        setGone({ code: open.code, key: open.key, withdrawn })
+      }
     }
   }
 
@@ -225,8 +231,8 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
 
   function closeActionPanel() {
     if (open === null) return
-    // Khối (đang có focus) sắp biến mất: focus về nút đã mở nó.
-    document.getElementById(openerId(open.orderId, open.kind))?.focus()
+    // Khối (đang có focus) sắp biến mất: focus về nút đã mở nó, nút không còn thì về bảng.
+    ;(document.getElementById(openerId(open.orderId, open.kind)) ?? tableRef.current)?.focus()
     setOpen(null)
   }
 
@@ -371,7 +377,7 @@ export function QueueScreen({ me, search }: { me: Me; search: QueueSearch }) {
             )}
             {gone !== null && gone.key === filterKey && (
               <p role="status" data-slot="queue-action-gone" className="body-sm text-pretty text-slate">
-                {t('queue.actions.gone', { code: gone.code })}
+                {t(gone.withdrawn ? 'queue.actions.resumePanel.withdrawn' : 'queue.actions.gone', { code: gone.code })}
               </p>
             )}
             {view && !switching && rows.length > 0 && (
@@ -676,16 +682,20 @@ function QueueTable({ ref, rows, newIds, loading, busy, optimizer, actions }: Qu
 }
 
 const ACTION_WORDS = {
+  resume: { text: 'queue.actions.resume', label: 'queue.actions.resumeLabel' },
   retarget: { text: 'queue.actions.retarget', label: 'queue.actions.retargetLabel' },
   reassign: { text: 'queue.actions.reassign', label: 'queue.actions.reassignLabel' },
   cancel: { text: 'queue.actions.cancel', label: 'queue.actions.cancelLabel' },
 } as const satisfies Record<QueueActionKind, { text: string; label: string }>
 
-/** Nút của một hàng: "Sửa ô đích", "Chuyển RTG", "Hủy lệnh" (mỗi nút theo quyền của nó); tên đọc kèm mã
+/** Nút của một hàng: "Sửa ô đích", "Chuyển RTG", "Hủy lệnh", thêm "Tiếp tục lệnh" khi
+ *  lệnh tạm dừng vì sự cố "Khác" (mỗi nút theo quyền của nó); tên đọc kèm mã
  *  lệnh. Lệnh Đang làm: "Chuyển RTG" `aria-disabled` kèm câu ngay dưới. */
 function RowActions({ row, actions }: { row: Item; actions: QueueTableActions }) {
   const { t } = useTranslation()
-  const kinds = QUEUE_ACTIONS.filter((kind) => actions.permissions.includes(ACTION_PERMISSIONS[kind]))
+  const kinds = QUEUE_ACTIONS.filter(
+    (kind) => actionApplies(kind, row) && actions.permissions.includes(ACTION_PERMISSIONS[kind]),
+  )
   const locked = kinds.some((kind) => actionLock(kind, row) !== null)
   const noteId = `${panelId(row.id)}-khoa`
 

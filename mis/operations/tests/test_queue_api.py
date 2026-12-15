@@ -242,6 +242,7 @@ def test_dispatcher_reads_active_orders_in_queue_order(admin, three):
         "target_source": "MANUAL",
         "priority_reason": "Tạo lúc 09:00",
         "issue": None,
+        "resumable": False,
         "held": False,
         "created_at": late["created_at"],
         "version": three["late"].version,

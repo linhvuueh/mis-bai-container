@@ -2,29 +2,38 @@
 // có alias `@/`) import file này.
 import type { EquipmentOut, SlotSchema, WorkOrderQueueItemOut } from '../../client/types.gen.ts'
 
-// Luật thuần của ba nút điều chỉnh lệnh trên D5 · Hàng đợi (/hang-doi; FR-12c, UX-DR30, UX-DR34; story 4.8
+// Luật thuần của các nút điều chỉnh lệnh trên D5 · Hàng đợi (/hang-doi; FR-12c, UX-DR30, UX-DR34; story 4.8
 // phần B): nút nào khóa, lựa chọn RTG của "Chuyển RTG", câu xác nhận "Hủy lệnh", lý do nút lưu chưa bấm
-// được, câu toast sau khi lưu, và cách xử lý từng lỗi của POST …/retarget, …/reassign, …/cancel. Kết luận
+// được, câu toast sau khi lưu, và cách xử lý từng lỗi của POST …/resume, …/retarget, …/reassign, …/cancel. Kết luận
 // cuối (ô đạt hay không, lệnh còn chuyển được không) là việc của máy chủ.
 
 /** Quyền mở cột "Thao tác" (Điều độ/Quản trị; Quản lý không có). */
 export const RETARGET_WORK_ORDER = 'retarget_work_order'
 export const REASSIGN_WORK_ORDER = 'reassign_work_order'
+export const RESUME_WORK_ORDER = 'resume_work_order'
 export const CANCEL_WORK_ORDER = 'cancel_work_order'
 
-/** Ba thao tác trên một hàng, theo thứ tự nút. */
-export type QueueActionKind = 'retarget' | 'reassign' | 'cancel'
+/** Các thao tác trên một hàng, theo thứ tự nút. "Tiếp tục lệnh" chỉ có ở lệnh tạm dừng vì sự cố "Khác"
+ *  (`actionApplies`, retro Epic 6 B4). */
+export type QueueActionKind = 'resume' | 'retarget' | 'reassign' | 'cancel'
 
-export const QUEUE_ACTIONS: readonly QueueActionKind[] = ['retarget', 'reassign', 'cancel']
+export const QUEUE_ACTIONS: readonly QueueActionKind[] = ['resume', 'retarget', 'reassign', 'cancel']
 
 /** Quyền của từng thao tác. */
 export const ACTION_PERMISSIONS: Record<QueueActionKind, string> = {
+  resume: RESUME_WORK_ORDER,
   retarget: RETARGET_WORK_ORDER,
   reassign: REASSIGN_WORK_ORDER,
   cancel: CANCEL_WORK_ORDER,
 }
 
 type Row = Pick<WorkOrderQueueItemOut, 'id' | 'code' | 'status' | 'rtg_code' | 'source' | 'target' | 'container'>
+
+/** Nút có mặt ở hàng này không: "Tiếp tục lệnh" chỉ khi máy chủ báo lệnh tiếp tục được (`resumable`); ba
+ *  nút kia luôn có. */
+export function actionApplies(kind: QueueActionKind, row: Pick<WorkOrderQueueItemOut, 'resumable'>): boolean {
+  return kind !== 'resume' || row.resumable
+}
 
 /** Vì sao một nút của hàng bị khóa (`aria-disabled` kèm câu); dùng được thì null. Lệnh đang làm không
  *  chuyển RTG được (máy chủ cũng trả 409); hai nút kia luôn dùng được. */
@@ -55,6 +64,15 @@ export interface OpenAction {
 export function toggleAction(open: OpenAction | null, row: Pick<Row, 'id' | 'code'>, kind: QueueActionKind): OpenAction | null {
   if (open && open.orderId === row.id && open.kind === kind) return null
   return { orderId: row.id, code: row.code, kind }
+}
+
+/** Khối đang mở mà nút của nó không còn ở hàng: lệnh còn trong danh sách mới nhất nhưng thao tác không áp dụng
+ *  nữa (người khác vừa bấm "Tiếp tục lệnh"). */
+export function actionWithdrawn(
+  open: OpenAction | null,
+  latest: readonly Pick<WorkOrderQueueItemOut, 'id' | 'resumable'>[],
+): boolean {
+  return open !== null && latest.some((row) => row.id === open.orderId && !actionApplies(open.kind, row))
 }
 
 /** Lệnh của khối đang mở đã rời hàng đợi: không còn trong danh sách mới nhất (bản đang chờ nếu có, không
@@ -112,7 +130,7 @@ export function cancelQuestion(row: Pick<Row, 'code' | 'source' | 'container'>, 
 // ---------------------------------------------------------------------------------------
 
 /** Vì sao nút lưu của khối chưa bấm được (`aria-disabled` kèm câu): chưa chọn ô đạt / chưa chọn RTG, hay
- *  chưa có lý do (rỗng hoặc chỉ khoảng trắng). Bấm được thì null. "Hủy lệnh" chỉ cần lý do. `gate`: còn
+ *  chưa có lý do (rỗng hoặc chỉ khoảng trắng). Bấm được thì null. "Tiếp tục lệnh" và "Hủy lệnh" chỉ cần lý do. `gate`: còn
  *  giao dịch cổng mở (khối "Hủy chuyến" của D4, story 6.6 phần B). */
 export type SaveBlock = 'target' | 'rtg' | 'reason' | 'gate' | null
 
@@ -128,6 +146,8 @@ export function saveBlock(kind: QueueActionKind, choice: string | number | null,
 // ---------------------------------------------------------------------------------------
 
 export interface ToastWords {
+  /** "Đã cho lệnh {{code}} chạy tiếp." hoặc câu lệnh còn tạm dừng. */
+  resume: (code: string, stillSuspended: boolean) => string
   /** "Đã đổi ô đích {{code}} sang {{slot}}." */
   retarget: (code: string, slot: string) => string
   /** "Đã chuyển {{code}} sang {{rtg}}." */
@@ -139,6 +159,7 @@ export interface ToastWords {
 /** Lệnh máy chủ trả sau khi lưu (phần câu toast đọc). */
 export interface SavedOrder {
   code: string
+  status?: WorkOrderQueueItemOut['status']
   target: Pick<SlotSchema, 'code'> | null
   rtg_code: string | null
 }
@@ -146,6 +167,8 @@ export interface SavedOrder {
 /** Câu toast sau khi lưu. Ô và RTG lấy theo máy chủ trả, thiếu thì giá trị đã gửi (`sent`). */
 export function actionToast(kind: QueueActionKind, order: SavedOrder, sent: string, words: ToastWords): string {
   switch (kind) {
+    case 'resume':
+      return words.resume(order.code, order.status === 'SUSPENDED')
     case 'retarget':
       return words.retarget(order.code, order.target?.code ?? sent)
     case 'reassign':
@@ -176,7 +199,7 @@ export interface ActionError {
   fields: Record<string, string[]>
 }
 
-/** Cách xử lý một lỗi của POST …/retarget, …/reassign, …/cancel (khối giữ mở, giữ lý do):
+/** Cách xử lý một lỗi của POST …/resume, …/retarget, …/reassign, …/cancel (khối giữ mở, giữ lý do):
  *  - `signIn`: 401, về đăng nhập;
  *  - `retry`: mạng, 5xx; alert kèm "Thử lại" gửi lại cùng key;
  *  - `reason`: `REASON_REQUIRED` hay 422 tại `reason`: câu dưới ô lý do;

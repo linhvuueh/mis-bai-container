@@ -487,10 +487,10 @@ MIS_JOB_APPLY_LEASE_SECONDS = 30
 # 3 lần với lease 30 giây là khoảng 1 phút. Số không dương thì worker dừng lúc khởi động.
 MIS_JOB_APPLY_MAX_ATTEMPTS = 3
 # Bước quét định kỳ của `worker-realtime` (story 6.5 phần A; `realtime.register_sweep`):
-# mỗi chừng này giây quét lệnh xếp tàu và lệnh lấy ra (`YARD_OUT`) chưa phát hành bị giữ
-# đã hết vướng mà phản ứng gắn vào thao tác gốc bỏ qua (dòng bận), và lệnh bị đè mà
-# chồng phía trên đã đổi (xếp cả chồng, retro Epic 6 B3), rồi phát hành. Số không
-# dương thì worker dừng lúc khởi động.
+# mỗi chừng này giây quét lệnh xếp tàu và lệnh lấy ra (`YARD_OUT`) bị giữ đã hết vướng
+# mà phản ứng gắn vào thao tác gốc bỏ qua (dòng bận), và lệnh bị đè mà chồng phía trên
+# đã đổi (xếp cả chồng, retro Epic 6 B3), rồi phát hành, hay cho chạy tiếp khi lệnh đã
+# tạm dừng (B4). Số không dương thì worker dừng lúc khởi động.
 MIS_HELD_RELEASE_SWEEP_SECONDS = 30
 # Số lượt tối đa mỗi lần quét lệnh xếp tàu và lệnh `YARD_OUT` bị giữ (`sweep_held_loads`,
 # id lượt tăng); lượt còn lại để lần quét sau.

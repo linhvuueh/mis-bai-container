@@ -189,6 +189,7 @@ PERMISSIONS: dict[str, Rule] = {
     # người đã bấm Bắt đầu; `operations.services` kiểm).
     "reassign_work_order": frozenset({Role.DISPATCHER_ADMIN}),
     "cancel_work_order": frozenset({Role.DISPATCHER_ADMIN}),
+    "resume_work_order": frozenset({Role.DISPATCHER_ADMIN}),
     "ack_target_change": frozenset({Role.RTG_OPERATOR}),
     # FR-15 (PRD §6; story 4.9 phần A): sửa tồn bãi chỉ Điều độ/Quản trị.
     "correct_inventory": frozenset({Role.DISPATCHER_ADMIN}),

@@ -43,6 +43,7 @@ from mis.operations.schemas import PlanCancelIn
 from mis.operations.schemas import PlanItemSlotsOut
 from mis.operations.schemas import PlanRecomputeIn
 from mis.operations.schemas import ReassignIn
+from mis.operations.schemas import ResumeIn
 from mis.operations.schemas import RetargetIn
 from mis.operations.schemas import RtgBlocksIn
 from mis.operations.schemas import ShiftAssignmentCreateIn
@@ -925,6 +926,44 @@ def cancel_work_order(
     INVALID_TRANSITION.
     """
     reply = services.cancel_work_order.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            payload,
+            target=order_id,
+            body=_work_order_body,
+        ),
+        user_actor(request.user),
+        order_id,
+        payload.version,
+        payload.reason,
+    )
+    return Status(reply.status, reply.body)
+
+
+@router.post(
+    "/work-orders/{order_id}/resume",
+    response=WorkOrderOut,
+    operation_id="resume_work_order",
+    by_alias=True,
+    tags=["work-orders"],
+)
+def resume_work_order(
+    request,
+    order_id: WorkOrderIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+    payload: ResumeIn,
+):
+    """Cho lệnh tạm dừng vì sự cố "Khác" chạy tiếp khi sự cố đã xử lý xong, kèm
+    `version` và lý do. Lệnh về trạng thái trước khi tạm dừng, lệnh đang dừng theo nó cũng được
+    gỡ; lệnh còn lý do tạm dừng khác thì vẫn Tạm dừng. Trả 200 kèm lệnh; ghi nhật ký
+    kèm lý do.
+
+    Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có lệnh:
+    404. `version` cũ: 409 STALE_VERSION. Lệnh không tạm dừng vì sự cố "Khác": 409
+    INVALID_TRANSITION.
+    """
+    reply = services.resume_work_order.idempotent(
         idempotency(
             request,
             idempotency_key,

@@ -700,6 +700,25 @@ def incident_kind_error(kind: OrderKind, incident: IncidentKind) -> str | None:
     return None
 
 
+# Lý do "Tiếp tục lệnh" gỡ được (retro Epic 6 B4): sự cố "Khác" do người xử lý xong
+# ngoài hiện trường, không gắn với ô đích hay container nào để hệ thống tự biết.
+RESUMABLE_CODES: frozenset[ReasonCode] = frozenset({ReasonCode.INCIDENT_OTHER})
+NOT_RESUMABLE = "Lệnh không tạm dừng vì sự cố Khác; không tiếp tục tay được."
+
+
+def resumable_reasons(reasons: Iterable[Reason]) -> tuple[Reason, ...]:
+    """Các lý do "Tiếp tục lệnh" gỡ được (mã thuộc `RESUMABLE_CODES`)."""
+    return tuple(reason for reason in reasons if reason.code in RESUMABLE_CODES)
+
+
+def resume_error(current: OrderStatus, reasons: Iterable[Reason]) -> str | None:
+    """ "Tiếp tục lệnh" chỉ cho lệnh `SUSPENDED` có lý do gỡ được; còn lại câu 409
+    `INVALID_TRANSITION`."""
+    if OrderStatus(current) is OrderStatus.SUSPENDED and resumable_reasons(reasons):
+        return None
+    return NOT_RESUMABLE
+
+
 class AttentionKind(StrEnum):
     """Loại mục "Cần xử lý": lệnh tạm dừng vì lý do riêng, lệnh bị chặn lúc phát
     hành, lệnh đã phát hành chưa có RTG."""

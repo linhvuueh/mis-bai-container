@@ -5,8 +5,10 @@ import type { EquipmentOut, SlotSchema } from '../../src/client/types.gen.ts'
 import {
   actionFailure,
   actionGone,
+  actionApplies,
   actionLock,
   actionToast,
+  actionWithdrawn,
   cancelQuestion,
   errorLines,
   oldTargetLine,
@@ -39,6 +41,19 @@ function equipment(
 function apiError(status: number | null, code: string, fields: Record<string, string[]> = {}): ActionError {
   return { status, code, message: `Câu của máy chủ (${code}).`, fields }
 }
+
+describe('actionApplies', () => {
+  test('"Tiếp tục lệnh" chỉ có ở lệnh máy chủ báo tiếp tục được', () => {
+    assert.equal(actionApplies('resume', { resumable: true }), true)
+    assert.equal(actionApplies('resume', { resumable: false }), false)
+  })
+
+  test('ba nút kia luôn có', () => {
+    for (const kind of ['retarget', 'reassign', 'cancel'] as const) {
+      assert.equal(actionApplies(kind, { resumable: false }), true, kind)
+    }
+  })
+})
 
 describe('actionLock', () => {
   test('lệnh Đang làm: chỉ "Chuyển RTG" khóa', () => {
@@ -107,6 +122,21 @@ describe('actionGone', () => {
   })
 })
 
+describe('actionWithdrawn', () => {
+  const open = { orderId: 2, code: 'L-0002', kind: 'resume' as const }
+
+  test('người khác đã cho lệnh chạy tiếp: khối "Tiếp tục lệnh" không còn áp dụng', () => {
+    assert.equal(actionWithdrawn(open, [{ id: 2, resumable: false }]), true)
+    assert.equal(actionWithdrawn(open, [{ id: 2, resumable: true }]), false)
+  })
+
+  test('lệnh đã rời hàng đợi, khối khác hay không có khối: không tính', () => {
+    assert.equal(actionWithdrawn(open, [{ id: 1, resumable: false }]), false)
+    assert.equal(actionWithdrawn({ ...open, kind: 'cancel' }, [{ id: 2, resumable: false }]), false)
+    assert.equal(actionWithdrawn(null, []), false)
+  })
+})
+
 describe('rtgChoices', () => {
   const list = [
     equipment(3, 'RTG-03', { blocks: ['F5', 'F6'] }),
@@ -168,12 +198,15 @@ describe('saveBlock', () => {
 
   test('Hủy lệnh: chỉ cần lý do', () => {
     assert.equal(saveBlock('cancel', null, ''), 'reason')
+    assert.equal(saveBlock('resume', null, ' '), 'reason')
+    assert.equal(saveBlock('resume', null, 'Đã dọn vật cản'), null)
     assert.equal(saveBlock('cancel', null, 'Chủ hàng đổi kế hoạch'), null)
   })
 })
 
 describe('actionToast', () => {
   const words = {
+    resume: (code: string, stillSuspended: boolean) => `${code} ${stillSuspended ? 'còn tạm dừng' : 'chạy tiếp'}`,
     retarget: (code: string, at: string) => `Đã đổi ô đích ${code} sang ${at}.`,
     reassign: (code: string, rtg: string) => `Đã chuyển ${code} sang ${rtg}.`,
     cancel: (code: string) => `Đã hủy lệnh ${code}.`,
@@ -184,6 +217,12 @@ describe('actionToast', () => {
     assert.equal(actionToast('retarget', order, 'F6-12-3-1', words), 'Đã đổi ô đích L-0931 sang F6-12-2-1.')
     assert.equal(actionToast('reassign', order, 'RTG-03', words), 'Đã chuyển L-0931 sang RTG-09.')
     assert.equal(actionToast('cancel', order, '', words), 'Đã hủy lệnh L-0931.')
+  })
+
+  test('tiếp tục lệnh: còn lý do khác thì nói lệnh vẫn tạm dừng', () => {
+    const order = { code: 'L-0931', target: null, rtg_code: 'RTG-09' }
+    assert.equal(actionToast('resume', { ...order, status: 'RELEASED' }, '', words), 'L-0931 chạy tiếp')
+    assert.equal(actionToast('resume', { ...order, status: 'SUSPENDED' }, '', words), 'L-0931 còn tạm dừng')
   })
 
   test('máy chủ không trả ô / RTG: dùng giá trị đã gửi', () => {
