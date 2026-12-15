@@ -7457,12 +7457,17 @@ def unusable_vessel_visits() -> dict[int, str]:
 
 
 def vessel_list_facts() -> VesselListFacts:
-    """`VesselListFacts` (ba câu SQL `values_list`). Chỉ đọc."""
+    """`VesselListFacts` (ba câu SQL `values_list`). Chỉ đọc.
+
+    Dòng danh sách của kế hoạch thay thế chưa duyệt không tính: lệnh cũ còn sống thì
+    dòng của nó đã tính, lệnh cũ đã hủy thì container import lại được (dòng thay thế
+    của nó tự hủy lúc duyệt)."""
     listed = frozenset(
         VesselListItem.objects.exclude(
             work_order__status=order_rules.OrderStatus.CANCELLED.value,
         )
         .exclude(container__stage__in=containers_services.CLOSED_STAGE_VALUES)
+        .exclude(plan_id__in=_pending_replacement_plan_ids())
         .order_by()
         .values_list("vessel_visit_id", "container_id"),
     )
@@ -9567,7 +9572,8 @@ def _outside_open_replacements() -> Q:
     """Điều kiện lọc WorkOrder: không thuộc kế hoạch thay thế đang mở (story 6.6). Dòng
     của kế hoạch thay thế chưa duyệt chưa là lệnh tác nghiệp: tạo lệnh, bộ chọn ô "Dời
     container", hàng đợi D5, sửa tồn bãi, mặt cắt bay, chuỗi đảo chuyển, kiểm danh sách
-    dỡ/xếp, lệnh xếp bị giữ, D7 và số lệnh của D4 đều chỉ thấy lệnh cũ."""
+    dỡ/xếp, lệnh xếp bị giữ, D7, số lệnh của D4 và KPI số lệnh theo trạng thái đều chỉ
+    thấy lệnh cũ."""
     return ~Q(vessel_plan_id__in=_pending_replacement_plan_ids())
 
 
@@ -10578,8 +10584,13 @@ def _containers_with_open_orders(
 def has_open_orders(container_id: int) -> bool:
     """Lượt container còn lệnh chưa kết thúc không (mọi loại, mọi nguồn). `gate` hỏi
     trước khi `VOID` lượt (retro Epic 6 B5): lượt đã VOID thì lệnh của nó không hoàn
-    thành được nữa."""
-    return bool(_containers_with_open_orders([container_id]))
+    thành được nữa. Dòng của kế hoạch thay thế chưa duyệt không tính: lệnh cũ còn sống
+    thì chính nó giữ lượt, lệnh cũ đã hủy thì dòng đó cũng bị hủy lúc duyệt."""
+    return WorkOrder.objects.filter(
+        _outside_open_replacements(),
+        container_id=container_id,
+        status__in=[status.value for status in order_rules.ACTIVE],
+    ).exists()
 
 
 def vessel_visit_cancel_impact(actor: Actor, visit_id: int) -> VesselVisitCancelImpact:
@@ -10774,9 +10785,16 @@ def count_orders_by_status(
     vessel_visit_id: int | None = None,
 ) -> dict[order_rules.OrderStatus, int]:
     """Số WorkOrder hiện có theo trạng thái (một câu GROUP BY); trạng thái không có
-    lệnh thì không có khóa. `vessel_visit_id`: chỉ lệnh của các kế hoạch tàu thuộc
-    chuyến đó (`vessel_plan__vessel_visit`)."""
-    queryset = WorkOrder.objects.all()
+    lệnh thì không có khóa. Không đếm dòng của kế hoạch thay thế chưa duyệt, và dòng
+    thay thế bị hủy khi chưa từng là lệnh thật (chưa giữ ô, chưa có RTG): mỗi lần tàu
+    đổi lịch sinh một bộ dòng mới. `vessel_visit_id`: chỉ lệnh của các kế hoạch tàu thuộc chuyến đó
+    (`vessel_plan__vessel_visit`)."""
+    queryset = WorkOrder.objects.filter(_outside_open_replacements()).exclude(
+        status=order_rules.OrderStatus.CANCELLED.value,
+        replaces__isnull=False,
+        target_version=0,
+        rtg__isnull=True,
+    )
     if vessel_visit_id is not None:
         queryset = queryset.filter(vessel_plan__vessel_visit_id=vessel_visit_id)
     rows = queryset.order_by().values_list("status").annotate(count=Count("pk"))

@@ -1155,6 +1155,58 @@ def test_d4_order_count_and_d7_load_order_stay_on_the_old_orders(actor, admin):
     assert lookup["visits"][0]["load_order"]["code"] == old_load.code
 
 
+def test_status_counts_leave_out_rows_of_an_open_replacement(voyage, actor, admin):
+    """KPI "số lệnh theo trạng thái": lệnh cũ không bị đếm thêm lần nữa qua dòng thay
+    thế, kể cả dòng của lần đổi lịch trước đã bị hủy; duyệt xong thì đếm lệnh mới."""
+    plan = pending_plan(voyage, 1, 2)
+    change_schedule(actor, voyage, **later_cutoff(voyage))
+    change_schedule(actor, voyage, **later_cutoff(voyage))
+    replacement = proposed_replacement(plan)
+    assert VesselPlan.objects.filter(supersedes=plan).count() == 2  # noqa: PLR2004
+
+    for visit_id in (None, voyage.pk):
+        assert services.count_orders_by_status(visit_id) == {
+            OrderStatus.PENDING_APPROVAL: 2,
+        }
+
+    ok(approve(admin, replacement))
+    assert services.count_orders_by_status(voyage.pk) == {
+        OrderStatus.CANCELLED: 2,
+        OrderStatus.RELEASED: 2,
+    }
+
+
+def test_a_container_whose_old_order_was_cancelled_can_be_listed_again(
+    voyage,
+    actor,
+    admin,
+):
+    """Lệnh cũ bị hủy khi kế hoạch thay thế còn mở: import lại container cho cùng chuyến
+    được ngay, dòng thay thế của nó bị hủy lúc duyệt, chỉ còn một lệnh sống."""
+    plan = pending_plan(voyage, 1, 2)
+    ok(approve(admin, plan))
+    head, tail = rows_of(plan)
+    change_schedule(actor, voyage, **later_cutoff(voyage))
+    replacement = proposed_replacement(plan)
+    key = (voyage.pk, head.container_id)
+    assert key in services.vessel_list_facts().listed
+    head = WorkOrder.objects.get(pk=head.pk)
+    services.cancel_order(actor, head.pk, head.version, "Hãng hủy container")
+    assert key not in services.vessel_list_facts().listed
+    assert (voyage.pk, tail.container_id) in services.vessel_list_facts().listed
+    assert services.has_open_orders(head.container_id) is False
+    assert services.has_open_orders(tail.container_id) is True
+
+    again = make_plan(voyage, [head.container])
+    ok(approve(admin, replacement))
+
+    [new_order] = rows_of(again)
+    live = WorkOrder.objects.filter(container=head.container).exclude(
+        status="CANCELLED",
+    )
+    assert [order.pk for order in live] == [new_order.pk]
+
+
 def test_held_load_filters_never_touch_replacement_rows(actor):
     """Dòng xếp của kế hoạch thay thế (lệnh cũ đã phát hành, hay container chưa vào
     bãi) không bị phản ứng dữ kiện hay bước quét động tới."""

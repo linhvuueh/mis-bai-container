@@ -24,6 +24,7 @@ from mis.audit.models import AuditEntry
 from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_vessel_visit
 from mis.common.actors import SYSTEM
+from mis.common.actors import user_actor
 from mis.common.entrypoint import entrypoint
 from mis.common.imports import registry
 from mis.common.models import ImportCommitBatch
@@ -47,6 +48,10 @@ from mis.operations.models import VesselPlan
 from mis.operations.models import WorkOrder
 from mis.operations.tests.helpers import client_for
 from mis.operations.tests.orders import placed
+from mis.operations.tests.plans import apply_plan
+from mis.operations.tests.plans import expire_job
+from mis.operations.tests.test_vessel_plan_replacement import change_schedule
+from mis.operations.tests.test_vessel_plan_replacement import later_cutoff
 from mis.optimization.models import OptimizationJob
 from mis.yard.models import SlotClaim
 
@@ -338,6 +343,32 @@ def test_cancelled_order_does_not_keep_the_container_in_the_list(admin, voyage):
     body = validated(admin, DISCHARGE, [row(A)])
 
     assert by_row(body)[2]["status"] == "VALID"
+
+
+def test_a_cancelled_order_can_be_imported_again_during_a_replacement(
+    admin,
+    dispatcher,
+    voyage,
+):
+    """Retro Epic 6 B2: tàu đổi lịch (kế hoạch thay thế còn mở), lệnh cũ bị hủy, import
+    lại đúng container đó từ file cho cùng chuyến thì qua cả hai pha."""
+    actor = user_actor(dispatcher)
+    committed(admin, validated(admin, DISCHARGE, [row(A), row(B)])["id"])
+    plan = VesselPlan.objects.get()
+    apply_plan(plan, expire_job(plan))
+    change_schedule(actor, voyage, **later_cutoff(voyage))
+    assert VesselPlan.objects.filter(supersedes=plan).exists()
+    old = WorkOrder.objects.get(vessel_plan=plan, container__number=A)
+    services.cancel_order(actor, old.pk, old.version, "Hãng hủy container")
+
+    checked = validated(admin, DISCHARGE, [row(A), row(B)], "ds-lai.xlsx")
+
+    assert errors(by_row(checked)[2]) == []
+    assert errors(by_row(checked)[3]) != []
+    body = committed(admin, checked["id"])
+    assert body["commit"]["create"] == 1
+    again = VesselPlan.objects.exclude(pk=plan.pk).get(supersedes__isnull=True)
+    assert again.orders.get().container.number == A
 
 
 def test_listed_ignores_items_of_closed_container_visits(voyage):
