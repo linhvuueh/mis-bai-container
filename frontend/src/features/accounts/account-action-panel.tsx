@@ -68,18 +68,24 @@ const TEXT_KEYS = {
     submit: 'accounts.actions.lock.submit',
     submitting: 'accounts.actions.lock.submitting',
     placeholder: 'accounts.actions.lock.placeholder',
+    presets: 'accountLock',
+    customerPresets: 'accountLockCustomer',
   },
   unlock: {
     question: 'accounts.actions.unlock.question',
     submit: 'accounts.actions.unlock.submit',
     submitting: 'accounts.actions.unlock.submitting',
     placeholder: 'accounts.actions.unlock.placeholder',
+    presets: 'accountUnlock',
+    customerPresets: 'accountUnlockCustomer',
   },
   reset: {
     question: 'accounts.actions.reset.question',
     submit: 'accounts.actions.reset.submit',
     submitting: 'accounts.actions.reset.submitting',
     placeholder: null,
+    presets: null,
+    customerPresets: null,
   },
 } as const
 
@@ -214,6 +220,7 @@ export function AccountActionPanel({ account, kind, id, onCancel, onDone, onPend
           name="reason"
           value={reason}
           onChange={handleReasonChange}
+          presets={account.role === 'CUSTOMER' ? text.customerPresets : text.presets}
           placeholder={t(text.placeholder)}
           error={reasonError}
           focusOnMount

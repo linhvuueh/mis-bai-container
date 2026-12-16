@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
 import type { OptimizerInfoOut, OptimizerJobOut } from '../src/client/types.gen.ts'
+import { fillReason, reasonChoice, reasonText } from './reason.ts'
 
 // I/O Matrix story 6.2 phần B: D3 · Kế hoạch tàu của Điều độ/Quản trị (danh sách /ke-hoach-tau, chi tiết
 // /ke-hoach-tau/<mã KH>) và phần tô ô giữ chỗ ở D2 (`/bai/<mã>?ke-hoach=KH-…`). Mục "Kế hoạch chờ duyệt"
@@ -1150,7 +1151,8 @@ const editButton = (page: Page, code: string) =>
 const editPanel = (page: Page, code: string) =>
   itemRow(page, code).locator('xpath=following-sibling::tr[1]').locator('[data-slot=plan-action-panel]')
 const panelButton = (panel: Locator, name: string) => panel.getByRole('button', { name, exact: true })
-const reasonInput = (panel: Locator) => panel.getByRole('textbox', { name: new RegExp(`^${common.reasonField.label}`) })
+const reasonSelect = (panel: Locator) => reasonChoice(panel)
+const reasonInput = (panel: Locator) => reasonText(panel)
 const pickCell = (panel: Locator, row: number, tier: number) => panel.getByRole('grid').locator(`[data-cell="${row}-${tier}"]`)
 const panelError = (panel: Locator) => panel.locator('[data-slot="queue-action-error"]')
 const toasts = (page: Page) => page.locator('[data-slot="toast"]')
@@ -1194,7 +1196,7 @@ test('Sửa dòng: panel ngay dưới dòng, mở ở bay của ô đích; chọ
   await expect(save).toHaveAccessibleDescription(qa.retarget.needTarget)
   await pickCell(panel, 2, 1).click()
   await expect(pickCell(panel, 2, 1)).toHaveAttribute('aria-selected', 'true')
-  await reasonInput(panel).fill('  Ô gợi ý nằm dưới lối xe  ')
+  await fillReason(panel, '  Ô gợi ý nằm dưới lối xe  ')
   await expect(save).not.toHaveAttribute('aria-disabled', 'true')
   const detailBefore = requests.detail.length
   await save.click()
@@ -1246,7 +1248,7 @@ test('thiếu lý do: nút lưu aria-disabled kèm "Cần lý do để lưu", t�
   expect(requests.recompute).toHaveLength(0)
 
   // Gõ lý do thì hết dòng thiếu lý do; "Bỏ sửa" đóng từng panel, focus về nút của dòng.
-  await reasonInput(first).fill('Ô gợi ý sát lối đi')
+  await fillReason(first, 'Ô gợi ý sát lối đi')
   await expect(summaryReasons(page)).toHaveText(vp.summary.reasonsComplete)
   await panelButton(second, qa.retarget.close).click()
   await expect(second).toHaveCount(0)
@@ -1275,7 +1277,7 @@ test('Sửa dòng: ô vừa bị giữ (409 SLOT_TAKEN) thì câu của máy ch�
   await editButton(page, 'L-000931').click()
   const panel = editPanel(page, 'L-000931')
   await pickCell(panel, 2, 1).click()
-  await reasonInput(panel).fill('Ô gợi ý nằm dưới lối xe')
+  await fillReason(panel, 'Ô gợi ý nằm dưới lối xe')
   const before = requests.slots.length
   await panelButton(panel, qa.retarget.submit).click()
 
@@ -1297,7 +1299,7 @@ test('Sửa dòng: dòng đã đổi (409 STALE_VERSION) thì câu kèm "Tải l
   await editButton(page, 'L-000931').click()
   const panel = editPanel(page, 'L-000931')
   await pickCell(panel, 2, 1).click()
-  await reasonInput(panel).fill('Ô gợi ý nằm dưới lối xe')
+  await fillReason(panel, 'Ô gợi ý nằm dưới lối xe')
   await panelButton(panel, qa.retarget.submit).click()
   await expect(panelError(panel)).toContainText(message)
   const before = requests.detail.length
@@ -1360,7 +1362,7 @@ test('"Hủy kế hoạch": panel trong luồng nêu số lệnh bị hủy, foc
   const panel = cancelPanel(page)
   await expect(panel.getByRole('heading', { level: 2 })).toHaveText(fill(qa.cancel.question, { code: 'KH-000012', count: 3 }))
   await expect(panel.getByRole('heading', { level: 2 })).toHaveText('Hủy kế hoạch KH-000012? 3 lệnh sẽ bị hủy và các ô giữ chỗ được nhả.')
-  await expect(reasonInput(panel)).toBeFocused()
+  await expect(reasonSelect(panel)).toBeFocused()
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
   const submit = panelButton(panel, qa.cancel.submit)
@@ -1375,7 +1377,7 @@ test('"Hủy kế hoạch": panel trong luồng nêu số lệnh bị hủy, foc
   await expect(cancelOpener(page)).toBeFocused()
   await cancelOpener(page).click()
 
-  await reasonInput(cancelPanel(page)).fill('Hãng tàu gửi lại danh sách dỡ mới')
+  await fillReason(cancelPanel(page), 'Hãng tàu gửi lại danh sách dỡ mới')
   await panelButton(cancelPanel(page), qa.cancel.submit).click()
   await expect(toasts(page)).toHaveText(fill(qa.cancel.done, { code: 'KH-000012' }))
   expect(requests.cancel).toHaveLength(1)
@@ -1467,7 +1469,7 @@ test('D2 đã đọc kế hoạch, sang D3 hủy kế hoạch, quay lại D2: k�
   await listTable(page).getByRole('link', { name: 'KH-000012', exact: true }).click()
   await expect(heading(page)).toHaveText('KH-000012')
   await cancelOpener(page).click()
-  await reasonInput(cancelPanel(page)).fill('Hãng tàu gửi lại danh sách dỡ mới')
+  await fillReason(cancelPanel(page), 'Hãng tàu gửi lại danh sách dỡ mới')
   await panelButton(cancelPanel(page), qa.cancel.submit).click()
   await expect(toasts(page)).toHaveText(fill(qa.cancel.done, { code: 'KH-000012' }))
   await expect(page.locator('[data-slot=plan-status]')).toHaveText(STATUS_LABELS.CANCELLED)
@@ -1520,7 +1522,7 @@ test('Sửa dòng: máy chủ trả 404 thì câu "Dòng này không còn trong 
   await editButton(page, 'L-000931').click()
   const panel = editPanel(page, 'L-000931')
   await pickCell(panel, 2, 1).click()
-  await reasonInput(panel).fill('Ô gợi ý nằm dưới lối xe')
+  await fillReason(panel, 'Ô gợi ý nằm dưới lối xe')
   await panelButton(panel, qa.retarget.submit).click()
   await expect(panelError(panel)).toContainText(qa.retarget.gone)
   await expect(toasts(page)).toHaveCount(0)

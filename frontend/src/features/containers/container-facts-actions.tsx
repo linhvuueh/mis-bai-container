@@ -16,7 +16,7 @@ import { Banner } from '@/components/ui/banner'
 import { Button } from '@/components/ui/button'
 import { FieldExceptionButton, FieldPrimaryButton } from '@/components/ui/field-actions'
 import { RadioGroup } from '@/components/ui/radio-group'
-import { hasReason, ReasonField } from '@/components/ui/reason-field'
+import { hasReason, ReasonField, type ReasonPresets } from '@/components/ui/reason-field'
 import { blockMessagesOf, isUserResolvable, otherCustomsStatus, type FactsNotice } from '@/features/containers/facts'
 import { containerKeys } from '@/features/containers/queries'
 import type { FactsBlockControl } from '@/features/containers/use-facts-blocks'
@@ -356,6 +356,7 @@ export function CustomsStatusAction({
         size={field ? 'field' : 'default'}
         value={reason}
         onChange={changeReason}
+        presets={status === 'CLEARED' ? 'customsCleared' : 'customsNotCleared'}
         placeholder={t('containerFacts.customs.placeholder')}
         error={reasonError}
         readOnly={pending}
@@ -373,6 +374,15 @@ export function CustomsStatusAction({
     </form>
   )
 }
+
+/** Bộ lý do có sẵn theo loại cảnh báo (`HC_VIOLATION` không gỡ tay được, không có ô lý do). */
+const ALERT_PRESETS = {
+  ATTRIBUTE_MISMATCH: 'alertAttribute',
+  VGM_EXCEEDED: 'alertWeight',
+  SEAL_MISMATCH: 'alertSeal',
+  CONTAINER_MISMATCH: 'alertContainer',
+  HC_VIOLATION: 'alertAttribute',
+} as const satisfies Record<OpenAlertOut['kind'], ReasonPresets>
 
 /** "Gỡ cảnh báo" của một cảnh báo mở (nơi gọi đã kiểm quyền). `HC_VIOLATION`: chỉ gợi ý, không nút. */
 export function AlertResolveAction({
@@ -473,6 +483,7 @@ export function AlertResolveAction({
         size={field ? 'field' : 'default'}
         value={reason}
         onChange={changeReason}
+        presets={ALERT_PRESETS[alert.kind]}
         placeholder={t('containerFacts.alert.placeholder')}
         error={reasonError}
         readOnly={pending}

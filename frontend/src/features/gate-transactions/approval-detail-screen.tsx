@@ -14,7 +14,7 @@ import { Banner } from '@/components/ui/banner'
 import { Button, type ButtonProps } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { FieldActions, FieldExceptionButton, FieldPrimaryButton } from '@/components/ui/field-actions'
-import { hasReason, ReasonField, ReasonMissingNote } from '@/components/ui/reason-field'
+import { hasReason, ReasonField, ReasonMissingNote, type ReasonPresets } from '@/components/ui/reason-field'
 import { decisionOf, documentRows, withPeriod, type DocumentRow } from '@/features/gate-transactions/approval'
 import { handOverDecision } from '@/features/gate-transactions/decision-notice'
 import { CARGO_KEYS, DOCUMENT_LABEL_KEYS, KIND_KEYS, LABEL_KEYS } from '@/features/gate-transactions/labels'
@@ -64,6 +64,13 @@ import { cn } from '@/lib/utils'
 const ERROR_ID = 'g1-loi'
 const REASON_ID = 'g1-ly-do'
 const REJECT_FORM_ID = 'g1-tu-choi'
+/** Bộ lý do từ chối có sẵn theo loại giao dịch (khách hàng đọc được lý do này). */
+const REJECT_PRESETS = {
+  EXPORT_DROP: 'rejectExportDrop',
+  IMPORT_PICKUP: 'rejectImportPickup',
+  EMPTY_DROP: 'rejectEmptyDrop',
+  EMPTY_PICKUP: 'rejectEmptyPickup',
+} as const satisfies Record<TransactionOut['kind'], ReasonPresets>
 
 export function ApprovalDetailScreen({ me, id }: { me: Me; id: number }) {
   const { t } = useTranslation()
@@ -419,6 +426,7 @@ function Dossier({ me, field, transaction, refetch }: DossierProps) {
             size={field ? 'field' : 'default'}
             value={reason}
             onChange={handleReasonChange}
+            presets={REJECT_PRESETS[transaction.kind]}
             placeholder={t('gateTransactions.approval.detail.rejectPlaceholder')}
             error={reasonError}
             readOnly={reject.pending}

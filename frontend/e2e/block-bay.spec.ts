@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
 import { selectGateLane } from './gate-lane.ts'
+import { fillReason, reasonText } from './reason.ts'
 import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK } from './locks.ts'
 
 // I/O Matrix story 2.8 phần B: D2 · Block → bay → mặt cắt (/bai/<mã>, /bai/<mã>/<bay>) và panel ô.
@@ -1858,8 +1859,7 @@ const kindRadio = (page: Page, kind: keyof typeof yc.kinds) =>
   correctionPanel(page).getByRole('radio', { name: yc.kinds[kind], exact: true })
 const newSlotInput = (page: Page) => correctionPanel(page).getByRole('textbox', { name: `${yc.slot} ${common.form.required}`, exact: true })
 const numberInput = (page: Page) => correctionPanel(page).getByRole('textbox', { name: `${yc.number} ${common.form.required}`, exact: true })
-const reasonInput = (page: Page) =>
-  correctionPanel(page).getByRole('textbox', { name: `${common.reasonField.label} ${common.form.required}`, exact: true })
+const reasonInput = (page: Page) => reasonText(correctionPanel(page))
 const correctionSubmit = (page: Page, kind: keyof typeof yc.submit) =>
   correctionPanel(page).getByRole('button', { name: yc.submit[kind], exact: true })
 const correctionError = (page: Page) => correctionPanel(page).locator('[data-slot="correction-error"]')
@@ -1966,7 +1966,7 @@ test('sửa tồn bãi, ba kiểu: body đúng và Idempotency-Key dạng UUID; 
   // Dời sang ô khác: ô gõ chữ thường, gửi viết hoa.
   await openCorrection(page, 1, 1)
   await newSlotInput(page).fill(NEW_SLOT.toLowerCase())
-  await reasonInput(page).fill(REASON)
+  await fillReason(correctionPanel(page), REASON)
   const before = freshBayLoads()
   await correctionSubmit(page, 'MOVE').click()
   await expect(toasts(page)).toHaveText(fill(yc.done.MOVE, { number: MOVER.number_display, slot: NEW_SLOT }))
@@ -1988,7 +1988,7 @@ test('sửa tồn bãi, ba kiểu: body đúng và Idempotency-Key dạng UUID; 
   // Ghi nhận ở ô trống: số container chuẩn hóa, ô đang mở là `slot`.
   await openCorrection(page, 4, 1)
   await numberInput(page).fill('tcxu 075954 3')
-  await reasonInput(page).fill(REASON)
+  await fillReason(correctionPanel(page), REASON)
   await correctionSubmit(page, 'PLACE').click()
   await expect(toasts(page)).toHaveText(fill(yc.done.PLACE, { number: 'TCXU 075954 3', slot: transferCode(4, 1) }))
   await expect(correctionButton(page)).toBeFocused()
@@ -2005,7 +2005,7 @@ test('sửa tồn bãi, ba kiểu: body đúng và Idempotency-Key dạng UUID; 
   // Ghi nhận ở ô giữ chỗ của L-000007: toast nêu lệnh vừa tạm dừng.
   await openCorrection(page, 5, 1)
   await numberInput(page).fill('TCXU0759543')
-  await reasonInput(page).fill(REASON)
+  await fillReason(correctionPanel(page), REASON)
   await correctionSubmit(page, 'PLACE').click()
   await expect(toasts(page)).toHaveText(
     `${fill(yc.done.PLACE, { number: 'TCXU 075954 3', slot: transferCode(5, 1) })} ${fill(yc.suspended, { codes: 'L-000007' })}`,
@@ -2022,7 +2022,7 @@ test('sửa tồn bãi, ba kiểu: body đúng và Idempotency-Key dạng UUID; 
   moverGone = false
   await openCorrection(page, 1, 1)
   await kindRadio(page, 'REMOVE').check()
-  await reasonInput(page).fill('Container đã rời cảng từ hôm qua')
+  await fillReason(correctionPanel(page), 'Container đã rời cảng từ hôm qua')
   await correctionSubmit(page, 'REMOVE').click()
   await expect(toasts(page)).toHaveText(fill(yc.done.REMOVE, { number: MOVER.number_display }))
   await expect(panel(page).locator('[data-slot="panel-state"]')).toHaveText(yb.panel.empty)
@@ -2071,13 +2071,13 @@ test('sửa tồn bãi, lỗi: thiếu lý do thì nút aria-disabled kèm "Cầ
   await newSlotInput(page).fill('F6-99-1-1')
   await expect(correctionSubmit(page, 'MOVE')).toHaveAttribute('aria-disabled', 'true')
   await expect(correctionSubmit(page, 'MOVE')).toHaveAccessibleDescription(common.reasonField.missing)
-  await reasonInput(page).fill('   ')
+  await fillReason(correctionPanel(page), '   ')
   await expect(correctionSubmit(page, 'MOVE')).toHaveAccessibleDescription(common.reasonField.missing)
   await correctionSubmit(page, 'MOVE').click({ force: true })
   expect(requests).toHaveLength(0)
 
   // 422 tại `slot`: câu dưới ô mới, nối bằng aria-describedby; không có alert.
-  await reasonInput(page).fill(REASON)
+  await fillReason(correctionPanel(page), REASON)
   await expect(correctionSubmit(page, 'MOVE')).not.toHaveAttribute('aria-disabled')
   await correctionSubmit(page, 'MOVE').click()
   await expect(newSlotInput(page)).toHaveAttribute('aria-invalid', 'true')
@@ -2094,8 +2094,8 @@ test('sửa tồn bãi, lỗi: thiếu lý do thì nút aria-disabled kèm "Cầ
 
   // Sửa lý do: câu lỗi bỏ đi; 409 HC: mỗi vi phạm một dòng (mã và câu), khối giữ mở và giữ dữ liệu.
   // Gõ lại cùng câu không phát sự kiện đổi: xóa rồi gõ lại (người dùng sửa ô lý do).
-  await reasonInput(page).fill('')
-  await reasonInput(page).fill(REASON)
+  await fillReason(correctionPanel(page), '')
+  await fillReason(correctionPanel(page), REASON)
   await expect(reasonInput(page)).not.toHaveAttribute('aria-invalid')
   await correctionSubmit(page, 'MOVE').click()
   await expect(correctionError(page)).toHaveAttribute('role', 'alert')
@@ -2133,7 +2133,7 @@ test('sửa tồn bãi, lỗi: thiếu lý do thì nút aria-disabled kèm "Cầ
 
   // 422 tại `container_number` khi ghi nhận: câu dưới ô số container.
   await numberInput(page).fill('TCXU0759543')
-  await reasonInput(page).fill(REASON)
+  await fillReason(correctionPanel(page), REASON)
   await correctionSubmit(page, 'PLACE').click()
   await expect(numberInput(page)).toHaveAttribute('aria-invalid', 'true')
   await expect(numberInput(page)).toHaveAccessibleDescription(numberError)
@@ -2152,7 +2152,7 @@ test('sửa tồn bãi, lỗi mạng: đổi kiểu sửa sau lỗi thì key m�
   // Lỗi mạng khi dời, rồi đổi sang "Gỡ khỏi bãi": alert cũ bỏ đi, lần gửi sau là yêu cầu mới (key mới).
   await openCorrection(page, 1, 1)
   await newSlotInput(page).fill(NEW_SLOT)
-  await reasonInput(page).fill('Container đã rời cảng')
+  await fillReason(correctionPanel(page), 'Container đã rời cảng')
   await correctionSubmit(page, 'MOVE').click()
   await expect(correctionError(page)).toContainText(common.errors.network)
   expect((requests[0].postDataJSON() as CorrectionBody).kind).toBe('MOVE')
@@ -2186,7 +2186,7 @@ test('sửa tồn bãi, lỗi mạng: đổi kiểu sửa sau lỗi thì key m�
   }
 
   // Sửa lý do: alert cũ bỏ đi, lần gửi sau là yêu cầu mới.
-  await reasonInput(page).fill('Container đã rời cảng qua cổng B')
+  await fillReason(correctionPanel(page), 'Container đã rời cảng qua cổng B')
   await expect(correctionError(page)).toHaveCount(0)
   await correctionSubmit(page, 'REMOVE').click()
   await expect(toasts(page)).toHaveText(fill(yc.done.REMOVE, { number: MOVER.number_display }))
@@ -2209,7 +2209,7 @@ test('khối "Sửa tồn bãi" ở 1024px và 1440px: trang không cuộn ngang
     ] as const) {
       await openCorrection(page, row, tier)
       if (row === 3) await kindRadio(page, 'REMOVE').focus()
-      await reasonInput(page).fill(REASON)
+      await fillReason(correctionPanel(page), REASON)
       expect(await horizontalOverflow(page), `cuộn ngang ở ${width}px, ô ${row}-${tier}`).toBe(0)
       const details = await box(panel(page))
       const block = await box(correctionPanel(page))

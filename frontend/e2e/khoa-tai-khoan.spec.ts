@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Page, type Request, type Route } from '@playwright/test'
+import { fillReason, reasonChoice, reasonText } from './reason.ts'
 
 // I/O Matrix story 1.8 phần B: khóa, mở khóa, đặt lại mật khẩu trên D11 (/quan-tri/tai-khoan).
 // Nút trên hàng, khối xác nhận mở ngay dưới hàng, ô lý do dùng chung, bộ gửi hành động
@@ -27,7 +28,14 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   shell: { theme: { light: string; dark: string }; mainNav: string; screens: LabelMap; groups: LabelMap }
   admin: { subnav: string }
   errors: { server: string; network: string }
-  reasonField: { label: string; hint: string; missing: string }
+  reasonField: {
+    label: string
+    hint: string
+    missing: string
+    choose: string
+    other: string
+    presets: Record<'accountLock' | 'accountUnlock', string[]>
+  }
   audit: { tableLabel: string; actions: LabelMap; fields: LabelMap; yes: string; no: string; empty: string }
   accounts: {
     tableLabel: string
@@ -178,7 +186,8 @@ const resetButton = (page: Page, username: string) =>
   page.getByRole('button', { name: fill(accounts.resetPasswordLabel, { username }), exact: true })
 const panels = (page: Page) => page.locator('[data-slot=account-action-panel]')
 const panel = (page: Page) => panels(page).first()
-const reasonInput = (page: Page) => page.getByLabel(`${common.reasonField.label} ${common.form.required}`, { exact: true })
+const reasonSelect = (page: Page) => reasonChoice(page)
+const reasonInput = (page: Page) => reasonText(page)
 const panelButton = (page: Page, name: string) => panel(page).getByRole('button', { name, exact: true })
 const banners = (page: Page) => page.locator('[data-slot=banner]')
 const passwordText = (page: Page) => page.locator('[data-slot=temporary-password]')
@@ -310,11 +319,11 @@ test('khóa: khối dưới hàng nêu tài khoản và hậu quả; gửi Idemp
   await expect(lockButton(page, username)).toHaveAttribute('aria-controls', (await panel(page).getAttribute('id')) ?? '')
   await expect(panel(page)).toContainText(fill(actions.lock.question, { username }))
   await expect(page.getByRole('form', { name: fill(actions.lock.question, { username }) })).toBeVisible()
-  await expect(reasonInput(page)).toBeFocused()
+  await expect(reasonSelect(page)).toBeFocused()
   await expect(page.getByRole('dialog')).toHaveCount(0)
 
   const reason = `Nghỉ việc từ ngày 20/11/2026 (${username})`
-  await reasonInput(page).fill(`  ${reason}  `)
+  await fillReason(page, `  ${reason}  `)
 
   // Máy chủ chậm: nút chính "Đang khóa…" (aria-busy), "Giữ nguyên" chờ, Esc không đóng khối.
   const gate = deferred()
@@ -377,6 +386,12 @@ test('thiếu lý do: ô lý do nhận focus, nhãn "Lý do (bắt buộc)", pla
   ] as const) {
     const opener = kind === 'lock' ? lockButton(page, account.username) : unlockButton(page, account.username)
     await opener.click()
+    await expect(reasonSelect(page)).toBeFocused()
+    // Danh sách lý do của đúng thao tác, cuối là "Khác"; chọn "Khác" thì hiện ô chữ và focus vào đó.
+    const presets = common.reasonField.presets[kind === 'lock' ? 'accountLock' : 'accountUnlock']
+    await expect(reasonSelect(page).getByRole('option')).toHaveText([common.reasonField.choose, ...presets, common.reasonField.other])
+    await expect(reasonInput(page)).toHaveCount(0)
+    await reasonSelect(page).selectOption({ label: common.reasonField.other })
     await expect(reasonInput(page)).toBeFocused()
     await expect(reasonInput(page)).toHaveAttribute('placeholder', /^Ví dụ: /)
     await expect(reasonInput(page)).toHaveAttribute('maxlength', '500')
@@ -392,7 +407,7 @@ test('thiếu lý do: ô lý do nhận focus, nhãn "Lý do (bắt buộc)", pla
     expect((noteBox?.x ?? 0) - ((submitBox?.x ?? 0) + (submitBox?.width ?? 0))).toBeLessThanOrEqual(16)
 
     // Chỉ khoảng trắng: vẫn chưa có lý do; bấm nút hay Enter đều không gửi.
-    await reasonInput(page).fill('    ')
+    await fillReason(page, '    ')
     await expect(submit).toHaveAttribute('aria-disabled', 'true')
     // aria-disabled: Playwright coi là vô hiệu, nên bấm ép (force) để thử đúng việc nút chặn bấm.
     await submit.click({ force: true })
@@ -402,13 +417,21 @@ test('thiếu lý do: ô lý do nhận focus, nhãn "Lý do (bắt buộc)", pla
     await panelButton(page, actions.keep).click()
   }
 
+  // Chọn lý do có sẵn thì lưu được ngay; đổi lại "Khác" thì lại thiếu lý do.
+  await lockButton(page, active.username).click()
+  await reasonSelect(page).selectOption({ label: 'Nghỉ việc' })
+  await expect(panelButton(page, actions.lock.submit)).not.toHaveAttribute('aria-disabled', 'true')
+  await reasonSelect(page).selectOption({ label: common.reasonField.other })
+  await expect(panelButton(page, actions.lock.submit)).toHaveAttribute('aria-disabled', 'true')
+  await panelButton(page, actions.keep).click()
+
   // Không gõ quá 500 ký tự.
   await lockButton(page, active.username).click()
-  await reasonInput(page).fill('a'.repeat(501))
+  await fillReason(page, 'a'.repeat(501))
   await expect(reasonInput(page)).toHaveValue('a'.repeat(500))
 
   // Máy chủ vẫn báo thiếu lý do: câu của máy chủ dưới ô, ô aria-invalid, khối vẫn mở.
-  await reasonInput(page).fill('Có lý do')
+  await fillReason(page, 'Có lý do')
   const submit = panelButton(page, actions.lock.submit)
   await expect(submit).not.toHaveAttribute('aria-disabled', 'true')
   await expect(panel(page).getByText(common.reasonField.missing, { exact: true })).toHaveCount(0)
@@ -420,8 +443,12 @@ test('thiếu lý do: ô lý do nhận focus, nhãn "Lý do (bắt buộc)", pla
   await expect(reasonInput(page)).toHaveValue('Có lý do')
   expect(posts).toEqual([{ reason: 'Có lý do' }])
   // Sửa lý do thì lỗi của ô mất.
-  await reasonInput(page).fill('Có lý do rõ hơn')
+  await fillReason(page, 'Có lý do rõ hơn')
   await expect(reasonInput(page)).not.toHaveAttribute('aria-invalid', 'true')
+  // Gõ trùng một lý do có sẵn (khác hoa/thường, thừa dấu chấm): ghi đúng câu có sẵn.
+  await fillReason(page, ' nghỉ  việc. ')
+  await submit.click()
+  await expect.poll(() => posts.at(-1)).toEqual({ reason: 'Nghỉ việc' })
   await context.close()
 })
 
@@ -436,9 +463,9 @@ test('mở khóa: chip về trạng thái trước khi khóa ("Chờ đổi mậ
 
   await unlockButton(page, account.username).click()
   await expect(panel(page)).toContainText(fill(actions.unlock.question, { username: account.username }))
-  await expect(reasonInput(page)).toBeFocused()
+  await expect(reasonSelect(page)).toBeFocused()
   const reason = `Đi làm lại từ ngày 01/12/2026 (${account.username})`
-  await reasonInput(page).fill(reason)
+  await fillReason(page, reason)
   const post = page.waitForRequest((request) => isActionRequest(request, account.id, 'unlock'))
   await reasonInput(page).press('Enter')
   const request = await post
@@ -476,7 +503,7 @@ test('AC, người bị khóa: tài khoản Cổng đang đăng nhập ở trìn
   await page.reload()
   await expect(statusCell(page, created.username)).toHaveText(accounts.status.ACTIVE)
   await lockButton(page, created.username).click()
-  await reasonInput(page).fill('Mất thẻ nhân viên, chờ cấp lại')
+  await fillReason(page, 'Mất thẻ nhân viên, chờ cấp lại')
   await panelButton(page, actions.lock.submit).click()
   await expect(statusCell(page, created.username)).toHaveText(accounts.status.LOCKED)
 
@@ -490,7 +517,7 @@ test('AC, người bị khóa: tài khoản Cổng đang đăng nhập ở trìn
 
   // Điều độ/Quản trị mở khóa: người đó đăng nhập được, về màn Cổng.
   await unlockButton(page, created.username).click()
-  await reasonInput(page).fill('Đã cấp lại thẻ nhân viên')
+  await fillReason(page, 'Đã cấp lại thẻ nhân viên')
   await panelButton(page, actions.unlock.submit).click()
   await expect(statusCell(page, created.username)).toHaveText(accounts.status.ACTIVE)
   await login(userPage, created.username, password)
@@ -513,7 +540,7 @@ test('đặt lại: khối không có ô lý do, focus vào "Giữ nguyên"; g�
   await expect(statusCell(page, created.username)).toHaveText(accounts.status.ACTIVE)
   await resetButton(page, created.username).click()
   await expect(panel(page)).toContainText(fill(actions.reset.question, { username: created.username }))
-  await expect(reasonInput(page)).toHaveCount(0)
+  await expect(reasonSelect(page)).toHaveCount(0)
   await expect(panelButton(page, actions.keep)).toBeFocused()
   await expect(resetButton(page, created.username)).toHaveAttribute('aria-expanded', 'true')
 
@@ -620,7 +647,7 @@ test('quản trị cuối: nút khóa aria-disabled kèm lý do, không mở kh�
 
   // Máy chủ từ chối (vd. quản trị kia vừa bị khóa ở nơi khác): câu nguyên văn trong khối.
   await lockButton(page, otherAdmin.username).click()
-  await reasonInput(page).fill('Chuyển công tác')
+  await fillReason(page, 'Chuyển công tác')
   await panelButton(page, actions.lock.submit).click()
   const alert = panel(page).getByRole('alert')
   await expect(alert).toHaveText(LAST_ADMIN_LOCK_MESSAGE)
@@ -683,7 +710,7 @@ test('lỗi mạng rồi "Thử lại": gửi lại cùng Idempotency-Key và c�
 
   // Lần 1 mất phản hồi: thông điệp lỗi mạng kèm "Thử lại"; khối vẫn mở, lý do còn.
   await lockButton(page, account.username).click()
-  await reasonInput(page).fill('Nghỉ phép dài hạn')
+  await fillReason(page, 'Nghỉ phép dài hạn')
   await panelButton(page, actions.lock.submit).click()
   const alert = panel(page).getByRole('alert')
   await expect(alert).toContainText(common.errors.network)
@@ -703,7 +730,7 @@ test('lỗi mạng rồi "Thử lại": gửi lại cùng Idempotency-Key và c�
 
   // Lần bấm mới (mở khóa) sau khi đã có phản hồi: key mới. 5xx thì "Thử lại" vẫn cùng key.
   await unlockButton(page, account.username).click()
-  await reasonInput(page).fill('Đi làm lại')
+  await fillReason(page, 'Đi làm lại')
   await panelButton(page, actions.unlock.submit).click()
   await expect(alert).toContainText(common.errors.server)
   await alert.getByRole('button', { name: actions.retry, exact: true }).click()
@@ -743,7 +770,7 @@ test('lỗi nghiệp vụ: 409 hoặc 422 hiện nguyên thông điệp máy ch�
   })
   await page.goto('/quan-tri/tai-khoan')
   await lockButton(page, account.username).click()
-  await reasonInput(page).fill('Sai vai trò')
+  await fillReason(page, 'Sai vai trò')
 
   const alert = panel(page).getByRole('alert')
   await panelButton(page, actions.lock.submit).click()
@@ -763,7 +790,7 @@ test('lỗi nghiệp vụ: 409 hoặc 422 hiện nguyên thông điệp máy ch�
   await panelButton(page, actions.lock.submit).click()
   await expect(alert.getByRole('button', { name: actions.retry, exact: true })).toBeVisible()
   expect(aborted).toBe(true)
-  await reasonInput(page).fill('Sai vai trò, đã xác minh')
+  await fillReason(page, 'Sai vai trò, đã xác minh')
   await expect(panel(page).getByRole('alert')).toHaveCount(0)
   await context.close()
 })
@@ -780,7 +807,7 @@ test('một khối: đang mở khối hàng A, bấm nút hàng B thì khối A 
   await lockButton(page, first.username).click()
   await expect(panels(page)).toHaveCount(1)
   await expect(panel(page)).toContainText(fill(actions.lock.question, { username: first.username }))
-  await reasonInput(page).fill('Đang nhập dở')
+  await fillReason(page, 'Đang nhập dở')
 
   await resetButton(page, second.username).click()
   await expect(panels(page)).toHaveCount(1)
@@ -798,7 +825,7 @@ test('một khối: đang mở khối hàng A, bấm nút hàng B thì khối A 
   // Cùng hàng, đổi thao tác: khối dựng lại, lý do trống.
   await lockButton(page, second.username).click()
   await expect(panel(page)).toContainText(fill(actions.lock.question, { username: second.username }))
-  await expect(reasonInput(page)).toHaveValue('')
+  await expect(reasonSelect(page)).toHaveValue('')
 
   // Bấm lại nút đang mở: khối đóng, focus vẫn ở nút.
   await lockButton(page, second.username).click()
@@ -824,8 +851,8 @@ test('bàn phím: Enter mở khối; Esc hoặc "Giữ nguyên" đóng khối, f
   // Khóa: Enter mở, focus vào ô lý do; Tab: nút chính, "Giữ nguyên"; Esc đóng.
   await lockButton(page, account.username).focus()
   await page.keyboard.press('Enter')
-  await expect(reasonInput(page)).toBeFocused()
-  await reasonInput(page).fill('Có lý do')
+  await expect(reasonSelect(page)).toBeFocused()
+  await fillReason(page, 'Có lý do')
   await page.keyboard.press('Tab')
   await expect(panelButton(page, actions.lock.submit)).toBeFocused()
   await page.keyboard.press('Tab')
@@ -914,7 +941,7 @@ test('hẹp và theme: khối xác nhận, ô lý do, dải mật khẩu tạm �
   await panelButton(page, actions.reset.submit).click()
   await expect(banners(page)).toHaveCount(1)
   await unlockButton(page, locked.username).click()
-  await reasonInput(page).fill('Đi làm lại')
+  await fillReason(page, 'Đi làm lại')
 
   for (const width of [1440, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 })
@@ -991,7 +1018,7 @@ test('phản hồi về muộn: đang gửi thì mọi nút thao tác của mọ
   await page.goto('/quan-tri/tai-khoan')
 
   await lockButton(page, first.username).click()
-  await reasonInput(page).fill('Nghỉ việc')
+  await fillReason(page, 'Nghỉ việc')
   await panelButton(page, actions.lock.submit).click()
   await expect(panelButton(page, actions.lock.submitting)).toHaveAttribute('aria-busy', 'true')
 
@@ -1093,7 +1120,7 @@ test('quá giờ chờ: máy chủ treo 30 giây thì thành lỗi mạng kèm "
   })
   await page.goto('/quan-tri/tai-khoan')
   await lockButton(page, account.username).click()
-  await reasonInput(page).fill('Máy chủ treo')
+  await fillReason(page, 'Máy chủ treo')
   await panelButton(page, actions.lock.submit).click()
   await expect(panelButton(page, actions.lock.submitting)).toHaveAttribute('aria-busy', 'true')
   await expect(lockButton(page, account.username)).toHaveAttribute('aria-disabled', 'true')
@@ -1129,7 +1156,7 @@ test('trang không an toàn (không có crypto.randomUUID): khóa vẫn gửi Id
   for (let round = 0; round < 2; round += 1) {
     if (round === 1) await page.reload()
     await lockButton(page, account.username).click()
-    await reasonInput(page).fill('Thử trên HTTP')
+    await fillReason(page, 'Thử trên HTTP')
     await panelButton(page, actions.lock.submit).click()
     await expect(panels(page)).toHaveCount(0)
   }
@@ -1159,7 +1186,7 @@ test('sau lỗi mạng hoặc 5xx, bấm nút chính (hay Enter) là thử lại
   })
   await page.goto('/quan-tri/tai-khoan')
   await lockButton(page, account.username).click()
-  await reasonInput(page).fill('Nghỉ phép')
+  await fillReason(page, 'Nghỉ phép')
   await reasonInput(page).press('Enter')
   const alert = panel(page).getByRole('alert')
   await expect(alert).toContainText(common.errors.network)
@@ -1172,7 +1199,7 @@ test('sau lỗi mạng hoặc 5xx, bấm nút chính (hay Enter) là thử lại
   expect(sent[1].key).toBe(sent[0].key)
 
   // Sửa lý do sau lỗi: "Thử lại" mất; lần gửi sau là lần bấm mới (key mới, lý do mới).
-  await reasonInput(page).fill('Nghỉ phép dài hạn')
+  await fillReason(page, 'Nghỉ phép dài hạn')
   await expect(panel(page).getByRole('alert')).toHaveCount(0)
   await panelButton(page, actions.lock.submit).click()
   await expect(alert).toContainText(common.errors.network)
@@ -1218,7 +1245,7 @@ test('tự khóa chính mình (API giả): khóa xong về trang đăng nhập, 
 
   await lockButton(page, ADMIN).click()
   await expect(panel(page)).toContainText(fill(actions.lock.question, { username: ADMIN }))
-  await reasonInput(page).fill('Thử tự khóa')
+  await fillReason(page, 'Thử tự khóa')
   await panelButton(page, actions.lock.submit).click()
   await expect(page).toHaveURL(/\/dang-nhap$/)
   await expect(page.getByLabel(`${common.login.username} ${common.form.required}`, { exact: true })).toBeVisible()
@@ -1243,7 +1270,7 @@ test('401 trong khối: khóa nhận 401 NOT_AUTHENTICATED thì về trang đăn
   await page.goto('/quan-tri/tai-khoan')
 
   await lockButton(page, account.username).click()
-  await reasonInput(page).fill('Có lý do')
+  await fillReason(page, 'Có lý do')
   await panelButton(page, actions.lock.submit).click()
   await expect.poll(() => rejected).toBe(true)
   await expect(panelButton(page, actions.lock.submit)).not.toHaveAttribute('aria-busy', 'true')
@@ -1278,7 +1305,7 @@ test('lỗi 409: nạp lại danh sách ngầm, khối vẫn mở, giữ lý do;
   expect(gets).toBe(1)
 
   await lockButton(page, account.username).click()
-  await reasonInput(page).fill('Nghỉ việc')
+  await fillReason(page, 'Nghỉ việc')
   await panelButton(page, actions.lock.submit).click()
   await expect(panel(page).getByRole('alert')).toHaveText(INVALID_TRANSITION_MESSAGE)
   await expect(statusCell(page, account.username)).toHaveText(accounts.status.LOCKED)
@@ -1305,7 +1332,7 @@ test('nạp lại ngầm lỗi thì giữ bảng: không thay bảng bằng thô
   await mockActions(page, (route) => route.fulfill({ json: { ...target, status: 'LOCKED', version: 2 } }))
   await page.goto('/quan-tri/tai-khoan')
   await lockButton(page, target.username).click()
-  await reasonInput(page).fill('Chuyển công tác')
+  await fillReason(page, 'Chuyển công tác')
   await panelButton(page, actions.lock.submit).click()
   await expect(statusCell(page, target.username)).toHaveText(accounts.status.LOCKED)
   await expect.poll(() => gets).toBe(2)
@@ -1343,7 +1370,7 @@ test('khóa một quản trị xong thì nạp lại danh sách: quản trị c�
   await page.evaluate('window.__chuaTaiLai = true')
 
   await lockButton(page, second.username).click()
-  await reasonInput(page).fill('Chuyển công tác')
+  await fillReason(page, 'Chuyển công tác')
   await panelButton(page, actions.lock.submit).click()
   await expect(statusCell(page, second.username)).toHaveText(accounts.status.LOCKED)
   await expect(lockButton(page, first.username)).toHaveAttribute('aria-disabled', 'true')

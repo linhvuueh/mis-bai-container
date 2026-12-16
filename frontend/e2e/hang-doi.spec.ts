@@ -5,6 +5,7 @@ import { expect, test, type Browser, type BrowserContext, type Page, type Reques
 import type { OptimizerInfoOut } from '../src/client/types.gen.ts'
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
+import { fillReason, reasonChoice, reasonText } from './reason.ts'
 import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 4.4 phần B: D5 · Hàng đợi (/hang-doi) của Điều độ/Quản trị và Quản lý.
@@ -1067,7 +1068,8 @@ const rowOf = (page: Page, code: string) =>
 const opener = (page: Page, label: string, code: string) =>
   table(page).getByRole('button', { name: fill(label, { code }), exact: true })
 const panelButton = (page: Page, name: string) => panel(page).getByRole('button', { name, exact: true })
-const reasonInput = (page: Page) => panel(page).getByRole('textbox', { name: new RegExp(`^${common.reasonField.label}`) })
+const reasonSelect = (page: Page) => reasonChoice(panel(page))
+const reasonInput = (page: Page) => reasonText(panel(page))
 const panelError = (page: Page) => panel(page).locator('[data-slot="queue-action-error"]')
 const pickCell = (page: Page, row: number, tier: number) => panel(page).getByRole('grid').locator(`[data-cell="${row}-${tier}"]`)
 const toasts = (page: Page) => page.locator('[data-slot="toast"]')
@@ -1112,7 +1114,7 @@ test('Sửa ô đích: khối dưới hàng mở ở bay của ô đích; chọn
   await pickCell(page, 2, 1).click()
   await expect(pickCell(page, 2, 1)).toHaveAttribute('aria-selected', 'true')
   await expect(save).toHaveAccessibleDescription(common.reasonField.missing)
-  await reasonInput(page).fill('  Ô cũ nằm dưới lối xe  ')
+  await fillReason(panel(page), '  Ô cũ nằm dưới lối xe  ')
   await expect(save).not.toHaveAttribute('aria-disabled', 'true')
   await save.click()
 
@@ -1146,7 +1148,7 @@ test('Sửa ô đích: ô vừa bị giữ (409 SLOT_TAKEN) thì dòng lỗi tro
   })
   await opener(page, qa.retargetLabel, 'L-0933').click()
   await pickCell(page, 2, 1).click()
-  await reasonInput(page).fill('Ô cũ nằm dưới lối xe')
+  await fillReason(panel(page), 'Ô cũ nằm dưới lối xe')
   const before = requests.slots.length
   await panelButton(page, qa.retargetPanel.submit).click()
 
@@ -1178,7 +1180,7 @@ test('Chuyển RTG: chỉ RTG khác đang hoạt động, ghi "RTG-09 · F5, F6"
   await expect(save).toHaveAttribute('aria-disabled', 'true')
   await expect(save).toHaveAccessibleDescription(qa.reassignPanel.needRtg)
   await panel(page).getByRole('radio', { name: 'RTG-09 · F5, F6' }).check()
-  await reasonInput(page).fill('RTG-07 đang dồn việc')
+  await fillReason(panel(page), 'RTG-07 đang dồn việc')
   await save.click({ force: true })
 
   await expect(toasts(page)).toHaveText(fill(qa.reassignPanel.done, { code: 'L-0933', rtg: 'RTG-09' }))
@@ -1226,7 +1228,7 @@ test('lệnh Đang làm: "Chuyển RTG" aria-disabled kèm câu, bấm không m�
   // Hàng đợi chưa kịp biết lệnh đã bắt đầu: máy chủ trả 409, khối hiện câu của máy chủ, vẫn mở.
   await opener(page, qa.reassignLabel, 'L-0933').click()
   await panel(page).getByRole('radio', { name: 'RTG-03 · F5' }).check()
-  await reasonInput(page).fill('Dồn việc')
+  await fillReason(panel(page), 'Dồn việc')
   await panelButton(page, qa.reassignPanel.submit).click()
   await expect(panelError(page)).toContainText(message)
   await expect(panel(page)).toHaveCount(1)
@@ -1244,7 +1246,7 @@ test('Hủy lệnh: câu xác nhận đúng mã, container, ô; [Giữ lệnh] �
   await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(
     fill(qa.cancelPanel.question, { code: 'L-0933', number, slot: 'F5-31-2-1' }),
   )
-  await expect(reasonInput(page)).toBeFocused()
+  await expect(reasonSelect(page)).toBeFocused()
   // Nút xác nhận là nút ngoại lệ (kiểu nguy hiểm).
   await expect(panelButton(page, qa.cancelPanel.submit)).toHaveAttribute('data-variant', 'exception')
 
@@ -1256,13 +1258,13 @@ test('Hủy lệnh: câu xác nhận đúng mã, container, ô; [Giữ lệnh] �
 
   // Esc cũng đóng.
   await button.click()
-  await expect(reasonInput(page)).toBeFocused()
+  await expect(reasonSelect(page)).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(panel(page)).toHaveCount(0)
   await expect(button).toBeFocused()
 
   await button.click()
-  await reasonInput(page).fill('Chủ hàng đổi kế hoạch')
+  await fillReason(panel(page), 'Chủ hàng đổi kế hoạch')
   await panelButton(page, qa.cancelPanel.submit).click()
   await expect(toasts(page)).toHaveText(fill(qa.cancelPanel.done, { code: 'L-0933' }))
   expect(requests.cancel).toHaveLength(1)
@@ -1297,7 +1299,7 @@ test('Tiếp tục lệnh: chỉ có ở lệnh tạm dừng vì sự cố "Khá
   await opener(page, qa.resumeLabel, 'L-0936').click()
   await expect(panel(page)).toHaveAttribute('data-action', 'resume')
   await expect(panel(page).getByRole('heading', { level: 2 })).toHaveText(fill(qa.resumePanel.heading, { code: 'L-0936' }))
-  await reasonInput(page).fill('Đã dọn vật cản')
+  await fillReason(panel(page), 'Đã dọn vật cản')
   await panelButton(page, qa.resumePanel.submit).click()
 
   await expect(toasts(page)).toHaveText(fill(qa.resumePanel.done, { code: 'L-0936' }))
@@ -1333,11 +1335,11 @@ test('thiếu lý do: nút lưu aria-disabled kèm "Cần lý do để lưu", kh
   const save = panelButton(page, qa.cancelPanel.submit)
   await expect(save).toHaveAttribute('aria-disabled', 'true')
   await expect(save).toHaveAccessibleDescription(common.reasonField.missing)
-  await reasonInput(page).fill('   ')
+  await fillReason(panel(page), '   ')
   await save.click({ force: true })
   expect(requests.cancel).toHaveLength(0)
 
-  await reasonInput(page).fill('Chủ hàng đổi kế hoạch')
+  await fillReason(panel(page), 'Chủ hàng đổi kế hoạch')
   await save.click()
   await expect(reasonInput(page)).toHaveAccessibleDescription(new RegExp(message))
   await expect(panelError(page)).toHaveCount(0)
@@ -1369,7 +1371,7 @@ test('lệnh cũ (409 STALE_VERSION): câu máy chủ + "Tải lại", lý do gi
   holder.server = server
   await opener(page, qa.reassignLabel, 'L-0933').click()
   await panel(page).getByRole('radio', { name: 'RTG-03 · F5' }).check()
-  await reasonInput(page).fill('Dồn việc')
+  await fillReason(panel(page), 'Dồn việc')
   await panelButton(page, qa.reassignPanel.submit).click()
   await expect(panelError(page)).toContainText(message)
   await expect(reasonInput(page)).toHaveValue('Dồn việc')
@@ -1391,7 +1393,7 @@ test('lỗi mạng: "Thử lại" gửi lại cùng Idempotency-Key', async ({ b
     answer: { cancel: (_, attempt) => (attempt === 1 ? 'abort' : undefined) },
   })
   await opener(page, qa.cancelLabel, 'L-0933').click()
-  await reasonInput(page).fill('Chủ hàng đổi kế hoạch')
+  await fillReason(panel(page), 'Chủ hàng đổi kế hoạch')
   await panelButton(page, qa.cancelPanel.submit).click()
   await expect(panelError(page)).toBeVisible()
   await panelError(page).getByRole('button', { name: qa.retry, exact: true }).click()
@@ -1457,7 +1459,7 @@ test('Sửa ô đích: 409 HC_VIOLATION hiện từng dòng HC, 409 ORDER_BLOCKE
     },
   })
   await opener(page, qa.retargetLabel, 'L-0933').click()
-  await reasonInput(page).fill('Ô cũ nằm dưới lối xe')
+  await fillReason(panel(page), 'Ô cũ nằm dưới lối xe')
   const targetLine = panel(page).locator('[data-slot="transfer-target"]')
   const save = panelButton(page, qa.retargetPanel.submit)
 
@@ -1505,7 +1507,7 @@ test('đang gửi: nút của mọi hàng aria-disabled, bấm không đổi kh�
     },
   })
   await opener(page, qa.cancelLabel, 'L-0933').click()
-  await reasonInput(page).fill('Chủ hàng đổi kế hoạch')
+  await fillReason(panel(page), 'Chủ hàng đổi kế hoạch')
   const submit = panelButton(page, qa.cancelPanel.submit)
   await submit.click()
   // Đang gửi: nút giữ chỗ, đổi chữ thành "Đang hủy…" và `aria-busy`.
@@ -1557,7 +1559,7 @@ test('lệnh cũ khi danh sách mới (đổi thứ tự, version mới) đang c
   )
   await opener(page, qa.reassignLabel, 'L-0933').click()
   await panel(page).getByRole('radio', { name: 'RTG-03 · F5' }).check()
-  await reasonInput(page).fill('Dồn việc')
+  await fillReason(panel(page), 'Dồn việc')
 
   // Người khác sửa L-0933 (version 2) và thứ tự đổi: khối đang mở nên danh sách mới chờ ở nút.
   const [running, stale, last] = server.items

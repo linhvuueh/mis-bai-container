@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test'
+import { fillReason, reasonText } from './reason.ts'
 
 // I/O Matrix story 4.7 phần C: trang "Chọn ô mới" (/lenh/<mã>/chon-o), mở từ cột "Cần xử lý" của D1.
 // Mọi API của trang đều giả (page.route): GET /api/work-orders/attention (lệnh L-000931 tạm dừng, cần
@@ -265,7 +266,7 @@ const heading = (page: Page) => page.getByRole('heading', { level: 1 })
 const form = (page: Page) => page.locator('[data-slot="retarget-picker"]')
 const grid = (page: Page) => form(page).getByRole('grid')
 const pickCell = (page: Page, row: number, tier: number) => grid(page).locator(`[data-cell="${row}-${tier}"]`)
-const reasonInput = (page: Page) => form(page).getByRole('textbox', { name: new RegExp(`^${common.reasonField.label}`) })
+const reasonInput = (page: Page) => reasonText(form(page))
 const submitButton = (page: Page) => form(page).getByRole('button', { name: rt.submit, exact: true })
 const targetLine = (page: Page) => form(page).locator('[data-slot="transfer-target"]')
 const formError = (page: Page) => form(page).locator('[data-slot="retarget-error"]')
@@ -281,7 +282,7 @@ async function openPage(page: Page) {
 /** Chọn ô R{row}T1 của bay đang xem và gõ lý do. */
 async function pickWithReason(page: Page, row: number, reason = 'Ô đích cũ đã có container') {
   await pickCell(page, row, 1).click()
-  await reasonInput(page).fill(reason)
+  await fillReason(form(page), reason)
 }
 
 test.beforeAll(() => {
@@ -349,7 +350,7 @@ test('chọn ô khi lệnh còn lý do tạm dừng khác: toast thêm "Lệnh v
   await expect(pickCell(page, 4, 1)).toHaveAttribute('aria-selected', 'true')
   expect(requests.checks[0].searchParams.get('slot')).toBe('f5-31-4-1')
 
-  await reasonInput(page).fill('Chuyển sang block F5')
+  await fillReason(form(page), 'Chuyển sang block F5')
   await submitButton(page).click()
   await expect(page).toHaveURL(/\/bai$/)
   await expect(toasts(page)).toHaveText(`${fill(rt.done, { slot: 'F5-31-4-1', code: ORDER_CODE })} ${rt.stillPaused}`)
@@ -387,7 +388,7 @@ test('ô ở block RTG của lệnh không phụ trách: cảnh báo theo ô đa
   await form(page).getByRole('textbox', { name: common.yardBlock.transfer.typed }).fill('F5-12-4-1')
   await form(page).getByRole('button', { name: common.yardBlock.transfer.check, exact: true }).click()
   await expect(warning).toHaveText(sentence)
-  await reasonInput(page).fill('Block cũ hết chỗ')
+  await fillReason(form(page), 'Block cũ hết chỗ')
   await submitButton(page).click()
   await expect(page).toHaveURL(/\/bai$/)
   expect(requests.retargets[0].postDataJSON()).toMatchObject({ target: 'F5-12-4-1' })
@@ -573,7 +574,7 @@ test('sau lỗi mạng: sửa lý do, hay chọn ô khác, thì "Chọn ô này"
   await expect(formError(page)).toContainText(common.errors.network)
 
   // Sửa lý do: câu lỗi cũ mất, lần gửi sau là key mới, lý do mới.
-  await reasonInput(page).fill('Lý do sửa')
+  await fillReason(form(page), 'Lý do sửa')
   await expect(formError(page)).toHaveCount(0)
   await submitButton(page).click()
   await expect(formError(page)).toContainText(common.errors.network)

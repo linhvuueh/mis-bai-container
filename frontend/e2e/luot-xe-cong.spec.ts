@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test'
 
 import { selectGateLane } from './gate-lane.ts'
+import { fillReason, reasonChoice, reasonText } from './reason.ts'
 import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 5.10 phần B: D6 · Lượt xe của Điều độ/Quản trị và Quản lý (danh sách /luot-xe-cong,
@@ -584,8 +585,8 @@ const closedDetail = () => detailJson({ status: 'CLOSED', closed_at: CLOSED_AT, 
 
 const openButton = (page: Page) => page.locator('[data-slot=close-visit-open]')
 const closeForm = (page: Page) => page.locator('[data-slot=close-visit-form]')
-const reasonInput = (page: Page) =>
-  closeForm(page).getByLabel(`${common.reasonField.label} ${common.form.required}`, { exact: true })
+const reasonSelect = (page: Page) => reasonChoice(closeForm(page))
+const reasonInput = (page: Page) => reasonText(closeForm(page))
 const submitButton = (page: Page) => closeForm(page).getByRole('button', { name: tvm.close.submit, exact: true })
 
 type CloseAnswer = { status?: number; json: unknown } | 'abort'
@@ -645,9 +646,9 @@ test('"Đóng lượt xe": lý do trống hoặc chỉ khoảng trắng thì kh�
 }) => {
   const { context, page, posts } = await openCloseForm(browser, () => detailJson(), () => ({ json: closedDetail() }))
   await expect(closeForm(page)).toContainText(fill(tvm.close.question, { code: 'LX-000457' }))
-  await expect(reasonInput(page)).toBeFocused()
+  await expect(reasonSelect(page)).toBeFocused()
   for (const value of ['', '   ']) {
-    await reasonInput(page).fill(value)
+    await fillReason(closeForm(page), value)
     await expect(submitButton(page)).toHaveAttribute('aria-disabled', 'true')
     await expect(submitButton(page)).toHaveAccessibleDescription(common.reasonField.missing)
     await reasonInput(page).press('Enter')
@@ -658,13 +659,13 @@ test('"Đóng lượt xe": lý do trống hoặc chỉ khoảng trắng thì kh�
   expect(posts).toHaveLength(0)
   await expect(closeForm(page)).toBeVisible()
 
-  await reasonInput(page).fill(CLOSE_REASON)
+  await fillReason(closeForm(page), CLOSE_REASON)
   await expect(submitButton(page)).not.toHaveAttribute('aria-disabled', 'true')
   await closeForm(page).getByRole('button', { name: tvm.close.keep, exact: true }).click()
   await expect(closeForm(page)).toHaveCount(0)
   await expect(openButton(page)).toBeFocused()
   await openButton(page).click()
-  await expect(reasonInput(page)).toHaveValue('')
+  await expect(reasonSelect(page)).toHaveValue('')
   expect(posts).toHaveLength(0)
   await context.close()
 })
@@ -683,7 +684,7 @@ test('"Đóng lượt xe" thành công: gửi một lần lý do đã bỏ kho�
   )
   const block = page.getByRole('region', { name: tvm.close.heading, exact: true })
   await expect(block).toHaveCount(0)
-  await reasonInput(page).fill(`  ${CLOSE_REASON} `)
+  await fillReason(closeForm(page), `  ${CLOSE_REASON} `)
   await submitButton(page).click()
 
   await expect(page.locator('[data-slot=monitor-status]')).toHaveAttribute('data-status', 'CLOSED')
@@ -707,7 +708,7 @@ test('"Đóng lượt xe" 422: câu lỗi hiện ngay dưới ô lý do, giữ c
     status: 422,
     json: { code: 'VALIDATION_ERROR', message: 'Dữ liệu không hợp lệ.', fields: { reason: [message] } },
   }))
-  await reasonInput(page).fill(CLOSE_REASON)
+  await fillReason(closeForm(page), CLOSE_REASON)
   await submitButton(page).click()
 
   await expect(reasonInput(page)).toHaveAttribute('aria-invalid', 'true')
@@ -716,7 +717,7 @@ test('"Đóng lượt xe" 422: câu lỗi hiện ngay dưới ô lý do, giữ c
   // Lỗi thuộc ô thì không lặp lại ở khối lỗi chung.
   await expect(page.locator('[data-slot=close-visit-error]')).toHaveCount(0)
 
-  await reasonInput(page).fill('Xe hỏng')
+  await fillReason(closeForm(page), 'Xe hỏng')
   await expect(reasonInput(page)).not.toHaveAttribute('aria-invalid', 'true')
   await expect(closeForm(page)).not.toContainText(message)
   expect(posts).toHaveLength(1)
@@ -738,7 +739,7 @@ test('"Đóng lượt xe" 409: hiện câu của máy chủ, không có "Thử l
       return { status: 409, json: { code: 'INVALID_TRANSITION', message, fields: {} } }
     },
   )
-  await reasonInput(page).fill(CLOSE_REASON)
+  await fillReason(closeForm(page), CLOSE_REASON)
   // Bấm ngay sau một lần poll (nhịp 3 giây): lần đọc tới trong 1,5 giây là do 409, không phải do poll.
   const before = reads.length
   await expect.poll(() => reads.length, { timeout: 8_000, intervals: [50] }).toBeGreaterThan(before)
@@ -773,7 +774,7 @@ test('"Đóng lượt xe" mất mạng rồi 5xx: "Thử lại" gửi lại đú
       return { json: closedDetail() }
     },
   )
-  await reasonInput(page).fill(CLOSE_REASON)
+  await fillReason(closeForm(page), CLOSE_REASON)
   await submitButton(page).click()
   const error = page.locator('[data-slot=close-visit-error]')
   const retry = error.getByRole('button', { name: tvm.close.retry, exact: true })

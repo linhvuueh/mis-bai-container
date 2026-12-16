@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test'
 
 import { selectGateLane } from './gate-lane.ts'
+import { fillReason, reasonChoice, reasonText } from './reason.ts'
 import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK } from './locks.ts'
 
 // I/O Matrix story 2.9 phần B: D7 · Container (/container, /container/<số>), ô tìm ở top bar
@@ -31,7 +32,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   audit: { history: string }
   freshness: { refresh: string }
   yardOverview: { kinds: LabelMap }
-  reasonField: { label: string; missing: string }
+  reasonField: { label: string; missing: string; other: string }
   yardBlock: { panel: { heading: string; viewContainer: string; causes: LabelMap }; alertKinds: LabelMap }
   containerFacts: { customs: LabelMap; alert: LabelMap; cancel: string }
   containers: {
@@ -913,12 +914,27 @@ test('cờ hải quan và gỡ cảnh báo (story 3.4 phần B): Điều độ/Q
   // Đổi cờ: ô lý do mở ngay trong trang (không modal), "Lưu" chờ lý do.
   await openCustoms.click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  const reason = page.getByLabel(`${common.reasonField.label} ${common.form.required}`, { exact: true })
+  const reason = reasonChoice(page)
   await expect(reason).toBeFocused()
   const save = page.getByRole('button', { name: common.containerFacts.customs.save, exact: true })
   await expect(save).toHaveAttribute('aria-disabled', 'true')
   await expect(first).toContainText(common.reasonField.missing)
-  await reason.fill('Hải quan đã thông quan')
+  // Đổi cờ muốn đặt thì danh sách đổi theo, lý do đã chọn của cờ kia bị bỏ. Chữ đã gõ ở "Khác" còn nguyên
+  // khi chọn thử một lý do có sẵn rồi quay lại.
+  const flag = (name: string) => page.getByRole('radio', { name: new RegExp(`^${name}`) })
+  await reason.selectOption({ label: 'Hải quan đã thông quan tờ khai' })
+  await flag(common.containerFacts.customs.NOT_CLEARED).check({ force: true })
+  await expect(reason).toHaveValue('')
+  await expect(reason.locator('option', { hasText: 'Hải quan giữ hàng để kiểm hóa' })).toHaveCount(1)
+  await fillReason(page, 'Chờ bổ sung C/O')
+  await reason.selectOption({ label: 'Hải quan giữ hàng để kiểm hóa' })
+  await expect(reasonText(page)).toHaveCount(0)
+  await reason.selectOption({ label: common.reasonField.other })
+  await expect(reasonText(page)).toHaveValue('Chờ bổ sung C/O')
+  await expect(reasonText(page)).toBeFocused()
+  await flag(common.containerFacts.customs.CLEARED).check({ force: true })
+  // Chọn một lý do có sẵn, không phải gõ.
+  await reason.selectOption({ label: 'Hải quan đã thông quan tờ khai' })
   await save.click({ force: true })
   const notice = page.locator('[data-slot="facts-notice"]')
   await expect(notice).toHaveText(fill(common.containerFacts.customs.done, { status: common.containerFacts.customs.CLEARED }))
@@ -931,7 +947,7 @@ test('cờ hải quan và gỡ cảnh báo (story 3.4 phần B): Điều độ/Q
   // Gỡ cảnh báo: ô lý do mở ngay dưới dòng; gỡ xong cảnh báo biến mất, hết "Bị giữ".
   await alertRow.getByRole('button', { name: common.containerFacts.alert.open, exact: true }).click()
   await expect(reason).toBeFocused()
-  await reason.fill('Đã kiểm lại seal')
+  await fillReason(page, 'Đã kiểm lại seal')
   await alertRow.getByRole('button', { name: common.containerFacts.alert.submit, exact: true }).click()
   await expect(notice).toHaveText(fill(common.containerFacts.alert.done, { kind: common.yardBlock.alertKinds.SEAL_MISMATCH }))
   await expect(first.locator('[data-slot="alert"]')).toHaveCount(0)
@@ -942,7 +958,7 @@ test('cờ hải quan và gỡ cảnh báo (story 3.4 phần B): Điều độ/Q
     `${LIST_PATH}/${latestId}/customs-status`,
     `${LIST_PATH}/${latestId}/alerts/501/resolve`,
   ])
-  expect(posts[0].postDataJSON()).toEqual({ status: 'CLEARED', reason: 'Hải quan đã thông quan' })
+  expect(posts[0].postDataJSON()).toEqual({ status: 'CLEARED', reason: 'Hải quan đã thông quan tờ khai' })
   expect(posts.every((request) => Boolean(request.headers()['idempotency-key']))).toBe(true)
   await context.close()
 

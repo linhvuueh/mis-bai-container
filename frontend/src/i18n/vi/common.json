@@ -37,7 +37,165 @@
   "reasonField": {
     "label": "Lý do",
     "hint": "Lý do ghi vào nhật ký kèm tên người thao tác. Tối đa {{max}} ký tự.",
-    "missing": "Cần lý do để lưu"
+    "missing": "Cần lý do để lưu",
+    "choose": "Chọn lý do",
+    "other": "Khác (nhập tay)",
+    "otherLabel": "Nêu rõ lý do",
+    "presets": {
+      "accountLock": [
+        "Nghỉ việc",
+        "Nghỉ phép dài hạn",
+        "Chuyển công tác",
+        "Mất thẻ nhân viên, chờ cấp lại",
+        "Nghi lộ mật khẩu"
+      ],
+      "accountLockCustomer": [
+        "Doanh nghiệp ngừng làm hàng tại cảng",
+        "Doanh nghiệp yêu cầu khóa",
+        "Thay bằng tài khoản khác",
+        "Nghi lộ mật khẩu"
+      ],
+      "accountUnlock": [
+        "Đi làm lại",
+        "Đã cấp lại thẻ nhân viên",
+        "Đã xác minh lại người dùng",
+        "Khóa nhầm tài khoản"
+      ],
+      "accountUnlockCustomer": [
+        "Doanh nghiệp làm hàng trở lại",
+        "Doanh nghiệp yêu cầu mở lại",
+        "Đã xác minh lại người dùng",
+        "Khóa nhầm tài khoản"
+      ],
+      "shiftRemove": [
+        "Đổi người lái vì nghỉ ốm",
+        "Đổi ca theo yêu cầu của người lái",
+        "Thiết bị hỏng hoặc bảo trì",
+        "Gán nhầm người, thiết bị hoặc ca"
+      ],
+      "rejectExportDrop": [
+        "Số booking không đúng",
+        "Booking đã quá hạn hạ bãi",
+        "Số tờ khai hải quan sai hoặc thiếu",
+        "Chứng từ không khớp container",
+        "Đăng ký trùng giao dịch khác"
+      ],
+      "rejectImportPickup": [
+        "Lệnh giao hàng đã hết hạn",
+        "Số tờ khai hải quan sai hoặc thiếu",
+        "Chứng từ không khớp container",
+        "Đăng ký trùng giao dịch khác"
+      ],
+      "rejectEmptyDrop": [
+        "Lệnh trả rỗng không khớp hãng tàu",
+        "Lệnh trả rỗng đã hết hạn",
+        "Chứng từ không khớp container",
+        "Đăng ký trùng giao dịch khác"
+      ],
+      "rejectEmptyPickup": [
+        "Số booking không đúng",
+        "Lệnh cấp rỗng đã hết hạn",
+        "Chứng từ không khớp container",
+        "Đăng ký trùng giao dịch khác"
+      ],
+      "sealOverride": [
+        "Seal thay ở cảng xếp, có biên bản",
+        "Hải quan cắt seal, đã niêm phong lại",
+        "Khách khai nhầm số seal"
+      ],
+      "customsCleared": [
+        "Hải quan đã thông quan tờ khai",
+        "Đã kiểm hóa xong, hải quan cho giao hàng",
+        "Hải quan đã dỡ lệnh giữ hàng",
+        "Sửa lại cờ nhập sai"
+      ],
+      "customsNotCleared": [
+        "Hải quan giữ hàng để kiểm hóa",
+        "Tờ khai bị hủy hoặc phải khai lại",
+        "Chưa đủ chứng từ hải quan",
+        "Sửa lại cờ nhập sai"
+      ],
+      "alertSeal": [
+        "Seal thay ở cảng xếp, có biên bản",
+        "Hải quan cắt seal, đã niêm phong lại",
+        "Khách khai nhầm số seal",
+        "Đã kiểm lại, khớp chứng từ"
+      ],
+      "alertContainer": [
+        "Đã kiểm lại, khớp chứng từ",
+        "Xe đã đổi đúng container",
+        "Đã sửa lại dữ liệu hồ sơ"
+      ],
+      "alertWeight": [
+        "Đã cân lại, trong giới hạn",
+        "Khách đã rút bớt hàng và cân lại",
+        "Đã sửa lại dữ liệu hồ sơ"
+      ],
+      "alertAttribute": [
+        "Đã kiểm lại, khớp chứng từ",
+        "Khách đã bổ sung chứng từ",
+        "Đã sửa lại dữ liệu hồ sơ"
+      ],
+      "visitClose": [
+        "Xe đã rời cảng, không quay lại",
+        "Khách hủy chuyến lấy hoặc giao hàng",
+        "Mở nhầm lượt xe",
+        "Lượt trùng với lượt khác"
+      ],
+      "orderRetarget": [
+        "Ô cũ đã có container khác",
+        "Ô cũ nằm dưới lối xe",
+        "Ô cũ khó gắp, vướng hàng bên cạnh",
+        "Dồn container gần cẩu bờ",
+        "Để riêng cho khách lấy sớm",
+        "Khu vực ô cũ đang bảo trì"
+      ],
+      "orderReassign": [
+        "Thiết bị cũ đang dồn việc",
+        "Thiết bị cũ hỏng hoặc bảo trì",
+        "Người lái cũ hết ca hoặc nghỉ",
+        "Thiết bị mới ở gần container hơn"
+      ],
+      "orderResume": [
+        "Đã dọn vật cản, RTG làm tiếp được",
+        "Đã xác định đúng vị trí container",
+        "Đã sửa xong thiết bị",
+        "Báo sự cố nhầm"
+      ],
+      "orderCancel": [
+        "Chủ hàng đổi kế hoạch",
+        "Lệnh không còn cần thiết",
+        "Tạo nhầm lệnh",
+        "Thay bằng lệnh khác"
+      ],
+      "planCancel": [
+        "Hãng tàu gửi lại danh sách mới",
+        "Import nhầm file hoặc nhầm chuyến",
+        "Tàu đổi lịch hoặc đổi bến",
+        "Lập lại kế hoạch với phương án khác"
+      ],
+      "vesselCancel": [
+        "Hãng tàu báo tàu bỏ chuyến",
+        "Tàu đổi sang cảng khác",
+        "Tạo nhầm hoặc trùng chuyến",
+        "Thời tiết xấu, tàu không cập cảng"
+      ],
+      "correctionMove": [
+        "Kiểm bãi thấy container nằm ở ô khác",
+        "Lái RTG hạ sai ô",
+        "Nhập nhầm ô lần trước"
+      ],
+      "correctionPlace": [
+        "Kiểm bãi thấy container chưa có trên sơ đồ",
+        "Lệnh hạ bãi chưa được ghi nhận",
+        "Gỡ nhầm container lần trước"
+      ],
+      "correctionRemove": [
+        "Kiểm bãi không thấy container ở ô này",
+        "Container đã rời cảng",
+        "Ghi trùng container ở hai ô"
+      ]
+    }
   },
   "roles": {
     "CUSTOMER": "Khách hàng",
@@ -188,6 +346,12 @@
       "retry": "Thử lại",
       "library": "Chọn ảnh từ thư viện"
     },
+    "file": {
+      "hint": "Chọn ít nhất một ảnh của lượt xe.",
+      "choose": "Chọn ảnh",
+      "chooseMore": "Chọn thêm ảnh",
+      "replace": "Đổi ảnh {{n}}"
+    },
     "uploadError": "Chưa tải được ảnh lên.",
     "tooLarge": "Ảnh lớn hơn {{mb}} MB. Chụp lại hoặc chọn ảnh khác.",
     "retry": "Thử lại",
@@ -254,7 +418,7 @@
       "retry": "Thử lại",
       "override": "Gỡ cảnh báo",
       "overrideFormLabel": "Gỡ cảnh báo sai seal",
-      "overridePlaceholder": "Ví dụ: Seal thay ở cảng xếp hàng, có biên bản của hãng tàu",
+      "overridePlaceholder": "Ví dụ: Seal đứt trên đường, hãng tàu đã niêm phong lại",
       "overrideConfirm": "Xác nhận gỡ cảnh báo",
       "overrideCancel": "Hủy",
       "overridden": "Đã gỡ cảnh báo sai seal, lý do sẽ ghi khi xác nhận gate-in.",
@@ -346,12 +510,6 @@
       "noSlot": "—",
       "rtg": "Lệnh hạ bãi đã tới cabin {{rtg}}",
       "noRtg": "Lệnh hạ bãi đã phát hành, chờ gán RTG",
-    "file": {
-      "hint": "Chọn ít nhất một ảnh của lượt xe.",
-      "choose": "Chọn ảnh",
-      "chooseMore": "Chọn thêm ảnh",
-      "replace": "Đổi ảnh {{n}}"
-    },
       "pickupBlockBayLabel": "Lấy hàng tại",
       "pickupRtg": "Lệnh lấy ra đã tới cabin {{rtg}}",
       "pickupNoRtg": "Lệnh lấy ra {{order}} đã tạo, chờ đảo chuyển/gán RTG",
@@ -741,7 +899,7 @@
         "submitReject": "Gửi từ chối",
         "rejecting": "Đang gửi từ chối…",
         "cancel": "Hủy",
-        "rejectPlaceholder": "Ví dụ: Lệnh giao hàng đã hết hạn"
+        "rejectPlaceholder": "Ví dụ: Container đang nợ phí lưu bãi"
       }
     },
     "decided": {
@@ -1760,7 +1918,7 @@
       "placeEffect": "Container đang chờ vào bãi thì lệnh dỡ tàu hay hạ bãi của nó sẽ bị hủy.",
       "holder": "Lệnh {{code}} đang giữ ô này sẽ tạm dừng, hoặc bị hủy nếu là lệnh đưa chính container này vào bãi.",
       "removeEffect": "Gỡ {{number}} khỏi bãi. Container được ghi là đã rời cảng.",
-      "reasonPlaceholder": "Ví dụ: Kiểm bãi thấy container nằm ở F6-12-3-1",
+      "reasonPlaceholder": "Ví dụ: Theo biên bản kiểm bãi ngày 18/09",
       "needSlot": "Nhập ô mới trước.",
       "needNumber": "Nhập số container trước.",
       "submit": {
@@ -2239,7 +2397,7 @@
       "remove": "Bỏ gán",
       "removeLabel": "Bỏ gán {{line}}",
       "removeQuestion": "Bỏ gán {{line}}? Lái RTG không còn thấy RTG này ở ca đó.",
-      "removePlaceholder": "Ví dụ: Đổi người lái vì nghỉ ốm",
+      "removePlaceholder": "Ví dụ: Người lái đi học nâng bậc",
       "removeSubmit": "Bỏ gán",
       "removing": "Đang bỏ gán…",
       "keep": "Giữ nguyên",
@@ -2756,7 +2914,7 @@
       "resumePanel": {
         "heading": "Tiếp tục lệnh {{code}}",
         "intro": "Dùng khi sự cố Lái RTG báo đã xử lý xong. Lệnh trở lại trạng thái trước khi tạm dừng.",
-        "reasonPlaceholder": "Ví dụ: Đã dọn vật cản, RTG làm tiếp được",
+        "reasonPlaceholder": "Ví dụ: Trời đã tạnh, làm tiếp được",
         "submit": "Tiếp tục lệnh",
         "submitting": "Đang lưu…",
         "done": "Lệnh {{code}} chạy tiếp.",

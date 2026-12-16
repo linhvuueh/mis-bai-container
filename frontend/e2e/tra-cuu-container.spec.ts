@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Page, type Request, type Route } from '@playwright/test'
 
 import { selectGateLane } from './gate-lane.ts'
+import { fillReason, reasonChoice, reasonText } from './reason.ts'
 import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 3.4 phần B: G5 · Container của GATE (/tra-cuu-container, /tra-cuu-container/<số>),
@@ -261,7 +262,8 @@ const alertRows = (page: Page) => result(page).locator('[data-slot="alert"]')
 const openCustoms = (page: Page) => page.getByRole('button', { name: facts.customs.open, exact: true })
 const customsForm = (page: Page) => page.getByRole('form', { name: facts.customs.open })
 const alertForms = (page: Page) => page.locator('[data-slot="alert-form"]')
-const reasonInput = (page: Page) => page.getByLabel(`${common.reasonField.label} ${common.form.required}`, { exact: true })
+const reasonSelect = (page: Page) => reasonChoice(page)
+const reasonInput = (page: Page) => reasonText(page)
 const saveButton = (page: Page) => page.getByRole('button', { name: facts.customs.save, exact: true })
 const blockedNote = (page: Page) => page.locator('[data-slot="facts-blocked"]')
 const notice = (page: Page) => page.locator('[data-slot="facts-notice"]')
@@ -393,14 +395,14 @@ test('đổi cờ: mở khối (không modal), "Đủ" chọn sẵn, cờ hiện
   await expect(customsForm(page)).toBeVisible()
   await expect(radio(page, 'CLEARED')).toBeChecked()
   await expect(radio(page, 'NOT_CLEARED', true)).not.toBeChecked()
-  await expect(reasonInput(page)).toBeFocused()
+  await expect(reasonSelect(page)).toBeFocused()
   await expect(saveButton(page)).toHaveAttribute('aria-disabled', 'true')
   await expect(blockedNote(page)).toHaveText(common.reasonField.missing)
   // Bấm "Lưu" khi chưa có lý do: không gửi.
   await saveButton(page).click({ force: true })
   expect(fake.posts).toHaveLength(0)
 
-  await reasonInput(page).fill('Hải quan đã thông quan tờ khai 305712345610')
+  await fillReason(page, 'Hải quan đã thông quan tờ khai 305712345610')
   await expect(saveButton(page)).not.toHaveAttribute('aria-disabled', 'true')
   await saveButton(page).click()
 
@@ -443,7 +445,7 @@ test('đổi cờ: chọn đúng cờ hiện tại (kể cả khi poll vừa đ�
   const fake = await mockFacts(page, { alerts: [] })
   await page.goto(`/tra-cuu-container/${NUMBER}`)
   await openCustoms(page).click()
-  await reasonInput(page).fill('Đã thông quan')
+  await fillReason(page, 'Đã thông quan')
 
   // Tự chọn cờ hiện tại.
   await radio(page, 'NOT_CLEARED', true).check()
@@ -473,7 +475,7 @@ test('đổi cờ: 422 lý do dưới ô lý do; 422 theo trường khác hiện
   const fake = await mockFacts(page, { alerts: [] })
   await page.goto(`/tra-cuu-container/${NUMBER}`)
   await openCustoms(page).click()
-  await reasonInput(page).fill('Lý do')
+  await fillReason(page, 'Lý do')
 
   // 422 theo trường `reason`: câu dưới ô, ô mang aria-invalid, khối còn mở.
   fake.nextPost.push({ status: 422, json: REASON_TOO_LONG })
@@ -483,7 +485,7 @@ test('đổi cờ: 422 lý do dưới ô lý do; 422 theo trường khác hiện
   await expect(blockError(page)).toHaveCount(0)
 
   // 422 theo trường khác: câu của trường trong khối (không chỉ câu chung).
-  await reasonInput(page).fill('Lý do mới')
+  await fillReason(page, 'Lý do mới')
   await expect(reasonInput(page)).not.toHaveAttribute('aria-invalid', 'true')
   fake.nextPost.push({ status: 422, json: STATUS_INVALID })
   await saveButton(page).click()
@@ -503,7 +505,7 @@ test('đổi cờ: 422 lý do dưới ô lý do; 422 theo trường khác hiện
   expect(retried.postDataJSON()).toEqual(failed.postDataJSON())
 
   // Sửa lý do sau lỗi mạng: lần lưu sau là yêu cầu mới (body mới, key mới), thành công.
-  await reasonInput(page).fill('Hải quan đã thông quan')
+  await fillReason(page, 'Hải quan đã thông quan')
   await expect(blockError(page)).toHaveCount(0)
   await saveButton(page).click()
   await expect(notice(page)).toHaveText(fill(facts.customs.done, { status: facts.customs.CLEARED }))
@@ -538,12 +540,12 @@ test('mỗi lúc một khối: mở gỡ cảnh báo thì khối đổi cờ đ�
   await alertRows(page).first().getByRole('button', { name: facts.alert.open, exact: true }).click()
   await expect(customsForm(page)).toHaveCount(0)
   await expect(alertForms(page)).toHaveCount(1)
-  await expect(reasonInput(page)).toHaveCount(1)
-  await expect(reasonInput(page)).toBeFocused()
+  await expect(reasonSelect(page)).toHaveCount(1)
+  await expect(reasonSelect(page)).toBeFocused()
   // Ngược lại: mở đổi cờ thì khối gỡ đóng.
   await openCustoms(page).click()
   await expect(alertForms(page)).toHaveCount(0)
-  await expect(reasonInput(page)).toHaveCount(1)
+  await expect(reasonSelect(page)).toHaveCount(1)
   await context.close()
 })
 
@@ -565,7 +567,7 @@ test('gỡ cảnh báo: ô lý do mở ngay dưới dòng; người khác vừa 
   // Dòng thứ hai: 409 "đã được gỡ" (API giả bỏ cảnh báo đó, như người khác vừa gỡ).
   const second = alertRows(page).nth(1)
   await second.getByRole('button', { name: facts.alert.open, exact: true }).click()
-  await reasonInput(page).fill('Đã kiểm lại seal tại cổng')
+  await fillReason(page, 'Đã kiểm lại seal tại cổng')
   fake.nextPost.push({
     status: 409,
     json: { code: 'INVALID_TRANSITION', message: ALREADY_RESOLVED, fields: {} },
@@ -588,12 +590,12 @@ test('gỡ cảnh báo: ô lý do mở ngay dưới dòng; người khác vừa 
   await expect(notice(page)).toHaveCount(0)
   const form = row.getByRole('form', { name: fill(facts.alert.formLabel, { kind }) })
   await expect(form).toBeVisible()
-  await expect(reasonInput(page)).toBeFocused()
+  await expect(reasonSelect(page)).toBeFocused()
   const submit = form.getByRole('button', { name: facts.alert.submit, exact: true })
   await expect(submit).toHaveAttribute('aria-disabled', 'true')
   await expect(form.locator('[data-slot="facts-blocked"]')).toHaveText(common.reasonField.missing)
 
-  await reasonInput(page).fill('Đã kiểm lại seal')
+  await fillReason(page, 'Đã kiểm lại seal')
   await submit.click({ force: true })
   await expect(notice(page)).toHaveText(fill(facts.alert.done, { kind }))
   await expect(notice(page)).toHaveAttribute('data-variant', 'success')
@@ -616,7 +618,7 @@ test('tra số khác từ trang kết quả: URL và kết quả đổi sang s�
 
   // Số trước: đổi cờ xong, dải đang hiện.
   await openCustoms(page).click()
-  await reasonInput(page).fill('Đã thông quan')
+  await fillReason(page, 'Đã thông quan')
   await saveButton(page).click()
   await expect(notice(page)).toBeVisible()
 
@@ -634,7 +636,7 @@ test('tra số khác từ trang kết quả: URL và kết quả đổi sang s�
   await expect(resultNumber(page)).toHaveText(DISPLAY)
   await expect(alertForms(page)).toHaveCount(0)
   await expect(customsForm(page)).toHaveCount(0)
-  await expect(reasonInput(page)).toHaveCount(0)
+  await expect(reasonSelect(page)).toHaveCount(0)
   await context.close()
 })
 
@@ -733,7 +735,7 @@ test('máy tính 1280×800: nav-pill "Container" sau "Đã xử lý" đang chọ
   await expect(page.locator('[data-slot="field-action-bar"]')).toHaveCount(0)
   await expect(saveButton(page)).toHaveAttribute('data-size', 'default')
   expect((await saveButton(page).boundingBox())?.height ?? 0).toBeCloseTo(44, 0)
-  await reasonInput(page).fill('Đã thông quan')
+  await fillReason(page, 'Đã thông quan')
   await reasonInput(page).press('Enter')
   await expect(notice(page)).toHaveText(fill(facts.customs.done, { status: facts.customs.CLEARED }))
   await expect(customsSection(page).locator('[data-slot="chip"][data-variant="success"]')).toHaveText(facts.customs.CLEARED)

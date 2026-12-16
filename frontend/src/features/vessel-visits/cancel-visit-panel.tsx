@@ -173,6 +173,7 @@ export function CancelVisitPanel({
         value={panel.reason}
         onChange={panel.changeReason}
         error={panel.reasonError ?? undefined}
+        presets="vesselCancel"
         placeholder={t('vesselVisits.cancel.reasonPlaceholder')}
         readOnly={busy}
         focusOnMount

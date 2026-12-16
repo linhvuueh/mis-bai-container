@@ -398,6 +398,7 @@ function CloseVisitAction({ code }: { code: string }) {
         name="reason"
         value={reason}
         onChange={changeReason}
+        presets="visitClose"
         placeholder={t('truckVisitMonitor.close.placeholder')}
         error={reasonError}
         readOnly={action.pending}

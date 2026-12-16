@@ -416,6 +416,7 @@ function RetargetForm({
         value={reason}
         onChange={changeReason}
         error={reasonError ?? undefined}
+        presets="orderRetarget"
         placeholder={t('retarget.reasonPlaceholder')}
         readOnly={busy}
       />

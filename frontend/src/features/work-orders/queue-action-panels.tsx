@@ -179,6 +179,7 @@ function RetargetForm({ start, heading, ...props }: QueueActionPanelProps & { st
         value={panel.reason}
         onChange={panel.changeReason}
         error={panel.reasonError ?? undefined}
+        presets="orderRetarget"
         placeholder={t('queue.actions.retargetPanel.reasonPlaceholder')}
         readOnly={busy}
       />
@@ -310,6 +311,7 @@ function ReassignPanel(props: QueueActionPanelProps) {
             value={panel.reason}
             onChange={panel.changeReason}
             error={panel.reasonError ?? undefined}
+            presets="orderReassign"
             placeholder={t('queue.actions.reassignPanel.reasonPlaceholder')}
             readOnly={busy}
           />
@@ -380,6 +382,7 @@ function ResumePanel(props: QueueActionPanelProps) {
         value={panel.reason}
         onChange={panel.changeReason}
         error={panel.reasonError ?? undefined}
+        presets="orderResume"
         placeholder={t('queue.actions.resumePanel.reasonPlaceholder')}
         readOnly={busy}
       />
@@ -432,6 +435,7 @@ function CancelPanel(props: QueueActionPanelProps) {
         value={panel.reason}
         onChange={panel.changeReason}
         error={panel.reasonError ?? undefined}
+        presets="orderCancel"
         placeholder={t('queue.actions.cancelPanel.reasonPlaceholder')}
         readOnly={busy}
       />

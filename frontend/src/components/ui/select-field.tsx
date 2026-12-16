@@ -14,6 +14,8 @@ import { cn } from '@/lib/utils'
 
 type SelectFieldProps = Omit<ComponentProps<'select'>, 'size'> & {
   label: string
+  /** `default` cao 44px, nhãn `label`; `field` cao 48px, nhãn và dòng lỗi, gợi ý 15px (hiện trường). */
+  size?: 'default' | 'field'
   /** Thông điệp lỗi của riêng ô này; có thì ô mang aria-invalid. */
   error?: string
   /** id khác cần đọc kèm, ví dụ thông điệp chung của form. */
@@ -30,6 +32,7 @@ const KEYS_ALLOWED_WHEN_DISABLED = new Set(['Tab', 'Escape'])
 
 function SelectField({
   label,
+  size = 'default',
   error,
   describedBy,
   hint,
@@ -48,13 +51,15 @@ function SelectField({
   const errorId = `${selectId}-loi`
   const hintId = `${selectId}-goi-y`
   const blocked = props['aria-disabled'] === true || props['aria-disabled'] === 'true'
+  const isField = size === 'field'
+  const messageClass = isField ? 'label-field' : 'body-sm'
   const describedByIds = [describedBy, error ? errorId : undefined, hint ? hintId : undefined]
     .filter(Boolean)
     .join(' ')
 
   return (
     <div className={cn('flex min-w-0 flex-col', className)}>
-      <label htmlFor={selectId} className="label mb-2 text-slate">
+      <label htmlFor={selectId} className={cn('mb-2 text-slate', isField ? 'label-field' : 'label')}>
         {label}
         {required && <span className="font-normal text-muted-foreground"> {t('form.required')}</span>}
       </label>
@@ -82,7 +87,8 @@ function SelectField({
             onMouseDown?.(event)
           }}
           className={cn(
-            'body block h-11 w-full min-w-0 cursor-pointer appearance-none rounded-md border border-input bg-card pr-10 pl-3 text-foreground',
+            'body block w-full min-w-0 cursor-pointer appearance-none rounded-md border border-input bg-card pr-10 pl-3 text-foreground',
+            isField ? 'h-12' : 'h-11',
             'transition-[border-color] duration-(--m-out) ease-control hover:border-ink hover:duration-(--m-in) motion-reduce:transition-none',
             // Viền lỗi 2px: bớt 1px đệm để chữ không xê dịch.
             'aria-invalid:border-2 aria-invalid:border-destructive aria-invalid:pl-[11px] aria-invalid:hover:border-destructive',
@@ -101,13 +107,13 @@ function SelectField({
         />
       </div>
       {error && (
-        <p id={errorId} className="body-sm mt-2 flex items-start gap-2 font-medium text-destructive">
+        <p id={errorId} className={cn(messageClass, 'mt-2 flex items-start gap-2 font-medium text-destructive')}>
           <OctagonX aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{error}</span>
         </p>
       )}
       {hint && (
-        <div id={hintId} className="body-sm mt-2 text-pretty text-slate">
+        <div id={hintId} className={cn(messageClass, 'mt-2 text-pretty text-slate')}>
           {hint}
         </div>
       )}

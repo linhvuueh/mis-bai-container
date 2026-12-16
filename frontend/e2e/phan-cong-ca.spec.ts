@@ -5,6 +5,7 @@ import { expect, test, type Browser, type BrowserContext, type Page, type Reques
 
 import { addDays, currentShift } from '../src/features/cabin/shift-label.ts'
 import { ACQUIRE_TIMEOUT_MS, acquireLock, RTG_SHIFT_LOCK } from './locks.ts'
+import { fillReason, reasonChoice } from './reason.ts'
 
 // I/O Matrix story 4.1 phần B: D11 · khung "Gán RTG theo ca" (gán, xem, bỏ gán) và cabin R1 ban đầu
 // (header "RTG · block · ca", ba trạng thái, tự cập nhật ≤ 5 giây), nhãn S3 của nhật ký phân công.
@@ -203,8 +204,7 @@ const shiftRadio = (page: Page, shift: 'DAY' | 'NIGHT') =>
 const submit = (page: Page) => panel(page).getByRole('button', { name: sh.submit, exact: true })
 const notice = (page: Page) => panel(page).locator('[data-slot=shift-assignment-notice]')
 const assignmentRows = (page: Page) => panel(page).locator('[data-slot=shift-assignment]')
-const reasonInput = (page: Page) =>
-  panel(page).getByLabel(`${common.reasonField.label} ${common.form.required}`, { exact: true })
+const reasonSelect = (page: Page) => reasonChoice(panel(page))
 const headerTitle = (page: Page) => page.getByRole('banner').locator('[data-slot=field-header-title]')
 const cabinMain = (page: Page) => page.getByRole('main')
 const liveRegion = (page: Page) => page.locator('[data-slot=cabin-announcement]')
@@ -347,13 +347,13 @@ test('luồng chính: Điều độ gán e2e-rtg vào ca hiện tại → Lái R
   // Bỏ gán: ô lý do ngay tại dòng; chưa có lý do thì nút xác nhận aria-disabled kèm "Cần lý do để lưu".
   const row = assignmentRows(admin.page).filter({ hasText: line })
   await row.getByRole('button', { name: fill(sh.removeLabel, { line }), exact: true }).click()
-  await expect(reasonInput(admin.page)).toBeFocused()
+  await expect(reasonSelect(admin.page)).toBeFocused()
   const confirm = row.locator('form').getByRole('button', { name: sh.removeSubmit, exact: true })
   await expect(confirm).toHaveAttribute('aria-disabled', 'true')
   await expect(row.getByText(common.reasonField.missing, { exact: true })).toBeVisible()
   await expect(confirm).toHaveAttribute('aria-describedby', /.+/)
   const reason = 'Đổi người lái vì nghỉ ốm'
-  await reasonInput(admin.page).fill(reason)
+  await fillReason(panel(admin.page), reason)
   await expect(confirm).not.toHaveAttribute('aria-disabled', 'true')
   const removal = admin.page.waitForRequest(
     (sent) => sent.method() === 'POST' && new URL(sent.url()).pathname === `/api/shift-assignments/${created!.id}/remove`,
@@ -595,20 +595,20 @@ test('bỏ gán gặp 404 hoặc 409: câu của máy chủ trong alert của da
   // 404.
   let before = reads.list
   await removeButton(gone).click()
-  await reasonInput(page).fill('Đổi người lái')
+  await fillReason(panel(page), 'Đổi người lái')
   await assignmentRows(page).filter({ hasText: lineOf(gone) }).locator('form [type=submit]').click()
   await expect(listAlert).toHaveText(NOT_FOUND)
-  await expect(reasonInput(page)).toHaveCount(0)
+  await expect(reasonSelect(page)).toHaveCount(0)
   await expect(assignmentRows(page).filter({ hasText: lineOf(gone) })).toHaveCount(0)
   expect(reads.list).toBeGreaterThan(before)
 
   // 409.
   before = reads.list
   await removeButton(ending).click()
-  await reasonInput(page).fill('Đổi người lái')
+  await fillReason(panel(page), 'Đổi người lái')
   await assignmentRows(page).filter({ hasText: lineOf(ending) }).locator('form [type=submit]').click()
   await expect(listAlert).toHaveText(ENDED)
-  await expect(reasonInput(page)).toHaveCount(0)
+  await expect(reasonSelect(page)).toHaveCount(0)
   await expect(removeButton(ending)).toHaveCount(0)
   await expect(assignmentRows(page).filter({ hasText: lineOf(ending) })).toHaveCount(1)
   expect(reads.list).toBeGreaterThan(before)
@@ -679,7 +679,7 @@ test('"Thử lại" gửi lại cùng Idempotency-Key và cùng thân (gán, b�
   // Bỏ gán gặp 5xx: "Thử lại" ở dòng gửi cùng key, cùng lý do.
   const first = assignmentRows(page).first()
   await first.getByRole('button', { name: new RegExp(`^${sh.removeSubmit} `) }).click()
-  await reasonInput(page).fill('Đổi người lái')
+  await fillReason(panel(page), 'Đổi người lái')
   await first.locator('form [type=submit]').click()
   const rowAlert = first.getByRole('alert')
   await expect(rowAlert).toContainText(common.errors.server)
@@ -694,10 +694,10 @@ test('"Thử lại" gửi lại cùng Idempotency-Key và cùng thân (gán, b�
   removePlan.push('abort', 204)
   const last = assignmentRows(page).first()
   await last.getByRole('button', { name: new RegExp(`^${sh.removeSubmit} `) }).click()
-  await reasonInput(page).fill('Nghỉ ốm')
+  await fillReason(panel(page), 'Nghỉ ốm')
   await last.locator('form [type=submit]').click()
   await expect(last.getByRole('alert').getByRole('button', { name: sh.retry, exact: true })).toBeVisible()
-  await reasonInput(page).fill('Nghỉ ốm cả ca')
+  await fillReason(panel(page), 'Nghỉ ốm cả ca')
   await expect(last.getByRole('alert')).toHaveCount(0)
   await last.locator('form [type=submit]').click()
   await expect(assignmentRows(page)).toHaveCount(0)

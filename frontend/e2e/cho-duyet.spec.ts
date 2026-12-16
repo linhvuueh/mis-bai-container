@@ -5,6 +5,7 @@ import { expect, test, type Browser, type BrowserContext, type Page, type Reques
 
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
+import { fillReason, reasonChoice, reasonText } from './reason.ts'
 import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 3.2 phần B: G1 · Chờ duyệt (/cho-duyet) và hồ sơ (/cho-duyet/<id>) của GATE trên
@@ -273,7 +274,8 @@ const approveButton = (page: Page) => page.getByRole('button', { name: detailTex
 const rejectButton = (page: Page) => page.getByRole('button', { name: detailText.reject, exact: true })
 const submitReject = (page: Page) => page.getByRole('button', { name: detailText.submitReject, exact: true })
 const cancelButton = (page: Page) => page.getByRole('button', { name: detailText.cancel, exact: true })
-const reasonInput = (page: Page) => page.locator('#g1-ly-do')
+const reasonSelect = (page: Page) => reasonChoice(page)
+const reasonInput = (page: Page) => reasonText(page)
 const bar = (page: Page) => page.locator('[data-slot=field-action-bar]')
 const decisionBanner = (page: Page) => page.locator('[data-slot=banner][data-decision]')
 const processedBanner = (page: Page) => page.locator('[data-slot=banner][data-processed]')
@@ -510,27 +512,27 @@ test('API thật: "Từ chối" mở ô lý do trong trang (focus), chưa có l�
 
   await rejectButton(page).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(reasonInput(page)).toBeFocused()
+  await expect(reasonSelect(page)).toBeFocused()
   await expect(page.getByLabel(`${common.reasonField.label} ${common.form.required}`, { exact: true })).toBeVisible()
   await expect(approveButton(page)).toHaveCount(0)
   await expect(submitReject(page)).toHaveAttribute('aria-disabled', 'true')
   await expect(page.getByText(common.reasonField.missing, { exact: true })).toBeVisible()
   await expect(submitReject(page)).toHaveAccessibleDescription(common.reasonField.missing)
   await submitReject(page).click({ force: true })
-  await reasonInput(page).fill('   ')
+  await fillReason(page, '   ')
   await reasonInput(page).press('Enter')
   await page.waitForTimeout(1_000)
   expect(decisions).toHaveLength(0)
 
   // "Hủy": về "Duyệt" / "Từ chối", focus về "Từ chối".
   await cancelButton(page).click()
-  await expect(reasonInput(page)).toHaveCount(0)
+  await expect(reasonSelect(page)).toHaveCount(0)
   await expect(rejectButton(page)).toBeFocused()
   await expect(approveButton(page)).toBeVisible()
 
   const reason = 'Lệnh trả rỗng không khớp hãng tàu'
   await rejectButton(page).click()
-  await reasonInput(page).fill(reason)
+  await fillReason(page, reason)
   await expect(submitReject(page)).not.toHaveAttribute('aria-disabled', 'true')
   await expect(page.getByText(common.reasonField.missing, { exact: true })).toHaveCount(0)
   await submitReject(page).click()
@@ -612,9 +614,9 @@ test('từ chối: 422 của máy chủ hiện dưới ô lý do; lỗi mạng k
   await page.goto('/cho-duyet/990310')
 
   await rejectButton(page).click()
-  await reasonInput(page).fill('Sai số chứng từ')
+  await fillReason(page, 'Sai số chứng từ')
   await submitReject(page).click()
-  await expect(page.locator('#g1-ly-do-loi')).toHaveText(REASON_REQUIRED.fields.reason[0])
+  await expect(page.locator('#g1-ly-do-khac-loi')).toHaveText(REASON_REQUIRED.fields.reason[0])
   await expect(reasonInput(page)).toHaveAttribute('aria-invalid', 'true')
   await cancelButton(page).click()
 
@@ -656,13 +658,13 @@ test('từ chối: lỗi mạng rồi sửa lý do thì lần gửi sau là yêu
   await page.goto('/cho-duyet/990311')
 
   await rejectButton(page).click()
-  await reasonInput(page).fill('Sai số lệnh')
+  await fillReason(page, 'Sai số lệnh')
   await submitReject(page).click()
   const alert = page.locator('#g1-loi')
   await expect(alert.getByRole('button', { name: gt.retry, exact: true })).toBeVisible()
 
   // Sửa lý do: bỏ "Thử lại" (lý do cũ), lần gửi sau mang key mới và lý do mới.
-  await reasonInput(page).fill('Sai số lệnh trả rỗng')
+  await fillReason(page, 'Sai số lệnh trả rỗng')
   await expect(alert).toHaveCount(0)
   await submitReject(page).click()
   await expect(page).toHaveURL(LIST_URL)
@@ -811,12 +813,14 @@ test('bố cục ở 320, 360×800, 390×844 và xoay ngang 844×390: không cu�
 
     // Ô lý do: vẫn không cuộn ngang, nút "Gửi từ chối" và "Hủy" chạm được.
     await rejectButton(page).click()
-    await expect(reasonInput(page)).toBeFocused()
+    await expect(reasonSelect(page)).toBeFocused()
     expect(await horizontalOverflow(page), `cuộn ngang khi mở ô lý do, ${label}`).toBe(0)
     expect((await submitReject(page).boundingBox())!.height).toBeGreaterThanOrEqual(56)
     expect((await cancelButton(page).boundingBox())!.height).toBeGreaterThanOrEqual(48)
-    const reasonText = await smallestText(page)
-    expect(reasonText.size, `chữ nhỏ nhất khi mở ô lý do, ${label}: "${reasonText.text}"`).toBeGreaterThanOrEqual(15)
+    // "Khác": ô chữ hiện thêm dưới danh sách, khối cao nhất.
+    await fillReason(page, 'Seal không khớp hồ sơ')
+    const smallest = await smallestText(page)
+    expect(smallest.size, `chữ nhỏ nhất khi mở ô lý do, ${label}: "${smallest.text}"`).toBeGreaterThanOrEqual(15)
     if (!landscape) {
       // Thanh đáy cao lên khi mở ô lý do rồi trang mới cuộn lại theo (scroll-padding-bottom): chờ ổn định.
       // Sai số dưới 1px do làm tròn vị trí (chữ 15px, line-height lẻ).
@@ -1031,27 +1035,29 @@ test('máy tính: "Từ chối" mở ô lý do trong trang (focus), "Gửi từ 
 
   await rejectButton(page).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(reasonInput(page)).toBeFocused()
+  await expect(reasonSelect(page)).toBeFocused()
   // Ô lý do cỡ mặc định (44px); hàng nút đổi sang "Gửi từ chối" (chính) và "Hủy" (phụ).
-  expect((await reasonInput(page).boundingBox())!.height).toBe(44)
+  expect((await reasonSelect(page).boundingBox())!.height).toBe(44)
   await expect(dossierActions(page).getByRole('button')).toHaveText([detailText.submitReject, detailText.cancel])
   await expect(submitReject(page)).toHaveAttribute('aria-disabled', 'true')
   await expect(submitReject(page)).toHaveAccessibleDescription(common.reasonField.missing)
   await expect(dossierActions(page).getByText(common.reasonField.missing, { exact: true })).toBeVisible()
   await expectDesktopFrame(page, 'ô lý do')
   await submitReject(page).click({ force: true })
+  // Chọn "Khác" mà chưa gõ gì: Enter trong ô chữ cũng không gửi.
+  await fillReason(page, '')
   await reasonInput(page).press('Enter')
   await page.waitForTimeout(500)
   expect(decisions).toHaveLength(0)
 
-  await reasonInput(page).fill('Sai số chứng từ')
+  await fillReason(page, 'Sai số chứng từ')
   await expect(submitReject(page)).not.toHaveAttribute('aria-disabled', 'true')
   await submitReject(page).click()
-  await expect(page.locator('#g1-ly-do-loi')).toHaveText(REASON_REQUIRED.fields.reason[0])
+  await expect(page.locator('#g1-ly-do-khac-loi')).toHaveText(REASON_REQUIRED.fields.reason[0])
   await expect(reasonInput(page)).toHaveAttribute('aria-invalid', 'true')
 
   await cancelButton(page).click()
-  await expect(reasonInput(page)).toHaveCount(0)
+  await expect(reasonSelect(page)).toHaveCount(0)
   await expect(rejectButton(page)).toBeFocused()
 
   await approveButton(page).click()
@@ -1104,7 +1110,7 @@ test('đổi cỡ: đang gõ lý do ở hồ sơ 1280px, thu cửa sổ xuống 
   await page.goto('/cho-duyet/990322')
   await rejectButton(page).click()
   const reason = 'Lệnh trả rỗng không khớp hãng tàu'
-  await reasonInput(page).fill(reason)
+  await fillReason(page, reason)
   await expect(mainNav(page)).toBeVisible()
 
   await expect(reasonInput(page)).toBeFocused()

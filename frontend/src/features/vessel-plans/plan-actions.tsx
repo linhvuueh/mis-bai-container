@@ -264,6 +264,7 @@ function EditRowForm({
         value={reason}
         onChange={panel.changeReason}
         error={panel.reasonError ?? undefined}
+        presets="orderRetarget"
         placeholder={t('vesselPlans.actions.retarget.reasonPlaceholder')}
         readOnly={busy}
       />
@@ -538,6 +539,7 @@ export function CancelPlanPanel({
         value={panel.reason}
         onChange={panel.changeReason}
         error={panel.reasonError ?? undefined}
+        presets="planCancel"
         placeholder={t('vesselPlans.actions.cancel.reasonPlaceholder')}
         readOnly={busy}
         focusOnMount

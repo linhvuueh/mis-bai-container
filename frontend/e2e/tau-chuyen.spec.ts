@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page, type Request } from '@playwright/test'
 
 import { selectGateLane } from './gate-lane.ts'
+import { fillReason, reasonChoice } from './reason.ts'
 import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 2.3 phần B: D4 · Tàu/chuyến (/quan-tri/tau-chuyen), trang thêm
@@ -1397,7 +1398,7 @@ test.describe('Hủy chuyến', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0)
     // Chuyến chưa có kế hoạch, lệnh hay container: câu hỏi ngắn (không nêu các số 0).
     await expect(panel.getByRole('heading')).toHaveText(fill(cancel.questionEmpty, { code: visitCode }))
-    const reason = panel.getByRole('textbox')
+    const reason = reasonChoice(panel)
     await expect(reason).toBeFocused()
     const submit = panel.getByRole('button', { name: cancel.submit, exact: true })
     await expect(submit).toHaveAttribute('aria-disabled', 'true')
@@ -1414,7 +1415,7 @@ test.describe('Hủy chuyến', () => {
     await submit.click({ force: true })
     expect(posts).toEqual([])
 
-    await reason.fill('  Hãng tàu báo tàu bỏ chuyến  ')
+    await fillReason(panel, '  Hãng tàu báo tàu bỏ chuyến  ')
     await expect(submit).not.toHaveAttribute('aria-disabled', 'true')
     await submit.click()
     await expect(toast(page, fill(cancel.done, { code: visitCode }))).toBeVisible()
@@ -1479,7 +1480,7 @@ test.describe('Hủy chuyến', () => {
     await expect(panel.getByText(fill(cancel.keptContainers, { count: 2 }), { exact: true })).toBeVisible()
     const blocked = fill(cancel.blocked, { count: 1 })
     const submit = panel.getByRole('button', { name: cancel.submit, exact: true })
-    await panel.getByRole('textbox').fill('Tàu bỏ chuyến')
+    await fillReason(panel, 'Tàu bỏ chuyến')
     await expect(panel.getByText(blocked, { exact: true })).toBeVisible()
     await expect(submit).toHaveAttribute('aria-disabled', 'true')
 
@@ -1489,7 +1490,7 @@ test.describe('Hủy chuyến', () => {
     await expect(panel).toHaveCount(0)
     await expect(openButton(page, visitCode)).toBeFocused()
     await openButton(page, visitCode).click()
-    await panel.getByRole('textbox').fill('Tàu bỏ chuyến')
+    await fillReason(panel, 'Tàu bỏ chuyến')
     const reads = impactReads
     await panel.getByRole('button', { name: cancel.submit, exact: true }).click()
     await expect(panel.getByRole('alert')).toContainText(STALE_MESSAGE)

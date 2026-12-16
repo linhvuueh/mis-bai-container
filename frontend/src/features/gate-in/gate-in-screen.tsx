@@ -1325,6 +1325,7 @@ function OverrideForm({ value, onChange, onConfirm, onCancel, field }: OverrideF
         size="field"
         value={value}
         onChange={onChange}
+        presets="sealOverride"
         placeholder={t('gateIn.mismatch.overridePlaceholder')}
         focusOnMount
       />

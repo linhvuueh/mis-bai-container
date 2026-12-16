@@ -667,6 +667,7 @@ function RemoveStep({ id, item, line, onCancelRemove, onRemoved, onGone, onSignI
         name="reason"
         value={reason}
         onChange={handleReasonChange}
+        presets="shiftRemove"
         placeholder={t('accounts.shift.removePlaceholder')}
         error={reasonError}
         focusOnMount

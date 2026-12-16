@@ -5,6 +5,7 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 
 import { selectGateLane } from './gate-lane.ts'
 import { loginPath } from './login-path.ts'
+import { fillReason } from './reason.ts'
 
 // I/O Matrix story 2.7 phần B: D1 · Tổng quan bãi (/bai) và khung trang block (/bai/<mã>); story 4.7
 // phần C: cột "Cần xử lý" (GET /api/work-orders/attention giả, cuối file); story 5.5 phần B: hai nhóm
@@ -1536,7 +1537,7 @@ test('Cần xử lý (Điều độ): nhóm "Ở làn cổng" (NO_FEASIBLE_SLOT,
   await expect(hc.getByRole('link', { name: yo.attention.openContainer })).toHaveAttribute('href', '/container/MSCU1234566')
 
   await seal.getByRole('button', { name: common.containerFacts.alert.open, exact: true }).click()
-  await seal.getByRole('textbox').fill('Đã kiểm lại seal tại cổng, khớp biên bản.')
+  await fillReason(seal, 'Đã kiểm lại seal tại cổng, khớp biên bản.')
   await seal.getByRole('button', { name: common.containerFacts.alert.submit, exact: true }).click()
   await expect(page.locator('[data-slot="facts-notice"]')).toHaveText(fill(common.containerFacts.alert.done, { kind: 'Sai seal' }))
   await expect(alertCards(page)).toHaveCount(1, { timeout: 1_000 })

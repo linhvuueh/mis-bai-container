@@ -13,7 +13,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { InputField } from '@/components/ui/input-field'
 import { RadioGroup } from '@/components/ui/radio-group'
-import { ReasonField, ReasonMissingNote } from '@/components/ui/reason-field'
+import { ReasonField, ReasonMissingNote, type ReasonPresets } from '@/components/ui/reason-field'
 import { useToast } from '@/components/ui/toast'
 import {
   correctionBlock,
@@ -55,6 +55,13 @@ import { cn } from '@/lib/utils'
 //   gửi lại cùng key; sửa dữ liệu thì lần gửi sau là yêu cầu mới. 401: về đăng nhập.
 //
 // Luật (kiểu theo ô, body, toast, nhánh lỗi) ở correction-rules.ts. Client không tự tính HC.
+
+/** Bộ lý do có sẵn theo loại đính chính. */
+const REASON_PRESETS = {
+  MOVE: 'correctionMove',
+  PLACE: 'correctionPlace',
+  REMOVE: 'correctionRemove',
+} as const satisfies Record<CorrectionKind, ReasonPresets>
 
 /** Khối đóng vì: người dùng hủy, đã lưu, hay vị trí đã đổi (câu của máy chủ, D2 đọc lại). */
 export type CorrectionClose = { kind: 'cancel' } | { kind: 'done' } | { kind: 'gone'; message: string }
@@ -290,6 +297,7 @@ export function CorrectionPanel({ cell, onClose }: { cell: CorrectionCell; onClo
         value={input.reason}
         onChange={(value) => change('reason', value)}
         error={fieldErrors.reason}
+        presets={REASON_PRESETS[kind]}
         placeholder={t('yardBlock.correction.reasonPlaceholder')}
         readOnly={busy}
       />

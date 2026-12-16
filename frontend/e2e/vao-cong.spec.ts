@@ -6,6 +6,7 @@ import { expect, test, type Browser, type BrowserContext, type FileChooser, type
 import type { GateInStatusOut, GatePhotoOut, LaneAttemptOut, TruckVisitOut } from '../src/client/types.gen.ts'
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
+import { fillReason } from './reason.ts'
 import { loginPath } from './login-path.ts'
 
 // I/O Matrix story 5.4 phần B: G2 · Vào cổng (/vao-cong) và G3 (trạng thái cuối của cùng route) của GATE
@@ -53,8 +54,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     fromLibrary: string
     tooLarge: string
     camera: { library: string; unavailable: string }
-  }
     file: { choose: string; chooseMore: string; replace: string }
+  }
   gateIn: {
     stepsLabel: string
     steps: LabelMap & { position: string }
@@ -417,9 +418,9 @@ interface GateMock {
   status: () => GateInStatusOut
   /** Sửa `gate_photo_max_bytes` của GET /api/meta (null: giữ của máy chủ). */
   maxBytes: number | null
-  /** Danh sách "Xe đang chờ" trả cho GET …/lane-attempts/waiting. */
   /** Số lần GET /api/meta đã sửa và trả xong. */
   metaServed: number
+  /** Danh sách "Xe đang chờ" trả cho GET …/lane-attempts/waiting. */
   waiting: LaneAttemptOut[]
   /** Các lần POST "Cho xe chờ" và cách trả lời (theo thứ tự lần gọi). */
   holds: Request[]
@@ -446,8 +447,8 @@ async function mockGate(page: Page, init: Partial<GateMock> = {}): Promise<GateM
     onConfirm: (route) => route.fulfill({ json: statusJson({}) }),
     status: () => PLACED_MIP,
     maxBytes: null,
-    waiting: [],
     metaServed: 0,
+    waiting: [],
     holds: [],
     onHold: (route) => route.fulfill({ json: { outcome: 'HELD_AT_LANE', kind: 'SEAL_MISMATCH', lane_attempt_id: 801, alert_id: 901 } }),
     dismisses: [],
@@ -487,8 +488,8 @@ async function mockGate(page: Page, init: Partial<GateMock> = {}): Promise<GateM
         const response = await route.fetch()
         const json = (await response.json()) as Record<string, unknown>
         await route.fulfill({ response, json: { ...json, gate_photo_max_bytes: mock.maxBytes } })
-      } catch {
         mock.metaServed += 1
+      } catch {
         // Yêu cầu đã bị hủy.
       }
     },
@@ -686,7 +687,6 @@ test('Ảnh: camera bị từ chối thì "Chọn ảnh từ thư viện" mở �
   await context.close()
 })
 
-test('Ảnh: file lớn hơn gate_photo_max_bytes báo lỗi ngay, không gửi', async ({ browser }) => {
 test('máy tính 1280×800: làm trọn 4 bước ngay trong khung top bar; ảnh chọn từ máy ghi nguồn LIBRARY, không có dải camera', async ({
   browser,
 }) => {
@@ -706,10 +706,11 @@ test('máy tính 1280×800: làm trọn 4 bước ngay trong khung top bar; ản
   await context.close()
 })
 
+test('Ảnh: file lớn hơn gate_photo_max_bytes báo lỗi ngay, không gửi', async ({ browser }) => {
   const { context, page, mock } = await openAtPhotos(browser, { maxBytes: 1_000 })
-  await chooseThrough(page, photosText.capture, { name: 'lon.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(5_000, 1) })
   // Trang biết giới hạn rồi mới chọn file (trước đó thì máy chủ là bên từ chối).
   await expect.poll(() => mock.metaServed).toBeGreaterThan(0)
+  await chooseThrough(page, photosText.capture, { name: 'lon.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(5_000, 1) })
   const error = page.locator('[data-slot=photo-error]')
   await expect(error).toHaveAttribute('role', 'alert')
   await expect(error).toContainText(photosText.tooLarge.split('{{')[0].trim())
@@ -1141,7 +1142,7 @@ test('sai seal: "hồ sơ ghi …" + chip "Sai seal"; "Gỡ cảnh báo" cần l
   await confirmOverride.click({ force: true })
   await expect(form).toBeVisible()
 
-  await form.getByRole('textbox').fill('Seal thay ở cảng xếp hàng')
+  await fillReason(form, 'Seal thay ở cảng xếp hàng')
   await confirmOverride.click()
   await expect(form).toHaveCount(0)
   await expect(page.locator('[data-slot=seal-overridden]')).toHaveText(gi.mismatch.overridden)
@@ -1165,7 +1166,7 @@ test('sai seal đã gỡ cảnh báo rồi sửa ô seal: bỏ lý do đã lưu,
   await lookUp(page, MOCK_CODE)
   await checkWith(page, { container: MOCK_CONTAINER, prefix: 'VN', digits: '99999' })
   await mismatchBanner(page).getByRole('button', { name: gi.mismatch.override, exact: true }).click()
-  await page.locator('[data-slot=seal-override-form]').getByRole('textbox').fill('Có biên bản')
+  await fillReason(page.locator('[data-slot=seal-override-form]'), 'Có biên bản')
   await button(page, gi.mismatch.overrideConfirm).click()
   await expect(page.locator('[data-slot=seal-overridden]')).toBeVisible()
 
