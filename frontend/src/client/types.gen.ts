@@ -2376,6 +2376,12 @@ export type GateInConfirmIn = {
      */
     plate_no: string;
     /**
+     * Plate Override Reason
+     *
+     * Lý do cho qua khi không ảnh nào trong `photo_ids` cho thấy biển số đã nhập; vào nhật ký. Không gửi: 409 PLATE_NOT_VERIFIED. Ảnh khớp, hoặc bộ đọc biển số không chạy: bỏ qua. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự, hoặc có biển số xe: 422 VALIDATION_ERROR (đều ở `plate_override_reason`).
+     */
+    plate_override_reason?: string | null;
+    /**
      * Seal No
      *
      * Hạ hàng: seal đọc ở cổng, so sau khi bỏ khoảng trắng và viết hoa. Giao dịch không có seal thì để trống. Lệch: 409 GATE_IN_MISMATCH, `fields.seal_no`. Lấy hàng: bỏ qua.
@@ -2509,6 +2515,12 @@ export type GateOutConfirmIn = {
      * Biển số xe: bỏ khoảng trắng thừa, viết hoa, 1-15 ký tự. Khác biển số lúc gate-in: 409 GATE_OUT_MISMATCH, `fields.plate_no`.
      */
     plate_no: string;
+    /**
+     * Plate Override Reason
+     *
+     * Lý do cho qua khi không ảnh nào trong `photo_ids` cho thấy biển số đã nhập; vào nhật ký. Không gửi: 409 PLATE_NOT_VERIFIED. Ảnh khớp, hoặc bộ đọc biển số không chạy: bỏ qua. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự, hoặc có biển số xe: 422 VALIDATION_ERROR (đều ở `plate_override_reason`).
+     */
+    plate_override_reason?: string | null;
     /**
      * Seal No
      *
@@ -2747,6 +2759,44 @@ export type GatePhotoOut = {
      * Chiều rộng sau khi mã hóa lại (px).
      */
     width: number;
+};
+
+/**
+ * GatePlateCheckIn
+ *
+ * So biển số trên các ảnh của lượt với biển số đã nhập (bước Ảnh).
+ */
+export type GatePlateCheckIn = {
+    /**
+     * Photo Ids
+     *
+     * Id các ảnh đã tải lên của chính lượt này. Rỗng hoặc có id của lượt khác: 422 PHOTO_REQUIRED.
+     */
+    photo_ids: Array<number>;
+    /**
+     * Plate No
+     *
+     * Biển số đã nhập ở bước Đối chiếu. Sai dạng: 422 VALIDATION_ERROR.
+     */
+    plate_no: string;
+};
+
+/**
+ * GatePlateCheckOut
+ *
+ * Kết quả so biển số. Một ảnh khớp là đủ.
+ */
+export type GatePlateCheckOut = {
+    /**
+     * Message
+     *
+     * Câu báo khi MISMATCH, NOT_FOUND; còn lại null.
+     */
+    message: string | null;
+    /**
+     * MATCH (có ảnh cho thấy đúng biển số đã nhập), MISMATCH (đọc rõ ra biển khác), NOT_FOUND (không thấy biển số, hoặc không đọc rõ), UNAVAILABLE (bộ đọc tắt hoặc hỏng: không chặn xác nhận).
+     */
+    status: PlateCheckStatus;
 };
 
 /**
@@ -4304,6 +4354,13 @@ export type PlanRecomputeIn = {
  * Trạng thái kế hoạch tàu (bảng VesselPlan của spine).
  */
 export type PlanStatus = 'COMPUTING' | 'PENDING_APPROVAL' | 'APPROVED' | 'CANCELLED' | 'SUPERSEDED';
+
+/**
+ * PlateCheckStatus
+ *
+ * Kết quả so biển số trên ảnh với biển số đã nhập.
+ */
+export type PlateCheckStatus = 'MATCH' | 'MISMATCH' | 'NOT_FOUND' | 'UNAVAILABLE';
 
 /**
  * PositionOut
@@ -8516,6 +8573,27 @@ export type UploadGatePhotoResponses = {
 };
 
 export type UploadGatePhotoResponse = UploadGatePhotoResponses[keyof UploadGatePhotoResponses];
+
+export type CheckGatePlateData = {
+    body: GatePlateCheckIn;
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/gate/truck-visits/{code}/plate-check';
+};
+
+export type CheckGatePlateResponses = {
+    /**
+     * OK
+     */
+    200: GatePlateCheckOut;
+};
+
+export type CheckGatePlateResponse = CheckGatePlateResponses[keyof CheckGatePlateResponses];
 
 export type GetHealthData = {
     body?: never;

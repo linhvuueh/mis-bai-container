@@ -28,6 +28,7 @@ from typing import Any
 from mis.containers.rules.iso6346 import normalize_number
 from mis.gate.rules import gate_in as gate_in_rules
 from mis.gate.rules.gate_in import LaneAttemptKind
+from mis.gate.rules.plates import PlateCheckStatus
 from mis.gate.rules.transaction import PICKUP_KINDS
 from mis.gate.rules.transaction import VIETNAM
 from mis.gate.rules.transaction import TransactionKind
@@ -278,6 +279,7 @@ def confirm_audit(  # noqa: PLR0913 (đủ các phần của một bản ghi, g�
     lane: str,
     photo_ids: list[int],
     order_id: int | None,
+    photo_check: PlateCheckStatus,
 ) -> dict[str, Any]:
     """`after` của nhật ký `GATE_OUT_CONFIRM`: trạng thái sau xác nhận, loại giao dịch,
     làn ra, ảnh, lệnh lấy ra (null với xe hạ hàng). Chỉ id và mã, không biển số
@@ -289,5 +291,6 @@ def confirm_audit(  # noqa: PLR0913 (đủ các phần của một bản ghi, g�
         "kind": TransactionKind(kind).value,
         "lane": lane,
         "photo_ids": sorted(photo_ids),
+        "photo_check": PlateCheckStatus(photo_check).value,
         "order_id": order_id,
     }

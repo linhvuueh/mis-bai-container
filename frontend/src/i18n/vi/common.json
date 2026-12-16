@@ -103,6 +103,12 @@
         "Hải quan cắt seal, đã niêm phong lại",
         "Khách khai nhầm số seal"
       ],
+      "plateOverride": [
+        "Biển số bẩn hoặc mờ, đã nhìn tận xe",
+        "Biển số bị che, đã nhìn tận xe",
+        "Trời tối hoặc mưa, ảnh không rõ",
+        "Máy đọc sai, biển số nhập đúng"
+      ],
       "customsCleared": [
         "Hải quan đã thông quan tờ khai",
         "Đã kiểm hóa xong, hải quan cho giao hàng",
@@ -331,7 +337,7 @@
     "change": "Đổi làn"
   },
   "gatePhotos": {
-    "hint": "Chụp ít nhất một ảnh của lượt xe.",
+    "hint": "Chụp đầu xe, thấy rõ biển số. Cần ít nhất một ảnh.",
     "listLabel": "Ảnh đã chụp",
     "alt": "Ảnh {{n}} · {{code}} · {{time}}",
     "retake": "Chụp lại ảnh {{n}}",
@@ -347,7 +353,7 @@
       "library": "Chọn ảnh từ thư viện"
     },
     "file": {
-      "hint": "Chọn ít nhất một ảnh của lượt xe.",
+      "hint": "Chọn ảnh đầu xe, thấy rõ biển số. Cần ít nhất một ảnh.",
       "choose": "Chọn ảnh",
       "chooseMore": "Chọn thêm ảnh",
       "replace": "Đổi ảnh {{n}}"
@@ -355,7 +361,22 @@
     "uploadError": "Chưa tải được ảnh lên.",
     "tooLarge": "Ảnh lớn hơn {{mb}} MB. Chụp lại hoặc chọn ảnh khác.",
     "retry": "Thử lại",
-    "loadError": "Không tải được ảnh đã chụp."
+    "loadError": "Không tải được ảnh đã chụp.",
+    "plate": {
+      "checking": "Đang đọc biển số trong ảnh…",
+      "match": "Biển số trong ảnh khớp",
+      "unavailable": "Chưa đọc được biển số tự động. Nhìn ảnh và tự đối chiếu biển số.",
+      "error": "Chưa kiểm được biển số trong ảnh.",
+      "blocked": "Ảnh chưa cho thấy biển số đã nhập. Chụp lại đầu xe hoặc chọn lý do cho qua.",
+      "waiting": "Chờ đọc xong biển số trong ảnh.",
+      "allow": "Vẫn cho qua",
+      "allowed": "Cho qua dù ảnh chưa khớp biển số: {{reason}}",
+      "formLabel": "Lý do cho qua khi ảnh chưa khớp biển số",
+      "placeholder": "Ví dụ: Biển số tạm in giấy, đã xem giấy đăng ký xe",
+      "confirm": "Cho qua",
+      "changeReason": "Đổi lý do",
+      "cancel": "Hủy"
+    }
   },
   "gateIn": {
     "stepsLabel": "Các bước gate-in",
@@ -723,6 +744,7 @@
       "container_id": "Id lượt container",
       "lane": "Làn",
       "photo_ids": "Id ảnh",
+      "photo_check": "Biển số trong ảnh",
       "order_id": "Id lệnh cổng",
       "job_id": "Id job tối ưu",
       "slot": "Ô đích",
@@ -769,6 +791,12 @@
       "FAILED": "Bộ tối ưu không giải được",
       "NO_MIP_RESULT": "Bộ tối ưu không trả ô",
       "MIP_REJECTED": "Ô của bộ tối ưu không còn hợp lệ"
+    },
+    "photoChecks": {
+      "MATCH": "Khớp biển số đã nhập",
+      "MISMATCH": "Khác biển số đã nhập",
+      "NOT_FOUND": "Không thấy biển số",
+      "UNAVAILABLE": "Không kiểm được"
     },
     "applyOutcomes": {
       "PLACED": "Đã xếp ô và phát hành",

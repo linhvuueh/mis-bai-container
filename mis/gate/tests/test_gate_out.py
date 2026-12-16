@@ -263,6 +263,7 @@ def test_io_pickup_gate_out_departs_the_container_through_the_gate():
         "kind": "IMPORT_PICKUP",
         "lane": "OUT-1",
         "photo_ids": [photo_id],
+        "photo_check": "UNAVAILABLE",
         "order_id": order.pk,
     }
     assert GatePhoto.objects.get(pk=photo_id).confirmed_at is not None

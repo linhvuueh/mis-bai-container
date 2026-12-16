@@ -309,6 +309,8 @@ describe('lỗi xác nhận', () => {
     assert.equal(confirmErrorRoute({ code: 'CONTAINER_HELD', fields: {} }), 'blocker')
     assert.equal(confirmErrorRoute({ code: 'GATE_OUT_MISMATCH', fields: { plate_no: ['x'] } }), 'check')
     assert.equal(confirmErrorRoute({ code: 'PHOTO_REQUIRED', fields: {} }), 'photos')
+    assert.equal(confirmErrorRoute({ code: 'PLATE_NOT_VERIFIED', fields: {} }), 'photos')
+    assert.equal(confirmErrorRoute({ code: 'VALIDATION_ERROR', fields: { plate_override_reason: ['x'] } }), 'photos')
     assert.equal(confirmErrorRoute({ code: 'VALIDATION_ERROR', fields: { seal_no: ['x'] } }), 'check')
     assert.equal(confirmErrorRoute({ code: 'VALIDATION_ERROR', fields: { photo_ids: ['x'] } }), 'banner')
     assert.equal(confirmErrorRoute({ code: 'TRUCK_VISIT_NOT_OPEN', fields: {} }), 'banner')

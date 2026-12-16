@@ -8,6 +8,7 @@ import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
 import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK, RTG_SHIFT_LOCK } from './locks.ts'
 import { loginPath } from './login-path.ts'
+import { TRUCK_PLATE, truckPhoto } from './truck-photo.ts'
 
 // Story 6.5 phần B: chuỗi xếp tàu đầu-cuối trên máy chủ và worker thật (Epic 6, "Test Playwright cả chuỗi
 // trong CI"), một test, có ghi CSDL. Chuỗi đi đường chính của story: danh sách xếp có trước khi container
@@ -17,7 +18,7 @@ import { loginPath } from './login-path.ts'
 //     chưa tới cảng), rồi duyệt kế hoạch ở D3: không lệnh nào phát hành nhưng kế hoạch sang "Đã duyệt",
 //     dòng xếp "Bị giữ" kèm "Container chưa vào bãi." (D3 và khối "Lệnh xếp tàu" của D7).
 //  2. `e2e-khach-hang` đăng ký hạ hàng xuất vào chuyến đó; `e2e-vao-thang` (GATE, làn IN-1) duyệt, tải một
-//     ảnh, xác nhận gate-in; MIS gợi ý ô (job GATE_ORDER của `worker-realtime`), lệnh YARD_IN có RTG; e2e-rtg
+//     ảnh đầu xe (AI đọc biển số trên ảnh), xác nhận gate-in; MIS gợi ý ô (job GATE_ORDER của `worker-realtime`), lệnh YARD_IN có RTG; e2e-rtg
 //     (gán vào RTG đó cho ca hiện tại) hạ bãi ở R1. Lệnh xếp gắn vào ô nguồn, D3 đổi lý do: "Bị giữ" kèm
 //     "Chưa đủ điều kiện qua khu vực giám sát.".
 //  3. GATE đặt cờ hải quan "Đủ": lệnh xếp tự phát hành (D3: "Đã phát hành", có RTG, hết chip vấn đề).
@@ -102,11 +103,6 @@ const LIST_HEADER = [
 const VOYAGE = '651N'
 const LINE = 'MSC'
 const VGM_KG = 24600
-/** Ảnh PNG 1×1 hợp lệ (máy chủ nhận JPEG, PNG, WEBP). */
-const PNG = Buffer.from(
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
-  'base64',
-)
 
 type RoleKey = 'DISPATCHER_ADMIN' | 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR'
 const SESSIONS: Record<RoleKey, { username: string; home: RegExp; viewport: typeof DESKTOP }> = {
@@ -453,7 +449,7 @@ test('chuỗi xếp tàu: import danh sách xếp, duyệt ở D3 ("Bị giữ":
     const photo = await okJson<{ id: number }>(
       await gate.context.request.post(`/api/gate/truck-visits/${truckVisit}/photos`, {
         headers: await writeHeaders(gate.context),
-        multipart: { source: 'CAMERA', file: { name: 'anh.png', mimeType: 'image/png', buffer: PNG } },
+        multipart: { source: 'CAMERA', file: truckPhoto() },
       }),
       'tải ảnh gate',
     )
@@ -463,7 +459,7 @@ test('chuỗi xếp tàu: import danh sách xếp, duyệt ở D3 ("Bị giữ":
         data: {
           container_number: number,
           seal_no: seal,
-          plate_no: '51C-123.45',
+          plate_no: TRUCK_PLATE,
           driver_name: 'Lê Tấn Dũng',
           photo_ids: [photo.id],
         },

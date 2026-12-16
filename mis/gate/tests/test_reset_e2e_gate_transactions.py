@@ -36,6 +36,7 @@ from mis.gate.models import GatePhoto
 from mis.gate.models import GateTransaction
 from mis.gate.models import LaneAttempt
 from mis.gate.models import TruckVisit
+from mis.gate.rules import plates
 from mis.gate.rules import transaction as rules
 from mis.gate.rules.transaction import NewTransaction
 from mis.gate.rules.transaction import TransactionKind
@@ -363,6 +364,7 @@ def _confirmed_visit(
             driver_name="Dũng",
             photo_ids=[confirmed_photo.pk],
         ),
+        plates.UNAVAILABLE,
     )
     visit.refresh_from_db()
     assert visit.gate_order_id is not None
@@ -521,6 +523,7 @@ def test_clears_lane_alerts_of_e2e_visits_on_a_kept_container(
             photo_ids=[_photo(visit, gate_user, private_files_root, "a.jpg").pk],
             seal_override_reason="Đã kiểm seal",
         ),
+        plates.UNAVAILABLE,
     )
     resolved = Alert.objects.get(container=container, data__source="LANE")
     assert (resolved.status, resolved.resolved_by_id) == ("RESOLVED", gate_user.pk)

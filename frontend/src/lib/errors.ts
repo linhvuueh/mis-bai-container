@@ -88,6 +88,8 @@ export const ErrorCode = {
   // lệch); xe lấy hàng gate-out khi lệnh lấy ra chưa xong.
   GATE_OUT_MISMATCH: 'GATE_OUT_MISMATCH',
   PICKUP_NOT_DONE: 'PICKUP_NOT_DONE',
+  // Xác nhận gate-in, gate-out mà không ảnh nào cho thấy biển số đã nhập, không kèm lý do cho qua (409).
+  PLATE_NOT_VERIFIED: 'PLATE_NOT_VERIFIED',
   // Xuất báo cáo (story 8.3 phần B): chỉ lưu trong `error` của việc xuất khi khoảng không có dữ liệu; màn S2
   // chỉ hiện câu báo, không có "Thử lại".
   REPORT_NO_DATA: 'REPORT_NO_DATA',

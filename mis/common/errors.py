@@ -94,6 +94,9 @@ class ErrorCode(StrEnum):
     #   (`details.fields` nêu trường lệch); gate-out xe lấy hàng khi lệnh lấy ra chưa
     #   xong (container chưa được đặt lên xe); 409. Container chưa đủ điều kiện giao lúc
     #   gate-out dùng lại CONTAINER_HELD.
+    # - PLATE_NOT_VERIFIED: không ảnh nào của lần xác nhận gate-in, gate-out cho thấy
+    #   biển số đã nhập (không thấy biển, hoặc đọc ra biển khác) mà không kèm lý do cho
+    #   qua; 409.
     # - REPORT_NO_DATA (story 8.3 phần B): việc xuất báo cáo Excel/PDF gặp khoảng không
     #   có dữ liệu (mọi KPI trừ YARD_FILL không có mẫu, không có sự kiện); lưu trong
     #   `error` của task, không ghi file; 422.
@@ -126,6 +129,7 @@ class ErrorCode(StrEnum):
     LANE_ATTEMPT_CLOSED = "LANE_ATTEMPT_CLOSED"
     GATE_OUT_MISMATCH = "GATE_OUT_MISMATCH"
     PICKUP_NOT_DONE = "PICKUP_NOT_DONE"
+    PLATE_NOT_VERIFIED = "PLATE_NOT_VERIFIED"
     REPORT_NO_DATA = "REPORT_NO_DATA"
 
 
@@ -212,6 +216,9 @@ ERROR_MESSAGES: dict[ErrorCode, str] = {
     ErrorCode.PICKUP_NOT_DONE: (
         "Lệnh lấy ra chưa xong. Container chưa được đặt lên xe."
     ),
+    ErrorCode.PLATE_NOT_VERIFIED: (
+        "Ảnh không cho thấy biển số đã nhập. Chụp lại đầu xe, rõ biển số."
+    ),
     ErrorCode.REPORT_NO_DATA: "Không có dữ liệu trong khoảng đã chọn để xuất.",
 }
 
@@ -270,6 +277,7 @@ ERROR_STATUS: dict[ErrorCode, HTTPStatus] = {
     ErrorCode.LANE_ATTEMPT_CLOSED: HTTPStatus.CONFLICT,
     ErrorCode.GATE_OUT_MISMATCH: HTTPStatus.CONFLICT,
     ErrorCode.PICKUP_NOT_DONE: HTTPStatus.CONFLICT,
+    ErrorCode.PLATE_NOT_VERIFIED: HTTPStatus.CONFLICT,
     ErrorCode.REPORT_NO_DATA: HTTPStatus.UNPROCESSABLE_ENTITY,
     ErrorCode.RATE_LIMITED: HTTPStatus.TOO_MANY_REQUESTS,
 }

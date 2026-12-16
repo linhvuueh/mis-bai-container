@@ -5,12 +5,11 @@ import { useTranslation } from 'react-i18next'
 
 import type { GateInStatusOut, TruckVisitOut } from '@/client'
 import { Banner, BannerButton } from '@/components/ui/banner'
-import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { ContainerNumberInput } from '@/components/ui/container-number-input'
 import { FieldActions, FieldExceptionButton, FieldPrimaryButton } from '@/components/ui/field-actions'
 import { InputField } from '@/components/ui/input-field'
-import { hasReason, ReasonField, ReasonMissingNote } from '@/components/ui/reason-field'
+import { hasReason } from '@/components/ui/reason-field'
 import { StepIndicator } from '@/components/ui/step-indicator'
 import {
   clearGateInDraft,
@@ -79,9 +78,13 @@ import { SuccessView } from '@/features/gate-in/success-view'
 import { VisitCodeField } from '@/features/gate-in/visit-code-field'
 import { VisitSummary } from '@/features/gate-in/visit-summary'
 import { WaitingList } from '@/features/gate-in/waiting-list'
+import { OverrideForm } from '@/features/gate-lane/override-form'
 import { LANE_PICKER_PATH, laneAllowsScreen } from '@/features/gate-lane/rules'
 import { clearPhotoDraft, readPhotoDraft, writePhotoDraft } from '@/features/gate-photos/draft'
 import { PhotoStep } from '@/features/gate-photos/photo-step'
+import { PlateCheckPanel } from '@/features/gate-photos/plate-check'
+import { PLATE_OVERRIDE_FIELD } from '@/features/gate-photos/rules'
+import { usePlateGate } from '@/features/gate-photos/use-plate-gate'
 import { KIND_KEYS } from '@/features/gate-transactions/labels'
 import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS, screenWidth } from '@/features/shell/screens'
@@ -89,7 +92,7 @@ import { useFrame } from '@/features/shell/use-frame'
 import { useAction } from '@/lib/actions'
 import { useConnection } from '@/lib/connection'
 import { formatContainerNumber } from '@/lib/container-number'
-import { toApiError } from '@/lib/errors'
+import { ErrorCode, toApiError } from '@/lib/errors'
 import { formatTime } from '@/lib/format'
 import type { Me } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
@@ -109,7 +112,8 @@ import { cn } from '@/lib/utils'
 //   (`ContainerNumberInput`), seal (hai ô "Tiền tố" + "Số seal" khi seal hồ sơ dạng chữ rồi số hoặc không có
 //   seal; không thì một ô chữ). Container/seal khớp hồ sơ thì chip "Khớp". "Tiếp tục" cần biển số, tên và số
 //   container đúng chữ số kiểm tra (không đủ: `aria-disabled` kèm lý do; bấm thì hiện lỗi dưới ô).
-// - Ảnh: `PhotoStep` (story 5.3B) với `key={mã lượt}`, id ảnh trong nháp ảnh. "Tiếp tục" cần ≥ 1 ảnh.
+// - Ảnh: `PhotoStep` (story 5.3B) với `key={mã lượt}`, id ảnh trong nháp ảnh. "Tiếp tục" cần ≥ 1 ảnh, và một
+//   ảnh cho thấy đúng biển số đã nhập hoặc một lý do cho qua (gate-photos/plate-check.tsx).
 // - Xác nhận: tóm tắt; "Xác nhận gate-in" qua `useAction` (Idempotency-Key mỗi lần bấm). Mạng/5xx/quá giờ:
 //   dải cảnh báo kèm "Thử lại" (cùng khóa). 409/422: dải cảnh báo với câu của máy chủ, lỗi `fields` gắn vào
 //   ô ở bước Đối chiếu; dữ liệu giữ nguyên. Mất kết nối (`useConnection`): khóa nút, dải "Mất kết nối, đang
@@ -287,6 +291,15 @@ function GateInWizard({ me }: { me: Me }) {
     setDraft((current) => ({ ...current, step: notFound ? 0 : LAST_STEP, confirmed: false, confirmedAt: null }))
   }
 
+  // So biển số trên ảnh với biển số đã nhập, từ bước Ảnh trở đi.
+  const plate = usePlateGate({
+    username,
+    route: GATE_IN_PATH,
+    visitCode: code,
+    plateNo: draft.plate,
+    photoIds,
+    active: visit !== null && draft.step >= 2 && result === null,
+  })
   const connection = useConnection({
     stale: waiting && status.stale,
     onReconnect: () => {
@@ -331,6 +344,16 @@ function GateInWizard({ me }: { me: Me }) {
         return
       }
       setServerErrors(serverCheckErrors(error.fields))
+      if (error.code === ErrorCode.PLATE_NOT_VERIFIED) {
+        // Máy chủ so lại và không nhận ảnh: về bước Ảnh với đúng câu của máy chủ.
+        setDraft((current) => ({ ...current, step: 2 }))
+        plate.refuse(error.message)
+      }
+      if (PLATE_OVERRIDE_FIELD in error.fields) {
+        // Lý do cho qua không được nhận (vd. có biển số): bỏ, về bước Ảnh chọn lại.
+        setDraft((current) => ({ ...current, step: 2 }))
+        plate.allow(null)
+      }
     },
   })
   const confirmError = confirm.error && confirm.error.status !== 401 ? confirm.error : null
@@ -554,8 +577,8 @@ function GateInWizard({ me }: { me: Me }) {
       delete next[fieldName]
       return next
     })
-    // Sửa dữ liệu sau lỗi mạng: lần gửi sau là một yêu cầu mới.
-    if (confirm.retryable) confirm.reset()
+    // Sửa dữ liệu sau một lần gửi lỗi: lần gửi sau là một yêu cầu mới, dải lỗi cũ bỏ.
+    if (confirm.error && !confirm.pending) confirm.reset()
     // Sửa ô sau lỗi "Cho xe chờ": lần bấm sau là một yêu cầu mới, câu lỗi cũ bỏ.
     if (hold.error) hold.reset()
   }
@@ -610,15 +633,21 @@ function GateInWizard({ me }: { me: Me }) {
   }
 
   function continuePhotos() {
-    if (waiting || confirm.pending || !canLeavePhotos(photoIds)) return
+    if (waiting || confirm.pending || !canLeavePhotos(photoIds) || plate.blocked) return
     setDraft((current) => ({ ...current, step: LAST_STEP }))
+  }
+
+  function allowPlate(reason: string | null) {
+    plate.allow(reason)
+    // Lần gửi sau mang lý do: một yêu cầu mới.
+    if (confirm.error && !confirm.pending) confirm.reset()
   }
 
   function changePhotos(ids: number[]) {
     setPhotoIds(ids)
     writePhotoDraft(username, GATE_IN_PATH, code, ids)
-    // Đổi ảnh sau lỗi mạng: lần gửi sau là một yêu cầu mới (photo_ids mới, khóa mới).
-    if (confirm.retryable) confirm.reset()
+    // Đổi ảnh sau một lần gửi lỗi: lần gửi sau là một yêu cầu mới (photo_ids mới, khóa mới), dải lỗi cũ bỏ.
+    if (confirm.error && !confirm.pending) confirm.reset()
   }
 
   const mode: SealMode = visit ? sealMode(visit.transaction.seal_no) : draft.sealText !== '' ? 'single' : 'split'
@@ -641,6 +670,11 @@ function GateInWizard({ me }: { me: Me }) {
       setDraft((current) => ({ ...current, step: 1 }))
       return
     }
+    if (plate.phase === 'refused' && plate.reason === null) {
+      // Ảnh chưa khớp biển số (vd. sửa biển số sau khi chụp): về bước Ảnh, không gửi.
+      setDraft((current) => ({ ...current, step: 2 }))
+      return
+    }
     setNoSlot(false)
     if (confirm.retryable) {
       confirm.retry()
@@ -649,7 +683,10 @@ function GateInWizard({ me }: { me: Me }) {
     setServerErrors({})
     confirm.run({
       code,
-      body: confirmBody(visit.transaction.kind, draft, seal, photoIds, sealOverrideToSend(mismatch, draft.sealOverrideReason)),
+      body: {
+        ...confirmBody(visit.transaction.kind, draft, seal, photoIds, sealOverrideToSend(mismatch, draft.sealOverrideReason)),
+        ...(plate.reason !== null && { plate_override_reason: plate.reason }),
+      },
     })
   }
 
@@ -872,7 +909,8 @@ function GateInWizard({ me }: { me: Me }) {
   }
 
   const checkBlocked = !canLeaveCheck(draft, pickup)
-  const photosBlocked = !canLeavePhotos(photoIds)
+  const photosMissing = !canLeavePhotos(photoIds)
+  const photosBlocked = photosMissing || plate.blocked
   // Bước Xác nhận sau khi tải lại trang: chưa tra lại xong hồ sơ thì chưa gửi được.
   const confirmBlocked = !waiting && (visit === null || lookingUp)
   // Dải "Bị giữ" đang hiện: nút chính chờ (cho xe chờ, hoặc mở lại lượt để xác nhận lại).
@@ -885,7 +923,11 @@ function GateInWizard({ me }: { me: Me }) {
     ) : step === 1 && mismatchHoldsContinue && mismatchInfo ? (
       <BlockedNote>{t(mismatchInfo.blockedKey)}</BlockedNote>
     ) : step === 2 && photosBlocked ? (
-      <BlockedNote>{t('gateIn.photos.blocked')}</BlockedNote>
+      <BlockedNote>
+        {t(
+          photosMissing ? 'gateIn.photos.blocked' : plate.phase === 'checking' ? 'gatePhotos.plate.waiting' : 'gatePhotos.plate.blocked',
+        )}
+      </BlockedNote>
     ) : step === LAST_STEP && confirmBlocked ? (
       <BlockedNote>{t('gateIn.confirm.loadingVisit')}</BlockedNote>
     ) : step === LAST_STEP && heldBlocks && heldInfo ? (
@@ -980,6 +1022,12 @@ function GateInWizard({ me }: { me: Me }) {
         {step === 0 && problem && viewing && <VisitSummary visit={problem.visit} onClose={closeVisitSummary} />}
         {showMismatch && !overridden && mismatch === 'seal' && overrideOpen && (
           <OverrideForm
+            slot="seal-override"
+            label={t('gateIn.mismatch.overrideFormLabel')}
+            presets="sealOverride"
+            placeholder={t('gateIn.mismatch.overridePlaceholder')}
+            confirmLabel={t('gateIn.mismatch.overrideConfirm')}
+            cancelLabel={t('gateIn.mismatch.overrideCancel')}
             value={overrideText}
             onChange={setOverrideText}
             onConfirm={confirmOverride}
@@ -1031,6 +1079,7 @@ function GateInWizard({ me }: { me: Me }) {
           ))}
 
         {step === 2 && <PhotoStep key={code} visitCode={code} photoIds={photoIds} onChange={changePhotos} />}
+        {step === 2 && <PlateCheckPanel key={`bien-so-${code}`} gate={{ ...plate, allow: allowPlate }} field={field} />}
 
         {step === LAST_STEP &&
           (confirmBlocked ? (
@@ -1048,6 +1097,7 @@ function GateInWizard({ me }: { me: Me }) {
               plate={draft.plate}
               driver={draft.driver}
               photos={photoIds.length}
+              plateOverride={plate.phase === 'refused' ? plate.reason : null}
               sealOverride={sealOverrideToSend(mismatch, draft.sealOverrideReason)}
             />
           ))}
@@ -1291,64 +1341,6 @@ function MismatchChip({ slot, label }: { slot: string; label: string }) {
   )
 }
 
-interface OverrideFormProps {
-  value: string
-  onChange: (value: string) => void
-  onConfirm: () => void
-  onCancel: () => void
-  field: boolean
-}
-
-/** Khối lý do của "Gỡ cảnh báo" sai seal, ngay dưới dải lệch: lý do bắt buộc; xác nhận thì lý do vào nháp
- *  (gửi khi xác nhận gate-in). Chưa có lý do: nút `aria-disabled` kèm "Cần lý do để lưu". Enter trong ô
- *  cũng xác nhận. */
-function OverrideForm({ value, onChange, onConfirm, onCancel, field }: OverrideFormProps) {
-  const { t } = useTranslation()
-  const missingId = 'g2-go-canh-bao-thieu'
-  const missing = !hasReason(value)
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!missing) onConfirm()
-  }
-
-  return (
-    <form
-      noValidate
-      onSubmit={submit}
-      aria-label={t('gateIn.mismatch.overrideFormLabel')}
-      data-slot="seal-override-form"
-      className="flex flex-col gap-3 rounded-lg border border-line p-3"
-    >
-      <ReasonField
-        name="reason"
-        size="field"
-        value={value}
-        onChange={onChange}
-        presets="sealOverride"
-        placeholder={t('gateIn.mismatch.overridePlaceholder')}
-        focusOnMount
-      />
-      {missing && <ReasonMissingNote id={missingId} size="field" />}
-      <div className={cn('flex gap-2', field ? 'flex-col' : 'flex-wrap')}>
-        <Button
-          type="submit"
-          variant="secondary"
-          data-slot="seal-override-confirm"
-          className={cn('h-auto min-h-12 whitespace-normal', field && 'w-full')}
-          aria-disabled={missing || undefined}
-          aria-describedby={missing ? missingId : undefined}
-        >
-          {t('gateIn.mismatch.overrideConfirm')}
-        </Button>
-        <Button type="button" variant="secondary" className={cn('h-auto min-h-12 whitespace-normal', field && 'w-full')} onClick={onCancel}>
-          {t('gateIn.mismatch.overrideCancel')}
-        </Button>
-      </div>
-    </form>
-  )
-}
-
 function SealError({ id, message }: { id: string; message: string }) {
   return (
     <p id={id} className="label-field font-medium text-pretty break-words text-destructive">
@@ -1368,11 +1360,13 @@ interface SummaryProps {
   photos: number
   /** Lý do gỡ cảnh báo sai seal sẽ gửi kèm (null: không gỡ). */
   sealOverride: string | null
+  /** Lý do cho qua khi ảnh chưa khớp biển số (null: ảnh khớp). */
+  plateOverride: string | null
 }
 
 /** Bước Xác nhận: tóm tắt những gì sẽ gửi. Lượt lấy hàng: số container của giao dịch (để GATE đối chiếu
  *  với tài xế), không có seal. */
-function Summary({ code, pickup, container, seal, plate, driver, photos, sealOverride }: SummaryProps) {
+function Summary({ code, pickup, container, seal, plate, driver, photos, sealOverride, plateOverride }: SummaryProps) {
   const { t } = useTranslation()
   const dash = '—'
   const rows: { key: string; label: string; value: string; mono?: boolean }[] = [
@@ -1404,6 +1398,11 @@ function Summary({ code, pickup, container, seal, plate, driver, photos, sealOve
       {sealOverride && (
         <p data-slot="seal-override-line" className="body-field text-pretty break-words text-ink">
           {t('gateIn.confirm.sealOverride', { reason: sealOverride })}
+        </p>
+      )}
+      {plateOverride && (
+        <p data-slot="plate-override-line" className="body-field text-pretty break-words text-ink">
+          {t('gatePhotos.plate.allowed', { reason: plateOverride })}
         </p>
       )}
     </section>

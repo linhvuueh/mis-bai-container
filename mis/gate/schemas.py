@@ -35,6 +35,7 @@ from mis.gate.rules.gate_in import LaneAttemptStatus
 from mis.gate.rules.gate_in import PlacementSource
 from mis.gate.rules.gate_out import GateOutBlockerCode
 from mis.gate.rules.photos import PhotoSource
+from mis.gate.rules.plates import PlateCheckStatus
 from mis.gate.rules.transaction import DOCUMENT_MAX_LENGTH
 from mis.gate.rules.transaction import TransactionKind
 from mis.gate.rules.transaction import TransactionOrdering
@@ -543,6 +544,43 @@ class PhotoUploadFingerprint(Schema):
 # Số ảnh tối đa trong một lần xác nhận (chặn body quá lớn; G3 chụp vài ảnh).
 MAX_GATE_IN_PHOTOS = 20
 PhotoId = Annotated[StrictInt, Field(ge=1, le=MAX_ID)]
+PLATE_OVERRIDE_DESCRIPTION = (
+    "Lý do cho qua khi không ảnh nào trong `photo_ids` cho thấy biển số đã nhập; vào "
+    "nhật ký. Không gửi: 409 PLATE_NOT_VERIFIED. Ảnh khớp, hoặc bộ đọc biển số không "
+    "chạy: bỏ qua. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự, hoặc có biển số xe: 422 "
+    "VALIDATION_ERROR (đều ở `plate_override_reason`)."
+)
+
+
+class GatePlateCheckIn(Schema):
+    """So biển số trên các ảnh của lượt với biển số đã nhập (bước Ảnh)."""
+
+    plate_no: str = Field(
+        max_length=64,
+        description="Biển số đã nhập ở bước Đối chiếu. Sai dạng: 422 VALIDATION_ERROR.",
+    )
+    photo_ids: list[PhotoId] = Field(
+        max_length=MAX_GATE_IN_PHOTOS,
+        description=(
+            "Id các ảnh đã tải lên của chính lượt này. Rỗng hoặc có id của lượt khác: "
+            "422 PHOTO_REQUIRED."
+        ),
+    )
+
+
+class GatePlateCheckOut(Schema):
+    """Kết quả so biển số. Một ảnh khớp là đủ."""
+
+    status: PlateCheckStatus = Field(
+        description=(
+            "MATCH (có ảnh cho thấy đúng biển số đã nhập), MISMATCH (đọc rõ ra biển "
+            "khác), NOT_FOUND (không thấy biển số, hoặc không đọc rõ), UNAVAILABLE (bộ "
+            "đọc tắt hoặc hỏng: không chặn xác nhận)."
+        ),
+    )
+    message: str | None = Field(
+        description="Câu báo khi MISMATCH, NOT_FOUND; còn lại null.",
+    )
 
 
 class GateInConfirmIn(Schema):
@@ -604,6 +642,10 @@ class GateInConfirmIn(Schema):
             "GATE_IN_MISMATCH. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự: 422 "
             "VALIDATION_ERROR (cả hai ở `seal_override_reason`). Null: không gỡ."
         ),
+    )
+    plate_override_reason: str | None = Field(
+        None,
+        description=PLATE_OVERRIDE_DESCRIPTION,
     )
 
 
@@ -869,6 +911,10 @@ class GateOutConfirmIn(Schema):
             "`fields.seal_no`. Container không có seal: nhận seal nhập. Hạ hàng: bỏ "
             "qua."
         ),
+    )
+    plate_override_reason: str | None = Field(
+        None,
+        description=PLATE_OVERRIDE_DESCRIPTION,
     )
 
 

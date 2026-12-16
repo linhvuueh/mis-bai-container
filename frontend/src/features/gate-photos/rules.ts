@@ -1,5 +1,5 @@
 // Đường dẫn tương đối: test đơn vị (tests/unit/gate-photos.test.ts) import file này.
-import type { PhotoSource } from '../../client/types.gen.ts'
+import type { PhotoSource, PlateCheckStatus } from '../../client/types.gen.ts'
 
 // Luật thuần của bước Ảnh (story 5.3 phần B): tham số chữ của ảnh thu nhỏ và nút "Chụp lại ảnh N", thêm
 // và thay ảnh trong danh sách id, lọc id theo ảnh còn trên máy chủ, kiểm dung lượng trước khi gửi, kết
@@ -102,6 +102,26 @@ export type CameraOutcome = 'ok' | 'unavailable' | 'file'
 export function cameraOutcome(error: unknown, hasMediaDevices: boolean): CameraOutcome {
   if (!hasMediaDevices) return 'unavailable'
   return error === null ? 'ok' : 'unavailable'
+}
+
+/** Trường của body xác nhận gate-in, gate-out: lý do cho qua khi ảnh không cho thấy biển số đã nhập. */
+export const PLATE_OVERRIDE_FIELD = 'plate_override_reason'
+
+/** Trạng thái so biển số ở bước Ảnh: chưa có gì để so; đang hỏi; khớp; chưa đạt (không thấy biển, hoặc biển
+ *  khác); bộ đọc không chạy; không hỏi được máy chủ. */
+export type PlatePhase = 'idle' | 'checking' | 'match' | 'refused' | 'unavailable' | 'error'
+
+export function platePhase(query: { enabled: boolean; status: PlateCheckStatus | null; failed: boolean }): PlatePhase {
+  if (!query.enabled) return 'idle'
+  if (query.status === 'MATCH') return 'match'
+  if (query.status === 'MISMATCH' || query.status === 'NOT_FOUND') return 'refused'
+  if (query.status === 'UNAVAILABLE') return 'unavailable'
+  return query.failed ? 'error' : 'checking'
+}
+
+/** Lần so biển số: lượt, biển số, bộ ảnh (không theo thứ tự). Lý do cho qua gắn với khóa này. */
+export function plateCheckKey(visitCode: string, plateNo: string, photoIds: readonly number[]): string {
+  return [visitCode, plateNo, ...[...photoIds].sort((a, b) => a - b)].join('|')
 }
 
 /** Đường tải file của ảnh (GET /api/gate/photos/{id}/file), dùng cookie phiên cùng origin. */

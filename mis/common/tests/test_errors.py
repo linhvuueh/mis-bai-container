@@ -151,6 +151,7 @@ ADDED_AFTER_SPINE = [
     "LANE_ATTEMPT_CLOSED",  # story 5.5 phần A
     "GATE_OUT_MISMATCH",  # story 5.8 phần A
     "PICKUP_NOT_DONE",  # story 5.8 phần A
+    "PLATE_NOT_VERIFIED",  # AI đọc biển số trên ảnh cổng
     "REPORT_NO_DATA",  # story 8.3 phần B
 ]
 # Spine, dòng "Dạng lỗi": chỉ dùng các mã HTTP này. Thêm 400 (story 5.3 phần A, theo
@@ -162,7 +163,7 @@ ALLOWED_STATUSES = {400, 401, 403, 404, 409, 422, 429}
 def test_error_code_enum_is_exactly_the_spine_catalogue():
     assert [code.value for code in ErrorCode] == SPINE_CODES + ADDED_AFTER_SPINE
     assert len(SPINE_CODES) == 24  # noqa: PLR2004
-    assert len(ErrorCode) == 54  # noqa: PLR2004
+    assert len(ErrorCode) == 55  # noqa: PLR2004
 
 
 @pytest.mark.parametrize("code", list(ErrorCode), ids=str)
@@ -206,6 +207,7 @@ def test_status_of_codes_this_story_uses():
     assert ERROR_STATUS[ErrorCode.GATE_IN_NOT_STARTED] == HTTPStatus.CONFLICT
     assert ERROR_STATUS[ErrorCode.NO_MISMATCH] == HTTPStatus.CONFLICT
     assert ERROR_STATUS[ErrorCode.LANE_ATTEMPT_CLOSED] == HTTPStatus.CONFLICT
+    assert ERROR_STATUS[ErrorCode.PLATE_NOT_VERIFIED] == HTTPStatus.CONFLICT
 
 
 class EchoIn(Schema):

@@ -273,7 +273,7 @@ export function PhotoStep({ visitCode, photoIds, onChange }: PhotoStepProps) {
         />
       ) : !loaded ? (
         photoIds.length > 0 && (
-          <div aria-hidden="true" data-slot="photo-skeleton" className="grid grid-cols-2 gap-3">
+          <div aria-hidden="true" data-slot="photo-skeleton" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {photoIds.map((id) => (
               <div key={id} className="aspect-[4/3] rounded-lg bg-mist" />
             ))}
@@ -281,7 +281,7 @@ export function PhotoStep({ visitCode, photoIds, onChange }: PhotoStepProps) {
         )
       ) : (
         (visible.length > 0 || addPending) && (
-          <ul aria-label={t('gatePhotos.listLabel')} data-slot="photo-list" className="grid grid-cols-2 gap-3">
+          <ul aria-label={t('gatePhotos.listLabel')} data-slot="photo-list" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {visible.map((id, index) => {
               const photo = known.get(id)
               if (!photo) return null

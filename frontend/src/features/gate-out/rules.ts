@@ -9,6 +9,7 @@ import type {
 } from '../../client/types.gen.ts'
 import { isValidContainerNumber } from '../../lib/container-number.ts'
 import { containerMatches, isPickupKind, normalizeSeal } from '../gate-in/rules.ts'
+import { PLATE_OVERRIDE_FIELD } from '../gate-photos/rules.ts'
 
 // Luật thuần của G4 · Ra cổng (story 5.8 phần B; FR-07, FR-08, UX-DR47, UX-DR48; EXPERIENCE.md G4, "Lỗi ở
 // làn cổng", UJ-2b). Không gọi API, không đọc i18n: trả khóa dịch, tham số và hành động; màn dịch. Câu của
@@ -263,13 +264,13 @@ export function blockerBanner(code: GateOutBlockerCode): BlockerBanner {
 // --- Xác nhận -----------------------------------------------------------------------------------
 
 /** Lỗi xác nhận đưa màn về đâu: điều chặn (dải chặn, ở lại bước); bước Đối chiếu (lệch hay sai dạng ở ô);
- *  bước Ảnh (thiếu ảnh mới); còn lại dải lỗi chung ở bước hiện tại. */
+ *  bước Ảnh (thiếu ảnh mới, ảnh không cho thấy biển số đã nhập, lý do cho qua không được nhận); còn lại dải lỗi chung ở bước hiện tại. */
 export type ConfirmErrorRoute = 'blocker' | 'check' | 'photos' | 'banner'
 
 export function confirmErrorRoute(error: { code: string; fields: Record<string, string[]> }): ConfirmErrorRoute {
   if (isBlockerCode(error.code)) return 'blocker'
   if (error.code === 'GATE_OUT_MISMATCH') return 'check'
-  if (error.code === 'PHOTO_REQUIRED') return 'photos'
+  if (error.code === 'PHOTO_REQUIRED' || error.code === 'PLATE_NOT_VERIFIED' || PLATE_OVERRIDE_FIELD in error.fields) return 'photos'
   if (error.code === 'VALIDATION_ERROR' && Object.keys(serverCheckErrors(error.fields)).length > 0) return 'check'
   return 'banner'
 }

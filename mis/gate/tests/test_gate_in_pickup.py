@@ -45,6 +45,7 @@ from mis.gate.models import GateTransaction
 from mis.gate.models import LaneAttempt
 from mis.gate.models import TruckVisit
 from mis.gate.rules import gate_in as gate_in_rules
+from mis.gate.rules import plates
 from mis.gate.rules.facts import SetCustoms
 from mis.gate.tests.test_api import customer
 from mis.gate.tests.test_api import logged_in
@@ -907,6 +908,7 @@ def test_concurrent_reconfirm_and_clearing_gate_in_once_without_deadlock():
                 driver_name=DRIVER,
                 photo_ids=photo_ids,
             ),
+            plates.UNAVAILABLE,
         ),
         lambda: gate_services.update_container_facts(
             other_gate,

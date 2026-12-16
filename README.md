@@ -163,6 +163,14 @@ Nút "Xuất CSV cho AI" trên S2 (story 8.5 phần B, FR-21) xuất dữ liệu
 - **Cột:** `visit_id, container_number, category, direction, vgm_kg, vessel_visit, vessel_visit_id, pod, yard_in_at, yard_out_at, exit, dwell_hours, simulated`, rồi `position_index` (từ 0), `slot, position_from, position_to, cause, suggestion_source, fallback_version`.
 - **Trần:** tối đa `MIS_AI_EXPORT_MAX_VISITS` lượt (mặc định 20.000, giá trị < 1 coi là 1). Quá trần thì file dừng ở số lượt đó, trạng thái việc có `truncated` và màn báo "đã cắt"; thu hẹp khoảng lọc để lấy đủ. Không có lượt nào thì việc báo "Không có dữ liệu".
 
+## AI đọc biển số ở cổng
+
+Khi xác nhận xe vào cổng hay ra cổng, MIS tự tìm và đọc biển số trên ảnh của lượt rồi so với biển số GATE đã nhập (`mis/gate/plate_reader.py`, `mis/gate/rules/plates.py`). Mô hình nằm trong repo và chạy ngay trên máy chủ, ảnh không gửi đi đâu; nguồn và giấy phép ở `mis/gate/plate_models/README.md`.
+
+- Không ảnh nào có biển số, hoặc đọc ra biển khác: 409 `PLATE_NOT_VERIFIED`. GATE chụp lại, hoặc bấm "Vẫn cho qua" và chọn lý do; lý do vào nhật ký của lần xác nhận.
+- Bộ đọc hỏng hoặc đọc quá lâu: không chặn cổng, nhật ký ghi "Biển số trong ảnh: Không kiểm được".
+- Tắt hẳn: đặt `MIS_GATE_PLATE_CHECK_ENABLED=False` trong file env của django rồi tạo lại container (`dc up -d django`). Mặc định là bật.
+
 ## Cửa sổ ổn định và giới hạn transaction
 
 Story 8.6 phần A (AD-10, AD-11; `mis/common/settle.py`, luật thuần ở `mis/common/rules/settle.py`). Replay cho Unity chỉ trả khoảng `[từ, đến)` đã ổn định, tức mọi transaction có thể ghi sự kiện mang `occurred_at < đến` đều đã kết thúc, nên gọi lại luôn ra cùng kết quả.

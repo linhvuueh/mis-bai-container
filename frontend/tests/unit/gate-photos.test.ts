@@ -5,10 +5,13 @@ import { describe, test } from 'node:test'
 import {
   clearPhotoDraft,
   parsePhotoDraft,
+  parsePlateOverride,
   photoDraftKey,
   readPhotoDraft,
+  readPlateOverride,
   serializePhotoDraft,
   writePhotoDraft,
+  writePlateOverride,
 } from '../../src/features/gate-photos/draft.ts'
 import {
   addPhoto,
@@ -20,6 +23,8 @@ import {
   photoAltParams,
   photoClock,
   photoFileUrl,
+  plateCheckKey,
+  platePhase,
   replacePhoto,
   retakeParams,
   sourceFor,
@@ -204,6 +209,38 @@ describe('chữ dải camera', () => {
   })
 })
 
+describe('so biển số trên ảnh', () => {
+  const asked = { enabled: true, status: null, failed: false }
+
+  test('chưa có ảnh hay biển số: chưa hỏi; đang hỏi; hỏi không được', () => {
+    assert.equal(platePhase({ ...asked, enabled: false, status: 'MATCH' }), 'idle')
+    assert.equal(platePhase(asked), 'checking')
+    assert.equal(platePhase({ ...asked, failed: true }), 'error')
+  })
+
+  test('không thấy biển và biển khác đều là chưa đạt; bộ đọc không chạy thì không chặn', () => {
+    assert.equal(platePhase({ ...asked, status: 'MATCH' }), 'match')
+    assert.equal(platePhase({ ...asked, status: 'MISMATCH' }), 'refused')
+    assert.equal(platePhase({ ...asked, status: 'NOT_FOUND' }), 'refused')
+    assert.equal(platePhase({ ...asked, status: 'UNAVAILABLE' }), 'unavailable')
+  })
+
+  test('khóa của lần so: thứ tự ảnh không đổi khóa; đổi ảnh, biển số hay lượt thì đổi', () => {
+    const key = plateCheckKey('LX-0457', '51C-123.45', [9, 10])
+    assert.equal(plateCheckKey('LX-0457', '51C-123.45', [10, 9]), key)
+    assert.notEqual(plateCheckKey('LX-0457', '51C-123.45', [9]), key)
+    assert.notEqual(plateCheckKey('LX-0457', '51C-123.46', [9, 10]), key)
+    assert.notEqual(plateCheckKey('LX-0458', '51C-123.45', [9, 10]), key)
+  })
+
+  test('lý do cho qua: nháp hỏng, thiếu khóa hay lý do trống thì coi như chưa chọn', () => {
+    assert.deepEqual(parsePlateOverride('{"key":"k","reason":"Biển số mờ"}'), { key: 'k', reason: 'Biển số mờ' })
+    for (const raw of [null, 'abc', 'null', '{"reason":"x"}', '{"key":"k","reason":"  "}']) {
+      assert.equal(parsePlateOverride(raw), null)
+    }
+  })
+})
+
 describe('nháp ảnh', () => {
   test('khóa theo tên đăng nhập + route + mã lượt, có đuôi riêng của bước Ảnh', () => {
     assert.equal(photoDraftKey('gate1', '/cong-vao', 'LX-0457'), 'mis-nhap:gate1:/cong-vao:anh:LX-0457')
@@ -256,6 +293,10 @@ describe('nháp ảnh', () => {
       assert.deepEqual(readPhotoDraft('gate2', '/cong-vao', 'LX-0457'), [])
       // Lượt khác trên cùng route không nhận ảnh của LX-0457.
       assert.deepEqual(readPhotoDraft('gate1', '/cong-vao', 'LX-0458'), [])
+      writePlateOverride('gate1', '/cong-vao', 'LX-0457', { key: 'k', reason: 'Biển số mờ' })
+      assert.deepEqual(readPlateOverride('gate1', '/cong-vao', 'LX-0457'), { key: 'k', reason: 'Biển số mờ' })
+      assert.equal(readPlateOverride('gate1', '/cong-vao', 'LX-0458'), null)
+      // Xóa nháp ảnh của lượt thì lý do cho qua cũng đi theo.
       clearPhotoDraft('gate1', '/cong-vao', 'LX-0457')
       assert.equal(store.size, 0)
       assert.deepEqual(readPhotoDraft('gate1', '/cong-vao', 'LX-0457'), [])
@@ -275,6 +316,8 @@ describe('nháp ảnh', () => {
       assert.deepEqual(readPhotoDraft('gate1', '/cong-vao', 'LX-0457'), [])
       assert.doesNotThrow(() => writePhotoDraft('gate1', '/cong-vao', 'LX-0457', [4]))
       assert.doesNotThrow(() => clearPhotoDraft('gate1', '/cong-vao', 'LX-0457'))
+      assert.equal(readPlateOverride('gate1', '/cong-vao', 'LX-0457'), null)
+      assert.doesNotThrow(() => writePlateOverride('gate1', '/cong-vao', 'LX-0457', { key: 'k', reason: 'x' }))
     } finally {
       holder.sessionStorage = previous
     }

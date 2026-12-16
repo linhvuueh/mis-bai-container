@@ -305,6 +305,7 @@ def test_pickup_confirm_audit_has_ids_only(outcome, order_id, status):
         photo_ids=[5, 3],
         outcome=outcome,
         order_id=order_id,
+        photo_check="MISMATCH",
     )
 
     assert after == {
@@ -313,6 +314,7 @@ def test_pickup_confirm_audit_has_ids_only(outcome, order_id, status):
         "container_id": 2,
         "lane": "IN-1",
         "photo_ids": [3, 5],
+        "photo_check": "MISMATCH",
         "outcome": outcome.value,
         "order_id": order_id,
     }
@@ -337,6 +339,7 @@ def test_confirm_audit_has_ids_only():
         photo_ids=[5, 3],
         order_id=7,
         job_id=8,
+        photo_check="MATCH",
     )
 
     assert after == {
@@ -345,6 +348,7 @@ def test_confirm_audit_has_ids_only():
         "container_id": 2,
         "lane": "IN-1",
         "photo_ids": [3, 5],
+        "photo_check": "MATCH",
         "order_id": 7,
         "job_id": 8,
     }

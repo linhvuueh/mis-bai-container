@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type Page, type Request, type Route } from '@playwright/test'
 
-import type { GateOutResultOut, GateOutStatusOut, GatePhotoOut, LaneAttemptOut } from '../src/client/types.gen.ts'
+import type { GateOutResultOut, GateOutStatusOut, GatePhotoOut, GatePlateCheckOut, LaneAttemptOut } from '../src/client/types.gen.ts'
 import { selectGateLane } from './gate-lane.ts'
+import { reasonChoice } from './reason.ts'
 
 // I/O Matrix story 5.8 phần B: G4 · Ra cổng (/ra-cong) của GATE trên điện thoại ở làn OUT. Mọi API của G4
 // là API giả bằng page.route cho lượt `LX-990512` (GET/POST …/gate-out, POST …/gate-out/hold, danh sách/tải
@@ -14,6 +15,7 @@ import { selectGateLane } from './gate-lane.ts'
 //   "Khớp", ảnh, xác nhận → "Đã gate-out · LX-990512 · 10:52", "Thời gian trong cảng: 1 giờ 14 phút".
 // - Hạ hàng: bước Đối chiếu chỉ biển số; body không số container, seal.
 // - Lệnh chưa xong: dải cảnh báo câu máy chủ, nút chính aria-disabled, "Cho xe chờ" gọi hold → về tra mã.
+// - Ảnh không có biển số: chặn ở bước Ảnh, "Vẫn cho qua" kèm lý do; 409 PLATE_NOT_VERIFIED về bước Ảnh.
 // - Bị giữ: dải chặn, "Mở container" mở G5.
 // - Chưa gate-in (409): câu máy chủ, "Lượt xe tiếp theo", "Đổi làn".
 // - Lệch biển số: chip lệch, "Tiếp tục" aria-disabled; 409 GATE_OUT_MISMATCH của máy chủ → lỗi tại ô.
@@ -32,7 +34,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   login: { username: string; password: string; submit: string }
   shell: { screens: LabelMap; fieldMenu: { nav: string } }
   gateLane: { change: string }
-  gatePhotos: { capture: string; captureMore: string; listLabel: string }
+  gatePhotos: { capture: string; captureMore: string; listLabel: string; plate: LabelMap }
+  reasonField: { presets: Record<string, string[]> }
   gateIn: {
     steps: LabelMap & { position: string }
     check: { continue: string; match: string }
@@ -224,6 +227,8 @@ interface GateOutMock {
   waitingGets: number
   photos: GatePhotoOut[]
   nextPhotoId: number
+  /** Kết quả so biển số trên ảnh (mặc định: khớp). */
+  plate: () => GatePlateCheckOut
 }
 
 async function mockGateOut(page: Page, init: Partial<GateOutMock> = {}): Promise<GateOutMock> {
@@ -238,6 +243,7 @@ async function mockGateOut(page: Page, init: Partial<GateOutMock> = {}): Promise
     waitingGets: 0,
     photos: [],
     nextPhotoId: 701,
+    plate: () => ({ status: 'MATCH', message: null }),
     ...init,
   }
   await page.route(
@@ -284,6 +290,10 @@ async function mockGateOut(page: Page, init: Partial<GateOutMock> = {}): Promise
       mock.photos.push(photo)
       return route.fulfill({ status: 201, json: photo })
     },
+  )
+  await page.route(
+    (url) => url.pathname === `/api/gate/truck-visits/${CODE}/plate-check`,
+    (route) => route.fulfill({ json: mock.plate() }),
   )
   await page.route(
     (url) => /^\/api\/gate\/photos\/\d+\/file$/.test(url.pathname),
@@ -377,6 +387,52 @@ test('hạ hàng: bước Đối chiếu chỉ biển số; body không có số
   await button(page, go.confirm.submit).click()
   await expect(page.locator('[data-slot=gate-out-success]')).toBeVisible()
   expect(mock.confirms[0].postDataJSON()).toEqual({ plate_no: PLATE, photo_ids: [701] })
+  await context.close()
+})
+
+test('ảnh không có biển số: chưa "Tiếp tục" được; cho qua kèm lý do thì lý do hiện ở Xác nhận và gửi kèm; máy chủ từ chối thì về bước Ảnh', async ({
+  browser,
+}) => {
+  const message = 'Không thấy biển số xe trong ảnh. Chụp lại đầu xe, rõ biển số, hoặc chọn lý do để cho qua.'
+  const { context, page, mock } = await openG4(browser, {
+    onStatus: (route) => route.fulfill({ json: DROP_STATUS }),
+    plate: () => ({ status: 'NOT_FOUND', message }),
+    onConfirm: (route, call) =>
+      call === 0
+        ? route.fulfill({ status: 409, json: { code: 'PLATE_NOT_VERIFIED', message, fields: {} } })
+        : route.fulfill({ json: resultJson({ kind: 'EXPORT_DROP' }) }),
+  })
+  const reason = common.reasonField.presets.plateOverride[1]
+  await lookUp(page, CODE)
+  await page.locator('#g4-bien-so').fill(PLATE)
+  await button(page, gi.check.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(3))
+  const chooser = page.waitForEvent('filechooser')
+  await button(page, common.gatePhotos.capture).click()
+  await (await chooser).setFiles({ name: 'anh.png', mimeType: 'image/png', buffer: PNG })
+  const refused = page.locator('[data-slot=plate-refused]')
+  await expect(refused).toContainText(message)
+  const next = button(page, gi.photos.continue)
+  await expect(next).toHaveAttribute('aria-disabled', 'true')
+
+  await refused.getByRole('button', { name: common.gatePhotos.plate.allow, exact: true }).click()
+  const form = page.getByRole('form', { name: common.gatePhotos.plate.formLabel })
+  await reasonChoice(form).selectOption({ label: reason })
+  await form.getByRole('button', { name: common.gatePhotos.plate.confirm, exact: true }).click()
+  await next.click()
+  const line = page.locator('[data-slot=plate-override-line]')
+  await expect(line).toHaveText(fill(common.gatePhotos.plate.allowed, { reason }))
+  await button(page, go.confirm.submit).click()
+  await expect(stepHeading(page)).toHaveText(position(3))
+  await next.click()
+  await button(page, go.confirm.submit).click()
+  await expect(page.locator('[data-slot=gate-out-success]')).toBeVisible()
+  expect(mock.confirms.map((request) => request.postDataJSON())).toEqual(
+    Array(2).fill({ plate_no: PLATE, photo_ids: [701], plate_override_reason: reason }),
+  )
+  // Hai lần gửi là hai yêu cầu khác nhau.
+  const keys = mock.confirms.map((request) => request.headers()['idempotency-key'])
+  expect(keys[0]).not.toBe(keys[1])
   await context.close()
 })
 

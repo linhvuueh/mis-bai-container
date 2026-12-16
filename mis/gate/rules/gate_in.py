@@ -42,6 +42,7 @@ from mis.common.rules.shifts import current_shift
 from mis.common.rules.shifts import shift_start
 from mis.containers.rules.iso6346 import normalize_number
 from mis.containers.rules.visit import AlertKind
+from mis.gate.rules.plates import PlateCheckStatus
 from mis.gate.rules.transaction import DROP_KINDS
 from mis.gate.rules.transaction import PICKUP_KINDS
 from mis.gate.rules.transaction import TransactionKind
@@ -541,15 +542,18 @@ def confirm_audit(  # noqa: PLR0913 (đủ các phần của một bản ghi, g�
     photo_ids: list[int],
     order_id: int,
     job_id: int,
+    photo_check: PlateCheckStatus,
 ) -> dict[str, Any]:
     """`after` của nhật ký `GATE_IN_CONFIRM`: chỉ id và mã, không biển số, tên tài xế
-    hay seal nhập (NFR-17)."""
+    hay seal nhập (NFR-17). `photo_check`: ảnh có cho thấy đúng biển số đã nhập không
+    (cho qua thì lý do ở cột `reason`)."""
     return {
         "status": TruckVisitStatus.GATE_IN_PENDING.value,
         "transaction_id": transaction_id,
         "container_id": container_id,
         "lane": lane,
         "photo_ids": sorted(photo_ids),
+        "photo_check": PlateCheckStatus(photo_check).value,
         "order_id": order_id,
         "job_id": job_id,
     }
@@ -563,6 +567,7 @@ def pickup_confirm_audit(  # noqa: PLR0913 (đủ các phần của một bản 
     photo_ids: list[int],
     outcome: PickupOutcome,
     order_id: int | None,
+    photo_check: PlateCheckStatus,
 ) -> dict[str, Any]:
     """`after` của nhật ký `GATE_IN_CONFIRM` của xe lấy hàng (story 5.7 phần A): trạng
     thái lượt sau xác nhận, kết quả (`GATED_IN` | `HELD`), lệnh lấy ra (null khi
@@ -579,6 +584,7 @@ def pickup_confirm_audit(  # noqa: PLR0913 (đủ các phần của một bản 
         "container_id": container_id,
         "lane": lane,
         "photo_ids": sorted(photo_ids),
+        "photo_check": PlateCheckStatus(photo_check).value,
         "outcome": outcome.value,
         "order_id": order_id,
     }

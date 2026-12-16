@@ -51,6 +51,7 @@ from mis.gate import services as gate_services
 from mis.gate.models import GatePhoto
 from mis.gate.models import LaneAttempt
 from mis.gate.models import TruckVisit
+from mis.gate.rules import plates
 from mis.gate.tests.test_api import client_for
 from mis.gate.tests.test_api import customer
 from mis.gate.tests.test_api import export_body
@@ -326,6 +327,7 @@ def test_io_confirm_creates_a_pending_visit_a_gate_order_and_a_job():
         "container_id": order.container_id,
         "lane": "IN-2",
         "photo_ids": [photo_id],
+        "photo_check": "UNAVAILABLE",
         "order_id": order.pk,
         "job_id": job.pk,
     }
@@ -1153,6 +1155,7 @@ def _confirm_reading_lock_timeout(actor: Actor, code: str, photo_id: int) -> str
             driver_name=DRIVER,
             photo_ids=[photo_id],
         ),
+        plates.UNAVAILABLE,
     )
     return _lock_timeout()
 
@@ -1203,6 +1206,7 @@ def test_a_bad_lock_timeout_setting_is_improperly_configured(settings, value):
                 driver_name=DRIVER,
                 photo_ids=[photo_id],
             ),
+            plates.UNAVAILABLE,
         )
 
     assert written() == before

@@ -35,3 +35,6 @@ DJANGO_LAN_HOSTS=
 MIS_SUPPORT_PHONE=028 0000 0000
 MIS_SUPPORT_EMAIL=hotro@example.com
 MIS_SUPPORT_CONTACT_ASSUMED=yes
+
+# AI đọc biển số trên ảnh cổng (README "AI đọc biển số ở cổng"); bỏ dấu # để tắt.
+#MIS_GATE_PLATE_CHECK_ENABLED=False

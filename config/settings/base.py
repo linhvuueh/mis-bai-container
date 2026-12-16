@@ -522,6 +522,9 @@ FILE_UPLOAD_MAX_MEMORY_SIZE = MIS_IMPORT_MAX_BYTES + 64 * 1024
 MIS_GATE_PHOTO_MAX_BYTES = 10 * 1024 * 1024
 MIS_GATE_PHOTO_MAX_EDGE_PX = 1600
 MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS = 24
+# AI đọc biển số trên ảnh gate (FR-07; mis/gate/plate_reader.py), chạy tại chỗ. Tắt thì
+# cổng nhận mọi ảnh như trước, nhật ký ghi `photo_check: UNAVAILABLE`.
+MIS_GATE_PLATE_CHECK_ENABLED = env.bool("MIS_GATE_PLATE_CHECK_ENABLED", default=True)
 # Dữ liệu cá nhân của lượt xe (story 5.10 phần A; AD-21, NFR-17; mis/gate/services.py
 # `purge_personal_data`): lượt có giờ ra cổng (chưa ra thì giờ hoạt động cuối,
 # `updated_at`) cũ hơn chừng này ngày thì `worker-tasks` xóa biển số, tên tài xế, seal

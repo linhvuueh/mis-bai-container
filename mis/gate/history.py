@@ -49,6 +49,7 @@ from mis.containers.rules.visit import Stage
 from mis.gate import services
 from mis.gate.models import GateTransaction
 from mis.gate.rules import photos as photo_rules
+from mis.gate.rules import plates
 from mis.gate.rules import transaction as rules
 from mis.gate.rules.facts import SetCustoms
 from mis.gate.rules.photos import PhotoSource
@@ -353,6 +354,10 @@ def _lane(ctx: HistoryContext, codes: tuple[str, ...]) -> catalog_services.LaneV
     return lane
 
 
+# Ảnh của dữ liệu giả lập không phải ảnh xe: không có biển số để đọc.
+NO_PHOTO_CHECK = plates.UNAVAILABLE
+
+
 def _container_id(transaction_id: int) -> int:
     return GateTransaction.objects.values_list("container_id", flat=True).get(
         pk=transaction_id,
@@ -375,6 +380,7 @@ def _drive(ctx: HistoryContext, truck: _Truck) -> None:
             driver_name=truck.driver_name,
             photo_ids=[photo_in],
         ),
+        NO_PHOTO_CHECK,
     )
     operations_history.work_orders(ctx)
     status = services.gate_in_status(truck.code)
@@ -394,6 +400,7 @@ def _drive(ctx: HistoryContext, truck: _Truck) -> None:
             container_number=None if drop else truck.container_number,
             seal_no=None if drop else (seal or None),
         ),
+        NO_PHOTO_CHECK,
     )
     if drop:
         ctx.pause(60, 600)

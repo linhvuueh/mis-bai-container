@@ -228,6 +228,8 @@ function AuditTable({ me, entries, loading, busy, onFilterByActor, onOpenHistory
           status: t('audit.truckVisitStatuses', { returnObjects: true }) as LabelMap,
           outcome: t('audit.applyOutcomes', { returnObjects: true }) as LabelMap,
           source: t('queue.source', { returnObjects: true }) as LabelMap,
+          // Kết quả AI đọc biển số trên ảnh cổng; cho qua thì lý do ở cột Lý do.
+          photo_check: t('audit.photoChecks', { returnObjects: true }) as LabelMap,
           lane_attempt: t('audit.laneAttemptKinds', { returnObjects: true }) as LabelMap,
           kind: t('audit.laneAttemptKinds', { returnObjects: true }) as LabelMap,
           // Đóng lượt xe (`TRUCK_VISIT_CLOSE`, retro Epic 5 A5): trạng thái giao dịch, container, lệnh cổng.

@@ -206,6 +206,9 @@ PERMISSIONS: dict[str, Rule] = {
     "delete_gate_photo": frozenset({Role.GATE}),
     "list_gate_photos": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
     "download_gate_photo": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
+    # So biển số trên ảnh với biển số đã nhập ở bước Ảnh: kết quả có biển số đọc được
+    # (dữ liệu cá nhân, NFR-17), chỉ GATE.
+    "check_gate_plate": frozenset({Role.GATE}),
     # FR-07, FR-09 (PRD §6; story 5.4 phần A): xác nhận gate-in xe hạ hàng chỉ GATE;
     # xem trạng thái gate-in (G2 hỏi lặp tới khi có ô): GATE, Điều độ/Quản trị. Quản
     # lý, Khách hàng, Lái RTG không có quyền.

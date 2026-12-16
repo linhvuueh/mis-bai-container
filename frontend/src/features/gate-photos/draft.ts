@@ -71,7 +71,48 @@ export function writePhotoDraft(username: string, route: string, visitCode: stri
 export function clearPhotoDraft(username: string, route: string, visitCode: string) {
   try {
     storage().removeItem(photoDraftKey(username, route, visitCode))
+    storage().removeItem(plateOverrideKey(username, route, visitCode))
   } catch {
     // Bị chặn: không có nháp nào để xóa.
+  }
+}
+
+/** Lý do cho qua khi ảnh chưa khớp biển số, kèm bộ ảnh và biển số lúc chọn (`plateCheckKey`). */
+export interface PlateOverride {
+  key: string
+  reason: string
+}
+
+/** Khóa nháp của lý do cho qua, cạnh nháp ảnh của lượt (xóa cùng lúc). */
+export function plateOverrideKey(username: string, route: string, visitCode: string): string {
+  return `${photoDraftKey(username, route, visitCode)}:cho-qua`
+}
+
+export function parsePlateOverride(raw: string | null): PlateOverride | null {
+  if (raw === null) return null
+  try {
+    const data = JSON.parse(raw) as Partial<Record<keyof PlateOverride, unknown>> | null
+    if (typeof data?.key !== 'string' || typeof data.reason !== 'string' || data.reason.trim() === '') return null
+    return { key: data.key, reason: data.reason }
+  } catch {
+    return null
+  }
+}
+
+export function readPlateOverride(username: string, route: string, visitCode: string): PlateOverride | null {
+  try {
+    return parsePlateOverride(storage().getItem(plateOverrideKey(username, route, visitCode)))
+  } catch {
+    return null
+  }
+}
+
+export function writePlateOverride(username: string, route: string, visitCode: string, value: PlateOverride | null) {
+  try {
+    const key = plateOverrideKey(username, route, visitCode)
+    if (value === null) storage().removeItem(key)
+    else storage().setItem(key, JSON.stringify(value))
+  } catch {
+    // Bị chặn hoặc đầy: lý do chỉ mất khi tải lại trang.
   }
 }

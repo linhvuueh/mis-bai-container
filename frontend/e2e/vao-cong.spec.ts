@@ -3,11 +3,12 @@ import { readFileSync } from 'node:fs'
 
 import { expect, test, type Browser, type BrowserContext, type FileChooser, type Page, type Request, type Route } from '@playwright/test'
 
-import type { GateInStatusOut, GatePhotoOut, LaneAttemptOut, TruckVisitOut } from '../src/client/types.gen.ts'
+import type { GateInStatusOut, GatePhotoOut, GatePlateCheckIn, GatePlateCheckOut, LaneAttemptOut, TruckVisitOut } from '../src/client/types.gen.ts'
 import { containerCheckDigit } from '../src/lib/container-number.ts'
 import { selectGateLane } from './gate-lane.ts'
-import { fillReason } from './reason.ts'
+import { fillReason, reasonChoice } from './reason.ts'
 import { loginPath } from './login-path.ts'
+import { TRUCK_PLATE, truckPhoto } from './truck-photo.ts'
 
 // I/O Matrix story 5.4 phần B: G2 · Vào cổng (/vao-cong) và G3 (trạng thái cuối của cùng route) của GATE
 // trên điện thoại ở làn IN. Cùng file: các test của bước Ảnh còn nợ từ story 5.3 phần B (thành phần
@@ -23,6 +24,8 @@ import { loginPath } from './login-path.ts'
 //   file ảnh, xác nhận, trạng thái); GET /api/me và /api/meta thật (meta có thể bị sửa một trường).
 // - Camera: Chromium headless không có camera; `getUserMedia` được thay bằng bản giả (mở được, hoặc bị
 //   từ chối) trước khi trang chạy.
+// - AI đọc biển số: luồng thật tải ảnh đầu xe vẽ sẵn (truck-photo.ts) và chờ "khớp"; API giả mặc định trả khớp,
+//   các test "biển số: …" trả không thấy, biển khác, không chạy được, và 409 lúc xác nhận.
 //
 // Story 5.5 phần B (cuối file, API giả): dải tra lượt theo bảng "Lỗi ở làn cổng" (chưa duyệt, bị từ
 // chối, đã gate-in kèm "Xem lượt", đã gate-out), lệch hồ sơ ở bước Đối chiếu (chip, "Cho xe chờ", "Gỡ cảnh
@@ -44,7 +47,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
   login: { username: string; password: string; submit: string }
   shell: { screens: LabelMap; fieldMenu: { nav: string; open: string } }
   gateLane: { change: string }
-  reasonField: { missing: string }
+  reasonField: { missing: string; presets: Record<string, string[]> }
   audit: { truckVisitStatuses: LabelMap }
   gatePhotos: {
     capture: string
@@ -53,6 +56,8 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     listLabel: string
     fromLibrary: string
     tooLarge: string
+    retry: string
+    plate: LabelMap
     camera: { library: string; unavailable: string }
     file: { choose: string; chooseMore: string; replace: string }
   }
@@ -268,6 +273,8 @@ const position = (n: number) => fill(gi.steps.position, { n, total: 4, label: gi
 const doneStep = (n: number) => `${position(n)} ${gi.steps.done}`
 const codeInput = (page: Page) => page.locator('#g2-ma-luot')
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+/** Khối kết quả so biển số trên ảnh (bước Ảnh). */
+const plateCheck = (page: Page) => page.locator('[data-slot=plate-check]')
 const photoList = (page: Page) => page.getByRole('list', { name: photosText.listLabel })
 const photoImages = (page: Page) => photoList(page).getByRole('img')
 const success = (page: Page) => page.locator('[data-slot=gate-in-success]')
@@ -288,7 +295,7 @@ async function lookUp(page: Page, code: string) {
 /** Bước 2: nhập biển số, tài xế, số container, seal (hai ô "Tiền tố" · "Số seal" khi seal hồ sơ dạng chữ
  *  rồi số); hai chip "Khớp" rồi "Tiếp tục". */
 async function check(page: Page, entry: { container: string; seal: string | null }) {
-  await page.locator('#g2-bien-so').fill('51C-123.45')
+  await page.locator('#g2-bien-so').fill(TRUCK_PLATE)
   await page.locator('#g2-tai-xe').fill('Nguyễn Quang Minh')
   await page.locator('#g2-container').fill(entry.container)
   await expect(page.locator('[data-slot=match-container]')).toHaveText(gi.check.match)
@@ -406,6 +413,9 @@ const PLACED_MIP = statusJson({
 
 interface GateMock {
   photos: GatePhotoOut[]
+  /** Body các lần POST so biển số, và kết quả trả về (mặc định: khớp). */
+  plateChecks: GatePlateCheckIn[]
+  plate: (body: GatePlateCheckIn) => GatePlateCheckOut
   nextPhotoId: number
   uploads: { source: string | null; size: number }[]
   deletes: number[]
@@ -439,6 +449,8 @@ function multipartSource(request: Request): string | null {
 async function mockGate(page: Page, init: Partial<GateMock> = {}): Promise<GateMock> {
   const mock: GateMock = {
     photos: [],
+    plateChecks: [],
+    plate: () => ({ status: 'MATCH', message: null }),
     nextPhotoId: 501,
     uploads: [],
     deletes: [],
@@ -522,6 +534,14 @@ async function mockGate(page: Page, init: Partial<GateMock> = {}): Promise<GateM
     },
   )
   await page.route(
+    (url) => url.pathname === `/api/gate/truck-visits/${MOCK_CODE}/plate-check`,
+    (route) => {
+      const body = route.request().postDataJSON() as GatePlateCheckIn
+      mock.plateChecks.push(body)
+      return route.fulfill({ json: mock.plate(body) })
+    },
+  )
+  await page.route(
     (url) => /^\/api\/gate\/photos\/\d+(\/file)?$/.test(url.pathname),
     async (route) => {
       const request = route.request()
@@ -588,9 +608,11 @@ test('luồng thật: hạ hàng xuất đã duyệt, GATE làn IN nhập mã, �
   await expect(page.locator('[data-slot=dossier-container]')).toContainText(transaction.container_number.slice(0, 4))
   await check(page, { container: transaction.container_number, seal: transaction.seal_no })
 
-  const chooser = await chooseThrough(page, photosText.capture)
+  // AI đọc biển số trên ảnh thật: ảnh đầu xe mang đúng biển đã nhập.
+  const chooser = await chooseThrough(page, photosText.capture, truckPhoto())
   expect(await chooser.element().getAttribute('capture')).toBe('environment')
   await expect(photoImages(page)).toHaveCount(1)
+  await expect(plateCheck(page)).toHaveText(photosText.plate.match)
   await button(page, gi.photos.continue).click()
   await expect(stepHeading(page)).toHaveText(position(4))
 
@@ -725,6 +747,164 @@ test('Ảnh: file lớn hơn gate_photo_max_bytes báo lỗi ngay, không gửi'
   await expect(photoImages(page)).toHaveCount(1)
   await expect(error).toHaveCount(0)
   expect(mock.uploads).toHaveLength(1)
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// AI đọc biển số trên ảnh, API giả
+// ---------------------------------------------------------------------------------------
+
+const NOT_FOUND_PLATE: GatePlateCheckOut = {
+  status: 'NOT_FOUND',
+  message: 'Không thấy biển số xe trong ảnh. Chụp lại đầu xe, rõ biển số, hoặc chọn lý do để cho qua.',
+}
+const OTHER_PLATE: GatePlateCheckOut = {
+  status: 'MISMATCH',
+  message: 'Biển số trong ảnh là 29A-999.99, khác biển số đã nhập. Chụp lại hoặc sửa biển số, hoặc chọn lý do để cho qua.',
+}
+const refusedBanner = (page: Page) => page.locator('[data-slot=plate-refused]')
+
+test('biển số: ảnh không có xe thì dải cảnh báo câu máy chủ, "Tiếp tục" chưa mở; chụp lại ra đúng biển thì "khớp" và đi tiếp', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openAtPhotos(browser, {
+    plate: ({ photo_ids }) => (photo_ids.includes(501) ? NOT_FOUND_PLATE : { status: 'MATCH', message: null }),
+  })
+  await expect(plateCheck(page)).toHaveCount(0)
+  await chooseThrough(page, photosText.capture)
+  await expect(refusedBanner(page)).toContainText(NOT_FOUND_PLATE.message!)
+  const next = button(page, gi.photos.continue)
+  await expect(next).toHaveAttribute('aria-disabled', 'true')
+  await expect(next).toHaveAccessibleDescription(photosText.plate.blocked)
+
+  await chooseThrough(page, fill(photosText.retake, { n: 1 }))
+  await expect(plateCheck(page)).toHaveText(photosText.plate.match)
+  await expect(refusedBanner(page)).toHaveCount(0)
+  expect(mock.plateChecks.at(-1)).toEqual({ plate_no: '51C-123.45', photo_ids: [502] })
+  await next.click()
+  await button(page, gi.confirm.submit).click()
+  await expect(success(page)).toBeVisible({ timeout: G3_WITHIN_MS })
+  expect(mock.confirms[0].postDataJSON()).not.toHaveProperty('plate_override_reason')
+  await context.close()
+})
+
+test('biển số: ảnh ra biển khác, "Vẫn cho qua" cần lý do; lý do còn sau khi tải lại, hiện ở Xác nhận và gửi kèm; đổi ảnh thì phải chọn lại', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openAtPhotos(browser, { plate: () => OTHER_PLATE })
+  const reason = common.reasonField.presets.plateOverride[0]
+  await chooseThrough(page, photosText.capture)
+  await expect(refusedBanner(page)).toContainText('29A-999.99')
+
+  async function allow() {
+    await refusedBanner(page).getByRole('button', { name: photosText.plate.allow, exact: true }).click()
+    const form = page.getByRole('form', { name: photosText.plate.formLabel })
+    await expect(reasonChoice(form)).toBeFocused()
+    await expect(form.getByRole('button', { name: photosText.plate.confirm, exact: true })).toHaveAttribute('aria-disabled', 'true')
+    await reasonChoice(form).selectOption({ label: reason })
+    await form.getByRole('button', { name: photosText.plate.confirm, exact: true }).click()
+    await expect(form).toHaveCount(0)
+  }
+  const allowed = page.locator('[data-slot=plate-allowed]')
+  await allow()
+  await expect(allowed).toContainText(fill(photosText.plate.allowed, { reason }))
+  await expect(allowed).toBeFocused()
+
+  // "Đổi lý do": mở lại danh sách với lý do đang có, chọn câu khác.
+  await allowed.getByRole('button', { name: photosText.plate.changeReason, exact: true }).click()
+  const again = page.getByRole('form', { name: photosText.plate.formLabel })
+  await expect(reasonChoice(again)).toHaveValue(reason)
+  await expect(button(page, gi.photos.continue)).toHaveAttribute('aria-disabled', 'true')
+  await again.getByRole('button', { name: photosText.plate.confirm, exact: true }).click()
+
+  await page.reload()
+  await expect(stepHeading(page)).toHaveText(position(3))
+  await expect(allowed).toContainText(fill(photosText.plate.allowed, { reason }))
+
+  // Thêm một ảnh: lý do cũ không còn nói về bộ ảnh này, ô lý do đóng lại.
+  await chooseThrough(page, photosText.captureMore)
+  await expect(refusedBanner(page)).toBeVisible()
+  await expect(allowed).toHaveCount(0)
+  await expect(again).toHaveCount(0)
+  await allow()
+
+  await button(page, gi.photos.continue).click()
+  await expect(page.locator('[data-slot=plate-override-line]')).toHaveText(fill(photosText.plate.allowed, { reason }))
+  await button(page, gi.confirm.submit).click()
+  await expect(success(page)).toBeVisible({ timeout: G3_WITHIN_MS })
+  expect(mock.confirms[0].postDataJSON()).toMatchObject({ photo_ids: [501, 502], plate_override_reason: reason })
+  await context.close()
+})
+
+test('biển số: bộ đọc không chạy, hoặc không hỏi được, thì báo một dòng và vẫn đi tiếp được', async ({ browser }) => {
+  const { context, page } = await openAtPhotos(browser, { plate: () => ({ status: 'UNAVAILABLE', message: null }) })
+  await chooseThrough(page, photosText.capture)
+  await expect(plateCheck(page)).toHaveText(photosText.plate.unavailable)
+  await expect(button(page, gi.photos.continue)).not.toHaveAttribute('aria-disabled')
+
+  await page.route(
+    (url) => url.pathname === `/api/gate/truck-visits/${MOCK_CODE}/plate-check`,
+    (route) => route.abort('internetdisconnected'),
+  )
+  await chooseThrough(page, photosText.captureMore)
+  await expect(plateCheck(page)).toContainText(photosText.plate.error)
+  await expect(plateCheck(page).getByRole('button', { name: photosText.retry, exact: true })).toBeVisible()
+  await button(page, gi.photos.continue).click()
+  await expect(stepHeading(page)).toHaveText(position(4))
+  await context.close()
+})
+
+test('biển số: máy chủ không trả lời thì sau khoảng 10 giây thôi chờ, đi tiếp được', async ({ browser }) => {
+  const { context, page } = await openAtPhotos(browser)
+  await page.route(
+    (url) => url.pathname === `/api/gate/truck-visits/${MOCK_CODE}/plate-check`,
+    () => undefined,
+  )
+  await chooseThrough(page, photosText.capture)
+  await expect(plateCheck(page)).toHaveText(photosText.plate.checking)
+  await expect(button(page, gi.photos.continue)).toHaveAttribute('aria-disabled', 'true')
+  await expect(plateCheck(page)).toContainText(photosText.plate.error, { timeout: 15_000 })
+  await expect(button(page, gi.photos.continue)).not.toHaveAttribute('aria-disabled')
+  await context.close()
+})
+
+test('biển số: máy chủ từ chối lúc xác nhận (409 PLATE_NOT_VERIFIED) thì về bước Ảnh với câu của máy chủ, chụp lại thì hết báo', async ({
+  browser,
+}) => {
+  const { context, page } = await openAtPhotos(browser, {
+    // Lúc so trước bộ đọc không chạy, lúc xác nhận thì chạy lại được.
+    plate: ({ photo_ids }) => ({ status: photo_ids.includes(502) ? 'MATCH' : 'UNAVAILABLE', message: null }),
+    onConfirm: (route) =>
+      route.fulfill({ status: 409, json: { code: 'PLATE_NOT_VERIFIED', message: NOT_FOUND_PLATE.message, fields: {} } }),
+  })
+  await toConfirm(page)
+  await button(page, gi.confirm.submit).click()
+  await expect(stepHeading(page)).toHaveText(position(3))
+  await expect(refusedBanner(page)).toContainText(NOT_FOUND_PLATE.message!)
+  await expect(button(page, gi.photos.continue)).toHaveAttribute('aria-disabled', 'true')
+  await chooseThrough(page, fill(photosText.retake, { n: 1 }))
+  await expect(plateCheck(page)).toHaveText(photosText.plate.match)
+  await expect(page.getByText(NOT_FOUND_PLATE.message!)).toHaveCount(0)
+  await context.close()
+})
+
+test('biển số: lý do cho qua có ghi biển số thì máy chủ không nhận (422): về bước Ảnh, lý do bị bỏ để chọn lại', async ({ browser }) => {
+  const message = 'Không ghi biển số vào lý do: nhật ký không lưu biển số. Chọn lại lý do cho qua.'
+  const { context, page } = await openAtPhotos(browser, {
+    plate: () => OTHER_PLATE,
+    onConfirm: (route) =>
+      route.fulfill({ status: 422, json: { code: 'VALIDATION_ERROR', message, fields: { plate_override_reason: [message] } } }),
+  })
+  await chooseThrough(page, photosText.capture)
+  await refusedBanner(page).getByRole('button', { name: photosText.plate.allow, exact: true }).click()
+  const form = page.getByRole('form', { name: photosText.plate.formLabel })
+  await fillReason(form, 'Máy đọc ra 29A-999.99')
+  await form.getByRole('button', { name: photosText.plate.confirm, exact: true }).click()
+  await button(page, gi.photos.continue).click()
+  await button(page, gi.confirm.submit).click()
+  await expect(stepHeading(page)).toHaveText(position(3))
+  await expect(page.getByText(message)).toBeVisible()
+  await expect(refusedBanner(page)).toBeVisible()
   await context.close()
 })
 

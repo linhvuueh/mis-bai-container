@@ -151,6 +151,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import field
@@ -214,11 +215,14 @@ from mis.gate.models import GatePhoto
 from mis.gate.models import GateTransaction
 from mis.gate.models import LaneAttempt
 from mis.gate.models import TruckVisit
+from mis.gate.plate_reader import PlateReaderUnavailable
+from mis.gate.plate_reader import read_plates
 from mis.gate.rules import facts as facts_rules
 from mis.gate.rules import gate_in as gate_in_rules
 from mis.gate.rules import gate_out as gate_out_rules
 from mis.gate.rules import personal_data as personal_data_rules
 from mis.gate.rules import photos as photo_rules
+from mis.gate.rules import plates as plate_rules
 from mis.gate.rules import transaction as rules
 from mis.gate.rules.facts import OpenAlert
 from mis.gate.rules.facts import ResolveAlert
@@ -260,6 +264,8 @@ if TYPE_CHECKING:
     from mis.containers.rules.eligibility import HoldReason
     from mis.gate.rules.facts import FactChange
     from mis.gate.rules.gate_out import GateOutBlocker
+    from mis.gate.rules.plates import PlateCheck
+    from mis.gate.rules.plates import PlateCheckStatus
 
 logger = logging.getLogger(__name__)
 
@@ -1770,6 +1776,101 @@ def delete_photo(actor: Actor, photo_id: int) -> None:
     delete_photo_core(actor, photo_id)
 
 
+# Một lần so dừng sau chừng này giây (bình thường dưới một giây cho vài ảnh): tiến trình
+# web không bị giữ bởi một lượt có rất nhiều ảnh.
+PLATE_CHECK_BUDGET_S = 8
+
+
+@dataclass(frozen=True, slots=True)
+class PlateCheckView:
+    """Kết quả so biển số cho bước Ảnh. `message` có thể chứa biển số đọc trên ảnh (dữ
+    liệu cá nhân): chỉ trả cho GATE."""
+
+    status: PlateCheckStatus
+    message: str | None
+
+
+def _read_plate(visit: TruckVisit, plate_no: str, photo_ids: list[int]) -> PlateCheck:
+    """So `plate_no` với biển số đọc được trên các ảnh `photo_ids` của lượt; có ảnh
+    trùng hẳn thì không đọc tiếp, gần trùng thì phải đọc hết mới kết luận. Bộ đọc không
+    chạy, kho ảnh lỗi, hoặc đọc quá `PLATE_CHECK_BUDGET_S`: `UNAVAILABLE` (không
+    chặn)."""
+    reads: list[plate_rules.PlateRead] = []
+    stop_at = time.monotonic() + PLATE_CHECK_BUDGET_S
+    names = (
+        GatePhoto.objects.filter(truck_visit=visit, pk__in=photo_ids)
+        .order_by("pk")
+        .values_list("storage_name", flat=True)
+    )
+    for name in names:
+        if time.monotonic() > stop_at:
+            logger.warning("So biển số quá lâu, bỏ qua (lượt %s).", visit.code)
+            return plate_rules.UNAVAILABLE
+        try:
+            with _private_storage().open(name, "rb") as handle:
+                reads.extend(read_plates(handle.read()))
+        except FileNotFoundError:
+            continue
+        except OSError:
+            logger.exception("Không mở được ảnh gate để đọc biển số.")
+            return plate_rules.UNAVAILABLE
+        except PlateReaderUnavailable:
+            return plate_rules.UNAVAILABLE
+        if plate_rules.shows(plate_no, reads):
+            break
+    return plate_rules.compare(plate_no, reads)
+
+
+def read_confirmed_plate(code: str, plate_no: str, photo_ids: list[int]) -> PlateCheck:
+    """So biển số cho một lần xác nhận gate-in, gate-out. Gọi trước transaction: chạy mô
+    hình mất vài trăm mili giây, không được giữ khóa trong lúc đó (như `upload_photo` mã
+    hóa lại ảnh). File ảnh không bao giờ đổi nên kết quả còn đúng khi vào transaction.
+
+    Không báo lỗi: lượt, biển số, ảnh sai thì lần xác nhận tự từ chối, với mã lỗi của
+    nó."""
+    if not settings.MIS_GATE_PLATE_CHECK_ENABLED:
+        return plate_rules.UNAVAILABLE
+    wanted = rules.normalize_truck_visit_code(code)
+    visit = TruckVisit.objects.filter(code=wanted).first()
+    if visit is None:
+        return plate_rules.UNAVAILABLE
+    return _read_plate(visit, plate_no, photo_ids)
+
+
+def check_plate(code: str, plate_no: str, photo_ids: list[int]) -> PlateCheckView:
+    """Bước Ảnh của G2, G4: ảnh đã có cho thấy biển số đã nhập chưa (POST
+    /api/gate/truck-visits/{code}/plate-check). Chỉ đọc. Không có lượt: 404; biển số sai
+    dạng: 422 `VALIDATION_ERROR`; thiếu ảnh hoặc ảnh của lượt khác: 422
+    `PHOTO_REQUIRED`. Lượt không còn nhận ảnh (đã ra cổng…): 409 `TRUCK_VISIT_NOT_OPEN`,
+    xem ảnh cũ thì qua đường có ghi nhật ký."""
+    wanted = rules.normalize_truck_visit_code(code)
+    visit = TruckVisit.objects.filter(code=wanted).first()
+    if visit is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    if not photo_rules.accepts_photos(visit.status):
+        raise DomainError(ErrorCode.TRUCK_VISIT_NOT_OPEN, photo_rules.NOT_OPEN_MESSAGE)
+    plate, errors = gate_out_rules.clean_plate(plate_no)
+    if plate is None:
+        raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
+    own = set(
+        GatePhoto.objects.filter(truck_visit=visit, pk__in=photo_ids).values_list(
+            "pk",
+            flat=True,
+        ),
+    )
+    if gate_in_rules.photos_problem(photo_ids, own):
+        raise DomainError(ErrorCode.PHOTO_REQUIRED)
+    check = (
+        _read_plate(visit, plate, photo_ids)
+        if settings.MIS_GATE_PLATE_CHECK_ENABLED
+        else plate_rules.UNAVAILABLE
+    )
+    return PlateCheckView(
+        status=check.status,
+        message=plate_rules.problem(check) if check.blocks else None,
+    )
+
+
 def purge_unconfirmed_photos() -> int:
     """Xóa ảnh chưa xác nhận tạo cách đây hơn `MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS`
     giờ (theo giờ CSDL): dòng xóa trong transaction của người gọi, file xóa sau commit.
@@ -1829,6 +1930,8 @@ class GateInConfirmation:
     photo_ids: list[int]
     # Lý do gỡ cảnh báo sai seal (story 5.5 phần A); None là không gỡ.
     seal_override_reason: str | None = None
+    # Lý do cho qua khi ảnh không cho thấy biển số đã nhập; None là không cho qua.
+    plate_override_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2007,18 +2110,45 @@ def _seal_override_reason(mismatched: list[str], raw: str | None) -> str | None:
     ở `seal_override_reason`."""
     if raw is None or mismatched != [gate_in_rules.SEAL_NO]:
         return None
+    return _clean_override_reason(raw, gate_in_rules.SEAL_OVERRIDE_REASON)
+
+
+def _clean_override_reason(raw: str, field: str) -> str:
+    """`clean_reason` cho một ô lý do không tên `reason`: lỗi 422 nằm ở `field`."""
     try:
         return clean_reason(raw)
     except DomainError as error:
         raise DomainError(
             error.code,
-            fields={
-                gate_in_rules.SEAL_OVERRIDE_REASON: error.fields.get(
-                    REASON_FIELD,
-                    [error.message],
-                ),
-            },
+            fields={field: error.fields.get(REASON_FIELD, [error.message])},
         ) from None
+
+
+def _plate_override_reason(
+    check: PlateCheck,
+    plate_no: str,
+    raw: str | None,
+) -> str:
+    """Lý do cho qua khi ảnh không cho thấy biển số đã nhập (vào cột `reason` của nhật
+    ký xác nhận); "" khi không cần. Cần mà không gửi: 409 `PLATE_NOT_VERIFIED`; rỗng hay
+    có nhắc biển số: 422 ở `plate_override_reason`."""
+    if not check.blocks:
+        return ""
+    if raw is None:
+        raise DomainError(
+            ErrorCode.PLATE_NOT_VERIFIED,
+            plate_rules.problem(check),
+        )
+    reason = _clean_override_reason(raw, plate_rules.PLATE_OVERRIDE_REASON)
+    if plate_rules.named_in(reason, (plate_no, *check.seen)):
+        raise DomainError(
+            ErrorCode.VALIDATION_ERROR,
+            plate_rules.NO_PLATE_IN_REASON,
+            fields={
+                plate_rules.PLATE_OVERRIDE_REASON: [plate_rules.NO_PLATE_IN_REASON],
+            },
+        )
+    return reason
 
 
 def _lane_alert(
@@ -2091,6 +2221,7 @@ def confirm_gate_in_core(
     code: str,
     lane: catalog_services.LaneView | None,
     confirmation: GateInConfirmation,
+    plate_check: PlateCheck,
 ) -> GateInStatusView:
     """GATE xác nhận gate-in (POST /api/gate/truck-visits/{code}/gate-in).
 
@@ -2110,6 +2241,9 @@ def confirm_gate_in_core(
        `seal_override_reason`) thì đi tiếp; lệch số container thì lý do không giúp gì;
     5. khóa ảnh trong `photo_ids` (rỗng hoặc có ảnh không thuộc lượt: 422
        `PHOTO_REQUIRED`), gắn chính thức (`confirmed_at`);
+    5b. `plate_check` (kết quả so biển số trên ảnh, tính trước transaction bằng
+       `read_confirmed_plate`) không khớp mà thiếu `plate_override_reason`: 409
+       `PLATE_NOT_VERIFIED`; có lý do thì đi tiếp, lý do vào nhật ký ở bước 8;
     6. đóng mọi `LaneAttempt` `OPEN` cũ của lượt (`RESOLVED`);
     7. tạo lệnh `YARD_IN` `origin = GATE` kèm job `SINGLE` `GATE_ORDER`
        (`operations.create_gate_order_core`; container đã có lệnh đang hoạt động: 409
@@ -2136,7 +2270,7 @@ def confirm_gate_in_core(
     ):
         raise DomainError(ErrorCode.TRUCK_VISIT_NOT_OPEN, problem)
     if TransactionKind(row.kind) in rules.PICKUP_KINDS:
-        return _confirm_pickup(actor, visit, row, lane, confirmation)
+        return _confirm_pickup(actor, visit, row, lane, confirmation, plate_check)
     entry, errors = gate_in_rules.clean_entry(
         container_number=confirmation.container_number or "",
         seal_no=confirmation.seal_no,
@@ -2162,6 +2296,11 @@ def confirm_gate_in_core(
             ),
         )
     photo_ids = _lock_confirmed_photos(visit, confirmation.photo_ids)
+    plate_reason = _plate_override_reason(
+        plate_check,
+        confirmation.plate_no,
+        confirmation.plate_override_reason,
+    )
     _resolve_open_attempts(visit)
     start = operations_services.create_gate_order_core(actor, row.container_id)
     if override is not None:
@@ -2199,23 +2338,27 @@ def confirm_gate_in_core(
             photo_ids=photo_ids,
             order_id=start.order_id,
             job_id=start.job_id,
+            photo_check=plate_check.status,
         ),
+        reason=plate_reason,
     )
     return _status_view(visit)
 
 
-def _confirm_pickup(
+def _confirm_pickup(  # noqa: PLR0913, PLR0917 (các phần của một lần xác nhận)
     actor: Actor,
     visit: TruckVisit,
     row: GateTransaction,
     lane: catalog_services.LaneView,
     confirmation: GateInConfirmation,
+    plate_check: PlateCheck,
 ) -> GateInStatusView:
     """Phần lấy hàng của `confirm_gate_in_core` (story 5.7 phần A), sau khi đã kiểm làn
     IN và khóa lượt `APPROVED`:
     1. làm sạch biển số, tên tài xế (422 `VALIDATION_ERROR`); số container, seal, lý do
        gỡ seal bị bỏ qua (xe vào rỗng), `seal_observed` để trống;
-    2. khóa ảnh trong `photo_ids` và gắn chính thức (422 `PHOTO_REQUIRED`);
+    2. khóa ảnh trong `photo_ids` và gắn chính thức (422 `PHOTO_REQUIRED`); ảnh không
+       cho thấy biển số đã nhập mà thiếu lý do: 409 `PLATE_NOT_VERIFIED`;
     3. lưu làn vào, biển số, tên tài xế trên lượt (lượt vẫn `APPROVED`);
     4. `_complete_pickup_visit`: đủ điều kiện giao thì lệnh lấy ra và `GATED_IN`, chưa
        đủ thì LaneAttempt `HELD` (đã có dòng `OPEN` thì giữ). Lỗi của
@@ -2231,6 +2374,11 @@ def _confirm_pickup(
     if entry is None:
         raise DomainError(ErrorCode.VALIDATION_ERROR, fields=errors)
     photo_ids = _lock_confirmed_photos(visit, confirmation.photo_ids)
+    plate_reason = _plate_override_reason(
+        plate_check,
+        confirmation.plate_no,
+        confirmation.plate_override_reason,
+    )
     visit.lane_in = lane.code
     visit.plate_no = entry.plate_no
     visit.driver_name = entry.driver_name
@@ -2260,7 +2408,9 @@ def _confirm_pickup(
             photo_ids=photo_ids,
             outcome=outcome,
             order_id=None if order is None else order.order_id,
+            photo_check=plate_check.status,
         ),
+        reason=plate_reason,
     )
     return _status_view(visit)
 
@@ -2377,9 +2527,10 @@ def confirm_gate_in(
     code: str,
     lane: catalog_services.LaneView | None,
     confirmation: GateInConfirmation,
+    plate_check: PlateCheck,
 ) -> GateInStatusView:
     """Vỏ `@entrypoint` của `confirm_gate_in_core`."""
-    return confirm_gate_in_core(actor, code, lane, confirmation)
+    return confirm_gate_in_core(actor, code, lane, confirmation, plate_check)
 
 
 def _record_visit(
@@ -2894,6 +3045,8 @@ class GateOutConfirmation:
     photo_ids: list[int]
     container_number: str | None = None
     seal_no: str | None = None
+    # Lý do cho qua khi ảnh không cho thấy biển số đã nhập; None là không cho qua.
+    plate_override_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3148,6 +3301,7 @@ def confirm_gate_out_core(
     code: str,
     lane: catalog_services.LaneView | None,
     confirmation: GateOutConfirmation,
+    plate_check: PlateCheck,
 ) -> GateOutResultView:
     """GATE xác nhận gate-out (POST /api/gate/truck-visits/{code}/gate-out).
 
@@ -3164,7 +3318,9 @@ def confirm_gate_out_core(
        giao dịch, hoặc seal khác seal của container (chỉ so khi container có seal): 409
        `GATE_OUT_MISMATCH`, `fields` nêu trường lệch. Xe hạ hàng bỏ qua hai trường này;
     5. khóa ảnh trong `photo_ids`: ít nhất một, mọi ảnh của lượt và chưa gắn chính thức
-       (ảnh gate-in không tính), sai thì 422 `PHOTO_REQUIRED`; gắn chính thức;
+       (ảnh gate-in không tính), sai thì 422 `PHOTO_REQUIRED`; gắn chính thức. Ảnh không
+       cho thấy biển số đã nhập (`plate_check`) mà thiếu `plate_override_reason`: 409
+       `PLATE_NOT_VERIFIED`; có lý do thì đi tiếp, lý do vào nhật ký ở bước 8;
     6. xe lấy hàng: `_pickup_departs` (lệnh chưa xong: 409 `PICKUP_NOT_DONE`; bị giữ:
        409 `CONTAINER_HELD`; đủ: container `DEPARTED` qua cổng, OperationEvent
        `GATE_OUT`). Xe hạ hàng không kiểm lệnh hay điều kiện giao, không ghi
@@ -3209,6 +3365,11 @@ def confirm_gate_out_core(
         ):
             raise _gate_out_mismatch(mismatched)
     photo_ids = _lock_gate_out_photos(visit, confirmation.photo_ids)
+    plate_reason = _plate_override_reason(
+        plate_check,
+        confirmation.plate_no,
+        confirmation.plate_override_reason,
+    )
     order_id = _pickup_departs(actor, visit, row) if pickup else None
     _resolve_open_attempts(visit)
     now = _db_now()
@@ -3231,7 +3392,9 @@ def confirm_gate_out_core(
             lane=lane.code,
             photo_ids=photo_ids,
             order_id=order_id,
+            photo_check=plate_check.status,
         ),
+        reason=plate_reason,
     )
     return GateOutResultView(
         code=visit.code,
@@ -3249,9 +3412,10 @@ def confirm_gate_out(
     code: str,
     lane: catalog_services.LaneView | None,
     confirmation: GateOutConfirmation,
+    plate_check: PlateCheck,
 ) -> GateOutResultView:
     """Vỏ `@entrypoint` của `confirm_gate_out_core`."""
-    return confirm_gate_out_core(actor, code, lane, confirmation)
+    return confirm_gate_out_core(actor, code, lane, confirmation, plate_check)
 
 
 def hold_at_gate_out_core(

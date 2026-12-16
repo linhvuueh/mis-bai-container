@@ -44,6 +44,8 @@ from mis.gate.schemas import GateOutResultOut
 from mis.gate.schemas import GateOutStatusOut
 from mis.gate.schemas import GatePhotoListOut
 from mis.gate.schemas import GatePhotoOut
+from mis.gate.schemas import GatePlateCheckIn
+from mis.gate.schemas import GatePlateCheckOut
 from mis.gate.schemas import LaneAttemptIdPath
 from mis.gate.schemas import LaneAttemptListOut
 from mis.gate.schemas import LaneAttemptOut
@@ -561,6 +563,23 @@ def delete_gate_photo(request, photo_id: PhotoIdPath):
     return Status(HTTPStatus.NO_CONTENT, None)
 
 
+@router.post(
+    "/gate/truck-visits/{code}/plate-check",
+    response=GatePlateCheckOut,
+    operation_id="check_gate_plate",
+    tags=["gate-photos"],
+)
+def check_gate_plate(request, code: str, payload: GatePlateCheckIn):
+    """Bước Ảnh: AI tìm và đọc biển số trên các ảnh của lượt rồi so với biển số GATE đã
+    nhập. Chỉ đọc, không ghi gì (POST để biển số không nằm trong URL). Xác nhận gate-in,
+    gate-out tự so lại, không dựa vào kết quả này.
+
+    Không có lượt: 404. Lượt không còn nhận ảnh: 409 TRUCK_VISIT_NOT_OPEN. Sai dạng
+    biển số: 422 VALIDATION_ERROR. Không có ảnh, hoặc có ảnh của lượt khác: 422
+    PHOTO_REQUIRED."""
+    return services.check_plate(code, payload.plate_no, list(payload.photo_ids))
+
+
 # ---------------------------------------------------------------------------
 # Gate-in (FR-06, FR-07, FR-09, NFR-11; story 5.4 phần A: hạ hàng; story 5.7 phần A:
 # lấy hàng).
@@ -612,7 +631,9 @@ def confirm_gate_in(
     số container hoặc seal lệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch);
     riêng khi chỉ seal lệch, gửi `seal_override_reason` thì MIS gỡ cảnh báo sai seal
     kèm lý do đó và gate-in tiếp (lý do rỗng: 422 REASON_REQUIRED). `photo_ids` rỗng
-    hoặc có ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Container
+    hoặc có ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Không ảnh
+    nào cho thấy biển số đã nhập mà thiếu `plate_override_reason`: 409
+    PLATE_NOT_VERIFIED. Container
     đã có lệnh khác đang hoạt động: 409 CONTAINER_HAS_ORDER. Lấy hàng mà container không
     còn ở ô nào: 409 INVALID_TRANSITION. Chờ khóa quá
     MIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ chối thì không ghi gì.
@@ -635,7 +656,9 @@ def confirm_gate_in(
             driver_name=payload.driver_name,
             photo_ids=list(payload.photo_ids),
             seal_override_reason=payload.seal_override_reason,
+            plate_override_reason=payload.plate_override_reason,
         ),
+        services.read_confirmed_plate(code, payload.plate_no, list(payload.photo_ids)),
     )
     return Status(reply.status, reply.body)
 
@@ -818,7 +841,9 @@ def confirm_gate_out(
     `fields`. Chưa chọn làn hoặc đang ở làn IN: 409 GATE_LANE_REQUIRED. Lượt chưa vào
     cổng hoặc đã ra cổng: 409 TRUCK_VISIT_NOT_OPEN. Biển số khác lúc gate-in, hoặc (lấy
     hàng) số container / seal lệch: 409 GATE_OUT_MISMATCH (`fields` nêu trường lệch).
-    Không có ảnh mới của lượt (ảnh gate-in không tính): 422 PHOTO_REQUIRED. Lệnh lấy ra
+    Không có ảnh mới của lượt (ảnh gate-in không tính): 422 PHOTO_REQUIRED. Không ảnh
+    nào cho thấy biển số đã nhập mà thiếu `plate_override_reason`: 409
+    PLATE_NOT_VERIFIED. Lệnh lấy ra
     chưa xong: 409 PICKUP_NOT_DONE. Container chưa đủ điều kiện giao: 409
     CONTAINER_HELD. Chờ khóa quá MIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ
     chối thì không ghi gì.
@@ -839,7 +864,9 @@ def confirm_gate_out(
             photo_ids=list(payload.photo_ids),
             container_number=payload.container_number,
             seal_no=payload.seal_no,
+            plate_override_reason=payload.plate_override_reason,
         ),
+        services.read_confirmed_plate(code, payload.plate_no, list(payload.photo_ids)),
     )
     return Status(reply.status, reply.body)
 

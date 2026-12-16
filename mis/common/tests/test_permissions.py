@@ -213,6 +213,7 @@ def test_current_rows():
         "list_gate_lanes": frozenset({Role.GATE}),
         "upload_gate_photo": frozenset({Role.GATE}),
         "delete_gate_photo": frozenset({Role.GATE}),
+        "check_gate_plate": frozenset({Role.GATE}),
         "list_gate_photos": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
         "download_gate_photo": frozenset({Role.GATE, Role.DISPATCHER_ADMIN}),
         "confirm_gate_in": frozenset({Role.GATE}),
@@ -901,6 +902,13 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "/api/gate/photos/999999999",
         None,
         HTTPStatus.NOT_FOUND,
+    ),
+    # So biển số trên ảnh: thiếu mọi trường là 422, chỉ đọc.
+    "check_gate_plate": (
+        "post",
+        "/api/gate/truck-visits/LX-999999/plate-check",
+        {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
     # Gate-in (story 5.4 phần A). Xác nhận thiếu Idempotency-Key và mọi trường: 422,
     # không ghi gì. Trạng thái của lượt không có: 404 (chỉ đọc).

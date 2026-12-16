@@ -260,6 +260,7 @@ def test_confirm_audit_has_ids_and_codes_only():
         lane="OUT-1",
         photo_ids=[9, 2],
         order_id=7,
+        photo_check="NOT_FOUND",
     )
 
     assert after == {
@@ -269,5 +270,6 @@ def test_confirm_audit_has_ids_and_codes_only():
         "kind": "IMPORT_PICKUP",
         "lane": "OUT-1",
         "photo_ids": [2, 9],
+        "photo_check": "NOT_FOUND",
         "order_id": 7,
     }

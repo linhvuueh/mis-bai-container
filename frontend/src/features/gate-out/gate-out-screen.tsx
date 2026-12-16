@@ -68,6 +68,9 @@ import { GateOutSuccessView } from '@/features/gate-out/success-view'
 import { VisitProfile } from '@/features/gate-out/visit-profile'
 import { clearPhotoDraft, readPhotoDraft, writePhotoDraft } from '@/features/gate-photos/draft'
 import { PhotoStep } from '@/features/gate-photos/photo-step'
+import { PlateCheckPanel } from '@/features/gate-photos/plate-check'
+import { PLATE_OVERRIDE_FIELD } from '@/features/gate-photos/rules'
+import { usePlateGate } from '@/features/gate-photos/use-plate-gate'
 import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS, screenWidth } from '@/features/shell/screens'
 import { useFrame } from '@/features/shell/use-frame'
@@ -96,7 +99,8 @@ import { cn } from '@/lib/utils'
 //   3", chip điều kiện giao, lệnh lấy ra); ô biển số (chip "Khớp" hay "Khác biển số lúc gate-in"); xe lấy
 //   hàng thêm số container và seal (chip "Khớp" hay "Sai số container"/"Sai seal"; container không có seal
 //   thì nhận mọi seal). Thiếu ô hay lệch thì "Tiếp tục" `aria-disabled` kèm lý do.
-// - Ảnh: `PhotoStep` (story 5.3B) với `key={mã lượt}`, nháp ảnh route `/ra-cong`. "Tiếp tục" cần ≥ 1 ảnh.
+// - Ảnh: `PhotoStep` (story 5.3B) với `key={mã lượt}`, nháp ảnh route `/ra-cong`. "Tiếp tục" cần ≥ 1 ảnh, và một
+//   ảnh cho thấy đúng biển số đã nhập hoặc một lý do cho qua (gate-photos/plate-check.tsx).
 // - Xác nhận: tóm tắt; "Xác nhận gate-out" qua `useAction` (Idempotency-Key mỗi lần bấm, "Thử lại" sau lỗi
 //   mạng/5xx dùng lại key). Lỗi: 409 GATE_OUT_MISMATCH → lỗi tại ô, về Đối chiếu; 422 PHOTO_REQUIRED → về
 //   Ảnh; 422 VALIDATION_ERROR → lỗi tại ô; 409 PICKUP_NOT_DONE/CONTAINER_HELD → dải chặn; khác → dải lỗi
@@ -194,6 +198,15 @@ function GateOutWizard({ me }: { me: Me }) {
   }, [])
 
   const code = visit?.code ?? visitCodeOf(draft.digits)
+  // So biển số trên ảnh với biển số đã nhập, từ bước Ảnh trở đi.
+  const plate = usePlateGate({
+    username,
+    route: GATE_OUT_PATH,
+    visitCode: code,
+    plateNo: draft.plate,
+    photoIds,
+    active: visit !== null && draft.step >= 2 && result === null,
+  })
   const connection = useConnection({ stale: false })
   const lost = connection.lost
 
@@ -222,6 +235,10 @@ function GateOutWizard({ me }: { me: Me }) {
       if (route === 'blocker') setBlocker({ code: error.code as GateOutBlockerOut['code'], message: error.message })
       else if (route === 'check') setDraft((current) => ({ ...current, step: 1 }))
       else if (route === 'photos') setDraft((current) => ({ ...current, step: 2 }))
+      // Máy chủ so lại biển số và không nhận ảnh: bước Ảnh hiện đúng câu của máy chủ.
+      if (error.code === ErrorCode.PLATE_NOT_VERIFIED) plate.refuse(error.message)
+      // Lý do cho qua không được nhận (vd. có biển số): bỏ, chọn lại.
+      if (PLATE_OVERRIDE_FIELD in error.fields) plate.allow(null)
     },
   })
   // Điều chặn của lần xác nhận hiện ở dải chặn, không ở dải lỗi chung.
@@ -463,8 +480,14 @@ function GateOutWizard({ me }: { me: Me }) {
   }
 
   function continuePhotos() {
-    if (confirm.pending || blocker || !canLeavePhotos(photoIds)) return
+    if (confirm.pending || blocker || !canLeavePhotos(photoIds) || plate.blocked) return
     setDraft((current) => ({ ...current, step: LAST_STEP }))
+  }
+
+  function allowPlate(reason: string | null) {
+    plate.allow(reason)
+    // Lần gửi sau mang lý do: một yêu cầu mới.
+    if (confirm.error && !confirm.pending) confirm.reset()
   }
 
   function changePhotos(ids: number[]) {
@@ -489,13 +512,18 @@ function GateOutWizard({ me }: { me: Me }) {
       setDraft((current) => ({ ...current, step: 2 }))
       return
     }
+    if (plate.phase === 'refused' && plate.reason === null) {
+      // Ảnh chưa khớp biển số (vd. sửa biển số sau khi chụp): về bước Ảnh, không gửi.
+      setDraft((current) => ({ ...current, step: 2 }))
+      return
+    }
     setNotice(null)
     if (confirm.retryable) {
       confirm.retry()
       return
     }
     setServerErrors({})
-    confirm.run({ code, body: confirmBody(visit.kind, draft, seal, photoIds) })
+    confirm.run({ code, body: { ...confirmBody(visit.kind, draft, seal, photoIds), ...(plate.reason !== null && { plate_override_reason: plate.reason }) } })
   }
 
   function submitHold() {
@@ -640,7 +668,8 @@ function GateOutWizard({ me }: { me: Me }) {
 
   const checkMissing = Object.keys(problems).length > 0
   const checkBlocked = visit === null || !canLeaveCheck(draft, seal, visit)
-  const photosBlocked = !canLeavePhotos(photoIds)
+  const photosMissing = !canLeavePhotos(photoIds)
+  const photosBlocked = photosMissing || plate.blocked
   // Bước Xác nhận sau khi tải lại trang: chưa tra lại xong hồ sơ thì chưa gửi được.
   const confirmBlocked = visit === null || lookingUp
   const blocked = blockerInfo !== null
@@ -654,7 +683,11 @@ function GateOutWizard({ me }: { me: Me }) {
     ) : step === 1 && visit !== null && mismatches.length > 0 ? (
       <BlockedNote>{t(pickup ? 'gateOut.check.mismatchBlocked' : 'gateOut.check.mismatchBlockedDrop')}</BlockedNote>
     ) : step === 2 && photosBlocked ? (
-      <BlockedNote>{t('gateIn.photos.blocked')}</BlockedNote>
+      <BlockedNote>
+        {t(
+          photosMissing ? 'gateIn.photos.blocked' : plate.phase === 'checking' ? 'gatePhotos.plate.waiting' : 'gatePhotos.plate.blocked',
+        )}
+      </BlockedNote>
     ) : step === LAST_STEP && confirmBlocked ? (
       <BlockedNote>{t('gateIn.confirm.loadingVisit')}</BlockedNote>
     ) : undefined
@@ -766,6 +799,7 @@ function GateOutWizard({ me }: { me: Me }) {
           ))}
 
         {step === 2 && <PhotoStep key={code} visitCode={code} photoIds={photoIds} onChange={changePhotos} />}
+        {step === 2 && <PlateCheckPanel key={`bien-so-${code}`} gate={{ ...plate, allow: allowPlate }} field={field} />}
 
         {step === LAST_STEP &&
           (visit === null || lookingUp ? (
@@ -778,6 +812,7 @@ function GateOutWizard({ me }: { me: Me }) {
               seal={seal}
               plate={draft.plate}
               photos={photoIds.length}
+              plateOverride={plate.phase === 'refused' ? plate.reason : null}
             />
           ))}
       </FieldActions>
@@ -978,10 +1013,12 @@ interface SummaryProps {
   seal: string
   plate: string
   photos: number
+  /** Lý do cho qua khi ảnh chưa khớp biển số (null: ảnh khớp). */
+  plateOverride: string | null
 }
 
 /** Bước Xác nhận: tóm tắt những gì sẽ gửi. */
-function Summary({ code, pickup, container, seal, plate, photos }: SummaryProps) {
+function Summary({ code, pickup, container, seal, plate, photos, plateOverride }: SummaryProps) {
   const { t } = useTranslation()
   const dash = '—'
   const rows: { key: string; label: string; value: string; mono?: boolean }[] = [
@@ -1009,6 +1046,11 @@ function Summary({ code, pickup, container, seal, plate, photos }: SummaryProps)
           </div>
         ))}
       </dl>
+      {plateOverride && (
+        <p data-slot="plate-override-line" className="body-field text-pretty break-words text-ink">
+          {t('gatePhotos.plate.allowed', { reason: plateOverride })}
+        </p>
+      )}
     </section>
   )
 }

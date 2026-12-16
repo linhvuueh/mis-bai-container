@@ -3417,6 +3417,18 @@
             "title": "Plate No",
             "type": "string"
           },
+          "plate_override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do cho qua khi không ảnh nào trong `photo_ids` cho thấy biển số đã nhập; vào nhật ký. Không gửi: 409 PLATE_NOT_VERIFIED. Ảnh khớp, hoặc bộ đọc biển số không chạy: bỏ qua. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự, hoặc có biển số xe: 422 VALIDATION_ERROR (đều ở `plate_override_reason`).",
+            "title": "Plate Override Reason"
+          },
           "seal_no": {
             "anyOf": [
               {
@@ -3631,6 +3643,18 @@
             "maxLength": 64,
             "title": "Plate No",
             "type": "string"
+          },
+          "plate_override_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lý do cho qua khi không ảnh nào trong `photo_ids` cho thấy biển số đã nhập; vào nhật ký. Không gửi: 409 PLATE_NOT_VERIFIED. Ảnh khớp, hoặc bộ đọc biển số không chạy: bỏ qua. Rỗng: 422 REASON_REQUIRED; quá 500 ký tự, hoặc có biển số xe: 422 VALIDATION_ERROR (đều ở `plate_override_reason`).",
+            "title": "Plate Override Reason"
           },
           "seal_no": {
             "anyOf": [
@@ -3959,6 +3983,61 @@
           "size_bytes"
         ],
         "title": "GatePhotoOut",
+        "type": "object"
+      },
+      "GatePlateCheckIn": {
+        "description": "So biển số trên các ảnh của lượt với biển số đã nhập (bước Ảnh).",
+        "properties": {
+          "photo_ids": {
+            "description": "Id các ảnh đã tải lên của chính lượt này. Rỗng hoặc có id của lượt khác: 422 PHOTO_REQUIRED.",
+            "items": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "title": "Photo Ids",
+            "type": "array"
+          },
+          "plate_no": {
+            "description": "Biển số đã nhập ở bước Đối chiếu. Sai dạng: 422 VALIDATION_ERROR.",
+            "maxLength": 64,
+            "title": "Plate No",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plate_no",
+          "photo_ids"
+        ],
+        "title": "GatePlateCheckIn",
+        "type": "object"
+      },
+      "GatePlateCheckOut": {
+        "description": "Kết quả so biển số. Một ảnh khớp là đủ.",
+        "properties": {
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Câu báo khi MISMATCH, NOT_FOUND; còn lại null.",
+            "title": "Message"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PlateCheckStatus",
+            "description": "MATCH (có ảnh cho thấy đúng biển số đã nhập), MISMATCH (đọc rõ ra biển khác), NOT_FOUND (không thấy biển số, hoặc không đọc rõ), UNAVAILABLE (bộ đọc tắt hoặc hỏng: không chặn xác nhận)."
+          }
+        },
+        "required": [
+          "status",
+          "message"
+        ],
+        "title": "GatePlateCheckOut",
         "type": "object"
       },
       "HealthOut": {
@@ -6085,6 +6164,17 @@
           "SUPERSEDED"
         ],
         "title": "PlanStatus",
+        "type": "string"
+      },
+      "PlateCheckStatus": {
+        "description": "Kết quả so biển số trên ảnh với biển số đã nhập.",
+        "enum": [
+          "MATCH",
+          "MISMATCH",
+          "NOT_FOUND",
+          "UNAVAILABLE"
+        ],
+        "title": "PlateCheckStatus",
         "type": "string"
       },
       "PositionOut": {
@@ -12534,7 +12624,7 @@
         ]
       },
       "post": {
-        "description": "GATE xác nhận gate-in ở làn IN đang chọn.\n\nXe hạ hàng (EXPORT_DROP, EMPTY_DROP): lượt sang GATE_IN_PENDING, MIS tạo lệnh hạ\nbãi và xin ô (bộ tối ưu, hết hạn thì luật dự phòng). Trả `stage`\n(WAITING_OPTIMIZER); G2 hỏi lặp GET /api/gate/truck-visits/{code}/gate-in tới khi\nPLACED hoặc NO_FEASIBLE_SLOT. Thiếu `container_number`: 422 VALIDATION_ERROR.\n\nXe lấy hàng (IMPORT_PICKUP, EMPTY_PICKUP; xe vào rỗng): chỉ biển số, tên tài xế,\nảnh có tác dụng. Container đủ điều kiện giao: MIS tạo và phát hành lệnh lấy ra,\nlượt GATED_IN, `stage` PLACED (kèm mã lệnh, ô container đang nằm, RTG; container\nbị đè thì lệnh chờ chuỗi đảo chuyển, RTG null). Chưa đủ (chưa thông quan, cảnh báo\nmở): `stage` HELD, lượt vẫn APPROVED, xe vào \"Xe đang chờ\"; khi G5/G6 làm container\nđủ điều kiện, MIS tự cho xe vào cổng. Xác nhận lại khi HELD thì đánh giá lại điều\nkiện.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông tạo lệnh thứ hai (mã lượt so theo dạng chuẩn: khác hoa thường, khoảng trắng\nvẫn là cùng yêu cầu); cùng key, body khác: 422 IDEMPOTENCY_MISMATCH. Không có lượt:\n404. Sai hình thức biển số, tên tài xế (mọi loại), số container, seal (chỉ hạ\nhàng): 422 VALIDATION_ERROR kèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409\nGATE_LANE_REQUIRED. Lượt không ở APPROVED: 409 TRUCK_VISIT_NOT_OPEN. Chỉ hạ hàng:\nsố container hoặc seal lệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch);\nriêng khi chỉ seal lệch, gửi `seal_override_reason` thì MIS gỡ cảnh báo sai seal\nkèm lý do đó và gate-in tiếp (lý do rỗng: 422 REASON_REQUIRED). `photo_ids` rỗng\nhoặc có ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Container\nđã có lệnh khác đang hoạt động: 409 CONTAINER_HAS_ORDER. Lấy hàng mà container không\ncòn ở ô nào: 409 INVALID_TRANSITION. Chờ khóa quá\nMIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ chối thì không ghi gì.",
+        "description": "GATE xác nhận gate-in ở làn IN đang chọn.\n\nXe hạ hàng (EXPORT_DROP, EMPTY_DROP): lượt sang GATE_IN_PENDING, MIS tạo lệnh hạ\nbãi và xin ô (bộ tối ưu, hết hạn thì luật dự phòng). Trả `stage`\n(WAITING_OPTIMIZER); G2 hỏi lặp GET /api/gate/truck-visits/{code}/gate-in tới khi\nPLACED hoặc NO_FEASIBLE_SLOT. Thiếu `container_number`: 422 VALIDATION_ERROR.\n\nXe lấy hàng (IMPORT_PICKUP, EMPTY_PICKUP; xe vào rỗng): chỉ biển số, tên tài xế,\nảnh có tác dụng. Container đủ điều kiện giao: MIS tạo và phát hành lệnh lấy ra,\nlượt GATED_IN, `stage` PLACED (kèm mã lệnh, ô container đang nằm, RTG; container\nbị đè thì lệnh chờ chuỗi đảo chuyển, RTG null). Chưa đủ (chưa thông quan, cảnh báo\nmở): `stage` HELD, lượt vẫn APPROVED, xe vào \"Xe đang chờ\"; khi G5/G6 làm container\nđủ điều kiện, MIS tự cho xe vào cổng. Xác nhận lại khi HELD thì đánh giá lại điều\nkiện.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông tạo lệnh thứ hai (mã lượt so theo dạng chuẩn: khác hoa thường, khoảng trắng\nvẫn là cùng yêu cầu); cùng key, body khác: 422 IDEMPOTENCY_MISMATCH. Không có lượt:\n404. Sai hình thức biển số, tên tài xế (mọi loại), số container, seal (chỉ hạ\nhàng): 422 VALIDATION_ERROR kèm `fields`. Chưa chọn làn hoặc đang ở làn OUT: 409\nGATE_LANE_REQUIRED. Lượt không ở APPROVED: 409 TRUCK_VISIT_NOT_OPEN. Chỉ hạ hàng:\nsố container hoặc seal lệch hồ sơ: 409 GATE_IN_MISMATCH (`fields` nêu trường lệch);\nriêng khi chỉ seal lệch, gửi `seal_override_reason` thì MIS gỡ cảnh báo sai seal\nkèm lý do đó và gate-in tiếp (lý do rỗng: 422 REASON_REQUIRED). `photo_ids` rỗng\nhoặc có ảnh không thuộc lượt này: 422 PHOTO_REQUIRED (id trùng được gộp). Không ảnh\nnào cho thấy biển số đã nhập mà thiếu `plate_override_reason`: 409\nPLATE_NOT_VERIFIED. Container\nđã có lệnh khác đang hoạt động: 409 CONTAINER_HAS_ORDER. Lấy hàng mà container không\ncòn ở ô nào: 409 INVALID_TRANSITION. Chờ khóa quá\nMIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ chối thì không ghi gì.",
         "operationId": "confirm_gate_in",
         "parameters": [
           {
@@ -12630,7 +12720,7 @@
         ]
       },
       "post": {
-        "description": "GATE xác nhận gate-out ở làn OUT đang chọn; trả kết quả ngay (không hỏi lặp):\nlượt GATED_OUT kèm giờ vào/ra cổng và làn ra.\n\nXe lấy hàng: lệnh lấy ra phải xong (container đã lên xe) và container đủ điều kiện\ngiao; container rời cảng qua cổng (DEPARTED). Xe hạ hàng: chỉ đối chiếu biển số và\nảnh, container ở lại bãi.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu\n(mã lượt so theo dạng chuẩn); cùng key, body khác: 422 IDEMPOTENCY_MISMATCH. Không\ncó lượt: 404. Sai hình thức biển số, số container, seal: 422 VALIDATION_ERROR kèm\n`fields`. Chưa chọn làn hoặc đang ở làn IN: 409 GATE_LANE_REQUIRED. Lượt chưa vào\ncổng hoặc đã ra cổng: 409 TRUCK_VISIT_NOT_OPEN. Biển số khác lúc gate-in, hoặc (lấy\nhàng) số container / seal lệch: 409 GATE_OUT_MISMATCH (`fields` nêu trường lệch).\nKhông có ảnh mới của lượt (ảnh gate-in không tính): 422 PHOTO_REQUIRED. Lệnh lấy ra\nchưa xong: 409 PICKUP_NOT_DONE. Container chưa đủ điều kiện giao: 409\nCONTAINER_HELD. Chờ khóa quá MIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ\nchối thì không ghi gì.",
+        "description": "GATE xác nhận gate-out ở làn OUT đang chọn; trả kết quả ngay (không hỏi lặp):\nlượt GATED_OUT kèm giờ vào/ra cổng và làn ra.\n\nXe lấy hàng: lệnh lấy ra phải xong (container đã lên xe) và container đủ điều kiện\ngiao; container rời cảng qua cổng (DEPARTED). Xe hạ hàng: chỉ đối chiếu biển số và\nảnh, container ở lại bãi.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu\n(mã lượt so theo dạng chuẩn); cùng key, body khác: 422 IDEMPOTENCY_MISMATCH. Không\ncó lượt: 404. Sai hình thức biển số, số container, seal: 422 VALIDATION_ERROR kèm\n`fields`. Chưa chọn làn hoặc đang ở làn IN: 409 GATE_LANE_REQUIRED. Lượt chưa vào\ncổng hoặc đã ra cổng: 409 TRUCK_VISIT_NOT_OPEN. Biển số khác lúc gate-in, hoặc (lấy\nhàng) số container / seal lệch: 409 GATE_OUT_MISMATCH (`fields` nêu trường lệch).\nKhông có ảnh mới của lượt (ảnh gate-in không tính): 422 PHOTO_REQUIRED. Không ảnh\nnào cho thấy biển số đã nhập mà thiếu `plate_override_reason`: 409\nPLATE_NOT_VERIFIED. Lệnh lấy ra\nchưa xong: 409 PICKUP_NOT_DONE. Container chưa đủ điều kiện giao: 409\nCONTAINER_HELD. Chờ khóa quá MIS_GATE_IN_LOCK_TIMEOUT_MS: 409 CONFLICT_RETRY. Bị từ\nchối thì không ghi gì.",
         "operationId": "confirm_gate_out",
         "parameters": [
           {
@@ -12910,6 +13000,54 @@
           }
         ],
         "summary": "Upload Gate Photo",
+        "tags": [
+          "gate-photos"
+        ]
+      }
+    },
+    "/api/gate/truck-visits/{code}/plate-check": {
+      "post": {
+        "description": "Bước Ảnh: AI tìm và đọc biển số trên các ảnh của lượt rồi so với biển số GATE đã\nnhập. Chỉ đọc, không ghi gì (POST để biển số không nằm trong URL). Xác nhận gate-in,\ngate-out tự so lại, không dựa vào kết quả này.\n\nKhông có lượt: 404. Lượt không còn nhận ảnh: 409 TRUCK_VISIT_NOT_OPEN. Sai dạng\nbiển số: 422 VALIDATION_ERROR. Không có ảnh, hoặc có ảnh của lượt khác: 422\nPHOTO_REQUIRED.",
+        "operationId": "check_gate_plate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GatePlateCheckIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatePlateCheckOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Check Gate Plate",
         "tags": [
           "gate-photos"
         ]
