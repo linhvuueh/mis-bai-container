@@ -20,6 +20,9 @@ ALLOWED_HOSTS = [
     "localhost",
     "0.0.0.0",  # noqa: S104
     "127.0.0.1",
+    # Tên dịch vụ trong mạng compose: `optimizer-stub`, `optimizer-mip` gọi
+    # http://django:8000/api/ext/v1.
+    "django",
     *env.list("DJANGO_LAN_HOSTS", default=[]),
 ]
 

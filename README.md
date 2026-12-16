@@ -246,6 +246,7 @@ dc exec django python manage.py emergency_reset_password <tên>  # mục "Đặt
 bash scripts/backup.sh                            # sao lưu CSDL local (mục "Sao lưu và khôi phục")
 bash scripts/restore.sh <file> --db mis_restore_check  # khôi phục thử vào CSDL tạm
 bash scripts/loadtest.sh                          # kiểm thử tải tra cứu container (mục "Kiểm thử tải")
+bash scripts/optimizer_trial.sh                   # chạy thử với bộ tối ưu thật (mục "Bộ tối ưu")
 ```
 
 Không chạy `npm` trên máy host: `node_modules` nằm trong named volume của container `frontend` (bản Linux), không trộn với máy host.
@@ -253,6 +254,21 @@ Không chạy `npm` trên máy host: `node_modules` nằm trong named volume c�
 Test e2e chạy trong image `mcr.microsoft.com/playwright:v1.65.1-noble`, dùng chung mạng với `frontend` và gọi Vite tại `http://localhost:5173`. Test chờ tối đa 120 giây cho Vite và `/api/meta` sẵn sàng. `bash scripts/check.sh e2e` chạy được ngay sau `dc up -d`: nó chờ container `django` migrate xong (tối đa 120 giây) rồi mới tạo lại tài khoản e2e. Chạy tay thì đợi `django` lên hẳn (`dc logs django` có dòng của `runserver_plus`), chạy lệnh tạo lại tài khoản bên dưới, rồi mới `dc run --rm e2e`; chỉ chạy một file: `dc run --rm e2e npx playwright test e2e/home.spec.ts`.
 
 Test e2e không dùng tài khoản gốc (bước đặt mật khẩu mới sẽ đổi mật khẩu của nó trong CSDL local). Thay vào đó có sáu tài khoản cố định, cùng mật khẩu `MIS_E2E_PASSWORD`: năm tài khoản không có cờ, mỗi vai trò một, đăng nhập là vào màn đầu của vai trò (`e2e-khach-hang`, `e2e-vao-thang` vai trò Cổng, `e2e-rtg`, `e2e-dieu-do`, `e2e-quan-ly`), và `e2e-doi-mat-khau` (vai trò Quản lý, mang cờ phải đổi mật khẩu). Test lưu mật khẩu mới cho `e2e-doi-mat-khau`, nên trước mỗi lần chạy phải tạo lại các tài khoản bằng `dc exec django python manage.py reset_e2e_accounts` (xóa rồi tạo, chỉ chạy khi `DEBUG=True`; thiếu biến hoặc mật khẩu ngắn hơn `PASSWORD_MIN_LENGTH` thì báo lỗi). Vừa thêm biến vào `.envs/.local/.django` thì chạy `dc up -d django` trước để container nhận biến mới. `bash scripts/check.sh e2e` tự chạy lệnh này; chạy `dc run --rm e2e` bằng tay thì chạy lệnh này trước. Test của D10 (`e2e/thiet-bi.spec.ts`) thêm thiết bị mã `E2E-…` vào CSDL thật mà API không xóa được: `bash scripts/check.sh e2e` chạy `dc exec django python manage.py reset_e2e_equipment` trước và sau Playwright (kể cả khi test fail); chạy tay thì chạy lệnh đó cả trước `dc run --rm e2e` (lần chạy trước bị ngắt giữa chừng để lại RTG `E2E-…` còn giữ block, test gán block sẽ thiếu block trống) và sau cùng (bỏ gán block rồi xóa các thiết bị `E2E-…`, chỉ khi `DEBUG=True`). Test của D4 (`e2e/tau-chuyen.spec.ts`) cũng thêm chuyến có tên tàu bắt đầu `E2E ` (kèm dấu cách) mà API không xóa được: `bash scripts/check.sh e2e` chạy `dc exec django python manage.py reset_e2e_vessel_visits` trước và sau Playwright (kể cả khi test fail); chạy tay thì chạy lệnh đó trước và sau `dc run --rm e2e` (chỉ khi `DEBUG=True`; chuyến khác giữ nguyên). Test của màn Tài khoản (`e2e/tai-khoan.spec.ts`, `e2e/khoa-tai-khoan.spec.ts`) tạo tài khoản nhân viên và Khách hàng (tên đăng nhập ngẫu nhiên) mà API không xóa được: `bash scripts/check.sh e2e` chạy `dc exec django python manage.py reset_e2e_created_accounts` trước và sau Playwright (kể cả khi test fail). Lệnh xóa đúng các tài khoản mà nhật ký ghi là do một tài khoản e2e cố định tạo (kèm doanh nghiệp của Khách hàng); tài khoản do người thật tạo giữ nguyên. Chạy tay thì chạy lệnh đó trước và sau `dc run --rm e2e`. Dịch vụ `e2e` đọc `.envs/.local/.django` để lấy `MIS_E2E_PASSWORD`; test khóa tạm dùng tên đăng nhập ngẫu nhiên nên không khóa tài khoản nào. Mỗi lần chạy có vài lần đăng nhập sai từ cùng một IP (container `frontend`), nên chạy lại `e2e/login.spec.ts` ngay sau lần trước thì file test đó tự chờ cho đủ một phút (in `Chờ n giây…`) để không chạm ngưỡng 10 lần sai mỗi phút theo IP. allauth còn giới hạn tổng số lần đăng nhập (đúng hay sai) theo IP: mặc định 30 lần mỗi phút, mà mỗi lượt e2e đã có khoảng 32 lần, nên `config/settings/local.py` nới lên 300 lần mỗi phút (chỉ ở local; production giữ mặc định 30). `e2e/shell.spec.ts` vẫn chỉ đăng nhập mỗi vai trò một lần rồi dùng lại phiên; test mới nên làm tương tự thay vì đăng nhập lại ở từng test.
+
+## Bộ tối ưu
+
+MIS không gọi bộ tối ưu. Bộ tối ưu tự gọi `/api/ext/v1/optimizer` để nhận job và nộp kết quả; không có ai nhận job thì MIS chờ hết hạn rồi xếp bằng luật dự phòng. Có hai dịch vụ tùy chọn, **chỉ bật một** (chung phạm vi key `optimizer`, bật cả hai thì chúng tranh job của nhau):
+
+| Dịch vụ | Là gì | Bật |
+|---|---|---|
+| `optimizer-mip` | Bộ tối ưu MIP thật của nhóm | `MIS_OPTIMIZER_KEY=<key> dc --profile optimizer-mip up --build optimizer-mip` |
+| `optimizer-stub` | Bộ tối ưu giả, để thử các nhánh đúng, sai, muộn, lỗi (`OPTIMIZER_STUB_MODE`) | `MIS_OPTIMIZER_KEY=<key> dc --profile optimizer-stub up optimizer-stub` |
+
+- Lấy key: đăng nhập vai trò Điều độ, vào màn API key, bấm "Cấp key" ở dòng "Bộ tối ưu MIP". Key chỉ hiện một lần. Mỗi hệ thống có tối đa một key đang hoạt động, muốn đổi thì thu hồi key cũ trước. Không ghi key vào file trong repo.
+- Code của `optimizer-mip` nằm ngoài repo này: mặc định `../MIS_optimizer_v2/MIS_optimizer_v2/mis_optimizer`, đổi bằng `MIS_OPTIMIZER_DIR`. Đây là code của bạn làm MIP, xin trực tiếp bạn đó. Code được chép vào image lúc build, nên sửa code bộ tối ưu thì phải có `--build`. Test của nó: `docker run --rm mis_local_optimizer_mip python -m unittest discover -s tests -t .`.
+- Dừng: Ctrl+C, hoặc `dc --profile optimizer-mip stop optimizer-mip`. Các dịch vụ khác không phụ thuộc bộ tối ưu.
+
+**Chạy thử (SM-4):** `bash scripts/optimizer_trial.sh` chạy MIS với bộ tối ưu thật qua đủ ba loại job rồi ghi số liệu (`ket-qua.json`, `optimizer.log`) và kết luận đạt hay không (mã thoát 0 là đạt). Script dùng CSDL riêng `mis_sm4` (xóa và tạo lại mỗi lần), kho ảnh tạm và máy chủ riêng, nên không đụng dữ liệu đang dùng. Stack phải đang chạy (`dc up -d`). Kết quả lần gần nhất: `docs/optimizer/7-5-chay-thu-sm4.md`.
 
 ## Kiểm thử tải
 
@@ -378,6 +394,8 @@ compose/           Dockerfile và script khởi động của từng dịch vụ
 scripts/check.sh   kiểm tra trước khi commit, CI gọi cùng script
 scripts/backup.sh, scripts/restore.sh  sao lưu và khôi phục CSDL local (_postgres.sh: hàm dùng chung)
 scripts/loadtest.sh, loadtest/  kiểm thử tải k6 (mục "Kiểm thử tải"); kết quả đo ở docs/loadtest/
+scripts/optimizer_trial.sh, tools/optimizer_trial/  chạy thử với bộ tối ưu thật (mục "Bộ tối ưu"); kết quả ở docs/optimizer/
+tools/optimizer_stub/  bộ tối ưu giả
 frontend/          SPA React + TypeScript (Vite, TanStack Router/Query, Tailwind, shadcn/ui)
   openapi/         schema OpenAPI xuất từ Django
   src/client/      client sinh tự động

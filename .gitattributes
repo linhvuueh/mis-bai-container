@@ -8,5 +8,6 @@
 bin/** text eol=lf
 compose/** text eol=lf
 manage.py text eol=lf
+*.patch text eol=lf
 
 *.onnx binary

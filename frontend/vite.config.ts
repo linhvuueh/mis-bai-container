@@ -26,7 +26,7 @@ export default defineConfig(({ mode }) => {
       strictPort: true,
       proxy: {
         // Cùng origin với SPA để cookie phiên và CSRF hoạt động (AD-22).
-        // changeOrigin: false giữ Host `localhost`, vì ALLOWED_HOSTS local không có `django`.
+        // changeOrigin: false giữ Host của trình duyệt (`localhost`), không đổi thành `django`.
         '/api': {
           target: env.VITE_API_PROXY_TARGET || 'http://localhost:8000',
           changeOrigin: false,

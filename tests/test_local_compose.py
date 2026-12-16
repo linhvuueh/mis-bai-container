@@ -10,6 +10,7 @@ PyYAML khai báo trong nhóm `dev` của pyproject.toml.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 from pathlib import PurePosixPath
 
@@ -147,3 +148,46 @@ def test_optimizer_stub_runs_only_under_its_profile():
         for name, service in services.items()
         if name != "optimizer-stub"
     )
+
+
+# Story 7.5: bộ tối ưu thật là dịch vụ tùy chọn (hồ sơ `optimizer-mip`), image riêng
+# build từ code của nhóm ngoài repo, chỉ gọi /api/ext/v1.
+def test_optimizer_mip_runs_only_under_its_profile():
+    services = _services()
+    mip = services["optimizer-mip"]
+
+    assert mip["profiles"] == ["optimizer-mip"]
+    assert mip["build"]["additional_contexts"]["optimizer"].startswith(
+        "${MIS_OPTIMIZER_DIR:-",
+    )
+    assert mip["image"] != services["django"]["image"]
+    assert mip["depends_on"] == ["django"]
+    assert mip["restart"].startswith("on-failure:")
+    assert mip["environment"] == {
+        "MIS_OPTIMIZER_KEY": "${MIS_OPTIMIZER_KEY:-}",
+        "MIS_EXT_BASE_URL": "${MIS_EXT_BASE_URL:-http://django:8000/api/ext/v1}",
+    }
+    assert "env_file" not in mip
+    assert "volumes" not in mip
+    assert all(
+        "optimizer-mip" not in (service.get("depends_on") or [])
+        for name, service in services.items()
+        if name != "optimizer-mip"
+    )
+
+
+def test_local_django_accepts_the_compose_host_name():
+    """Bộ tối ưu gọi http://django:8000: thiếu tên này thì mọi request bị 400."""
+    # Đọc cú pháp, không import: settings local cần biến môi trường của stack.
+    local = COMPOSE_FILE.parent / "config" / "settings" / "local.py"
+    [hosts] = [
+        node.value
+        for node in ast.parse(local.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["ALLOWED_HOSTS"]
+    ]
+
+    assert isinstance(hosts, ast.List)
+    assert "django" in [
+        ast.literal_eval(i) for i in hosts.elts if isinstance(i, ast.Constant)
+    ]

@@ -172,3 +172,24 @@ services:
       PYTHONUNBUFFERED: '1'
     entrypoint: []
     command: python -m tools.optimizer_stub
+
+  # Bộ tối ưu MIP thật của nhóm (story 7.5), chỉ chạy khi bật hồ sơ:
+  #   MIS_OPTIMIZER_KEY=<key> dc --profile optimizer-mip up --build optimizer-mip
+  # Code nằm ngoài repo, ở MIS_OPTIMIZER_DIR (mặc định thư mục MIS_optimizer_v2 cạnh
+  # `app`), chép vào image lúc build: sửa code bộ tối ưu thì thêm `--build`. Dùng chung
+  # phạm vi key `optimizer` với `optimizer-stub`: chỉ bật một trong hai.
+  optimizer-mip:
+    build:
+      context: ./compose/local/optimizer-mip
+      additional_contexts:
+        optimizer: ${MIS_OPTIMIZER_DIR:-../MIS_optimizer_v2/MIS_optimizer_v2/mis_optimizer}
+    image: mis_local_optimizer_mip
+    profiles: ['optimizer-mip']
+    # Bộ tối ưu thoát nếu chưa gọi được MIS lúc bật (Django đang migrate) hay thiếu key:
+    # thử lại vài lần rồi thôi.
+    restart: on-failure:10
+    depends_on:
+      - django
+    environment:
+      MIS_OPTIMIZER_KEY: ${MIS_OPTIMIZER_KEY:-}
+      MIS_EXT_BASE_URL: ${MIS_EXT_BASE_URL:-http://django:8000/api/ext/v1}

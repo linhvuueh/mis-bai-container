@@ -1,0 +1,361 @@
+diff --git a/README.md b/README.md
+index 5cb1906..5c2c00b 100644
+--- a/README.md
++++ b/README.md
+@@ -1,6 +1,6 @@
+ # Bộ tối ưu MIP v2 cho MIS TCTT
+ 
+-Bộ tối ưu này kết nối mô hình MIP v2 với MIS theo **hợp đồng API ext v1, bản 0.6** (mục 3: phạm vi `optimizer`).
++Bộ tối ưu này kết nối mô hình MIP v2 với MIS theo **hợp đồng API ext v1, bản 0.7** (mục 3: phạm vi `optimizer`).
+ 
+ ## Luồng dữ liệu
+ 
+@@ -26,16 +26,18 @@ Unity  --GET /unity/replay-->  MIS  <--claim / result / fail--  worker (v2 + HiG
+ | VESSEL_BATCH (120 s) | Model 2.1 v2 + Model 2.2 v2 | Gom container thành lô (chuyến, POD, hướng, reefer, DG; tối đa 10 container mỗi lô). 2.1 phân lô vào block theo thứ tự ưu tiên: không xếp → trải tàu → cân bằng. Sau đó 2.2 giải từng đợt tối đa 40 container mỗi block; phần còn lại xếp bằng tham lam. Trước khi nộp, worker sửa những ô vừa bị chiếm (xem phần "Luồng song song"). |
+ | RESHUFFLE (5 s) | Model 2.3 v2, dạng thu gọn | MIS chỉ có một container cần lấy, mọi blocker nằm trên cùng chồng và không được đặt lại vào chồng đó. Vì vậy thứ tự đảo cố định từ trên xuống, và bài toán thu gọn thành gán mỗi blocker vào một ô đệm. Mục tiêu theo thứ tự ưu tiên: thời gian RTG → xáo trộn kỳ vọng. Nếu MIP không xong, worker dùng tham lam dự phòng. |
+ 
++Đề xuất được nộp theo đúng thứ tự `request.place`, và trong mỗi chồng container đứng trước nằm dưới (`solvers.in_request_order`): MIS giữ ô của kế hoạch tàu theo thứ tự danh sách, nên xếp ngược thứ tự thì ô đã được nhận vẫn bị thay bằng luật dự phòng.
++
+ Mọi đề xuất đều được kiểm lại bằng `constraints.py` (HC-1..HC-8, không xếp lên container `leaving`, các mã của chuỗi đảo) **trước khi nộp**. Đề xuất vi phạm sẽ bị bỏ, để MIS xếp container đó bằng luật dự phòng.
+ 
+ ## Luồng song song và sổ ô vừa thay đổi
+ 
+ Worker chạy hai luồng mặc định (`--lanes "SINGLE,RESHUFFLE|VESSEL_BATCH"`), để job 5 giây không phải chờ job lô.
+ 
+-Trong lúc job lô đang giải (khoảng 20–25 s), luồng nhanh vẫn nộp SINGLE/RESHUFFLE, nên bãi lệch khỏi snapshot của job lô. Sổ `CommitLog` ghi lại các ô mà MIS vừa nhận: ô được lấp, ô được giải phóng sau bước đảo, và ô của container cần lấy. Có hai lúc sổ được dùng:
++Trong lúc job lô đang giải (khoảng 20–25 s), luồng nhanh vẫn nộp SINGLE/RESHUFFLE, nên bãi lệch khỏi snapshot của job lô. Sổ `CommitLog` ghi lại những gì MIS vừa nhận: các ô đích (coi như đã giữ chỗ), và các container sắp rời ô (container trong chuỗi đảo, container cần lấy). Container sắp rời **vẫn chiếm ô** tới khi RTG dời xong, nên sổ chỉ đánh dấu `leaving`, không coi ô là trống. Có hai lúc sổ được dùng:
+ 
+ - **Trước khi giải:** áp sổ vào snapshot.
+-- **Trước khi nộp job lô:** bỏ các đề xuất đụng ô đã đổi, rồi xếp lại phần đó bằng tham lam.
++- **Trước khi nộp job lô:** bỏ các đề xuất đụng ô đã đổi (hay nằm trên container sắp rời), rồi xếp lại phần đó bằng tham lam.
+ 
+ Khi chưa có sổ này, MIS giả loại 10/49 rồi 30/56 đề xuất lô vì HC-1. Khi có sổ, số đề xuất bị loại là 0.
+ 
+@@ -82,7 +84,7 @@ MIS giả có 5 block (F1, F2 xuất; H1 nhập; R1 reefer; D1 hàng nguy hiểm
+ 
+ Container không được đề xuất thì MIS tự xếp bằng luật dự phòng.
+ 
+-**Giới hạn của MIS giả:** bộ chấm HC trong MIS giả dùng lại `constraints.py`. Nó kiểm được giao thức và luồng dữ liệu, nhưng **không thay được** việc chấm độc lập của MIS thật. Trước khi dùng thật, nên chạy thử với MIS thật, hoặc với bộ tối ưu giả `tools/optimizer_stub` của MIS để so log.
++**Giới hạn của MIS giả:** bộ chấm HC trong MIS giả dùng lại `constraints.py`. Nó kiểm được giao thức và luồng dữ liệu, nhưng **không thay được** việc chấm độc lập của MIS thật. MIS giả cũng dời container ngay khi nhận chuỗi đảo và không áp dụng lô theo thứ tự `request.place`, nên nó không bắt được hai lỗi đã lộ ra khi chạy với MIS thật ngày 16/12/2026 (ô nguồn bị coi là trống, xếp chồng ngược thứ tự). Đổi thuật toán xong thì chạy lại với MIS thật: `bash scripts/optimizer_trial.sh` trong repo MIS; kết quả ở `docs/optimizer/7-5-chay-thu-sm4.md` của repo đó.
+ 
+ ## Giả định và điểm cần chốt với tác giả MIS
+ 
+@@ -106,4 +108,5 @@ optimizer/
+   solvers.py      SINGLE / VESSEL_BATCH / RESHUFFLE
+   v2/             common.py, m22v2.py, yard.py lấy từ bản v2 (m22v2 thêm tham số qfun)
+ mock_mis.py       MIS giả theo hợp đồng v0.6
++tests/            test đơn vị: python -m unittest discover -s tests -t .
+ ```
+diff --git a/optimizer/schema.py b/optimizer/schema.py
+index 00f478c..0c2ce82 100644
+--- a/optimizer/schema.py
++++ b/optimizer/schema.py
+@@ -100,10 +100,16 @@ class Yard:
+ 
+ 
+ def _attr(c):
++    """`reefer` là "cần ổ cắm" (HC-5), không phải "là container lạnh": MIS gửi reefer = false cho container RF rỗng
++    (hướng EMPTY), xếp như hàng rỗng. Vì vậy tin trường `reefer`, chỉ suy từ category khi thiếu trường."""
+     cat = (c.get("category") or "GP").upper()
++    direction = (c.get("direction") or "").upper()
+     imdg = c.get("imdg_class")
+-    return dict(category=cat, direction=(c.get("direction") or "").upper(), vgm_kg=c.get("vgm_kg"),
+-                imdg_class=imdg, reefer=bool(c.get("reefer")) or cat == "RF",
++    reefer = c.get("reefer")
++    if reefer is None:
++        reefer = cat == "RF" and direction != "EMPTY"
++    return dict(category=cat, direction=direction, vgm_kg=c.get("vgm_kg"),
++                imdg_class=imdg, reefer=bool(reefer),
+                 dg=(imdg is not None) or cat == "DG", vessel_visit=c.get("vessel_visit"), pod=c.get("pod"))
+ 
+ 
+diff --git a/optimizer/solvers.py b/optimizer/solvers.py
+index 6b44dfb..aefcf46 100644
+--- a/optimizer/solvers.py
++++ b/optimizer/solvers.py
+@@ -220,6 +220,24 @@ def solve_batch(yard, request, budget):
+     return dict(placements=out, method="2.1+2.2", stats=stats)
+ 
+ 
++def in_request_order(placements, numbers):
++    """Đề xuất theo thứ tự `request.place`, trong mỗi chồng container đứng trước nằm dưới.
++
++    MIS kiểm đề xuất theo thứ tự gửi, nhưng lúc áp dụng kế hoạch tàu lại giữ ô theo thứ tự danh sách
++    (`request.place`). Container đứng trước mà nằm trên container đứng sau thì lúc đó chưa có gì đỡ (HC-2): MIS đã báo
++    nhận rồi vẫn phải thay bằng luật dự phòng. Vì vậy đổi chỗ các container mới trong cùng một chồng cho khớp thứ tự;
++    tập ô không đổi. Không làm kém mục tiêu với job lô của MIS: chỉ có hàng nhập và rỗng, `estimator` cho mọi
++    container mới cùng hướng cùng thời điểm lấy dự kiến, nên thứ tự trong chồng không đổi blocking kỳ vọng."""
++    order = {n: i for i, n in enumerate(numbers)}
++    stacks = defaultdict(list)
++    for n, s in placements:
++        stacks[s[:3]].append((n, s))
++    out = []
++    for ps in stacks.values():
++        out += zip(sorted((n for n, _ in ps), key=order.get), sorted(s for _, s in ps))
++    return sorted(out, key=lambda p: order[p[0]])
++
++
+ # ---------------------------------------------------------------- RESHUFFLE: Model 2.3 v2 thu gọn
+ def _move_cost(src, dst):
+     return T_PICK + T_PLACE + 2 * abs(src[1] - dst[1]) * SEC_PER_BAY + 2 * abs(src[2] - dst[2]) * T_ROW
+diff --git a/optimizer/worker.py b/optimizer/worker.py
+index f9eecdb..2fa8b38 100644
+--- a/optimizer/worker.py
++++ b/optimizer/worker.py
+@@ -25,40 +25,54 @@ log = logging.getLogger("optimizer")
+ 
+ 
+ class CommitLog:
+-    """Các ô vừa đổi trạng thái do đề xuất của bộ tối ưu này được MIS NHẬN (mọi luồng): ô được lấp ("occ") và ô
+-    được giải phóng ("free": from_slot của bước đảo, ô của container cần lấy). Snapshot của một job có thể cũ hơn
+-    các thay đổi đó, nhất là khi job lô đang giải mà luồng nhanh vẫn nộp SINGLE/RESHUFFLE. Sự kiện mới nhất của
+-    mỗi ô thắng; hết TTL thì bỏ."""
++    """Những gì vừa đổi do đề xuất của bộ tối ưu này được MIS NHẬN (mọi luồng). Snapshot của một job có thể cũ hơn
++    các thay đổi đó, nhất là khi job lô đang giải mà luồng nhanh vẫn nộp SINGLE/RESHUFFLE. Hai loại:
++      - ô đích được nhận (`add`): coi như đã giữ chỗ;
++      - container sắp rời ô (`add_leaving`: from_slot của bước đảo, ô của container cần lấy). MIS nhận chuỗi đảo
++        mới chỉ là có lệnh: container VẪN chiếm ô (HC-1) tới khi RTG dời xong, và không đỡ container mới phía
++        trên (HC-2), đúng nghĩa `leaving` của hợp đồng mục 3.4. Vì vậy không bao giờ coi ô là trống; ô chỉ trống
++        khi snapshot sau không còn container ở đó.
++    Hết TTL thì bỏ."""
+     def __init__(self, ttl=600):
+-        self.ttl, self.lock, self.d = ttl, threading.Lock(), {}
++        self.ttl, self.lock, self.d, self.lv = ttl, threading.Lock(), {}, {}
+ 
+-    def add(self, slots, kind="occ"):
++    def add(self, slots):
+         now = time.monotonic()
+         with self.lock:
+             for s in slots:
+-                self.d[s] = (now, kind)
++                self.d[s] = now
++
++    def add_leaving(self, pairs):
++        """pairs: (số container, ô đang nằm)."""
++        now = time.monotonic()
++        with self.lock:
++            for n, s in pairs:
++                self.lv[n, s] = now
+ 
+     def since(self, t=0.0):
++        """(các ô đích, các cặp (container, ô) sắp rời) được ghi từ thời điểm t."""
+         now = time.monotonic()
+         with self.lock:
+-            for s in [s for s, (t0, _) in self.d.items() if now - t0 > self.ttl]:
+-                del self.d[s]
+-            return {s: k for s, (t0, k) in self.d.items() if t0 >= t}
++            for d in (self.d, self.lv):
++                for k in [k for k, t0 in d.items() if now - t0 > self.ttl]:
++                    del d[k]
++            return [s for s, t0 in self.d.items() if t0 >= t], [p for p, t0 in self.lv.items() if t0 >= t]
+ 
+     def apply(self, yard, t=0.0):
+         n = 0
+-        for s, k in self.since(t).items():
+-            if s[0] not in yard.blocks:
+-                continue
+-            if k == "occ" and s not in yard.occ and s not in yard.reserved:
++        taken, leaving = self.since(t)
++        for s in taken:
++            if s[0] in yard.blocks and s not in yard.occ and s not in yard.reserved:
+                 yard.reserved[s] = "CACHED"; n += 1      # coi như RESERVED: không dùng, không xếp chồng lên
+-            elif k == "free" and s in yard.occ:
+-                c = yard.occ.pop(s); yard.pos.pop(c, None); n += 1
++        for c, s in leaving:
++            if yard.occ.get(s) == c and c not in yard.leaving:   # đã dời đi (ô khác) thì bỏ qua
++                yard.leaving.add(c); n += 1
+         return n
+ 
+ 
+ def repair(yard0, placements, commits, t_start):
+-    """Bỏ các đề xuất đụng ô vừa được nhận trong lúc giải, rồi xếp lại phần bị bỏ bằng tham lam."""
++    """Bỏ các đề xuất đụng ô vừa được nhận (hay nằm trên container vừa có lệnh dời) trong lúc giải, rồi xếp lại phần
++    bị bỏ bằng tham lam."""
+     y = yard0.copy()
+     if commits.apply(y, t_start) == 0:
+         return placements, 0
+@@ -106,6 +120,7 @@ def handle(client, job, commits=None, batch_target=None):
+         pl = res["placements"]
+         if commits is not None and kind == "VESSEL_BATCH":
+             pl, rec["repaired"] = repair(yard0, pl, commits, t0)
++        pl = solvers.in_request_order(pl, req["place"])
+         body = dict(placements=[dict(container_number=n, slot=slot_code(s)) for n, s in pl])
+     rec["left_at_submit_s"] = round(deadline - client.now_mis(), 2)
+     try:
+@@ -115,7 +130,7 @@ def handle(client, job, commits=None, batch_target=None):
+             from .schema import parse_slot
+             commits.add(parse_slot(a.get("slot") or a.get("to_slot")) for a in out["accepted"])
+             if kind == "RESHUFFLE":
+-                commits.add([a for _, a, _ in res["moves"]] + [yard0.pos[req["retrieve"]]], kind="free")
++                commits.add_leaving([(n, a) for n, a, _ in res["moves"]] + [(req["retrieve"], yard0.pos[req["retrieve"]])])
+         if out.get("rejected"):
+             rec["rejected_codes"] = sorted({v["code"] for r in out["rejected"] for v in r.get("hc_violations", [])})
+     except MisError as e:
+diff --git b/tests/__init__.py b/tests/__init__.py
+new file mode 100644
+index 0000000..e69de29
+diff --git b/tests/test_khop_mis.py b/tests/test_khop_mis.py
+new file mode 100644
+index 0000000..09733de
+--- /dev/null
++++ b/tests/test_khop_mis.py
+@@ -0,0 +1,159 @@
++"""Hai chỗ bộ tối ưu từng hiểu khác MIS thật (story 7.5 của MIS), và đường nộp kết quả liên quan.
++
++Chạy từ thư mục mis_optimizer:  python -m unittest discover -s tests -t .
++"""
++import time
++import unittest
++from datetime import datetime, timedelta, timezone
++
++from optimizer import solvers
++from optimizer.schema import from_job, slot_code
++from optimizer.worker import CommitLog, handle, repair
++
++
++def block(code="H1", zone="IMPORT", special="NONE", plugs=0, bays=2, rows=1, limit=4):
++    return dict(code=code, rows=rows, bays=bays, tiers=5, tier_limit=limit, zone=zone, special_zone=special, reefer_plugs=plugs)
++
++
++def box(number, direction="IMPORT", category="GP", **kw):
++    return {**dict(container_number=number, category=category, direction=direction, vgm_kg=20000, imdg_class=None,
++                   reefer=False, vessel_visit=None, pod=None), **kw}
++
++
++def job(kind, blocks, claims=(), place=(), retrieve=None, code="J-000001"):
++    """claims: (số container, (block, bay, row, tier), loại, leaving)."""
++    request = dict(place=list(place))
++    if retrieve:
++        request["retrieve"] = retrieve
++    deadline = datetime.now(timezone.utc) + timedelta(seconds=60)
++    return dict(
++        job_code=code, kind=kind, claim_token="t", deadline_at=deadline.isoformat().replace("+00:00", "Z"), request=request,
++        snapshot=dict(blocks=list(blocks), containers=[box(n, blocks[0]["zone"]) for n, *_ in claims],
++                      claims=[dict(slot=dict(code=slot_code(s), block_code=s[0], bay=s[1], row=s[2], tier=s[3]),
++                                   kind=k, container_number=n, seq=None, leaving=lv) for n, s, k, lv in claims]))
++
++
++class FakeMis:
++    """Nhận mọi đề xuất; chỉ để xem worker nộp gì."""
++    def __init__(self):
++        self.sent = []
++
++    def now_mis(self):
++        return time.time()
++
++    def result(self, job_code, claim_token, placements=None, moves=None):
++        self.sent.append(placements if moves is None else moves)
++        if moves is None:
++            return dict(status="SUCCEEDED", accepted=placements, rejected=[])
++        return dict(status="SUCCEEDED", rejected=[],
++                    accepted=[{k: m[k] for k in ("container_number", "to_slot", "seq")} for m in moves])
++
++    def fail(self, job_code, claim_token, reason):
++        raise AssertionError(reason)
++
++
++DAY, GIUA, TREN = ("DAY", ("H1", 1, 1, 1)), ("GIUA", ("H1", 1, 1, 2)), ("TREN", ("H1", 1, 1, 3))
++CHONG = [(n, s, "OCCUPIED", False) for n, s in (DAY, GIUA, TREN)]
++
++
++class ContainerChuaDoi(unittest.TestCase):
++    """MIS nhận chuỗi đảo, RTG chưa dời: ô nguồn vẫn có container."""
++
++    def dao(self):
++        mis, commits = FakeMis(), CommitLog()
++        rec = handle(mis, job("RESHUFFLE", [block(bays=3)], CHONG, [box("TREN"), box("GIUA")], box("DAY")), commits)
++        self.assertEqual((rec["status"], rec["accepted"]), ("SUCCEEDED", 2))
++        return mis, commits
++
++    def test_snapshot_sau_van_thay_container_o_o_nguon(self):
++        _, commits = self.dao()
++        yard, _ = from_job(job("SINGLE", [block(bays=3)], CHONG, [box("MOI")]))
++
++        commits.apply(yard)
++
++        self.assertEqual({s: n for n, s in (DAY, GIUA, TREN)}, yard.occ)
++        self.assertEqual({"DAY", "GIUA", "TREN"}, yard.leaving)
++        self.assertIsNone(yard.next_slot("H1", 1, 1))
++
++    def test_job_sau_khong_xep_vao_chong_dang_cho_doi(self):
++        mis, commits = self.dao()
++        taken = {m["to_slot"] for m in mis.sent[0]}
++        handle(mis, job("SINGLE", [block(bays=3)], CHONG, [box("MOI")], code="J-000002"), commits)
++
++        for p in mis.sent[1]:
++            self.assertFalse(p["slot"].startswith("H1-1-1-"), p)
++            self.assertNotIn(p["slot"], taken)
++
++    def test_job_lo_dang_giai_bo_o_tren_container_vua_co_lenh_doi(self):
++        commits, t0 = CommitLog(), time.monotonic()
++        yard, _ = from_job(job("VESSEL_BATCH", [block()], CHONG, [box("MOI")]))
++        commits.add_leaving([TREN])
++
++        ok, repaired = repair(yard, [("MOI", ("H1", 1, 1, 4))], commits, t0)
++
++        self.assertEqual(([("MOI", ("H1", 2, 1, 1))], 1), (ok, repaired))
++
++    def test_rtg_doi_xong_thi_dung_lai_o_cu(self):
++        _, commits = self.dao()
++        # Snapshot mới: chồng cũ trống, TREN đã sang chỗ khác.
++        yard, _ = from_job(job("SINGLE", [block(bays=3)], [("TREN", ("H1", 3, 1, 1), "OCCUPIED", False)], [box("MOI")]))
++
++        commits.apply(yard)
++
++        self.assertEqual(set(), yard.leaving)
++        self.assertEqual(("H1", 1, 1, 1), yard.next_slot("H1", 1, 1))
++
++
++class ThuTuDanhSach(unittest.TestCase):
++    """MIS giữ ô của kế hoạch tàu theo thứ tự request.place, không theo thứ tự gửi."""
++
++    def test_container_dung_truoc_nam_duoi(self):
++        names = [f"C{i}" for i in range(6)]
++        # Một block 2 chồng: buộc phải xếp chồng.
++        mis = FakeMis()
++        handle(mis, job("VESSEL_BATCH", [block(limit=3)], place=[box(n) for n in names]), CommitLog(), 10)
++
++        [sent] = mis.sent
++        self.assertEqual(names, [p["container_number"] for p in sent])
++        cao = {}
++        for p in sent:
++            chong, tier = p["slot"].rsplit("-", 1)
++            self.assertEqual(cao.get(chong, 0) + 1, int(tier), sent)
++            cao[chong] = int(tier)
++
++    def test_giu_nguyen_tap_o(self):
++        pl = [("B", ("H1", 1, 1, 2)), ("C", ("H1", 1, 1, 3)), ("A", ("H1", 2, 1, 1))]
++        self.assertEqual([("A", ("H1", 2, 1, 1)), ("C", ("H1", 1, 1, 2)), ("B", ("H1", 1, 1, 3))],
++                         solvers.in_request_order(pl, ["A", "C", "B"]))
++
++
++class ReeferRong(unittest.TestCase):
++    KHU = [block("H1", "EMPTY"), block("H2", "EMPTY", "REEFER", plugs=10)]
++
++    def xep(self, blocks, *boxes):
++        yard, req = from_job(job("SINGLE", blocks, place=boxes))
++        return [s[0] for _, s in solvers.solve_single(yard, req, 4.0)["placements"]]
++
++    def test_reefer_rong_xep_nhu_hang_rong(self):
++        self.assertEqual(["H1"], self.xep(self.KHU, box("RONG", "EMPTY", "RF", reefer=False)))
++
++    def test_reefer_co_hang_van_vao_khu_reefer(self):
++        khu = [block("H1"), block("H2", special="REEFER", plugs=1)]
++        # Chỉ có một ổ cắm: container lạnh thứ hai không có chỗ.
++        self.assertEqual(["H2"], self.xep(khu, box("LANH1", category="RF", reefer=True), box("LANH2", category="RF", reefer=True)))
++
++    def test_reefer_rong_khong_tinh_vao_so_o_cam(self):
++        yard, _ = from_job(job("SINGLE", self.KHU, place=[box("RONG", "EMPTY", "RF", reefer=False)]))
++        yard.place("RONG", ("H2", 1, 1, 1))
++        self.assertEqual(0, yard.reefer_count("H2"))
++
++    def test_thieu_truong_reefer_thi_suy_tu_loai_va_huong(self):
++        for direction, mong_doi in (("IMPORT", True), ("EMPTY", False)):
++            c = box("X", direction, "RF")
++            del c["reefer"]
++            yard, _ = from_job(job("SINGLE", self.KHU, place=[c]))
++            self.assertEqual(mong_doi, yard.attrs["X"]["reefer"], direction)
++
++
++if __name__ == "__main__":
++    unittest.main()
