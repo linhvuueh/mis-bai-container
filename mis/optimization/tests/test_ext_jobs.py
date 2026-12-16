@@ -25,6 +25,7 @@ from django.db.models.functions import Now
 from django.test import Client
 
 from mis.audit.models import AuditEntry
+from mis.catalog.models import Block
 from mis.catalog.tests.factories import create_default_blocks
 from mis.catalog.tests.factories import create_equipment
 from mis.catalog.tests.factories import create_vessel_visit
@@ -166,9 +167,9 @@ def ok(response) -> dict[str, Any]:
     return response.json()
 
 
-def gate_job(serial: int = 1) -> tuple[int, OptimizationJob, Container]:
+def gate_job(serial: int = 1, **values: Any) -> tuple[int, OptimizationJob, Container]:
     """Lệnh YARD_IN `PLANNING` cho một lượt hạ hàng xuất kèm job `SINGLE` hiện hành."""
-    box = create_container(container_number(serial), vgm_kg=20_000)
+    box = create_container(container_number(serial), **{"vgm_kg": 20_000, **values})
     order = operations_services.create_order(
         SYSTEM,
         OrderKind.YARD_IN,
@@ -420,6 +421,94 @@ def test_io_violating_placement_is_rejected_and_the_applier_falls_back(yard, key
     applied = row(job).apply_result
     assert applied["fallback_reason"] == "MIP_REJECTED"
     assert applied["hc_codes"] == ["HC-1"]
+
+
+# Đủ 8 ràng buộc cứng trên kết quả bộ tối ưu nộp (chuẩn bị story 7.5). Nhân HC có test
+# riêng (`yard/tests/test_hc.py`); ở đây kiểm rằng đường API áp cả 8 luật: mỗi luật có
+# đề xuất sai, và đề xuất sát ranh giới nhưng đúng. Mỗi dòng: container, ô đề xuất, bãi
+# có sẵn (ô → thuộc tính container), bố cục sửa trước khi tạo job.
+GP = {"kind": "GP", "vgm_kg": 20_000}
+RF = {"kind": "RF", "vgm_kg": 20_000}
+DG3 = {"kind": "DG", "imdg_class": "3", "vgm_kg": 20_000}
+DG8 = {"kind": "DG", "imdg_class": "8", "vgm_kg": 20_000}
+TWO_TIERS = {"F2": {"tier_limit": 2}}
+ONE_PLUG = {"H11": {"reefer_plugs": 1}}
+
+HC_BAD = {
+    "HC-1": (GP, "F2-5-1-1", {"F2-5-1-1": GP}, {}),
+    "HC-2": (GP, "F2-5-1-2", {}, {}),
+    "HC-3": (GP, "F2-5-1-3", {"F2-5-1-1": GP, "F2-5-1-2": GP}, TWO_TIERS),
+    "HC-4": (GP, "F7-5-1-1", {}, {}),
+    "HC-5 sai khu": (RF, "F2-5-1-1", {}, {}),
+    "HC-5 hết ổ cắm": (RF, "H11-5-1-1", {"H11-1-1-1": RF}, ONE_PLUG),
+    "HC-6": (DG3, "F2-5-1-1", {}, {}),
+    "HC-7 cạnh nhau": (DG3, "F10-5-1-1", {"F10-5-2-1": DG8}, {}),
+    "HC-7 chồng lên": (DG3, "F10-5-1-2", {"F10-5-1-1": DG8}, {}),
+    "HC-8": (GP | {"vgm_kg": 30_481}, "F2-5-1-1", {}, {}),
+}
+# Không ô nào nhận được container này: luật dự phòng cũng không xếp được.
+HC_NO_FALLBACK = {"HC-5 hết ổ cắm", "HC-8"}
+
+HC_GOOD = {
+    "HC-1 ô bên cạnh": (GP, "F2-5-2-1", {"F2-5-1-1": GP}, {}),
+    "HC-2 có container đỡ": (GP, "F2-5-1-2", {"F2-5-1-1": GP}, {}),
+    "HC-3 đúng giới hạn": (GP, "F2-5-1-2", {"F2-5-1-1": GP}, TWO_TIERS),
+    "HC-4 đúng khu": (GP | {"direction": "IMPORT"}, "F7-5-1-1", {}, {}),
+    "HC-5 ổ cắm cuối": (RF, "H11-5-1-1", {}, ONE_PLUG),
+    "HC-6 đúng khu": (DG3, "F10-5-1-1", {}, {}),
+    "HC-7 cùng lớp": (DG3, "F10-5-1-1", {"F10-5-2-1": DG3}, {}),
+    "HC-7 chéo": (DG3, "F10-5-1-1", {"F10-6-2-1": DG8}, {}),
+    "HC-8 đúng mức": (GP | {"vgm_kg": 30_480}, "F2-5-1-1", {}, {}),
+}
+
+
+def hc_case(case) -> tuple[int, OptimizationJob, Container, str]:
+    values, slot, occupied, layouts = case
+    for code, changes in layouts.items():
+        Block.objects.filter(code=code).update(**changes)
+    for serial, (code, other) in enumerate(occupied.items(), start=2):
+        neighbor = create_container(container_number(serial), stage="IN_YARD", **other)
+        create_claim(neighbor, code)
+    return *gate_job(**values), slot
+
+
+@pytest.mark.parametrize("name", HC_BAD)
+def test_every_hard_constraint_rejects_a_bad_proposal(yard, key, name):
+    order_id, job, box, slot = hc_case(HC_BAD[name])
+
+    payload = ok(submit(key, claim(key), placements=[placement(box, slot)]))
+
+    code = name.split(" ", maxsplit=1)[0]
+    assert payload["accepted"] == []
+    [rejected] = payload["rejected"]
+    assert [violation["code"] for violation in rejected["hc_violations"]] == [code]
+    assert mip_rows(job) == []
+
+    result = operations_services.apply_job(job.pk, order_id)
+
+    assert row(job).apply_result["hc_codes"] == [code]
+    target, source = stored_target(order_id)
+    assert target != slot
+    if name in HC_NO_FALLBACK:
+        assert result.outcome is operations_services.ApplyOutcome.NO_FEASIBLE_SLOT
+        assert target is None
+    else:
+        assert result.outcome is operations_services.ApplyOutcome.PLACED
+        assert source == "FALLBACK"
+
+
+@pytest.mark.parametrize("name", HC_GOOD)
+def test_a_proposal_at_the_edge_of_a_hard_constraint_is_used(yard, key, name):
+    order_id, job, box, slot = hc_case(HC_GOOD[name])
+
+    payload = ok(submit(key, claim(key), placements=[placement(box, slot)]))
+
+    assert payload["rejected"] == []
+    assert payload["accepted"] == [{"container_number": box.number, "slot": slot}]
+
+    operations_services.apply_job(job.pk, order_id)
+
+    assert stored_target(order_id) == (slot, "SUGGESTION")
 
 
 def test_container_without_a_proposal_falls_back_with_no_mip_result(yard, key):
