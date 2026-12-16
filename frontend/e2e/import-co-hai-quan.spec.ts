@@ -373,9 +373,9 @@ test('next hợp lệ: GATE đã đăng nhập mở /dang-nhap?next=/da-xu-ly �
   await page.goto(`/dang-nhap?next=${encodeURIComponent('/da-xu-ly')}`)
   await expect(page).toHaveURL(/\/da-xu-ly$/)
   await expect(heading(page)).toHaveText(screens['da-xu-ly'])
-  // `next` không xem được (D8) thì bỏ, về màn đầu theo độ rộng.
+  // `next` không xem được (D8) thì bỏ, về màn đầu của làn đang trực.
   await page.goto(`/dang-nhap?next=${encodeURIComponent('/quan-tri/import')}`)
-  await expect(page).toHaveURL(new RegExp(`${G6}$`))
+  await expect(page).toHaveURL(/\/vao-cong$/)
   await context.close()
 })
 
@@ -647,13 +647,11 @@ test('D8 loại mới: Điều độ/Quản trị nhập xong lần import "Cờ
   await context.close()
 })
 
-test('GATE vào D8: /quan-tri/import thấy X1, không gọi API import; link về màn đầu theo độ rộng (máy tính: Import cờ hải quan, điện thoại ở làn IN: Vào cổng)', async ({
+test('GATE vào D8: /quan-tri/import thấy X1, không gọi API import; link về màn đầu của làn IN (Vào cổng) ở máy tính và điện thoại', async ({
   browser,
 }) => {
-  for (const [viewport, home, label] of [
-    [WIDE, G6, screens['import-co-hai-quan']],
-    [PHONE, '/vao-cong', screens['vao-cong']],
-  ] as const) {
+  const label = screens['vao-cong']
+  for (const viewport of [WIDE, PHONE]) {
     const { context, page } = await openAs(browser, 'GATE', viewport)
     const seen: string[] = []
     page.on('request', (request) => {
@@ -663,7 +661,7 @@ test('GATE vào D8: /quan-tri/import thấy X1, không gọi API import; link v�
     await expect(heading(page)).toHaveText(common.x1.forbidden.heading)
     expect(seen, `${viewport.width}px`).toEqual([])
     await page.getByRole('link', { name: fill(common.x1.backTo, { page: label }), exact: true }).click()
-    await expect(page, `${viewport.width}px`).toHaveURL(new RegExp(`${home}$`))
+    await expect(page, `${viewport.width}px`).toHaveURL(/\/vao-cong$/)
     await expect(heading(page)).toHaveText(label)
     await context.close()
   }

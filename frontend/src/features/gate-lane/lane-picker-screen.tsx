@@ -9,11 +9,11 @@ import { Button } from '@/components/ui/button'
 import { FieldActions, FieldPrimaryButton } from '@/components/ui/field-actions'
 import { LoadError } from '@/components/ui/load-error'
 import { RadioGroup } from '@/components/ui/radio-group'
-import { LANE_DIRECTIONS, laneNextAfterPick, lanesByDirection, preselectedLane } from '@/features/gate-lane/rules'
+import { LANE_DIRECTIONS, laneHome, laneNextAfterPick, lanesByDirection, preselectedLane } from '@/features/gate-lane/rules'
 import { AppShell } from '@/features/shell/app-shell'
 import { nextScreenFor } from '@/features/shell/after-login'
-import { homePathFor, PAGES } from '@/features/shell/screens'
-import { isWideNow, useFrame } from '@/features/shell/use-frame'
+import { PAGES } from '@/features/shell/screens'
+import { useFrame } from '@/features/shell/use-frame'
 import { useAction, type Action } from '@/lib/actions'
 import { unwrap } from '@/lib/api'
 import type { ApiError } from '@/lib/errors'
@@ -31,9 +31,8 @@ import { cn } from '@/lib/utils'
 // - Nút chính "Bắt đầu trực" ở thanh đáy (FieldActions). Chưa chọn làn: `aria-disabled` kèm dòng
 //   "Chọn một làn trước." (nối `aria-describedby`). Đang gửi: "Đang lưu…", `aria-busy`, nút giữ cỡ.
 // - Gửi POST /api/gate/lane qua `useAction`. Thành công: tới `next` nếu vai trò xem được
-//   (`nextScreenFor`) và không phải màn đầu của chiều vừa chọn (`laneNextAfterPick`), không thì màn đầu theo độ rộng (`homePathFor`: điện thoại là màn của chiều làn,
-//   máy tính là G6). Route guard của màn tới đọc lại
-//   GET /api/me, nên header ghi tên làn mới ngay.
+//   (`nextScreenFor`) và không phải màn đầu của chiều vừa chọn (`laneNextAfterPick`), không thì màn đầu của
+//   chiều làn (`laneHome`). Route guard của màn tới đọc lại GET /api/me, nên header ghi tên làn mới ngay.
 // - Lỗi: 422 hiện câu của máy chủ dưới nhóm của làn đang chọn (RadioGroup `error`, `aria-describedby`).
 //   Mạng, 5xx: alert kèm "Thử lại" (cùng request). 401: về đăng nhập. 403 và lỗi khác: alert với câu
 //   của máy chủ.
@@ -103,8 +102,8 @@ function LaneForm({ me, next, lanes, field }: { me: Me; next?: string; lanes: re
       onSuccess: (lane) => {
         const target = nextScreenFor(laneNextAfterPick(next, lane.direction), me.role)
         if (target) void navigate({ to: target.to, href: target.href, replace: true })
-        // Màn đầu theo độ rộng lúc chuyển: hẹp là màn của chiều làn, máy tính là G6.
-        else void navigate({ to: homePathFor({ role: me.role, lane }, isWideNow()), replace: true })
+        // Màn đầu của chiều làn vừa chọn.
+        else void navigate({ to: laneHome(lane.direction), replace: true })
       },
       onError: (error) => {
         if (error.status === 401) void navigate(loginTarget(router.state.location))

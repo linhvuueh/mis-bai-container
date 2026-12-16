@@ -147,10 +147,9 @@ import { cn } from '@/lib/utils'
 //   bước Mã lượt, dải info "Đã cho … chờ", danh sách "Xe đang chờ" tải lại) và "Mở container" (G5). Nút
 //   chính `aria-disabled` kèm lý do khi dải hiện; mở lại lượt rồi xác nhận là xác nhận lại.
 //
-// Chỉ làm được ở làn IN (`laneAllowsScreen`): làn OUT, chưa có làn, hay GATE trên máy tính (không có làn)
-// mở /vao-cong bằng URL thì chỉ thấy một `banner-warning` "Chọn làn IN để gate-in ở màn này." kèm "Đổi
-// làn" (tới /chon-lan), không có trình 4 bước. Khung hẹp mà cửa sổ ≥ 1024px (điện thoại xoay ngang trên
-// máy lớn): hàng nút trong trang (`FieldActions inline`).
+// Chỉ làm được ở làn IN (`laneAllowsScreen`): làn OUT hay chưa có làn mà mở /vao-cong bằng URL thì
+// chỉ thấy một `banner-warning` "Chọn làn IN để gate-in ở màn này." kèm "Đổi
+// làn" (tới /chon-lan), không có trình 4 bước. Trên máy tính (≥ 1024px): cùng các bước, hàng nút trong trang (`FieldActions inline`).
 
 const CODE_FORM_ID = 'g2-tra-ma'
 const CODE_INPUT_ID = 'g2-ma-luot'
@@ -168,7 +167,7 @@ export function GateInScreen({ me }: { me: Me }) {
   return laneAllowsScreen(GATE_IN_PATH, me.lane) ? <GateInWizard me={me} /> : <WrongLane me={me} />
 }
 
-/** /vao-cong khi không ở làn IN: một dải cảnh báo kèm "Đổi làn", không tra lượt, không tải ảnh. */
+/** /vao-cong khi không ở làn IN: một dải cảnh báo kèm "Đổi làn" (chưa có làn: "Chọn làn trực"), không tra lượt, không tải ảnh. */
 function WrongLane({ me }: { me: Me }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -180,7 +179,7 @@ function WrongLane({ me }: { me: Me }) {
         title={t('gateIn.wrongLane')}
         actions={
           <BannerButton className="h-12" onClick={() => void navigate({ to: LANE_PICKER_PATH })}>
-            {t('gateLane.change')}
+            {t(me.lane ? 'gateLane.change' : 'shell.screens.chon-lan')}
           </BannerButton>
         }
       />

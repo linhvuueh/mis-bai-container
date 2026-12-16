@@ -100,7 +100,8 @@ async function sessionOf(browser: Browser) {
 }
 
 /** Camera giả mở được (Chromium headless không có camera). Chuỗi: tsconfig.node của e2e không có kiểu DOM. */
-const CAMERA_SCRIPT = `Object.defineProperty(navigator, 'mediaDevices', {
+const CAMERA_SCRIPT = `HTMLInputElement.prototype.capture ??= ''
+Object.defineProperty(navigator, 'mediaDevices', {
   configurable: true,
   value: { getUserMedia: async function () { return { getTracks: function () { return [] } } } },
 })`

@@ -887,11 +887,17 @@ test('máy tính 1280×800: top bar có nav-pill "Chờ duyệt (n)", không có
   await expect(heading(page)).toHaveCSS('font-size', '28px')
 
   // Top bar: nav-pill "Chờ duyệt (n)" đang chọn; không có ô tìm container, không có "Menu".
-  // Bốn nav-pill: "Import cờ hải quan" (G6, story 3.5 phần B, đứng đầu), "Chờ duyệt (n)", "Đã xử lý"
-  // (story 3.2 phần D), "Container" (G5, story 3.4 phần B). Số gắn với mục "Chờ duyệt", không theo vị trí.
+  // Năm nav-pill (phiên đang trực làn IN): "Vào cổng" (G2), "Import cờ hải quan" (G6), "Chờ duyệt
+  // (n)", "Đã xử lý" (story 3.2 phần D), "Container" (G5, story 3.4 phần B). Số gắn với mục "Chờ duyệt", không theo vị trí.
   const pills = mainNav(page).getByRole('link')
-  await expect(pills).toHaveText([screens['import-co-hai-quan'], /^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
-  const pill = pills.nth(1)
+  await expect(pills).toHaveText([
+    screens['vao-cong'],
+    screens['import-co-hai-quan'],
+    /^Chờ duyệt/,
+    screens['da-xu-ly'],
+    screens['tra-cuu-container'],
+  ])
+  const pill = pills.nth(2)
   await expect(pills.first()).not.toHaveAttribute('aria-current', 'page')
   await expect(tableRows(page)).toHaveCount(2)
   await expect(pill).toHaveText(screens['cho-duyet'])

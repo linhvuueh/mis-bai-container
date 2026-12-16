@@ -227,12 +227,18 @@ test('máy tính 1280×800: nav-pill "Đã xử lý" đang chọn sau "Chờ duy
   const seen = await mockDecided(page, () => ({ items: [APPROVED_MINE, REJECTED_OTHER], count: 5 }))
   await page.goto('/da-xu-ly')
   await expect(heading(page)).toHaveText(screens['da-xu-ly'])
-  // Nav-pill: "Import cờ hải quan" (G6, story 3.5 phần B), "Chờ duyệt (n)", "Đã xử lý", "Container" (G5, story
-  // 3.4 phần B); mục đang chọn là "Đã xử lý".
+  // Nav-pill (phiên đang trực làn IN): "Vào cổng" (G2), "Import cờ hải quan" (G6, story 3.5
+  // phần B), "Chờ duyệt (n)", "Đã xử lý", "Container" (G5, story 3.4 phần B); mục đang chọn là "Đã xử lý".
   const pills = mainNav(page).getByRole('link')
-  await expect(pills).toHaveText([screens['import-co-hai-quan'], /^Chờ duyệt/, screens['da-xu-ly'], screens['tra-cuu-container']])
-  await expect(pills.nth(2)).toHaveAttribute('aria-current', 'page')
-  for (const index of [0, 1, 3]) await expect(pills.nth(index)).not.toHaveAttribute('aria-current', 'page')
+  await expect(pills).toHaveText([
+    screens['vao-cong'],
+    screens['import-co-hai-quan'],
+    /^Chờ duyệt/,
+    screens['da-xu-ly'],
+    screens['tra-cuu-container'],
+  ])
+  await expect(pills.nth(3)).toHaveAttribute('aria-current', 'page')
+  for (const index of [0, 1, 2, 4]) await expect(pills.nth(index)).not.toHaveAttribute('aria-current', 'page')
   await expect(menuButton(page)).toHaveCount(0)
 
   // Yêu cầu đúng: ba trạng thái đã quyết (kể cả đã duyệt mà lượt bị đóng), mới xử lý trước, 200 dòng, không lọc "của tôi".

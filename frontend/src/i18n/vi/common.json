@@ -346,6 +346,12 @@
       "noSlot": "—",
       "rtg": "Lệnh hạ bãi đã tới cabin {{rtg}}",
       "noRtg": "Lệnh hạ bãi đã phát hành, chờ gán RTG",
+    "file": {
+      "hint": "Chọn ít nhất một ảnh của lượt xe.",
+      "choose": "Chọn ảnh",
+      "chooseMore": "Chọn thêm ảnh",
+      "replace": "Đổi ảnh {{n}}"
+    },
       "pickupBlockBayLabel": "Lấy hàng tại",
       "pickupRtg": "Lệnh lấy ra đã tới cabin {{rtg}}",
       "pickupNoRtg": "Lệnh lấy ra {{order}} đã tạo, chờ đảo chuyển/gán RTG",

@@ -45,7 +45,7 @@ const common = JSON.parse(
     mainNav: string
     screens: Record<
       | Screen
-      | WideScreen
+      | 'import-co-hai-quan'
       | 'nhat-ky'
       | 'container'
       | 'hang-doi'
@@ -74,25 +74,23 @@ const common = JSON.parse(
   yardOverview: { map: { heading: string } }
   dashboard: { kpis: { heading: string } }
   gateTransactions: { tableLabel: string; empty: string; approval: { listLabel: string; empty: string } }
-  gateLane: { submit: string }
+  gateLane: { submit: string; change: string }
   gateIn: { code: { label: string } }
 }
 
 type Screen = 'giao-dich' | 'vao-cong' | 'cho-duyet' | 'cabin' | 'bai' | 'bao-cao'
-/** Màn đầu khi cửa sổ ≥ 1024px khác màn đầu hẹp: G6 của GATE (story 3.5 phần B). */
-type WideScreen = 'import-co-hai-quan'
 type RoleKey = 'CUSTOMER' | 'GATE' | 'RTG_OPERATOR' | 'DISPATCHER_ADMIN' | 'MANAGER'
 
 // Bảng màn đầu của spec (src/features/shell/screens.ts là bản trong code). Nhãn vai trò do
-// máy chủ soạn (mis/common/roles.py) nên ghi thẳng ở đây. `screen` là màn đầu khi cửa sổ hẹp
-// (< 1024px); `wideScreen` (nếu có) là màn đầu khi rộng: GATE trên máy tính vào G6 · Import cờ hải
-// quan, trên điện thoại (làn IN của e2e/gate-lane.ts) vào G2 · Vào cổng (story 3.5 phần B, 5.4 phần B).
+// máy chủ soạn (mis/common/roles.py) nên ghi thẳng ở đây. `screen` là màn đầu ở mọi độ
+// rộng: GATE đang trực làn IN (e2e/gate-lane.ts) vào G2 · Vào cổng (story 5.4 phần B). GATE trên máy tính
+// chưa chọn làn vào G6: kiểm ở e2e/import-co-hai-quan.spec.ts và e2e/chon-lan.spec.ts.
 const ROLES: Record<
   RoleKey,
-  { username: string; screen: Screen; wideScreen?: WideScreen; label: string }
+  { username: string; screen: Screen; label: string }
 > = {
   CUSTOMER: { username: 'e2e-khach-hang', screen: 'giao-dich', label: 'Khách hàng' },
-  GATE: { username: 'e2e-vao-thang', screen: 'vao-cong', wideScreen: 'import-co-hai-quan', label: 'Cổng' },
+  GATE: { username: 'e2e-vao-thang', screen: 'vao-cong', label: 'Cổng' },
   RTG_OPERATOR: { username: 'e2e-rtg', screen: 'cabin', label: 'Lái RTG' },
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', screen: 'bai', label: 'Điều độ/Quản trị' },
   // Quản lý vào S1 · Dashboard vận hành (story 8.2); mục menu đầu vẫn là "Tổng quan bãi".
@@ -105,17 +103,16 @@ function frameAt(role: RoleKey, width: number): Frame {
   return frameFor(role, width >= WIDE_MIN_WIDTH)
 }
 /** Vai trò xem được từng màn đầu (src/features/shell/screens.ts): D1 cho Điều độ/Quản trị và Quản
- *  lý (story 2.7), S1 (Dashboard vận hành, story 8.2) cho cả hai vai trò đó, G6 (màn đầu của GATE trên máy tính) chỉ GATE. */
-const SCREEN_ROLES: Record<Screen | WideScreen, readonly RoleKey[]> = {
+ *  lý (story 2.7), S1 (Dashboard vận hành, story 8.2) cho cả hai vai trò đó. */
+const SCREEN_ROLES: Record<Screen, readonly RoleKey[]> = {
   'giao-dich': ['CUSTOMER'],
   'vao-cong': ['GATE'],
   'cho-duyet': ['GATE'],
-  'import-co-hai-quan': ['GATE'],
   cabin: ['RTG_OPERATOR'],
   bai: ['DISPATCHER_ADMIN', 'MANAGER'],
   'bao-cao': ['DISPATCHER_ADMIN', 'MANAGER'],
 }
-const SCREEN_KEYS = Object.keys(SCREEN_ROLES) as (Screen | WideScreen)[]
+const SCREEN_KEYS = Object.keys(SCREEN_ROLES) as Screen[]
 /** Vai trò có mục "Kế hoạch tàu" (D3, story 6.2 phần B) ngay sau màn đầu "Tổng quan bãi"; Quản lý không có. */
 const VESSEL_PLAN_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN']
 /** Vai trò có mục "Hàng đợi" (D5, story 4.4 phần B) sau màn đầu "Tổng quan bãi" (và "Kế hoạch tàu"). */
@@ -138,14 +135,15 @@ function navLabels(role: RoleKey, width: number): string[] {
   const labels = [common.shell.screens[role === 'MANAGER' ? 'bai' : ROLES[role].screen]]
   // Khách hàng: "Giao dịch · Lượt xe" (K3, story 3.3).
   if (role === 'CUSTOMER') labels.push(common.shell.screens['luot-xe'])
-  // GATE: "Chờ duyệt · Đã xử lý · Container" (story 3.2 phần D, G5 story 3.4 phần B); trên điện thoại
-  // "Vào cổng" (G2, story 5.4 phần B; chỉ khung hẹp) đứng đầu, trên máy tính "Import cờ hải quan" (G6,
-  // story 3.5 phần B).
+  // GATE: "Chờ duyệt · Đã xử lý · Container" (story 3.2 phần D, G5 story 3.4 phần B); "Vào
+  // cổng" (G2, story 5.4 phần B; phiên e2e trực làn IN) đứng đầu, trên máy tính có thêm "Import cờ hải
+  // quan" (G6, story 3.5 phần B).
   if (role === 'GATE') {
     labels.splice(
       0,
       labels.length,
-      common.shell.screens[width >= WIDE_MIN_WIDTH ? 'import-co-hai-quan' : 'vao-cong'],
+      common.shell.screens['vao-cong'],
+      ...(width >= WIDE_MIN_WIDTH ? [common.shell.screens['import-co-hai-quan']] : []),
       common.shell.screens['cho-duyet'],
       common.shell.screens['da-xu-ly'],
       common.shell.screens['tra-cuu-container'],
@@ -185,18 +183,17 @@ function fill(template: string, values: Record<string, string>): string {
   return template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => values[key] ?? '')
 }
 
-/** Màn đầu của vai trò ở độ rộng cửa sổ `width`. */
-function homeScreen(role: RoleKey, width: number): Screen | WideScreen {
-  const { screen, wideScreen } = ROLES[role]
-  return width >= WIDE_MIN_WIDTH && wideScreen ? wideScreen : screen
+/** Màn đầu của vai trò. */
+function homeScreen(role: RoleKey): Screen {
+  return ROLES[role].screen
 }
 
-function homePath(role: RoleKey, width: number): string {
-  return `/${homeScreen(role, width)}`
+function homePath(role: RoleKey): string {
+  return `/${homeScreen(role)}`
 }
 
-function homeUrl(role: RoleKey, width: number): RegExp {
-  return new RegExp(`${homePath(role, width)}$`)
+function homeUrl(role: RoleKey): RegExp {
+  return new RegExp(`${homePath(role)}$`)
 }
 
 /** Độ rộng cửa sổ mặc định của `openAs`: điện thoại cho vai trò dùng header hiện trường ở đó (GATE,
@@ -300,7 +297,7 @@ for (const role of ROLE_KEYS) {
       await page.getByRole('button', { name: common.gateLane.submit, exact: true }).click()
     }
 
-    await expect(page, role).toHaveURL(homeUrl(role, viewport.width))
+    await expect(page, role).toHaveURL(homeUrl(role))
     await expect(heading(page)).toHaveText(common.shell.screens[screen])
     await expect(heading(page)).toBeFocused()
     await expect(page).toHaveTitle(title(common.shell.screens[screen]))
@@ -344,20 +341,20 @@ for (const role of ROLE_KEYS) {
 
     // Đã đăng nhập mà mở / hay C2 thì vào màn đầu của vai trò.
     await page.goto('/')
-    await expect(page, `${role} mở /`).toHaveURL(homeUrl(role, viewport.width))
+    await expect(page, `${role} mở /`).toHaveURL(homeUrl(role))
     await page.goto('/dang-nhap')
-    await expect(page, `${role} mở /dang-nhap`).toHaveURL(homeUrl(role, viewport.width))
-    // Màn đầu theo độ rộng lúc chuyển (story 3.5 phần B): cùng phiên, cửa sổ máy tính thì GATE vào G6.
-    if (ROLES[role].wideScreen) {
+    await expect(page, `${role} mở /dang-nhap`).toHaveURL(homeUrl(role))
+    // Cùng phiên đang trực làn, cửa sổ máy tính: GATE vẫn vào màn của làn.
+    if (role === 'GATE') {
       await page.setViewportSize(DESKTOP)
       await page.goto('/')
-      await expect(page, `${role} mở / ở ${DESKTOP.width}px`).toHaveURL(homeUrl(role, DESKTOP.width))
-      const wideHome = common.shell.screens[homeScreen(role, DESKTOP.width)]
+      await expect(page, `${role} mở / ở ${DESKTOP.width}px`).toHaveURL(homeUrl(role))
+      const wideHome = common.shell.screens[homeScreen(role)]
       await expect(heading(page)).toHaveText(wideHome)
       await expect(heading(page)).toBeFocused()
       await expect(page).toHaveTitle(title(wideHome))
       await page.goto('/dang-nhap')
-      await expect(page, `${role} mở /dang-nhap ở ${DESKTOP.width}px`).toHaveURL(homeUrl(role, DESKTOP.width))
+      await expect(page, `${role} mở /dang-nhap ở ${DESKTOP.width}px`).toHaveURL(homeUrl(role))
     }
 
     sessions.set(role, (await context.storageState()).cookies)
@@ -370,9 +367,9 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
 }) => {
   for (const role of DESKTOP_ROLES) {
     const { username, label } = ROLES[role]
-    const screen = homeScreen(role, DESKTOP.width)
+    const screen = homeScreen(role)
     const { context, page } = await openAs(browser, role, DESKTOP)
-    await page.goto(homePath(role, DESKTOP.width))
+    await page.goto(homePath(role))
     await expect(heading(page)).toHaveText(common.shell.screens[screen])
 
     const banner = page.getByRole('banner')
@@ -389,7 +386,7 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
     // nền mint, chữ 600, aria-current="page"; các mục khác không.
     const nav = page.getByRole('navigation', { name: common.shell.mainNav })
     const items = nav.getByRole('link')
-    // GATE: "Import cờ hải quan" (màn đầu, đang chọn) đứng đầu; mục "Chờ duyệt" kèm số giao dịch chờ
+    // GATE: "Vào cổng" (màn đầu, đang chọn) đứng đầu; mục "Chờ duyệt" kèm số giao dịch chờ
     // duyệt khi đã có số (CSDL dev, không biết trước).
     await expect(items, role).toHaveText(
       navLabels(role, DESKTOP.width).map((text) =>
@@ -410,6 +407,11 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
     await expect(banner.getByRole('searchbox', { name: common.shell.search.label })).toHaveCount(
       CONTAINER_ROLES.includes(role) ? 1 : 0,
     )
+
+    // Nút làn chỉ của GATE, ghi làn đang trực.
+    const lane = banner.locator('[data-slot=top-bar-lane]')
+    if (role === 'GATE') await expect(lane).toHaveText(`${E2E_GATE_LANE.label} · ${common.gateLane.change}`)
+    else await expect(lane).toHaveCount(0)
 
     const themeGroup = banner.getByRole('group', { name: common.shell.theme.group })
     await expect(themeGroup.getByRole('button', { name: common.shell.theme.light })).toHaveAttribute('aria-pressed', 'true')
@@ -453,7 +455,7 @@ test('header hiện trường: tên vai trò, nút "Menu"; dialog có Sáng/Tố
     // GATE và Lái RTG: header hiện trường chỉ dưới 1024px (máy tính: top bar, test ở trên).
     for (const viewport of [PHONE, DESKTOP].filter((size) => frameAt(role, size.width) === 'field')) {
       const { context, page } = await openAs(browser, role, viewport)
-      await page.goto(homePath(role, viewport.width))
+      await page.goto(homePath(role))
       await expect(heading(page)).toHaveText(common.shell.screens[screen])
 
       // Header hiện trường: không có nav-pill của top bar (mục điều hướng của GATE nằm cạnh tên vai
@@ -497,10 +499,10 @@ test('header hiện trường: tên vai trò, nút "Menu"; dialog có Sáng/Tố
 test('X1: sai vai trò thì "không có quyền" trong khung của vai trò; link về màn đầu', async ({
   browser,
 }) => {
-  // GATE mở /bai: X1 không có quyền trong khung của GATE, link về màn đầu theo độ rộng (story 3.5
-  // phần B): /vao-cong trên điện thoại (làn IN, story 5.4 phần B), /import-co-hai-quan trên máy tính.
+  // GATE mở /bai: X1 không có quyền trong khung của GATE, link về màn đầu: /vao-cong
+  // ở mọi độ rộng (phiên đang trực làn IN).
   for (const viewport of [PHONE, DESKTOP]) {
-    const home = homeScreen('GATE', viewport.width)
+    const home = homeScreen('GATE')
     const gate = await openAs(browser, 'GATE', viewport)
     await gate.page.goto('/bai')
     await expect(gate.page).toHaveURL(/\/bai$/)
@@ -512,7 +514,7 @@ test('X1: sai vai trò thì "không có quyền" trong khung của vai trò; lin
     await expect(gate.page.getByText(common.shell.emptyState)).toHaveCount(0)
     // Đổi màn: focus vào h1 mới, tiêu đề đổi theo.
     await gate.page.getByRole('link', { name: fill(common.x1.backTo, { page: common.shell.screens[home] }) }).click()
-    await expect(gate.page, `${viewport.width}px`).toHaveURL(homeUrl('GATE', viewport.width))
+    await expect(gate.page, `${viewport.width}px`).toHaveURL(homeUrl('GATE'))
     await expect(heading(gate.page)).toHaveText(common.shell.screens[home])
     await expect(heading(gate.page)).toBeFocused()
     await expect(gate.page).toHaveTitle(title(common.shell.screens[home]))
@@ -545,7 +547,7 @@ test('X1: đường dẫn không có thì "không tìm thấy", link về màn �
   await expect(dispatcher.page.getByText('404')).toHaveCount(0)
   await expect(dispatcher.page.getByRole('navigation', { name: common.shell.mainNav })).toBeVisible()
   await dispatcher.page.getByRole('link', { name: fill(common.x1.backTo, { page: common.shell.screens.bai }) }).click()
-  await expect(dispatcher.page).toHaveURL(homeUrl('DISPATCHER_ADMIN', DESKTOP.width))
+  await expect(dispatcher.page).toHaveURL(homeUrl('DISPATCHER_ADMIN'))
   await dispatcher.context.close()
 
   // Chưa đăng nhập mở màn đầu: về C2.
@@ -692,8 +694,8 @@ test('không cuộn ngang ở 320, 390, 1024, 1280, 1440 px (màn đầu, X1, me
     const { context, page } = await openAs(browser, role)
     for (const width of [320, 390, 1024, 1280, 1440]) {
       await page.setViewportSize({ width, height: 800 })
-      await page.goto(homePath(role, width))
-      await expect(heading(page)).toHaveText(common.shell.screens[homeScreen(role, width)])
+      await page.goto(homePath(role))
+      await expect(heading(page)).toHaveText(common.shell.screens[homeScreen(role)])
       expect(await horizontalOverflow(page), `cuộn ngang ở ${role}, ${width}px`).toBe(0)
 
       if (frameAt(role, width) === 'top-bar') {
@@ -911,7 +913,7 @@ test('gia hạn ở một tab thì cảnh báo ở tab kia cùng đóng', async 
   await context.close()
 })
 
-test('heartbeat ở hiện trường: tương tác gửi extend tối đa 1 lần mỗi khoảng heartbeat, không cảnh báo; máy tính không gửi, trừ Lái RTG', async ({
+test('heartbeat ở hiện trường: tương tác gửi extend tối đa 1 lần mỗi khoảng heartbeat, không cảnh báo; máy tính không gửi, trừ Lái RTG và GATE đang trực làn', async ({
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'GATE')
@@ -973,7 +975,7 @@ test('heartbeat ở hiện trường: tương tác gửi extend tối đa 1 lầ
   expect(desktopExtends).toBe(0)
   await desktop.context.close()
 
-  // GATE trên máy tính (≥ 1024px, top bar; story 3.2 phần C): cũng không gửi heartbeat.
+  // GATE đang trực làn trên máy tính (≥ 1024px, top bar): vẫn gửi, hết phiên là mất làn.
   const gateDesktop = await openAs(browser, 'GATE', { width: 1280, height: 800 })
   await gateDesktop.page.clock.install()
   let gateExtends = 0
@@ -981,14 +983,13 @@ test('heartbeat ở hiện trường: tương tác gửi extend tối đa 1 lầ
     gateExtends += 1
     return route.continue()
   })
-  await openTracked(gateDesktop.page, homePath('GATE', 1280))
-  await expect(heading(gateDesktop.page)).toHaveText(common.shell.screens[homeScreen('GATE', 1280)])
+  await openTracked(gateDesktop.page, homePath('GATE'))
+  await expect(heading(gateDesktop.page)).toHaveText(common.shell.screens[homeScreen('GATE')])
   await expect(gateDesktop.page.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })).toHaveCount(0)
-  // Chạm vào góc của <main> (G6, màn đầu trên máy tính), không trúng control nào.
+  // Chạm vào góc của <main> (G2, màn đầu khi trực làn IN), không trúng control nào.
   await gateDesktop.page.getByRole('main').click({ position: { x: 4, y: 4 } })
   await gateDesktop.page.keyboard.press('Shift')
-  await gateDesktop.page.clock.runFor(interval * 2)
-  expect(gateExtends).toBe(0)
+  await expect.poll(() => gateExtends).toBe(1)
   await gateDesktop.context.close()
 
   // Lái RTG trên máy tính (≥ 1024px, top bar; R1 máy tính): vẫn gửi heartbeat theo tương tác (ca dài).

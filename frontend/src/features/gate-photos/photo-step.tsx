@@ -44,6 +44,8 @@ import { loginTarget } from '@/lib/session'
 // - Khi hiện, thăm dò camera bằng `getUserMedia({ video: { facingMode: 'environment' } })` rồi dừng
 //   mọi track ngay. Không mở được: một dải cảnh báo (dải duy nhất của thành phần) kèm "Thử lại" (thăm
 //   dò lại) và "Chọn ảnh từ thư viện"; nút chụp ẩn, "Chụp lại" mở thư viện.
+// - Máy tính (trình duyệt không có `capture`, `canCapture`): không thăm dò camera, không có dải; nút là
+//   "Chọn ảnh" / "Chọn thêm ảnh" / "Đổi ảnh 1", mở hộp chọn file và ghi nguồn LIBRARY.
 // - Mỗi lần chọn file là một lần gửi `useAction` (key riêng), tải lên ngay. File lớn hơn
 //   `gate_photo_max_bytes` (GET /api/meta) báo lỗi ngay, không gửi. Lỗi mạng/5xx có "Thử lại" gửi lại
 //   đúng request; lỗi khác hiện câu của máy chủ; 401 về đăng nhập.
@@ -66,8 +68,14 @@ interface PhotoStepProps {
   onChange: (ids: number[]) => void
 }
 
+/** Ô chọn file có mở thẳng camera được không: chỉ trình duyệt điện thoại, máy tính bảng có `capture`. */
+function canCapture(): boolean {
+  return typeof HTMLInputElement !== 'undefined' && 'capture' in HTMLInputElement.prototype
+}
+
 /** Thăm dò camera sau một lần xin quyền; lấy được luồng thì dừng ngay mọi track. */
 async function probeCamera(): Promise<CameraOutcome> {
+  if (!canCapture()) return 'file'
   const media = typeof navigator === 'undefined' ? undefined : navigator.mediaDevices
   if (!media || typeof media.getUserMedia !== 'function') return cameraOutcome(null, false)
   try {
@@ -167,13 +175,14 @@ export function PhotoStep({ visitCode, photoIds, onChange }: PhotoStepProps) {
   })
 
   const cameraBlocked = camera === 'unavailable'
+  const fromFile = camera === 'file'
   const busy = upload.pending || !ready
 
   /** Mở hộp chọn: camera (nếu mở được) hoặc thư viện. `replaces`: ảnh được chụp lại. */
   function pick(replaces: number | null, input: 'camera' | 'library') {
     if (busy) return
     pickRef.current = replaces
-    const element = input === 'camera' && !cameraBlocked ? cameraRef.current : libraryRef.current
+    const element = input === 'camera' && camera === 'ok' ? cameraRef.current : libraryRef.current
     element?.click()
   }
 
@@ -223,7 +232,7 @@ export function PhotoStep({ visitCode, photoIds, onChange }: PhotoStepProps) {
         onChange={(event) => chosen(event, sourceFor('library'))}
       />
 
-      <p className="body-field text-pretty text-slate">{t('gatePhotos.hint')}</p>
+      <p className="body-field text-pretty text-slate">{t(fromFile ? 'gatePhotos.file.hint' : 'gatePhotos.hint')}</p>
 
       {cameraBlocked && (
         <Banner
@@ -299,7 +308,7 @@ export function PhotoStep({ visitCode, photoIds, onChange }: PhotoStepProps) {
                     onClick={() => pick(id, 'camera')}
                     className="px-2"
                   >
-                    {replacing ? t('gatePhotos.uploading') : t('gatePhotos.retake', retakeParams(index))}
+                    {replacing ? t('gatePhotos.uploading') : t(fromFile ? 'gatePhotos.file.replace' : 'gatePhotos.retake', retakeParams(index))}
                   </Button>
                 </li>
               )
@@ -328,8 +337,12 @@ export function PhotoStep({ visitCode, photoIds, onChange }: PhotoStepProps) {
           aria-disabled={(busy && !addPending) || undefined}
           onClick={() => pick(null, 'camera')}
         >
-          <Camera aria-hidden="true" />
-          {addPending ? t('gatePhotos.uploading') : visible.length > 0 ? t('gatePhotos.captureMore') : t('gatePhotos.capture')}
+          {fromFile ? <ImageIcon aria-hidden="true" /> : <Camera aria-hidden="true" />}
+          {addPending
+            ? t('gatePhotos.uploading')
+            : visible.length > 0
+              ? t(fromFile ? 'gatePhotos.file.chooseMore' : 'gatePhotos.captureMore')
+              : t(fromFile ? 'gatePhotos.file.choose' : 'gatePhotos.capture')}
         </Button>
       )}
 

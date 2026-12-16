@@ -93,7 +93,9 @@ export function sourceFor(input: 'camera' | 'library'): PhotoSource {
   return input === 'camera' ? 'CAMERA' : 'LIBRARY'
 }
 
-export type CameraOutcome = 'ok' | 'unavailable'
+/** `file`: trình duyệt không chụp được qua ô chọn file (máy tính bỏ qua `capture`, chỉ mở hộp chọn
+ *  file), nên ảnh luôn lấy từ máy, nguồn LIBRARY. */
+export type CameraOutcome = 'ok' | 'unavailable' | 'file'
 
 /** Kết quả thăm dò `getUserMedia`: không có `mediaDevices`, hoặc lời gọi lỗi vì bất kỳ lý do gì
  *  (`NotAllowedError`, `NotFoundError`, …) là `unavailable`; lấy được luồng (`error` null) là `ok`. */

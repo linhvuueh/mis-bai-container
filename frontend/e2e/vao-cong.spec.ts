@@ -41,7 +41,7 @@ type LabelMap = Record<string, string>
 const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
   form: { required: string }
   login: { username: string; password: string; submit: string }
-  shell: { screens: LabelMap; fieldMenu: { nav: string } }
+  shell: { screens: LabelMap; fieldMenu: { nav: string; open: string } }
   gateLane: { change: string }
   reasonField: { missing: string }
   audit: { truckVisitStatuses: LabelMap }
@@ -54,6 +54,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
     tooLarge: string
     camera: { library: string; unavailable: string }
   }
+    file: { choose: string; chooseMore: string; replace: string }
   gateIn: {
     stepsLabel: string
     steps: LabelMap & { position: string }
@@ -139,7 +140,8 @@ async function sessionOf(browser: Browser, role: RoleKey) {
   return state
 }
 
-type CameraMode = 'available' | 'denied'
+/** `computer`: trình duyệt máy tính, ô chọn file không có `capture`. */
+type CameraMode = 'available' | 'denied' | 'computer'
 
 /** `getUserMedia` giả: mở được (luồng không có track) hoặc bị từ chối. Chuỗi: tsconfig.node của e2e
  *  không có kiểu DOM. */
@@ -148,7 +150,10 @@ function cameraScript(mode: CameraMode): string {
     mode === 'available'
       ? 'return { getTracks: function () { return [] } }'
       : "throw new DOMException('Permission denied', 'NotAllowedError')"
-  return `Object.defineProperty(navigator, 'mediaDevices', {
+  // `capture`: Chromium máy tính không có, điện thoại có.
+  if (mode === 'computer') return ''
+  return `HTMLInputElement.prototype.capture ??= ''
+  Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
     value: { getUserMedia: async function () { ${body} } },
   })`
@@ -413,6 +418,8 @@ interface GateMock {
   /** Sửa `gate_photo_max_bytes` của GET /api/meta (null: giữ của máy chủ). */
   maxBytes: number | null
   /** Danh sách "Xe đang chờ" trả cho GET …/lane-attempts/waiting. */
+  /** Số lần GET /api/meta đã sửa và trả xong. */
+  metaServed: number
   waiting: LaneAttemptOut[]
   /** Các lần POST "Cho xe chờ" và cách trả lời (theo thứ tự lần gọi). */
   holds: Request[]
@@ -440,6 +447,7 @@ async function mockGate(page: Page, init: Partial<GateMock> = {}): Promise<GateM
     status: () => PLACED_MIP,
     maxBytes: null,
     waiting: [],
+    metaServed: 0,
     holds: [],
     onHold: (route) => route.fulfill({ json: { outcome: 'HELD_AT_LANE', kind: 'SEAL_MISMATCH', lane_attempt_id: 801, alert_id: 901 } }),
     dismisses: [],
@@ -480,6 +488,7 @@ async function mockGate(page: Page, init: Partial<GateMock> = {}): Promise<GateM
         const json = (await response.json()) as Record<string, unknown>
         await route.fulfill({ response, json: { ...json, gate_photo_max_bytes: mock.maxBytes } })
       } catch {
+        mock.metaServed += 1
         // Yêu cầu đã bị hủy.
       }
     },
@@ -678,8 +687,29 @@ test('Ảnh: camera bị từ chối thì "Chọn ảnh từ thư viện" mở �
 })
 
 test('Ảnh: file lớn hơn gate_photo_max_bytes báo lỗi ngay, không gửi', async ({ browser }) => {
+test('máy tính 1280×800: làm trọn 4 bước ngay trong khung top bar; ảnh chọn từ máy ghi nguồn LIBRARY, không có dải camera', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await openAtPhotos(browser, {}, 'computer', { width: 1280, height: 800 })
+  await expect(page.getByRole('button', { name: common.shell.fieldMenu.open, exact: true })).toHaveCount(0)
+  await expect(page.locator('[data-slot=camera-banner]')).toHaveCount(0)
+  await expect(button(page, photosText.capture)).toHaveCount(0)
+  const first = await chooseThrough(page, photosText.file.choose)
+  expect(await first.element().getAttribute('capture')).toBeNull()
+  await expect(photoImages(page)).toHaveCount(1)
+  await chooseThrough(page, fill(photosText.file.replace, { n: 1 }))
+  await expect(photoImages(page).first()).toHaveAttribute('src', /\/api\/gate\/photos\/502\/file$/)
+  expect(mock.uploads.map((upload) => upload.source)).toEqual(['LIBRARY', 'LIBRARY'])
+  await button(page, gi.photos.continue).click()
+  await button(page, gi.confirm.submit).click()
+  await expect(success(page)).toBeVisible({ timeout: G3_WITHIN_MS })
+  await context.close()
+})
+
   const { context, page, mock } = await openAtPhotos(browser, { maxBytes: 1_000 })
   await chooseThrough(page, photosText.capture, { name: 'lon.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(5_000, 1) })
+  // Trang biết giới hạn rồi mới chọn file (trước đó thì máy chủ là bên từ chối).
+  await expect.poll(() => mock.metaServed).toBeGreaterThan(0)
   const error = page.locator('[data-slot=photo-error]')
   await expect(error).toHaveAttribute('role', 'alert')
   await expect(error).toContainText(photosText.tooLarge.split('{{')[0].trim())

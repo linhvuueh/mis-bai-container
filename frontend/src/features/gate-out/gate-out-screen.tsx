@@ -110,7 +110,7 @@ import { cn } from '@/lib/utils'
 //   theo"); nháp form và nháp ảnh bị xóa.
 // - Nháp (draft.ts): mã lượt, bước, các ô Đối chiếu. Tải lại trang thì khôi phục (tra lại lượt).
 //
-// Chỉ làm được ở làn OUT (`laneAllowsScreen`): làn IN, chưa có làn, hay GATE trên máy tính mở /ra-cong bằng
+// Chỉ làm được ở làn OUT (`laneAllowsScreen`): làn IN hay chưa có làn mà mở /ra-cong bằng
 // URL thì chỉ thấy `banner-warning` "Chọn làn OUT để gate-out ở màn này." kèm "Đổi làn" (tới /chon-lan).
 
 const CODE_FORM_ID = 'g4-tra-ma'
@@ -128,7 +128,7 @@ export function GateOutScreen({ me }: { me: Me }) {
   return laneAllowsScreen(GATE_OUT_PATH, me.lane) ? <GateOutWizard me={me} /> : <WrongLane me={me} />
 }
 
-/** /ra-cong khi không ở làn OUT: một dải cảnh báo kèm "Đổi làn", không tra lượt, không tải ảnh. */
+/** /ra-cong khi không ở làn OUT: một dải cảnh báo kèm "Đổi làn" (chưa có làn: "Chọn làn trực"), không tra lượt, không tải ảnh. */
 function WrongLane({ me }: { me: Me }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -140,7 +140,7 @@ function WrongLane({ me }: { me: Me }) {
         title={t('gateOut.wrongLane')}
         actions={
           <BannerButton className="h-12" onClick={() => void navigate({ to: LANE_PICKER_PATH })}>
-            {t('gateLane.change')}
+            {t(me.lane ? 'gateLane.change' : 'shell.screens.chon-lan')}
           </BannerButton>
         }
       />

@@ -15,10 +15,9 @@ import {
 } from '../../src/features/shell/screens.ts'
 
 // Mục menu và màn đầu theo vai trò và độ rộng (UX-DR8, story 3.5 phần B): GATE trên máy tính (≥ 1024px)
-// có "Import cờ hải quan" đứng đầu nav-pill và vào G6; trên điện thoại có "Vào cổng" (làn IN) hay "Ra cổng"
-// (làn OUT) đứng đầu, rồi "Chờ duyệt · Đã xử lý · Container", và vào màn theo chiều làn (story 5.4 phần B:
-// làn IN vào G2 · Vào cổng; story 5.8 phần B: làn OUT vào G4 · Ra cổng; chưa có làn thì trang chọn làn). Các
-// vai trò khác không đổi theo độ rộng.
+// có thêm "Import cờ hải quan"; đang trực làn thì ở mọi độ rộng "Vào cổng" (làn IN) hay "Ra cổng" (làn OUT)
+// đứng đầu menu và là màn đầu (story 5.4, 5.8 phần B); chưa có làn thì điện thoại vào trang chọn làn, máy tính
+// vào G6. Các vai trò khác không đổi theo độ rộng.
 
 const ROLES = ['CUSTOMER', 'GATE', 'RTG_OPERATOR', 'DISPATCHER_ADMIN', 'MANAGER'] as const
 
@@ -35,9 +34,9 @@ function navPaths(role: (typeof ROLES)[number], wide: boolean, lane: LaneOut | n
 }
 
 describe('navItemsFor', () => {
-  test('GATE rộng: Import cờ hải quan · Chờ duyệt · Đã xử lý · Container', () => {
-    assert.deepEqual(navPaths('GATE', true), ['/import-co-hai-quan', '/cho-duyet', '/da-xu-ly', '/tra-cuu-container'])
-    assert.equal(navItemsFor('GATE', true)[0].labelKey, 'shell.screens.import-co-hai-quan')
+  test('GATE rộng chưa có làn: Import cờ hải quan · Chờ duyệt · Đã xử lý · Container', () => {
+    assert.deepEqual(navPaths('GATE', true, null), ['/import-co-hai-quan', '/cho-duyet', '/da-xu-ly', '/tra-cuu-container'])
+    assert.equal(navItemsFor('GATE', true, null)[0].labelKey, 'shell.screens.import-co-hai-quan')
   })
 
   test('GATE hẹp ở làn OUT: Ra cổng đứng đầu, không có mục Vào cổng (G2 chỉ ở làn IN)', () => {
@@ -54,10 +53,10 @@ describe('navItemsFor', () => {
     assert.equal(navItemsFor('GATE', false, IN_3)[0].labelKey, 'shell.screens.vao-cong')
   })
 
-  test('GATE rộng: không có mục Vào cổng hay Ra cổng (narrowOnly: máy tính không có làn)', () => {
-    assert.equal(navPaths('GATE', true).includes('/vao-cong'), false)
-    assert.equal(navPaths('GATE', true).includes('/ra-cong'), false)
-    assert.equal(navPaths('GATE', true, OUT_2).includes('/ra-cong'), false)
+  test('GATE rộng đang trực làn: mục của làn đứng đầu, rồi Import và các mục như cũ; không có mục của chiều kia', () => {
+    const rest = ['/import-co-hai-quan', '/cho-duyet', '/da-xu-ly', '/tra-cuu-container']
+    assert.deepEqual(navPaths('GATE', true, IN_3), ['/vao-cong', ...rest])
+    assert.deepEqual(navPaths('GATE', true, OUT_2), ['/ra-cong', ...rest])
   })
 
   test('mục Chờ duyệt vẫn là /cho-duyet (số "Chờ duyệt (n)" gắn theo mục, không theo vị trí)', () => {
@@ -93,16 +92,17 @@ describe('navItemsFor', () => {
 })
 
 describe('homePathFor', () => {
-  test('GATE: G6 khi rộng (có làn hay không); khi hẹp theo chiều làn: IN vào G2, OUT vào G4', () => {
-    assert.equal(homePathFor(user('GATE'), true), '/import-co-hai-quan')
-    assert.equal(homePathFor(user('GATE', null), true), '/import-co-hai-quan')
-    assert.equal(homePathFor(user('GATE', IN_3), false), '/vao-cong')
+  test('GATE đang trực làn: theo chiều làn ở mọi độ rộng, IN vào G2, OUT vào G4', () => {
+    for (const wide of [true, false]) {
+      assert.equal(homePathFor(user('GATE', IN_3), wide), '/vao-cong')
+      assert.equal(homePathFor(user('GATE', OUT_2), wide), '/ra-cong')
+    }
     assert.deepEqual(homeTitle('/vao-cong'), { titleKey: 'shell.screens.vao-cong', width: 'page' })
-    assert.equal(homePathFor(user('GATE', OUT_2), false), '/ra-cong')
     assert.deepEqual(homeTitle('/ra-cong'), { titleKey: 'shell.screens.ra-cong', width: 'page' })
   })
 
-  test('GATE hẹp chưa có làn: trang chọn làn', () => {
+  test('GATE chưa có làn: G6 khi rộng, trang chọn làn khi hẹp', () => {
+    assert.equal(homePathFor(user('GATE', null), true), '/import-co-hai-quan')
     assert.equal(homePathFor(user('GATE', null), false), '/chon-lan')
     assert.deepEqual(homeTitle('/chon-lan'), { titleKey: 'shell.screens.chon-lan', width: 'page' })
   })

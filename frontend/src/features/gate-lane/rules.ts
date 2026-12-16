@@ -7,13 +7,13 @@ import type { LaneDirection, LaneOut, Role } from '../../client/types.gen.ts'
 // đọc i18n: chữ đã dịch được truyền vào.
 //
 // - GATE trên điện thoại (cửa sổ < 1024px) phải chọn làn trước khi vào màn nào khác `/chon-lan`. GATE
-//   trên máy tính (≥ 1024px, nhà điều hành, vào G6) không cần làn.
+//   trên máy tính (≥ 1024px) không bắt buộc có làn; chọn làn thì làm được G2, G4 như trên điện thoại.
 // - Màn đầu sau khi có làn theo chiều làn (`GATE_LANE_HOMES`).
 
 /** Trang chọn làn của GATE (`PAGES.gateLane` của screens.ts, route src/routes/chon-lan.tsx). */
 export const LANE_PICKER_PATH = '/chon-lan'
 
-/** Màn đầu của GATE trên điện thoại theo chiều làn đang chọn. Làn IN mở G2 · Vào cổng (gate-in, story
+/** Màn đầu của GATE theo chiều làn đang chọn. Làn IN mở G2 · Vào cổng (gate-in, story
  *  5.4 phần B); làn OUT mở G4 · Ra cổng (gate-out, story 5.8 phần B). */
 export const GATE_LANE_HOMES = {
   IN: '/vao-cong',
@@ -61,8 +61,7 @@ export function laneNextAfterPick(next: string | undefined, direction: LaneDirec
 const LANE_SCREENS: Readonly<Record<string, LaneDirection>> = { '/vao-cong': 'IN', '/ra-cong': 'OUT' }
 
 /** Màn `path` có làm được với làn đang chọn không: màn không gắn chiều làn thì luôn được; màn gắn chiều
- *  thì làn phải đúng chiều đó (chưa có làn, hay GATE trên máy tính, thì không). Header hiện trường ẩn mục
- *  của màn không làm được; G2 hiện dải "Chọn làn IN…", G4 dải "Chọn làn OUT…", thay cho trình 4 bước. */
+ *  thì làn phải đúng chiều đó (chưa có làn thì không). Menu ẩn mục của màn không làm được; G2 hiện dải "Chọn làn IN…", G4 dải "Chọn làn OUT…", thay cho trình 4 bước. */
 export function laneAllowsScreen(path: string, lane: Pick<LaneOut, 'direction'> | null): boolean {
   const direction = LANE_SCREENS[path]
   return direction === undefined || lane?.direction === direction

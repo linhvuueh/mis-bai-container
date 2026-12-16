@@ -46,7 +46,7 @@ export function AppShell({
 }: AppShellProps) {
   const headingRef = useScreenHeading(heading)
   const field = useFrame(me.role) === 'field'
-  useSessionTracker({ heartbeat: field || me.role === 'RTG_OPERATOR' })
+  useSessionTracker({ heartbeat: field || me.role === 'RTG_OPERATOR' || (me.role === 'GATE' && me.lane !== null) })
 
   const h1 = (
     <h1 ref={headingRef} tabIndex={-1} className={cn('break-words', field ? 'title' : 'heading', headingClassName)}>

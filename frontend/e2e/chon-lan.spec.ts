@@ -22,7 +22,7 @@ test.describe.configure({ mode: 'serial' })
 const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
   form: { required: string }
   login: { username: string; password: string; submit: string }
-  shell: { screens: Record<string, string>; fieldMenu: { open: string; title: string } }
+  shell: { mainNav: string; screens: Record<string, string>; fieldMenu: { open: string; title: string } }
   x1: { forbidden: { heading: string } }
   loadError: { retry: string }
   audit: {
@@ -450,6 +450,42 @@ test('GATE ở 1280×800 chưa có làn: vào G6, mở G1 không bị đòi làn
   // Top bar máy tính: không có dòng đầu của header hiện trường.
   await expect(headerTitle(page)).toHaveCount(0)
   expect(mock.posts).toEqual([])
+  await context.close()
+})
+
+test('GATE ở 1280×800: "Chọn làn trực" ở top bar, chọn làn OUT → Ra cổng; menu có "Ra cổng", nút làn ghi "Làn OUT 2 · Đổi làn"; đổi sang làn IN → Vào cổng; chưa có làn mở /vao-cong thì thấy dải chọn làn', async ({
+  browser,
+}) => {
+  const { context, page } = await openGate(browser, DESKTOP)
+  // Làn chỉ là giả ở trình duyệt, máy chủ thật trả 409 cho danh sách xe đang chờ.
+  await page.route('**/api/gate/lane-attempts/waiting', (route) => route.fulfill({ json: { items: [] } }))
+  const laneLink = page.locator('[data-slot=top-bar-lane]')
+  const nav = page.getByRole('navigation', { name: common.shell.mainNav })
+  await page.goto('/vao-cong')
+  await expect(page.locator('[data-slot=wrong-lane]')).toBeVisible()
+  await expect(nav.getByRole('link', { name: screens['vao-cong'], exact: true })).toHaveCount(0)
+  await expect(laneLink).toHaveText(screens['chon-lan'])
+
+  await laneLink.click()
+  await expect(page).toHaveURL(/\/chon-lan$/)
+  await radio(page, 'Làn OUT 2').check()
+  await submit(page).click()
+  await expect(page).toHaveURL(/\/ra-cong$/)
+  await expect(page.locator('[data-slot=step-heading]')).toBeVisible()
+  await expect(nav.getByRole('link').first()).toHaveText(screens['ra-cong'])
+  await expect(nav.getByRole('link', { name: screens['import-co-hai-quan'], exact: true })).toBeVisible()
+  await expect(laneLink).toHaveText(`Làn OUT 2 · ${gl.change}`)
+
+  await laneLink.click()
+  await radio(page, 'Làn IN 3').check()
+  await submit(page).click()
+  await expect(page).toHaveURL(/\/vao-cong$/)
+  await expect(nav.getByRole('link').first()).toHaveText(screens['vao-cong'])
+  await expect(nav.getByRole('link', { name: screens['ra-cong'], exact: true })).toHaveCount(0)
+  for (const width of [1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 })
+    expect(await horizontalOverflow(page), `cuộn ngang ở ${width}px`).toBe(0)
+  }
   await context.close()
 })
 

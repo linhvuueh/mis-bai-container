@@ -6,8 +6,8 @@ import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS, screenWidth } from '@/features/shell/screens'
 import type { Me } from '@/lib/me'
 
-// G6 · Import cờ hải quan (FR-25, UX-DR8, UX-DR50; story 3.5 phần B) của GATE, mục đầu của top bar và
-// màn đầu của GATE từ 1024px. Bề mặt: Vận hành, máy tính · Núm 2/2/8 · Theme: theo nút Sáng/Tối.
+// G6 · Import cờ hải quan (FR-25, UX-DR8, UX-DR50; story 3.5 phần B) của GATE, mục trên top bar và
+// màn đầu của GATE từ 1024px khi chưa chọn làn. Bề mặt: Vận hành, máy tính · Núm 2/2/8 · Theme: theo nút Sáng/Tối.
 // Cùng luồng với D8 (thân màn `ImportFlow`, src/features/imports/import-screen.tsx), khóa vào loại
 // `CUSTOMS_STATUS`: không có ô chọn loại, chỉ dòng "Loại dữ liệu: Cờ hải quan" kèm "Tải file mẫu".
 // Kiểm từng dòng, tổng "N dòng hợp lệ · M dòng lỗi", "Nhập N dòng hợp lệ", "Tải danh sách lỗi", tiến độ,

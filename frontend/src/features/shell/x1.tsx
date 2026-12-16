@@ -25,8 +25,8 @@ export function X1({ kind, me }: { kind: X1Kind; me: Me | null }) {
   const wide = useWide()
 
   if (me && !me.must_change_password) {
-    // Màn đầu theo độ rộng cửa sổ (GATE ≥ 1024px: G6; hẹp hơn: màn theo chiều làn, chưa có làn thì
-    // trang chọn làn).
+    // Màn đầu theo độ rộng cửa sổ (GATE: màn theo chiều làn; chưa có làn thì G6 khi ≥ 1024px,
+    // hẹp hơn thì trang chọn làn).
     const home = homePathFor(me, wide)
     const { titleKey, width } = homeTitle(home)
     // Cùng độ rộng với màn đầu của vai trò, để nội dung không nhảy dưới cùng một top bar.

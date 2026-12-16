@@ -44,10 +44,9 @@ interface Screen {
   /** Mục menu chỉ hiện khi cửa sổ rộng (≥ 1024px, top bar). Màn vẫn mở được ở mọi độ rộng (link,
    *  URL gõ tay, `next` sau đăng nhập), trong khung của độ rộng đó. */
   wideOnly?: true
-  /** Mục menu chỉ hiện khi cửa sổ hẹp (< 1024px, header hiện trường) và làn đang chọn làm được màn
-   *  (`laneAllowsScreen`), vd. G2 của GATE chỉ ở làn IN: trên máy tính GATE không có làn nên màn không làm
-   *  được việc. Màn vẫn mở được bằng URL (G2 khi đó chỉ hiện dải "Chọn làn IN…"). */
-  narrowOnly?: true
+  /** Mục menu chỉ hiện khi làn đang chọn làm được màn (`laneAllowsScreen`), ở mọi độ rộng: G2 của GATE
+   *  chỉ ở làn IN, G4 chỉ ở làn OUT. Màn vẫn mở được bằng URL (khi đó chỉ hiện dải "Chọn làn IN…"). */
+  laneBound?: true
 }
 
 /** Các màn đã có, theo thứ tự mục menu (mục của nhóm đứng ở vị trí màn đầu tiên của nhóm). */
@@ -61,25 +60,24 @@ export const SCREENS = {
   // `get_truck_visit`). Hai API còn cho GATE, Điều độ/Quản trị, Quản lý, nhưng màn của Điều độ/Quản trị
   // và Quản lý là D6 (/luot-xe-cong); GATE chưa có màn lượt xe.
   '/luot-xe': { titleKey: 'shell.screens.luot-xe', roles: ['CUSTOMER'], width: 'page', nested: true },
-  // G6 · Import cờ hải quan (story 3.5 phần B), mục đầu của GATE trên máy tính và màn đầu của GATE từ
-  // 1024px (`ROLE_HOMES`): cùng luồng với D8, khóa vào loại `CUSTOMS_STATUS`. API import
-  // (`list_import_kinds`, `start_import`, `get_import`, `commit_import`, …) còn cho Điều độ/Quản trị
+  // G2 · Vào cổng (story 5.4 phần B), màn đầu của GATE khi đang trực làn IN
+  // (`GATE_LANE_HOMES.IN`): gate-in xe hạ hàng 4 bước, G3 là trạng thái cuối của chính màn này. Cùng vai
+  // trò với dòng `confirm_gate_in` của ma trận quyền (`get_gate_in_status` còn cho Điều độ/Quản trị, nhưng
+  // họ không có màn này). Mục menu đứng đầu ở cả header hiện trường và top bar khi đang trực
+  // làn IN, không có ở làn OUT hay khi chưa chọn làn (`laneBound`; máy chủ trả 409 GATE_LANE_REQUIRED).
+  '/vao-cong': { titleKey: 'shell.screens.vao-cong', roles: ['GATE'], width: 'page', laneBound: true },
+  // G4 · Ra cổng (story 5.8 phần B), màn đầu của GATE khi đang trực làn OUT
+  // (`GATE_LANE_HOMES.OUT`): gate-out 4 bước, dải "Đã gate-out" là trạng thái cuối của chính màn này. Cùng
+  // vai trò với các dòng `get_gate_out_status`, `confirm_gate_out`, `hold_at_gate_out` của ma trận quyền.
+  // Mục menu đứng đầu ở cả header hiện trường và top bar khi đang trực làn OUT (G2 bị ẩn), không có ở làn IN
+  // hay khi chưa chọn làn (`laneBound`, như G2).
+  '/ra-cong': { titleKey: 'shell.screens.ra-cong', roles: ['GATE'], width: 'page', laneBound: true },
+  // G6 · Import cờ hải quan (story 3.5 phần B), màn đầu của GATE từ 1024px khi chưa chọn làn
+  // (`ROLE_HOMES`), mục menu đứng sau mục của làn: cùng luồng với D8, khóa vào loại `CUSTOMS_STATUS`. API
+  // import (`list_import_kinds`, `start_import`, `get_import`, `commit_import`, …) còn cho Điều độ/Quản trị
   // (màn của họ là D8); máy chủ chỉ cho GATE loại cờ hải quan. Mục menu chỉ có trên top bar
   // (`wideOnly`), không có ở header hiện trường; GATE mở URL này trên điện thoại vẫn xem được.
   '/import-co-hai-quan': { titleKey: 'shell.screens.import-co-hai-quan', roles: ['GATE'], width: 'page', wideOnly: true },
-  // G2 · Vào cổng (story 5.4 phần B), màn đầu của GATE dưới 1024px khi đang trực làn IN
-  // (`GATE_LANE_HOMES.IN`): gate-in xe hạ hàng 4 bước, G3 là trạng thái cuối của chính màn này. Cùng vai
-  // trò với dòng `confirm_gate_in` của ma trận quyền (`get_gate_in_status` còn cho Điều độ/Quản trị, nhưng
-  // họ không có màn này). Mục menu đứng đầu header hiện trường khi đang trực làn IN, không có ở làn OUT
-  // hay trên top bar máy tính (`narrowOnly`: GATE trên máy tính không có làn, máy chủ trả 409
-  // GATE_LANE_REQUIRED).
-  '/vao-cong': { titleKey: 'shell.screens.vao-cong', roles: ['GATE'], width: 'page', narrowOnly: true },
-  // G4 · Ra cổng (story 5.8 phần B), màn đầu của GATE dưới 1024px khi đang trực làn OUT
-  // (`GATE_LANE_HOMES.OUT`): gate-out 4 bước, dải "Đã gate-out" là trạng thái cuối của chính màn này. Cùng
-  // vai trò với các dòng `get_gate_out_status`, `confirm_gate_out`, `hold_at_gate_out` của ma trận quyền.
-  // Mục menu đứng đầu header hiện trường khi đang trực làn OUT (G2 bị ẩn ở làn OUT), không có ở làn IN hay
-  // trên top bar máy tính (`narrowOnly`, như G2).
-  '/ra-cong': { titleKey: 'shell.screens.ra-cong', roles: ['GATE'], width: 'page', narrowOnly: true },
   // G1 · Chờ duyệt (story 3.2 phần B): cùng vai trò với các dòng `approve_gate_transaction`,
   // `reject_gate_transaction` của ma trận quyền. Hồ sơ /cho-duyet/<id> là trang con (`nested`). Mục "Chờ
   // duyệt (n)" ở header hiện trường (src/features/shell/field-header.tsx) và ở nav-pill của top bar khi GATE
@@ -237,7 +235,8 @@ export const PAGES = {
   retarget: { titleKey: 'shell.screens.chon-o', roles: ['DISPATCHER_ADMIN'], width: 'full' },
   // Chọn làn trực (story 5.1 phần B): /chon-lan, chỉ GATE (cùng vai trò với dòng `list_gate_lanes`,
   // `select_gate_lane` của ma trận quyền); vai trò khác thấy X1. GATE trên điện thoại chưa có làn bị
-  // chuyển về đây (guard.ts), mở lại từ nút "Đổi làn" của menu toàn màn. Không có mục menu.
+  // chuyển về đây (guard.ts), mở lại từ nút "Đổi làn" của menu toàn màn; trên máy tính mở từ nút làn ở top
+  // bar. Không có mục menu.
   gateLane: { titleKey: 'shell.screens.chon-lan', roles: ['GATE'], width: 'page' },
 } as const satisfies Record<string, Screen>
 
@@ -254,9 +253,9 @@ function isPageName(target: string): target is PageName {
 }
 
 /** Màn đầu của từng vai trò (K1, màn đầu GATE, R1, D1, S1) khi cửa sổ hẹp (< 1024px) và khi rộng
- *  (≥ 1024px). Chỉ GATE khác nhau: máy tính ở nhà điều hành vào G6 · Import cờ hải quan (story 3.5 phần
- *  B); điện thoại ở làn thì `homePathFor` đi theo làn đang chọn (`GATE_LANE_HOMES`, chưa có làn thì
- *  `/chon-lan`), không đọc ô `narrow` của GATE ở đây. */
+ *  (≥ 1024px). Chỉ GATE khác nhau: đang trực làn thì `homePathFor` đi theo làn (`GATE_LANE_HOMES`) ở mọi
+ *  độ rộng; chưa có làn thì điện thoại vào `/chon-lan`, máy tính vào G6 · Import cờ hải quan (story 3.5
+ *  phần B), không đọc ô `narrow` của GATE ở đây. */
 export const ROLE_HOMES = {
   CUSTOMER: { narrow: '/giao-dich', wide: '/giao-dich' },
   // `narrow` của GATE chỉ để đủ kiểu, không được đọc (`homePathFor` dùng `GATE_LANE_HOMES` theo làn); ghi
@@ -273,11 +272,12 @@ export type HomeScreen = (typeof ROLE_HOMES)[Role]['narrow' | 'wide'] | (typeof 
 /** Màn đầu, hoặc trang chọn làn khi GATE trên điện thoại chưa có làn. */
 export type HomePath = HomeScreen | typeof LANE_PICKER_PATH
 
-/** Màn đầu của người dùng ở độ rộng `wide` (cửa sổ ≥ 1024px). GATE ở cửa sổ hẹp: màn theo chiều làn
- *  đang chọn (`me.lane`, `GATE_LANE_HOMES`), chưa có làn thì trang chọn làn. Ngoài React, độ rộng đọc
- *  lúc chuyển màn (`isWideNow`, src/features/shell/use-frame.ts); trong React đọc qua `useWide`. */
+/** Màn đầu của người dùng ở độ rộng `wide` (cửa sổ ≥ 1024px). GATE đang trực làn: màn theo chiều
+ *  làn (`me.lane`, `GATE_LANE_HOMES`); chưa có làn thì cửa sổ hẹp về trang chọn làn, rộng về G6. Ngoài
+ *  React, độ rộng đọc lúc chuyển màn (`isWideNow`, src/features/shell/use-frame.ts); trong React đọc qua `useWide`. */
 export function homePathFor(user: { role: Role; lane: LaneOut | null }, wide: boolean): HomePath {
-  if (user.role === 'GATE' && !wide) return user.lane ? GATE_LANE_HOMES[user.lane.direction] : LANE_PICKER_PATH
+  if (user.role === 'GATE' && user.lane) return GATE_LANE_HOMES[user.lane.direction]
+  if (user.role === 'GATE' && !wide) return LANE_PICKER_PATH
   return ROLE_HOMES[user.role][wide ? 'wide' : 'narrow']
 }
 
@@ -348,7 +348,7 @@ export interface NavItem {
 }
 
 /** Mục menu của vai trò ở độ rộng `wide` (cửa sổ ≥ 1024px): chỉ các màn đã có mà vai trò được xem
- *  (không có mục xám); màn `wideOnly` chỉ có mục khi rộng, màn `narrowOnly` chỉ khi hẹp và làn đang chọn
+ *  (không có mục xám); màn `wideOnly` chỉ có mục khi rộng, màn `laneBound` chỉ khi làn đang chọn
  *  (`lane`) làm được màn đó (`laneAllowsScreen`: G2 chỉ ở làn IN). Các màn của một nhóm gộp thành một
  *  mục nhãn riêng, đặt ở vị trí màn đầu tiên của nhóm; nhóm không có màn nào vai trò xem được thì không
  *  có mục. */
@@ -358,7 +358,7 @@ export function navItemsFor(role: Role, wide: boolean, lane: Pick<LaneOut, 'dire
     if (!canView(path, role)) continue
     const screen: Screen = SCREENS[path]
     if (screen.wideOnly && !wide) continue
-    if (screen.narrowOnly && (wide || !laneAllowsScreen(path, lane))) continue
+    if (screen.laneBound && !laneAllowsScreen(path, lane)) continue
     if (screen.group) {
       const group = NAV_GROUPS[screen.group]
       if (!items.some((item) => item.key === screen.group)) {

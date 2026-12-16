@@ -4,6 +4,7 @@ import { DropdownMenu } from 'radix-ui'
 import { useLayoutEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { LANE_PICKER_PATH } from '@/features/gate-lane/rules'
 import { usePendingCount } from '@/features/gate-transactions/pending-count'
 import { ContainerSearch } from '@/features/shell/container-search'
 import { canView, isUnder, navItemsFor } from '@/features/shell/screens'
@@ -20,14 +21,16 @@ import { cn } from '@/lib/utils'
 // demo", nav-pill, ô tìm container (story 2.9, chỉ với vai trò mở được D7; phím `/`,
 // src/features/shell/container-search.tsx), Sáng/Tối, nút tài khoản mở menu có "Đăng xuất". Dính
 // trên cùng, nền canvas đặc, viền dưới 1px line. GATE trên máy tính (≥ 1024px, story 3.2 phần C) cũng
-// dùng top bar này: nav-pill "Import cờ hải quan · Chờ duyệt (n) · Đã xử lý · Container" (G6 đứng đầu,
-// story 3.5 phần B; mục `wideOnly` của screens.ts chỉ có ở đây), n là số giao dịch chờ duyệt, gắn với
+// dùng top bar này: nav-pill "Import cờ hải quan · Chờ duyệt (n) · Đã xử lý · Container" (G6, story 3.5
+// phần B; mục `wideOnly` của screens.ts chỉ có ở đây), n là số giao dịch chờ duyệt, gắn với
 // mục /cho-duyet chứ không theo vị trí (src/features/gate-transactions/pending-count.ts, chỉ poll khi
 // top bar đang hiện; chưa có số hoặc số đã cũ thì chỉ "Chờ duyệt"); GATE không có ô tìm container.
+// Đang trực làn thì "Vào cổng" hoặc "Ra cổng" (theo chiều làn) đứng đầu; nút làn cạnh Sáng/Tối ghi "Làn
+// IN 3 · Đổi làn" hay "Chọn làn trực" (mở /chon-lan), để làm việc ở làn ngay trên máy tính.
 // Lái RTG trên máy tính (≥ 1024px, R1 máy tính ngày 01/12/2026) cũng dùng top bar này: nav-pill một mục
 // "Cabin RTG", không có ô tìm container.
-// Chưa có nút "Thêm" và "Menu" (hoãn tới sau khi nộp, xem deferred-work.md). Với bốn mục của GATE, ở
-// 1024px nhóm Sáng/Tối và nút tài khoản xuống dòng thứ hai (không cuộn ngang).
+// Chưa có nút "Thêm" và "Menu" (hoãn tới sau khi nộp, xem deferred-work.md). Với năm mục của GATE, ở
+// 1024px nút làn, nhóm Sáng/Tối và nút tài khoản xuống dòng thứ hai (không cuộn ngang).
 // Hẹp thì các nhóm xuống dòng theo đúng thứ tự đọc, không cuộn ngang. Dialog cảnh báo sắp
 // hết phiên (story 1.5) thuộc top bar.
 
@@ -53,7 +56,7 @@ export function TopBar({ me }: { me: Me }) {
         {/* Nhiều mục (Điều độ) ở khung hẹp: dải nav cuộn ngang trong chính nó, trang không cuộn ngang. */}
         <nav aria-label={t('shell.mainNav')} className="max-w-full min-w-0 overflow-x-auto">
           <ul className="inline-flex max-w-full gap-0.5 rounded-full bg-panel p-1">
-            {navItemsFor(me.role, wide).map((item) => (
+            {navItemsFor(me.role, wide, me.lane).map((item) => (
               <li key={item.key} className="min-w-0">
                 {/* Router tự đặt aria-current="page" cho link khớp đường dẫn đang mở; mục của
                     nhóm (Quản trị) thì đặt tay theo tiền tố, đúng với mọi /quan-tri/*. */}
@@ -78,12 +81,32 @@ export function TopBar({ me }: { me: Me }) {
 
         <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3">
           {canView('/container', me.role) && <ContainerSearch />}
+          {me.role === 'GATE' && <LaneLink me={me} />}
           <ThemeToggle />
           <AccountMenu me={me} />
         </div>
       </div>
       <SessionWarningDialog />
     </header>
+  )
+}
+
+/** Làn đang trực của GATE, mở trang chọn làn. */
+function LaneLink({ me }: { me: Me }) {
+  const { t } = useTranslation()
+
+  return (
+    <Link
+      to={LANE_PICKER_PATH}
+      data-slot="top-bar-lane"
+      className={cn(
+        'inline-flex h-11 items-center rounded-full border border-ash px-4 text-sm leading-[1.25] font-medium text-ink',
+        'transition-[background-color] duration-(--m-out) ease-control hover:bg-mist hover:duration-(--m-in)',
+        'motion-reduce:transition-none',
+      )}
+    >
+      {me.lane ? `${me.lane.label} · ${t('gateLane.change')}` : t('shell.screens.chon-lan')}
+    </Link>
   )
 }
 
