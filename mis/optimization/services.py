@@ -78,7 +78,9 @@ from uuid import uuid4
 from django.conf import settings
 from django.db import connection
 from django.db.models import DateTimeField
+from django.db.models import DurationField
 from django.db.models import Exists
+from django.db.models import ExpressionWrapper
 from django.db.models import F
 from django.db.models import Func
 from django.db.models import OuterRef
@@ -1104,11 +1106,20 @@ def find_job(job_id: int) -> JobState | None:
     return None if job is None else _state(job)
 
 
-def reshuffle_outcomes(job_ids: Iterable[int]) -> dict[int, str]:
-    """`apply_result.outcome` của các job `RESHUFFLE` đã áp dụng trong `job_ids`, theo
-    id (chuỗi rỗng khi kết quả không có mã); job loại khác hay chưa áp dụng thì không
-    có khóa. Chỉ đọc, không khóa, không nạp payload; không có id nào thì không truy
-    vấn."""
+@dataclass(frozen=True, slots=True)
+class ReshuffleOutcome:
+    """Lần áp dụng của một job `RESHUFFLE` (`reshuffle_outcomes`): `outcome` là
+    `apply_result.outcome` (chuỗi rỗng khi kết quả không có mã), `age` là thời gian đã
+    qua từ `applied_at`, tính ở CSDL bằng đồng hồ đã ghi `applied_at`."""
+
+    outcome: str
+    age: timedelta
+
+
+def reshuffle_outcomes(job_ids: Iterable[int]) -> dict[int, ReshuffleOutcome]:
+    """Lần áp dụng của các job `RESHUFFLE` đã áp dụng trong `job_ids`, theo id; job loại
+    khác hay chưa áp dụng thì không có khóa. Chỉ đọc, không khóa, không nạp payload;
+    không có id nào thì không truy vấn."""
     ids = sorted(set(job_ids))
     if not ids:
         return {}
@@ -1116,10 +1127,22 @@ def reshuffle_outcomes(job_ids: Iterable[int]) -> dict[int, str]:
         pk__in=ids,
         kind=JobKind.RESHUFFLE.value,
         applied_at__isnull=False,
-    ).values_list("pk", "apply_result")
+    ).values_list(
+        "pk",
+        "apply_result",
+        ExpressionWrapper(
+            _statement_now() - F("applied_at"),
+            output_field=DurationField(),
+        ),
+    )
     return {
-        job_id: str(result.get("outcome", "")) if isinstance(result, dict) else ""
-        for job_id, result in rows
+        job_id: ReshuffleOutcome(
+            outcome=(
+                str(result.get("outcome", "")) if isinstance(result, dict) else ""
+            ),
+            age=age,
+        )
+        for job_id, result, age in rows
     }
 
 

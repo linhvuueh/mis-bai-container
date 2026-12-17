@@ -77,9 +77,9 @@ Hai "ô giữ chỗ hỏng" là chỗ đã giữ cho container chưa dời tới
 
 ## Chạy lại sau khi sửa MIS (17/12/2026)
 
-Các mục trên giữ nguyên số liệu ngày 16/12. Sau đó MIS được sửa: phía trên container cần lấy có ô đã giữ cho chuỗi đảo của lệnh khác, hoặc cho xe hạ bãi, thì lệnh sau chờ và không dựng chuỗi đảo. Khi lệnh giữ ô làm xong hoặc nhả ô, bước quét định kỳ tự xin chuỗi mới cho lệnh lấy hàng và lệnh xếp tàu; lệnh dời do Điều độ tạo thì Điều độ phải phát hành lại.
+Các mục trên giữ nguyên số liệu ngày 16/12. Sau đó MIS được sửa: phía trên container cần lấy có ô đã giữ cho chuỗi đảo của lệnh khác, hoặc cho xe hạ bãi, thì lệnh sau chờ và không dựng chuỗi đảo. Khi lệnh giữ ô làm xong hoặc nhả ô, bước quét định kỳ tự xin chuỗi mới cho lệnh lấy hàng, lệnh xếp tàu và lệnh dời đang chờ.
 
-**Kết quả: ĐẠT.** Cùng kịch bản, cùng hạt giống và cùng bản sửa của bộ tối ưu, chạy 3 lần (09:10, 09:14 và 10:08). Số job và số ô giống hệt nhau giữa ba lần. Cột "Sau" lấy lần cuối, chạy trên bản code cuối cùng (hai lần đầu chạy trước vài chỉnh sửa sau review).
+**Kết quả: ĐẠT.** Cùng kịch bản, cùng hạt giống và cùng bản sửa của bộ tối ưu, chạy 3 lần (09:10, 09:14 và 10:08). Số job và số ô giống hệt nhau giữa ba lần. Cột "Sau" lấy lần cuối, chạy trên bản code cuối cùng của nhánh `fix/chuoi-dao-du-phong` (hai lần đầu chạy trước vài chỉnh sửa sau review).
 
 | | Trước (16/12) | Sau (17/12) |
 |---|---|---|
@@ -107,6 +107,8 @@ MIS chưa xử lý hai trường hợp gần giống, và lần chạy này khô
 - Container không bị đè nhưng có ô giữ chỗ ngay phía trên: tạo lệnh lấy container đó ra thì lệnh giữ ô vẫn bị tạm dừng.
 
 Lần chạy này dùng nhánh `fix/chuoi-dao-du-phong`, cấu hình còn lại như mục dưới. Số liệu thô: `7-5-ket-qua-xe-sau-cho.json`, `7-5-log-xe-sau-cho.jsonl`.
+
+Ngày 17/12/2026, nhánh `fix/lenh-bi-de-ket` thêm việc tự thử lại định kỳ cho lệnh bị đè (gồm cả lệnh dời); chạy lại cùng kịch bản lúc 11:11 trên bản code cuối của nhánh đó cho cùng số job và số ô như bảng trên.
 
 ## Cấu hình
 

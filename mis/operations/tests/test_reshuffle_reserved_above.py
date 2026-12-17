@@ -1,8 +1,8 @@
 """Chuỗi đảo chuyển không phá ô giữ chỗ của lệnh khác: phía trên container cần lấy có ô
 đã giữ cho bước đảo của chuỗi khác, hay cho xe hạ bãi (`YARD_IN`), thì lệnh sau giữ
 `BURIED` (`ABOVE_HAS_ORDER` nêu mã lệnh giữ ô) và chờ; hết chờ thì bước quét định kỳ tự
-xin chuỗi mới (lệnh dời: Điều độ phát hành lại). Ô giữ bởi lệnh dỡ tàu hay lệnh dời thì
-không chờ. Nhiều ô giữ chỗ chồng nhau thì chỉ xét ô thấp nhất.
+xin chuỗi mới, cả cho lệnh dời. Ô giữ bởi lệnh dỡ tàu hay lệnh dời thì không chờ.
+Nhiều ô giữ chỗ chồng nhau thì chỉ xét ô thấp nhất.
 
 Chồng dùng chung: lệnh B lấy container ở F5-31-2-1, bị đè bởi một container ở
 F5-31-2-2; ô F5-31-2-3 phía trên giữ cho lệnh khác. RTG-07 phụ trách F5. Bất biến
@@ -347,29 +347,17 @@ def test_io_a_waiting_load_gets_a_new_chain_from_the_sweep(actor):
     assert view(order.id).status is RELEASED
 
 
-def test_io_a_waiting_transfer_is_released_again_by_the_dispatcher(actor):
-    """Bước quét không lo lệnh dời: lệnh giữ ô xong thì Điều độ phát hành lại, MIS xin
-    chuỗi mới."""
+def test_io_a_waiting_transfer_gets_a_new_chain_from_the_sweep(actor):
+    """Lệnh giữ ô xong thì bước quét xin chuỗi mới cho lệnh dời, như `YARD_OUT`."""
     order, holder, above = waiting(actor, kind=OrderKind.TRANSFER)
     assert_untouched(holder)
     old_job = job_of(order)
+
     complete(start(holder))
-    jobs = OptimizationJob.objects.count()
 
-    assert services.held_load_container_ids() == []
-    assert services.sweep_held_loads() == 0
-    assert OptimizationJob.objects.count() == jobs
-    assert view(order.id).version == order.version
-
-    assert not services.release_order(actor, order.id, order.version).released
-    job = job_of(order)
-    assert job.pk != old_job.pk
-    expire(job)
-    assert apply(order, job).outcome is CHAIN_CREATED
-    assert [step.container_id for step in chain(order)] == [
-        holder.container_id,
-        above.pk,
-    ]
+    steps = new_chain(order, old_job)
+    assert [step.container_id for step in steps] == [holder.container_id, above.pk]
+    assert view(order.id).status is RELEASED
 
 
 # ---------------------------------------------------------------------------

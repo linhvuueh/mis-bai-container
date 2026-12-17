@@ -43,7 +43,7 @@ class OperationsConfig(AppConfig):
         )
         # Story 6.5 phần A: quét định kỳ lệnh xếp tàu và lệnh lấy ra (`YARD_OUT`, retro
         # Epic 5 F3(a)) bị giữ hay bị đè đã hết vướng, cả khi đã tạm dừng (retro Epic 6
-        # B3, B4).
+        # B3, B4); lệnh bị đè (cả lệnh dời) mà lần đảo trước thất bại thì thử lại.
         realtime.register_sweep(
             services.HELD_LOADS_SWEEP,
             services.sweep_held_loads,
