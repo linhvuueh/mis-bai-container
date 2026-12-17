@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from django.db.models.functions import Now
 
 from mis.audit.models import AuditEntry
 from mis.catalog.tests.factories import create_default_blocks
@@ -92,12 +93,12 @@ def apply_pending_job(box: Container) -> str:
 
 
 def no_feasible_slot(box: Container) -> None:
-    """Job hiện hành của lệnh xếp `box` đã áp dụng mà không tìm được ô (ghi thẳng kết
-    quả: lấp đầy mọi ô của khu xuất thì tốn)."""
+    """Job hiện hành của lệnh xếp `box` vừa áp dụng (giờ CSDL, như `mark_applied`) mà
+    không tìm được ô (ghi thẳng kết quả: lấp đầy mọi ô của khu xuất thì tốn)."""
     job = OptimizationJob.objects.get(pk=load_of(box).current_job_id)
     expire(job)
     OptimizationJob.objects.filter(pk=job.pk).update(
-        applied_at=NOW,
+        applied_at=Now(),
         apply_result={"outcome": "NO_FEASIBLE_SLOT"},
     )
 
@@ -275,8 +276,8 @@ def test_a_job_without_a_feasible_slot_is_not_retried_while_still_buried(
     actor,
     admin,
 ):
-    """`NO_FEASIBLE_SLOT` mà chồng không đổi: quét không lặp lại job vô ích; container
-    phía trên được dời đi thì lệnh phát hành."""
+    """`NO_FEASIBLE_SLOT` mà chồng không đổi, chưa tới lúc thử lại: quét không lặp lại
+    job vô ích; container phía trên được dời đi thì lệnh phát hành."""
     low, top = stack(voyage, 2)
     plan = make_plan(voyage, [], load=[low])
     ok(approve(admin, plan))

@@ -44,6 +44,7 @@ from mis.operations.rules.work_order import IncidentKind
 from mis.operations.rules.work_order import OrderKind
 from mis.operations.rules.work_order import OrderStatus
 from mis.operations.rules.work_order import ReasonCode
+from mis.operations.rules.work_order import ReassignMode
 from mis.operations.rules.work_order import TargetSource
 from mis.optimization.schemas import OptimizerInfoOut
 from mis.optimization.schemas import OptimizerJobOut
@@ -620,6 +621,14 @@ class WorkOrderQueueItemOut(Schema):
         description=(
             "RTG do Điều độ/Quản trị gán tay (Chuyển RTG): tính lại RTG tự động bỏ qua "
             "lệnh này."
+        ),
+    )
+    reassign: ReassignMode = Field(
+        description=(
+            "Chuyển RTG của lệnh lúc này. ALLOWED: được. RESTART: được, nhưng lệnh đã "
+            "bắt đầu (dỡ tàu, hạ bãi, ô đích ở block RTG hiện tại không phụ trách) nên "
+            "về lại Đã phát hành, lái RTG mới phải bấm Bắt đầu. LOCKED: không được "
+            "(lệnh khác đã bắt đầu)."
         ),
     )
     target_source: TargetSource | None = Field(

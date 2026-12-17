@@ -875,16 +875,19 @@ def reassign_work_order(
     idempotency_key: IdempotencyKeyHeader,
     payload: ReassignIn,
 ):
-    """Chuyển lệnh chưa bắt đầu sang RTG khác (gán tay, kể cả RTG không phụ trách
-    block), kèm `version` và lý do. Lệnh giữ RTG này (tính lại RTG tự động bỏ qua);
+    """Chuyển lệnh sang RTG khác (gán tay, kể cả RTG không phụ trách block), kèm
+    `version` và lý do. Được cho lệnh chưa bắt đầu, và lệnh dỡ tàu, hạ bãi đã bắt đầu
+    mà RTG hiện tại không phụ trách block của ô đích: lệnh đó về lại Đã phát hành để lái
+    RTG mới bấm Bắt đầu (đang Tạm dừng thì vẫn Tạm dừng, hết lý do thì về Đã phát hành),
+    ô đích và ô giữ chỗ giữ nguyên. Lệnh giữ RTG này (tính lại RTG tự động bỏ qua);
     cabin RTG mới thấy lệnh, cabin RTG cũ thì không; lần đổi ô đích chưa xem
     (`target_change`) bị xóa. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.
 
     Bắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có lệnh:
-    404. `version` cũ: 409 STALE_VERSION. Lệnh Đang làm, tạm dừng khi đang làm,
-    Hoàn thành hay Đã hủy: 409 INVALID_TRANSITION. RTG không có hoặc không phải RTG:
-    422 ở `rtg_id`. RTG không hoạt động, hoặc lệnh đã ở RTG đó: 409
-    INVALID_TRANSITION.
+    404. `version` cũ: 409 STALE_VERSION. Lệnh Đang làm hay tạm dừng khi đang làm
+    ngoài trường hợp trên, lệnh Hoàn thành hay Đã hủy: 409 INVALID_TRANSITION. RTG
+    không có hoặc không phải RTG: 422 ở `rtg_id`. RTG không hoạt động, hoặc lệnh đã ở
+    RTG đó: 409 INVALID_TRANSITION.
     """
     reply = services.reassign_order.idempotent(
         idempotency(

@@ -488,13 +488,18 @@ MIS_JOB_APPLY_LEASE_SECONDS = 30
 MIS_JOB_APPLY_MAX_ATTEMPTS = 3
 # Bước quét định kỳ của `worker-realtime` (story 6.5 phần A; `realtime.register_sweep`):
 # mỗi chừng này giây quét lệnh xếp tàu và lệnh lấy ra (`YARD_OUT`) bị giữ đã hết vướng
-# mà phản ứng gắn vào thao tác gốc bỏ qua (dòng bận), và lệnh bị đè mà chồng phía trên
-# đã đổi (xếp cả chồng, retro Epic 6 B3), rồi phát hành, hay cho chạy tiếp khi lệnh đã
-# tạm dừng (B4). Số không dương thì worker dừng lúc khởi động.
+# mà phản ứng gắn vào thao tác gốc bỏ qua (dòng bận), và lệnh bị đè (cả lệnh dời) mà
+# chồng phía trên đã đổi (xếp cả chồng, retro Epic 6 B3) hay tới lúc thử lại
+# (`MIS_BURIED_RETRY_SECONDS`), rồi phát hành, hay cho chạy tiếp khi lệnh đã tạm dừng
+# (B4). Số không dương thì worker dừng lúc khởi động.
 MIS_HELD_RELEASE_SWEEP_SECONDS = 30
-# Số lượt tối đa mỗi lần quét lệnh xếp tàu và lệnh `YARD_OUT` bị giữ (`sweep_held_loads`,
-# id lượt tăng); lượt còn lại để lần quét sau.
+# Số lượt tối đa mỗi lần quét (`sweep_held_loads`): lượt có lệnh bị đè trước, rồi lượt
+# có lệnh bị giữ, mỗi nhóm id lượt tăng; lượt còn lại để lần quét sau.
 MIS_HELD_RELEASE_SWEEP_BATCH = 200
+# Lệnh bị đè mà lần đảo trước thất bại (hết ô, hay áp dụng lỗi) và chồng không đổi: bước
+# quét xin chuỗi đảo mới khi lần áp dụng trước đã qua ít nhất chừng này giây (giờ CSDL).
+# Phải là số dương: 0 hay số âm thì mọi lần quét đều xin lại.
+MIS_BURIED_RETRY_SECONDS = 300
 # Xác nhận gate-in (story 5.4 phần A; mis/gate/services.py `confirm_gate_in_core`) chạy
 # dưới `SET LOCAL lock_timeout` chừng này mili giây: chờ khóa lâu hơn thì PostgreSQL bỏ
 # câu lệnh (55P03), `@entrypoint` thử lại một lần rồi trả 409 CONFLICT_RETRY. GATE thấy

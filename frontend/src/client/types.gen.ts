@@ -4429,6 +4429,14 @@ export type ReassignIn = {
 };
 
 /**
+ * ReassignMode
+ *
+ * "Chuyển RTG" của một lệnh lúc này: được (`ALLOWED`), được nhưng lệnh về lại "Đã
+ * phát hành" để lái RTG mới bấm "Bắt đầu" (`RESTART`), không được (`LOCKED`).
+ */
+export type ReassignMode = 'ALLOWED' | 'RESTART' | 'LOCKED';
+
+/**
  * ReplacementAttentionItemOut
  *
  * Một kế hoạch thay thế không có kết quả (D1: kế hoạch cũ vẫn chạy, chỉ báo Điều
@@ -7097,6 +7105,10 @@ export type WorkOrderQueueItemOut = {
      * Dòng lý do của vị trí trong hàng đợi, vd. "Cut-off còn 4 giờ 20 phút", "Xe đã gate-in 10:38" (từ Epic 5), "Lệnh dỡ tàu", "Tạo lúc 10:38", "Đảo chuyển cho lệnh L-0931". Frontend hiển thị nguyên văn.
      */
     priority_reason: string;
+    /**
+     * Chuyển RTG của lệnh lúc này. ALLOWED: được. RESTART: được, nhưng lệnh đã bắt đầu (dỡ tàu, hạ bãi, ô đích ở block RTG hiện tại không phụ trách) nên về lại Đã phát hành, lái RTG mới phải bấm Bắt đầu. LOCKED: không được (lệnh khác đã bắt đầu).
+     */
+    reassign: ReassignMode;
     /**
      * Resumable
      *

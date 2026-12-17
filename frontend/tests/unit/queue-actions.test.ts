@@ -14,6 +14,7 @@ import {
   oldTargetLine,
   openerId,
   panelId,
+  reassignRestarts,
   rtgChoices,
   saveBlock,
   toggleAction,
@@ -56,16 +57,32 @@ describe('actionApplies', () => {
 })
 
 describe('actionLock', () => {
-  test('lệnh Đang làm: chỉ "Chuyển RTG" khóa', () => {
-    assert.equal(actionLock('reassign', { status: 'IN_PROGRESS' }), 'inProgress')
-    assert.equal(actionLock('retarget', { status: 'IN_PROGRESS' }), null)
-    assert.equal(actionLock('cancel', { status: 'IN_PROGRESS' }), null)
+  test('máy chủ báo LOCKED: chỉ "Chuyển RTG" khóa', () => {
+    assert.equal(actionLock('reassign', { reassign: 'LOCKED' }), 'started')
+    for (const kind of ['resume', 'retarget', 'cancel'] as const) {
+      assert.equal(actionLock(kind, { reassign: 'LOCKED' }), null, kind)
+    }
   })
 
-  test('trạng thái khác: không nút nào khóa', () => {
-    for (const status of ['PLANNING', 'PENDING_APPROVAL', 'RELEASED', 'SUSPENDED'] as const) {
-      assert.equal(actionLock('reassign', { status }), null, status)
+  test('ALLOWED, RESTART: không nút nào khóa', () => {
+    for (const reassign of ['ALLOWED', 'RESTART'] as const) {
+      assert.equal(actionLock('reassign', { reassign }), null, reassign)
     }
+  })
+
+  test('theo trường của máy chủ, không theo trạng thái lệnh', () => {
+    const running = { status: 'IN_PROGRESS', reassign: 'RESTART' } as const
+    const released = { status: 'RELEASED', reassign: 'LOCKED' } as const
+    assert.equal(actionLock('reassign', running), null)
+    assert.equal(actionLock('reassign', released), 'started')
+  })
+})
+
+describe('reassignRestarts', () => {
+  test('chỉ RESTART mới nhắc hỏi lái RTG cũ', () => {
+    assert.equal(reassignRestarts({ reassign: 'RESTART' }), true)
+    assert.equal(reassignRestarts({ reassign: 'ALLOWED' }), false)
+    assert.equal(reassignRestarts({ reassign: 'LOCKED' }), false)
   })
 })
 

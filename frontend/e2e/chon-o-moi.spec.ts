@@ -361,7 +361,9 @@ test('ô ở block RTG của lệnh không phụ trách: cảnh báo theo ô đa
   browser,
 }) => {
   const { context, page } = await openAs(browser, 'DISPATCHER_ADMIN')
-  const sentence = 'Lệnh đã bắt đầu nên vẫn do RTG-07 làm, nhưng RTG-07 không phụ trách block F5.'
+  const sentence =
+    'Lệnh đã bắt đầu nên vẫn do RTG-07 làm, nhưng RTG-07 không phụ trách block F5. ' +
+    'Lưu ô xong, bấm "Chuyển RTG" ở Hàng đợi để giao lệnh cho RTG khác.'
   const requests = await mockPage(page, { warning: (block) => (block === 'F5' ? sentence : null) })
   await openPage(page)
   const warning = form(page).locator('[data-slot="target-warning"]')
