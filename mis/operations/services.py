@@ -97,9 +97,10 @@ Chuỗi đảo chuyển (story 5.6 phần A): phát hành hoặc "Bắt đầu" 
 bị đè yêu cầu job `RESHUFFLE` (`_request_reshuffle`); `apply_job` phân theo loại job,
 `apply_reshuffle_outcome` dựng chuỗi (MIP rồi luật dự phòng `plan_reshuffle`) thành các
 lệnh `RESHUFFLE` nối `depends_on`, phát hành chúng rồi gỡ `BURIED`. Container đang được
-chuỗi của cùng gốc lấy đi không tính là đè (`_blocking_above`). Cabin "Hoàn thành" lệnh
-`RESHUFFLE` gọi `yard.move`; `list_cabin_orders` trả vị trí trong chuỗi. "Dời container"
-không còn từ chối container bị đè.
+chuỗi của cùng gốc lấy đi không tính là đè (`_blocking_above`). Phía trên có ô giữ cho
+chuỗi khác hay cho xe hạ bãi thì không dựng chuỗi, chờ ô đó (`_reserved_above_code`).
+Cabin "Hoàn thành" lệnh `RESHUFFLE` gọi `yard.move`; `list_cabin_orders` trả vị trí
+trong chuỗi. "Dời container" không còn từ chối container bị đè.
 
 Kế hoạch tàu (story 6.2 phần A): `apply_vessel_plan_job` (đường `VESSEL_PLAN` của
 `worker-realtime`) giữ ô cộng dồn cho các lệnh dỡ của kế hoạch theo thứ tự file (gợi ý
@@ -2939,16 +2940,17 @@ def _buried_reason(order: WorkOrder) -> order_rules.Reason | None:
 def _buried_retry_due(
     order: WorkOrder,
     outcome: str | None,
-    above: Sequence[Claim],
+    state: yard_services.BuriedState,
 ) -> bool:
     """Lệnh `LOAD`/`YARD_OUT` đang `BURIED` (chưa phát hành, hay `SUSPENDED`) có nên thử
-    lại không (retro Epic 6 B3, B4), khi chồng của nó nay là `above`. `outcome`: kết quả
+    lại không (retro Epic 6 B3, B4), khi chồng của nó nay là `state`. `outcome`: kết quả
     lần áp dụng job `RESHUFFLE` hiện hành của lệnh, None khi không có job hay job chưa áp
     dụng.
 
     - Job chưa áp dụng (hay chưa từng yêu cầu chuỗi): không, kết quả của job lo.
     - Không còn gì đè (`_blocking_above`): có, vd. container phía trên vừa xếp xong.
-    - Một container phía trên còn lệnh: không, chuỗi đảo chưa tạo được.
+    - Một container phía trên còn lệnh, hay phía trên còn ô phải chờ
+      (`_reserved_above_code`): không, chuỗi đảo chưa tạo được.
     - Phía trên không còn lệnh nào, mà lần trước ra `ABOVE_HAS_ORDER` hoặc tập ô đè nay
       khác tập ghi ở lý do `BURIED`: có, để xin chuỗi đảo mới.
     - Còn lại không: chồng không đổi thì Điều độ phát hành lại khi bãi có ô trống
@@ -2957,10 +2959,13 @@ def _buried_retry_due(
     reason = _buried_reason(order)
     if outcome is None or reason is None:
         return False
-    blocking = _blocking_above(order, above)
+    blocking = _blocking_above(order, state.above)
     if not blocking:
         return True
-    if _above_order_code(blocking) is not None:
+    if (
+        _above_order_code(blocking) is not None
+        or _reserved_above_code(order, state) is not None
+    ):
         return False
     return outcome == ApplyOutcome.ABOVE_HAS_ORDER.value or {
         str(claim.slot) for claim in blocking
@@ -2988,7 +2993,7 @@ def _retry_buried(order: WorkOrder) -> bool:
     state = yard_services.buried_state(order.container_id)
     if (
         state is None
-        or not _buried_retry_due(order, _buried_outcome(order), state.above)
+        or not _buried_retry_due(order, _buried_outcome(order), state)
         or _upstream_blocker(order) is not None
     ):
         return False
@@ -3003,7 +3008,7 @@ def _resume_waiting(order: WorkOrder) -> None:
     - `HELD` mà container đủ điều kiện trở lại (`_held_blocker`): gỡ; còn bị giữ mà lý
       do đã khác thì ghi lý do mới, để màn hình nêu đúng điều còn vướng.
     - `BURIED` mà `_buried_retry_due`: không còn gì đè thì gỡ; còn bị đè (chồng đã đổi,
-      không container nào phía trên còn lệnh) thì ghi chồng mới vào lý do rồi yêu cầu
+      phía trên không còn lệnh nào phải chờ) thì ghi chồng mới vào lý do rồi yêu cầu
       chuỗi đảo chuyển mới (`_request_reshuffle`), trừ khi lệnh phía trên còn tạm dừng
       (`_upstream_blocker`: chờ lần quét sau).
     Lệnh còn lý do khác thì vẫn `SUSPENDED` (`unsuspend_core`)."""
@@ -3028,7 +3033,7 @@ def _resume_waiting(order: WorkOrder) -> None:
     if (
         buried is None
         or state is None
-        or not _buried_retry_due(order, _buried_outcome(order), state.above)
+        or not _buried_retry_due(order, _buried_outcome(order), state)
     ):
         return
     blocking = _blocking_above(order, state.above)
@@ -3257,11 +3262,7 @@ def _buried_retry_container_ids() -> set[int]:
         order.container_id
         for order in orders
         if (state := states.get(order.container_id)) is not None
-        and _buried_retry_due(
-            order,
-            outcomes.get(order.current_job_id or 0),
-            state.above,
-        )
+        and _buried_retry_due(order, outcomes.get(order.current_job_id or 0), state)
     }
 
 
@@ -6116,7 +6117,8 @@ class ApplyOutcome(StrEnum):
     CHAIN_CREATED = "CHAIN_CREATED"
     # Job `RESHUFFLE`: lúc áp dụng container không còn bị đè, chỉ gỡ `BURIED`.
     NOT_BURIED = "NOT_BURIED"
-    # Job `RESHUFFLE`: một container phía trên đang có lệnh khác, giữ `BURIED`.
+    # Job `RESHUFFLE`: một container phía trên đang có lệnh khác, hay ô phía trên đang
+    # giữ cho lệnh phải chờ (`_reserved_above_code`), giữ `BURIED`.
     ABOVE_HAS_ORDER = "ABOVE_HAS_ORDER"
     # Job `VESSEL_BATCH` (story 6.2): đã giữ ô cho các dòng dỡ của kế hoạch, kế hoạch
     # sang `PENDING_APPROVAL` (`apply_result` kèm số dòng có ô / không có ô).
@@ -6559,8 +6561,9 @@ class ReshuffleApplication:
 
     `steps`: các lệnh của chuỗi vừa tạo theo thứ tự (chỉ `CHAIN_CREATED`); `source`:
     nguồn của chuỗi (`MIP`/`FALLBACK`); `above_order_code`: lệnh đang hoạt động của một
-    container phía trên (chỉ `ABOVE_HAS_ORDER`); `fallback_reason`, `recomputed`,
-    `fallback_version` như `JobApplication` (chỉ khi dùng luật dự phòng)."""
+    container phía trên, hay lệnh giữ ô phía trên (chỉ `ABOVE_HAS_ORDER`);
+    `fallback_reason`, `recomputed`, `fallback_version` như `JobApplication` (chỉ khi
+    dùng luật dự phòng)."""
 
     outcome: ApplyOutcome
     order_id: int
@@ -6650,6 +6653,49 @@ def _above_order_code(above: Sequence[Claim]) -> str | None:
             status__in=[status.value for status in order_rules.ACTIVE],
         )
         .order_by("pk")
+        .values_list("code", flat=True)
+        .first()
+    )
+
+
+def _reserved_above_code(
+    order: WorkOrder,
+    state: yard_services.BuriedState,
+) -> str | None:
+    """Mã lệnh giữ ô phía trên container của lệnh mà chuỗi đảo phải chờ; None khi không
+    phải chờ. Dời container đang đỡ ô đó thì lệnh kia bị tạm dừng `HC_2`.
+
+    Chỉ xét claim `RESERVED` thấp nhất phía trên (cùng chồng, tier cao hơn): các ô giữ
+    chỗ cao hơn tựa lên nó nên không xong trước nó được. Phải chờ khi lệnh giữ ô đó chưa
+    kết thúc và thuộc loại `RESHUFFLE` khác gốc chuỗi, hay `YARD_IN`. Không chờ
+    `DISCHARGE` (tàu có thể còn nhiều giờ) và `TRANSFER` (hai lệnh dời cùng bị đè có thể
+    chờ lẫn nhau).
+
+    Lệnh chờ mà chưa phát hành thì không giữ ô nào, nên không tạo vòng chờ. Lệnh
+    `TRANSFER` đã `SUSPENDED` vì `BURIED` vẫn giữ ô đích, nên vẫn có thể có vòng chờ khi
+    lệnh giữ ô phía trên lại phải đợi ô đích đó. Đọc không khóa (block đã khóa, hay bên
+    gọi chỉ đọc)."""
+    slot = state.slot
+    reserved = [
+        claim
+        for other, claim in state.projection.claims.items()
+        if claim.kind is ClaimKind.RESERVED
+        and (other.block_code, other.bay, other.row)
+        == (slot.block_code, slot.bay, slot.row)
+        and other.tier > slot.tier
+    ]
+    if not reserved:
+        return None
+    lowest = min(reserved, key=lambda claim: claim.slot.tier)
+    other_chain = Q(kind=order_rules.OrderKind.RESHUFFLE.value) & ~Q(
+        serves_id=_chain_root(order),
+    )
+    return (
+        WorkOrder.objects.filter(
+            other_chain | Q(kind=order_rules.OrderKind.YARD_IN.value),
+            pk=lowest.holder_order_id,
+            status__in=[status.value for status in order_rules.ACTIVE],
+        )
         .values_list("code", flat=True)
         .first()
     )
@@ -6927,6 +6973,12 @@ def apply_reshuffle_outcome(order_id: int, job_id: int) -> ReshuffleApplication 
        - không còn: gỡ `BURIED` (`_lift_buried`), `NOT_BURIED`;
        - một container phía trên có lệnh đang hoạt động khác: giữ `BURIED`,
          `ABOVE_HAS_ORDER` nêu mã lệnh đó;
+       - ô giữ chỗ thấp nhất phía trên là của chuỗi đảo khác hay của xe hạ bãi
+         (`_reserved_above_code`): giữ `BURIED`, `ABOVE_HAS_ORDER` nêu mã lệnh giữ ô,
+         kể cả khi bộ tối ưu nộp chuỗi hợp lệ. Lệnh đó xong hoặc nhả ô thì bước quét
+         `sweep_held_loads` xin chuỗi mới cho lệnh `LOAD`, `YARD_OUT`. Bước quét không
+         lo lệnh `TRANSFER`: chưa phát hành thì Điều độ phát hành lại, đã `SUSPENDED`
+         thì chưa có cách chạy tiếp;
        - còn lại (`_chain_from_job`): chuỗi `MIP`, chuỗi dự phòng, tính lại dự phòng một
          lần; đạt thì `CHAIN_CREATED` (mã các lệnh, nguồn), hết ứng viên thì
          `NO_FEASIBLE_SLOT` (giữ `BURIED`).
@@ -6967,7 +7019,9 @@ def apply_reshuffle_outcome(order_id: int, job_id: int) -> ReshuffleApplication 
             outcome=ApplyOutcome.NOT_BURIED,
             order_id=order.pk,
         )
-    elif (busy := _above_order_code(above)) is not None:
+    elif (
+        busy := _above_order_code(above) or _reserved_above_code(order, state)
+    ) is not None:
         result = ReshuffleApplication(
             outcome=ApplyOutcome.ABOVE_HAS_ORDER,
             order_id=order.pk,

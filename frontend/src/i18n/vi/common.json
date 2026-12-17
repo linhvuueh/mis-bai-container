@@ -731,7 +731,7 @@
       "order_id": "Id lệnh",
       "order_codes": "Lệnh đảo chuyển",
       "steps": "Các bước",
-      "above_order_code": "Lệnh của container phía trên",
+      "above_order_code": "Lệnh còn ở phía trên",
       "fallback_reason": "Lý do dùng luật dự phòng",
       "source": "Nguồn",
       "plan_code": "Mã kế hoạch",
@@ -805,7 +805,7 @@
       "SUPERSEDED_JOB": "Job không còn hiện hành",
       "CHAIN_CREATED": "Đã tạo chuỗi đảo chuyển",
       "NOT_BURIED": "Container không còn bị đè",
-      "ABOVE_HAS_ORDER": "Container phía trên đang có lệnh khác",
+      "ABOVE_HAS_ORDER": "Phía trên còn lệnh khác",
       "PLAN_APPLIED": "Đã giữ ô cho kế hoạch tàu",
       "REPLACEMENT_FAILED": "Kế hoạch thay thế không có kết quả, đã hủy"
     },

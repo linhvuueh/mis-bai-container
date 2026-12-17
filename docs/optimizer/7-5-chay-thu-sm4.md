@@ -75,6 +75,39 @@ Sau mỗi bước, kịch bản kiểm 8 ràng buộc cứng trên toàn bãi.
 
 Hai "ô giữ chỗ hỏng" là chỗ đã giữ cho container chưa dời tới. Chúng xuất hiện khi bộ tối ưu báo không giải được và chuỗi dự phòng của MIS dời đúng container đang làm đế cho ô giữ chỗ của một chuỗi khác. MIS tự tạm dừng các lệnh liên quan (6 lệnh, thuộc 2 xe lấy hàng) để Điều độ xử lý, nên không container nào bị đặt vào chỗ không có đế. Hai xe đó chưa ra cổng trong lần chạy. Tình huống này do kịch bản cố ý dồn nhiều chuỗi đảo trong lúc RTG đứng yên.
 
+## Chạy lại sau khi sửa MIS (17/12/2026)
+
+Các mục trên giữ nguyên số liệu ngày 16/12. Sau đó MIS được sửa: phía trên container cần lấy có ô đã giữ cho chuỗi đảo của lệnh khác, hoặc cho xe hạ bãi, thì lệnh sau chờ và không dựng chuỗi đảo. Khi lệnh giữ ô làm xong hoặc nhả ô, bước quét định kỳ tự xin chuỗi mới cho lệnh lấy hàng và lệnh xếp tàu; lệnh dời do Điều độ tạo thì Điều độ phải phát hành lại.
+
+**Kết quả: ĐẠT.** Cùng kịch bản, cùng hạt giống và cùng bản sửa của bộ tối ưu, chạy 3 lần (09:10, 09:14 và 10:08). Số job và số ô giống hệt nhau giữa ba lần. Cột "Sau" lấy lần cuối, chạy trên bản code cuối cùng (hai lần đầu chạy trước vài chỉnh sửa sau review).
+
+| | Trước (16/12) | Sau (17/12) |
+|---|---|---|
+| Lệnh bị MIS tạm dừng | 6 | 0 |
+| Xe lấy hàng phải chờ Điều độ | 2 | 0 |
+| Xe lấy hàng đã lấy được container | 18/20 | 20/20 |
+| Ô giữ chỗ hỏng, ở mọi bước kiểm | 2 (nhiều nhất) | 0 |
+| Container nằm sai ô | 0 | 0 |
+| Job `RESHUFFLE` | 20 | 21 |
+| `RESHUFFLE`: ô dùng / ô hỏi | 28/34 | 32/34 |
+| Job `RESHUFFLE` dùng luật dự phòng | 3 | 0 |
+| Tổng ô dùng / ô hỏi, cả ba loại job | 126/132 (95%) | 130/132 (98%) |
+
+Nhật ký của cả lần chạy cuối không có lần tạm dừng lệnh nào, kể cả tạm dừng rồi gỡ.
+
+Có một xe phải chờ ô: job `J-000036` (bộ tối ưu báo không giải được vì có ô giữ chỗ phía trên) không dựng chuỗi dự phòng như trước mà chờ lệnh `L-000041` của xe trước. Lệnh đó xong thì MIS xin job `J-000050`, bộ tối ưu trả chuỗi 3 bước, gồm cả container vừa đặt lên, và xe lấy hàng xong. Đây là job thứ 21. Hai ô không dùng trong bảng là hai ô của `J-000036`.
+
+Hai job dùng luật dự phòng còn lại của lần trước (`J-000045`, `J-000046`) không lặp lại ở lần chạy này: bãi từ sau `J-000036` đã khác, nên hai lần chạy chỉ so được ở mức tổng, không so được từng job.
+
+Cái giá của cách làm này là xe sau đứng chờ xe trước, có thể lâu hơn khi nhiều chuỗi cùng giữ ô trên một chồng. Kịch bản không đo thời gian chờ đó.
+
+MIS chưa xử lý hai trường hợp gần giống, và lần chạy này không gặp:
+
+- Ô phía trên giữ cho lệnh dỡ tàu hay lệnh dời do Điều độ tạo thì chuỗi đảo vẫn được dựng ngay, và lệnh giữ ô bị tạm dừng. Đây là chủ ý: chờ tàu có thể mất nhiều giờ, còn hai lệnh dời có thể chờ lẫn nhau.
+- Container không bị đè nhưng có ô giữ chỗ ngay phía trên: tạo lệnh lấy container đó ra thì lệnh giữ ô vẫn bị tạm dừng.
+
+Lần chạy này dùng nhánh `fix/chuoi-dao-du-phong`, cấu hình còn lại như mục dưới. Số liệu thô: `7-5-ket-qua-xe-sau-cho.json`, `7-5-log-xe-sau-cho.jsonl`.
+
 ## Cấu hình
 
 - **Nhánh:** `feat/7-5-bo-toi-uu-that` (gốc `19394248`). Giờ chạy của hai lần trong bảng (giờ Việt Nam, 16/12/2026): bản gốc 20:24, bản sửa 20:27. Mỗi lần khoảng 70 giây, không kể dựng CSDL.

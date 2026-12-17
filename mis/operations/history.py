@@ -18,7 +18,8 @@
 - Hàm cho luồng của `gate` (`gate/history.py`): `drain_jobs` (vòng
   `worker-realtime` trong tiến trình tới khi không còn job chưa áp dụng; dời đồng hồ
   quá hạn job để job dùng luật dự phòng), `work_orders` (Lái RTG bắt đầu rồi hoàn tất
-  mọi lệnh `RELEASED`, kể cả chuỗi đảo chuyển), `open_voyage_id`, `import_stacks`.
+  mọi lệnh `RELEASED`, kể cả chuỗi đảo chuyển và lệnh được bước quét phát hành sau
+  đó), `open_voyage_id`, `import_stacks`.
 - Cuối lần nạp (`finish`): áp dụng nốt job, kiểm không còn job mở.
 
 Mọi thao tác ghi đi qua vỏ `@entrypoint` của services; chỉ đọc ORM của chính
@@ -347,16 +348,20 @@ def _run_order(ctx: HistoryContext, order_id: int) -> bool:
 
 def work_orders(ctx: HistoryContext) -> None:
     """Áp dụng job (`drain_jobs`), rồi Lái RTG làm mọi lệnh `RELEASED` (id tăng; lệnh
-    còn chờ lệnh khác thì để vòng sau), lặp tới khi không còn lệnh `RELEASED`. Một vòng
-    không làm được gì là kẹt: `HistoryError`."""
+    còn chờ lệnh khác thì để vòng sau), lặp tới khi không còn lệnh `RELEASED`. Hết lệnh
+    `RELEASED` thì chạy bước quét `sweep_held_loads` (lệnh bị đè đang chờ lệnh giữ ô
+    phía trên chỉ đi tiếp nhờ bước này); sau đó có job hay lệnh `RELEASED` (vừa phát
+    hành, hay vừa hết tạm dừng) thì làm tiếp, không thì xong. Một vòng không làm được gì
+    là kẹt: `HistoryError`."""
     for _ in range(MAX_WORK_ROUNDS):
         drain_jobs(ctx)
-        released = list(
-            WorkOrder.objects.filter(status=order_rules.OrderStatus.RELEASED.value)
-            .order_by("pk")
-            .values_list("pk", flat=True),
-        )
+        ready = WorkOrder.objects.filter(status=order_rules.OrderStatus.RELEASED.value)
+        released = list(ready.order_by("pk").values_list("pk", flat=True))
         if not released:
+            # Số trả về của bước quét không tính lệnh `SUSPENDED` vừa chạy tiếp.
+            services.sweep_held_loads()
+            if optimization_services.unsettled_jobs() or ready.exists():
+                continue
             return
         progressed = False
         for order_id in released:
