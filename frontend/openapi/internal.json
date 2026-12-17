@@ -6282,6 +6282,16 @@
         "title": "ReassignIn",
         "type": "object"
       },
+      "ReassignMode": {
+        "description": "\"Chuyển RTG\" của một lệnh lúc này: được (`ALLOWED`), được nhưng lệnh về lại \"Đã\nphát hành\" để lái RTG mới bấm \"Bắt đầu\" (`RESTART`), không được (`LOCKED`).",
+        "enum": [
+          "ALLOWED",
+          "RESTART",
+          "LOCKED"
+        ],
+        "title": "ReassignMode",
+        "type": "string"
+      },
       "ReplacementAttentionItemOut": {
         "description": "Một kế hoạch thay thế không có kết quả (D1: kế hoạch cũ vẫn chạy, chỉ báo Điều\nđộ).",
         "properties": {
@@ -10117,6 +10127,10 @@
             "title": "Priority Reason",
             "type": "string"
           },
+          "reassign": {
+            "$ref": "#/components/schemas/ReassignMode",
+            "description": "Chuyển RTG của lệnh lúc này. ALLOWED: được. RESTART: được, nhưng lệnh đã bắt đầu (dỡ tàu, hạ bãi, ô đích ở block RTG hiện tại không phụ trách) nên về lại Đã phát hành, lái RTG mới phải bấm Bắt đầu. LOCKED: không được (lệnh khác đã bắt đầu)."
+          },
           "resumable": {
             "description": "Lệnh tạm dừng vì sự cố \"Khác\" của Lái RTG: Điều độ/Quản trị cho chạy tiếp được (POST /api/work-orders/{id}/resume). Lệnh có thể còn lý do tạm dừng khác.",
             "title": "Resumable",
@@ -10208,6 +10222,7 @@
           "target",
           "rtg_code",
           "rtg_pinned",
+          "reassign",
           "target_source",
           "priority_reason",
           "issue",
@@ -15659,7 +15674,7 @@
     },
     "/api/work-orders/{order_id}/reassign": {
       "post": {
-        "description": "Chuyển lệnh chưa bắt đầu sang RTG khác (gán tay, kể cả RTG không phụ trách\nblock), kèm `version` và lý do. Lệnh giữ RTG này (tính lại RTG tự động bỏ qua);\ncabin RTG mới thấy lệnh, cabin RTG cũ thì không; lần đổi ô đích chưa xem\n(`target_change`) bị xóa. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có lệnh:\n404. `version` cũ: 409 STALE_VERSION. Lệnh Đang làm, tạm dừng khi đang làm,\nHoàn thành hay Đã hủy: 409 INVALID_TRANSITION. RTG không có hoặc không phải RTG:\n422 ở `rtg_id`. RTG không hoạt động, hoặc lệnh đã ở RTG đó: 409\nINVALID_TRANSITION.",
+        "description": "Chuyển lệnh sang RTG khác (gán tay, kể cả RTG không phụ trách block), kèm\n`version` và lý do. Được cho lệnh chưa bắt đầu, và lệnh dỡ tàu, hạ bãi đã bắt đầu\nmà RTG hiện tại không phụ trách block của ô đích: lệnh đó về lại Đã phát hành để lái\nRTG mới bấm Bắt đầu (đang Tạm dừng thì vẫn Tạm dừng, hết lý do thì về Đã phát hành),\nô đích và ô giữ chỗ giữ nguyên. Lệnh giữ RTG này (tính lại RTG tự động bỏ qua);\ncabin RTG mới thấy lệnh, cabin RTG cũ thì không; lần đổi ô đích chưa xem\n(`target_change`) bị xóa. Trả 200 kèm lệnh; ghi nhật ký kèm lý do.\n\nBắt buộc header `Idempotency-Key`. Thiếu lý do: 422 REASON_REQUIRED. Không có lệnh:\n404. `version` cũ: 409 STALE_VERSION. Lệnh Đang làm hay tạm dừng khi đang làm\nngoài trường hợp trên, lệnh Hoàn thành hay Đã hủy: 409 INVALID_TRANSITION. RTG\nkhông có hoặc không phải RTG: 422 ở `rtg_id`. RTG không hoạt động, hoặc lệnh đã ở\nRTG đó: 409 INVALID_TRANSITION.",
         "operationId": "reassign_work_order",
         "parameters": [
           {

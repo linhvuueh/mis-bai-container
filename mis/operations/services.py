@@ -3963,6 +3963,8 @@ class QueueRow:
     # Story 7.3 phần B: job, nguồn cuối cùng và lý do qua bộ tối ưu (D5 "Chi tiết tối
     # ưu"); None khi lệnh không qua bộ tối ưu (hay cabin, không nạp).
     optimizer: OptimizerInfo | None = None
+    # "Chuyển RTG" của lệnh lúc này (D5 mở hay khóa nút theo trường này).
+    reassign: order_rules.ReassignMode = order_rules.ReassignMode.LOCKED
 
 
 @dataclass(frozen=True, slots=True)
@@ -4050,6 +4052,30 @@ def _queue_items(
     ]
 
 
+def _suspended_from(order: WorkOrder) -> order_rules.OrderStatus | None:
+    return (
+        None
+        if order.suspended_from is None
+        else order_rules.OrderStatus(order.suspended_from)
+    )
+
+
+def _started_outside_rtg(
+    order: WorkOrder,
+    target_block: str | None,
+    rtg: catalog_services.EquipmentView | None,
+) -> bool:
+    """`order_rules.started_outside_rtg` của lệnh với ô đích ở block `target_block` và
+    RTG hiện tại `rtg` (None khi lệnh chưa có RTG)."""
+    return order_rules.started_outside_rtg(
+        order_rules.OrderStatus(order.status),
+        _suspended_from(order),
+        kind=order_rules.OrderKind(order.kind),
+        target_block=target_block,
+        rtg_blocks=None if rtg is None else rtg.blocks,
+    )
+
+
 def _queue_rows(
     entries: Sequence[queue_rules.QueueEntry],
     orders: Mapping[int, WorkOrder],
@@ -4116,6 +4142,15 @@ def _queue_rows(
                 rtg_pinned=order.rtg_pinned,
                 target_change=_target_change(order.target_change),
                 optimizer=optimizer.get(order.pk),
+                reassign=order_rules.reassign_mode(
+                    status,
+                    _suspended_from(order),
+                    outside_rtg=_started_outside_rtg(
+                        order,
+                        None if block is None else block.code,
+                        rtg,
+                    ),
+                ),
             ),
         )
     return rows
@@ -4614,9 +4649,10 @@ def complete_core(
 
     Thứ tự:
     1. khóa như các lõi khác; không có lệnh: 404;
-    2. lệnh không ở `IN_PROGRESS`: 409 `INVALID_TRANSITION`;
-    3. người gọi không có phân công ca hiện tại trên `rtg_id`, cũng không phải người đã
-       bấm "Bắt đầu" (`started_by`): 403;
+    2. người gọi không có phân công ca hiện tại trên `rtg_id`, cũng không phải người đã
+       bấm "Bắt đầu" (`started_by`): 403 (trước bước 3: lệnh vừa được chuyển sang RTG
+       khác về `RELEASED`, lái RTG cũ cần biết lệnh không còn của mình);
+    3. lệnh không ở `IN_PROGRESS`: 409 `INVALID_TRANSITION`;
     4. giá trị bảo vệ lệch: 409 `TARGET_CHANGED`;
     4b. ô đích đã đổi mà Lái RTG chưa bấm "Đã xem" (`target_change` còn; story 4.8):
        409 `TARGET_NOT_ACKED`;
@@ -4647,11 +4683,11 @@ def complete_core(
     """
     require_transaction()
     order = _lock_order(order_id)
-    if error := order_rules.complete_error(order_rules.OrderStatus(order.status)):
-        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     started_by_me = actor.kind is ActorKind.USER and order.started_by_id == actor.id
     if not (started_by_me or _has_current_assignment(actor, order)):
         raise DomainError(ErrorCode.PERMISSION_DENIED, NOT_YOUR_ORDER)
+    if error := order_rules.complete_error(order_rules.OrderStatus(order.status)):
+        raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     _refuse_changed_target(order, guard)
     if order.target_change is not None:
         raise DomainError(
@@ -4769,11 +4805,11 @@ def report_incident_core(
     Ghi chú qua `clean_incident_note` trước mọi khóa (`OTHER` thiếu ghi chú, hay ghi
     chú quá 500 ký tự: 422 `VALIDATION_ERROR` ở `note`). Rồi, theo mẫu `complete_core`:
     1. khóa như các lõi khác; không có lệnh: 404;
-    2. lệnh không ở `RELEASED`/`IN_PROGRESS`, hay sự cố "Ô đích đã có container" cho
+    2. người gọi không có phân công ca hiện tại trên `rtg_id`, cũng không phải
+       `started_by`: 403;
+    3. lệnh không ở `RELEASED`/`IN_PROGRESS`, hay sự cố "Ô đích đã có container" cho
        loại lệnh không có ô đích trong bãi (`LOAD`, `YARD_OUT`): 409
        `INVALID_TRANSITION`;
-    3. người gọi không có phân công ca hiện tại trên `rtg_id`, cũng không phải
-       `started_by`: 403;
     4. giá trị bảo vệ lệch: 409 `TARGET_CHANGED`.
     Ghi qua `suspend_core([lệnh], Reason(INCIDENT_*, {note}))`: lệnh `SUSPENDED`, lan
     `CASCADE` sang lệnh phụ thuộc, nhật ký `WORK_ORDER_SUSPEND` (tác nhân là người
@@ -4787,6 +4823,9 @@ def report_incident_core(
             fields={order_rules.NOTE: problems},
         )
     order = _lock_order(order_id)
+    started_by_me = actor.kind is ActorKind.USER and order.started_by_id == actor.id
+    if not (started_by_me or _has_current_assignment(actor, order)):
+        raise DomainError(ErrorCode.PERMISSION_DENIED, NOT_YOUR_ORDER)
     if error := order_rules.incident_error(order_rules.OrderStatus(order.status)):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     if error := order_rules.incident_kind_error(
@@ -4794,9 +4833,6 @@ def report_incident_core(
         kind,
     ):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
-    started_by_me = actor.kind is ActorKind.USER and order.started_by_id == actor.id
-    if not (started_by_me or _has_current_assignment(actor, order)):
-        raise DomainError(ErrorCode.PERMISSION_DENIED, NOT_YOUR_ORDER)
     _refuse_changed_target(order, guard)
     suspend_core([order.pk], order_rules.incident_reason(kind, text), actor=actor)
     # `suspend_core` ghi trên object khác (khóa lại qua `_lock_orders_nowait`).
@@ -4935,28 +4971,21 @@ def _unplaced(order: WorkOrder) -> bool:
 
 
 STARTED_OUTSIDE_RTG_BLOCKS = (
-    "Lệnh đã bắt đầu nên vẫn do {rtg} làm, nhưng {rtg} không phụ trách block {block}."
+    "Lệnh đã bắt đầu nên vẫn do {rtg} làm, nhưng {rtg} không phụ trách block {block}. "
+    'Lưu ô xong, bấm "Chuyển RTG" ở Hàng đợi để giao lệnh cho RTG khác.'
 )
 
 
 def _started_rtg_warning(order: WorkOrder, block_code: str) -> str | None:
     """Cảnh báo của bộ chọn ô "Sửa ô đích": lệnh dỡ tàu, hạ bãi đã bắt đầu giữ RTG dù ô
     sang block khác (AD-9, `_repick_rtg_after_retarget`), nên báo khi RTG đó không phụ
-    trách block của ô. Không chặn việc chọn (người dùng chốt 15/12/2026). None khi không
-    cần báo. Đọc không khóa."""
-    if (
-        order.rtg_id is None
-        or order_rules.OrderKind(order.kind) in order_rules.SOURCE_BLOCK_KINDS
-        or order_rules.not_started(
-            order_rules.OrderStatus(order.status),
-            None
-            if order.suspended_from is None
-            else order_rules.OrderStatus(order.suspended_from),
-        )
-    ):
+    trách block của ô, kèm bước "Chuyển RTG" (lưu ô rồi thì `reassign_core` cho chuyển).
+    Không chặn việc chọn (người dùng chốt 15/12/2026). None khi không cần báo. Đọc không
+    khóa."""
+    if order.rtg_id is None:
         return None
     rtg = catalog_services.equipment_by_ids([order.rtg_id])[order.rtg_id]
-    if block_code in rtg.blocks:
+    if not _started_outside_rtg(order, block_code, rtg):
         return None
     return STARTED_OUTSIDE_RTG_BLOCKS.format(rtg=rtg.code, block=block_code)
 
@@ -5109,8 +5138,9 @@ def _repick_rtg_after_retarget(order: WorkOrder, old: Slot | None) -> bool:
     """Ô đích vừa sang block khác: chọn lại RTG (`_pick_rtg`; chưa lưu) cho lệnh làm
     việc ở block đích (`DISCHARGE`, `YARD_IN`) đã phát hành mà chưa bắt đầu, không gán
     tay (AD-9, retro Epic 6 B1). Lệnh chưa phát hành chọn RTG lúc phát hành; lệnh đang
-    làm giữ RTG (container có thể đang trên RTG). Đổi RTG thì xóa `target_change` (Lái
-    RTG mới chưa từng biết ô cũ, như `_recompute_rtg`). Trả True khi `rtg_id` đổi."""
+    làm giữ RTG (container có thể đang trên RTG; Điều độ tự chuyển qua
+    `reassign_core`). Đổi RTG thì xóa `target_change` (Lái RTG mới chưa từng biết ô cũ,
+    như `_recompute_rtg`). Trả True khi `rtg_id` đổi."""
     slot = _target_slot(order)
     if (
         order.rtg_pinned
@@ -5281,6 +5311,21 @@ def _lock_order_row(order_id: int) -> WorkOrder:
     return order
 
 
+def _outside_current_rtg(order: WorkOrder) -> bool:
+    """`_started_outside_rtg` với ô đích và RTG đang lưu của lệnh. Đọc không khóa."""
+    if order.rtg_id is None or not order_rules.started(
+        order_rules.OrderStatus(order.status),
+        _suspended_from(order),
+    ):
+        return False
+    slot = _target_slot(order)
+    return _started_outside_rtg(
+        order,
+        None if slot is None else slot.block_code,
+        catalog_services.equipment_by_ids([order.rtg_id])[order.rtg_id],
+    )
+
+
 def reassign_core(
     actor: Actor,
     order_id: int,
@@ -5291,31 +5336,42 @@ def reassign_core(
     """Chuyển lệnh sang RTG khác (hàm lõi; POST /api/work-orders/{id}/reassign). Bắt
     buộc lý do. Không đòi RTG mới phụ trách block làm việc: Điều độ gán tay.
 
+    Lệnh đã bắt đầu chỉ chuyển được khi là lệnh dỡ tàu, hạ bãi có ô đích ở block RTG
+    hiện tại không phụ trách (`order_rules.started_outside_rtg`; chốt 17/12/2026).
+    Chuyển xong, lệnh chưa bắt đầu lại. MIS không biết container còn trên xe hay đang
+    treo trên cẩu: D5 nhắc Điều độ hỏi lái RTG cũ.
+
     Thứ tự:
     1. lý do qua `clean_reason` (422 `REASON_REQUIRED` / 422 ở `reason`), trước mọi
        khóa;
     2. khóa dòng lệnh (không có: 404), rồi dòng Equipment của RTG mới `FOR SHARE`
        (`catalog.share_equipment_rows`; AD-28: WorkOrder trước `catalog`);
     3. `version` cũ: 409 `STALE_VERSION`;
-    4. lệnh `IN_PROGRESS`, `DONE`, `CANCELLED`, hoặc `SUSPENDED` tạm dừng khi đang
-       làm (`suspended_from = IN_PROGRESS`): 409 `INVALID_TRANSITION` kèm câu;
+    4. lệnh đã kết thúc, hoặc đã bắt đầu (`IN_PROGRESS`, `SUSPENDED` có
+       `suspended_from = IN_PROGRESS`) mà không thuộc trường hợp trên: 409
+       `INVALID_TRANSITION` kèm câu (`order_rules.reassign_error`);
     5. `rtg_id` không có hoặc không phải RTG: 422 ở `rtg_id`; RTG không `ACTIVE`: 409
        `INVALID_TRANSITION` "RTG-0X không hoạt động.";
     6. trùng RTG hiện tại: 409 `INVALID_TRANSITION` "Lệnh đã ở RTG-0X.".
     Ghi: `rtg_id` mới, `rtg_pinned = True` (tính lại RTG bỏ qua lệnh này), xóa
     `target_change` (Lái RTG mới chưa từng biết ô cũ), `version` + 1, nhật ký
-    `WORK_ORDER_REASSIGN` (trước/sau, lý do). Bị từ chối thì không ghi gì."""
+    `WORK_ORDER_REASSIGN` (trước/sau, lý do). Lệnh đã bắt đầu thì thêm: `IN_PROGRESS` về
+    `RELEASED`, `SUSPENDED` vẫn tạm dừng với `suspended_from = RELEASED`
+    (`order_rules.restarted_state`), xóa `started_by`, `started_at`. Ô đích và claim giữ
+    nguyên (trước và sau đều là trạng thái giữ ô, nên không khóa block). Bị từ chối thì
+    không ghi gì."""
     require_transaction()
     clean = common_services.clean_reason(reason)
     order = _lock_order_row(order_id)
     rtg = catalog_services.share_equipment_rows([rtg_id]).get(rtg_id)
     if order.version != version:
         raise DomainError(ErrorCode.STALE_VERSION)
+    status = order_rules.OrderStatus(order.status)
+    suspended_from = _suspended_from(order)
     if error := order_rules.reassign_error(
-        order_rules.OrderStatus(order.status),
-        None
-        if order.suspended_from is None
-        else order_rules.OrderStatus(order.suspended_from),
+        status,
+        suspended_from,
+        outside_rtg=_outside_current_rtg(order),
     ):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     if rtg is None or rtg.type is not equipment_rules.EquipmentType.RTG:
@@ -5343,7 +5399,17 @@ def reassign_core(
     order.rtg_pinned = True
     order.target_change = None
     order.version += 1
-    _save(order, "rtg", "rtg_pinned", "target_change", "version")
+    fields = ["rtg", "rtg_pinned", "target_change", "version"]
+    if order_rules.started(status, suspended_from):
+        state = order_rules.restarted_state(status, suspended_from)
+        order.status = state.status.value
+        order.suspended_from = (
+            None if state.suspended_from is None else state.suspended_from.value
+        )
+        order.started_by_id = None
+        order.started_at = None
+        fields += ["status", "suspended_from", "started_by", "started_at"]
+    _save(order, *fields)
     audit_services.record(
         actor,
         action=ACTION_WORK_ORDER_REASSIGN,

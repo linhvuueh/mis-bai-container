@@ -303,7 +303,10 @@ def test_picker_warns_when_a_started_order_leaves_the_blocks_of_its_rtg(
         ok(incident(operator, order, "SLOT_TAKEN"))
 
     assert _warnings(admin, order.id, "f4") == {
-        "Lệnh đã bắt đầu nên vẫn do RTG-07 làm, nhưng RTG-07 không phụ trách block F4.",
+        (
+            "Lệnh đã bắt đầu nên vẫn do RTG-07 làm, nhưng RTG-07 không phụ trách block "
+            'F4. Lưu ô xong, bấm "Chuyển RTG" ở Hàng đợi để giao lệnh cho RTG khác.'
+        ),
     }
     assert _warnings(admin, order.id, "F5") == {None}
 

@@ -35,12 +35,17 @@ export function actionApplies(kind: QueueActionKind, row: Pick<WorkOrderQueueIte
   return kind !== 'resume' || row.resumable
 }
 
-/** Vì sao một nút của hàng bị khóa (`aria-disabled` kèm câu); dùng được thì null. Lệnh đang làm không
- *  chuyển RTG được (máy chủ cũng trả 409); hai nút kia luôn dùng được. */
-export type ActionLock = 'inProgress' | null
+/** Vì sao một nút của hàng bị khóa (`aria-disabled` kèm câu); dùng được thì null. "Chuyển RTG" khóa theo
+ *  trường `reassign` của máy chủ (không suy từ trạng thái lệnh); các nút kia luôn dùng được. */
+export type ActionLock = 'started' | null
 
-export function actionLock(kind: QueueActionKind, row: Pick<Row, 'status'>): ActionLock {
-  return kind === 'reassign' && row.status === 'IN_PROGRESS' ? 'inProgress' : null
+export function actionLock(kind: QueueActionKind, row: Pick<WorkOrderQueueItemOut, 'reassign'>): ActionLock {
+  return kind === 'reassign' && row.reassign === 'LOCKED' ? 'started' : null
+}
+
+/** Chuyển RTG thì lệnh phải bắt đầu lại ở RTG mới (lệnh đã bắt đầu): khối nhắc hỏi lái RTG cũ. */
+export function reassignRestarts(row: Pick<WorkOrderQueueItemOut, 'reassign'>): boolean {
+  return row.reassign === 'RESTART'
 }
 
 /** id của nút mở khối (trả focus về đây khi khối đóng) và của khối (`aria-controls`). */

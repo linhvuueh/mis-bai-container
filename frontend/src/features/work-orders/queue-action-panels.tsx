@@ -15,6 +15,7 @@ import {
   type WorkOrderOut,
   type WorkOrderQueueItemOut,
 } from '@/client'
+import { Banner } from '@/components/ui/banner'
 import { Button } from '@/components/ui/button'
 import { RadioGroup } from '@/components/ui/radio-group'
 import { ReasonField } from '@/components/ui/reason-field'
@@ -22,7 +23,15 @@ import { equipmentKeys } from '@/features/equipment/queries'
 import { isOrderGone, pickerStart } from '@/features/retarget/retarget'
 import { FailureAlert, PanelActions, PanelFrame } from '@/features/work-orders/action-panel'
 import { usePanelAction, type PanelCallbacks } from '@/features/work-orders/action-panel-state'
-import { actionToast, cancelQuestion, rtgChoices, saveBlock, type QueueActionKind, type ToastWords } from '@/features/work-orders/queue-actions'
+import {
+  actionToast,
+  cancelQuestion,
+  reassignRestarts,
+  rtgChoices,
+  saveBlock,
+  type QueueActionKind,
+  type ToastWords,
+} from '@/features/work-orders/queue-actions'
 import { SlotPickerFields } from '@/features/yard-block/slot-picker'
 import { useSlotPicker, type SlotPicker } from '@/features/yard-block/slot-picker-state'
 import type { PickerView } from '@/features/yard-block/transfer-picker-rules'
@@ -37,7 +46,8 @@ import { unwrap } from '@/lib/api'
 //   "Lưu ô đích" gửi POST …/{id}/retarget `{target, version, reason}`.
 // - "Chuyển RTG": nhóm radio các RTG đang hoạt động (GET /api/equipment, bỏ RTG hiện tại), mỗi lựa chọn
 //   "RTG-09 · F5, F6"; ô lý do; gửi POST …/{id}/reassign `{rtg_id, version, reason}`. Không có RTG nào
-//   khác đang hoạt động: một câu, không có nút lưu.
+//   khác đang hoạt động: một câu, không có nút lưu. Lệnh đã bắt đầu (`reassign` RESTART): dải nhắc hỏi lái
+//   RTG cũ container còn trên xe hay đang treo trên cẩu, vì MIS không biết.
 // - "Tiếp tục lệnh" (retro Epic 6 B4; chỉ ở lệnh tạm dừng vì sự cố "Khác"): câu sự cố của lệnh, ô lý do bắt buộc;
 //   gửi POST …/{id}/resume `{version, reason}`. Còn lý do tạm dừng khác thì toast nói lệnh vẫn tạm dừng.
 // - "Hủy lệnh": câu xác nhận nêu lệnh, container và ô container giữ nguyên; ô lý do; [Hủy lệnh] (nút
@@ -297,6 +307,15 @@ function ReassignPanel(props: QueueActionPanelProps) {
       </p>
       {body ?? (
         <>
+          {reassignRestarts(row) && (
+            <Banner
+              variant="warning"
+              data-slot="reassign-restart"
+              title={t('queue.actions.reassignPanel.restartTitle', { rtg: row.rtg_code })}
+            >
+              {t('queue.actions.reassignPanel.restart')}
+            </Banner>
+          )}
           <RadioGroup
             name={`chuyen-rtg-${row.id}`}
             legend={t('queue.actions.reassignPanel.legend')}

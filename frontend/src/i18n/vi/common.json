@@ -160,7 +160,8 @@
         "Thiết bị cũ đang dồn việc",
         "Thiết bị cũ hỏng hoặc bảo trì",
         "Người lái cũ hết ca hoặc nghỉ",
-        "Thiết bị mới ở gần container hơn"
+        "Thiết bị mới ở gần container hơn",
+        "Ô đích sang block thiết bị cũ không phụ trách"
       ],
       "orderResume": [
         "Đã dọn vật cản, RTG làm tiếp được",
@@ -2902,7 +2903,7 @@
       "reassignLabel": "Chuyển RTG {{code}}",
       "cancel": "Hủy lệnh",
       "cancelLabel": "Hủy lệnh {{code}}",
-      "inProgress": "Lệnh đang làm, không chuyển RTG được.",
+      "started": "Lệnh đã bắt đầu, không chuyển RTG được.",
       "gone": "Lệnh {{code}} không còn trong hàng đợi.",
       "pinned": "gán tay",
       "awaitingAck": "Chờ lái xem ô mới",
@@ -2929,6 +2930,8 @@
         "heading": "Chuyển RTG {{code}}",
         "intro": "Lệnh đang ở {{rtg}}. RTG được chọn giữ lệnh này khi máy chủ tính lại RTG.",
         "introNoRtg": "Lệnh chưa có RTG. RTG được chọn giữ lệnh này khi máy chủ tính lại RTG.",
+        "restartTitle": "Hỏi lái {{rtg}} trước khi chuyển",
+        "restart": "Lệnh đã bắt đầu. Container phải còn trên xe, không treo trên cẩu. MIS không biết container đang ở đâu. Nếu đang treo, bảo lái RTG cũ đặt lại lên xe rồi mới chuyển. Chuyển xong, lái RTG mới phải bấm \"Bắt đầu\".",
         "legend": "RTG nhận lệnh",
         "loading": "Đang tải danh sách RTG…",
         "error": "Không tải được danh sách RTG.",

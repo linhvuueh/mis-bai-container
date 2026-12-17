@@ -84,7 +84,7 @@ import { usePolledQuery } from '@/lib/polled-query'
 //
 // Điều chỉnh lệnh (story 4.8 phần B; FR-12c, UX-DR30, UX-DR34): Điều độ/Quản trị (quyền
 // `retarget_work_order`) có cột thứ 9 "Thao tác", mỗi hàng ba nút "Sửa ô đích", "Chuyển RTG", "Hủy lệnh"
-// (tên đọc kèm mã lệnh; lệnh Đang làm thì "Chuyển RTG" `aria-disabled` kèm câu). Bấm nút mở khối ngay dưới
+// (tên đọc kèm mã lệnh; máy chủ báo `reassign` LOCKED thì "Chuyển RTG" `aria-disabled` kèm câu). Bấm nút mở khối ngay dưới
 // hàng (queue-action-panels.tsx; mỗi lúc một khối, bấm lại nút đang mở thì đóng). Khối đang mở thì vùng
 // bảng tính là đang thao tác (giữ thứ tự). Lệnh của khối rời hàng đợi: khối đóng, câu "Lệnh … không còn
 // trong hàng đợi.". Đang gửi thì nút của mọi hàng `aria-disabled`. Thành công: toast, khối đóng, đọc lại
@@ -690,7 +690,7 @@ const ACTION_WORDS = {
 
 /** Nút của một hàng: "Sửa ô đích", "Chuyển RTG", "Hủy lệnh", thêm "Tiếp tục lệnh" khi
  *  lệnh tạm dừng vì sự cố "Khác" (mỗi nút theo quyền của nó); tên đọc kèm mã
- *  lệnh. Lệnh Đang làm: "Chuyển RTG" `aria-disabled` kèm câu ngay dưới. */
+ *  lệnh. Máy chủ báo chưa chuyển RTG được: "Chuyển RTG" `aria-disabled` kèm câu ngay dưới. */
 function RowActions({ row, actions }: { row: Item; actions: QueueTableActions }) {
   const { t } = useTranslation()
   const kinds = QUEUE_ACTIONS.filter(
@@ -728,7 +728,7 @@ function RowActions({ row, actions }: { row: Item; actions: QueueTableActions })
       </div>
       {locked && (
         <span id={noteId} data-slot="action-lock" className="body-sm text-pretty text-slate">
-          {t('queue.actions.inProgress')}
+          {t('queue.actions.started')}
         </span>
       )}
     </div>

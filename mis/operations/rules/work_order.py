@@ -20,7 +20,8 @@ Phần B (story 4.2, AD-9):
   `SUSPENDED`, hết lý do thì về đúng `suspended_from`). `cascade_effect`: một lệnh bị
   lan `CASCADE` nhận mục trong `suspend_reasons`, `blocked_reason`, hay không gì.
 - `direct_transition_error`: luật của `transition_core`; vào hay ra `SUSPENDED` chỉ qua
-  lõi tạm dừng, vào `RELEASED` chỉ qua phát hành (`release_error`); chuyển tới
+  lõi tạm dừng, vào `RELEASED` chỉ qua phát hành (`release_error`; ngoại lệ duy nhất:
+  "Chuyển RTG" của lệnh đã bắt đầu, `restarted_state`); chuyển tới
   `RELEASED → IN_PROGRESS` / `IN_PROGRESS → DONE` chỉ qua lõi bắt đầu / hoàn thành của
   cabin (`start_error`, `complete_error`, `complete_kind_error`; story 4.5). Gỡ hết lý
   do tạm dừng thì lệnh về `suspended_from` (có thể là `IN_PROGRESS`), không qua cabin.
@@ -34,7 +35,9 @@ theo `CHOOSE_SLOT_CODES`/`OPEN_MAP_CODES`); lệnh hiện tại của cabin
 Story 4.8 phần A: luật "Sửa ô đích" (`retarget_error`: mọi lệnh chưa kết thúc có ô đích
 trong bãi; `choose_slot_reasons` là các lý do được gỡ), "Chuyển RTG"
 (`reassign_error` và các câu lỗi), "Đã xem" (`TARGET_NOT_ACKED_MESSAGE`,
-`RECORDS_TARGET_CHANGE`).
+`RECORDS_TARGET_CHANGE`). Lệnh đã bắt đầu chỉ chuyển RTG được khi là lệnh dỡ tàu, hạ
+bãi có ô đích ở block RTG hiện tại không phụ trách (`started_outside_rtg`,
+`ReassignMode`, `restarted_state`).
 
 Story 4.10: tập lệnh cần tính lại RTG khi RTG chuyển bảo trì, về hoạt động hoặc đổi
 block phụ trách (`RtgEvent`, `RtgRecompute`, `needs_rtg_recompute`; `not_started`,
@@ -57,6 +60,7 @@ from mis.common.rules.reason import REASON_MAX_LENGTH
 from mis.common.rules.reason import check_reason
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from collections.abc import Iterable
     from collections.abc import Mapping
     from collections.abc import Sequence
@@ -192,7 +196,9 @@ _NORMAL: dict[OrderStatus, frozenset[OrderStatus]] = {
     OrderStatus.CANCELLED: frozenset(),
 }
 
-# Chuyển ngược chỉ đi được qua hoàn tác (AD-11, story 4.11); đường thường từ chối.
+# Chuyển ngược chỉ đi được qua hoàn tác (AD-11, story 4.11); đường thường từ chối. Ngoại
+# lệ duy nhất: "Chuyển RTG" của lệnh đã bắt đầu đưa `IN_PROGRESS` về `RELEASED`
+# (`restarted_state`), không qua `transition_error`.
 UNDO_ONLY: frozenset[tuple[OrderStatus, OrderStatus]] = frozenset(
     {
         (OrderStatus.IN_PROGRESS, OrderStatus.RELEASED),
@@ -226,7 +232,8 @@ def transition_error(
     - `RELEASED | IN_PROGRESS → SUSPENDED`; `SUSPENDED → X` chỉ khi `X =
       suspended_from`.
     - Mọi trạng thái chưa `DONE` (và chưa `CANCELLED`) `→ CANCELLED`.
-    - `IN_PROGRESS → RELEASED`, `DONE → IN_PROGRESS` chỉ qua hoàn tác: từ chối.
+    - `IN_PROGRESS → RELEASED`, `DONE → IN_PROGRESS` chỉ qua hoàn tác: từ chối. "Chuyển
+      RTG" của lệnh đã bắt đầu về `RELEASED` bằng `restarted_state`, không hỏi hàm này.
     """
     current = OrderStatus(current)
     target = OrderStatus(target)
@@ -849,11 +856,9 @@ def cancel_error(
     return None
 
 
-# "Chuyển RTG" (story 4.8 phần A): lệnh đang làm giữ RTG; lệnh đã kết thúc không đổi.
+# "Chuyển RTG" (story 4.8 phần A): lệnh đã bắt đầu giữ RTG, trừ lệnh dỡ tàu, hạ bãi có ô
+# đích ở block RTG không phụ trách (`started_outside_rtg`); lệnh đã kết thúc không đổi.
 REASSIGN_REFUSED = "Lệnh đang ở trạng thái {current}; không chuyển RTG được."
-REASSIGN_REFUSED_STATUSES: frozenset[OrderStatus] = TERMINAL | {
-    OrderStatus.IN_PROGRESS,
-}
 # 409 `INVALID_TRANSITION`: RTG đích không `ACTIVE`; RTG đích là RTG hiện tại.
 RTG_NOT_ACTIVE = "{rtg} không hoạt động."
 REASSIGN_SAME_RTG = "Lệnh đã ở {rtg}."
@@ -869,24 +874,97 @@ REASSIGN_STARTED = (
 )
 
 
-def reassign_error(
-    current: OrderStatus,
-    suspended_from: OrderStatus | None = None,
-) -> str | None:
-    """ "Chuyển RTG" cho lệnh chưa bắt đầu và chưa kết thúc (`PLANNING`,
-    `PENDING_APPROVAL`, `RELEASED`, `SUSPENDED` tạm dừng khi chưa làm); `IN_PROGRESS`,
-    `DONE`, `CANCELLED`, và `SUSPENDED` tạm dừng khi đang làm (`suspended_from =
-    IN_PROGRESS`: lệnh đang làm giữ RTG) thì câu 409 `INVALID_TRANSITION`."""
+class ReassignMode(StrEnum):
+    """ "Chuyển RTG" của một lệnh lúc này: được (`ALLOWED`), được nhưng lệnh về lại "Đã
+    phát hành" để lái RTG mới bấm "Bắt đầu" (`RESTART`), không được (`LOCKED`)."""
+
+    ALLOWED = "ALLOWED"
+    RESTART = "RESTART"
+    LOCKED = "LOCKED"
+
+
+def started(current: OrderStatus, suspended_from: OrderStatus | None) -> bool:
+    """Lệnh đã bắt đầu và chưa kết thúc: `IN_PROGRESS`, hoặc `SUSPENDED` tạm dừng khi
+    đang làm (`suspended_from = IN_PROGRESS`)."""
     current = OrderStatus(current)
-    if current in REASSIGN_REFUSED_STATUSES:
-        return REASSIGN_REFUSED.format(current=current.label)
-    if (
+    if current is OrderStatus.IN_PROGRESS:
+        return True
+    return (
         current is OrderStatus.SUSPENDED
         and suspended_from is not None
         and OrderStatus(suspended_from) is OrderStatus.IN_PROGRESS
-    ):
+    )
+
+
+def started_outside_rtg(
+    current: OrderStatus,
+    suspended_from: OrderStatus | None,
+    *,
+    kind: OrderKind,
+    target_block: str | None,
+    rtg_blocks: Collection[str] | None,
+) -> bool:
+    """Lệnh làm việc ở block đích (`DISCHARGE`, `YARD_IN`) đã bắt đầu mà RTG hiện tại
+    không phụ trách block của ô đích: bộ chọn ô cảnh báo, và Điều độ chuyển RTG được.
+    `rtg_blocks`: mã các block RTG hiện tại phụ trách; None khi lệnh chưa có RTG."""
+    return (
+        started(current, suspended_from)
+        and OrderKind(kind) not in SOURCE_BLOCK_KINDS
+        and target_block is not None
+        and rtg_blocks is not None
+        and target_block not in rtg_blocks
+    )
+
+
+def reassign_error(
+    current: OrderStatus,
+    suspended_from: OrderStatus | None = None,
+    *,
+    outside_rtg: bool = False,
+) -> str | None:
+    """ "Chuyển RTG" cho lệnh chưa bắt đầu và chưa kết thúc (`not_started`), và cho lệnh
+    đã bắt đầu khi `outside_rtg` (`started_outside_rtg`). Còn lại (lệnh đã kết thúc,
+    lệnh khác đã bắt đầu: RTG giữ lệnh) thì câu 409 `INVALID_TRANSITION`."""
+    if not_started(current, suspended_from):
+        return None
+    current = OrderStatus(current)
+    if not started(current, suspended_from):
+        return REASSIGN_REFUSED.format(current=current.label)
+    if outside_rtg:
+        return None
+    if current is OrderStatus.SUSPENDED:
         return REASSIGN_STARTED
-    return None
+    return REASSIGN_REFUSED.format(current=current.label)
+
+
+def reassign_mode(
+    current: OrderStatus,
+    suspended_from: OrderStatus | None,
+    *,
+    outside_rtg: bool,
+) -> ReassignMode:
+    """Nút "Chuyển RTG" của Hàng đợi, cùng luật với `reassign_error`."""
+    if reassign_error(current, suspended_from, outside_rtg=outside_rtg) is not None:
+        return ReassignMode.LOCKED
+    if started(current, suspended_from):
+        return ReassignMode.RESTART
+    return ReassignMode.ALLOWED
+
+
+def restarted_state(
+    current: OrderStatus,
+    suspended_from: OrderStatus | None,
+) -> SuspensionState:
+    """Trạng thái của lệnh đã bắt đầu sau khi chuyển RTG: `IN_PROGRESS` về `RELEASED`;
+    `SUSPENDED` vẫn tạm dừng, hết lý do thì về `RELEASED`. Chỉ "Chuyển RTG" đi đường
+    này (`transition_error` vẫn từ chối `IN_PROGRESS → RELEASED`). Lệnh chưa bắt đầu hay
+    đã kết thúc là lỗi lập trình (ValueError)."""
+    if not started(current, suspended_from):
+        msg = f"Lệnh {current} (từ {suspended_from}) chưa bắt đầu hoặc đã kết thúc."
+        raise ValueError(msg)
+    if OrderStatus(current) is OrderStatus.SUSPENDED:
+        return SuspensionState(OrderStatus.SUSPENDED, OrderStatus.RELEASED)
+    return SuspensionState(OrderStatus.RELEASED, None)
 
 
 # 409 `TARGET_NOT_ACKED`: "Hoàn thành" khi còn lần đổi ô đích Lái RTG chưa bấm "Đã xem".
@@ -979,10 +1057,10 @@ class RtgRecompute:
 
 
 def not_started(current: OrderStatus, suspended_from: OrderStatus | None) -> bool:
-    """Lệnh chưa bắt đầu và chưa kết thúc (`reassign_error` trả None): `PLANNING`,
-    `PENDING_APPROVAL`, `RELEASED`, `SUSPENDED` tạm dừng khi chưa làm. `IN_PROGRESS`
-    và lệnh tạm dừng khi đang làm giữ RTG."""
-    return reassign_error(current, suspended_from) is None
+    """Lệnh chưa bắt đầu và chưa kết thúc: `PLANNING`, `PENDING_APPROVAL`, `RELEASED`,
+    `SUSPENDED` tạm dừng khi chưa làm. Lệnh đã bắt đầu (`started`) giữ RTG khi MIS tính
+    lại RTG, kể cả lúc Điều độ chuyển RTG của nó được (`started_outside_rtg`)."""
+    return OrderStatus(current) not in TERMINAL and not started(current, suspended_from)
 
 
 def released_not_started(

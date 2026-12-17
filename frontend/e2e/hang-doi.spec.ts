@@ -66,7 +66,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       cancelLabel: string
       resume: string
       resumeLabel: string
-      inProgress: string
+      started: string
       gone: string
       pinned: string
       awaitingAck: string
@@ -129,6 +129,8 @@ interface ItemJson {
   target: ReturnType<typeof slot> | null
   rtg_code: string | null
   rtg_pinned: boolean
+  // Máy chủ quyết định nút "Chuyển RTG": được, được nhưng lệnh phải bắt đầu lại, không được.
+  reassign: 'ALLOWED' | 'RESTART' | 'LOCKED'
   target_source: Source | null
   priority_reason: string
   issue: string | null
@@ -168,6 +170,7 @@ function item(id: number, extra: Partial<ItemJson> = {}): ItemJson {
     target: slot('F6-12-3-1'),
     rtg_code: 'RTG-07',
     rtg_pinned: false,
+    reassign: 'ALLOWED',
     target_source: 'MANUAL',
     priority_reason: `Tạo lúc 10:${String(id).padStart(2, '0')}`,
     issue: null,
@@ -189,6 +192,7 @@ function sampleItems(): ItemJson[] {
       kind_label: 'Xếp tàu',
       status: 'IN_PROGRESS',
       status_label: STATUS_LABELS.IN_PROGRESS,
+      reassign: 'LOCKED',
       target_source: 'SUGGESTION',
       priority_reason: 'Cut-off còn 4 giờ 20 phút',
     }),
@@ -884,10 +888,10 @@ const BLOCK_LIST_PATH = '/api/blocks'
 const ROWS = 6
 const TIERS = 4
 
-/** Ba lệnh cho các test điều chỉnh: L-0931 Đang làm, L-0933 và L-0934 Đã phát hành (RTG-07). */
+/** Ba lệnh cho các test điều chỉnh: L-0931 Đang làm (không chuyển RTG được), L-0933 và L-0934 Đã phát hành (RTG-07). */
 function actionItems(): ItemJson[] {
   return [
-    item(31, { status: 'IN_PROGRESS', status_label: STATUS_LABELS.IN_PROGRESS }),
+    item(31, { status: 'IN_PROGRESS', status_label: STATUS_LABELS.IN_PROGRESS, reassign: 'LOCKED' }),
     item(33),
     item(34, { source: slot('F5-40-1-1'), target: slot('F5-42-1-1') }),
   ]
@@ -1053,6 +1057,12 @@ async function mockActions(page: Page, server: FakeServer, { answer = {}, held =
               ...row,
               rtg_code: (server.equipment ?? EQUIPMENT).items.find((entry) => entry.id === body.rtg_id)!.code,
               rtg_pinned: true,
+              // Lệnh đã bắt đầu thì về lại Đã phát hành (hay vẫn Tạm dừng) ở RTG mới.
+              ...(row.reassign === 'RESTART' && row.status === 'IN_PROGRESS'
+                ? { status: 'RELEASED' as const, status_label: STATUS_LABELS.RELEASED }
+                : {}),
+              reassign: 'ALLOWED',
+              target_change: null,
               version: row.version + 1,
             }
       server.items = server.items.map((entry) => (entry === row ? changed : entry))
@@ -1215,23 +1225,59 @@ test('lệnh Đang làm: "Chuyển RTG" aria-disabled kèm câu, bấm không m�
   )
   const reassign = opener(page, qa.reassignLabel, 'L-0931')
   await expect(reassign).toHaveAttribute('aria-disabled', 'true')
-  await expect(reassign).toHaveAccessibleDescription(qa.inProgress)
-  await expect(rowOf(page, 'L-0931').locator('[data-slot="action-lock"]')).toHaveText(qa.inProgress)
+  await expect(reassign).toHaveAccessibleDescription(qa.started)
+  await expect(rowOf(page, 'L-0931').locator('[data-slot="action-lock"]')).toHaveText(qa.started)
   await reassign.click({ force: true })
   await expect(panel(page)).toHaveCount(0)
   await expect(reassign).toHaveAttribute('aria-expanded', 'false')
   await expect(opener(page, qa.retargetLabel, 'L-0931')).not.toHaveAttribute('aria-disabled', 'true')
   await expect(opener(page, qa.cancelLabel, 'L-0931')).not.toHaveAttribute('aria-disabled', 'true')
-  // Lệnh khác không có câu khóa.
+  // Lệnh khác không có câu khóa, khối của nó không nhắc hỏi lái RTG cũ.
   await expect(rowOf(page, 'L-0933').locator('[data-slot="action-lock"]')).toHaveCount(0)
 
   // Hàng đợi chưa kịp biết lệnh đã bắt đầu: máy chủ trả 409, khối hiện câu của máy chủ, vẫn mở.
   await opener(page, qa.reassignLabel, 'L-0933').click()
   await panel(page).getByRole('radio', { name: 'RTG-03 · F5' }).check()
+  await expect(panel(page).locator('[data-slot="reassign-restart"]')).toHaveCount(0)
   await fillReason(panel(page), 'Dồn việc')
   await panelButton(page, qa.reassignPanel.submit).click()
   await expect(panelError(page)).toContainText(message)
   await expect(panel(page)).toHaveCount(1)
+  await context.close()
+})
+
+test('lệnh hạ bãi Đang làm, ô đích ở block RTG-07 không phụ trách: "Chuyển RTG" mở được, khối nhắc hỏi lái RTG-07; chuyển xong lệnh về Đã phát hành ở RTG-09', async ({
+  browser,
+}) => {
+  const { context, page, requests } = await openActions(browser, {}, {
+    equipment: FLEET,
+    items: [
+      item(36, {
+        kind: 'YARD_IN',
+        kind_label: 'Hạ bãi',
+        status: 'IN_PROGRESS',
+        status_label: STATUS_LABELS.IN_PROGRESS,
+        source: null,
+        target: slot('F5-42-1-1'),
+        reassign: 'RESTART',
+      }),
+    ],
+  })
+  const button = opener(page, qa.reassignLabel, 'L-0936')
+  await expect(button).not.toHaveAttribute('aria-disabled', 'true')
+  await expect(rowOf(page, 'L-0936').locator('[data-slot="action-lock"]')).toHaveCount(0)
+  await button.click()
+  const reminder = panel(page).locator('[data-slot="reassign-restart"]')
+  await expect(reminder).toContainText(fill(qa.reassignPanel.restartTitle, { rtg: 'RTG-07' }))
+  await expect(reminder).toContainText(qa.reassignPanel.restart)
+
+  await panel(page).getByRole('radio', { name: 'RTG-09 · F5, F6' }).check()
+  await fillReason(panel(page), 'Ô đích sang block F5')
+  await panelButton(page, qa.reassignPanel.submit).click()
+  await expect(toasts(page)).toHaveText(fill(qa.reassignPanel.done, { code: 'L-0936', rtg: 'RTG-09' }))
+  expect(requests.reassign[0].postDataJSON()).toEqual({ rtg_id: 9, version: 1, reason: 'Ô đích sang block F5' })
+  await expect(rowOf(page, 'L-0936')).toContainText(STATUS_LABELS.RELEASED)
+  await expect(rowOf(page, 'L-0936').locator('td').nth(4)).toHaveText(`RTG-09 · ${qa.pinned}`)
   await context.close()
 })
 
