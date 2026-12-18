@@ -1,6 +1,7 @@
 # Stack production chạy trên laptop, ra Internet qua Cloudflare quick tunnel (story 10.1;
 # README mục "Production trên laptop (Cloudflare Tunnel)"). Dùng qua script:
 #   bash scripts/prod_tunnel.sh up | url | status | seed [N] | logs [dịch vụ] | down
+#   bash scripts/prod_tunnel.sh backup | backups | restore <file> [--db <CSDL>] | uptime [giờ]
 # (mọi lệnh: docker compose -p mis_prod -f docker-compose.production.yml ...).
 #
 # Tách hẳn stack dev: project `mis_prod`, image `mis_prod_*`, volume `mis_prod_*`. Không
@@ -11,9 +12,19 @@
 # `bash scripts/prod_tunnel.sh init-env` tạo hai file đó với bí mật ngẫu nhiên.
 name: mis_prod
 
+# Log Docker của mọi dịch vụ (story 10.3): json-file, tối đa 5 file x 10 MB mỗi container,
+# xem bằng `bash scripts/prod_tunnel.sh logs <dịch vụ>`. Không có log tập trung.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '5'
+
+# Bản sao lưu (story 10.3) nằm trong thư mục trên ổ laptop (gitignored), không trong volume:
+# chép ra USB/ổ khác bằng tay được, và `down -v` không xóa. Gắn ở /backups của `postgres`
+# (lệnh starter, scripts/restore.sh) và `backup` (sao lưu theo lịch).
 volumes:
   postgres_data: {}
-  postgres_data_backups: {}
   # Kho file riêng (ảnh gate, story 5.3 phần A), STORAGES["private"]; mount cùng đường dẫn
   # vào django và hai worker, không gắn vào spa hay traefik.
   private_files: {}
@@ -26,12 +37,13 @@ services:
     image: mis_prod_postgres
     volumes:
       - postgres_data:/var/lib/postgresql/18/docker
-      - postgres_data_backups:/backups
+      - ${MIS_PROD_BACKUP_DIR:-./.prod-backups}:/backups
       # Tạo role app (POSTGRES_APP_USER) khi khởi tạo volume rỗng.
       - ./compose/production/postgres/initdb:/docker-entrypoint-initdb.d:ro
     env_file:
       - ./.envs/.production/.postgres
     restart: unless-stopped
+    logging: *logging
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 10s
@@ -59,6 +71,7 @@ services:
       # CSRF_TRUSTED_ORIGINS của cửa kiểm trên máy.
       MIS_PROD_LOCAL_PORT: ${MIS_PROD_LOCAL_PORT:-8090}
     restart: unless-stopped
+    logging: *logging
     command: /start
     healthcheck:
       # /api/meta: django sống (không phụ thuộc heartbeat worker như /api/health).
@@ -89,6 +102,7 @@ services:
       - ./.envs/.production/.django
       - ./.envs/.production/.postgres
     restart: unless-stopped
+    logging: *logging
     stop_grace_period: 1m
     command: /start-worker-tasks
 
@@ -108,6 +122,7 @@ services:
       - ./.envs/.production/.django
       - ./.envs/.production/.postgres
     restart: unless-stopped
+    logging: *logging
     stop_grace_period: 1m
     command: /start-worker-realtime
 
@@ -118,6 +133,7 @@ services:
       dockerfile: ./compose/production/spa/Dockerfile
     image: mis_prod_spa
     restart: unless-stopped
+    logging: *logging
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
       interval: 15s
@@ -138,6 +154,7 @@ services:
     ports:
       - '127.0.0.1:${MIS_PROD_LOCAL_PORT:-8090}:8080'
     restart: unless-stopped
+    logging: *logging
     healthcheck:
       test: ['CMD', 'traefik', 'healthcheck', '--ping']
       interval: 15s
@@ -152,4 +169,59 @@ services:
       traefik:
         condition: service_healthy
     restart: unless-stopped
-    command: ['tunnel', '--no-autoupdate', '--url', 'http://traefik:80']
+    logging: *logging
+    # --metrics: trang /quicktunnel (JSON {"hostname": ...}) cho dịch vụ `uptime`; chỉ trong
+    # mạng compose, không publish.
+    command:
+      - tunnel
+      - --no-autoupdate
+      - --metrics
+      - 0.0.0.0:2000
+      - --url
+      - http://traefik:80
+
+  # Sao lưu theo lịch (story 10.3; compose/production/postgres/backup-loop): pg_dump +
+  # kho file riêng ra ${MIS_PROD_BACKUP_DIR:-./.prod-backups}, khi bản mới nhất cũ hơn
+  # MIS_BACKUP_INTERVAL_HOURS giờ (kiểm mỗi 10 phút), giữ MIS_BACKUP_KEEP cặp. Sao lưu tay:
+  # `bash scripts/prod_tunnel.sh backup`.
+  backup:
+    # Image do dịch vụ postgres build (pg_dump cùng phiên bản với CSDL).
+    image: mis_prod_postgres
+    pull_policy: never
+    volumes:
+      - ${MIS_PROD_BACKUP_DIR:-./.prod-backups}:/backups
+      - private_files:/private_files:ro
+      - ./compose/production/postgres/backup-loop:/usr/local/bin/backup-loop:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - ./.envs/.production/.postgres
+    environment:
+      MIS_BACKUP_KEEP: ${MIS_BACKUP_KEEP:-7}
+      MIS_BACKUP_INTERVAL_HOURS: ${MIS_BACKUP_INTERVAL_HOURS:-24}
+    restart: unless-stopped
+    logging: *logging
+    entrypoint: []
+    command: ['bash', '/usr/local/bin/backup-loop']
+
+  # Thời gian sống (story 10.3; compose/production/uptime/uptime.py): mỗi 60 giây kiểm
+  # /api/health nội bộ và qua URL công khai, ghi một dòng JSON vào
+  # ./.prod-status/uptime.jsonl. Xem tỷ lệ: `bash scripts/prod_tunnel.sh uptime [giờ]`.
+  uptime:
+    # Image do dịch vụ django build (có Python và mã nguồn ở /app).
+    image: mis_prod_django
+    pull_policy: never
+    volumes:
+      - ./.prod-status:/status
+    depends_on:
+      traefik:
+        condition: service_started
+      cloudflared:
+        condition: service_started
+    environment:
+      MIS_UPTIME_INTERVAL_SECONDS: ${MIS_UPTIME_INTERVAL_SECONDS:-60}
+    restart: unless-stopped
+    logging: *logging
+    entrypoint: []
+    command: ['python', '/app/compose/production/uptime/uptime.py']

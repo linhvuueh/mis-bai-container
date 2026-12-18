@@ -280,3 +280,9 @@ mis/media/
 !.envs/.production/
 .envs/.production/*
 !.envs/.production/*.example
+
+# Stack production trên laptop (story 10.3): bản sao lưu, nhật ký thời gian sống, báo cáo
+# quét bảo mật thô (chỉ commit bản tóm tắt docs/security/*.md).
+.prod-backups/
+.prod-status/
+docs/security/raw/

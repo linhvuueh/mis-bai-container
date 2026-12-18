@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Sao lưu theo lịch cho stack production trên laptop (story 10.3; AD-23). Chạy trong dịch
+# vụ `backup` của docker-compose.production.yml (image mis_prod_postgres: có pg_dump cùng
+# phiên bản với CSDL), gắn vào bằng mount `:ro`.
+#
+#   backup-loop          vòng lặp: mỗi MIS_BACKUP_CHECK_SECONDS (600) kiểm, bản mới nhất cũ
+#                        hơn MIS_BACKUP_INTERVAL_HOURS (24) giờ, hoặc chưa có, thì sao lưu.
+#                        Laptop tắt qua đêm thì bật lên là sao lưu bù.
+#   backup-loop once     sao lưu ngay một lần (bash scripts/prod_tunnel.sh backup)
+#
+# Mỗi lần sao lưu tạo một cặp file trong /backups, cùng định dạng tên với lệnh `backup` của
+# starter và scripts/backup.sh (để scripts/restore.sh dùng được):
+#   backup_<YYYY_MM_DDTHH_MM_SS>.sql.gz                 pg_dump của POSTGRES_DB, nén gzip
+#   backup_<cùng mốc>.private_files.tar.gz              kho file riêng (/private_files, ảnh gate)
+# Ghi ra file tạm `.tmp-*`, kiểm `gzip -t` (và `tar -t`), rồi mới đổi tên. Lỗi thì xóa file
+# tạm, in lỗi, không xóa bản cũ nào (vòng lặp thử lại ở lần kiểm sau). Xong thì giữ
+# MIS_BACKUP_KEEP (7) cặp mới nhất, xóa cả hai file của các cặp cũ hơn (kể cả bản sao an
+# toàn do scripts/restore.sh tạo). In một dòng kết quả.
+
+set -o errexit
+set -o pipefail
+set -o nounset
+
+BACKUP_DIR=/backups
+PRIVATE_FILES=/private_files
+# Thư mục tạm của lần khôi phục dở (scripts/_postgres.sh PRIVATE_FILES_STAGING).
+PRIVATE_FILES_STAGING=.restoring
+KEEP="${MIS_BACKUP_KEEP:-7}"
+INTERVAL_HOURS="${MIS_BACKUP_INTERVAL_HOURS:-24}"
+CHECK_SECONDS="${MIS_BACKUP_CHECK_SECONDS:-600}"
+# Lệnh tay (`once`) và vòng lặp chạy trong cùng container: khóa để không chạy chồng.
+LOCK_FILE=/tmp/backup-loop.lock
+
+log() {
+  printf '%s backup: %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*"
+}
+
+for value in "$KEEP" "$INTERVAL_HOURS" "$CHECK_SECONDS"; do
+  if [[ ! "$value" =~ ^[1-9][0-9]*$ ]]; then
+    log "LỖI: MIS_BACKUP_KEEP, MIS_BACKUP_INTERVAL_HOURS, MIS_BACKUP_CHECK_SECONDS phải là số nguyên dương."
+    exit 2
+  fi
+done
+
+export PGHOST="${POSTGRES_HOST}"
+export PGPORT="${POSTGRES_PORT}"
+export PGUSER="${POSTGRES_USER}"
+export PGPASSWORD="${POSTGRES_PASSWORD}"
+export PGDATABASE="${POSTGRES_DB}"
+
+# Tên file CSDL của mọi cặp, mới nhất trước (mốc trong tên sắp được theo thứ tự chữ).
+list_backups() {
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'backup_*.sql.gz' -printf '%f\n' | sort -r
+}
+
+# Tuổi (giây) của bản mới nhất theo giờ sửa file; in rỗng nếu chưa có bản nào.
+newest_age_seconds() {
+  local newest mtime
+  newest="$(list_backups | head -n 1)"
+  [[ -n "$newest" ]] || return 0
+  mtime="$(stat -c %Y "$BACKUP_DIR/$newest")"
+  echo $(($(date +%s) - mtime))
+}
+
+prune() {
+  local name removed=0
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    rm -f "$BACKUP_DIR/$name" "$BACKUP_DIR/${name%.sql.gz}.private_files.tar.gz"
+    removed=$((removed + 1))
+  done < <(list_backups | tail -n +"$((KEEP + 1))")
+  echo "$removed"
+}
+
+# File tạm của lần sao lưu đang chạy; locked_backup xóa sau mỗi lần (thành công thì đã
+# đổi tên, không còn gì để xóa).
+TMP_SQL=""
+TMP_FILES=""
+
+# do_backup: tạo một cặp, giữ KEEP cặp. Trả khác 0 khi lỗi (không xóa bản cũ).
+do_backup() {
+  local stamp base sql files started status
+  started=$(date +%s)
+  stamp="$(date +'%Y_%m_%dT%H_%M_%S')"
+  # Hai lần chạy trong cùng một giây (lệnh tay ngay sau vòng lặp) thì đợi mốc mới.
+  while [[ -e "$BACKUP_DIR/backup_${stamp}.sql.gz" ]]; do
+    sleep 1
+    stamp="$(date +'%Y_%m_%dT%H_%M_%S')"
+  done
+  base="backup_${stamp}"
+  sql="${base}.sql.gz"
+  files="${base}.private_files.tar.gz"
+  TMP_SQL="$BACKUP_DIR/.tmp-${sql}"
+  TMP_FILES="$BACKUP_DIR/.tmp-${files}"
+  local tmp_sql="$TMP_SQL" tmp_files="$TMP_FILES"
+
+  if ! pg_dump | gzip >"$tmp_sql"; then
+    log "LỖI: pg_dump '${POSTGRES_DB}' không chạy xong; giữ nguyên các bản cũ."
+    return 1
+  fi
+  if ! gzip -t "$tmp_sql"; then
+    log "LỖI: bản CSDL vừa tạo hỏng (gzip -t); giữ nguyên các bản cũ."
+    return 1
+  fi
+
+  # Ảnh tải lên/bị xóa trong lúc nén: GNU tar thoát 1 (cảnh báo đã tắt), coi là thành
+  # công; thoát >= 2 mới là lỗi (như make_files_backup của scripts/_postgres.sh).
+  status=0
+  tar -czf "$tmp_files" -C "$PRIVATE_FILES" --exclude="./$PRIVATE_FILES_STAGING" \
+    --warning=no-file-changed --warning=no-file-removed . || status=$?
+  if ((status > 1)); then
+    log "LỖI: không nén được kho file /private_files (tar thoát ${status}); giữ nguyên các bản cũ."
+    return 1
+  fi
+  if ! { gzip -t "$tmp_files" && tar -tzf "$tmp_files" >/dev/null; }; then
+    log "LỖI: bản kho file vừa tạo hỏng (gzip -t/tar -t); giữ nguyên các bản cũ."
+    return 1
+  fi
+
+  # Kho file trước, CSDL sau: bản CSDL có mặt thì cặp đã đủ (danh sách theo file CSDL).
+  if ! mv "$tmp_files" "$BACKUP_DIR/$files"; then
+    log "LỖI: không đổi tên được bản kho file; giữ nguyên các bản cũ."
+    return 1
+  fi
+  if ! mv "$tmp_sql" "$BACKUP_DIR/$sql"; then
+    rm -f "$BACKUP_DIR/$files"
+    log "LỖI: không đổi tên được bản CSDL; giữ nguyên các bản cũ."
+    return 1
+  fi
+
+  local sql_kb file_count removed
+  sql_kb=$(($(stat -c %s "$BACKUP_DIR/$sql") / 1024))
+  file_count="$(tar -tzf "$BACKUP_DIR/$files" | grep -vc '/$' || true)"
+  removed="$(prune)"
+  log "OK ${sql} (${sql_kb} KB) + ${files} (${file_count} file) trong $(($(date +%s) - started)) giây; giữ ${KEEP} bản mới nhất, xóa ${removed} bản cũ."
+}
+
+locked_backup() {
+  exec 9>"$LOCK_FILE"
+  flock 9
+  local status=0
+  do_backup || status=$?
+  rm -f "$TMP_SQL" "$TMP_FILES"
+  flock -u 9
+  return "$status"
+}
+
+case "${1:-loop}" in
+  once)
+    locked_backup
+    ;;
+  loop)
+    # bash là PID 1 của container: không có trap thì `docker stop` phải đợi hết 10 giây.
+    trap 'log "dừng."; exit 0' TERM INT
+    log "bắt đầu: kiểm mỗi ${CHECK_SECONDS} giây, sao lưu khi bản mới nhất cũ hơn ${INTERVAL_HOURS} giờ, giữ ${KEEP} bản."
+    # Dọn file tạm của lần chạy bị ngắt (container dừng giữa chừng).
+    find "$BACKUP_DIR" -maxdepth 1 -type f -name '.tmp-backup_*' -delete || true
+    while true; do
+      age="$(newest_age_seconds)"
+      if [[ -z "$age" || "$age" -ge $((INTERVAL_HOURS * 3600)) ]]; then
+        if ! pg_isready --quiet; then
+          log "CSDL chưa sẵn sàng; thử lại sau ${CHECK_SECONDS} giây."
+        else
+          locked_backup || true
+        fi
+      fi
+      sleep "$CHECK_SECONDS" &
+      wait $!
+    done
+    ;;
+  *)
+    echo "Dùng: backup-loop [once|loop]" >&2
+    exit 2
+    ;;
+esac

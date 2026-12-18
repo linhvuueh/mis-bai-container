@@ -39,8 +39,10 @@ RUN addgroup --system django \
   && adduser --system --ingroup django --home /home/django django
 
 
-# Install required system dependencies
-RUN apt-get update && apt-get install --no-install-recommends -y \
+# Install required system dependencies; `upgrade` lấy bản vá bảo mật Debian có sẵn (trivy,
+# story 10.3; docs/security/10-3-quet-bao-mat.md)
+RUN apt-get update && apt-get upgrade -y \
+  && apt-get install --no-install-recommends -y \
   # psycopg dependencies
   libpq-dev \
   # Translations dependencies

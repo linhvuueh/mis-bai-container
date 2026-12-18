@@ -288,7 +288,7 @@ MIS không gọi bộ tối ưu. Bộ tối ưu tự gọi `/api/ext/v1/optimize
 
 ## Sao lưu và khôi phục
 
-Hai script dựa trên lệnh bảo trì PostgreSQL của starter (`compose/production/postgres/maintenance/`: `backup`, `backups`, `restore`, `rmbackup`), chạy trong container `postgres`. Bản sao lưu nằm trong volume `mis_local_postgres_data_backups`, gắn ở `/backups` trong container. Chạy từ gốc repo (Windows: Git Bash) khi stack đang chạy (`dc up -d`). Từ story 5.3, mỗi lần sao lưu gồm cả kho file riêng (volume `mis_local_private_files`, gắn ở `/private_files` trong `django`, `worker-tasks`, `worker-realtime`; ảnh gate): file `backup_<mốc>.private_files.tar.gz` nằm cạnh file CSDL `backup_<mốc>.sql.gz` trong `/backups`, cùng mốc thời gian, và khôi phục cùng lần. Script đọc, ghi volume bằng một container tạm của dịch vụ `django` (`dc run --rm --no-deps`). Chỉ sao lưu local; sao lưu production ở Epic 10.
+Hai script dựa trên lệnh bảo trì PostgreSQL của starter (`compose/production/postgres/maintenance/`: `backup`, `backups`, `restore`, `rmbackup`), chạy trong container `postgres`. Bản sao lưu nằm trong volume `mis_local_postgres_data_backups`, gắn ở `/backups` trong container. Chạy từ gốc repo (Windows: Git Bash) khi stack đang chạy (`dc up -d`). Từ story 5.3, mỗi lần sao lưu gồm cả kho file riêng (volume `mis_local_private_files`, gắn ở `/private_files` trong `django`, `worker-tasks`, `worker-realtime`; ảnh gate): file `backup_<mốc>.private_files.tar.gz` nằm cạnh file CSDL `backup_<mốc>.sql.gz` trong `/backups`, cùng mốc thời gian, và khôi phục cùng lần. Script đọc, ghi volume bằng một container tạm của dịch vụ `django` (`dc run --rm --no-deps`). Hai script này chạy được cả với stack production trên laptop khi đặt `MIS_STACK=prod` (story 10.3); ở đó dùng qua `bash scripts/prod_tunnel.sh backup|backups|restore`, xem mục "Production trên laptop", phần "Sao lưu, thời gian sống, log, quét bảo mật".
 
 1. Sao lưu: `bash scripts/backup.sh`. Script chạy `backup` của starter (`pg_dump` nén gzip), lấy tên file từ dòng starter in ra (dạng `backup_<năm>_<tháng>_<ngày>T<giờ>_<phút>_<giây>.sql.gz`, giờ UTC), kiểm file bằng `gzip -t`. Ngay sau đó script nén `/private_files` thành `<cùng tên, bỏ .sql.gz>.private_files.tar.gz` trong `/backups`, kiểm bằng `gzip -t` và `tar -t`. CSDL sao lưu trước, kho file sau, nên hai bản lệch nhau đúng khoảng thời gian giữa `pg_dump` và bước nén: ảnh tải lên trong khoảng đó để lại file thừa (không có dòng nào trỏ tới), còn ảnh bị xóa trong khoảng đó (GATE xóa ảnh nháp, `worker-tasks` dọn ảnh nháp quá hạn) có thể để lại dòng trong bản CSDL mà thiếu file trong bản kho. Vì vậy nên sao lưu lúc vắng (không có xe qua cổng). Xong thì in hai tên file, số file của kho, số tài khoản và số bản ghi nhật ký của CSDL:
 
@@ -336,7 +336,7 @@ Bước nạp dừng ở lỗi SQL đầu tiên và trả mã khác 0 (script đ
 
 ## Production trên laptop (Cloudflare Tunnel)
 
-Không có máy ảo cloud, nên bản production (story 10.1) chạy ngay trên laptop bằng `docker-compose.production.yml`, ra Internet qua Cloudflare quick tunnel: không cần tài khoản Cloudflare hay tên miền, URL có dạng `https://<ngẫu nhiên>.trycloudflare.com`. Stack này tên `mis_prod`, tách hẳn stack dev: image `mis_prod_*`, volume `mis_prod_postgres_data`, `mis_prod_private_files`, `mis_prod_postgres_data_backups`, không đụng CSDL dev. Hai stack chạy song song được.
+Không có máy ảo cloud, nên bản production (story 10.1) chạy ngay trên laptop bằng `docker-compose.production.yml`, ra Internet qua Cloudflare quick tunnel: không cần tài khoản Cloudflare hay tên miền, URL có dạng `https://<ngẫu nhiên>.trycloudflare.com`. Stack này tên `mis_prod`, tách hẳn stack dev: image `mis_prod_*`, volume `mis_prod_postgres_data`, `mis_prod_private_files` (bản sao lưu ở thư mục `.prod-backups/`, story 10.3; volume `mis_prod_postgres_data_backups` của bản 10.1 không còn dùng, xóa được bằng `docker volume rm`), không đụng CSDL dev. Hai stack chạy song song được.
 
 | Dịch vụ | Vai trò |
 |---|---|
@@ -346,6 +346,8 @@ Không có máy ảo cloud, nên bản production (story 10.1) chạy ngay trên
 | `spa` | Bản build của `frontend/` trên nginx, deep link (`/bai`…) trả `index.html` |
 | `traefik` | Cửa vào duy nhất: `/api/`, `/static/` tới `django`, còn lại tới `spa`; đặt header bảo mật (CSP, HSTS, X-Frame-Options…) cho mọi route |
 | `cloudflared` | Quick tunnel tới `traefik:80` (chạy bằng image Docker, không cài exe lên Windows) |
+| `backup` | Sao lưu theo lịch CSDL + kho file riêng ra `.prod-backups/` trên ổ laptop, giữ 7 bản (story 10.3) |
+| `uptime` | Mỗi 60 giây kiểm `/api/health` nội bộ và qua URL công khai, ghi `.prod-status/uptime.jsonl` (story 10.3) |
 
 Mọi lệnh chạy từ gốc repo bằng Git Bash, qua `scripts/prod_tunnel.sh` (bên trong là `docker compose -p mis_prod -f docker-compose.production.yml …`):
 
@@ -356,6 +358,11 @@ bash scripts/prod_tunnel.sh status    # trạng thái container, /api/health, UR
 bash scripts/prod_tunnel.sh seed      # nạp dữ liệu demo + 28 ngày lịch sử giả lập (seed 14 để nhanh hơn)
 bash scripts/prod_tunnel.sh logs django       # 200 dòng log cuối của một dịch vụ (thêm -f để theo dõi)
 bash scripts/prod_tunnel.sh down      # dừng mọi container mis_prod, giữ dữ liệu
+bash scripts/prod_tunnel.sh backup    # sao lưu ngay CSDL + kho file vào .prod-backups/
+bash scripts/prod_tunnel.sh backups   # liệt kê bản sao lưu
+bash scripts/prod_tunnel.sh restore <file> [--db mis_restore_check]   # khôi phục (CSDL tạm hoặc CSDL đang dùng)
+bash scripts/prod_tunnel.sh uptime 24 # tỷ lệ % /api/health trả 200 trong 24 giờ gần nhất
+bash scripts/security_scan.sh         # pip-audit, npm audit, trivy + kiểm lại cơ chế bảo vệ
 ```
 
 - **Bật lần đầu:** `up` tạo `.envs/.production/.django` và `.envs/.production/.postgres` từ hai file `.example` với bí mật ngẫu nhiên mới (SECRET_KEY, đường admin, mật khẩu role chủ và role app, mật khẩu tài khoản gốc, `MIS_DEMO_PASSWORD`), khác bản dev. Hai file này bị gitignore; **đó là nơi duy nhất lưu các mật khẩu**, mất file thì phải tạo lại CSDL production. File đã có thì `up` giữ nguyên. Sau khi volume CSDL đã tạo, `POSTGRES_PASSWORD` (role chủ) phải giữ như cũ, đổi trong file thì django không nối được; `POSTGRES_APP_PASSWORD` (role app) thì đổi được, django đặt lại mật khẩu role app mỗi lần khởi động. Nên chép hai file này ra chỗ an toàn (USB, trình quản lý mật khẩu), vì đây là bản duy nhất của các mật khẩu.
@@ -366,6 +373,27 @@ bash scripts/prod_tunnel.sh down      # dừng mọi container mis_prod, giữ d
 - **Kiểm trên máy:** `http://127.0.0.1:8090` (đổi cổng bằng biến `MIS_PROD_LOCAL_PORT`) đi qua cùng Traefik, có cùng header. Đây là cổng duy nhất compose publish, và chỉ ở `127.0.0.1`.
 - **Bảo vệ:** Django admin không ra Internet (Traefik chỉ đưa `/api/`, `/static/` tới django; `/admin/` trả trang SPA). App và hai worker nối CSDL bằng role `mis_app`: không sở hữu bảng, bị REVOKE `UPDATE`, `DELETE`, `TRUNCATE` trên `audit_auditentry`, `audit_operationevent` (mỗi lần django khởi động), nên không sửa hay tắt trigger của hai sổ nhật ký được. IP thật cho khóa đăng nhập lấy từ header `CF-Connecting-IP` của Cloudflare. Log của django, gunicorn và Traefik ra stdout dạng JSON một dòng (có `correlation_id` khi có), không có access log.
 - **Giới hạn (lệch PRD có chủ đích, ghi ở ARCHITECTURE-SPINE):** không tên miền `mina.nentang.com`, URL đổi mỗi lần bật; không chạy 24/7, nên không đạt NFR-14 (uptime ≥ 99%) và NFR-13 theo nghĩa "luôn truy cập được"; quick tunnel của Cloudflare không có SLA và giới hạn khoảng 200 request đồng thời; sao lưu ngoài máy chủ (NFR-10) không đạt vì chỉ có một máy (sao lưu cục bộ ở story 10.3).
+
+### Sao lưu, thời gian sống, log, quét bảo mật (story 10.3)
+
+- **Sao lưu theo lịch:** dịch vụ `backup` (image `mis_prod_postgres`, script `compose/production/postgres/backup-loop`) kiểm mỗi 10 phút; bản mới nhất cũ hơn 24 giờ (`MIS_BACKUP_INTERVAL_HOURS`) hoặc chưa có thì sao lưu. Laptop tắt qua đêm thì bật lên là có bản bù ngay. Mỗi lần tạo một cặp `backup_<mốc UTC>.sql.gz` (`pg_dump`) và `backup_<cùng mốc>.private_files.tar.gz` (kho file riêng), cùng định dạng tên với `scripts/backup.sh`; ghi ra file tạm, kiểm `gzip -t`/`tar -t` rồi mới đổi tên, lỗi thì không xóa bản cũ nào. Giữ 7 cặp mới nhất (`MIS_BACKUP_KEEP`, tính cả bản sao an toàn do `restore` tạo), xóa cả hai file của cặp cũ hơn. Mỗi lần in một dòng vào log (`bash scripts/prod_tunnel.sh logs backup`). Với lịch hằng ngày và laptop bật mỗi ngày, mất tối đa 24 giờ dữ liệu (RPO ≤ 24 giờ).
+- **Nơi lưu:** thư mục `.prod-backups/` ở gốc repo (đổi bằng `MIS_PROD_BACKUP_DIR`; gitignore, dockerignore), gắn ở `/backups` của `postgres` và `backup`. Không phải volume, nên `down -v` không xóa. **Bản sao lưu nằm cùng ổ với CSDL:** chỉ chống lỗi phần mềm và thao tác nhầm, không chống hỏng ổ hay mất máy. Nên chép thư mục này ra USB hoặc ổ khác bằng tay, nhất là trước buổi demo (không có bước tự động nào gửi bản sao lưu ra ngoài).
+- **Sao lưu tay, khôi phục:** `backup` chạy cùng script trong container `backup` ngay lập tức. `restore <file> --db mis_restore_check` khôi phục vào CSDL tạm, `restore <file>` khôi phục CSDL đang dùng; cả hai chạy `MIS_STACK=prod bash scripts/restore.sh` (như mục "Sao lưu và khôi phục", thêm dừng dịch vụ `backup` trong lúc khôi phục) và in thời gian chạy. `status` in thêm tên và tuổi bản sao lưu mới nhất.
+- **Thời gian sống:** dịch vụ `uptime` mỗi 60 giây gọi `/api/health` qua `traefik` (nội bộ) và qua URL công khai (đọc từ trang `/quicktunnel` của `cloudflared`, cổng metrics 2000 chỉ trong mạng compose), ghi một dòng JSON (`time`, `internal_status`, `public_url`, `public_status`) vào `.prod-status/uptime.jsonl` và ra log. `uptime [giờ]` in số lần kiểm và tỷ lệ % trả 200. Chỉ đo khi laptop bật: đây là tỷ lệ "trong lúc máy bật", không phải uptime theo tháng. Không gửi cảnh báo (không có kênh email/chat): xem bằng `status`, `uptime`, `logs`.
+- **Log:** mọi dịch vụ dùng log Docker `json-file`, tối đa 5 file × 10 MB mỗi container (anchor `x-logging` trong compose). Xem bằng `logs <dịch vụ>`; tra theo `correlation_id` bằng `logs django | grep <id>`. Log mất khi container bị tạo lại (`up` sau khi đổi cấu hình, `down`).
+- **Quét bảo mật:** `bash scripts/security_scan.sh` chạy `pip-audit`, `npm audit`, `trivy` trong container (không cài gì lên máy), ghi báo cáo JSON vào `docs/security/raw/` (gitignore), rồi kiểm lại trên production qua `127.0.0.1:8090`: header bảo mật, `/admin/` không tới django, khóa tạm sau 5 lần đăng nhập sai, API ngoài với key sai trả 401. Kết quả và quyết định cho từng phát hiện: `docs/security/10-3-quet-bao-mat.md`.
+
+**Kết quả khôi phục thử trên production, 18/12/2026** (stack `mis_prod` đã seed 28 ngày lịch sử; CSDL 8,7 MB nén):
+
+| Bước | Kết quả |
+|---|---|
+| Dịch vụ `backup` khi bật lần đầu (chưa có bản nào) | Tự tạo `backup_2026_12_18T16_58_01.sql.gz` (8.884 KB) + kho file (1.386 file) trong 2 giây |
+| `bash scripts/prod_tunnel.sh backup` | `backup_2026_12_18T17_07_15.sql.gz` + `.private_files.tar.gz` (1.386 file); CSDL `mis` lúc đó: 30 tài khoản, 14.540 bản ghi nhật ký kiểm toán, 11.824 sự kiện tác nghiệp, 1.386 dòng ảnh gate |
+| Thử giữ bản, thử lỗi | `MIS_BACKUP_KEEP=2`: cặp cũ nhất bị xóa cả hai file. `POSTGRES_DB` sai: `pg_dump` lỗi, mã thoát 1, không còn file tạm, không bản cũ nào bị xóa |
+| `restore backup_2026_12_18T17_07_15.sql.gz --db mis_restore_check` | 7 giây, mã thoát 0. CSDL tạm và CSDL `mis` cùng số tài khoản, nhật ký kiểm toán, sự kiện tác nghiệp, ảnh gate và cùng mã băm md5 của nhật ký (id, action); đã xóa CSDL tạm |
+| `restore backup_2026_12_18T17_07_15.sql.gz` (CSDL đang dùng) | Trước khi chạy: thêm bảng đánh dấu vào CSDL và file đánh dấu vào `/private_files`. Script tạo bản sao an toàn `backup_2026_12_18T17_08_28`, dừng `django`, hai worker, `backup`, khôi phục CSDL và kho file, bật lại: **15 giây**, mã thoát 0 (mục tiêu RTO ≤ 1 giờ). Sau đó: bảng và file đánh dấu không còn; 30 tài khoản, 14.540 nhật ký, 1.386 ảnh gate, 1.386 file, md5 nhật ký trùng lúc sao lưu; role `mis_app` vẫn không `UPDATE` được `audit_auditentry`; `/api/health` 200 ở cửa local và qua URL công khai |
+
+**Không đạt (lệch PRD có chủ đích, ghi ở ARCHITECTURE-SPINE):** sao lưu ngoài máy chủ (NFR-10; chỉ có một máy, chép USB bằng tay); uptime ≥ 99% và cảnh báo tự động (NFR-14, NFR-16; laptop không chạy 24/7, không có kênh cảnh báo); log tập trung giữ ≥ 30 ngày (NFR-16; chỉ có log Docker giới hạn dung lượng trên máy); quét OWASP ZAP (NFR-15; ngoài phạm vi đã chốt, thay bằng kiểm lại có chủ đích ở trên).
 
 ## Sinh lại client API cho frontend
 

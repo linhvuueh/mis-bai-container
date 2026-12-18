@@ -1,16 +1,42 @@
 # Hàm dùng chung của scripts/backup.sh và scripts/restore.sh (source, không chạy riêng).
 #
-# Mọi lệnh PostgreSQL chạy trong container `postgres` của docker-compose.local.yml: image
-# mis_production_postgres có sẵn lệnh bảo trì của starter (backup, backups, restore,
-# rmbackup; compose/production/postgres/maintenance/) và volume
-# mis_local_postgres_data_backups gắn ở /backups. Kho file riêng (story 5.3 phần A) có
-# hàm riêng ở cuối file.
+# Mọi lệnh PostgreSQL chạy trong container `postgres` của stack được chọn bằng MIS_STACK:
+# - mặc định (local): docker-compose.local.yml; image mis_production_postgres có sẵn lệnh
+#   bảo trì của starter (backup, backups, restore, rmbackup;
+#   compose/production/postgres/maintenance/) và volume mis_local_postgres_data_backups gắn
+#   ở /backups.
+# - MIS_STACK=prod (story 10.3): stack production trên laptop, `docker compose -p mis_prod
+#   -f docker-compose.production.yml`; image mis_prod_postgres cùng lệnh starter, /backups
+#   là thư mục trên ổ laptop (${MIS_PROD_BACKUP_DIR:-./.prod-backups}). Dùng qua
+#   `bash scripts/prod_tunnel.sh backup|backups|restore`.
+# Kho file riêng (story 5.3 phần A) có hàm riêng ở cuối file.
 
 # Git Bash trên Windows: không đổi tham số dạng đường dẫn (vd. /backups) khi gọi docker.
 export MSYS_NO_PATHCONV=1
 
+case "${MIS_STACK:-local}" in
+  local)
+    DC_COMMAND="docker compose -f docker-compose.local.yml"
+    # Lệnh xem danh sách bản sao lưu, in trong thông báo lỗi.
+    BACKUPS_HINT="$DC_COMMAND exec postgres backups"
+    # Dịch vụ nối CSDL, dừng khi khôi phục CSDL đang dùng.
+    DB_SERVICES=(django worker-tasks worker-realtime)
+    ;;
+  prod)
+    DC_COMMAND="docker compose -p mis_prod -f docker-compose.production.yml"
+    BACKUPS_HINT="bash scripts/prod_tunnel.sh backups"
+    # `backup` (sao lưu theo lịch) cũng nối CSDL: dừng để pg_dump không chạy giữa lúc khôi
+    # phục.
+    DB_SERVICES=(django worker-tasks worker-realtime backup)
+    ;;
+  *)
+    printf '\nLỖI: MIS_STACK phải là local hoặc prod, nhận %s.\n' "$MIS_STACK" >&2
+    exit 2
+    ;;
+esac
+
 dc() {
-  docker compose -f docker-compose.local.yml "$@"
+  $DC_COMMAND "$@"
 }
 
 fail() {
@@ -20,7 +46,7 @@ fail() {
 
 require_postgres() {
   if [[ -z "$(dc ps -q --status running postgres)" ]]; then
-    fail "Dịch vụ postgres chưa chạy. Bật stack trước: docker compose -f docker-compose.local.yml up -d"
+    fail "Dịch vụ postgres chưa chạy. Bật stack trước: $DC_COMMAND up -d"
   fi
 }
 

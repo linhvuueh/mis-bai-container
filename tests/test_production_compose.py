@@ -1,4 +1,5 @@
-"""Stack production trên laptop + Cloudflare quick tunnel (story 10.1).
+"""Stack production trên laptop + Cloudflare quick tunnel (story 10.1), sao lưu, uptime,
+log (story 10.3).
 
 Đọc docker-compose.production.yml, traefik.yml, frontend/index.html và .gitignore; không
 chạy docker. PyYAML khai báo trong nhóm `dev` của pyproject.toml.
@@ -9,7 +10,11 @@ from __future__ import annotations
 import base64
 import fnmatch
 import hashlib
+import importlib.util
+import json
 import re
+from datetime import UTC
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -20,6 +25,9 @@ COMPOSE_FILE = ROOT / "docker-compose.production.yml"
 TRAEFIK_FILE = ROOT / "compose" / "production" / "traefik" / "traefik.yml"
 INDEX_HTML = ROOT / "frontend" / "index.html"
 GITIGNORE = ROOT / ".gitignore"
+DOCKERIGNORE = ROOT / ".dockerignore"
+UPTIME_SCRIPT = ROOT / "compose" / "production" / "uptime" / "uptime.py"
+BACKUP_MOUNT = "${MIS_PROD_BACKUP_DIR:-./.prod-backups}:/backups"
 
 DJANGO_ENV = "./.envs/.production/.django"
 POSTGRES_ENV = "./.envs/.production/.postgres"
@@ -31,6 +39,8 @@ SERVICES = (
     "spa",
     "traefik",
     "cloudflared",
+    "backup",
+    "uptime",
 )
 DJANGO_SERVICES = ("django", "worker-tasks", "worker-realtime")
 HEALTHCHECKED = ("postgres", "django", "spa", "traefik")
@@ -114,6 +124,7 @@ def test_only_traefik_publishes_a_port_and_only_on_loopback():
         ("worker-tasks", [DJANGO_ENV, POSTGRES_ENV]),
         ("worker-realtime", [DJANGO_ENV, POSTGRES_ENV]),
         ("postgres", [POSTGRES_ENV]),
+        ("backup", [POSTGRES_ENV]),
     ],
 )
 def test_service_reads_required_production_env_files(service_name, expected_paths):
@@ -146,6 +157,8 @@ def test_cloudflared_is_pinned_and_points_at_traefik():
     assert service["command"] == [
         "tunnel",
         "--no-autoupdate",
+        "--metrics",
+        "0.0.0.0:2000",
         "--url",
         "http://traefik:80",
     ]
@@ -304,3 +317,121 @@ def test_real_production_env_files_are_ignored(path):
 @pytest.mark.parametrize("path", ENV_EXAMPLES)
 def test_production_env_examples_are_not_ignored(path):
     assert not _ignored(path)
+
+
+# Story 10.3: sao lưu, uptime, log.
+
+
+@pytest.mark.parametrize("service_name", SERVICES)
+def test_service_logs_are_size_limited(service_name):
+    logging = _services()[service_name]["logging"]
+
+    assert logging["driver"] == "json-file"
+    assert logging["options"] == {"max-size": "10m", "max-file": "5"}
+
+
+def _mounts(service_name: str) -> list[str]:
+    return [m for m in _services()[service_name]["volumes"] if isinstance(m, str)]
+
+
+def test_backups_go_to_a_host_directory_shared_by_postgres_and_backup():
+    compose = _compose()
+
+    assert BACKUP_MOUNT in _mounts("postgres")
+    assert BACKUP_MOUNT in _mounts("backup")
+    assert "postgres_data_backups" not in compose["volumes"]
+
+
+def test_backup_service_reads_private_files_and_its_script_read_only():
+    service = _services()["backup"]
+    mounts = _mounts("backup")
+
+    assert service["image"] == "mis_prod_postgres"
+    assert service["pull_policy"] == "never"
+    assert "private_files:/private_files:ro" in mounts
+    assert (
+        "./compose/production/postgres/backup-loop:/usr/local/bin/backup-loop:ro"
+        in mounts
+    )
+    assert (ROOT / "compose" / "production" / "postgres" / "backup-loop").is_file()
+    assert service["command"] == ["bash", "/usr/local/bin/backup-loop"]
+    assert "ports" not in service
+
+
+def test_uptime_service_writes_to_the_status_directory_only():
+    service = _services()["uptime"]
+
+    assert service["image"] == "mis_prod_django"
+    assert service["pull_policy"] == "never"
+    assert _mounts("uptime") == ["./.prod-status:/status"]
+    assert service["command"] == [
+        "python",
+        "/app/compose/production/uptime/uptime.py",
+    ]
+    assert "ports" not in service
+    assert "env_file" not in service
+
+
+@pytest.mark.parametrize(
+    "path",
+    [".prod-backups/", ".prod-status/", "docs/security/raw/"],
+)
+def test_backup_status_and_raw_scan_dirs_are_ignored(path):
+    for ignore_file in (GITIGNORE, DOCKERIGNORE):
+        lines = ignore_file.read_text(encoding="utf-8").splitlines()
+        assert path in (line.strip() for line in lines), (ignore_file.name, path)
+
+
+def _uptime_module():
+    spec = importlib.util.spec_from_file_location("uptime", UPTIME_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_uptime_summary_counts_only_the_window_and_skips_broken_lines():
+    uptime = _uptime_module()
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+
+    def line(time: str, internal, public) -> str:
+        return json.dumps(
+            {
+                "time": time,
+                "internal_status": internal,
+                "public_url": None,
+                "public_status": public,
+            },
+        )
+
+    lines = [
+        line("2026-12-18T10:59:00+00:00", 200, 200),  # ngoài cửa sổ 1 giờ
+        line("2026-12-18T11:01:00+00:00", 200, 200),
+        line("2026-12-18T11:02:00+00:00", 200, None),
+        line("2026-12-18T11:03:00+00:00", 503, 503),
+        line("2026-12-18T11:04:00+00:00", 200, 200),
+        '{"time": "2026-12-18T11:05',  # dòng ghi dở
+    ]
+
+    result = uptime.summarize(lines, 1, now)
+
+    assert {
+        key: result[key]
+        for key in ("checks", "internal_ok", "public_ok", "internal_pct", "public_pct")
+    } == {
+        "checks": 4,
+        "internal_ok": 3,
+        "public_ok": 2,
+        "internal_pct": 75.0,
+        "public_pct": 50.0,
+    }
+    assert result["first"] == "2026-12-18T11:01:00+00:00"
+    assert result["last"] == "2026-12-18T11:04:00+00:00"
+
+
+def test_uptime_summary_of_an_empty_window_has_no_percentages():
+    uptime = _uptime_module()
+
+    result = uptime.summarize([], 24, datetime(2026, 12, 18, tzinfo=UTC))
+
+    assert result["checks"] == 0
+    assert result["internal_pct"] is None

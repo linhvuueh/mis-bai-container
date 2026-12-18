@@ -13,8 +13,9 @@
 # ảnh tải lên xen giữa hai bước để lại file thừa, ảnh bị xóa xen giữa có thể để lại dòng
 # thiếu file; nên sao lưu lúc vắng. Xong
 # thì in hai tên file, số tài khoản và số bản ghi nhật ký của CSDL, số file của kho (để so
-# với kết quả của scripts/restore.sh). Lỗi của lệnh starter hiện nguyên. Chỉ sao lưu
-# local; sao lưu production thuộc Epic 10. Xem README, mục "Sao lưu và khôi phục".
+# với kết quả của scripts/restore.sh). Lỗi của lệnh starter hiện nguyên. MIS_STACK=prod
+# chạy trên stack production (story 10.3); ở đó thường dùng `bash scripts/prod_tunnel.sh
+# backup` (dịch vụ `backup`, giữ 7 bản). Xem README, mục "Sao lưu và khôi phục".
 
 set -euo pipefail
 

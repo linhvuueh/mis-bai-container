@@ -8,11 +8,20 @@
 #   bash scripts/prod_tunnel.sh up              init-env, build, bật stack, chờ /api/health
 #                                               200 qua cửa local, in URL công khai
 #   bash scripts/prod_tunnel.sh url             in URL https://….trycloudflare.com hiện tại
-#   bash scripts/prod_tunnel.sh status          trạng thái container và /api/health
+#   bash scripts/prod_tunnel.sh status          trạng thái container, /api/health, tuổi bản
+#                                               sao lưu mới nhất
 #   bash scripts/prod_tunnel.sh seed [N]        dừng hai worker, seed_demo --allow-non-local
 #                                               --history N (mặc định 28), bật lại worker
 #   bash scripts/prod_tunnel.sh logs [dịch vụ]  200 dòng log cuối (thêm -f để theo dõi)
 #   bash scripts/prod_tunnel.sh down            dừng mọi container mis_prod, giữ volume
+#   bash scripts/prod_tunnel.sh backup          sao lưu ngay CSDL + kho file vào
+#                                               .prod-backups/ (dịch vụ `backup`, giữ 7 bản)
+#   bash scripts/prod_tunnel.sh backups         liệt kê bản sao lưu
+#   bash scripts/prod_tunnel.sh restore <file> [--db <CSDL>]
+#                                               khôi phục (MIS_STACK=prod scripts/restore.sh),
+#                                               in thời gian khôi phục
+#   bash scripts/prod_tunnel.sh uptime [giờ]    tỷ lệ % /api/health trả 200 trong N giờ gần
+#                                               nhất (mặc định 24), từ .prod-status/uptime.jsonl
 #
 # Mọi lệnh docker chạy qua `docker compose -p mis_prod -f docker-compose.production.yml`;
 # không đụng stack dev (mis_local_*).
@@ -36,6 +45,8 @@ HEALTH_TIMEOUT_SECONDS="${MIS_PROD_HEALTH_TIMEOUT:-600}"
 URL_TIMEOUT_SECONDS=90
 DEFAULT_HISTORY_DAYS=28
 SEED_CONTAINER=mis_prod-seed
+BACKUP_DIR="${MIS_PROD_BACKUP_DIR:-./.prod-backups}"
+UPTIME_SCRIPT=/app/compose/production/uptime/uptime.py
 
 dc() {
   docker compose -p mis_prod -f docker-compose.production.yml "$@"
@@ -169,6 +180,53 @@ cmd_status() {
       echo "${url}/api/health: HTTP ${code}"
     fi
   fi
+  print_backup_age
+}
+
+# Tên và tuổi bản sao lưu mới nhất trong thư mục sao lưu trên máy.
+print_backup_age() {
+  local newest age
+  newest="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'backup_*.sql.gz' 2>/dev/null |
+    sort -r | head -n 1)"
+  if [[ -z "$newest" ]]; then
+    printf '\nBản sao lưu mới nhất: chưa có (trong %s).\n' "$BACKUP_DIR"
+    return 0
+  fi
+  age=$(($(date +%s) - $(stat -c %Y "$newest")))
+  printf '\nBản sao lưu mới nhất: %s, cách đây %d giờ %d phút.\n' \
+    "$(basename "$newest")" $((age / 3600)) $((age % 3600 / 60))
+}
+
+require_running() {
+  [[ -n "$(dc ps -q --status running "$1")" ]] ||
+    fail "Dịch vụ $1 của mis_prod chưa chạy. Chạy trước: bash scripts/prod_tunnel.sh up"
+}
+
+cmd_backup() {
+  require_running backup
+  step "Sao lưu CSDL + kho file vào ${BACKUP_DIR} (giữ ${MIS_BACKUP_KEEP:-7} bản mới nhất)"
+  dc exec -T backup bash /usr/local/bin/backup-loop once
+}
+
+cmd_backups() {
+  require_running postgres
+  dc exec -T postgres backups
+}
+
+cmd_restore() {
+  local started=$SECONDS status=0
+  MIS_STACK=prod bash scripts/restore.sh "$@" || status=$?
+  printf '\nThời gian chạy: %d phút %d giây (mã thoát %d).\n' \
+    $(((SECONDS - started) / 60)) $(((SECONDS - started) % 60)) "$status"
+  return "$status"
+}
+
+cmd_uptime() {
+  if [[ -n "$(dc ps -q --status running uptime)" ]]; then
+    dc exec -T uptime python "$UPTIME_SCRIPT" report "$@"
+  else
+    dc run --rm --no-deps -T uptime python "$UPTIME_SCRIPT" report "$@"
+  fi
 }
 
 cmd_seed() {
@@ -206,7 +264,7 @@ cmd_down() {
 }
 
 usage() {
-  echo "Dùng: bash scripts/prod_tunnel.sh {init-env|up|url|status|seed [N]|logs [dịch vụ]|down}" >&2
+  echo "Dùng: bash scripts/prod_tunnel.sh {init-env|up|url|status|seed [N]|logs [dịch vụ]|down|backup|backups|restore <file> [--db <CSDL>]|uptime [giờ]}" >&2
   exit 2
 }
 
@@ -222,5 +280,9 @@ case "$command" in
   seed) cmd_seed "$@" ;;
   logs) cmd_logs "$@" ;;
   down) cmd_down ;;
+  backup) cmd_backup ;;
+  backups) cmd_backups ;;
+  restore) cmd_restore "$@" ;;
+  uptime) cmd_uptime "$@" ;;
   *) usage ;;
 esac

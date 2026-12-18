@@ -13,3 +13,6 @@ venv
 **/__pycache__/
 frontend/node_modules/
 frontend/dist/
+.prod-backups/
+.prod-status/
+docs/security/raw/

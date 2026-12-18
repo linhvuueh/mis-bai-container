@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Khôi phục CSDL PostgreSQL local từ một bản sao lưu (story 1.9) bằng lệnh `restore` của
 # starter (compose/production/postgres/maintenance/restore): xóa CSDL đích, tạo lại, nạp
-# bản sao lưu.
+# bản sao lưu. MIS_STACK=prod: stack production trên laptop (story 10.3; dùng qua
+# `bash scripts/prod_tunnel.sh restore ...`), dừng thêm dịch vụ `backup` khi khôi phục CSDL
+# đang dùng.
 #
 #   bash scripts/restore.sh <tên file>                  khôi phục vào CSDL đang dùng
 #   bash scripts/restore.sh <tên file> --db <tên CSDL>  khôi phục vào CSDL khác, không đụng
@@ -18,7 +20,7 @@
 #   ON_ERROR_STOP). Lỗi thì script in CSDL đích đang ở trạng thái nào.
 # - CSDL đang dùng (POSTGRES_DB): tự sao lưu an toàn CSDL và kho file trước (in tên file
 #   để hoàn tác), tạm dừng các dịch vụ đang nối CSDL (django, worker-tasks,
-#   worker-realtime; dropdb lỗi khi còn kết nối), khôi phục CSDL, thay nội dung kho file
+#   worker-realtime, và `backup` ở stack prod; dropdb lỗi khi còn kết nối), khôi phục CSDL, thay nội dung kho file
 #   bằng bản cùng mốc, rồi bật lại.
 # - CSDL khác (--db): chưa có thì tạo trước (restore của starter chạy dropdb trước
 #   createdb); django vẫn chạy. Kho file chỉ có một (volume dùng chung), nên chế độ này
@@ -73,7 +75,7 @@ fi
 
 # Chỉ tên file trong /backups, không đường dẫn.
 if [[ ! "$backup_file" =~ ^[A-Za-z0-9._-]+$ ]]; then
-  fail "Tên file '$backup_file' không hợp lệ: chỉ ghi tên file trong /backups (xem: docker compose -f docker-compose.local.yml exec postgres backups). Không đổi gì."
+  fail "Tên file '$backup_file' không hợp lệ: chỉ ghi tên file trong /backups (xem: $BACKUPS_HINT). Không đổi gì."
 fi
 
 require_postgres
@@ -90,7 +92,7 @@ case "$target" in
 esac
 
 if ! dc exec -T postgres test -f "/backups/$backup_file"; then
-  fail "Không có bản sao lưu '$backup_file' trong /backups. Xem danh sách: docker compose -f docker-compose.local.yml exec postgres backups. Không đổi gì."
+  fail "Không có bản sao lưu '$backup_file' trong /backups. Xem danh sách: $BACKUPS_HINT. Không đổi gì."
 fi
 check_backup_file "$backup_file" "Không đổi gì."
 files_backup_file="$(files_backup_name "$backup_file")"
@@ -136,7 +138,7 @@ if [[ "$target" == "$main_db" ]]; then
   # worker-tasks (story 2.10) chờ việc đang chạy tối đa 1 phút rồi mới dừng; worker-realtime
   # (story 5.2 phần B) chạy xong vòng đang chạy rồi dừng.
   stopped=()
-  for service in django worker-tasks worker-realtime; do
+  for service in "${DB_SERVICES[@]}"; do
     if [[ -n "$(dc ps -q --status running "$service")" ]]; then
       stopped+=("$service")
     fi
@@ -145,7 +147,7 @@ if [[ "$target" == "$main_db" ]]; then
     echo "Tạm dừng dịch vụ ${stopped[*]}."
     dc stop "${stopped[@]}"
   fi
-  start_hint="docker compose -f docker-compose.local.yml start ${stopped[*]:-django}"
+  start_hint="$DC_COMMAND start ${stopped[*]:-django}"
   if ! run_restore "$target" "$backup_file"; then
     if [[ -n "$RESTORE_INTACT" ]]; then
       fail "Khôi phục lỗi. $RESTORE_STATE Bật lại dịch vụ: $start_hint"
