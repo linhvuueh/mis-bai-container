@@ -16,6 +16,9 @@ logconfig_dict = {
         "json": {"()": "config.logging.JsonFormatter"},
     },
     "handlers": {
+        # Gunicorn gộp dict này với cấu hình mặc định của nó, mà logger root mặc định dùng
+        # handler tên `console`: bỏ handler này thì gunicorn báo "Unable to configure root
+        # logger" và không khởi động.
         "console": {
             "class": "logging.StreamHandler",
             "formatter": "json",

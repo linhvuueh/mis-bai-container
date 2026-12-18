@@ -35,6 +35,7 @@ HEALTH_URL="http://127.0.0.1:${LOCAL_PORT}/api/health"
 HEALTH_TIMEOUT_SECONDS="${MIS_PROD_HEALTH_TIMEOUT:-600}"
 URL_TIMEOUT_SECONDS=90
 DEFAULT_HISTORY_DAYS=28
+SEED_CONTAINER=mis_prod-seed
 
 dc() {
   docker compose -p mis_prod -f docker-compose.production.yml "$@"
@@ -83,15 +84,17 @@ Chú ý: volume CSDL mis_prod đã có thì mật khẩu trong .postgres phải 
       continue
     fi
     # Mỗi lần gặp giá trị mẫu thì thay bằng một chuỗi ngẫu nhiên mới (mỗi biến một giá trị).
-    : >"$target"
+    # Ghi ra file tạm rồi mới đổi tên: lỗi giữa chừng không để lại file env dở.
+    : >"${target}.tmp"
     while IFS= read -r line || [[ -n "$line" ]]; do
       line="${line%$'\r'}"
       while [[ "$line" == *"$PLACEHOLDER"* ]]; do
         secret="$(random_secret)"
         line="${line/"$PLACEHOLDER"/$secret}"
       done
-      printf '%s\n' "$line" >>"$target"
+      printf '%s\n' "$line" >>"${target}.tmp"
     done <"$example"
+    mv "${target}.tmp" "$target"
     echo "Đã tạo ${target} với bí mật ngẫu nhiên mới."
   done
 }
@@ -116,10 +119,19 @@ wait_health() {
   done
 }
 
-# URL quick tunnel mới nhất trong log của cloudflared (rỗng nếu chưa có).
+# URL quick tunnel của lần chạy hiện tại của container cloudflared (rỗng nếu chưa có).
+# Chỉ đọc log từ lúc container bật gần nhất: cloudflared chạy lại trong cùng container
+# (khởi động lại máy, crash) thì log cũ vẫn còn URL đã chết. Bỏ api.trycloudflare.com
+# (địa chỉ API cloudflared gọi, cũng có thể hiện trong log).
 current_url() {
-  dc logs --no-log-prefix cloudflared 2>&1 |
-    grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' | tail -n 1 || true
+  local id started
+  id="$(dc ps -q cloudflared 2>/dev/null || true)"
+  [[ -n "$id" ]] || return 0
+  started="$(docker inspect -f '{{.State.StartedAt}}' "$id" 2>/dev/null || true)"
+  [[ -n "$started" ]] || return 0
+  dc logs --no-log-prefix --since "$started" cloudflared 2>&1 |
+    grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' |
+    grep -v '^https://api\.trycloudflare\.com$' | tail -n 1 || true
 }
 
 print_url() {
@@ -146,25 +158,38 @@ cmd_status() {
   dc ps
   step "${HEALTH_URL}"
   curl -s --max-time 5 -w '\nHTTP %{http_code}\n' "$HEALTH_URL" || echo "Không kết nối được."
-  local url
+  local url code
   url="$(current_url)"
   printf '\nURL công khai: %s\n' "${url:-(chưa có, cloudflared chưa chạy?)}"
+  if [[ -n "$url" ]]; then
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${url}/api/health" || true)"
+    if [[ -z "$code" || "$code" == 000 ]]; then
+      echo "${url}/api/health: chưa phân giải/không tới được."
+    else
+      echo "${url}/api/health: HTTP ${code}"
+    fi
+  fi
 }
 
 cmd_seed() {
   local days="${1:-$DEFAULT_HISTORY_DAYS}"
-  [[ "$days" =~ ^[0-9]+$ ]] || fail "Số ngày lịch sử phải là số nguyên (1..90), nhận '${days}'."
+  if [[ ! "$days" =~ ^[0-9]+$ ]] || ((10#$days < 1 || 10#$days > 90)); then
+    fail "Số ngày lịch sử phải là số nguyên từ 1 tới 90, nhận '${days}'."
+  fi
   [[ -n "$(dc ps -q --status running django)" ]] ||
     fail "django của mis_prod chưa chạy. Chạy trước: bash scripts/prod_tunnel.sh up"
 
   step "Dừng worker-tasks, worker-realtime (lịch sử giả lập không chạy song song với worker)"
   dc stop worker-tasks worker-realtime
-  # Lỗi hay Ctrl+C giữa chừng vẫn bật lại hai worker.
-  trap 'step "Bật lại worker-tasks, worker-realtime"; dc start worker-tasks worker-realtime' EXIT
+  # Lỗi hay Ctrl+C giữa chừng: dừng container seed trước (Ctrl+C không chắc dừng được tiến
+  # trình trong container), rồi mới bật lại hai worker.
+  trap 'docker stop "$SEED_CONTAINER" >/dev/null 2>&1 || true; step "Bật lại worker-tasks, worker-realtime"; dc start worker-tasks worker-realtime' EXIT
 
   step "seed_demo --allow-non-local --history ${days} (bằng role chủ; có thể mất 10–30 phút)"
   local started=$SECONDS status=0
-  dc exec -T django python manage.py seed_demo --allow-non-local --history "$days" || status=$?
+  # Container một lần có tên riêng (env của django: role chủ), để trap dừng được nó.
+  dc run --rm --no-deps -T --name "$SEED_CONTAINER" django \
+    python manage.py seed_demo --allow-non-local --history "$days" || status=$?
   if ((status != 0)); then
     fail "seed_demo không chạy xong (mã ${status}). Nếu báo CSDL đã có dữ liệu: lệnh không ghi gì; muốn nạp lại thì tạo lại CSDL production (README). Nếu báo đã có một phần lịch sử giả lập: tạo lại CSDL rồi chạy lại."
   fi

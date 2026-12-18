@@ -16,9 +16,26 @@ from django.conf import settings
 
 SCRIPT = """
 import json
+import logging
+import logging.config
+import runpy
 from django.conf import global_settings as g
 import config.settings.production as p
+# Story 10.1: chạy đúng hai cấu hình log JSON (Django và gunicorn) như lúc khởi động.
+logging.config.dictConfig(p.LOGGING)
+django_formatter = type(logging.getLogger().handlers[0].formatter)
+dj = f"{django_formatter.__module__}.{django_formatter.__name__}"
+gunicorn_conf = runpy.run_path("compose/production/django/gunicorn.conf.py")
+# Gộp như gunicorn (glogging.Logger.setup): mặc định của gunicorn rồi update nông.
+from gunicorn.glogging import CONFIG_DEFAULTS
+gunicorn_logging = {**CONFIG_DEFAULTS, **gunicorn_conf["logconfig_dict"]}
+logging.config.dictConfig(gunicorn_logging)
+gunicorn_formatter = type(logging.getLogger("gunicorn.error").handlers[0].formatter)
+gu = f"{gunicorn_formatter.__module__}.{gunicorn_formatter.__name__}"
 print(json.dumps({
+    "django_formatter": dj,
+    "gunicorn_formatter": gu,
+    "gunicorn_accesslog": gunicorn_conf["accesslog"],
     "csrf_cookie_name": getattr(p, "CSRF_COOKIE_NAME", "csrftoken"),
     "csrf_cookie_httponly": p.CSRF_COOKIE_HTTPONLY,
     "trusted_proxy_count": p.ALLAUTH_TRUSTED_PROXY_COUNT,
@@ -76,6 +93,10 @@ def test_production_csrf_cookie_is_readable_by_the_spa():
     ]
     # HSTS do Traefik đặt cho mọi route, Django không đặt lần hai.
     assert values["hsts_seconds"] == 0
+    # Log JSON một dòng (config/logging.py), gunicorn không ghi access log.
+    assert values["django_formatter"] == "config.logging.JsonFormatter"
+    assert values["gunicorn_formatter"] == "config.logging.JsonFormatter"
+    assert values["gunicorn_accesslog"] is None
     # Khóa tài khoản, đặt lại mật khẩu xóa phiên trong bảng django_session
     # (`end_user_sessions`); engine có cache sẽ còn giữ phiên đã xóa, mở khóa làm phiên
     # cũ sống lại.

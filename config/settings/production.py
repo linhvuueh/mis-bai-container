@@ -13,6 +13,9 @@ SECRET_KEY = env("DJANGO_SECRET_KEY")
 # Story 10.1: production chạy trên laptop, ra Internet qua Cloudflare quick tunnel; URL
 # `https://<ngẫu nhiên>.trycloudflare.com` đổi mỗi lần bật tunnel, nên nhận mọi tên con.
 # localhost, 127.0.0.1: cửa kiểm trên máy (127.0.0.1:MIS_PROD_LOCAL_PORT) và healthcheck.
+# Đánh đổi: mọi quick tunnel *.trycloudflare.com (kể cả của người khác) đều qua kiểm Host
+# và Origin. trycloudflare.com nằm trong Public Suffix List nên tunnel khác là khác site:
+# cookie SameSite=Lax không đi theo request POST của nó, và request ghi vẫn cần token CSRF.
 ALLOWED_HOSTS = env.list(
     "DJANGO_ALLOWED_HOSTS",
     default=[".trycloudflare.com", "localhost", "127.0.0.1"],
@@ -76,7 +79,7 @@ STORAGES = {
     "staticfiles": {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
-    # Kho file riêng (story 5.3 phần A): volume `production_private_files`, không URL
+    # Kho file riêng (story 5.3 phần A): volume `private_files` (`mis_prod_private_files`), không URL
     # công khai; xem config/settings/base.py.
     "private": {
         "BACKEND": "django.core.files.storage.FileSystemStorage",

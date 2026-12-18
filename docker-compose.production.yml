@@ -75,10 +75,9 @@ services:
 
   # Việc nền, heartbeat cho /api/health, dọn dữ liệu hết hạn (AD-12). Chờ django migrate.
   worker-tasks:
-    build:
-      context: .
-      dockerfile: ./compose/production/django/Dockerfile
+    # Image do dịch vụ django build (một lần cho cả ba), không tự build hay pull.
     image: mis_prod_django
+    pull_policy: never
     volumes:
       - private_files:/private_files
     depends_on:
@@ -95,10 +94,9 @@ services:
 
   # Vòng job tối ưu (AD-12, AD-13), heartbeat cho /api/health. Chờ django migrate.
   worker-realtime:
-    build:
-      context: .
-      dockerfile: ./compose/production/django/Dockerfile
+    # Image do dịch vụ django build (một lần cho cả ba), không tự build hay pull.
     image: mis_prod_django
+    pull_policy: never
     volumes:
       - private_files:/private_files
     depends_on:

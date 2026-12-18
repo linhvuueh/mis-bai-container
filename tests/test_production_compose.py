@@ -217,6 +217,8 @@ def _csp_directives() -> dict[str, list[str]]:
     policy = _security_headers()["Content-Security-Policy"]
     directives = {}
     for part in policy.split(";"):
+        if not part.strip():
+            continue
         name, *values = part.split()
         directives[name] = values
     return directives

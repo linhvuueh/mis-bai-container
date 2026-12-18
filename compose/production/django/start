@@ -20,7 +20,7 @@ python /app/compose/production/django/app_role.py
 # Từ đây chỉ dùng role app (nếu có): mật khẩu role chủ không còn trong env của gunicorn.
 if [ -n "${POSTGRES_APP_USER:-}" ]; then
   export POSTGRES_USER="${POSTGRES_APP_USER}"
-  export POSTGRES_PASSWORD="${POSTGRES_APP_PASSWORD}"
+  export POSTGRES_PASSWORD="${POSTGRES_APP_PASSWORD:?Thiếu POSTGRES_APP_PASSWORD}"
   unset POSTGRES_APP_PASSWORD
 fi
 

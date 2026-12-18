@@ -242,6 +242,19 @@ def test_ip_counter_follows_x_forwarded_for_behind_one_trusted_proxy(
     assert login(client, USERNAME, PASSWORD, **other).status_code == HTTPStatus.OK
 
 
+def test_ip_counter_follows_trusted_client_ip_header(client, account, settings):
+    # Story 10.1: production sau Cloudflare tunnel lấy IP thật từ CF-Connecting-IP.
+    settings.ALLAUTH_TRUSTED_CLIENT_IP_HEADER = "CF-Connecting-IP"
+    attacker = {"HTTP_CF_CONNECTING_IP": "198.51.100.7"}
+    other = {"HTTP_CF_CONNECTING_IP": "198.51.100.8"}
+    for i in range(10):
+        login(client, f"do-mat-khau-{i}", WRONG, **attacker)
+
+    assert locked_minutes(login(client, USERNAME, PASSWORD, **attacker)) >= 1
+    # Cùng REMOTE_ADDR (proxy), khác CF-Connecting-IP: không bị chặn.
+    assert login(client, USERNAME, PASSWORD, **other).status_code == HTTPStatus.OK
+
+
 def test_x_forwarded_for_is_ignored_without_trusted_proxy(client, account, settings):
     settings.ALLAUTH_TRUSTED_PROXY_COUNT = 0
     for i in range(10):

@@ -14,7 +14,7 @@ set -o nounset
 # migration nào chưa áp dụng (`migrate --check` trả 0).
 if [ -n "${POSTGRES_APP_USER:-}" ]; then
   export POSTGRES_USER="${POSTGRES_APP_USER}"
-  export POSTGRES_PASSWORD="${POSTGRES_APP_PASSWORD}"
+  export POSTGRES_PASSWORD="${POSTGRES_APP_PASSWORD:?Thiếu POSTGRES_APP_PASSWORD}"
   unset POSTGRES_APP_PASSWORD
 fi
 # Trong lúc chờ, bash là PID 1 và bỏ qua SIGTERM: trap để `docker compose stop` dừng ngay
