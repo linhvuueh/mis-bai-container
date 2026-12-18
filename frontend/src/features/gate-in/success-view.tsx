@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { GateInStatusOut } from '@/client'
@@ -14,7 +14,9 @@ import {
   rtgLine,
   usedFallback,
 } from '@/features/gate-in/rules'
+import type { G3Primary } from '@/features/gate-in/gate-in-undo'
 import { SOURCE_ICONS } from '@/features/work-orders/source-icons'
+import { cn } from '@/lib/utils'
 
 // G3 · gate-in thành công (story 5.4 phần B; EXPERIENCE.md G3, UJ-2 bước 6). Bề mặt: Màn GATE · Chế độ:
 // Hiện trường · Núm 1/1/4 · Theme: theo nút Sáng/Tối. Câu hỏi chính: báo tài xế chạy tới đâu? Khối lớn
@@ -30,17 +32,32 @@ import { SOURCE_ICONS } from '@/features/work-orders/source-icons'
 //
 // G3 là trạng thái cuối của route G2 (/vao-cong), không phải trang riêng: không có trang trước để Back
 // về giữa chừng.
+//
+// Hoàn tác (story 5.11 phần B; UX-DR36; luật ở gate-in-undo.ts, trạng thái ở gate-in-screen.tsx): trong
+// `gate_undo_seconds` giây sau khi G3 hiện, nút chính là "Hoàn tác" (cùng nút, cùng chỗ, cùng cỡ với "Lượt
+// xe tiếp theo", ở cả thanh đáy điện thoại và hàng nút máy tính), phụ đề "Hoàn tác xác nhận gate-in lượt
+// LX-…" ngay trên nút; 1 giây đầu `aria-disabled`; mất kết nối `aria-disabled` kèm "Mất kết nối, chưa gửi
+// được."; đang gửi "Đang hoàn tác…" (`aria-busy`). Dải lỗi hoàn tác (`alert`) đứng ngay trên khối G3.
 
 interface SuccessViewProps {
   result: GateInStatusOut
   /** Khung hiện trường (điện thoại): thanh đáy cố định; không thì hàng nút trong trang. */
   field: boolean
   onNext: () => void
+  /** Nút chính: "Hoàn tác" (có lời mời) hay "Lượt xe tiếp theo". Không truyền: "Lượt xe tiếp theo". */
+  primary?: G3Primary
+  onUndo?: () => void
+  /** Mất kết nối: dòng "Mất kết nối, chưa gửi được." dưới phụ đề nút "Hoàn tác". */
+  lost?: boolean
+  /** Dải lỗi hoàn tác, ngay trên khối G3. */
+  alert?: ReactNode
 }
 
-export function SuccessView({ result, field, onNext }: SuccessViewProps) {
+export function SuccessView({ result, field, onNext, primary = NEXT, onUndo, lost = false, alert }: SuccessViewProps) {
   const { t } = useTranslation()
   const bannerRef = useRef<HTMLDivElement>(null)
+  const hintId = useId()
+  const offlineId = useId()
   const pickup = isPickupKind(result.kind)
   const blockBay = blockBayParams(result.slot)
   const rtg = pickup ? pickupRtgLine(result.rtg_code, result.order_code) : rtgLine(result.rtg_code)
@@ -53,16 +70,58 @@ export function SuccessView({ result, field, onNext }: SuccessViewProps) {
     bannerRef.current?.focus()
   }, [])
 
+  const buttonClass = field ? undefined : 'w-auto'
+  const undo = primary.kind === 'undo' ? primary.button : null
+  const nextCooling = primary.kind === 'next' && primary.cooling
+  const noteText = field ? 'label-field' : 'body-sm'
+
   return (
     <FieldActions
       inline={!field}
       className={field ? undefined : 'rounded-xl bg-panel p-4 sm:p-6'}
+      note={
+        undo ? (
+          <div className="flex flex-col gap-2">
+            <p id={hintId} data-slot="gate-undo-hint" className={cn(noteText, 'text-pretty break-words text-slate')}>
+              {t(undo.hint.key, undo.hint.values)}
+            </p>
+            {lost && (
+              <p id={offlineId} data-slot="gate-undo-offline" className={cn(noteText, 'text-pretty text-slate')}>
+                {t('gateIn.undo.offline')}
+              </p>
+            )}
+          </div>
+        ) : undefined
+      }
       primary={
-        <FieldPrimaryButton type="button" onClick={onNext} className={field ? undefined : 'w-auto'}>
-          {t('gateIn.result.next')}
-        </FieldPrimaryButton>
+        undo ? (
+          <FieldPrimaryButton
+            type="button"
+            data-slot="gate-undo"
+            pending={undo.pending}
+            aria-disabled={undo.blocked !== null || undefined}
+            aria-describedby={undo.blocked === 'offline' ? `${hintId} ${offlineId}` : hintId}
+            onClick={onUndo}
+            className={buttonClass}
+          >
+            {t(undo.labelKey)}
+          </FieldPrimaryButton>
+        ) : (
+          <FieldPrimaryButton
+            type="button"
+            data-slot="gate-in-next"
+            aria-disabled={nextCooling || undefined}
+            onClick={() => {
+              if (!nextCooling) onNext()
+            }}
+            className={buttonClass}
+          >
+            {t('gateIn.result.next')}
+          </FieldPrimaryButton>
+        )
       }
     >
+      {alert}
       <Banner
         ref={bannerRef}
         tabIndex={-1}
@@ -100,3 +159,5 @@ export function SuccessView({ result, field, onNext }: SuccessViewProps) {
     </FieldActions>
   )
 }
+
+const NEXT: G3Primary = { kind: 'next', cooling: false }

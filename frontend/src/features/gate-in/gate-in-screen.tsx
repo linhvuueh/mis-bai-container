@@ -3,7 +3,7 @@ import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import type { GateInStatusOut, TruckVisitOut } from '@/client'
+import { undoGateIn, type GateInStatusOut, type TruckVisitOut } from '@/client'
 import { Banner, BannerButton } from '@/components/ui/banner'
 import { Chip } from '@/components/ui/chip'
 import { ContainerNumberInput } from '@/components/ui/container-number-input'
@@ -19,6 +19,18 @@ import {
   writeGateInDraft,
   type GateInDraft,
 } from '@/features/gate-in/draft'
+import {
+  g3Dismissed,
+  g3Expired,
+  g3Failed,
+  g3Primary,
+  g3Sending,
+  g3Shown,
+  gateUndoAnnouncement,
+  nextStartsCooling,
+  reopenedDraft,
+  type G3UndoState,
+} from '@/features/gate-in/gate-in-undo'
 import {
   checkMismatch,
   heldBanner,
@@ -89,7 +101,7 @@ import { KIND_KEYS } from '@/features/gate-transactions/labels'
 import { AppShell } from '@/features/shell/app-shell'
 import { SCREENS, screenWidth } from '@/features/shell/screens'
 import { useFrame } from '@/features/shell/use-frame'
-import { useAction } from '@/lib/actions'
+import { isRetryable, useAction } from '@/lib/actions'
 import { useConnection } from '@/lib/connection'
 import { formatContainerNumber } from '@/lib/container-number'
 import { ErrorCode, toApiError } from '@/lib/errors'
@@ -98,6 +110,7 @@ import type { Me } from '@/lib/me'
 import { metaQuery } from '@/lib/meta'
 import { setPolledQueryData, usePolledQuery } from '@/lib/polled-query'
 import { loginTarget } from '@/lib/session'
+import { offerLive, offerRemaining, showsRetry, UNDO_COOLDOWN_MS } from '@/lib/undo-offer'
 import { cn } from '@/lib/utils'
 
 // G2 · Vào cổng (/vao-cong; FR-07, FR-10, NFR-11; story 5.4 phần B; EXPERIENCE.md G2, UJ-2, "Lỗi ở làn
@@ -150,6 +163,19 @@ import { cn } from '@/lib/utils'
 //   `banner-blocked` "Bị giữ · …" kèm "Cho xe chờ" (phía máy khách: lần thử HELD đã mở lúc xác nhận; về
 //   bước Mã lượt, dải info "Đã cho … chờ", danh sách "Xe đang chờ" tải lại) và "Mở container" (G5). Nút
 //   chính `aria-disabled` kèm lý do khi dải hiện; mở lại lượt rồi xác nhận là xác nhận lại.
+//
+// Hoàn tác "Xác nhận gate-in" (story 5.11 phần B; UX-DR36; luật thuần ở gate-in-undo.ts, phần chung với
+// cabin 4.11 ở src/lib/undo-offer.ts): G3 (`GateInResult`, gắn mới mỗi lần G3 hiện) giữ lời mời (mã lượt,
+// hạn = lúc G3 hiện + `gate_undo_seconds` của /api/meta; meta chưa về thì không có nút). Trong hạn, nút
+// "Hoàn tác" ở chỗ "Lượt xe tiếp theo" (1 giây đầu khóa; mất kết nối `aria-disabled` kèm dòng lý do; hết hạn
+// thì "Lượt xe tiếp theo" quay lại, khóa 1 giây). Hạn kiểm lại lúc bấm và khi trang hiện lại. Gửi
+// POST /api/truck-visits/{code}/undo qua `useAction` (Idempotency-Key). Được: về G2 bước Xác nhận của chính
+// lượt đó, không gọi `resetWizard` (nháp form và nháp ảnh giữ nguyên, chưa xác nhận), nhận lượt APPROVED từ
+// response, bỏ dữ liệu trạng thái gate-in cũ, câu `aria-live` "Đã hoàn tác gate-in lượt LX-…. Sửa và xác
+// nhận lại.", focus tiêu đề bước. Lỗi: dải `banner-blocked` ngay trên khối G3 kèm câu máy chủ và "Đóng";
+// máy chủ đã kết luận (409 UNDO_NOT_ALLOWED, 403 …) thì lời mời kết thúc, G3 giữ "Đã gate-in"; mạng/5xx có
+// "Thử lại" cùng key tới hết hạn (nút "Hoàn tác" lúc đó cũng gửi lại cùng key). Máy tính: cùng nút tại chỗ
+// (không toast) `[GIẢ ĐỊNH — cần người dùng xác nhận]`.
 //
 // Chỉ làm được ở làn IN (`laneAllowsScreen`): làn OUT hay chưa có làn mà mở /vao-cong bằng URL thì
 // chỉ thấy một `banner-warning` "Chọn làn IN để gate-in ở màn này." kèm "Đổi
@@ -228,6 +254,8 @@ function GateInWizard({ me }: { me: Me }) {
   const [handled, setHandled] = useState<GateInStatusOut | null>(null)
   /** Giờ xác nhận mà mốc hạn job "Đang dùng luật dự phòng…" đã tới (-1: không rõ giờ xác nhận). */
   const [fallbackDueFor, setFallbackDueFor] = useState<number | null>(null)
+  /** Câu `aria-live` sau khi hoàn tác gate-in (`seq` đổi để câu giống lần trước vẫn được đọc). */
+  const [undoNotice, setUndoNotice] = useState<{ text: string; seq: number } | null>(null)
 
   const mounted = useRef(true)
   const draftRef = useRef(draft)
@@ -240,6 +268,8 @@ function GateInWizard({ me }: { me: Me }) {
   const focusCheckBanner = useRef(false)
   const viewButtonRef = useRef<HTMLButtonElement>(null)
   const focusViewButton = useRef(false)
+  /** Vừa hoàn tác gate-in: focus tiêu đề bước Xác nhận sau lần render. */
+  const focusStepHeading = useRef(false)
   const lastStep = useRef(draft.step)
   useEffect(() => {
     draftRef.current = draft
@@ -310,7 +340,8 @@ function GateInWizard({ me }: { me: Me }) {
 
   // Mốc hạn job SINGLE (meta) kể từ lúc xác nhận: chữ chờ đổi sang "Đang dùng luật dự phòng…". Chưa có
   // meta thì không hẹn giờ; `stage = FALLBACK` của máy chủ vẫn đổi chữ.
-  const hintAfterMs = fallbackHintAfterMs(useQuery({ ...metaQuery, retry: true }).data?.job_deadline_single_seconds)
+  const meta = useQuery({ ...metaQuery, retry: true }).data
+  const hintAfterMs = fallbackHintAfterMs(meta?.job_deadline_single_seconds)
   useEffect(() => {
     if (!waiting || hintAfterMs === null) return
     const at = draft.confirmedAt
@@ -475,6 +506,12 @@ function GateInWizard({ me }: { me: Me }) {
     lastStep.current = draft.step
     stepHeadingRef.current?.focus()
   }, [draft.step])
+  // Vừa hoàn tác gate-in: bước không đổi (vẫn Xác nhận) nên effect trên không chạy; focus tiêu đề bước.
+  useEffect(() => {
+    if (!focusStepHeading.current || result !== null) return
+    focusStepHeading.current = false
+    stepHeadingRef.current?.focus()
+  })
   // "Lượt xe tiếp theo": focus ô mã lượt (sau focus tiêu đề ở trên).
   useEffect(() => {
     if (!focusCodeInput.current || result !== null || draft.step !== 0) return
@@ -676,6 +713,7 @@ function GateInWizard({ me }: { me: Me }) {
       return
     }
     setNoSlot(false)
+    setUndoNotice(null)
     if (confirm.retryable) {
       confirm.retry()
       return
@@ -729,6 +767,29 @@ function GateInWizard({ me }: { me: Me }) {
     setOverrideOpen(false)
     setOverrideText('')
     setHeldCode(null)
+    setUndoNotice(null)
+  }
+
+  /** Hoàn tác gate-in được (story 5.11 phần B): về G2 bước Xác nhận của chính lượt đó. Không gọi
+   *  `resetWizard`: nháp form và nháp ảnh giữ nguyên để GATE sửa rồi xác nhận lại. */
+  function reopenAfterUndo(reopened: TruckVisitOut, visitCode: string) {
+    queryClient.removeQueries({ queryKey: gateInKeys.status(visitCode) })
+    queryClient.setQueryData(gateInKeys.visit(visitCode), reopened)
+    confirm.reset()
+    // acceptVisit đọc nháp qua ref: đặt ngay bản chưa xác nhận.
+    draftRef.current = reopenedDraft(draftRef.current)
+    setDraft(reopenedDraft)
+    setResult(null)
+    setHandled(null)
+    setNoSlot(false)
+    setHeld(false)
+    setFallbackDueFor(null)
+    setServerErrors({})
+    // Nhận lượt APPROVED qua đường nhận lượt hiện có, giữ nháp (`restore`).
+    acceptVisit(reopened, true)
+    const sentence = gateUndoAnnouncement(visitCode)
+    setUndoNotice((previous) => ({ text: t(sentence.key, sentence.values), seq: (previous?.seq ?? 0) + 1 }))
+    focusStepHeading.current = true
   }
 
   function nextVisit() {
@@ -743,11 +804,27 @@ function GateInWizard({ me }: { me: Me }) {
   // file dịch, test đơn vị kiểm từng khóa.
   const translate = t as unknown as (key: string, options?: Record<string, string>) => string
   const frame = { inline: !field, className: field ? undefined : 'rounded-xl bg-panel p-4 sm:p-6' }
+  // Câu sau khi hoàn tác: cùng vị trí (con đầu của AppShell) ở G3 và G2, để vùng `aria-live` có sẵn trước khi
+  // câu vào.
+  const undoLive = (
+    <p aria-live="polite" data-slot="gate-undo-announcement" className="sr-only">
+      {undoNotice && <span key={undoNotice.seq}>{undoNotice.text}</span>}
+    </p>
+  )
 
   if (result) {
     return (
       <AppShell me={me} heading={heading} width={screenWidth('/vao-cong')}>
-        <SuccessView result={result} field={field} onNext={nextVisit} />
+        {undoLive}
+        <GateInResult
+          key={result.code}
+          result={result}
+          field={field}
+          lost={lost}
+          undoSeconds={meta?.gate_undo_seconds}
+          onNext={nextVisit}
+          onUndone={reopenAfterUndo}
+        />
       </AppShell>
     )
   }
@@ -1008,6 +1085,7 @@ function GateInWizard({ me }: { me: Me }) {
 
   return (
     <AppShell me={me} heading={heading} width={screenWidth('/vao-cong')}>
+      {undoLive}
       <FieldActions {...frame} note={note} primary={primary} exception={exception}>
         <StepIndicator
           steps={stepLabels}
@@ -1126,6 +1204,148 @@ function GateInWizard({ me }: { me: Me }) {
     }
     return errors
   }
+}
+
+interface GateInResultProps {
+  result: GateInStatusOut
+  field: boolean
+  lost: boolean
+  /** `gate_undo_seconds` của /api/meta; chưa về thì không có nút "Hoàn tác". */
+  undoSeconds: number | undefined
+  onNext: () => void
+  /** Máy chủ đã hoàn tác: lượt APPROVED trong response, mã lượt. */
+  onUndone: (visit: TruckVisitOut, code: string) => void
+}
+
+/** G3 kèm nút "Hoàn tác" (story 5.11 phần B). Gắn mới mỗi lần G3 hiện, nên lời mời tính từ lúc G3 hiện và
+ *  mất khi rời G3 ("Lượt xe tiếp theo", hoàn tác được). Chuyển trạng thái ở gate-in-undo.ts. */
+function GateInResult({ result, field, lost, undoSeconds, onNext, onUndone }: GateInResultProps) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const router = useRouter()
+  const [undo, setUndo] = useState<G3UndoState>(() => g3Shown(result, undoSeconds, Date.now()))
+  // 1 giây khóa ngay khi nút "Hoàn tác" hiện (chạm đúp "Xác nhận gate-in" không hoàn tác nhầm).
+  const [undoCooling, setUndoCooling] = useState(() => undo.offer !== null)
+  const [nextCooling, setNextCooling] = useState(false)
+
+  const action = useAction((code: string, options) => undoGateIn({ path: { code }, ...options }), {
+    // Mất kết nối: không gửi, không xếp hàng.
+    locked: lost,
+    onSuccess: (visit, code) => onUndone(visit, code),
+    onError: (error, code) => {
+      if (error.status === 401) void navigate(loginTarget(router.state.location))
+      setUndo((state) => g3Failed(state, error, isRetryable(error), code))
+    },
+  })
+  const pending = action.pending
+  const offer = undo.offer
+
+  // Hết hạn: bỏ lời mời đúng lúc đó (đang gửi thì chờ máy chủ trả lời).
+  useEffect(() => {
+    if (offer === null || pending) return
+    const timer = window.setTimeout(
+      () => setUndo((state) => (state.offer === offer ? { ...state, offer: null } : state)),
+      offerRemaining(offer, Date.now()),
+    )
+    return () => window.clearTimeout(timer)
+  }, [offer, pending])
+  // Hẹn giờ có thể bị trình duyệt hoãn (máy khóa, tab nền): trang hiện lại hay có focus lại thì xét hạn ngay.
+  useEffect(() => {
+    if (offer === null || pending) return
+    const check = () => setUndo((state) => g3Expired(state, Date.now()))
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') check()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', check)
+    window.addEventListener('pageshow', check)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', check)
+      window.removeEventListener('pageshow', check)
+    }
+  }, [offer, pending])
+  useEffect(() => {
+    if (!undoCooling) return
+    const timer = window.setTimeout(() => setUndoCooling(false), UNDO_COOLDOWN_MS)
+    return () => window.clearTimeout(timer)
+  }, [undoCooling])
+  useEffect(() => {
+    if (!nextCooling) return
+    const timer = window.setTimeout(() => setNextCooling(false), UNDO_COOLDOWN_MS)
+    return () => window.clearTimeout(timer)
+  }, [nextCooling])
+
+  const primary = g3Primary(undo, { sending: pending, offline: lost, cooling: undoCooling, nextCooling })
+  // "Lượt xe tiếp theo" vừa quay lại chỗ nút "Hoàn tác": khóa 1 giây (điều chỉnh ngay lúc render).
+  const [shownKind, setShownKind] = useState(primary.kind)
+  if (shownKind !== primary.kind) {
+    setShownKind(primary.kind)
+    if (nextStartsCooling(shownKind, primary.kind)) setNextCooling(true)
+  }
+  // "Thử lại" của dải: lần lỗi mạng/5xx khi nút "Hoàn tác" còn hiện. (Component gắn theo một lượt, nên lần gửi
+  // lỗi đang giữ luôn là của lời mời này.)
+  const failure = undo.failure
+  const canRetry = showsRetry(failure, primary.kind === 'undo')
+
+  /** Quá hạn (hẹn giờ chưa kịp chạy): bỏ lời mời, trả false (không gửi). */
+  function stillLive(): boolean {
+    const now = Date.now()
+    if (offerLive(offer, now)) return true
+    setUndo((state) => g3Expired(state, now))
+    return false
+  }
+
+  function pressUndo() {
+    if (lost || offer === null || pending || primary.kind !== 'undo' || primary.button.blocked !== null) return
+    if (!stillLive()) return
+    // Lần trước lỗi mạng/5xx (kể cả khi dải đã "Đóng"): gửi lại cùng key, để lần trước nếu đã tới máy chủ thì
+    // nhận lại đúng phản hồi đó chứ không bị 409.
+    if (action.retryable) {
+      action.retry()
+      return
+    }
+    setUndo(g3Sending)
+    action.run(offer.code)
+  }
+
+  function retryUndo() {
+    if (lost || pending || !canRetry || !action.retryable) return
+    if (!stillLive()) return
+    action.retry()
+  }
+
+  const alert = failure ? (
+    <Banner
+      variant="blocked"
+      data-slot="gate-undo-error"
+      title={t('gateIn.undo.failed', { code: failure.code })}
+      actions={
+        <>
+          {canRetry && (
+            <BannerButton
+              className="h-12"
+              data-slot="gate-undo-retry"
+              aria-disabled={lost || pending || undefined}
+              aria-busy={pending || undefined}
+              onClick={retryUndo}
+            >
+              {pending ? t('gateIn.undo.retrying') : t('gateIn.undo.retry')}
+            </BannerButton>
+          )}
+          <BannerButton className="h-12" data-slot="gate-undo-dismiss" onClick={() => setUndo(g3Dismissed)}>
+            {t('gateIn.undo.dismiss')}
+          </BannerButton>
+        </>
+      }
+    >
+      {failure.message}
+    </Banner>
+  ) : undefined
+
+  return (
+    <SuccessView result={result} field={field} onNext={onNext} primary={primary} onUndo={pressUndo} lost={lost} alert={alert} />
+  )
 }
 
 /** Lý do nút chính chưa đi tiếp được, ngay trên nút (nối `aria-describedby`). */

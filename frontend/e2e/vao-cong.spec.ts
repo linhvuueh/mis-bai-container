@@ -1,7 +1,17 @@
 import { randomInt, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 
-import { expect, test, type Browser, type BrowserContext, type FileChooser, type Page, type Request, type Route } from '@playwright/test'
+import {
+  expect,
+  test,
+  type Browser,
+  type BrowserContext,
+  type FileChooser,
+  type Locator,
+  type Page,
+  type Request,
+  type Route,
+} from '@playwright/test'
 
 import type { GateInStatusOut, GatePhotoOut, GatePlateCheckIn, GatePlateCheckOut, LaneAttemptOut, TruckVisitOut } from '../src/client/types.gen.ts'
 import { containerCheckDigit } from '../src/lib/container-number.ts'
@@ -88,6 +98,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       pickupNoRtg: string
     }
     held: { title: string; wait: string; openContainer: string; blocked: string }
+    undo: Record<'action' | 'undoing' | 'hint' | 'offline' | 'done' | 'failed' | 'retry' | 'retrying' | 'dismiss', string>
   }
 }
 const gi = common.gateIn
@@ -625,13 +636,21 @@ test('luồng thật: hạ hàng xuất đã duyệt, GATE làn IN nhập mã, �
   await expect(page.locator('[data-slot=block-bay]')).toHaveText(/^\S+ – bay \d+$/)
   await expect(page.locator('[data-slot=source-chip]')).toHaveText(gi.result.source.FALLBACK)
   await expect(page.locator('[data-slot=fallback-used]')).toHaveText(gi.result.fallbackUsed)
-  await expect(button(page, gi.result.next)).toBeVisible()
+  // Story 5.11 phần B: "Hoàn tác" chiếm chỗ nút chính `gate_undo_seconds` giây (đọc từ /api/meta), rồi "Lượt xe
+  // tiếp theo" (khóa 1 giây).
+  const meta = (await (await page.request.get('/api/meta')).json()) as { gate_undo_seconds: number }
+  const undoWindowMs = meta.gate_undo_seconds * 1_000 + COOLDOWN_MS + 5_000
+  await expect(button(page, gi.undo.action)).toBeVisible()
+  await expect(button(page, gi.result.next)).toBeVisible({ timeout: undoWindowMs })
 
   // Tải lại trang: nháp đã xác nhận nên vẫn ở G3, không quay về bước giữa chừng.
   await page.reload()
   await expect(success(page)).toBeVisible()
 
-  // "Lượt xe tiếp theo": về bước 1, ô mã lượt trống và nhận focus.
+  // "Lượt xe tiếp theo" (sau lời mời hoàn tác tính lại từ lúc G3 hiện lại): về bước 1, ô mã lượt trống và
+  // nhận focus.
+  await expect(button(page, gi.result.next)).toBeVisible({ timeout: undoWindowMs })
+  await expect(button(page, gi.result.next)).not.toHaveAttribute('aria-disabled', 'true')
   await button(page, gi.result.next).click()
   await expect(stepHeading(page)).toHaveText(position(1))
   await expect(codeInput(page)).toHaveValue('')
@@ -1686,5 +1705,298 @@ test('lấy hàng: đang có dải "Bị giữ", về bước 1 tra lại lượ
 
   await expect(held).toHaveCount(0)
   await expect(confirmButton(page)).not.toHaveAttribute('aria-disabled')
+  await context.close()
+})
+
+// ---------------------------------------------------------------------------------------
+// Story 5.11 phần B: "Hoàn tác" ở G3 (API giả; POST /api/truck-visits/{code}/undo giả; /api/meta thật với
+// `gate_undo_seconds` cố định 5; giờ trôi bằng `page.clock`). Viết, chưa chạy (e2e dồn cuối đợt).
+// ---------------------------------------------------------------------------------------
+
+const UNDO_SECONDS = 5
+const COOLDOWN_MS = 1_000
+const UUID = /^[0-9a-f-]{36}$/
+const UNDO_REFUSED = { code: 'UNDO_NOT_ALLOWED', message: 'Lệnh cổng đã bắt đầu, không hoàn tác được.', fields: {} }
+
+const undoButton = (page: Page) => page.locator('[data-slot=gate-undo]')
+const undoHint = (page: Page) => page.locator('[data-slot=gate-undo-hint]')
+const undoError = (page: Page) => page.locator('[data-slot=gate-undo-error]')
+const nextButton = (page: Page) => page.locator('[data-slot=gate-in-next]')
+const undoAnnouncement = (page: Page) => page.locator('[data-slot=gate-undo-announcement]')
+
+async function box(locator: Locator) {
+  const value = await locator.boundingBox()
+  expect(value, 'phần tử có khung').not.toBeNull()
+  return value!
+}
+
+interface UndoMock {
+  /** Các lần POST …/undo. */
+  calls: Request[]
+  /** Trả lời POST …/undo (theo thứ tự lần gọi, bắt đầu từ 0); mặc định 200 lượt APPROVED. */
+  onUndo: (route: Route, call: number) => Promise<void>
+}
+
+/** Mở G2 với API giả và đồng hồ giả, đi hết 4 bước, dừng đồng hồ rồi bấm "Xác nhận gate-in": lần xác nhận
+ *  đầu trả PLACED (G3 ngay), lần sau trả đang chờ. `before`: khung nút "Xác nhận gate-in". */
+async function openG3(browser: Browser, onUndo?: UndoMock['onUndo'], viewport = PHONE) {
+  // Máy tính (≥ 1024px): ô chọn file không có `capture`, nút "Chọn ảnh".
+  const desktop = viewport.width >= 1024
+  const opened = await openAs(browser, 'GATE', { viewport, camera: desktop ? 'computer' : 'available' })
+  const { page } = opened
+  await page.clock.install()
+  const mock = await mockGate(page, {
+    onConfirm: (route, call) => route.fulfill({ json: call === 0 ? PLACED_MIP : statusJson({}) }),
+    status: () => statusJson({}),
+  })
+  const undo: UndoMock = { calls: [], onUndo: onUndo ?? ((route) => route.fulfill({ json: truckVisitJson() })) }
+  // Đăng ký sau mockGate: route này thắng route /api/meta của mockGate.
+  await page.route(
+    (url) => url.pathname === '/api/meta',
+    async (route) => {
+      try {
+        const response = await route.fetch()
+        const json = (await response.json()) as Record<string, unknown>
+        await route.fulfill({ response, json: { ...json, gate_undo_seconds: UNDO_SECONDS } })
+      } catch {
+        // Yêu cầu đã bị hủy.
+      }
+    },
+  )
+  await page.route(
+    (url) => url.pathname === `/api/truck-visits/${MOCK_CODE}/undo`,
+    (route) => {
+      undo.calls.push(route.request())
+      return undo.onUndo(route, undo.calls.length - 1)
+    },
+  )
+  await page.goto('/vao-cong')
+  await lookUp(page, MOCK_CODE)
+  await check(page, { container: MOCK_CONTAINER, seal: MOCK_SEAL })
+  if (desktop) {
+    await chooseThrough(page, photosText.file.choose)
+    await expect(photoImages(page)).toHaveCount(1)
+    await button(page, gi.photos.continue).click()
+    await expect(stepHeading(page)).toHaveText(position(4))
+  } else {
+    await toConfirm(page)
+  }
+  const before = await box(confirmButton(page))
+  const now = await page.evaluate<number>('Date.now()')
+  await page.clock.pauseAt(new Date(now + 1000))
+  await confirmButton(page).click()
+  await expect(success(page)).toBeVisible()
+  return { ...opened, mock, undo, before }
+}
+
+test('hoàn tác: G3 vừa hiện thì "Hoàn tác" ở đúng chỗ nút chính, cùng kích thước, phụ đề "Hoàn tác xác nhận gate-in lượt LX-990001", khóa 1 giây đầu; 5 giây thì mất, "Lượt xe tiếp theo" quay lại và khóa 1 giây', async ({
+  browser,
+}) => {
+  const { context, page, undo, before } = await openG3(browser)
+  const hint = fill(gi.undo.hint, { code: MOCK_CODE })
+  await expect(undoButton(page)).toHaveText(gi.undo.action)
+  await expect(nextButton(page)).toHaveCount(0)
+  await expect(undoHint(page)).toHaveText(hint)
+  await expect(undoButton(page)).toHaveAccessibleDescription(hint)
+  const shown = await box(undoButton(page))
+  expect([shown.width, shown.height]).toEqual([before.width, before.height])
+  // G3 vẫn như cũ: dải "Đã gate-in" nhận focus.
+  await expect(success(page)).toBeFocused()
+
+  // 1 giây đầu: chạm đúp "Xác nhận gate-in" không hoàn tác nhầm.
+  await expect(undoButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await undoButton(page).click({ force: true })
+  await page.clock.runFor(COOLDOWN_MS)
+  await expect(undoButton(page)).not.toHaveAttribute('aria-disabled')
+
+  await page.clock.runFor(UNDO_SECONDS * 1_000 - COOLDOWN_MS - 100)
+  await expect(undoButton(page)).toBeVisible()
+  await page.clock.runFor(200)
+  await expect(undoButton(page)).toHaveCount(0)
+  await expect(undoHint(page)).toHaveCount(0)
+  await expect(nextButton(page)).toHaveText(gi.result.next)
+  await expect(nextButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await page.clock.runFor(COOLDOWN_MS)
+  await expect(nextButton(page)).not.toHaveAttribute('aria-disabled')
+  expect(undo.calls).toHaveLength(0)
+  await context.close()
+})
+
+test('hoàn tác đạt (200): "Đang hoàn tác…" aria-busy, một POST kèm Idempotency-Key; về G2 bước Xác nhận của lượt, ô đã nhập và ảnh còn nguyên, câu aria-live; "Xác nhận gate-in" lại thì chờ gợi ý ô như lần đầu', async ({
+  browser,
+}) => {
+  let release = () => {}
+  const answered = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const { context, page, mock, undo } = await openG3(browser, async (route) => {
+    await answered
+    await route.fulfill({ json: truckVisitJson() })
+  })
+  await page.clock.runFor(COOLDOWN_MS)
+  const shown = await box(undoButton(page))
+  await undoButton(page).click()
+  await expect(undoButton(page)).toHaveText(gi.undo.undoing)
+  await expect(undoButton(page)).toHaveAttribute('aria-busy', 'true')
+  const during = await box(undoButton(page))
+  expect([during.width, during.height]).toEqual([shown.width, shown.height])
+  // Chạm lần hai khi đang gửi: không gửi.
+  await undoButton(page).click({ force: true })
+  release()
+
+  await expect(stepHeading(page)).toHaveText(position(4))
+  await expect(stepHeading(page)).toBeFocused()
+  await expect(success(page)).toHaveCount(0)
+  await expect(undoAnnouncement(page)).toHaveText(fill(gi.undo.done, { code: MOCK_CODE }))
+  expect(undo.calls).toHaveLength(1)
+  expect(undo.calls[0].method()).toBe('POST')
+  expect(undo.calls[0].headers()['idempotency-key']).toMatch(UUID)
+
+  const summary = page.locator('[data-slot=summary]')
+  await expect(summary).toContainText(MOCK_CODE)
+  await expect(summary).toContainText('TCXU 075954 3')
+  await expect(summary).toContainText('VN 88412')
+  await expect(summary).toContainText(TRUCK_PLATE)
+  await expect(summary).toContainText('Nguyễn Quang Minh')
+  await expect(summary).toContainText(fill(gi.confirm.photoCount, { count: 1 }))
+  await expect(confirmButton(page)).toHaveText(gi.confirm.submit)
+  await expect(confirmButton(page)).not.toHaveAttribute('aria-disabled')
+
+  // Xác nhận lại: lần gửi mới (key mới), cùng ảnh; chờ gợi ý ô như lần đầu.
+  await confirmButton(page).click()
+  await expect(confirmButton(page)).toContainText(gi.waiting.confirming)
+  await expect.poll(() => mock.confirms.length).toBe(2)
+  const [first, second] = mock.confirms
+  expect(second.headers()['idempotency-key']).not.toBe(first.headers()['idempotency-key'])
+  expect(second.postDataJSON()).toEqual(first.postDataJSON())
+  await context.close()
+})
+
+test('bị từ chối (409 UNDO_NOT_ALLOWED): dải role=alert với câu máy chủ ngay trên khối G3, G3 vẫn "Đã gate-in", nút chính "Lượt xe tiếp theo" (khóa 1 giây); "Lượt xe tiếp theo" bỏ dải', async ({
+  browser,
+}) => {
+  const { context, page, undo } = await openG3(browser, (route) => route.fulfill({ status: 409, json: UNDO_REFUSED }))
+  await page.clock.runFor(COOLDOWN_MS)
+  await undoButton(page).click()
+
+  await expect(undoError(page)).toHaveAttribute('role', 'alert')
+  await expect(undoError(page)).toContainText(fill(gi.undo.failed, { code: MOCK_CODE }))
+  await expect(undoError(page)).toContainText(UNDO_REFUSED.message)
+  await expect(undoError(page).getByRole('button', { name: gi.undo.retry, exact: true })).toHaveCount(0)
+  await expect(success(page)).toContainText(fill(gi.result.title, { code: MOCK_CODE }))
+  // Dải đứng ngay trên khối G3.
+  expect((await box(undoError(page))).y).toBeLessThan((await box(success(page))).y)
+  await expect(undoButton(page)).toHaveCount(0)
+  await expect(nextButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await page.clock.runFor(COOLDOWN_MS)
+  await expect(nextButton(page)).not.toHaveAttribute('aria-disabled')
+  expect(undo.calls).toHaveLength(1)
+
+  await nextButton(page).click()
+  await expect(undoError(page)).toHaveCount(0)
+  await expect(stepHeading(page)).toHaveText(position(1))
+  await expect(codeInput(page)).toHaveValue('')
+  await context.close()
+})
+
+test('bị từ chối (409) rồi bấm "Đóng": dải mất, G3 giữ nguyên', async ({ browser }) => {
+  const { context, page } = await openG3(browser, (route) => route.fulfill({ status: 409, json: UNDO_REFUSED }))
+  await page.clock.runFor(COOLDOWN_MS)
+  await undoButton(page).click()
+  await undoError(page).getByRole('button', { name: gi.undo.dismiss, exact: true }).click()
+  await expect(undoError(page)).toHaveCount(0)
+  await expect(success(page)).toBeVisible()
+  await context.close()
+})
+
+test('lỗi mạng: dải kèm "Thử lại"; bấm lại "Hoàn tác" và "Thử lại" đều gửi cùng Idempotency-Key; được thì về G2', async ({
+  browser,
+}) => {
+  const { context, page, undo } = await openG3(browser, (route, call) =>
+    call < 2 ? route.abort('failed') : route.fulfill({ json: truckVisitJson() }),
+  )
+  await page.clock.runFor(COOLDOWN_MS)
+  await undoButton(page).click()
+  await expect(undoError(page)).toContainText(fill(gi.undo.failed, { code: MOCK_CODE }))
+  await expect(undoButton(page)).toHaveText(gi.undo.action)
+  // Bấm chính nút "Hoàn tác": gửi lại cùng key.
+  await undoButton(page).click()
+  await expect.poll(() => undo.calls.length).toBe(2)
+  await expect(undoButton(page)).toHaveText(gi.undo.action)
+  await undoError(page).getByRole('button', { name: gi.undo.retry, exact: true }).click()
+
+  await expect(stepHeading(page)).toHaveText(position(4))
+  await expect(undoError(page)).toHaveCount(0)
+  expect(undo.calls).toHaveLength(3)
+  const keys = undo.calls.map((request) => request.headers()['idempotency-key'])
+  expect(keys[0]).toMatch(UUID)
+  expect(new Set(keys).size).toBe(1)
+  await context.close()
+})
+
+test('mất kết nối: nút "Hoàn tác" aria-disabled kèm dòng "Mất kết nối, chưa gửi được.", chạm không gửi', async ({ browser }) => {
+  const { context, page, undo } = await openG3(browser)
+  await page.clock.runFor(COOLDOWN_MS)
+  await context.setOffline(true)
+  await expect(undoButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(page.locator('[data-slot=gate-undo-offline]')).toHaveText(gi.undo.offline)
+  await expect(undoButton(page)).toHaveAccessibleDescription(`${fill(gi.undo.hint, { code: MOCK_CODE })} ${gi.undo.offline}`)
+  await undoButton(page).click({ force: true })
+  await page.waitForTimeout(300)
+  expect(undo.calls).toHaveLength(0)
+  await context.setOffline(false)
+  await context.close()
+})
+
+test('hết hạn khi trang ẩn: giờ đã quá hạn mà hẹn giờ chưa chạy, trang có focus lại thì "Hoàn tác" mất, "Lượt xe tiếp theo" quay lại', async ({
+  browser,
+}) => {
+  const { context, page, undo } = await openG3(browser)
+  const now = await page.evaluate<number>('Date.now()')
+  // Đổi giờ mà không chạy hẹn giờ (như máy khóa màn hình).
+  await page.clock.setSystemTime(new Date(now + 60_000))
+  await expect(undoButton(page)).toBeVisible()
+  await page.evaluate("window.dispatchEvent(new Event('focus'))")
+  await expect(undoButton(page)).toHaveCount(0)
+  await expect(nextButton(page)).toHaveText(gi.result.next)
+  expect(undo.calls).toHaveLength(0)
+  await context.close()
+})
+
+test('hết hạn mà hẹn giờ chưa chạy: bấm "Hoàn tác" không gửi, "Lượt xe tiếp theo" quay lại', async ({ browser }) => {
+  const { context, page, undo } = await openG3(browser)
+  await page.clock.runFor(COOLDOWN_MS)
+  const now = await page.evaluate<number>('Date.now()')
+  await page.clock.setSystemTime(new Date(now + 60_000))
+  await undoButton(page).click()
+  await expect(undoButton(page)).toHaveCount(0)
+  await expect(nextButton(page)).toBeVisible()
+  expect(undo.calls).toHaveLength(0)
+  await context.close()
+})
+
+for (const viewport of FIELD_SIZES) {
+  test(`hoàn tác ${viewport.width}×${viewport.height}: nút "Hoàn tác" không tràn, cùng kích thước nút chính, không cuộn ngang`, async ({
+    browser,
+  }) => {
+    const { context, page, before } = await openG3(browser, undefined, viewport)
+    await expect(undoButton(page)).toBeVisible()
+    await undoButton(page).scrollIntoViewIfNeeded()
+    await expect(undoButton(page)).toBeInViewport()
+    const shown = await box(undoButton(page))
+    expect([shown.width, shown.height]).toEqual([before.width, before.height])
+    expect(await horizontalOverflow(page)).toBe(0)
+    await context.close()
+  })
+}
+
+test('hoàn tác máy tính 1440×900: "Hoàn tác" trong hàng nút của trang, cùng chiều cao nút chính, không cuộn ngang', async ({
+  browser,
+}) => {
+  const { context, page, before } = await openG3(browser, undefined, DESKTOP)
+  await expect(undoButton(page)).toHaveText(gi.undo.action)
+  await expect(undoHint(page)).toHaveText(fill(gi.undo.hint, { code: MOCK_CODE }))
+  expect((await box(undoButton(page))).height).toBe(before.height)
+  expect(await horizontalOverflow(page)).toBe(0)
   await context.close()
 })

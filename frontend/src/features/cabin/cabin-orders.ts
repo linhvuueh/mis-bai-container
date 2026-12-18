@@ -6,6 +6,7 @@ import type {
   CabinOrdersOut,
   OrderStatus,
 } from '../../client/types.gen.ts'
+import { UNDO_COOLDOWN_MS } from '../../lib/undo-offer.ts'
 import { routeParts, statusChip, type QueueStatusChip } from '../work-orders/queue.ts'
 
 // Luật thuần của R1 · Cabin RTG, phần lệnh (story 4.5 phần B; FR-13, FR-14, UX-DR6, UX-DR19): nút chính
@@ -106,8 +107,9 @@ export function startsCooldown(result: Pick<CabinActionOut, 'outcome'>): boolean
   return result.outcome === 'STARTED' || result.outcome === 'DONE'
 }
 
-/** Thời gian khóa nút sau khi trạng thái lệnh đổi `[GIẢ ĐỊNH]` (EXPERIENCE.md "Nút hiện trường"). */
-export const COOLDOWN_MS = 1_000
+/** Thời gian khóa nút sau khi trạng thái lệnh đổi `[GIẢ ĐỊNH]` (EXPERIENCE.md "Nút hiện trường"). Một định
+ *  nghĩa chung với khóa của nút "Hoàn tác" (src/lib/undo-offer.ts). */
+export const COOLDOWN_MS = UNDO_COOLDOWN_MS
 
 // ---------------------------------------------------------------------------------------
 // Câu thông báo

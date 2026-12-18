@@ -543,6 +543,17 @@
       },
       "fallbackUsed": "Đã dùng luật dự phòng",
       "next": "Lượt xe tiếp theo"
+    },
+    "undo": {
+      "action": "Hoàn tác",
+      "undoing": "Đang hoàn tác…",
+      "hint": "Hoàn tác xác nhận gate-in lượt {{code}}",
+      "offline": "Mất kết nối, chưa gửi được.",
+      "done": "Đã hoàn tác gate-in lượt {{code}}. Sửa và xác nhận lại.",
+      "failed": "Chưa hoàn tác được gate-in lượt {{code}}",
+      "retry": "Thử lại",
+      "retrying": "Đang thử lại…",
+      "dismiss": "Đóng"
     }
   },
   "gateOut": {
