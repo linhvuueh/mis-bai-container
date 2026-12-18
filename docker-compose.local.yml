@@ -132,7 +132,7 @@ services:
   # Test e2e Playwright, chỉ chạy khi gọi: dc run --rm e2e (cần stack đang chạy).
   # Dùng chung mạng với `frontend` để gọi http://localhost:5173 (Host `localhost`).
   e2e:
-    image: mcr.microsoft.com/playwright:v1.65.1-noble
+    image: mcr.microsoft.com/playwright:v1.66.1-noble
     profiles: ['e2e']
     network_mode: 'service:frontend'
     depends_on:
