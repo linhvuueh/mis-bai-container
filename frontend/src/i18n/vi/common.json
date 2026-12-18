@@ -2841,6 +2841,14 @@
       "acked": "Đã xem ô đích mới {{slot}}.",
       "blocked": "Bấm \"Đã xem\" trước khi hoàn thành.",
       "announce": "Ô đích {{code}} đổi: {{from}} → {{to}}."
+    },
+    "undo": {
+      "action": "Hoàn tác",
+      "undoing": "Đang hoàn tác…",
+      "hint": "Hoàn tác Hoàn thành lệnh {{code}}",
+      "done": "Đã hoàn tác lệnh {{code}}. Lệnh quay lại Đang làm.",
+      "failed": "Chưa hoàn tác được lệnh {{code}}",
+      "dismiss": "Đóng"
     }
   },
   "queue": {

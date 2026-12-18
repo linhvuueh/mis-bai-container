@@ -76,6 +76,13 @@ import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK, RTG_SHIFT_LOCK } 
 // được phục vụ khi chuỗi xong ("Đã đảo 2/2 · container ở tier trên cùng"), lệnh thường không có dòng đảo; khung
 // 320 có lệnh đảo.
 //
+// I/O Matrix story 4.11 phần B (giả, không ghi CSDL; POST /api/work-orders/{id}/undo giả, `mock.onUndo`;
+// /api/meta thật với `cabin_undo_seconds` cố định 5): sau "Hoàn thành" nút "Hoàn tác" chiếm chỗ nút chính 5
+// giây (khóa 1 giây đầu), rồi "Bắt đầu" lệnh kế (khóa 1 giây); hết lệnh thì nút ở dưới khối "chưa có lệnh";
+// hoàn tác đạt (câu polite, lệnh quay lại Đang làm ở thẻ hiện tại, nút "Hoàn thành"); 409 UNDO_NOT_ALLOWED
+// (dải lý do còn qua lần poll, mất khi "Đóng"); lỗi mạng ("Thử lại" cùng key); mất kết nối (aria-disabled kèm
+// dòng lý do, không gửi); khung 320, 360×800, 390×844, xoay ngang. Giờ trôi bằng `page.clock`.
+//
 // Mỗi vai trò đăng nhập một lần mỗi worker (`sessionOf`). Chữ giao diện đọc từ file dịch.
 
 const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
@@ -140,6 +147,7 @@ const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', imp
       blocked: string
       announce: string
     }
+    undo: Record<'action' | 'undoing' | 'hint' | 'done' | 'failed' | 'dismiss', string>
   }
   loadError: { retry: string }
   shell: { mainNav: string; screens: { cabin: string }; fieldMenu: { open: string } }
@@ -236,6 +244,9 @@ const offlineNote = (page: Page) => page.locator('[data-slot=cabin-offline]')
 const mainBanners = (page: Page) => page.getByRole('main').locator('[data-slot=banner]')
 const liveBanner = (page: Page) => page.getByRole('main').locator('[data-slot=banner][data-live=new-orders]')
 const newChip = (scope: Locator) => scope.locator('[data-slot=new-chip]')
+const undoButton = (page: Page) => page.locator('[data-slot=cabin-undo]')
+const undoHint = (page: Page) => page.locator('[data-slot=cabin-undo-hint]')
+const undoError = (page: Page) => page.getByRole('main').locator('[data-slot=banner][data-undo=error]')
 
 // ---------------------------------------------------------------------------------------
 // Dữ liệu giả, cùng dạng CabinOrdersOut, CabinActionOut
@@ -252,6 +263,8 @@ const STATUS_LABELS: Record<OrderStatus, string> = {
 }
 const MOCK_RTG_ID = 990507
 const MOCK_RTG = 'RTG-07'
+/** `cabin_undo_seconds` của /api/meta trong các test giả (mặc định của máy chủ). */
+const UNDO_SECONDS = 5
 
 function slotJson(code: string) {
   const [block_code, bay, row, tier] = code.split('-')
@@ -368,7 +381,7 @@ function shiftJson(rtgStatus: MeShiftOut['rtg_status'] = 'ACTIVE'): MeShiftOut {
 }
 
 interface ActionCall {
-  kind: 'start' | 'complete' | 'incident' | 'ack'
+  kind: 'start' | 'complete' | 'incident' | 'ack' | 'undo'
   id: number
   key: string
   body: unknown
@@ -400,6 +413,8 @@ interface CabinMock {
   onIncident?: ActionHandler
   /** POST /api/work-orders/{id}/ack-target ("Đã xem", story 4.8 phần C). */
   onAck?: ActionHandler
+  /** POST /api/work-orders/{id}/undo ("Hoàn tác", story 4.11 phần B). */
+  onUndo?: ActionHandler
 }
 
 /** GET /api/me (thật, thay `shift`), GET /api/cabin/orders và POST start/complete/incident/ack-target giả. */
@@ -426,6 +441,19 @@ async function mockCabin(page: Page, data: CabinOrdersOut, shift: MeShiftOut | n
       }
     },
   )
+  // GET /api/meta thật, cố định `cabin_undo_seconds` (story 4.11 phần B) để test không phụ thuộc cấu hình.
+  await page.route(
+    (url) => url.pathname === '/api/meta',
+    async (route) => {
+      try {
+        const response = await route.fetch()
+        const json = (await response.json()) as Record<string, unknown>
+        await route.fulfill({ response, json: { ...json, cabin_undo_seconds: UNDO_SECONDS } })
+      } catch {
+        // Yêu cầu đã bị hủy.
+      }
+    },
+  )
   await page.route(
     (url) => url.pathname === '/api/cabin/orders',
     async (route) => {
@@ -447,7 +475,7 @@ async function mockCabin(page: Page, data: CabinOrdersOut, shift: MeShiftOut | n
     },
   )
   await page.route(
-    (url) => /^\/api\/work-orders\/\d+\/(start|complete|incident|ack-target)$/.test(url.pathname),
+    (url) => /^\/api\/work-orders\/\d+\/(start|complete|incident|ack-target|undo)$/.test(url.pathname),
     async (route) => {
       const request = route.request()
       const [, , , id, kind] = new URL(request.url()).pathname.split('/')
@@ -455,13 +483,17 @@ async function mockCabin(page: Page, data: CabinOrdersOut, shift: MeShiftOut | n
         kind: (kind === 'ack-target' ? 'ack' : kind) as ActionCall['kind'],
         id: Number(id),
         key: request.headers()['idempotency-key'] ?? '',
-        body: request.postDataJSON(),
+        body: request.postData() ? request.postDataJSON() : null,
       }
       mock.calls.push(call)
       if (mock.offline) return route.abort('internetdisconnected').catch(() => {})
-      const handler = { start: mock.onStart, complete: mock.onComplete, incident: mock.onIncident, ack: mock.onAck }[
-        call.kind
-      ]
+      const handler = {
+        start: mock.onStart,
+        complete: mock.onComplete,
+        incident: mock.onIncident,
+        ack: mock.onAck,
+        undo: mock.onUndo,
+      }[call.kind]
       if (handler) return handler(route, call)
       return route.abort()
     },
@@ -747,7 +779,9 @@ test('đang gửi "Hoàn thành": "Đang hoàn thành…", aria-busy, giữ kíc
   await expect(liveRegion(page)).toHaveText(fill(cab.announce.done, { code: 'L-0931' }))
   await expect(card(page)).toHaveAttribute('data-order-id', '932')
   await expect(previews(page)).toHaveCount(2)
-  await expect(primary(page)).toHaveText(cab.action.start)
+  // Story 4.11 phần B: "Hoàn tác" chiếm chỗ nút chính trong `cabin_undo_seconds` giây, rồi tới "Bắt đầu".
+  await expect(undoButton(page)).toHaveText(cab.undo.action)
+  await expect(primary(page)).toHaveText(cab.action.start, { timeout: 15_000 })
   await expect(primary(page)).not.toHaveAttribute('aria-busy')
   expect(mock.calls).toEqual([
     { kind: 'complete', id: 931, key: expect.stringMatching(UUID), body: { target_version: 1, rtg_id: MOCK_RTG_ID } },
@@ -3387,4 +3421,266 @@ async function clearAssignments(context: BrowserContext, userId: number) {
     })
     expect([204, 404], `bỏ gán ${item.id}: ${await response.text()}`).toContain(response.status())
   }
+}
+
+// ---------------------------------------------------------------------------------------
+// Story 4.11 phần B: nút "Hoàn tác" (giả, không ghi CSDL)
+// ---------------------------------------------------------------------------------------
+
+/** Phản hồi 200 của POST …/undo: lệnh quay lại Đang làm. */
+function undoJson(of: CabinOrderOut): { order: WorkOrderOut } {
+  return {
+    order: {
+      id: of.id,
+      code: of.code,
+      kind: of.kind,
+      container: of.container,
+      rtg_code: MOCK_RTG,
+      status: 'IN_PROGRESS',
+      target: of.target,
+      target_source: of.target_source,
+      version: of.version + 2,
+      target_change: null,
+    },
+  }
+}
+
+/** Mở cabin với lệnh Đang làm L-0931 (và lệnh kế `next`), đồng hồ giả dừng; bấm "Hoàn thành" (200 DONE). */
+async function completeFirst(browser: Browser, next: CabinOrderOut[], viewport = PHONE) {
+  const current = orderJson(931, 'IN_PROGRESS', { started_by_me: true })
+  const opened = await openCabin(browser, ordersJson(current, next), viewport, undefined, true)
+  const { page, mock } = opened
+  mock.onComplete = async (route) => {
+    mock.data = next.length > 0 ? ordersJson(next[0], next.slice(1)) : ordersJson(null)
+    await route.fulfill({ json: actionJson('DONE', current) })
+  }
+  await expect(primary(page)).toHaveText(cab.action.complete)
+  await pauseClock(page)
+  const before = await box(primary(page))
+  await primary(page).click()
+  await expect(liveRegion(page)).toHaveText(fill(cab.announce.done, { code: 'L-0931' }))
+  return { ...opened, current, before }
+}
+
+test('hiện nút: sau "Hoàn thành" (200 DONE) nút "Hoàn tác" ở đúng chỗ nút chính, cùng kích thước, phụ đề "Hoàn tác Hoàn thành lệnh L-0931", khóa 1 giây đầu; 5 giây thì mất, "Bắt đầu" lệnh kế quay lại và khóa 1 giây', async ({
+  browser,
+}) => {
+  const { context, page, mock, before } = await completeFirst(browser, [orderJson(932), orderJson(933)])
+  await expect(card(page)).toHaveAttribute('data-order-id', '932')
+  await expect(undoButton(page)).toHaveText(cab.undo.action)
+  await expect(primary(page)).toHaveCount(0)
+  await expect(undoHint(page)).toHaveText(fill(cab.undo.hint, { code: 'L-0931' }))
+  await expect(undoButton(page)).toHaveAccessibleDescription(fill(cab.undo.hint, { code: 'L-0931' }))
+  // Cùng chỗ, cùng kích thước nút chính (thanh đáy).
+  await expect(actionBar(page).locator('[data-slot=cabin-undo]')).toHaveCount(1)
+  const shown = await box(undoButton(page))
+  expect([shown.width, shown.height]).toEqual([before.width, before.height])
+  // 1 giây đầu: chạm đúp "Hoàn thành" không hoàn tác nhầm.
+  await expect(undoButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await undoButton(page).click({ force: true })
+  await page.clock.runFor(COOLDOWN_MS)
+  await expect(undoButton(page)).not.toHaveAttribute('aria-disabled')
+
+  // Hết 5 giây (tính từ lúc nhận response): nút mất, "Bắt đầu" lệnh kế quay lại, khóa 1 giây.
+  await page.clock.runFor(UNDO_SECONDS * 1_000 - COOLDOWN_MS - 100)
+  await expect(undoButton(page)).toBeVisible()
+  await page.clock.runFor(200)
+  await expect(undoButton(page)).toHaveCount(0)
+  await expect(undoHint(page)).toHaveCount(0)
+  await expect(primary(page)).toHaveText(cab.action.start)
+  await expect(primary(page)).toHaveAttribute('aria-disabled', 'true')
+  await page.clock.runFor(COOLDOWN_MS)
+  await expect(primary(page)).not.toHaveAttribute('aria-disabled')
+  expect(mock.calls.map((call) => call.kind)).toEqual(['complete'])
+  await context.close()
+})
+
+test('hết lệnh: sau "Hoàn thành" không còn lệnh thì khối "chưa có lệnh" và nút "Hoàn tác" vẫn hiện tới hết hạn', async ({
+  browser,
+}) => {
+  const { context, page } = await completeFirst(browser, [])
+  await expect(page.locator('[data-slot=cabin-state][data-cabin-state=idle]')).toHaveText(fill(cab.idle, { rtg: MOCK_RTG }))
+  await expect(card(page)).toHaveCount(0)
+  await expect(undoButton(page)).toHaveText(cab.undo.action)
+  await expect(undoHint(page)).toHaveText(fill(cab.undo.hint, { code: 'L-0931' }))
+  expect((await box(undoButton(page))).height).toBeGreaterThanOrEqual(56)
+  await page.clock.runFor(UNDO_SECONDS * 1_000 + 100)
+  await expect(undoButton(page)).toHaveCount(0)
+  await expect(actionBar(page)).toHaveCount(0)
+  await expect(page.locator('[data-slot=cabin-state][data-cabin-state=idle]')).toBeVisible()
+  await context.close()
+})
+
+test('hoàn tác đạt (200): "Đang hoàn tác…" aria-busy, chạm lần hai không gửi; một POST kèm Idempotency-Key; câu "Đã hoàn tác lệnh L-0931. Lệnh quay lại Đang làm."; lệnh quay lại thẻ hiện tại, Đang làm, nút "Hoàn thành"', async ({
+  browser,
+}) => {
+  const next = [orderJson(932)]
+  const { context, page, mock, current } = await completeFirst(browser, next)
+  const answer = gate()
+  mock.onUndo = async (route) => {
+    await answer.promise
+    mock.data = ordersJson(current, next)
+    await route.fulfill({ json: undoJson(current) })
+  }
+  await page.clock.runFor(COOLDOWN_MS)
+  const before = await box(undoButton(page))
+  await undoButton(page).click()
+  await expect(undoButton(page)).toHaveText(cab.undo.undoing)
+  await expect(undoButton(page)).toHaveAttribute('aria-busy', 'true')
+  const during = await box(undoButton(page))
+  expect([during.width, during.height]).toEqual([before.width, before.height])
+  await undoButton(page).click({ force: true })
+  // Đang gửi thì nút giữ cả khi quá hạn.
+  await page.clock.runFor(UNDO_SECONDS * 1_000)
+  await expect(undoButton(page)).toHaveText(cab.undo.undoing)
+  expect(mock.calls.filter((call) => call.kind === 'undo')).toHaveLength(1)
+
+  answer.open()
+  await expect(liveRegion(page)).toHaveText(fill(cab.undo.done, { code: 'L-0931' }))
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  await expect(statusChip(page)).toHaveText(STATUS_LABELS.IN_PROGRESS)
+  await expect(undoButton(page)).toHaveCount(0)
+  await expect(primary(page)).toHaveText(cab.action.complete)
+  await expect(liveBanner(page)).toHaveCount(0)
+  await expect(undoError(page)).toHaveCount(0)
+  expect(mock.calls[1]).toEqual({ kind: 'undo', id: 931, key: expect.stringMatching(UUID), body: null })
+  await context.close()
+})
+
+test('bị từ chối (409 UNDO_NOT_ALLOWED): dải lý do (role alert) với câu máy chủ, nút "Hoàn tác" mất, lệnh không quay lại; dải còn sau lần poll kế, mất khi Lái RTG bấm thao tác khác ("Báo sự cố")', async ({
+  browser,
+}) => {
+  const MESSAGE = 'Đã có thay đổi ở chồng đích sau khi hoàn thành, không hoàn tác được.'
+  const { context, page, mock } = await completeFirst(browser, [orderJson(932)])
+  mock.onUndo = (route) => route.fulfill({ status: 409, json: errorJson('UNDO_NOT_ALLOWED', MESSAGE) })
+  await page.clock.runFor(COOLDOWN_MS)
+  await undoButton(page).click()
+
+  await expect(undoError(page)).toHaveAttribute('role', 'alert')
+  await expect(undoError(page)).toContainText(fill(cab.undo.failed, { code: 'L-0931' }))
+  await expect(undoError(page)).toContainText(MESSAGE)
+  await expect(undoError(page).getByRole('button', { name: cab.action.retry, exact: true })).toHaveCount(0)
+  await expect(undoButton(page)).toHaveCount(0)
+  await expect(primary(page)).toHaveText(cab.action.start)
+  await expect(card(page)).toHaveAttribute('data-order-id', '932')
+
+  // Lần poll kế (lệnh DONE đã rời danh sách): dải vẫn còn, lệnh không quay lại.
+  await page.clock.runFor(3_001)
+  await page.clock.runFor(3_001)
+  await expect(undoError(page)).toContainText(MESSAGE)
+  await expect(card(page)).toHaveAttribute('data-order-id', '932')
+  // Thao tác khác (hết 1 giây khóa sau khi nút "Hoàn tác" nhường chỗ): dải mất.
+  const report = page.locator('[data-slot=cabin-report]')
+  await expect(report).not.toHaveAttribute('aria-disabled')
+  await report.click()
+  await expect(undoError(page)).toHaveCount(0)
+  expect(mock.calls.filter((call) => call.kind === 'undo')).toHaveLength(1)
+  await context.close()
+})
+
+test('bị từ chối (409) rồi bấm "Đóng": dải mất; trong lúc nút "Hoàn tác" còn hiện, "Báo sự cố" của lệnh kế aria-disabled', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await completeFirst(browser, [orderJson(932)])
+  const report = page.locator('[data-slot=cabin-report]')
+  // Lời mời còn: bước hai "Báo sự cố" không mở được.
+  await page.clock.runFor(COOLDOWN_MS)
+  await expect(undoButton(page)).toBeVisible()
+  await expect(report).toHaveAttribute('aria-disabled', 'true')
+  await report.click({ force: true })
+  await expect(page.locator('[data-slot=cabin-incident]')).toHaveCount(0)
+  mock.onUndo = (route) => route.fulfill({ status: 409, json: errorJson('UNDO_NOT_ALLOWED', 'Đã quá thời gian hoàn tác.') })
+  await undoButton(page).click()
+  await expect(undoError(page)).toContainText('Đã quá thời gian hoàn tác.')
+  await undoError(page).getByRole('button', { name: cab.undo.dismiss, exact: true }).click()
+  await expect(undoError(page)).toHaveCount(0)
+  await context.close()
+})
+
+test('lỗi mạng: dải lỗi kèm "Thử lại"; "Thử lại" gửi lại cùng Idempotency-Key, được thì dải mất và lệnh quay lại', async ({
+  browser,
+}) => {
+  const next = [orderJson(932)]
+  const { context, page, mock, current } = await completeFirst(browser, next)
+  mock.onUndo = async (route) => {
+    mock.onUndo = async (again) => {
+      mock.data = ordersJson(current, next)
+      await again.fulfill({ json: undoJson(current) })
+    }
+    await route.fulfill({ status: 503, json: { detail: 'Service Unavailable' } })
+  }
+  await page.clock.runFor(COOLDOWN_MS)
+  await undoButton(page).click()
+  await expect(undoError(page)).toContainText(common.errors.server)
+  await expect(undoButton(page)).toHaveText(cab.undo.action)
+  await undoError(page).getByRole('button', { name: cab.action.retry, exact: true }).click()
+  await expect(liveRegion(page)).toHaveText(fill(cab.undo.done, { code: 'L-0931' }))
+  await expect(undoError(page)).toHaveCount(0)
+  await expect(card(page)).toHaveAttribute('data-order-id', '931')
+  const undos = mock.calls.filter((call) => call.kind === 'undo')
+  expect(undos).toHaveLength(2)
+  expect(undos[1].key).toBe(undos[0].key)
+  await context.close()
+})
+
+test('lỗi mạng rồi bấm chính nút "Hoàn tác": gửi lại cùng Idempotency-Key (không phải yêu cầu mới)', async ({
+  browser,
+}) => {
+  const next = [orderJson(932)]
+  const { context, page, mock, current } = await completeFirst(browser, next)
+  mock.onUndo = async (route) => {
+    mock.onUndo = async (again) => {
+      mock.data = ordersJson(current, next)
+      await again.fulfill({ json: undoJson(current) })
+    }
+    await route.abort('failed')
+  }
+  await page.clock.runFor(COOLDOWN_MS)
+  await undoButton(page).click()
+  await expect(undoError(page)).toContainText(common.errors.network)
+  await expect(undoButton(page)).toHaveText(cab.undo.action)
+  await undoButton(page).click()
+  await expect(liveRegion(page)).toHaveText(fill(cab.undo.done, { code: 'L-0931' }))
+  await expect(undoError(page)).toHaveCount(0)
+  const undos = mock.calls.filter((call) => call.kind === 'undo')
+  expect(undos).toHaveLength(2)
+  expect(undos[1].key).toMatch(UUID)
+  expect(undos[1].key).toBe(undos[0].key)
+  await context.close()
+})
+
+test('mất kết nối: nút "Hoàn tác" aria-disabled kèm dòng "Mất kết nối, chưa gửi được.", chạm không gửi', async ({
+  browser,
+}) => {
+  const { context, page, mock } = await completeFirst(browser, [orderJson(932)])
+  await page.clock.runFor(COOLDOWN_MS)
+  const posts = mock.posts
+  await setOffline(context, mock, true)
+  await expect(connectionBanner(page)).toHaveAttribute('data-connection', 'lost')
+  await expect(undoButton(page)).toHaveAttribute('aria-disabled', 'true')
+  await expect(offlineNote(page)).toHaveText(cab.connection.blocked)
+  await expect(undoButton(page)).toHaveAccessibleDescription(
+    `${fill(cab.undo.hint, { code: 'L-0931' })} ${cab.connection.blocked}`,
+  )
+  await undoButton(page).click({ force: true })
+  await page.waitForTimeout(300)
+  expect(mock.posts).toBe(posts)
+  expect(mock.calls.filter((call) => call.kind === 'undo')).toHaveLength(0)
+  await context.close()
+})
+
+for (const frame of FRAMES) {
+  test(`khung ${frame.name}: nút "Hoàn tác" không tràn, cùng kích thước nút chính, không cuộn ngang`, async ({ browser }) => {
+    const { context, page, before } = await completeFirst(browser, [orderJson(932), orderJson(933)], frame.viewport)
+    await expect(undoButton(page)).toBeVisible()
+    await undoButton(page).scrollIntoViewIfNeeded()
+    await expect(undoButton(page)).toBeInViewport()
+    const shown = await box(undoButton(page))
+    expect([shown.width, shown.height], frame.name).toEqual([before.width, before.height])
+    expect(shown.height).toBeGreaterThanOrEqual(56)
+    const hint = await box(undoHint(page))
+    expect(hint.x + hint.width, 'phụ đề không tràn').toBeLessThanOrEqual(frame.viewport.width + 0.5)
+    expect(await horizontalOverflow(page), frame.name).toBeLessThanOrEqual(0)
+    await context.close()
+  })
 }

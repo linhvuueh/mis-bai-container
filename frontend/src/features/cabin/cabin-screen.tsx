@@ -19,16 +19,18 @@ import {
   completeWorkOrder,
   reportIncident,
   startWorkOrder,
+  undoWorkOrder,
   type CabinActionIn,
   type CabinActionOut,
   type CabinOrderOut,
   type CabinOrdersOut,
+  type CabinUndoOut,
   type IncidentIn,
   type IncidentOut,
   type TargetAckIn,
   type WorkOrderOut,
 } from '@/client'
-import { Banner } from '@/components/ui/banner'
+import { Banner, BannerButton } from '@/components/ui/banner'
 import { Button, type ButtonProps } from '@/components/ui/button'
 import { FieldActions, FieldExceptionButton, FieldPrimaryButton } from '@/components/ui/field-actions'
 import { Freshness } from '@/components/ui/freshness'
@@ -83,6 +85,19 @@ import {
   watchTargetChanges,
   type TargetChangeWatch,
 } from '@/features/cabin/cabin-target-change'
+import {
+  offerLive,
+  offerRemaining,
+  orderBackInProgress,
+  showsRetry,
+  undoAnnouncement,
+  undoButton,
+  undoErrorView,
+  undoOffer,
+  type UndoButton,
+  type UndoErrorView,
+  type UndoOffer,
+} from '@/features/cabin/cabin-undo'
 import { ContainerOutline } from '@/features/cabin/container-outline'
 import { cabinKeys, useCabinHeaderTitle, useCabinMe, useCabinOrders } from '@/features/cabin/queries'
 import { cabinState, cabinStateKey, type CabinState } from '@/features/cabin/shift-label'
@@ -196,6 +211,21 @@ import { useWakeLock } from '@/lib/wake-lock'
 // cả chuỗi đã xong (`reshuffled`) mang dòng "Đã đảo 2/2 · container ở tier trên cùng". Client không tự tính
 // chuỗi; lệnh đảo đi qua đúng "Bắt đầu"/"Hoàn thành" như mọi lệnh, không có nút hay dải riêng.
 //
+// Hoàn tác "Hoàn thành" (story 4.11 phần B; UX-DR36; luật thuần ở cabin-undo.ts): "Hoàn thành" trả DONE thì
+// CabinScreen giữ một lời mời (lệnh, mã, hạn = lúc nhận response + `cabin_undo_seconds` của /api/meta; meta
+// chưa về thì không có lời mời). Lời mời ở CabinScreen, không ở CabinOrders: hết lệnh thì CabinOrders gỡ, và
+// CabinOrders bỏ lỗi khi lệnh hiện tại đổi. Trong hạn, nút "Hoàn tác" (cùng nút chính hiện trường, phụ đề
+// "Hoàn tác Hoàn thành lệnh L-…" ngay trên nút) chiếm chỗ nút chính, kể cả khi không còn lệnh (thanh đáy
+// dưới khối "chưa có lệnh"); 1 giây đầu khóa như mọi nút vừa đổi (chạm đúp "Hoàn thành" không hoàn tác
+// nhầm). Hết hạn thì nút mất và nút chính của lệnh kế quay lại, khóa 1 giây. Mất kết nối: `aria-disabled`
+// kèm "Mất kết nối, chưa gửi được.", không gửi. Gửi qua `useAction` (Idempotency-Key, không thân); đang
+// gửi: "Đang hoàn tác…", `aria-busy`. Được: bỏ lời mời, vùng `polite` đọc "Đã hoàn tác lệnh L-…. Lệnh quay
+// lại Đang làm.", đọc lại lệnh và áp lần đọc đó như của chính mình (lệnh quay lại vị trí hiện tại, nút
+// "Hoàn thành"). Lỗi: dải `banner-blocked` (`role="alert"`) trên trang "Chưa hoàn tác được lệnh L-…" kèm
+// câu máy chủ và nút "Đóng"; 409 UNDO_NOT_ALLOWED (và lỗi khác máy chủ đã kết luận) kết thúc lời mời; mạng/
+// 5xx thêm "Thử lại" cùng key tới khi hết hạn (nút "Hoàn tác" lúc đó cũng gửi lại cùng key). Dải sống qua
+// các lần poll; mất khi bấm "Đóng" hoặc bấm thao tác khác ("Bắt đầu", "Hoàn thành", "Báo sự cố", "Đã xem").
+//
 // Xoay ngang: nội dung bên trái, nút ở cột phải (FieldActions). Khối co theo bề rộng, chữ xuống dòng,
 // nên 320px không cuộn ngang; khoảng trống cuối nội dung bằng chiều cao thanh đáy.
 //
@@ -257,6 +287,10 @@ export function CabinScreen({ me }: { me: Me }) {
     const timer = window.setTimeout(() => setOwnSince(null), OWN_READ_MS)
     return () => window.clearTimeout(timer)
   }, [ownSince])
+  // Hoàn tác (story 4.11 phần B): lời mời, dải lỗi, lệnh vừa hoàn tác (để khóa 1 giây khi nó hiện lại).
+  const [offer, setOffer] = useState<UndoOffer | null>(null)
+  const [undoFailure, setUndoFailure] = useState<{ orderId: number; view: UndoErrorView } | null>(null)
+  const [undoneId, setUndoneId] = useState<number | null>(null)
   const adopt = (view: CabinLiveView, previous: CabinLiveView | null) => {
     setLive(view)
     if (view.banner !== null && view.seq !== (previous?.seq ?? 0)) {
@@ -268,23 +302,45 @@ export function CabinScreen({ me }: { me: Me }) {
     setReceived(incoming)
     const own = ownSince !== null && orders.updatedAt !== ownSince
     if (own) setOwnSince(null)
+    // Lỗi mạng mà máy chủ thật ra đã hoàn tác: lệnh đã quay lại Đang làm thì dải lỗi không còn đúng.
+    if (undoFailure !== null && orderBackInProgress(incoming, undoFailure.orderId)) setUndoFailure(null)
     adopt(own ? receiveOwnCabin(live, incoming) : receiveCabin(live, incoming, hold.holding), live)
   } else if (incoming === undefined && !assigned && (live !== null || received !== undefined)) {
     setLive(null)
     setReceived(undefined)
+    // Bỏ phân công: lời mời và dải lỗi hoàn tác không còn đúng (gán lại không hiện lại).
+    setOffer(null)
+    setUndoFailure(null)
+    setUndoneId(null)
   } else if (live?.queue.pending && !hold.holding) {
     adopt(releaseCabin(live), live)
   }
   const shown = assigned && live !== null ? cabinData(live) : undefined
   const current = currentOrder(shown)
+
+  // Hoàn tác (story 4.11 phần B): lời mời sau "Hoàn thành" của chính mình, 1 giây khóa đầu, dải lỗi.
+  const meta = useQuery(metaQuery)
+  const undoSeconds = meta.data?.cabin_undo_seconds
+  const [undoCooling, setUndoCooling] = useState(false)
+  const undoHintId = useId()
+  const undoOfflineId = useId()
+  const undoIds = { hint: undoHintId, offline: undoOfflineId }
+
   const onOutcome = useCallback(
-    (result: CabinActionOut) =>
+    (result: CabinActionOut) => {
       setLive((view) =>
         view
           ? outcomeCabin(view, result, { IN_PROGRESS: t('cabin.status.IN_PROGRESS'), SUSPENDED: t('cabin.status.SUSPENDED') })
           : view,
-      ),
-    [t],
+      )
+      // "Hoàn thành" được: lời mời mới thay lời mời cũ (hạn tính từ lúc nhận response).
+      if (result.outcome === 'DONE') {
+        const next = undoOffer(result, undoSeconds, Date.now())
+        setOffer(next)
+        if (next) setUndoCooling(true)
+      }
+    },
+    [t, undoSeconds],
   )
   /** Kết quả "Báo sự cố": lệnh sang Tạm dừng ngay trên bản đang hiện; lần đọc lại kế tiếp là của chính mình. */
   const onIncident = useCallback(
@@ -395,6 +451,111 @@ export function CabinScreen({ me }: { me: Me }) {
 
   useWakeLock(assigned)
 
+  const undo = useAction<UndoVars, CabinUndoOut>(
+    ({ orderId }, options) => undoWorkOrder({ path: { order_id: orderId }, ...options }),
+    {
+      onSuccess: (_result, vars) => {
+        setOffer(null)
+        setUndoFailure(null)
+        setUndoneId(vars.orderId)
+        const sentence = undoAnnouncement(vars.code)
+        announce(t(sentence.key, sentence.values))
+        // Lần đọc lại ngay sau đây là của chính mình: áp ngay kể cả khi đang giữ, lệnh vừa hoàn tác (Đang làm)
+        // không tính là lệnh mới.
+        setOwnSince(ordersUpdatedAt.current ?? 0)
+        orders.refresh()
+      },
+      onError: (error: ApiError, vars) => {
+        const view = undoErrorView(error, isRetryable(error), vars.code)
+        setUndoFailure(view ? { orderId: vars.orderId, view } : null)
+        // Máy chủ đã kết luận (vd. 409 UNDO_NOT_ALLOWED): lời mời kết thúc, lệnh giữ Hoàn thành.
+        if (view === null || view.endsOffer) setOffer((previous) => (previous?.orderId === vars.orderId ? null : previous))
+      },
+      // Mất kết nối: không gửi, không xếp hàng.
+      locked: lost,
+    },
+  )
+
+  // Hết hạn: bỏ lời mời đúng lúc đó (đang gửi thì chờ máy chủ trả lời; lỗi mạng sau hạn thì bỏ ngay).
+  const undoPending = undo.pending
+  useEffect(() => {
+    if (offer === null || undoPending) return
+    const timer = window.setTimeout(() => setOffer(null), offerRemaining(offer, Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [offer, undoPending])
+  // 1 giây khóa ngay sau khi nút "Hoàn tác" hiện.
+  useEffect(() => {
+    if (!undoCooling) return
+    const timer = window.setTimeout(() => setUndoCooling(false), COOLDOWN_MS)
+    return () => window.clearTimeout(timer)
+  }, [undoCooling])
+
+  // Hẹn giờ có thể bị trình duyệt hoãn (máy khóa, tab nền): trang hiện lại hay cửa sổ có focus lại thì xét
+  // hạn ngay (không gọi `Date.now()` lúc render); bấm "Hoàn tác" cũng xét lại hạn (`pressUndo`).
+  useEffect(() => {
+    if (offer === null || undoPending) return
+    const check = () => {
+      if (!offerLive(offer, Date.now())) setOffer(null)
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') check()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', check)
+    window.addEventListener('pageshow', check)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', check)
+      window.removeEventListener('pageshow', check)
+    }
+  }, [offer, undoPending])
+  const undoShown = assigned ? undoButton(offer, { sending: undoPending, offline: lost, cooling: undoCooling }) : null
+  // "Thử lại" (dải lỗi, và nút "Hoàn tác") chỉ cho lần lỗi mạng/5xx của đúng lời mời đang hiện.
+  const undoRetry =
+    undoFailure !== null && offer?.orderId === undoFailure.orderId && showsRetry(undoFailure.view, undoShown !== null)
+
+  function pressUndo() {
+    if (lost || offer === null || undoPending || undoShown === null || undoShown.blocked !== null) return
+    // Quá hạn (hẹn giờ chưa kịp chạy): bỏ lời mời, không gửi.
+    if (!offerLive(offer, Date.now())) {
+      setOffer(null)
+      return
+    }
+    if (undoRetry && undo.retryable) {
+      undo.retry()
+      return
+    }
+    setUndoFailure(null)
+    undo.run({ orderId: offer.orderId, code: offer.code })
+  }
+
+  function retryUndo() {
+    if (lost || undoPending || !undoRetry || !undo.retryable) return
+    undo.retry()
+  }
+
+  // Lệnh vừa hoàn tác: CabinOrders gắn lại với nó thì khóa 1 giây; quá lần đọc lại của chính mình thì thôi.
+  useEffect(() => {
+    if (undoneId === null) return
+    const timer = window.setTimeout(() => setUndoneId(null), OWN_READ_MS)
+    return () => window.clearTimeout(timer)
+  }, [undoneId])
+
+  // Hết lệnh sau "Hoàn thành": CabinOrders gỡ, focus rơi về `body`; đưa về nút "Hoàn tác" của khối trống.
+  const idleUndoRef = useRef<HTMLButtonElement>(null)
+  const idleUndo = assigned && current === null && undoShown !== null
+  useEffect(() => {
+    if (!idleUndo) return
+    const active = document.activeElement
+    if (active === null || active === document.body) idleUndoRef.current?.focus()
+  }, [idleUndo])
+
+  /** Lái RTG bấm thao tác khác: dải lỗi hoàn tác không còn đúng. */
+  const onUserAction = useCallback(() => setUndoFailure(null), [])
+
+  const undoSlot = undoShown ? { button: undoShown, onPress: pressUndo } : null
+  const idleBlock = state?.kind === 'idle' && <StateBlock state={state} sentence={sentence} field={field} />
+
   return (
     <AppShell me={me} heading={t(SCREENS['/cabin'].titleKey)} width={screenWidth('/cabin')}>
       {/* Máy tính: RTG · block · ca (hoặc "Lái RTG") ngay dưới h1; điện thoại có chữ này ở header. */}
@@ -418,6 +579,34 @@ export function CabinScreen({ me }: { me: Me }) {
       ) : (
         reconnected &&
         !maintenance && <Banner variant="success" data-connection="reconnected" title={t('cabin.connection.reconnected')} />
+      )}
+
+      {/* Lỗi hoàn tác: sống qua các lần poll (state của màn, không theo lệnh hiện tại). */}
+      {undoFailure && assigned && (
+        <Banner
+          variant="blocked"
+          data-undo="error"
+          title={t('cabin.undo.failed', { code: undoFailure.view.code })}
+          actions={
+            <>
+              {undoRetry && (
+                <BannerButton
+                  data-slot="cabin-undo-retry"
+                  aria-disabled={lost || undoPending || undefined}
+                  aria-busy={undoPending || undefined}
+                  onClick={retryUndo}
+                >
+                  {undoPending ? t('cabin.action.retrying') : t('cabin.action.retry')}
+                </BannerButton>
+              )}
+              <BannerButton data-slot="cabin-undo-dismiss" onClick={() => setUndoFailure(null)}>
+                {t('cabin.undo.dismiss')}
+              </BannerButton>
+            </>
+          }
+        >
+          {undoFailure.view.message}
+        </Banner>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -477,10 +666,22 @@ export function CabinScreen({ me }: { me: Me }) {
               onIncident={onIncident}
               onAck={onAck}
               onRefresh={orders.refresh}
+              undo={undoSlot}
+              justUndone={undoneId}
+              onUserAction={onUserAction}
               field={field}
             />
+          ) : undoSlot ? (
+            // Không còn lệnh sau "Hoàn thành": khối "chưa có lệnh" và thanh đáy chỉ có nút "Hoàn tác".
+            <FieldActions
+              inline={!field}
+              note={<UndoNote undo={undoSlot.button} lost={lost} field={field} ids={undoIds} />}
+              primary={<UndoPrimary ref={idleUndoRef} undo={undoSlot} field={field} ids={undoIds} />}
+            >
+              {idleBlock}
+            </FieldActions>
           ) : (
-            state.kind === 'idle' && <StateBlock state={state} sentence={sentence} field={field} />
+            idleBlock
           )}
         </>
       )}
@@ -513,6 +714,72 @@ function StateBlock({ state, sentence, field }: { state: CabinState; sentence: s
   )
 }
 
+interface UndoVars {
+  orderId: number
+  code: string
+}
+
+/** Nút "Hoàn tác" đang chiếm chỗ nút chính và việc khi bấm. */
+interface UndoSlot {
+  button: UndoButton
+  onPress: () => void
+}
+
+interface UndoIds {
+  /** Phụ đề "Hoàn tác Hoàn thành lệnh L-…". */
+  hint: string
+  /** Dòng "Mất kết nối, chưa gửi được.". */
+  offline: string
+}
+
+/** Nút "Hoàn tác" ở chỗ nút chính: cùng nút chính hiện trường (máy tính: nút cỡ app như "Bắt đầu"). */
+function UndoPrimary({
+  undo,
+  field,
+  ids,
+  ref,
+}: {
+  undo: UndoSlot
+  field: boolean
+  ids: UndoIds
+  ref?: Ref<HTMLButtonElement>
+}) {
+  const { t } = useTranslation()
+  const PrimaryButton: ActionButton = field ? FieldPrimaryButton : Button
+  const { button } = undo
+  return (
+    <PrimaryButton
+      ref={ref}
+      type="button"
+      data-slot="cabin-undo"
+      pending={button.pending}
+      aria-disabled={button.blocked !== null || undefined}
+      aria-describedby={button.blocked === 'offline' ? `${ids.hint} ${ids.offline}` : ids.hint}
+      onClick={undo.onPress}
+    >
+      {t(button.labelKey)}
+    </PrimaryButton>
+  )
+}
+
+/** Dòng ngay trên nút "Hoàn tác": phụ đề mã lệnh, và "Mất kết nối, chưa gửi được." khi mất kết nối. */
+function UndoNote({ undo, lost, field, ids }: { undo: UndoButton; lost: boolean; field: boolean; ids: UndoIds }) {
+  const { t } = useTranslation()
+  const noteText = field ? 'label-field' : 'body-sm'
+  return (
+    <div className="flex flex-col gap-2">
+      <p id={ids.hint} data-slot="cabin-undo-hint" className={cn(noteText, 'text-pretty break-words text-slate')}>
+        {t(undo.hint.key, undo.hint.values)}
+      </p>
+      {lost && (
+        <p id={ids.offline} data-slot="cabin-offline" className={cn(noteText, 'text-pretty text-slate')}>
+          {t('cabin.connection.blocked')}
+        </p>
+      )}
+    </div>
+  )
+}
+
 interface CabinOrdersProps {
   current: CabinOrderOut
   next: readonly CabinOrderOut[]
@@ -535,6 +802,14 @@ interface CabinOrdersProps {
   /** "Đã xem" được: xóa `target_change` của lệnh (đúng `target_version` đã xem) trên bản chụp đang hiện. */
   onAck: (orderId: number, targetVersion: number) => void
   onRefresh: () => void
+  /** Lời mời hoàn tác còn hạn (story 4.11 phần B): nút "Hoàn tác" chiếm chỗ nút chính (bước hai "Báo sự cố"
+   *  đang mở thì nút gửi báo sự cố được ưu tiên). null là nút chính của lệnh hiện tại. */
+  undo: UndoSlot | null
+  /** Id lệnh vừa hoàn tác (lần đọc lại chưa tới hoặc vừa tới): CabinOrders gắn với lệnh đó lúc mở thì khóa 1
+   *  giây như mọi lần đổi lệnh hiện tại (khi không còn lệnh, CabinOrders gắn lại từ đầu). */
+  justUndone: number | null
+  /** Lái RTG bấm "Bắt đầu"/"Hoàn thành", "Báo sự cố" hoặc "Đã xem": dải lỗi hoàn tác mất. */
+  onUserAction: () => void
   /** Khung hiện trường (< 1024px): thanh đáy, nút và chữ cỡ hiện trường. Không thì R1 máy tính: hai cột,
    *  hàng nút cỡ app ngay dưới thẻ (FieldActions `inline`). */
   field: boolean
@@ -569,6 +844,9 @@ function CabinOrders({
   onIncident,
   onAck,
   onRefresh,
+  undo,
+  justUndone,
+  onUserAction,
   field,
 }: CabinOrdersProps) {
   const { t } = useTranslation()
@@ -591,7 +869,8 @@ function CabinOrders({
   const statusLabels = { IN_PROGRESS: t('cabin.status.IN_PROGRESS'), SUSPENDED: t('cabin.status.SUSPENDED') }
 
   const [sending, setSending] = useState<CabinActionKind | null>(null)
-  const [cooling, setCooling] = useState(false)
+  // Mở ngay với lệnh vừa hoàn tác (không còn lệnh nào trước đó): khóa 1 giây, chạm đúp không hoàn thành lại.
+  const [cooling, setCooling] = useState(() => justUndone !== null && justUndone === current.id)
   // `notAcked`: lỗi TARGET_NOT_ACKED của "Hoàn thành" ('waiting' tới khi lần đọc lại hiện `target_change`, rồi
   // 'seen'); `target_change` về null sau đó (đã xem ở nơi khác, poll) thì dòng lỗi không còn đúng và được bỏ.
   const [failure, setFailure] = useState<{
@@ -634,6 +913,16 @@ function CabinOrders({
     setIncidentFailure(null)
     setAckFailure(null)
   }
+
+  // Nút "Hoàn tác" nhường chỗ (hết hạn, hoàn tác được hay bị từ chối): nút chính của lệnh hiện tại hiện lại
+  // và khóa 1 giây, để một lần chạm nhắm "Hoàn tác" không "Bắt đầu"/"Hoàn thành" nhầm.
+  const undoShown = undo !== null && !reporting
+  const [undoSeen, setUndoSeen] = useState(undoShown)
+  if (undoSeen !== undoShown) {
+    setUndoSeen(undoShown)
+    if (!undoShown && !reporting) setCooling(true)
+  }
+  const undoHintId = useId()
 
   // Khóa 1 giây sau khi trạng thái lệnh đổi: chạm đúp không nhảy sang bước sau.
   useEffect(() => {
@@ -791,6 +1080,9 @@ function CabinOrders({
     else if (failure.notAcked === 'seen' && current.target_change === null) setFailure(null)
   }
 
+  // Đang gửi hoàn tác (lệnh vừa hoàn thành): "Đã xem" của lệnh kế chờ; "Báo sự cố" chờ suốt lúc nút "Hoàn
+  // tác" còn hiện (bước hai không mở được khi lời mời còn).
+  const undoPending = undo?.button.pending === true
   const button = primaryButton(current, { sending: action.pending ? sending : null, cooling, offline: lost })
   // Lỗi chỉ còn đúng khi lệnh và thao tác của nút vẫn như lúc gửi (poll có thể đã đưa lệnh sang Đang làm).
   const shownFailure =
@@ -800,7 +1092,7 @@ function CabinOrders({
   // tại hay trạng thái của nó đổi (một lần chạm đang tới không báo sự cố nhầm lệnh vừa hiện).
   const report = reporting
     ? null
-    : reportButton(current, { offline: lost, busy: action.pending || incident.pending || cooling })
+    : reportButton(current, { offline: lost, busy: action.pending || incident.pending || cooling || undoShown })
   const targetBlocked = button?.blocked === 'target-changed'
   // "Đã xem": chỉ khi lệnh hiện tại còn `target_change`; lỗi chỉ còn đúng với lệnh lúc gửi.
   const changed = current.target_change !== null
@@ -812,8 +1104,8 @@ function CabinOrders({
     (ackFailure.targetVersion === current.target_version || !ackFailure.view.retry)
       ? ackFailure.view
       : null
-  // Đang gửi "Bắt đầu"/"Hoàn thành" hay báo sự cố: "Đã xem" chờ.
-  const ackBusy = action.pending || incident.pending
+  // Đang gửi "Bắt đầu"/"Hoàn thành", báo sự cố hay hoàn tác: "Đã xem" chờ.
+  const ackBusy = action.pending || incident.pending || undoPending
   // Dòng "Mất kết nối, chưa gửi được." khi nút chính, "Báo sự cố", "Đã xem" hoặc "Thử lại" đang khóa vì mất
   // kết nối.
   const offlineNote =
@@ -826,7 +1118,8 @@ function CabinOrders({
   const incidentAlert = shownIncident?.field === null ? shownIncident.view : null
 
   function run(kind: CabinActionKind) {
-    if (lost || current.rtg_id === null) return
+    if (lost || undoShown || current.rtg_id === null) return
+    onUserAction()
     setFailure(null)
     setSending(kind)
     action.run({ kind, orderId: current.id, body: { target_version: current.target_version, rtg_id: current.rtg_id } })
@@ -841,6 +1134,7 @@ function CabinOrders({
 
   function openReport() {
     if (report === null || report.blocked !== null) return
+    onUserAction()
     // Lần báo sự cố mới: không còn "Thử lại" của lần trước (có thể của lệnh khác).
     incident.reset()
     setFailure(null)
@@ -889,6 +1183,7 @@ function CabinOrders({
 
   function runAck() {
     if (lost || ackBusy || ack.pending || current.target_change === null) return
+    onUserAction()
     setAckFailure(null)
     const slot = current.target?.code ?? t('queue.dash')
     ack.run({ orderId: current.id, body: { target_version: current.target_version }, slot })
@@ -932,6 +1227,10 @@ function CabinOrders({
         )}
       </div>
     ) : undefined
+  ) : undoShown ? (
+    // Nút "Hoàn tác" ở chỗ nút chính: chỉ phụ đề mã lệnh (và dòng mất kết nối); dòng lý do của nút chính
+    // lệnh kế (tạm dừng, ô đích đổi) hiện lại khi nút đó quay lại.
+    <UndoNote undo={undo.button} lost={lost} field={field} ids={{ hint: undoHintId, offline: offlineNoteId }} />
   ) : suspended || targetBlocked || shownFailure || offlineNote ? (
     <div className="flex flex-col gap-2">
       {suspended && (
@@ -1010,6 +1309,20 @@ function CabinOrders({
       aria-describedby={submitDescribedBy}
     >
       {t(submit.labelKey)}
+    </PrimaryButton>
+  ) : undoShown ? (
+    // Cùng phần tử với nút chính (chỉ đổi thuộc tính): nút vừa bấm "Hoàn thành" giữ focus, và 1 giây khóa của
+    // nút "Hoàn tác" chặn Enter lặp hay chạm đúp.
+    <PrimaryButton
+      ref={primaryRef}
+      type="button"
+      data-slot="cabin-undo"
+      pending={undo.button.pending}
+      aria-disabled={undo.button.blocked !== null || undefined}
+      aria-describedby={undo.button.blocked === 'offline' ? `${undoHintId} ${offlineNoteId}` : undoHintId}
+      onClick={undo.onPress}
+    >
+      {t(undo.button.labelKey)}
     </PrimaryButton>
   ) : (
     button && (
