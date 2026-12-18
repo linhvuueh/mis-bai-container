@@ -7509,6 +7509,89 @@ def cancel_gate_order_on_close_core(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class GateOrderUndone:
+    """Lệnh cổng vừa hủy vì GATE hoàn tác "Xác nhận gate-in" (story 5.11 phần A):
+    trạng thái trước khi hủy."""
+
+    order_id: int
+    order_code: str
+    status_before: order_rules.OrderStatus
+
+
+def _serving_reshuffles(order: WorkOrder) -> list[order_rules.UndoDependent]:
+    """Các lệnh `RESHUFFLE` phục vụ `order` (`serves`), theo id. Lệnh chưa kết thúc
+    được khóa trước khi đọc (`_lock_orders_nowait`, như `_cancel_serving_chain`), để
+    không lệnh nào bắt đầu giữa lúc kiểm và lúc hủy; lệnh đã kết thúc không đổi nữa."""
+    rows = WorkOrder.objects.filter(
+        kind=order_rules.OrderKind.RESHUFFLE.value,
+        serves_id=order.pk,
+    )
+    _lock_orders_nowait(
+        rows.exclude(
+            status__in=[status.value for status in order_rules.TERMINAL],
+        ).values_list("pk", flat=True),
+    )
+    return [
+        order_rules.UndoDependent(
+            code=code,
+            status=order_rules.OrderStatus(status),
+            suspended_from=(
+                None
+                if suspended_from is None
+                else order_rules.OrderStatus(suspended_from)
+            ),
+        )
+        for code, status, suspended_from in rows.order_by("pk").values_list(
+            "code",
+            "status",
+            "suspended_from",
+        )
+    ]
+
+
+def cancel_gate_order_on_undo_core(actor: Actor, order_id: int) -> GateOrderUndone:
+    """Hủy lệnh cổng khi GATE hoàn tác "Xác nhận gate-in" (story 5.11 phần A; hàm lõi,
+    gate gọi sau khi đã khóa lượt xe).
+
+    Khóa như `cancel_order_core` (lệnh, block, Container), rồi các lệnh đảo chưa kết
+    thúc phục vụ lệnh (`_serving_reshuffles`). Điều kiện 5-6
+    (`order_rules.gate_undo_order_error`): lệnh cổng chưa bắt đầu, không lệnh đảo phục
+    vụ nó đã bắt đầu; sai thì 409 `UNDO_NOT_ALLOWED` kèm câu, không ghi gì. Đạt:
+    `CANCELLED` qua `_apply_transition` (nhả claim `RESERVED`, `clear_leaving` của lệnh
+    lấy ra, xóa lý do, `current_job_id` rỗng, hủy chuỗi đảo chưa bắt đầu), nhật ký
+    `WORK_ORDER_CANCEL` với lý do cố định `GATE_UNDO_CANCEL_REASON`. Không kiểm
+    `version`, bỏ qua `cancel_error` (lệnh cổng đã gate-in: chính lần vào cổng đang
+    được hoàn tác). Lệnh không phải lệnh cổng là ValueError."""
+    require_transaction()
+    order = _refuse_non_gate(_lock_order(order_id))
+    before = order_rules.OrderStatus(order.status)
+    suspended_from = (
+        None
+        if order.suspended_from is None
+        else order_rules.OrderStatus(order.suspended_from)
+    )
+    if error := order_rules.gate_undo_order_error(
+        order.code,
+        before,
+        suspended_from,
+        serving=_serving_reshuffles(order),
+    ):
+        raise _undo_refused(error)
+    _apply_transition(
+        actor,
+        order,
+        order_rules.OrderStatus.CANCELLED,
+        action=ACTION_WORK_ORDER_CANCEL,
+        reason=order_rules.GATE_UNDO_CANCEL_REASON,
+    )
+    return GateOrderUndone(
+        order_id=order.pk,
+        order_code=order.code,
+        status_before=before,
+    )
+
+
 def gate_order_progress(order_id: int) -> GateOrderProgress | None:
     """Tiến độ của lệnh cổng (chỉ đọc, không khóa); None khi không có lệnh."""
     order = WorkOrder.objects.filter(pk=order_id).first()

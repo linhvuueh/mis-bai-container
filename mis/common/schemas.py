@@ -112,6 +112,12 @@ class MetaOut(Schema):
             "máy chủ."
         ),
     )
+    gate_undo_seconds: int = Field(
+        description=(
+            'Nút "Hoàn tác" ở G3 hiện chừng này giây sau khi gate-in thành công '
+            "(setting MIS_GATE_UNDO_SECONDS); luôn nhỏ hơn cửa sổ hoàn tác của máy chủ."
+        ),
+    )
 
 
 class WorkerHealthOut(Schema):

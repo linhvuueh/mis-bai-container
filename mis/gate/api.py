@@ -69,6 +69,7 @@ from mis.gate.schemas import TruckVisitMonitorOut
 from mis.gate.schemas import TruckVisitMonitorPageOut
 from mis.gate.schemas import TruckVisitMonitorQuery
 from mis.gate.schemas import TruckVisitOut
+from mis.gate.schemas import TruckVisitUndoFingerprint
 
 if TYPE_CHECKING:
     from mis.gate.services import ContainerFactsView
@@ -80,6 +81,7 @@ if TYPE_CHECKING:
     from mis.gate.services import LaneHoldView
     from mis.gate.services import TransactionView
     from mis.gate.services import TruckVisitMonitorView
+    from mis.gate.services import TruckVisitView
 
 router = Router(tags=["gate-transactions"])
 
@@ -313,6 +315,50 @@ def close_truck_visit(
         user_actor(request.user),
         code,
         None if payload is None else payload.reason,
+    )
+    return Status(reply.status, reply.body)
+
+
+# Mã lượt nằm trong `request_hash` (TruckVisitUndoFingerprint), không trong `route`:
+# `route` của Idempotency-Key là `undo_gate_in/0`.
+UNDO_GATE_IN_TARGET = 0
+
+
+def _truck_visit_body(view: TruckVisitView) -> dict[str, Any]:
+    """Body JSON của `TruckVisitOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return TruckVisitOut.model_validate(view).model_dump(mode="json")
+
+
+@router.post(
+    "/truck-visits/{code}/undo",
+    response=TruckVisitOut,
+    operation_id="undo_gate_in",
+    tags=["truck-visits"],
+)
+def undo_gate_in(request, code: str, idempotency_key: IdempotencyKeyHeader):
+    """GATE hoàn tác lần "Xác nhận gate-in" vừa bấm ở G3 (thao tác bù, không xóa lịch
+    sử): hủy lệnh cổng chưa bắt đầu (nhả ô giữ chỗ, bỏ dấu lấy đi, hủy các lệnh đảo
+    chưa bắt đầu phục vụ nó), ghi sự kiện GATE_IN bù (cause UNDO, reverses_id) và nhật
+    ký GATE_IN_UNDO; lượt về APPROVED như chưa vào cổng (không còn giờ vào cổng, làn
+    vào, lệnh cổng) để GATE xác nhận lại. Trả lượt như GET /api/truck-visits/{code}.
+
+    Bắt buộc header `Idempotency-Key` (mã lượt so theo dạng chuẩn): một key thuộc về một
+    lượt; gửi lại cùng key cho cùng lượt thì nhận đúng phản hồi lần đầu, dùng lại key đó
+    cho lượt khác: 422 IDEMPOTENCY_MISMATCH, không ghi gì. Không có lượt: 404. Không hoàn tác được (lượt không ở
+    GATED_IN, không phải người đã xác nhận, quá MIS_UNDO_WINDOW_SECONDS, lệnh cổng hay
+    lệnh đảo phục vụ nó đã bắt đầu, đã hoàn tác rồi): 409 UNDO_NOT_ALLOWED kèm lý do,
+    không ghi gì.
+    """
+    reply = services.undo_gate_in.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            TruckVisitUndoFingerprint(code=normalize_truck_visit_code(code)),
+            target=UNDO_GATE_IN_TARGET,
+            body=_truck_visit_body,
+        ),
+        user_actor(request.user),
+        code,
     )
     return Status(reply.status, reply.body)
 

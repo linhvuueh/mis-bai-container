@@ -94,6 +94,9 @@ class Meta:
     # Nút "Hoàn tác" ở cabin hiện chừng này giây sau "Hoàn thành" (story 4.11, UX-DR36);
     # nhỏ hơn cửa sổ hoàn tác của server (MIS_UNDO_WINDOW_SECONDS).
     cabin_undo_seconds: int
+    # Nút "Hoàn tác" ở G3 hiện chừng này giây sau gate-in thành công (story 5.11);
+    # nhỏ hơn MIS_UNDO_WINDOW_SECONDS.
+    gate_undo_seconds: int
 
 
 def _optional_text(value: str | None) -> str | None:
@@ -124,6 +127,7 @@ def get_meta() -> Meta:
         support_email=_optional_text(settings.MIS_SUPPORT_EMAIL),
         support_contact_assumed=bool(settings.MIS_SUPPORT_CONTACT_ASSUMED),
         cabin_undo_seconds=settings.MIS_CABIN_UNDO_SECONDS,
+        gate_undo_seconds=settings.MIS_GATE_UNDO_SECONDS,
     )
 
 

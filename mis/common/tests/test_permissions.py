@@ -233,6 +233,7 @@ def test_current_rows():
         ),
         "get_truck_visit_monitor": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
         "close_truck_visit": frozenset({Role.DISPATCHER_ADMIN}),
+        "undo_gate_in": frozenset({Role.GATE}),
         "list_vessel_plans": frozenset({Role.DISPATCHER_ADMIN}),
         "get_vessel_plan": frozenset({Role.DISPATCHER_ADMIN}),
         "list_plan_item_slots": frozenset({Role.DISPATCHER_ADMIN}),
@@ -999,6 +1000,14 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "post",
         "/api/truck-visits/LX-999999/close",
         {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Hoàn tác gate-in (story 5.11 phần A). Không gửi Idempotency-Key: 422, không
+    # đổi gì.
+    "undo_gate_in": (
+        "post",
+        "/api/truck-visits/LX-999999/undo",
+        None,
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
     # Kế hoạch tàu D3 (story 6.2 phần A). Danh sách: 200 (chỉ đọc). Chi tiết của mã

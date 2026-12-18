@@ -352,3 +352,142 @@ def test_confirm_audit_has_ids_only():
         "order_id": 7,
         "job_id": 8,
     }
+
+
+# ---------------------------------------------------------------------------
+# Hoàn tác "Xác nhận gate-in" (story 5.11 phần A).
+# ---------------------------------------------------------------------------
+
+UNDO_NOW = datetime(2026, 12, 18, 8, 0, tzinfo=UTC)
+GATER = 7
+ORIGINAL = rules.GateInOriginal(event_id=41, reversed=False)
+
+
+@pytest.mark.parametrize(
+    ("current", "target"),
+    [(current, target) for current in TruckVisitStatus for target in TruckVisitStatus],
+)
+def test_only_gated_in_to_approved_goes_through_undo(current, target):
+    """`GATED_IN → APPROVED` chỉ qua hoàn tác; đường hoàn tác không nhận cặp nào khác,
+    đường thường không nhận cặp đó."""
+    undo_pair = (current, target) == (GATED_IN, APPROVED)
+    assert rules.truck_visit_transition_allowed(current, target, undo=True) is undo_pair
+    if undo_pair:
+        assert not rules.truck_visit_transition_allowed(current, target)
+
+
+def undo_problem(status=GATED_IN, **overrides):
+    values = {
+        "original": ORIGINAL,
+        "confirmer_id": GATER,
+        "actor_id": GATER,
+        "gated_in_at": UNDO_NOW - timedelta(seconds=10),
+        "now": UNDO_NOW,
+        "window_seconds": 300,
+        **overrides,
+    }
+    return rules.gate_undo_error("LX-000001", status, **values)
+
+
+def test_gate_undo_passes_for_the_confirmer_inside_the_window():
+    assert undo_problem() is None
+    assert undo_problem(gated_in_at=UNDO_NOW - timedelta(seconds=300)) is None
+
+
+@pytest.mark.parametrize(
+    ("status", "state"),
+    [
+        (APPROVED, "chưa vào cổng"),
+        (PENDING, "đang chờ ô, chưa vào cổng"),
+        (GATED_OUT, "đã ra cổng"),
+        (CLOSED, "đã đóng"),
+    ],
+)
+def test_gate_undo_refuses_a_visit_not_gated_in(status, state):
+    assert undo_problem(status) == rules.UNDO_NOT_GATED_IN.format(
+        code="LX-000001",
+        state=state,
+    )
+
+
+def test_gate_undo_conditions_are_checked_in_order():
+    assert undo_problem(original=None, actor_id=None) == rules.UNDO_NO_GATE_IN.format(
+        code="LX-000001",
+    )
+    reversed_original = rules.GateInOriginal(event_id=41, reversed=True)
+    assert undo_problem(
+        original=reversed_original,
+        actor_id=99,
+    ) == rules.UNDO_GATE_IN_REVERSED.format(code="LX-000001")
+    assert undo_problem(actor_id=99) == rules.UNDO_NOT_CONFIRMER
+    assert undo_problem(actor_id=None) == rules.UNDO_NOT_CONFIRMER
+    assert undo_problem(confirmer_id=None) == rules.UNDO_NOT_CONFIRMER
+    assert (
+        undo_problem(
+            confirmer_id=None,
+            gated_in_at=UNDO_NOW - timedelta(seconds=301),
+        )
+        == rules.UNDO_NOT_CONFIRMER
+    )
+    assert (
+        undo_problem(gated_in_at=UNDO_NOW - timedelta(seconds=301))
+        == rules.UNDO_WINDOW_PASSED
+    )
+    assert undo_problem(gated_in_at=None) == rules.UNDO_WINDOW_PASSED
+
+
+def test_confirmer_is_the_user_of_the_confirmation_that_led_to_the_gate_order():
+    assert (
+        rules.confirmer_of(user_id=GATER, confirmed_order_id=5, gate_order_id=5)
+        == GATER
+    )
+    # Lượt lấy hàng chờ ở làn (`order_id` null) rồi MIS cho vào cổng.
+    assert (
+        rules.confirmer_of(user_id=GATER, confirmed_order_id=None, gate_order_id=5)
+        is None
+    )
+    assert (
+        rules.confirmer_of(user_id=GATER, confirmed_order_id=4, gate_order_id=5) is None
+    )
+    assert (
+        rules.confirmer_of(user_id=None, confirmed_order_id=5, gate_order_id=5) is None
+    )
+    assert (
+        rules.confirmer_of(user_id=GATER, confirmed_order_id=5, gate_order_id=None)
+        is None
+    )
+
+
+def test_undo_audit_has_ids_and_states_only():
+    before, after = rules.undo_audit(
+        transaction_id=1,
+        container_id=2,
+        order_id=3,
+        order_code="LT-000003",
+        order_status_before="RELEASED",
+        order_status_after="CANCELLED",
+        reverses_id=41,
+        undo_event_id=42,
+        gated_in_at="2026-12-18T08:00:00+00:00",
+        lane_in="IN-1",
+    )
+    assert before == {
+        "status": "GATED_IN",
+        "gated_in_at": "2026-12-18T08:00:00+00:00",
+        "lane_in": "IN-1",
+        "transaction_id": 1,
+        "container_id": 2,
+        "order_id": 3,
+        "order_code": "LT-000003",
+        "order_status": "RELEASED",
+    }
+    assert after == {
+        "status": "APPROVED",
+        "transaction_id": 1,
+        "container_id": 2,
+        "order_id": 3,
+        "order_code": "LT-000003",
+        "order_status": "CANCELLED",
+        "reverses_id": 41,
+        "undo_event_id": 42,
+    }

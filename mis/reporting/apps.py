@@ -7,20 +7,22 @@ from mis.common.rules.settle import settle_window_problems
 
 def check_settle_window() -> None:
     """Story 8.6 phần A: cửa sổ ổn định / hoàn tác / timeout (thường và dài) sai thì
-    dừng khởi động (`ImproperlyConfigured`, câu nêu đủ các giá trị). Story 4.11: cửa
-    sổ nút Hoàn tác của cabin phải nhỏ hơn cửa sổ hoàn tác của server. Không truy vấn
-    CSDL."""
+    dừng khởi động (`ImproperlyConfigured`, câu nêu đủ các giá trị). Story 4.11 và
+    5.11: cửa sổ nút Hoàn tác của cabin và của G3 phải nhỏ hơn cửa sổ hoàn tác của
+    server. Không truy vấn CSDL."""
     settle_s = settings.MIS_SETTLE_WINDOW_SECONDS
     undo_s = settings.MIS_UNDO_WINDOW_SECONDS
     timeout_ms = settings.MIS_TRANSACTION_TIMEOUT_MS
     long_ms = settings.MIS_LONG_TRANSACTION_TIMEOUT_MS
     cabin_undo_s = settings.MIS_CABIN_UNDO_SECONDS
+    gate_undo_s = settings.MIS_GATE_UNDO_SECONDS
     problems = settle_window_problems(
         settle_s,
         undo_s,
         timeout_ms,
         long_ms,
         cabin_undo_s,
+        gate_undo_s,
     )
     if problems:
         msg = (
@@ -28,7 +30,8 @@ def check_settle_window() -> None:
             f"{settle_s!r}, MIS_UNDO_WINDOW_SECONDS={undo_s!r}, "
             f"MIS_TRANSACTION_TIMEOUT_MS={timeout_ms!r}, "
             f"MIS_LONG_TRANSACTION_TIMEOUT_MS={long_ms!r}, "
-            f"MIS_CABIN_UNDO_SECONDS={cabin_undo_s!r}): {' '.join(problems)}"
+            f"MIS_CABIN_UNDO_SECONDS={cabin_undo_s!r}, "
+            f"MIS_GATE_UNDO_SECONDS={gate_undo_s!r}): {' '.join(problems)}"
         )
         raise ImproperlyConfigured(msg)
 
@@ -46,5 +49,5 @@ class ReportingConfig(AppConfig):
 
         tasks.register(REPORT_EXPORT_TASK)(export.run_report_export)
         # AD-10: SETTLE_WINDOW ≥ UNDO_WINDOW + transaction_timeout; AD-11: cửa sổ
-        # hoàn tác của cabin < UNDO_WINDOW.
+        # hoàn tác của cabin và của G3 < UNDO_WINDOW.
         check_settle_window()

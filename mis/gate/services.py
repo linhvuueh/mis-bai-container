@@ -143,6 +143,13 @@ Lượt xe D6 và dữ liệu cá nhân (story 5.10 phần A; AD-10, AD-18, AD-2
   (`gate_in.closed_problem`); `complete_pickup` chỉ nhận lượt `APPROVED` nên bỏ qua lượt
   đã đóng.
 
+Hoàn tác "Xác nhận gate-in" (story 5.11 phần A), GATE ở G3:
+- `undo_gate_in` (lõi `undo_gate_in_core`): người vừa xác nhận gate-in, trong
+  `MIS_UNDO_WINDOW_SECONDS`, khi lệnh cổng chưa bắt đầu: hủy lệnh cổng
+  (`operations.cancel_gate_order_on_undo_core`), OperationEvent `GATE_IN` bù (`cause =
+  UNDO`, `reverses_id`), lượt `GATED_IN → APPROVED` như chưa từng vào cổng, nhật ký
+  `GATE_IN_UNDO`.
+
 Doanh nghiệp của tác nhân đọc qua `identity.services.company_id_of` (`Actor` không
 mang doanh nghiệp). Lượt container chỉ tạo qua `containers.services.ensure_visit()`.
 """
@@ -189,6 +196,7 @@ from mis.catalog.rules import lane as lane_rules
 from mis.catalog.rules.vessel_visit import visit_code
 from mis.common import clock
 from mis.common.actors import SYSTEM
+from mis.common.actors import ActorKind
 from mis.common.codes import CodePrefix
 from mis.common.codes import next_code
 from mis.common.entrypoint import entrypoint
@@ -3923,6 +3931,168 @@ def close_truck_visit(
 ) -> TruckVisitMonitorView:
     """Vỏ `@entrypoint` của `close_truck_visit_core`."""
     return close_truck_visit_core(actor, code, reason)
+
+
+# ---------------------------------------------------------------------------
+# Hoàn tác "Xác nhận gate-in" (story 5.11 phần A; AD-10, AD-11, UX-DR36), GATE ở G3.
+# ---------------------------------------------------------------------------
+
+ACTION_GATE_IN_UNDO = "GATE_IN_UNDO"
+
+
+def _gate_in_original(visit: TruckVisit) -> audit_services.UndoableEvent | None:
+    """Sự kiện `GATE_IN` gốc của lần vào cổng hiện tại: OperationEvent mới nhất của
+    lệnh cổng có `kind = GATE_IN`, `cause = ORDER` (kèm cờ bị bù); None khi lượt không
+    có lệnh cổng hay không có sự kiện."""
+    if visit.gate_order_id is None:
+        return None
+    return audit_services.latest_order_event(
+        visit.gate_order_id,
+        kind=EventKind.GATE_IN,
+        cause=EventCause.ORDER,
+    )
+
+
+def _gate_in_confirmer(visit: TruckVisit) -> int | None:
+    """Tài khoản đã xác nhận gate-in dẫn tới lệnh cổng hiện tại (nhật ký
+    `GATE_IN_CONFIRM` mới nhất của lượt, `gate_in_rules.confirmer_of`); None khi không
+    có (vd. lượt lấy hàng MIS cho vào cổng sau khi chờ ở làn)."""
+    entry = audit_services.latest_entry(
+        object_type=AUDIT_OBJECT_TRUCK_VISIT,
+        object_id=visit.pk,
+        action=ACTION_GATE_IN_CONFIRM,
+    )
+    if entry is None:
+        return None
+    return gate_in_rules.confirmer_of(
+        user_id=entry.user_id,
+        confirmed_order_id=(entry.after or {}).get("order_id"),
+        gate_order_id=visit.gate_order_id,
+    )
+
+
+def undo_gate_in_core(actor: Actor, code: str) -> TruckVisitView:
+    """GATE hoàn tác lần "Xác nhận gate-in" vừa bấm (POST
+    /api/truck-visits/{code}/undo). Thao tác bù, không xóa lịch sử.
+
+    Chạy dưới `SET LOCAL lock_timeout` như xác nhận gate-in. Thứ tự:
+    1. khóa dòng TruckVisit (404 khi không có); đọc sự kiện `GATE_IN` gốc của lệnh cổng
+       (`_gate_in_original`) và người đã xác nhận (`_gate_in_confirmer`);
+    2. điều kiện 1-4 (`gate_in_rules.gate_undo_error`): lượt `GATED_IN`, có sự kiện gốc
+       chưa bị bù, người gọi là người đã xác nhận, còn trong `MIS_UNDO_WINDOW_SECONDS`
+       tính từ `gated_in_at`. Sai: 409 `UNDO_NOT_ALLOWED` kèm câu;
+    3. `operations.cancel_gate_order_on_undo_core` (khóa lệnh, block, Container, các
+       lệnh đảo phục vụ nó): lệnh cổng chưa bắt đầu và không lệnh đảo phục vụ nó đã bắt
+       đầu (sai: 409 `UNDO_NOT_ALLOWED`), rồi hủy lệnh (nhả claim, `clear_leaving`, hủy
+       chuỗi đảo chưa bắt đầu, nhật ký `WORK_ORDER_CANCEL`);
+    4. OperationEvent `GATE_IN` `cause = UNDO`, `reverses_id` = sự kiện gốc, cùng
+       lệnh/thiết bị của sự kiện gốc, tác nhân là người hoàn tác;
+    5. lượt `GATED_IN → APPROVED` (chuyển "chỉ qua hoàn tác"): `gate_order`,
+       `gated_in_at` rỗng; `lane_in`, biển số, tên tài xế, seal nhập về chuỗi trống như
+       trước khi xác nhận. Ảnh đã xác nhận, lần thử ở làn đã đóng, Alert đã xử lý,
+       `Container.stage` giữ nguyên;
+    6. nhật ký `GATE_IN_UNDO` (`gate_in_rules.undo_audit`, không dữ liệu cá nhân).
+    Tất cả trong transaction của `@entrypoint`: bị từ chối ở bước nào cũng không ghi
+    gì. Trả lượt như GET /api/truck-visits/{code}.
+    """
+    require_transaction()
+    _set_gate_in_lock_timeout()
+    visit = _lock_truck_visit(code)
+    status = TruckVisitStatus(visit.status)
+    gated_in = status is TruckVisitStatus.GATED_IN
+    original = _gate_in_original(visit) if gated_in else None
+    if problem := gate_in_rules.gate_undo_error(
+        visit.code,
+        status,
+        original=(
+            None
+            if original is None
+            else gate_in_rules.GateInOriginal(
+                event_id=original.id,
+                reversed=original.reversed,
+            )
+        ),
+        confirmer_id=_gate_in_confirmer(visit) if gated_in else None,
+        actor_id=actor.id if actor.kind is ActorKind.USER else None,
+        gated_in_at=visit.gated_in_at,
+        now=clock.now(),
+        window_seconds=settings.MIS_UNDO_WINDOW_SECONDS,
+    ):
+        raise DomainError(ErrorCode.UNDO_NOT_ALLOWED, problem)
+    assert original is not None  # `gate_undo_error` đã từ chối khi không có.
+    assert visit.gate_order_id is not None  # Có sự kiện gốc của lệnh cổng.
+    assert gate_in_rules.truck_visit_transition_allowed(
+        status,
+        TruckVisitStatus.APPROVED,
+        undo=True,
+    )
+    container_id = GateTransaction.objects.values_list("container_id", flat=True).get(
+        pk=visit.transaction_id,
+    )
+    undone = operations_services.cancel_gate_order_on_undo_core(
+        actor,
+        visit.gate_order_id,
+    )
+    container = containers_services.lock_container(container_id)
+    undo_event_id = audit_services.record_event(
+        actor,
+        kind=EventKind.GATE_IN,
+        cause=EventCause.UNDO,
+        container_id=container.pk,
+        container_number=container.number,
+        order=original.order,
+        reverses_id=original.id,
+    )
+    gated_in_at = visit.gated_in_at
+    lane_in = visit.lane_in
+    visit.status = TruckVisitStatus.APPROVED.value
+    visit.gate_order_id = None
+    visit.gated_in_at = None
+    visit.lane_in = ""
+    visit.plate_no = ""
+    visit.driver_name = ""
+    visit.seal_observed = ""
+    visit.updated_at = _db_now()
+    visit.save(
+        update_fields=[
+            "status",
+            "gate_order",
+            "gated_in_at",
+            "lane_in",
+            "plate_no",
+            "driver_name",
+            "seal_observed",
+            "updated_at",
+        ],
+    )
+    before, after = gate_in_rules.undo_audit(
+        transaction_id=visit.transaction_id,
+        container_id=container_id,
+        order_id=undone.order_id,
+        order_code=undone.order_code,
+        order_status_before=undone.status_before.value,
+        order_status_after=OrderStatus.CANCELLED.value,
+        reverses_id=original.id,
+        undo_event_id=undo_event_id,
+        gated_in_at=None if gated_in_at is None else gated_in_at.isoformat(),
+        lane_in=lane_in,
+    )
+    audit_services.record(
+        actor,
+        action=ACTION_GATE_IN_UNDO,
+        object_type=AUDIT_OBJECT_TRUCK_VISIT,
+        object_id=visit.pk,
+        object_code=visit.code,
+        before=before,
+        after=after,
+    )
+    return get_truck_visit(actor, visit.code)
+
+
+@entrypoint
+def undo_gate_in(actor: Actor, code: str) -> TruckVisitView:
+    """Vỏ `@entrypoint` của `undo_gate_in_core`."""
+    return undo_gate_in_core(actor, code)
 
 
 def personal_data_retention_days() -> int:

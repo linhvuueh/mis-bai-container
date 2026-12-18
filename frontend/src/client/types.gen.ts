@@ -3989,6 +3989,12 @@ export type MetaOut = {
      */
     gate_photo_unconfirmed_ttl_hours: number;
     /**
+     * Gate Undo Seconds
+     *
+     * Nút "Hoàn tác" ở G3 hiện chừng này giây sau khi gate-in thành công (setting MIS_GATE_UNDO_SECONDS); luôn nhỏ hơn cửa sổ hoàn tác của máy chủ.
+     */
+    gate_undo_seconds: number;
+    /**
      * Import Max Bytes
      *
      * Dung lượng tối đa của một file import, byte (setting MIS_IMPORT_MAX_BYTES); quá thì 422 IMPORT_TOO_LARGE.
@@ -9278,6 +9284,35 @@ export type GetTruckVisitMonitorResponses = {
 };
 
 export type GetTruckVisitMonitorResponse = GetTruckVisitMonitorResponses[keyof GetTruckVisitMonitorResponses];
+
+export type UndoGateInData = {
+    body?: never;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Code
+         */
+        code: string;
+    };
+    query?: never;
+    url: '/api/truck-visits/{code}/undo';
+};
+
+export type UndoGateInResponses = {
+    /**
+     * OK
+     */
+    200: TruckVisitOut;
+};
+
+export type UndoGateInResponse = UndoGateInResponses[keyof UndoGateInResponses];
 
 export type ListVesselPlansData = {
     body?: never;

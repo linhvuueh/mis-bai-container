@@ -5655,6 +5655,11 @@
             "title": "Gate Photo Unconfirmed Ttl Hours",
             "type": "integer"
           },
+          "gate_undo_seconds": {
+            "description": "Nút \"Hoàn tác\" ở G3 hiện chừng này giây sau khi gate-in thành công (setting MIS_GATE_UNDO_SECONDS); luôn nhỏ hơn cửa sổ hoàn tác của máy chủ.",
+            "title": "Gate Undo Seconds",
+            "type": "integer"
+          },
           "import_max_bytes": {
             "description": "Dung lượng tối đa của một file import, byte (setting MIS_IMPORT_MAX_BYTES); quá thì 422 IMPORT_TOO_LARGE.",
             "title": "Import Max Bytes",
@@ -5761,7 +5766,8 @@
           "support_phone",
           "support_email",
           "support_contact_assumed",
-          "cabin_undo_seconds"
+          "cabin_undo_seconds",
+          "gate_undo_seconds"
         ],
         "title": "MetaOut",
         "type": "object"
@@ -14421,6 +14427,56 @@
           }
         ],
         "summary": "Get Truck Visit Monitor",
+        "tags": [
+          "truck-visits"
+        ]
+      }
+    },
+    "/api/truck-visits/{code}/undo": {
+      "post": {
+        "description": "GATE hoàn tác lần \"Xác nhận gate-in\" vừa bấm ở G3 (thao tác bù, không xóa lịch\nsử): hủy lệnh cổng chưa bắt đầu (nhả ô giữ chỗ, bỏ dấu lấy đi, hủy các lệnh đảo\nchưa bắt đầu phục vụ nó), ghi sự kiện GATE_IN bù (cause UNDO, reverses_id) và nhật\nký GATE_IN_UNDO; lượt về APPROVED như chưa vào cổng (không còn giờ vào cổng, làn\nvào, lệnh cổng) để GATE xác nhận lại. Trả lượt như GET /api/truck-visits/{code}.\n\nBắt buộc header `Idempotency-Key` (mã lượt so theo dạng chuẩn): một key thuộc về một\nlượt; gửi lại cùng key cho cùng lượt thì nhận đúng phản hồi lần đầu, dùng lại key đó\ncho lượt khác: 422 IDEMPOTENCY_MISMATCH, không ghi gì. Không có lượt: 404. Không hoàn tác được (lượt không ở\nGATED_IN, không phải người đã xác nhận, quá MIS_UNDO_WINDOW_SECONDS, lệnh cổng hay\nlệnh đảo phục vụ nó đã bắt đầu, đã hoàn tác rồi): 409 UNDO_NOT_ALLOWED kèm lý do,\nkhông ghi gì.",
+        "operationId": "undo_gate_in",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "code",
+            "required": true,
+            "schema": {
+              "title": "Code",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TruckVisitOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Undo Gate In",
         "tags": [
           "truck-visits"
         ]

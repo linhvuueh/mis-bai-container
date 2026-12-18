@@ -11,6 +11,9 @@
 - Endpoint trạng thái: `gate_in_stage`.
 - Đóng lượt xe (retro Epic 5 A5): `close_error` (lượt chưa kết thúc, lệnh cổng không
   đang làm), `closed_problem` (G2, G4 báo lượt đã đóng), nhật ký `close_audit`.
+- Hoàn tác "Xác nhận gate-in" (story 5.11 phần A): `GATED_IN → APPROVED` là chuyển
+  "chỉ qua hoàn tác" (`UNDO_ONLY_VISIT`, `truck_visit_transition_allowed(...,
+  undo=True)`), `gate_undo_error` (điều kiện 1-4), nhật ký `undo_audit`.
 - Gate-in xe lấy hàng (story 5.7 phần A): `confirm_problem` nhận cả loại lấy hàng,
   `clean_pickup_entry` (biển số, tên tài xế; xe vào rỗng nên không có số container,
   seal), `PickupOutcome` (`GATED_IN` hoặc `HELD`: container chưa đủ điều kiện giao),
@@ -222,12 +225,26 @@ _LANE_ATTEMPT_TRANSITIONS: dict[LaneAttemptStatus, frozenset[LaneAttemptStatus]]
 }
 
 
+# Chuyển ngược chỉ đi được qua hoàn tác "Xác nhận gate-in" (story 5.11, AD-11); đường
+# thường từ chối (như `UNDO_ONLY` của WorkOrder, story 4.11).
+UNDO_ONLY_VISIT: frozenset[tuple[TruckVisitStatus, TruckVisitStatus]] = frozenset(
+    {(TruckVisitStatus.GATED_IN, TruckVisitStatus.APPROVED)},
+)
+
+
 def truck_visit_transition_allowed(
     current: TruckVisitStatus,
     target: TruckVisitStatus,
+    *,
+    undo: bool = False,
 ) -> bool:
-    """Lượt xe được chuyển từ `current` sang `target` không."""
-    return TruckVisitStatus(target) in _TRANSITIONS[TruckVisitStatus(current)]
+    """Lượt xe được chuyển từ `current` sang `target` không. `undo` (lõi hoàn tác
+    gate-in, story 5.11): chỉ đúng các cặp trong `UNDO_ONLY_VISIT`; đường thường không
+    bao giờ nhận các cặp đó."""
+    pair = (TruckVisitStatus(current), TruckVisitStatus(target))
+    if undo:
+        return pair in UNDO_ONLY_VISIT
+    return pair[1] in _TRANSITIONS[pair[0]]
 
 
 def closed_problem(code: str, status: TruckVisitStatus) -> str | None:
@@ -683,3 +700,126 @@ def lane_attempt_audit(
     if alert_id is not None:
         after["alert_id"] = alert_id
     return after
+
+
+# ---------------------------------------------------------------------------
+# Hoàn tác "Xác nhận gate-in" (story 5.11 phần A; AD-11, UX-DR36).
+# ---------------------------------------------------------------------------
+
+UNDO_NOT_GATED_IN = (
+    "Lượt xe {code} {state}; chỉ hoàn tác được lượt vừa xác nhận gate-in."
+)
+UNDO_NOT_GATED_IN_STATES = {
+    TruckVisitStatus.APPROVED: "chưa vào cổng",
+    TruckVisitStatus.GATE_IN_PENDING: "đang chờ ô, chưa vào cổng",
+    TruckVisitStatus.GATED_OUT: "đã ra cổng",
+    TruckVisitStatus.CLOSED: "đã đóng",
+}
+UNDO_NO_GATE_IN = "Không tìm thấy lần vào cổng của lượt xe {code} để hoàn tác."
+UNDO_GATE_IN_REVERSED = "Lần vào cổng này của lượt xe {code} đã được hoàn tác."
+UNDO_NOT_CONFIRMER = "Chỉ người đã xác nhận gate-in lượt xe này mới hoàn tác được."
+UNDO_WINDOW_PASSED = "Đã quá thời gian hoàn tác."
+
+
+@dataclass(frozen=True, slots=True)
+class GateInOriginal:
+    """Sự kiện `GATE_IN` gốc của lượt (OperationEvent `cause = ORDER` của lệnh cổng):
+    id và đã bị bù chưa."""
+
+    event_id: int
+    reversed: bool
+
+
+def gate_undo_error(  # noqa: PLR0913 (đủ dữ kiện của điều kiện 1-4, gọi bằng tên)
+    code: str,
+    status: TruckVisitStatus,
+    *,
+    original: GateInOriginal | None,
+    confirmer_id: int | None,
+    actor_id: int | None,
+    gated_in_at: datetime | None,
+    now: datetime,
+    window_seconds: int,
+) -> str | None:
+    """Câu 409 `UNDO_NOT_ALLOWED` của điều kiện 1-4 của hoàn tác gate-in, kiểm theo thứ
+    tự; None khi đạt (điều kiện về lệnh cổng do `operations` kiểm dưới khóa lệnh):
+    1. lượt ở `GATED_IN`;
+    2. có sự kiện `GATE_IN` gốc và nó chưa bị bù;
+    3. người gọi (`actor_id`) là người đã xác nhận gate-in (`confirmer_id`: tác nhân
+       người dùng của nhật ký `GATE_IN_CONFIRM` mới nhất của lượt, khi nhật ký đó dẫn
+       tới chính lệnh cổng hiện tại; None khi không có: lượt lấy hàng vào cổng muộn
+       qua "Xe đang chờ" do MIS cho vào);
+    4. `now - gated_in_at ≤ window_seconds`.
+    """
+    status = TruckVisitStatus(status)
+    if status is not TruckVisitStatus.GATED_IN:
+        return UNDO_NOT_GATED_IN.format(
+            code=code,
+            state=UNDO_NOT_GATED_IN_STATES[status],
+        )
+    if original is None:
+        return UNDO_NO_GATE_IN.format(code=code)
+    if original.reversed:
+        return UNDO_GATE_IN_REVERSED.format(code=code)
+    if actor_id is None or confirmer_id != actor_id:
+        return UNDO_NOT_CONFIRMER
+    if gated_in_at is None or (now - gated_in_at).total_seconds() > window_seconds:
+        return UNDO_WINDOW_PASSED
+    return None
+
+
+def confirmer_of(
+    *,
+    user_id: int | None,
+    confirmed_order_id: object,
+    gate_order_id: int | None,
+) -> int | None:
+    """Người đã xác nhận gate-in dẫn tới lệnh cổng hiện tại: tài khoản người dùng của
+    nhật ký `GATE_IN_CONFIRM` mới nhất (`user_id`, None khi tác nhân không phải người
+    dùng), khi `after.order_id` của nhật ký đó là lệnh cổng hiện tại của lượt. Lượt lấy
+    hàng chờ ở làn (`after.order_id` null) rồi được MIS cho vào cổng: None."""
+    if user_id is None or gate_order_id is None:
+        return None
+    if confirmed_order_id != gate_order_id:
+        return None
+    return user_id
+
+
+def undo_audit(  # noqa: PLR0913 (đủ các phần của một bản ghi, gọi bằng tên)
+    *,
+    transaction_id: int,
+    container_id: int,
+    order_id: int,
+    order_code: str,
+    order_status_before: str,
+    order_status_after: str,
+    reverses_id: int,
+    undo_event_id: int,
+    gated_in_at: str | None,
+    lane_in: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`before`, `after` của nhật ký `GATE_IN_UNDO`: trạng thái lượt, lệnh cổng (trước:
+    trạng thái cũ; sau: đã hủy), sự kiện `GATE_IN` gốc bị bù (`reverses_id`) và
+    sự kiện bù; `before` giữ giờ vào cổng (ISO) và làn vào mà hoàn tác xóa khỏi lượt.
+    Chỉ id và mã, không biển số, tên tài xế hay seal nhập (NFR-17)."""
+    before: dict[str, Any] = {
+        "status": TruckVisitStatus.GATED_IN.value,
+        "gated_in_at": gated_in_at,
+        "lane_in": lane_in,
+        "transaction_id": transaction_id,
+        "container_id": container_id,
+        "order_id": order_id,
+        "order_code": order_code,
+        "order_status": order_status_before,
+    }
+    after: dict[str, Any] = {
+        "status": TruckVisitStatus.APPROVED.value,
+        "transaction_id": transaction_id,
+        "container_id": container_id,
+        "order_id": order_id,
+        "order_code": order_code,
+        "order_status": order_status_after,
+        "reverses_id": reverses_id,
+        "undo_event_id": undo_event_id,
+    }
+    return before, after

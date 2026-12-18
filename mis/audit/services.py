@@ -28,6 +28,8 @@
 - `latest_order_event()`, `get_undoable_event()`, `touched_after()` (story 4.11 phần
   A): sự kiện gốc của một lệnh kèm cờ bị bù, và "đã có sự kiện nào chạm lượt hay chồng
   sau sự kiện gốc", cho hoàn tác (`operations`, `yard`). Chỉ đọc.
+- `latest_entry()` (story 5.11 phần A): nhật ký mới nhất của một hành động trên một
+  đối tượng (người đã xác nhận gate-in), cho hoàn tác gate-in (`gate`). Chỉ đọc.
 
 `audit` chỉ import `common` (AD-4).
 """
@@ -51,6 +53,7 @@ from mis.audit.models import OperationEvent
 from mis.audit.rules import entries
 from mis.audit.rules import events
 from mis.audit.rules import filters as filters_rules
+from mis.common.actors import ActorKind
 from mis.common.correlation import current_correlation_id
 from mis.common.entrypoint import require_transaction
 from mis.common.errors import DomainError
@@ -75,7 +78,6 @@ if TYPE_CHECKING:
     from mis.audit.rules.events import EventSlot
     from mis.audit.rules.events import YardExit
     from mis.common.actors import Actor
-    from mis.common.actors import ActorKind
     from mis.common.rules.slot import Slot
 
 
@@ -1076,3 +1078,39 @@ def touched_after(
         touching |= Q(src_block_id=block_id, src_bay=bay, src_row=row)
         touching |= Q(dst_block_id=block_id, dst_bay=bay, dst_row=row)
     return OperationEvent.objects.filter(touching, pk__gt=event_id).exists()
+
+
+@dataclass(frozen=True, slots=True)
+class LatestEntry:
+    """Nhật ký mới nhất của một hành động trên một đối tượng: tài khoản người dùng đã
+    làm (`user_id`, None khi tác nhân không phải người dùng) và `after`."""
+
+    user_id: int | None
+    after: Mapping[str, Any] | None
+
+
+def latest_entry(
+    *,
+    object_type: str,
+    object_id: int,
+    action: str,
+) -> LatestEntry | None:
+    """Nhật ký mới nhất (`id` lớn nhất) có `action` trên đối tượng (`object_type`,
+    `object_id`); None khi không có. Một câu SQL. Chỉ đọc (story 5.11 phần A)."""
+    row = (
+        AuditEntry.objects.filter(
+            object_type=object_type,
+            object_id=object_id,
+            action=action,
+        )
+        .order_by("-id")
+        .values_list("actor_kind", "actor_id", "after")
+        .first()
+    )
+    if row is None:
+        return None
+    actor_kind, actor_id, after = row
+    return LatestEntry(
+        user_id=actor_id if actor_kind == ActorKind.USER.value else None,
+        after=after,
+    )

@@ -644,6 +644,8 @@
       "GATE_IN_CONFIRM": "Xác nhận gate-in",
       "GATE_IN_COMPLETE": "Xe vào cổng (MIS phát hành lệnh cổng)",
       "GATE_IN_NO_FEASIBLE_SLOT": "Không còn ô cho xe vào cổng",
+      "GATE_IN_UNDO": "Hoàn tác xác nhận gate-in",
+      "WORK_ORDER_UNDO": "Hoàn tác hoàn thành lệnh",
       "LANE_ATTEMPT_OPEN": "Cho xe chờ ở làn",
       "LANE_ATTEMPT_DISMISS": "Bỏ xe khỏi danh sách chờ",
       "ALERT_OPEN": "Mở cảnh báo",
@@ -759,7 +761,12 @@
       "transaction_status": "Trạng thái giao dịch",
       "container_stage": "Trạng thái container",
       "order_status": "Trạng thái lệnh cổng",
-      "dismissed_lane_attempt_ids": "Id lần thử ở làn đã bỏ"
+      "dismissed_lane_attempt_ids": "Id lần thử ở làn đã bỏ",
+      "gated_in_at": "Giờ vào cổng",
+      "lane_in": "Làn vào",
+      "order_code": "Mã lệnh cổng",
+      "reverses_id": "Id sự kiện vào cổng bị hoàn tác",
+      "undo_event_id": "Id sự kiện hoàn tác"
     },
     "containerFields": {
       "alert_id": "Id cảnh báo",

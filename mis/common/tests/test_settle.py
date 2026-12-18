@@ -195,6 +195,32 @@ def test_startup_check_refuses_a_cabin_undo_window_too_long() -> None:
     assert settings.MIS_CABIN_UNDO_SECONDS == 5  # noqa: PLR2004
 
 
+def test_gate_undo_window_must_be_shorter_than_the_server_window() -> None:
+    """Story 5.11: nút Hoàn tác ở G3 hiện ngắn hơn cửa sổ hoàn tác của server."""
+    assert settle_window_problems(600, 300, 60000, LONG_MS, 5, 5) == []
+    assert settle_window_problems(600, 300, 60000, LONG_MS, 5, 299) == []
+    problems = settle_window_problems(600, 300, 60000, LONG_MS, 5, 300)
+    assert problems == [
+        (
+            "MIS_GATE_UNDO_SECONDS (300 giây) phải nhỏ hơn MIS_UNDO_WINDOW_SECONDS "
+            "(300 giây)."
+        ),
+    ]
+    bad = settle_window_problems(600, 300, 60000, LONG_MS, 5, 0)
+    assert len(bad) == 1
+    assert bad[0].startswith("MIS_GATE_UNDO_SECONDS")
+
+
+def test_startup_check_refuses_a_gate_undo_window_too_long() -> None:
+    with (
+        override_settings(MIS_GATE_UNDO_SECONDS=UNDO_S),
+        pytest.raises(ImproperlyConfigured) as raised,
+    ):
+        check_settle_window()
+    assert f"MIS_GATE_UNDO_SECONDS={UNDO_S}" in str(raised.value)
+    assert settings.MIS_GATE_UNDO_SECONDS == 5  # noqa: PLR2004
+
+
 def test_merge_pg_options_keeps_existing_options() -> None:
     assert (
         merge_pg_options("-c statement_timeout=5000", 60000)

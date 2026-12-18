@@ -686,3 +686,85 @@ def test_undo_checks_run_in_the_spec_order():
         now=UNDO_AT + timedelta(hours=1),
         dependents=started_dependent,
     ) == ("Đã quá thời gian hoàn tác.")
+
+
+# ---------------------------------------------------------------------------
+# Hoàn tác "Xác nhận gate-in" (story 5.11 phần A): điều kiện 5-6.
+# ---------------------------------------------------------------------------
+
+
+def _gate_undo(
+    current: OrderStatus,
+    suspended_from: OrderStatus | None = None,
+    serving: tuple[UndoDependent, ...] = (),
+) -> str | None:
+    return work_order_rules.gate_undo_order_error(
+        "LT-000009",
+        current,
+        suspended_from,
+        serving=serving,
+    )
+
+
+@pytest.mark.parametrize(
+    ("current", "suspended_from"),
+    [
+        (OrderStatus.RELEASED, None),
+        (OrderStatus.PLANNING, None),
+        (OrderStatus.SUSPENDED, OrderStatus.RELEASED),
+    ],
+    ids=str,
+)
+def test_gate_undo_accepts_a_gate_order_not_started(current, suspended_from):
+    assert _gate_undo(current, suspended_from) is None
+
+
+@pytest.mark.parametrize(
+    ("current", "suspended_from"),
+    [
+        (OrderStatus.IN_PROGRESS, None),
+        (OrderStatus.SUSPENDED, OrderStatus.IN_PROGRESS),
+        (OrderStatus.DONE, None),
+        (OrderStatus.CANCELLED, None),
+    ],
+    ids=str,
+)
+def test_gate_undo_refuses_a_gate_order_started_or_ended(current, suspended_from):
+    assert _gate_undo(current, suspended_from) == (
+        f"Lệnh LT-000009 đang ở trạng thái {current.label}; chỉ hoàn tác gate-in được "
+        "khi lệnh cổng chưa bắt đầu."
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "suspended_from", "refused"),
+    [
+        (OrderStatus.PLANNING, None, False),
+        (OrderStatus.RELEASED, None, False),
+        (OrderStatus.SUSPENDED, OrderStatus.RELEASED, False),
+        (OrderStatus.CANCELLED, None, False),
+        (OrderStatus.IN_PROGRESS, None, True),
+        (OrderStatus.SUSPENDED, OrderStatus.IN_PROGRESS, True),
+        (OrderStatus.DONE, None, True),
+    ],
+    ids=str,
+)
+def test_gate_undo_refuses_when_a_serving_reshuffle_started(
+    status,
+    suspended_from,
+    refused,
+):
+    serving = (
+        UndoDependent(
+            code="LT-000010",
+            status=OrderStatus.RELEASED,
+            suspended_from=None,
+        ),
+        UndoDependent(code="LT-000011", status=status, suspended_from=suspended_from),
+    )
+    expected = (
+        "Lệnh đảo LT-000011 phục vụ lệnh cổng đã bắt đầu; không hoàn tác gate-in được."
+        if refused
+        else None
+    )
+    assert _gate_undo(OrderStatus.PLANNING, serving=serving) == expected

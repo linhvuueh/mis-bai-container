@@ -46,6 +46,9 @@ block phụ trách (`RtgEvent`, `RtgRecompute`, `needs_rtg_recompute`; `not_star
 Story 4.11 phần A: hoàn tác "Hoàn thành" ở cabin (`UNDOABLE_KINDS`, `undo_error` cho
 điều kiện 1-5; `transition_error(..., undo=True)` mở đúng các cặp `UNDO_ONLY`).
 
+Story 5.11 phần A: hoàn tác "Xác nhận gate-in" (`gate_undo_order_error`: lệnh cổng chưa
+bắt đầu, không lệnh đảo phục vụ nó đã bắt đầu).
+
 Python thuần: không import django.
 """
 
@@ -704,6 +707,40 @@ def undo_error(  # noqa: PLR0911, PLR0913 (mỗi điều kiện một câu; đ�
         status = OrderStatus(dependent.status)
         if status is OrderStatus.DONE or started(status, dependent.suspended_from):
             return UNDO_DEPENDENT_STARTED.format(code=dependent.code)
+    return None
+
+
+# Hoàn tác "Xác nhận gate-in" (story 5.11 phần A): điều kiện 5-6, kiểm dưới khóa lệnh.
+UNDO_GATE_ORDER_STARTED = (
+    "Lệnh {code} đang ở trạng thái {current}; chỉ hoàn tác gate-in được khi lệnh cổng "
+    "chưa bắt đầu."
+)
+UNDO_GATE_SERVING_STARTED = (
+    "Lệnh đảo {code} phục vụ lệnh cổng đã bắt đầu; không hoàn tác gate-in được."
+)
+# Lý do (cố định) của nhật ký `WORK_ORDER_CANCEL` khi hủy lệnh cổng vì hoàn tác.
+GATE_UNDO_CANCEL_REASON = "Hoàn tác xác nhận gate-in."
+
+
+def gate_undo_order_error(
+    code: str,
+    current: OrderStatus,
+    suspended_from: OrderStatus | None,
+    *,
+    serving: Iterable[UndoDependent],
+) -> str | None:
+    """Câu 409 `UNDO_NOT_ALLOWED` của điều kiện 5-6 của hoàn tác gate-in; None khi đạt:
+    5. lệnh cổng chưa bắt đầu và chưa kết thúc (`RELEASED`, `PLANNING` của lệnh lấy ra
+       bị đè chờ đảo, `SUSPENDED` không phải tạm dừng khi đang làm);
+    6. không lệnh `RESHUFFLE` nào phục vụ nó (`serving`) đã bắt đầu (`IN_PROGRESS`,
+       `DONE`, `SUSPENDED` tạm dừng khi đang làm)."""
+    current = OrderStatus(current)
+    if current in TERMINAL or started(current, suspended_from):
+        return UNDO_GATE_ORDER_STARTED.format(code=code, current=current.label)
+    for order in serving:
+        status = OrderStatus(order.status)
+        if status is OrderStatus.DONE or started(status, order.suspended_from):
+            return UNDO_GATE_SERVING_STARTED.format(code=order.code)
     return None
 
 

@@ -243,6 +243,9 @@ PERMISSIONS: dict[str, Rule] = {
     "get_truck_visit_monitor": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
     # Retro Epic 5 A5: đóng lượt xe kẹt kèm lý do trên D6, chỉ Điều độ/Quản trị.
     "close_truck_visit": frozenset({Role.DISPATCHER_ADMIN}),
+    # Story 5.11 phần A: GATE hoàn tác lần "Xác nhận gate-in" vừa bấm (chỉ người đã xác
+    # nhận, services kiểm). Điều độ/Quản trị dùng "Đóng lượt xe", không hoàn tác.
+    "undo_gate_in": frozenset({Role.GATE}),
     # FR-14 (PRD §6; story 6.2 phần A): kế hoạch tàu D3, danh sách và chi tiết, chỉ Điều
     # độ/Quản trị. Quản lý không có D3.
     "list_vessel_plans": frozenset({Role.DISPATCHER_ADMIN}),

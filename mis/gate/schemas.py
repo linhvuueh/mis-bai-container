@@ -1109,3 +1109,10 @@ class TruckVisitCloseFingerprint(Schema):
 
     code: str
     body: TruckVisitCloseIn | None
+
+
+class TruckVisitUndoFingerprint(Schema):
+    """Không phải body của endpoint: mã lượt (dạng chuẩn) của hoàn tác gate-in đi vào
+    `request_hash` của Idempotency-Key (story 5.11 phần A)."""
+
+    code: str

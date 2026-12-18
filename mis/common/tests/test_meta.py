@@ -44,6 +44,7 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
         "support_email",
         "support_contact_assumed",
         "cabin_undo_seconds",
+        "gate_undo_seconds",
     }
     assert body["session_idle_timeout_seconds"] == 1800  # noqa: PLR2004
     assert body["session_expiry_warning_seconds"] == 120  # noqa: PLR2004
@@ -74,6 +75,8 @@ def test_meta_anonymous_returns_runtime_config(client: Client):
     assert isinstance(body["support_contact_assumed"], bool)
     # Story 4.11: nút Hoàn tác ở cabin hiện 5 giây.
     assert body["cabin_undo_seconds"] == 5  # noqa: PLR2004
+    # Story 5.11: nút Hoàn tác ở G3 hiện 5 giây.
+    assert body["gate_undo_seconds"] == 5  # noqa: PLR2004
 
     server_now = datetime.fromisoformat(body["server_now"])
     assert server_now.tzinfo is not None
@@ -107,6 +110,7 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     settings.MIS_SUPPORT_EMAIL = "hotro@example.com"
     settings.MIS_SUPPORT_CONTACT_ASSUMED = False
     settings.MIS_CABIN_UNDO_SECONDS = 7
+    settings.MIS_GATE_UNDO_SECONDS = 4
 
     body = client.get(META_URL).json()
 
@@ -129,6 +133,7 @@ def test_meta_reads_thresholds_from_settings(client: Client, settings):
     assert body["support_email"] == "hotro@example.com"
     assert body["support_contact_assumed"] is False
     assert body["cabin_undo_seconds"] == 7  # noqa: PLR2004
+    assert body["gate_undo_seconds"] == 4  # noqa: PLR2004
 
 
 @pytest.mark.parametrize("blank", ["", "   ", None])
