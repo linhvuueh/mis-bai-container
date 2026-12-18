@@ -63,7 +63,7 @@ MIS_ROOT_PASSWORD=<mật khẩu tạm, chỉ dùng local>
 - Đã có tài khoản thì đổi biến cũng không tạo thêm và không đổi mật khẩu. Muốn tạo lại từ đầu: `dc down -v` (xóa cả dữ liệu CSDL local) rồi `dc up -d`.
 - Thiếu một trong hai biến thì lệnh báo `Thiếu biến môi trường <tên biến>`, container `django` dừng lại (xem `dc logs django`).
 - Tài khoản gốc mang cờ phải đổi mật khẩu: đăng nhập lần đầu thì sang bước "Đặt mật khẩu mới" (ít nhất `PASSWORD_MIN_LENGTH` = 10 ký tự, khác mật khẩu tạm). Khi cờ còn bật, máy chủ chỉ cho gọi: `POST /api/password/initial` (bước này), `GET /api/me`, `GET /api/meta`, `GET /api/health`, `GET /api/session`, `POST /api/session/extend`, và của allauth `GET`/`DELETE …/auth/session` (xem phiên, đăng xuất), `POST …/auth/login`. Mọi API khác dưới `/api/` trả 403 `PASSWORD_CHANGE_REQUIRED`. Lưu xong thì `MIS_ROOT_PASSWORD` không đăng nhập được nữa; muốn trả lại mật khẩu trong env thì `dc down -v` rồi `dc up -d` (xóa cả dữ liệu CSDL local).
-- Đăng nhập sai 5 lần trong 5 phút thì tên đăng nhập đó bị khóa tạm (cả khi nhập đúng mật khẩu), hết khóa sau tối đa 5 phút; 10 lần sai mỗi phút từ cùng một IP cũng bị chặn 1 phút. Sau proxy, đặt `ALLAUTH_TRUSTED_PROXY_COUNT` bằng số proxy tin cậy để đếm theo IP thật.
+- Đăng nhập sai 5 lần trong 5 phút thì tên đăng nhập đó bị khóa tạm (cả khi nhập đúng mật khẩu), hết khóa sau tối đa 5 phút; 10 lần sai mỗi phút từ cùng một IP cũng bị chặn 1 phút. Sau proxy, đặt `ALLAUTH_TRUSTED_PROXY_COUNT` bằng số proxy tin cậy để đếm theo IP thật; stack production trên laptop lấy IP thật từ header `CF-Connecting-IP` (`ALLAUTH_TRUSTED_CLIENT_IP_HEADER`, mục "Production trên laptop").
 - Sửa `compose/local/django/start` hoặc `start-worker-tasks` thì phải dựng lại image: `dc up -d --build django worker-tasks`.
 - Quên mật khẩu và không còn Điều độ/Quản trị nào đăng nhập được: xem mục "Đặt lại mật khẩu khẩn cấp".
 
@@ -333,6 +333,39 @@ Bước nạp dừng ở lỗi SQL đầu tiên và trả mã khác 0 (script đ
 | `bash scripts/restore.sh backup_2026_11_23T09_22_16.sql.gz --db mis_restore_check` | Thành công, không lỗi SQL; CSDL tạm và CSDL `mis` đều 179 tài khoản, 323 bản ghi nhật ký, cùng mã băm md5 như trên, trigger có ở cả hai; đã xóa CSDL tạm |
 | Thử lỗi | File không phải gzip: báo hỏng, không đổi gì. File có câu SQL lỗi ở giữa: dừng ở lỗi đó (bảng sau lỗi không được tạo), mã thoát 1, báo CSDL tạm "đã bị xóa, tạo lại, rồi nạp … dừng ở lỗi đầu tiên" |
 | Khôi phục vào CSDL đang dùng: `bash scripts/restore.sh backup_2026_11_23T09_22_16.sql.gz` | Trước khi chạy, CSDL `mis` có 191 tài khoản và 348 bản ghi nhật ký (nhiều hơn bản sao lưu vì các lượt e2e sau 09:22). Script tự tạo bản sao an toàn `backup_2026_11_23T09_33_23.sql.gz`, dừng django, khôi phục, bật lại django; mã thoát 0. Sau đó CSDL `mis` có 179 tài khoản và 323 bản ghi nhật ký, đúng bằng bản sao lưu. `/api/meta` trả 200; `e2e-dieu-do` đăng nhập được, `/api/me` trả `DISPATCHER_ADMIN`. Hoàn tác (lấy lại 191/348): `bash scripts/restore.sh backup_2026_11_23T09_33_23.sql.gz` |
+
+## Production trên laptop (Cloudflare Tunnel)
+
+Không có máy ảo cloud, nên bản production (story 10.1) chạy ngay trên laptop bằng `docker-compose.production.yml`, ra Internet qua Cloudflare quick tunnel: không cần tài khoản Cloudflare hay tên miền, URL có dạng `https://<ngẫu nhiên>.trycloudflare.com`. Stack này tên `mis_prod`, tách hẳn stack dev: image `mis_prod_*`, volume `mis_prod_postgres_data`, `mis_prod_private_files`, `mis_prod_postgres_data_backups`, không đụng CSDL dev. Hai stack chạy song song được.
+
+| Dịch vụ | Vai trò |
+|---|---|
+| `postgres` | CSDL production (volume riêng); role chủ `mis_owner` sở hữu bảng, role app `mis_app` không |
+| `django` | gunicorn, `DEBUG` tắt (`config.settings.production`). `/start`: collectstatic, migrate, createcachetable, ensure_root_admin, cấp quyền role app (bằng role chủ), rồi gunicorn bằng role app |
+| `worker-tasks`, `worker-realtime` | Như bản local, chạy bằng role app, mount chung kho file riêng |
+| `spa` | Bản build của `frontend/` trên nginx, deep link (`/bai`…) trả `index.html` |
+| `traefik` | Cửa vào duy nhất: `/api/`, `/static/` tới `django`, còn lại tới `spa`; đặt header bảo mật (CSP, HSTS, X-Frame-Options…) cho mọi route |
+| `cloudflared` | Quick tunnel tới `traefik:80` (chạy bằng image Docker, không cài exe lên Windows) |
+
+Mọi lệnh chạy từ gốc repo bằng Git Bash, qua `scripts/prod_tunnel.sh` (bên trong là `docker compose -p mis_prod -f docker-compose.production.yml …`):
+
+```bash
+bash scripts/prod_tunnel.sh up        # lần đầu: tạo env, build, bật, chờ /api/health 200, in URL
+bash scripts/prod_tunnel.sh url       # in URL công khai hiện tại
+bash scripts/prod_tunnel.sh status    # trạng thái container, /api/health, URL
+bash scripts/prod_tunnel.sh seed      # nạp dữ liệu demo + 28 ngày lịch sử giả lập (seed 14 để nhanh hơn)
+bash scripts/prod_tunnel.sh logs django       # 200 dòng log cuối của một dịch vụ (thêm -f để theo dõi)
+bash scripts/prod_tunnel.sh down      # dừng mọi container mis_prod, giữ dữ liệu
+```
+
+- **Bật lần đầu:** `up` tạo `.envs/.production/.django` và `.envs/.production/.postgres` từ hai file `.example` với bí mật ngẫu nhiên mới (SECRET_KEY, đường admin, mật khẩu role chủ và role app, mật khẩu tài khoản gốc, `MIS_DEMO_PASSWORD`), khác bản dev. Hai file này bị gitignore; **đó là nơi duy nhất lưu các mật khẩu**, mất file thì phải tạo lại CSDL production. File đã có thì `up` giữ nguyên (đổi mật khẩu CSDL trong file sau khi volume đã tạo thì django không nối được).
+- **Sau khi khởi động lại máy:** Docker bật lại các container (`restart: unless-stopped`), nhưng tunnel mới có **URL mới**. Chạy `bash scripts/prod_tunnel.sh url` (hay `up`) để lấy URL rồi gửi lại cho người xem. MIS chỉ truy cập được khi laptop, Docker và tunnel cùng bật. URL mới có thể mất vài phút mới phân giải được (thử 18/12/2026: khoảng 6 phút, trong lúc đó trình duyệt báo không tìm thấy tên miền); đừng mở URL ngay khi vừa in, vì máy và DNS của nhà mạng có thể nhớ kết quả "không tồn tại" thêm một lúc.
+- **Nạp demo:** `seed [N]` dừng `worker-tasks`, `worker-realtime`, chạy `seed_demo --allow-non-local --history N` (mặc định 28 ngày) bằng role chủ, rồi bật lại hai worker (kể cả khi lỗi). Chỉ chạy được trên CSDL production mới; có dữ liệu rồi thì lệnh từ chối, không ghi gì. Đăng nhập bằng 5 tài khoản demo (`milu`, `miko`, `milo`, `misu`, `mina`, mục "Dữ liệu demo") với `MIS_DEMO_PASSWORD` trong `.envs/.production/.django`. Ca RTG cho `milo` không gán sẵn (ca hết hạn sau 12 giờ): trước buổi demo, Điều độ gán ca ở màn D11.
+- **Tài khoản gốc:** `MIS_ROOT_USERNAME`/`MIS_ROOT_PASSWORD` trong `.envs/.production/.django`, phải đổi mật khẩu ở lần đăng nhập đầu.
+- **Tạo lại CSDL production từ đầu** (mất hết dữ liệu production, không đụng bản dev): `docker compose -p mis_prod -f docker-compose.production.yml down -v`, rồi `up`, rồi `seed`.
+- **Kiểm trên máy:** `http://127.0.0.1:8090` (đổi cổng bằng biến `MIS_PROD_LOCAL_PORT`) đi qua cùng Traefik, có cùng header. Đây là cổng duy nhất compose publish, và chỉ ở `127.0.0.1`.
+- **Bảo vệ:** Django admin không ra Internet (Traefik chỉ đưa `/api/`, `/static/` tới django; `/admin/` trả trang SPA). App và hai worker nối CSDL bằng role `mis_app`: không sở hữu bảng, bị REVOKE `UPDATE`, `DELETE`, `TRUNCATE` trên `audit_auditentry`, `audit_operationevent` (mỗi lần django khởi động), nên không sửa hay tắt trigger của hai sổ nhật ký được. IP thật cho khóa đăng nhập lấy từ header `CF-Connecting-IP` của Cloudflare. Log của django, gunicorn và Traefik ra stdout dạng JSON một dòng (có `correlation_id` khi có), không có access log.
+- **Giới hạn (lệch PRD có chủ đích, ghi ở ARCHITECTURE-SPINE):** không tên miền `mina.nentang.com`, URL đổi mỗi lần bật; không chạy 24/7, nên không đạt NFR-14 (uptime ≥ 99%) và NFR-13 theo nghĩa "luôn truy cập được"; quick tunnel của Cloudflare không có SLA và giới hạn khoảng 200 request đồng thời; sao lưu ngoài máy chủ (NFR-10) không đạt vì chỉ có một máy (sao lưu cục bộ ở story 10.3).
 
 ## Sinh lại client API cho frontend
 

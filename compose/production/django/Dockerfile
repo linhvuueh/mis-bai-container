@@ -61,9 +61,18 @@ COPY --chown=django:django ./compose/production/django/start /start
 RUN sed -i 's/\r$//g' /start
 RUN chmod +x /start
 
+# Hai worker cùng image với django (AD-12; story 10.1): đổi sang role app rồi chạy worker.
+COPY --chown=django:django ./compose/production/django/start-worker-tasks /start-worker-tasks
+RUN sed -i 's/\r$//g' /start-worker-tasks
+RUN chmod +x /start-worker-tasks
+
+COPY --chown=django:django ./compose/production/django/start-worker-realtime /start-worker-realtime
+RUN sed -i 's/\r$//g' /start-worker-realtime
+RUN chmod +x /start-worker-realtime
+
 # Copy the application from the builder
 COPY --from=python-build-stage --chown=django:django ${APP_HOME} ${APP_HOME}
-# explicitly create the media folder and make django its owner (nginx serves it, django writes uploads)
+# explicitly create the media folder and make django its owner
 RUN mkdir -p ${APP_HOME}/mis/media \
   && chown django:django ${APP_HOME}/mis/media
 # private file store (story 5.3, STORAGES["private"]): a named volume mounted here copies

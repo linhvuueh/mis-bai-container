@@ -1,60 +1,157 @@
+# Stack production chạy trên laptop, ra Internet qua Cloudflare quick tunnel (story 10.1;
+# README mục "Production trên laptop (Cloudflare Tunnel)"). Dùng qua script:
+#   bash scripts/prod_tunnel.sh up | url | status | seed [N] | logs [dịch vụ] | down
+# (mọi lệnh: docker compose -p mis_prod -f docker-compose.production.yml ...).
+#
+# Tách hẳn stack dev: project `mis_prod`, image `mis_prod_*`, volume `mis_prod_*`. Không
+# publish cổng nào ra 0.0.0.0; chỉ cửa kiểm trên máy 127.0.0.1:${MIS_PROD_LOCAL_PORT:-8090}
+# vào Traefik. Đường vào từ Internet duy nhất: cloudflared -> traefik:80.
+#
+# Thiếu .envs/.production/.django hoặc .postgres thì compose dừng ngay (env_file bắt buộc);
+# `bash scripts/prod_tunnel.sh init-env` tạo hai file đó với bí mật ngẫu nhiên.
+name: mis_prod
+
 volumes:
-  production_postgres_data: {}
-  production_postgres_data_backups: {}
-  production_traefik: {}
-  production_django_media: {}
-  # Kho file riêng (ảnh gate, story 5.3 phần A), STORAGES["private"]; không gắn vào
-  # nginx. Worker production thuộc Epic 10: khi thêm thì mount cùng volume này.
-  production_private_files: {}
-
-
+  postgres_data: {}
+  postgres_data_backups: {}
+  # Kho file riêng (ảnh gate, story 5.3 phần A), STORAGES["private"]; mount cùng đường dẫn
+  # vào django và hai worker, không gắn vào spa hay traefik.
+  private_files: {}
 
 services:
-  django:
-    build:
-      context: .
-      dockerfile: ./compose/production/django/Dockerfile
-    image: mis_production_django
-    volumes:
-      - production_django_media:/app/mis/media
-      - production_private_files:/private_files
-    depends_on:
-      - postgres
-    env_file:
-      - ./.envs/.production/.django
-      - ./.envs/.production/.postgres
-    command: /start
-
   postgres:
     build:
       context: .
       dockerfile: ./compose/production/postgres/Dockerfile
-    image: mis_production_postgres
+    image: mis_prod_postgres
     volumes:
-      - production_postgres_data:/var/lib/postgresql/18/docker
-      - production_postgres_data_backups:/backups
+      - postgres_data:/var/lib/postgresql/18/docker
+      - postgres_data_backups:/backups
+      # Tạo role app (POSTGRES_APP_USER) khi khởi tạo volume rỗng.
+      - ./compose/production/postgres/initdb:/docker-entrypoint-initdb.d:ro
     env_file:
       - ./.envs/.production/.postgres
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
+  # gunicorn, DEBUG tắt (config.settings.production). /start: collectstatic, migrate,
+  # createcachetable, ensure_root_admin, cấp quyền role app (bằng role chủ), rồi gunicorn
+  # bằng role app.
+  django:
+    build:
+      context: .
+      dockerfile: ./compose/production/django/Dockerfile
+    image: mis_prod_django
+    volumes:
+      - private_files:/private_files
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - ./.envs/.production/.django
+      - ./.envs/.production/.postgres
+    environment:
+      # CSRF_TRUSTED_ORIGINS của cửa kiểm trên máy.
+      MIS_PROD_LOCAL_PORT: ${MIS_PROD_LOCAL_PORT:-8090}
+    restart: unless-stopped
+    command: /start
+    healthcheck:
+      # /api/meta: django sống (không phụ thuộc heartbeat worker như /api/health).
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen(u.Request('http://localhost:5000/api/meta', headers={'X-Forwarded-Proto': 'https'}), timeout=5)"
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      # migrate trên CSDL mới mất cỡ một phút.
+      start_period: 180s
+
+  # Việc nền, heartbeat cho /api/health, dọn dữ liệu hết hạn (AD-12). Chờ django migrate.
+  worker-tasks:
+    build:
+      context: .
+      dockerfile: ./compose/production/django/Dockerfile
+    image: mis_prod_django
+    volumes:
+      - private_files:/private_files
+    depends_on:
+      postgres:
+        condition: service_healthy
+      django:
+        condition: service_started
+    env_file:
+      - ./.envs/.production/.django
+      - ./.envs/.production/.postgres
+    restart: unless-stopped
+    stop_grace_period: 1m
+    command: /start-worker-tasks
+
+  # Vòng job tối ưu (AD-12, AD-13), heartbeat cho /api/health. Chờ django migrate.
+  worker-realtime:
+    build:
+      context: .
+      dockerfile: ./compose/production/django/Dockerfile
+    image: mis_prod_django
+    volumes:
+      - private_files:/private_files
+    depends_on:
+      postgres:
+        condition: service_healthy
+      django:
+        condition: service_started
+    env_file:
+      - ./.envs/.production/.django
+      - ./.envs/.production/.postgres
+    restart: unless-stopped
+    stop_grace_period: 1m
+    command: /start-worker-realtime
+
+  # Bản build của frontend/ trên nginx, history fallback về index.html (AD-22).
+  spa:
+    build:
+      context: .
+      dockerfile: ./compose/production/spa/Dockerfile
+    image: mis_prod_spa
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1/']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  # Proxy biên: định tuyến, header bảo mật (compose/production/traefik/traefik.yml).
   traefik:
     build:
       context: .
       dockerfile: ./compose/production/traefik/Dockerfile
-    image: mis_production_traefik
+    image: mis_prod_traefik
     depends_on:
-      - django
-    volumes:
-      - production_traefik:/etc/traefik/acme
+      django:
+        condition: service_started
+      spa:
+        condition: service_started
     ports:
-      - '0.0.0.0:80:80'
-      - '0.0.0.0:443:443'
+      - '127.0.0.1:${MIS_PROD_LOCAL_PORT:-8090}:8080'
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'traefik', 'healthcheck', '--ping']
+      interval: 15s
+      timeout: 5s
+      retries: 3
 
-  nginx:
-    build:
-      context: .
-      dockerfile: ./compose/production/nginx/Dockerfile
-    image: mis_production_nginx
+  # Cloudflare quick tunnel: không tài khoản, URL https://<ngẫu nhiên>.trycloudflare.com
+  # đổi mỗi lần container chạy lại (`bash scripts/prod_tunnel.sh url` đọc từ log).
+  cloudflared:
+    image: docker.io/cloudflare/cloudflared:2026.12.2
     depends_on:
-      - django
-    volumes:
-      - production_django_media:/usr/share/nginx/media:ro
+      traefik:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ['tunnel', '--no-autoupdate', '--url', 'http://traefik:80']

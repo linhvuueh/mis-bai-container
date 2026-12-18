@@ -5,9 +5,30 @@ set -o pipefail
 set -o nounset
 
 
+# Dịch vụ `django` của stack production (docker-compose.production.yml, story 10.1).
+# Các bước dưới chạy bằng role chủ (POSTGRES_USER, sở hữu bảng); gunicorn chạy bằng role
+# app (POSTGRES_APP_USER), không sở hữu bảng.
 python /app/manage.py collectstatic --noinput
-# Script này không chạy migrate; các bước triển khai production thuộc Epic 10.
-# Bảng cache của DatabaseCache được tạo ở đây, lệnh này bỏ qua nếu bảng đã có.
+python /app/manage.py migrate --noinput
+# Bảng cache của DatabaseCache (khóa đăng nhập, AD-17); bỏ qua nếu bảng đã có.
 python /app/manage.py createcachetable
+# Tài khoản Điều độ/Quản trị gốc từ MIS_ROOT_USERNAME, MIS_ROOT_PASSWORD (FR-23).
+python /app/manage.py ensure_root_admin
+# Cấp quyền cho role app, REVOKE UPDATE, DELETE, TRUNCATE trên hai sổ nhật ký (idempotent).
+python /app/compose/production/django/app_role.py
 
-exec gunicorn config.wsgi --bind 0.0.0.0:5000 --chdir=/app
+# Từ đây chỉ dùng role app (nếu có): mật khẩu role chủ không còn trong env của gunicorn.
+if [ -n "${POSTGRES_APP_USER:-}" ]; then
+  export POSTGRES_USER="${POSTGRES_APP_USER}"
+  export POSTGRES_PASSWORD="${POSTGRES_APP_PASSWORD}"
+  unset POSTGRES_APP_PASSWORD
+fi
+
+# gunicorn.conf.py: log JSON ra stdout, không ghi access log (IP, query chứa biển số).
+exec gunicorn config.wsgi \
+  --config /app/compose/production/django/gunicorn.conf.py \
+  --bind 0.0.0.0:5000 \
+  --chdir=/app \
+  --workers "${WEB_CONCURRENCY:-3}" \
+  --threads "${GUNICORN_THREADS:-4}" \
+  --timeout "${GUNICORN_TIMEOUT:-60}"

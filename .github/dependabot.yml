@@ -42,7 +42,7 @@ updates:
       - 'compose/production/aws/'
       - 'compose/production/postgres/'
       - 'compose/production/traefik/'
-      - 'compose/production/nginx/'
+      - 'compose/production/spa/'
     # Every weekday
     schedule:
       interval: 'daily'

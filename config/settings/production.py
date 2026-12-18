@@ -10,7 +10,13 @@ from .base import env
 # https://docs.djangoproject.com/en/dev/ref/settings/#secret-key
 SECRET_KEY = env("DJANGO_SECRET_KEY")
 # https://docs.djangoproject.com/en/dev/ref/settings/#allowed-hosts
-ALLOWED_HOSTS = env.list("DJANGO_ALLOWED_HOSTS", default=["mina.nentang.com"])
+# Story 10.1: production chạy trên laptop, ra Internet qua Cloudflare quick tunnel; URL
+# `https://<ngẫu nhiên>.trycloudflare.com` đổi mỗi lần bật tunnel, nên nhận mọi tên con.
+# localhost, 127.0.0.1: cửa kiểm trên máy (127.0.0.1:MIS_PROD_LOCAL_PORT) và healthcheck.
+ALLOWED_HOSTS = env.list(
+    "DJANGO_ALLOWED_HOSTS",
+    default=[".trycloudflare.com", "localhost", "127.0.0.1"],
+)
 
 # DATABASES
 # ------------------------------------------------------------------------------
@@ -19,6 +25,8 @@ DATABASES["default"]["CONN_MAX_AGE"] = env.int("CONN_MAX_AGE", default=60)
 # SECURITY
 # ------------------------------------------------------------------------------
 # https://docs.djangoproject.com/en/dev/ref/settings/#secure-proxy-ssl-header
+# TLS kết thúc ở Cloudflare; Traefik đặt cứng `X-Forwarded-Proto: https` cho mọi request
+# (compose/production/traefik/traefik.yml), client không tự đặt được.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 # https://docs.djangoproject.com/en/dev/ref/settings/#secure-ssl-redirect
 SECURE_SSL_REDIRECT = env.bool("DJANGO_SECURE_SSL_REDIRECT", default=True)
@@ -26,22 +34,33 @@ SECURE_SSL_REDIRECT = env.bool("DJANGO_SECURE_SSL_REDIRECT", default=True)
 SESSION_COOKIE_SECURE = True
 # https://docs.djangoproject.com/en/dev/ref/settings/#session-cookie-name
 SESSION_COOKIE_NAME = "__Secure-sessionid"
-# Traefik đứng trước django: lấy IP thật từ X-Forwarded-For cho giới hạn đăng nhập theo IP.
-ALLAUTH_TRUSTED_PROXY_COUNT = env.int("ALLAUTH_TRUSTED_PROXY_COUNT", default=1)
+# IP thật cho giới hạn đăng nhập theo IP (NFR-15): Cloudflare luôn ghi đè
+# `CF-Connecting-IP` bằng IP của client; cửa kiểm trên máy thì Traefik đặt cứng
+# `127.0.0.1`. allauth đọc header này trước X-Forwarded-For (TRUSTED_PROXY_COUNT không dùng
+# được: cửa local chỉ có một IP trong X-Forwarded-For, allauth ném ImproperlyConfigured).
+ALLAUTH_TRUSTED_CLIENT_IP_HEADER = env(
+    "ALLAUTH_TRUSTED_CLIENT_IP_HEADER",
+    default="CF-Connecting-IP",
+)
+# https://docs.djangoproject.com/en/dev/ref/settings/#csrf-trusted-origins
+# Origin của URL tunnel, và của cửa kiểm trên máy (HTTP nhưng Django thấy HTTPS qua
+# X-Forwarded-Proto, nên Origin `http://…` phải được tin riêng).
+MIS_PROD_LOCAL_PORT = env.int("MIS_PROD_LOCAL_PORT", default=8090)
+CSRF_TRUSTED_ORIGINS = env.list(
+    "DJANGO_CSRF_TRUSTED_ORIGINS",
+    default=[
+        "https://*.trycloudflare.com",
+        f"http://127.0.0.1:{MIS_PROD_LOCAL_PORT}",
+        f"http://localhost:{MIS_PROD_LOCAL_PORT}",
+    ],
+)
 # https://docs.djangoproject.com/en/dev/ref/settings/#csrf-cookie-secure
 # Tên cookie CSRF giữ mặc định `csrftoken` như mọi môi trường (AD-17): SPA đọc theo tên.
 CSRF_COOKIE_SECURE = True
-# https://docs.djangoproject.com/en/dev/topics/security/#ssl-https
 # https://docs.djangoproject.com/en/dev/ref/settings/#secure-hsts-seconds
-# TODO: set this to 60 seconds first and then to 518400 once you prove the former works
-SECURE_HSTS_SECONDS = 60
-# https://docs.djangoproject.com/en/dev/ref/settings/#secure-hsts-include-subdomains
-SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool(
-    "DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS",
-    default=True,
-)
-# https://docs.djangoproject.com/en/dev/ref/settings/#secure-hsts-preload
-SECURE_HSTS_PRELOAD = env.bool("DJANGO_SECURE_HSTS_PRELOAD", default=True)
+# HSTS và các header bảo mật khác do Traefik đặt cho mọi route (cả SPA), mỗi header một
+# lần (AD-22); Django không đặt HSTS.
+SECURE_HSTS_SECONDS = 0
 # https://docs.djangoproject.com/en/dev/ref/middleware/#x-content-type-options-nosniff
 SECURE_CONTENT_TYPE_NOSNIFF = env.bool(
     "DJANGO_SECURE_CONTENT_TYPE_NOSNIFF",
@@ -99,44 +118,29 @@ ANYMAIL = {}
 
 # LOGGING
 # ------------------------------------------------------------------------------
-# https://docs.djangoproject.com/en/dev/ref/settings/#logging
-# See https://docs.djangoproject.com/en/dev/topics/logging for
-# more details on how to customize your logging configuration.
-# A sample logging configuration. The only tangible logging
-# performed by this configuration is to send an email to
-# the site admins on every HTTP 500 error when DEBUG=False.
+# Story 10.1 (AD-22): log ra stdout, mỗi bản ghi một dòng JSON có `correlation_id` khi
+# đang trong một lời gọi @entrypoint (config/logging.py). Không gửi email cho admin. Không
+# có access log (gunicorn tắt, Traefik không bật): tránh IP và query chứa biển số.
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "filters": {"require_debug_false": {"()": "django.utils.log.RequireDebugFalse"}},
     "formatters": {
-        "verbose": {
-            "format": "%(levelname)s %(asctime)s %(module)s %(process)d %(thread)d %(message)s",
-        },
+        "json": {"()": "config.logging.JsonFormatter"},
     },
     "handlers": {
-        "mail_admins": {
-            "level": "ERROR",
-            "filters": ["require_debug_false"],
-            "class": "django.utils.log.AdminEmailHandler",
-        },
         "console": {
             "level": "DEBUG",
             "class": "logging.StreamHandler",
-            "formatter": "verbose",
+            "formatter": "json",
+            "stream": "ext://sys.stdout",
         },
     },
     "root": {"level": "INFO", "handlers": ["console"]},
     "loggers": {
-        "django.request": {
-            "handlers": ["mail_admins"],
-            "level": "ERROR",
-            "propagate": True,
-        },
         "django.security.DisallowedHost": {
             "level": "ERROR",
-            "handlers": ["console", "mail_admins"],
-            "propagate": True,
+            "handlers": ["console"],
+            "propagate": False,
         },
     },
 }

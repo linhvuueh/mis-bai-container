@@ -277,3 +277,6 @@ mis/media/
 !.envs/.local/
 .envs/.local/*
 !.envs/.local/*.example
+!.envs/.production/
+.envs/.production/*
+!.envs/.production/*.example

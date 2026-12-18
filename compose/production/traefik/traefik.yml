@@ -1,73 +1,116 @@
+# Proxy biên của stack production trên laptop (story 10.1, AD-22). Một file vừa là cấu hình
+# tĩnh (entryPoints, ping, log, provider) vừa là cấu hình động (routers, middlewares,
+# services) qua provider `file`.
+#
+# Không có ACME/Let's Encrypt, không cổng 443: TLS kết thúc ở Cloudflare, `cloudflared` gọi
+# http://traefik:80 trong mạng compose.
+#   web    :80    cửa của tunnel; chỉ cloudflared gọi tới (không publish ra máy host).
+#   local  :8080  cửa kiểm trên máy, compose publish ở 127.0.0.1:${MIS_PROD_LOCAL_PORT:-8090}.
+#   ping   :8082  healthcheck của container (`traefik healthcheck --ping`).
+#
+# Định tuyến: /api/ (gồm /api/ext, /api/_allauth) và /static/ (WhiteNoise) -> django:5000;
+# mọi đường khác -> spa (nginx, history fallback về index.html). Đường admin của Django
+# không được định tuyến tới django. Không bật access log (IP, query chứa biển số).
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
 log:
   level: INFO
+  format: json
 
+# aliasHeadersStrategy: delete bỏ header có tên "giả" một header khác (vd. CF_Connecting_IP,
+# X_Forwarded_Proto): WSGI đổi cả hai thành cùng một biến, client có thể giả IP hay scheme.
 entryPoints:
   web:
-    # http
     address: ':80'
     http:
-      # https://doc.traefik.io/traefik/routing/entrypoints/#entrypoint
-      redirections:
-        entryPoint:
-          to: web-secure
+      aliasHeadersStrategy: delete
+  local:
+    address: ':8080'
+    http:
+      aliasHeadersStrategy: delete
+  ping:
+    address: ':8082'
+    http:
+      aliasHeadersStrategy: delete
 
-  web-secure:
-    # https
-    address: ':443'
+ping:
+  entryPoint: ping
 
-certificatesResolvers:
-  letsencrypt:
-    # https://doc.traefik.io/traefik/https/acme/#lets-encrypt
-    acme:
-      email: 'admin@mina.nentang.com'
-      storage: /etc/traefik/acme/acme.json
-      # https://doc.traefik.io/traefik/https/acme/#httpchallenge
-      httpChallenge:
-        entryPoint: web
+providers:
+  # https://doc.traefik.io/traefik/master/providers/file/
+  file:
+    filename: /etc/traefik/traefik.yml
+    watch: false
 
 http:
   routers:
-    web-secure-router:
-      rule: 'Host(`mina.nentang.com`)'
-      entryPoints:
-        - web-secure
-      middlewares:
-        - csrf
+    api-web:
+      rule: 'PathPrefix(`/api/`) || PathPrefix(`/static/`)'
+      priority: 100
+      entryPoints: [web]
+      middlewares: [tunnel-proxy, security-headers]
       service: django
-      tls:
-        # https://doc.traefik.io/traefik/routing/routers/#certresolver
-        certResolver: letsencrypt
-
-    web-media-router:
-      rule: 'Host(`mina.nentang.com`) && PathPrefix(`/media/`)'
-      entryPoints:
-        - web-secure
-      middlewares:
-        - csrf
-      service: django-media
-      tls:
-        certResolver: letsencrypt
+    spa-web:
+      rule: 'PathPrefix(`/`)'
+      priority: 1
+      entryPoints: [web]
+      middlewares: [tunnel-proxy, security-headers]
+      service: spa
+    api-local:
+      rule: 'PathPrefix(`/api/`) || PathPrefix(`/static/`)'
+      priority: 100
+      entryPoints: [local]
+      middlewares: [local-proxy, security-headers]
+      service: django
+    spa-local:
+      rule: 'PathPrefix(`/`)'
+      priority: 1
+      entryPoints: [local]
+      middlewares: [local-proxy, security-headers]
+      service: spa
 
   middlewares:
-    csrf:
-      # https://doc.traefik.io/traefik/master/middlewares/http/headers/#hostsproxyheaders
-      # https://docs.djangoproject.com/en/dev/ref/csrf/#ajax
+    # Mọi request vào cửa `web` đã đi qua HTTPS của Cloudflare. Traefik bỏ X-Forwarded-*
+    # của nguồn không tin cậy và tự đặt `http`, nên đặt cứng `https` ở đây (Django:
+    # SECURE_PROXY_SSL_HEADER). IP thật nằm trong `CF-Connecting-IP` do Cloudflare ghi đè
+    # (allauth: ALLAUTH_TRUSTED_CLIENT_IP_HEADER).
+    tunnel-proxy:
       headers:
-        hostsProxyHeaders: ['X-CSRFToken']
+        customRequestHeaders:
+          X-Forwarded-Proto: https
+    # Cửa kiểm trên máy: chỉ máy này gọi được (publish ở 127.0.0.1). Đặt cứng IP client
+    # (ghi đè mọi giá trị client gửi) để allauth có IP và không ai giả IP khác.
+    local-proxy:
+      headers:
+        customRequestHeaders:
+          X-Forwarded-Proto: https
+          CF-Connecting-IP: 127.0.0.1
+    # Header bảo mật cho mọi route (AD-22). customResponseHeaders ghi đè header cùng tên
+    # của django, nên mỗi header chỉ có một lần.
+    # CSP: script inline duy nhất là đoạn đặt theme trong frontend/index.html, cho phép
+    # bằng hash (tests/test_production_compose.py kiểm hash khớp file). Sửa đoạn script đó
+    # thì tính lại hash và sửa dòng dưới.
+    security-headers:
+      headers:
+        customResponseHeaders:
+          Strict-Transport-Security: 'max-age=31536000'
+          X-Content-Type-Options: nosniff
+          X-Frame-Options: DENY
+          Referrer-Policy: strict-origin-when-cross-origin
+          Permissions-Policy: 'camera=(self), microphone=(), geolocation=(), payment=(), usb=()'
+          Cross-Origin-Opener-Policy: same-origin
+          Content-Security-Policy: "default-src 'self'; script-src 'self' 'sha256-2GclM+8kiz37znnxXhBc624xBwKLW5vYnRKWdK8aQKs='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+          Server: ''
 
   services:
     django:
       loadBalancer:
         servers:
           - url: http://django:5000
-
-    django-media:
+    spa:
       loadBalancer:
         servers:
-          - url: http://nginx:80
-
-providers:
-  # https://doc.traefik.io/traefik/master/providers/file/
-  file:
-    filename: /etc/traefik/traefik.yml
-    watch: true
+          - url: http://spa:80

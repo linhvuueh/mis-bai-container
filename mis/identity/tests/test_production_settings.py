@@ -22,6 +22,10 @@ print(json.dumps({
     "csrf_cookie_name": getattr(p, "CSRF_COOKIE_NAME", "csrftoken"),
     "csrf_cookie_httponly": p.CSRF_COOKIE_HTTPONLY,
     "trusted_proxy_count": p.ALLAUTH_TRUSTED_PROXY_COUNT,
+    "trusted_client_ip_header": p.ALLAUTH_TRUSTED_CLIENT_IP_HEADER,
+    "allowed_hosts": p.ALLOWED_HOSTS,
+    "csrf_trusted_origins": p.CSRF_TRUSTED_ORIGINS,
+    "hsts_seconds": p.SECURE_HSTS_SECONDS,
     "session_engine": getattr(p, "SESSION_ENGINE", g.SESSION_ENGINE),
     "private_storage": p.STORAGES["private"],
     "private_files_root": p.MIS_PRIVATE_FILES_ROOT,
@@ -36,7 +40,14 @@ def test_production_csrf_cookie_is_readable_by_the_spa():
         "DJANGO_ADMIN_URL": "quan-tri/",
         "DATABASE_URL": "postgres://u:p@localhost:5432/mis",
     }
-    env.pop("ALLAUTH_TRUSTED_PROXY_COUNT", None)
+    for name in (
+        "ALLAUTH_TRUSTED_PROXY_COUNT",
+        "ALLAUTH_TRUSTED_CLIENT_IP_HEADER",
+        "DJANGO_ALLOWED_HOSTS",
+        "DJANGO_CSRF_TRUSTED_ORIGINS",
+        "MIS_PROD_LOCAL_PORT",
+    ):
+        env.pop(name, None)
 
     result = subprocess.run(  # noqa: S603
         [sys.executable, "-c", SCRIPT],
@@ -51,8 +62,20 @@ def test_production_csrf_cookie_is_readable_by_the_spa():
     values = json.loads(result.stdout)
     assert values["csrf_cookie_name"] == "csrftoken"
     assert values["csrf_cookie_httponly"] is False
-    # Traefik đứng trước django ở production.
-    assert values["trusted_proxy_count"] == 1
+    # Story 10.1: Cloudflare quick tunnel -> Traefik -> django. IP thật lấy từ
+    # CF-Connecting-IP (Traefik đặt cứng 127.0.0.1 ở cửa local), không đếm proxy trong
+    # X-Forwarded-For.
+    assert values["trusted_client_ip_header"] == "CF-Connecting-IP"
+    assert values["trusted_proxy_count"] == 0
+    # URL tunnel đổi mỗi lần bật; cửa kiểm trên máy 127.0.0.1:8090.
+    assert values["allowed_hosts"] == [".trycloudflare.com", "localhost", "127.0.0.1"]
+    assert values["csrf_trusted_origins"] == [
+        "https://*.trycloudflare.com",
+        "http://127.0.0.1:8090",
+        "http://localhost:8090",
+    ]
+    # HSTS do Traefik đặt cho mọi route, Django không đặt lần hai.
+    assert values["hsts_seconds"] == 0
     # Khóa tài khoản, đặt lại mật khẩu xóa phiên trong bảng django_session
     # (`end_user_sessions`); engine có cache sẽ còn giữ phiên đã xóa, mở khóa làm phiên
     # cũ sống lại.

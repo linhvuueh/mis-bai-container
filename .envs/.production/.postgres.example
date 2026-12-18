@@ -1,0 +1,15 @@
+# Mẫu env của PostgreSQL production (stack mis_prod). `bash scripts/prod_tunnel.sh
+# init-env` tạo .envs/.production/.postgres từ file này, thay mọi giá trị
+# `thay-bang-gia-tri-ngau-nhien` bằng chuỗi ngẫu nhiên mới. File thật không được commit.
+# ------------------------------------------------------------------------------
+POSTGRES_HOST=postgres
+POSTGRES_PORT=5432
+POSTGRES_DB=mis
+# Role chủ (superuser của image postgres, sở hữu bảng): migrate, createcachetable,
+# ensure_root_admin, seed_demo.
+POSTGRES_USER=mis_owner
+POSTGRES_PASSWORD=thay-bang-gia-tri-ngau-nhien
+# Role của ứng dụng (gunicorn, worker-tasks, worker-realtime): không sở hữu bảng, không
+# UPDATE/DELETE/TRUNCATE được hai sổ nhật ký (audit_auditentry, audit_operationevent).
+POSTGRES_APP_USER=mis_app
+POSTGRES_APP_PASSWORD=thay-bang-gia-tri-ngau-nhien

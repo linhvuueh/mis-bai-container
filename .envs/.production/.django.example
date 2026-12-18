@@ -1,0 +1,33 @@
+# Mẫu env của django production (stack mis_prod, README mục "Production trên laptop
+# (Cloudflare Tunnel)"). Không chép tay: `bash scripts/prod_tunnel.sh init-env` (hay `up`
+# lần đầu) tạo .envs/.production/.django từ file này và thay mọi giá trị
+# `thay-bang-gia-tri-ngau-nhien` bằng chuỗi ngẫu nhiên mới. File thật không được commit.
+# ------------------------------------------------------------------------------
+DJANGO_SETTINGS_MODULE=config.settings.production
+DJANGO_SECRET_KEY=thay-bang-gia-tri-ngau-nhien
+# Đường admin của Django. Traefik không định tuyến đường này tới django (chỉ /api/ và
+# /static/), nên admin không ra Internet; giữ ngẫu nhiên cho chắc.
+DJANGO_ADMIN_URL=thay-bang-gia-tri-ngau-nhien/
+# URL quick tunnel đổi mỗi lần bật, nên nhận mọi tên *.trycloudflare.com; localhost và
+# 127.0.0.1 cho cửa kiểm trên máy (127.0.0.1:8090) và healthcheck.
+DJANGO_ALLOWED_HOSTS=.trycloudflare.com,localhost,127.0.0.1
+DJANGO_SECURE_SSL_REDIRECT=True
+
+# Tài khoản Điều độ/Quản trị gốc, tạo khi django khởi động lần đầu (ensure_root_admin).
+# Không trùng tên tài khoản demo (milu, miko, milo, misu, mina).
+MIS_ROOT_USERNAME=quantri
+MIS_ROOT_PASSWORD=thay-bang-gia-tri-ngau-nhien
+
+# Mật khẩu chung của 5 tài khoản demo (seed_demo --allow-non-local).
+MIS_DEMO_PASSWORD=thay-bang-gia-tri-ngau-nhien
+
+# Kênh hỗ trợ ở footer landing (giả định, như bản local).
+MIS_SUPPORT_PHONE=028 0000 0000
+MIS_SUPPORT_EMAIL=hotro@example.com
+MIS_SUPPORT_CONTACT_ASSUMED=yes
+
+# Gunicorn: số tiến trình, số luồng mỗi tiến trình, giây tối đa cho một request (đọc biển
+# số trên ảnh cổng chiếm một luồng tới vài giây, nên cần nhiều luồng).
+WEB_CONCURRENCY=3
+GUNICORN_THREADS=4
+GUNICORN_TIMEOUT=60

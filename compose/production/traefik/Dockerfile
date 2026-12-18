@@ -1,5 +1,3 @@
 FROM docker.io/traefik:v3.7.16
-RUN mkdir -p /etc/traefik/acme \
-  && touch /etc/traefik/acme/acme.json \
-  && chmod 600 /etc/traefik/acme/acme.json
-COPY ./compose/production/traefik/traefik.yml /etc/traefik
+# Không ACME (TLS kết thúc ở Cloudflare, story 10.1): chỉ chép cấu hình.
+COPY ./compose/production/traefik/traefik.yml /etc/traefik/traefik.yml

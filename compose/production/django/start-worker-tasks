@@ -1,0 +1,28 @@
+#!/bin/bash
+
+set -o errexit
+set -o pipefail
+set -o nounset
+
+
+# Tiến trình worker-tasks của stack production (AD-12; story 10.1): việc nền
+# (BackgroundTask), heartbeat cho /api/health, dọn dữ liệu hết hạn.
+# Giống compose/local/django/start-worker-tasks, thêm bước đổi sang role app
+# (POSTGRES_APP_USER, không sở hữu bảng) trước mọi lệnh. Không tự chạy migrate: dịch vụ
+# `django` chạy migrate bằng role chủ trong /start, ở đây chỉ chờ tới khi không còn
+# migration nào chưa áp dụng (`migrate --check` trả 0).
+if [ -n "${POSTGRES_APP_USER:-}" ]; then
+  export POSTGRES_USER="${POSTGRES_APP_USER}"
+  export POSTGRES_PASSWORD="${POSTGRES_APP_PASSWORD}"
+  unset POSTGRES_APP_PASSWORD
+fi
+# Trong lúc chờ, bash là PID 1 và bỏ qua SIGTERM: trap để `docker compose stop` dừng ngay
+# (exec bên dưới thay bash bằng worker, trap hết tác dụng).
+trap 'exit 0' TERM INT
+until python /app/manage.py migrate --check >/dev/null; do
+  >&2 echo 'Đang chờ django chạy xong migrate...'
+  sleep 3
+done
+# exec: python thành tiến trình chính của container, nhận SIGTERM của `docker compose
+# stop` để chạy xong task đang chạy rồi thoát 0.
+exec python /app/manage.py worker_tasks
