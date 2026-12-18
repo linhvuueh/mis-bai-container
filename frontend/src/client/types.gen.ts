@@ -1383,6 +1383,15 @@ export type CabinReshuffledOut = {
 };
 
 /**
+ * CabinUndoOut
+ *
+ * Kết quả của Hoàn tác: lệnh quay lại Đang làm, container về ô nguồn.
+ */
+export type CabinUndoOut = {
+    order: WorkOrderOut;
+};
+
+/**
  * CancelIn
  *
  * Hủy lệnh. Bắt buộc lý do.
@@ -3949,6 +3958,12 @@ export type MeShiftOut = {
  * MetaOut
  */
 export type MetaOut = {
+    /**
+     * Cabin Undo Seconds
+     *
+     * Nút "Hoàn tác" ở cabin hiện chừng này giây sau khi "Hoàn thành" thành công (setting MIS_CABIN_UNDO_SECONDS); luôn nhỏ hơn cửa sổ hoàn tác của máy chủ.
+     */
+    cabin_undo_seconds: number;
     /**
      * Cutoff Warning Hours
      *
@@ -10050,6 +10065,35 @@ export type CheckTargetSlotResponses = {
 };
 
 export type CheckTargetSlotResponse = CheckTargetSlotResponses[keyof CheckTargetSlotResponses];
+
+export type UndoWorkOrderData = {
+    body?: never;
+    headers: {
+        /**
+         * Idempotency-Key
+         *
+         * UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Order Id
+         */
+        order_id: number;
+    };
+    query?: never;
+    url: '/api/work-orders/{order_id}/undo';
+};
+
+export type UndoWorkOrderResponses = {
+    /**
+     * OK
+     */
+    200: CabinUndoOut;
+};
+
+export type UndoWorkOrderResponse = UndoWorkOrderResponses[keyof UndoWorkOrderResponses];
 
 export type GetYardBlockData = {
     body?: never;

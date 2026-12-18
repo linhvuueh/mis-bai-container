@@ -199,6 +199,7 @@ def test_current_rows():
         "list_cabin_orders": frozenset({Role.RTG_OPERATOR}),
         "start_work_order": frozenset({Role.RTG_OPERATOR}),
         "complete_work_order": frozenset({Role.RTG_OPERATOR}),
+        "undo_work_order": frozenset({Role.RTG_OPERATOR}),
         "report_incident": frozenset({Role.RTG_OPERATOR}),
         "list_attention": frozenset({Role.DISPATCHER_ADMIN, Role.MANAGER}),
         "list_target_slots": frozenset({Role.DISPATCHER_ADMIN}),
@@ -802,6 +803,13 @@ REAL_CALLS: dict[str, tuple[str, str, dict | None, HTTPStatus]] = {
         "post",
         "/api/work-orders/999999999/complete",
         {},
+        HTTPStatus.UNPROCESSABLE_ENTITY,
+    ),
+    # Hoàn tác (story 4.11 phần A). Không gửi Idempotency-Key: 422, không ghi gì.
+    "undo_work_order": (
+        "post",
+        "/api/work-orders/999999999/undo",
+        None,
         HTTPStatus.UNPROCESSABLE_ENTITY,
     ),
     # Báo sự cố, "Cần xử lý", chọn ô mới (story 4.7 phần A). Không gửi Idempotency-Key,

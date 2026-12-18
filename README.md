@@ -177,9 +177,10 @@ Story 8.6 phần A (AD-10, AD-11; `mis/common/settle.py`, luật thuần ở `mi
 
 **Cần PostgreSQL ≥ 17** (repo dùng 18): mọi kết nối đặt `transaction_timeout`, bản cũ hơn từ chối kết nối vì không biết tham số này.
 
-Bốn setting (đọc từ biến môi trường cùng tên, trong `config/settings/base.py`):
+Năm setting (đọc từ biến môi trường cùng tên, trong `config/settings/base.py`):
 
-- `MIS_UNDO_WINDOW_SECONDS` (mặc định 300): cửa sổ hoàn tác của server (AD-11). Hiện chưa có giao diện hoàn tác; khi có, mọi cửa sổ trên giao diện phải nhỏ hơn số này.
+- `MIS_UNDO_WINDOW_SECONDS` (mặc định 300): cửa sổ hoàn tác của server (AD-11): `POST /api/work-orders/{id}/undo` (story 4.11) từ chối 409 `UNDO_NOT_ALLOWED` khi lần Hoàn thành cũ hơn số này. Mọi cửa sổ hoàn tác trên giao diện phải nhỏ hơn số này.
+- `MIS_CABIN_UNDO_SECONDS` (mặc định 5): nút "Hoàn tác" ở cabin hiện chừng này giây sau khi "Hoàn thành" thành công (UX-DR36); `GET /api/meta` trả là `cabin_undo_seconds`.
 - `MIS_TRANSACTION_TIMEOUT_MS` (mặc định 60000): `transaction_timeout` của PostgreSQL, đặt cho mọi kết nối qua `DATABASES["default"]["OPTIONS"]["options"]` (`merge_pg_options`, gộp với `options` có sẵn trong `DATABASE_URL`). Transaction (kể cả một câu lệnh lẻ) chạy quá giới hạn thì PostgreSQL ngắt cả phiên; request web nhận lỗi 500, lần sau Django mở kết nối mới. `worker-tasks` bỏ kết nối hỏng trước và sau mỗi task, và lỗi CSDL ở các bước của vòng thì bỏ kết nối rồi thử lại thay vì dừng.
 - `MIS_LONG_TRANSACTION_TIMEOUT_MS` (mặc định 3.600.000 = 1 giờ): giới hạn của các đường chạy dài trong bảng dưới. Vẫn hữu hạn, để một lần xuất kẹt không chặn mãi hàng đợi tuần tự của `worker-tasks` (thread nhịp vẫn gia hạn lease) và `migrate` chờ khóa không chờ mãi. Giới hạn tính theo từng transaction, không theo cả lệnh.
 - `MIS_SETTLE_WINDOW_SECONDS` (mặc định 600): `đến` muộn hơn `settled_until()` = giờ hiện tại − số này thì bị từ chối.
@@ -187,10 +188,11 @@ Bốn setting (đọc từ biến môi trường cùng tên, trong `config/setti
 **Ràng buộc** (kiểm trong `ReportingConfig.ready()`, không truy vấn CSDL):
 
 - `MIS_SETTLE_WINDOW_SECONDS ≥ MIS_UNDO_WINDOW_SECONDS + MIS_TRANSACTION_TIMEOUT_MS / 1000` (làm tròn lên giây) `+ 60` giây dự trữ cho lệch giờ giữa máy ứng dụng và CSDL và độ trễ commit (`SETTLE_MARGIN_SECONDS`). Mặc định: 600 ≥ 300 + 60 + 60.
-- Cả bốn là số nguyên dương. Hai cửa sổ tối đa 366 ngày; hai timeout tối đa 2.147.483.647 mili giây (số nguyên của PostgreSQL).
+- Cả năm là số nguyên dương. Ba cửa sổ (hoàn tác server, hoàn tác cabin, settle) tối đa 366 ngày; hai timeout tối đa 2.147.483.647 mili giây (số nguyên của PostgreSQL).
 - `MIS_LONG_TRANSACTION_TIMEOUT_MS ≥ MIS_TRANSACTION_TIMEOUT_MS`.
+- `MIS_CABIN_UNDO_SECONDS < MIS_UNDO_WINDOW_SECONDS`.
 
-Vi phạm thì django và hai worker dừng lúc khởi động bằng `ImproperlyConfigured`, câu báo nêu đủ bốn giá trị. Biến môi trường không phải số nguyên (vd. `MIS_TRANSACTION_TIMEOUT_MS=abc`) thì dừng sớm hơn, lúc nạp settings, bằng `ValueError` của `env.int`. Đổi `MIS_TRANSACTION_TIMEOUT_MS` thì phải tạo lại django và hai worker (`dc up -d --force-recreate django worker-tasks worker-realtime`), vì giá trị nằm trong cấu hình kết nối.
+Vi phạm thì django và hai worker dừng lúc khởi động bằng `ImproperlyConfigured`, câu báo nêu đủ năm giá trị. Biến môi trường không phải số nguyên (vd. `MIS_TRANSACTION_TIMEOUT_MS=abc`) thì dừng sớm hơn, lúc nạp settings, bằng `ValueError` của `env.int`. Đổi `MIS_TRANSACTION_TIMEOUT_MS` thì phải tạo lại django và hai worker (`dc up -d --force-recreate django worker-tasks worker-realtime`), vì giá trị nằm trong cấu hình kết nối.
 
 **Chỗ dùng giới hạn dài** (`settle.long_transaction_timeout()`: đặt `transaction_timeout = MIS_LONG_TRANSACTION_TIMEOUT_MS` ở mức phiên trên kết nối của đường đó, trả lại giá trị cũ khi xong; gọi trong một transaction đang mở thì `RuntimeError`, vì đổi giới hạn giữa transaction làm PostgreSQL bật lại bộ đếm). Không đường request web nào dùng.
 

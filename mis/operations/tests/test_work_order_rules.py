@@ -5,6 +5,9 @@ trạng thái sau khi tập lý do đổi, đường chuyển trực tiếp, ch�
 from __future__ import annotations
 
 import itertools
+from datetime import UTC
+from datetime import datetime
+from datetime import timedelta
 
 import pytest
 
@@ -22,6 +25,8 @@ from mis.operations.rules.work_order import ReasonCode
 from mis.operations.rules.work_order import RtgEvent
 from mis.operations.rules.work_order import RtgRecompute
 from mis.operations.rules.work_order import SuspensionState
+from mis.operations.rules.work_order import UndoDependent
+from mis.operations.rules.work_order import UndoOriginal
 from mis.operations.rules.work_order import add_reason
 from mis.operations.rules.work_order import blocked_from_json
 from mis.operations.rules.work_order import blocked_to_json
@@ -44,6 +49,7 @@ from mis.operations.rules.work_order import start_error
 from mis.operations.rules.work_order import state_after
 from mis.operations.rules.work_order import suspended_from_after
 from mis.operations.rules.work_order import transition_error
+from mis.operations.rules.work_order import undo_error
 from mis.operations.rules.work_order import work_block
 
 PLANNING = OrderStatus.PLANNING
@@ -533,3 +539,150 @@ def test_cancel_error_refuses_only_a_gated_in_gate_order_not_finished():
     for origin in work_order_rules.OrderOrigin:
         if origin is not gate:
             assert refuse(OrderStatus.RELEASED, origin=origin, gated_in=True) is None
+
+
+# ---------------------------------------------------------------------------
+# Hoàn tác "Hoàn thành" ở cabin (story 4.11 phần A).
+# ---------------------------------------------------------------------------
+
+UNDO_AT = datetime(2026, 11, 29, 3, 0, tzinfo=UTC)
+WINDOW = 300
+COMPLETER = 7
+
+
+@pytest.mark.parametrize(
+    ("current", "target"),
+    list(itertools.product(OrderStatus, OrderStatus)),
+    ids=str,
+)
+def test_undo_path_opens_exactly_the_undo_only_pairs(current, target):
+    error = transition_error(current, target, undo=True)
+
+    if (current, target) in UNDO_ONLY:
+        assert error is None
+    else:
+        assert error is not None
+        assert current.label in error
+        assert target.label in error
+
+
+def test_normal_path_still_refuses_done_to_in_progress():
+    assert transition_error(DONE, IN_PROGRESS) is not None
+    assert transition_error(DONE, IN_PROGRESS, undo=True) is None
+
+
+def test_undoable_kinds_are_the_move_kinds():
+    assert {OrderKind.TRANSFER, OrderKind.RESHUFFLE} == work_order_rules.UNDOABLE_KINDS
+
+
+def _undo(**changes) -> str | None:
+    values = {
+        "current": DONE,
+        "kind": OrderKind.TRANSFER,
+        "original": UndoOriginal(
+            actor_id=COMPLETER,
+            occurred_at=UNDO_AT - timedelta(seconds=10),
+            reversed=False,
+        ),
+        "actor_id": COMPLETER,
+        "now": UNDO_AT,
+        "window_seconds": WINDOW,
+        "dependents": (),
+    }
+    values.update(changes)
+    current, kind = values.pop("current"), values.pop("kind")
+    return undo_error(current, kind, **values)
+
+
+def test_undo_passes_for_the_completer_inside_the_window():
+    assert _undo() is None
+    assert _undo(kind=OrderKind.RESHUFFLE) is None
+
+
+@pytest.mark.parametrize("current", [s for s in OrderStatus if s is not DONE], ids=str)
+def test_undo_needs_a_done_order(current):
+    assert _undo(current=current) == (
+        f"Lệnh đang ở trạng thái {current.label}; chỉ hoàn tác được lệnh vừa Hoàn "
+        "thành."
+    )
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [OrderKind.YARD_IN, OrderKind.YARD_OUT, OrderKind.DISCHARGE, OrderKind.LOAD],
+    ids=str,
+)
+def test_place_and_remove_kinds_are_not_undone(kind):
+    assert _undo(kind=kind) == "Loại lệnh này không hoàn tác được ở cabin."
+
+
+def test_undo_needs_an_original_event_not_yet_reversed():
+    assert _undo(original=None) == "Không tìm thấy lần Hoàn thành của lệnh để hoàn tác."
+    reversed_original = UndoOriginal(
+        actor_id=COMPLETER,
+        occurred_at=UNDO_AT,
+        reversed=True,
+    )
+    assert _undo(original=reversed_original) == "Lần Hoàn thành này đã được hoàn tác."
+
+
+@pytest.mark.parametrize("actor_id", [COMPLETER + 1, None])
+def test_only_the_completer_undoes(actor_id):
+    assert _undo(actor_id=actor_id) == "Chỉ người đã hoàn thành lệnh mới hoàn tác được."
+
+
+def test_window_edge_is_inclusive():
+    edge = UndoOriginal(
+        actor_id=COMPLETER,
+        occurred_at=UNDO_AT - timedelta(seconds=WINDOW),
+        reversed=False,
+    )
+    late = UndoOriginal(
+        actor_id=COMPLETER,
+        occurred_at=UNDO_AT - timedelta(seconds=WINDOW, microseconds=1),
+        reversed=False,
+    )
+    assert _undo(original=edge) is None
+    assert _undo(original=late) == "Đã quá thời gian hoàn tác."
+
+
+@pytest.mark.parametrize(
+    ("status", "suspended_from", "refused"),
+    [
+        (IN_PROGRESS, None, True),
+        (DONE, None, True),
+        (SUSPENDED, IN_PROGRESS, True),
+        (SUSPENDED, RELEASED, False),
+        (RELEASED, None, False),
+        (PLANNING, None, False),
+        (CANCELLED, None, False),
+    ],
+)
+def test_started_dependent_blocks_the_undo(status, suspended_from, refused):
+    dependents = [
+        UndoDependent(code="WO-000002", status=RELEASED, suspended_from=None),
+        UndoDependent(code="WO-000009", status=status, suspended_from=suspended_from),
+    ]
+    error = _undo(dependents=dependents)
+    if refused:
+        assert error == "Lệnh WO-000009 chờ lệnh này đã bắt đầu; không hoàn tác được."
+    else:
+        assert error is None
+
+
+def test_undo_checks_run_in_the_spec_order():
+    late = UndoOriginal(actor_id=COMPLETER + 1, occurred_at=UNDO_AT, reversed=False)
+    started_dependent = [
+        UndoDependent(code="WO-000009", status=IN_PROGRESS, suspended_from=None),
+    ]
+    # Loại lệnh trước người gọi; người gọi trước cửa sổ; cửa sổ trước lệnh phụ thuộc.
+    assert _undo(kind=OrderKind.LOAD, original=late) == (
+        "Loại lệnh này không hoàn tác được ở cabin."
+    )
+    assert _undo(original=late, now=UNDO_AT + timedelta(hours=1)) == (
+        "Chỉ người đã hoàn thành lệnh mới hoàn tác được."
+    )
+    assert _undo(
+        now=UNDO_AT + timedelta(hours=1),
+        dependents=started_dependent,
+    ) == ("Đã quá thời gian hoàn tác.")

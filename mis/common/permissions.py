@@ -175,6 +175,9 @@ PERMISSIONS: dict[str, Rule] = {
     "list_cabin_orders": frozenset({Role.RTG_OPERATOR}),
     "start_work_order": frozenset({Role.RTG_OPERATOR}),
     "complete_work_order": frozenset({Role.RTG_OPERATOR}),
+    # Story 4.11 phần A (AD-11, UX-DR36): hoàn tác "Hoàn thành" ở cabin, chỉ Lái RTG (r:
+    # chỉ người đã hoàn thành lệnh, trong cửa sổ hoàn tác; `operations.services` kiểm).
+    "undo_work_order": frozenset({Role.RTG_OPERATOR}),
     # FR-15 (PRD §6; story 4.7 phần A): báo sự cố ở cabin chỉ Lái RTG (r: phân công ca
     # hiện tại trên RTG của lệnh, hoặc người đã bấm Bắt đầu; `operations.services`
     # kiểm). "Cần xử lý" (D1): Điều độ/Quản trị, Quản lý xem. Bộ chọn ô và "Chọn ô

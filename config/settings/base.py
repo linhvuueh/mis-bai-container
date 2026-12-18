@@ -62,10 +62,13 @@ else:
 DATABASES["default"]["ATOMIC_REQUESTS"] = False
 
 # Cửa sổ ổn định và giới hạn transaction (story 8.6 phần A; mis/common/settle.py).
-# AD-11: cửa sổ hoàn tác của server (giây). Phải lớn hơn mọi cửa sổ hoàn tác trên giao
-# diện. Hiện chưa có giao diện hoàn tác (4.11/5.11 để "sau khi nộp"): giá trị này là
-# trần của server khi có hoàn tác.
+# AD-11: cửa sổ hoàn tác của server (giây): trần của `POST /api/work-orders/{id}/undo`
+# (story 4.11). Phải lớn hơn mọi cửa sổ hoàn tác trên giao diện (kiểm lúc khởi động).
 MIS_UNDO_WINDOW_SECONDS = env.int("MIS_UNDO_WINDOW_SECONDS", default=300)
+# UX-DR36 (story 4.11): nút "Hoàn tác" ở cabin hiện chừng này giây sau khi "Hoàn thành"
+# thành công (`/api/meta` trả `cabin_undo_seconds`). Phải nhỏ hơn
+# MIS_UNDO_WINDOW_SECONDS.
+MIS_CABIN_UNDO_SECONDS = env.int("MIS_CABIN_UNDO_SECONDS", default=5)
 # AD-10: thời lượng tối đa của mọi transaction (mili giây), đặt bằng
 # `transaction_timeout` của PostgreSQL cho mọi kết nối (OPTIONS bên dưới). Quá giới hạn
 # thì PostgreSQL ngắt phiên. Cần PostgreSQL ≥ 17 (repo dùng 18).

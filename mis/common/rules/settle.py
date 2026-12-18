@@ -39,13 +39,17 @@ def settle_window_problems(
     undo_s: int,
     timeout_ms: int,
     long_timeout_ms: int | None = None,
+    cabin_undo_s: int | None = None,
 ) -> list[str]:
     """Các lỗi của bộ setting (rỗng khi hợp lệ):
 
-    - settle, undo: số nguyên dương, tối đa `MAX_WINDOW_SECONDS`;
+    - settle, undo (và cửa sổ hoàn tác của cabin nếu truyền): số nguyên dương, tối đa
+      `MAX_WINDOW_SECONDS`;
     - timeout (và long timeout nếu truyền): số nguyên dương, tối đa `PG_INT_MAX`;
     - `settle_s ≥ undo_s + ceil(timeout_ms / 1000) + SETTLE_MARGIN_SECONDS`;
-    - long timeout ≥ timeout.
+    - long timeout ≥ timeout;
+    - cửa sổ hoàn tác của cabin < undo (story 4.11, AD-11: mọi cửa sổ trên giao diện
+      nhỏ hơn cửa sổ của server).
     """
     values: list[tuple[str, object, int, str]] = [
         ("MIS_SETTLE_WINDOW_SECONDS", settle_s, MAX_WINDOW_SECONDS, "giây"),
@@ -60,6 +64,10 @@ def settle_window_problems(
                 PG_INT_MAX,
                 "mili giây",
             ),
+        )
+    if cabin_undo_s is not None:
+        values.append(
+            ("MIS_CABIN_UNDO_SECONDS", cabin_undo_s, MAX_WINDOW_SECONDS, "giây"),
         )
     problems = [
         f"{name} phải là số nguyên dương, tối đa {upper} {unit}, đang là {value!r}."
@@ -80,5 +88,10 @@ def settle_window_problems(
         problems.append(
             f"MIS_LONG_TRANSACTION_TIMEOUT_MS ({long_timeout_ms} mili giây) phải lớn "
             f"hơn hoặc bằng MIS_TRANSACTION_TIMEOUT_MS ({timeout_ms} mili giây).",
+        )
+    if cabin_undo_s is not None and cabin_undo_s >= undo_s:
+        problems.append(
+            f"MIS_CABIN_UNDO_SECONDS ({cabin_undo_s} giây) phải nhỏ hơn "
+            f"MIS_UNDO_WINDOW_SECONDS ({undo_s} giây).",
         )
     return problems

@@ -836,6 +836,12 @@ class CabinActionOut(Schema):
     )
 
 
+class CabinUndoOut(Schema):
+    """Kết quả của Hoàn tác: lệnh quay lại Đang làm, container về ô nguồn."""
+
+    order: WorkOrderOut
+
+
 # ---------------------------------------------------------------------------
 # Báo sự cố, "Cần xử lý", chọn ô mới (story 4.7 phần A).
 # ---------------------------------------------------------------------------

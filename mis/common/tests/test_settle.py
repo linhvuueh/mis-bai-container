@@ -169,6 +169,32 @@ def test_several_bad_values_are_all_reported() -> None:
     ]
 
 
+def test_cabin_undo_window_must_be_shorter_than_the_server_window() -> None:
+    """Story 4.11: nút Hoàn tác của cabin hiện ngắn hơn cửa sổ hoàn tác của server."""
+    assert settle_window_problems(600, 300, 60000, LONG_MS, 5) == []
+    assert settle_window_problems(600, 300, 60000, LONG_MS, 299) == []
+    problems = settle_window_problems(600, 300, 60000, LONG_MS, 300)
+    assert problems == [
+        (
+            "MIS_CABIN_UNDO_SECONDS (300 giây) phải nhỏ hơn MIS_UNDO_WINDOW_SECONDS "
+            "(300 giây)."
+        ),
+    ]
+    bad = settle_window_problems(600, 300, 60000, LONG_MS, 0)
+    assert len(bad) == 1
+    assert bad[0].startswith("MIS_CABIN_UNDO_SECONDS")
+
+
+def test_startup_check_refuses_a_cabin_undo_window_too_long() -> None:
+    with (
+        override_settings(MIS_CABIN_UNDO_SECONDS=UNDO_S),
+        pytest.raises(ImproperlyConfigured) as raised,
+    ):
+        check_settle_window()
+    assert f"MIS_CABIN_UNDO_SECONDS={UNDO_S}" in str(raised.value)
+    assert settings.MIS_CABIN_UNDO_SECONDS == 5  # noqa: PLR2004
+
+
 def test_merge_pg_options_keeps_existing_options() -> None:
     assert (
         merge_pg_options("-c statement_timeout=5000", 60000)

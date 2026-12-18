@@ -4,7 +4,9 @@ from django.db.models import PROTECT
 from django.db.models import BigIntegerField
 from django.db.models import CharField
 from django.db.models import CheckConstraint
+from django.db.models import DateTimeField
 from django.db.models import ForeignKey
+from django.db.models import Func
 from django.db.models import Model
 from django.db.models import Q
 from django.db.models import UniqueConstraint
@@ -38,6 +40,12 @@ class SlotClaim(Model):
     - `RESERVED` có `seq` (thứ tự giữ chỗ, nhân HC dùng cho HC-2) và `holder_order_id`;
     - `leaving_order_id` (lệnh dời hay lấy container đi đang chờ) chỉ có ở `OCCUPIED`.
     Lệnh (`holder_order_id`, `leaving_order_id`) là id trơn: bảng lệnh ở epic sau.
+
+    `changed_at` (story 4.11): lần ghi gần nhất của dòng theo đồng hồ hệ thống
+    `mis_now()` (giờ bắt đầu transaction, AD-10). Trigger CSDL `BEFORE INSERT OR UPDATE`
+    (migration 0003) đặt cột này ở mọi lần ghi làm dòng đổi thật (ghi lại y nguyên thì
+    giữ giờ cũ), không dựa vào chỗ gọi. Hoàn tác dùng nó để biết chồng có đổi sau thao
+    tác gốc không.
     """
 
     block = ForeignKey(
@@ -61,6 +69,10 @@ class SlotClaim(Model):
     holder_order_id = BigIntegerField("Lệnh giữ ô (id)", null=True, blank=True)
     seq = BigIntegerField("Thứ tự giữ chỗ", null=True, blank=True)
     leaving_order_id = BigIntegerField("Lệnh lấy đi (id)", null=True, blank=True)
+    changed_at = DateTimeField(
+        "Thời điểm ghi",
+        db_default=Func(function="mis_now", output_field=DateTimeField()),
+    )
 
     class Meta:
         verbose_name = "Claim ô"

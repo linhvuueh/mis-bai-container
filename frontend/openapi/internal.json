@@ -2019,6 +2019,19 @@
         "title": "CabinReshuffledOut",
         "type": "object"
       },
+      "CabinUndoOut": {
+        "description": "Kết quả của Hoàn tác: lệnh quay lại Đang làm, container về ô nguồn.",
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/WorkOrderOut"
+          }
+        },
+        "required": [
+          "order"
+        ],
+        "title": "CabinUndoOut",
+        "type": "object"
+      },
       "CancelIn": {
         "description": "Hủy lệnh. Bắt buộc lý do.",
         "properties": {
@@ -5617,6 +5630,11 @@
       },
       "MetaOut": {
         "properties": {
+          "cabin_undo_seconds": {
+            "description": "Nút \"Hoàn tác\" ở cabin hiện chừng này giây sau khi \"Hoàn thành\" thành công (setting MIS_CABIN_UNDO_SECONDS); luôn nhỏ hơn cửa sổ hoàn tác của máy chủ.",
+            "title": "Cabin Undo Seconds",
+            "type": "integer"
+          },
           "cutoff_warning_hours": {
             "description": "Cut-off của chuyến còn ≤ chừng này giờ thì màn Tàu/chuyến cảnh báo (setting MIS_CUTOFF_WARNING_HOURS).",
             "title": "Cutoff Warning Hours",
@@ -5742,7 +5760,8 @@
           "gate_photo_unconfirmed_ttl_hours",
           "support_phone",
           "support_email",
-          "support_contact_assumed"
+          "support_contact_assumed",
+          "cabin_undo_seconds"
         ],
         "title": "MetaOut",
         "type": "object"
@@ -16035,6 +16054,58 @@
         "summary": "Check Target Slot",
         "tags": [
           "work-orders"
+        ]
+      }
+    },
+    "/api/work-orders/{order_id}/undo": {
+      "post": {
+        "description": "Lái RTG bấm \"Hoàn tác\" ngay sau \"Hoàn thành\" (story 4.11). Không cần body.\nTrong một transaction: container về ô nguồn bằng một OperationEvent MOVE bù\n(`cause` UNDO, trỏ sự kiện gốc; lịch sử không bị xóa), lệnh quay lại Đang làm, giữ\nlại ô đích như trước khi hoàn thành. Trả 200 kèm lệnh.\n\nChỉ lệnh Dời container và Đảo chuyển, chỉ người đã bấm Hoàn thành, trong cửa sổ\nhoàn tác của máy chủ (`MIS_UNDO_WINDOW_SECONDS`), khi chưa lệnh nào chờ lệnh này\nbắt đầu và chưa có thao tác hay giữ chỗ nào khác chạm container hoặc chồng nguồn,\nchồng đích sau đó; sai điều nào cũng 409 UNDO_NOT_ALLOWED kèm câu nêu lý do, lệnh\ngiữ Hoàn thành, không ghi gì. Không có lệnh: 404.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận đúng phản hồi lần đầu.",
+        "operationId": "undo_work_order",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 1,
+              "title": "Order Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "description": "UUID do client sinh cho mỗi lần bấm; gửi lại (vd. sau lỗi mạng) thì giữ nguyên. Key tính theo người gửi + thao tác + đối tượng (vd. tài khoản): cùng key, cùng nội dung trong 24 giờ thì trả lại phản hồi đã lưu, không làm lần hai; cùng key, khác nội dung thì 422 IDEMPOTENCY_MISMATCH.",
+              "format": "uuid",
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CabinUndoOut"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {
+            "PermissionAuth": []
+          }
+        ],
+        "summary": "Undo Work Order",
+        "tags": [
+          "cabin"
         ]
       }
     },

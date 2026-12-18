@@ -43,6 +43,9 @@ Story 4.10: tập lệnh cần tính lại RTG khi RTG chuyển bảo trì, về
 block phụ trách (`RtgEvent`, `RtgRecompute`, `needs_rtg_recompute`; `not_started`,
 `released_not_started`).
 
+Story 4.11 phần A: hoàn tác "Hoàn thành" ở cabin (`UNDOABLE_KINDS`, `undo_error` cho
+điều kiện 1-5; `transition_error(..., undo=True)` mở đúng các cặp `UNDO_ONLY`).
+
 Python thuần: không import django.
 """
 
@@ -64,6 +67,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Mapping
     from collections.abc import Sequence
+    from datetime import datetime
 
 
 class OrderKind(StrEnum):
@@ -218,14 +222,23 @@ RESUME_ELSEWHERE = (
 )
 
 
-def transition_error(
+UNDO_PATH_ONLY = (
+    "Lệnh đang ở trạng thái {current}; hoàn tác không chuyển sang {target} được."
+)
+
+
+def transition_error(  # noqa: PLR0911 (mỗi nhánh của bảng chuyển một câu trả)
     current: OrderStatus,
     target: OrderStatus,
     *,
     suspended_from: OrderStatus | None = None,
+    undo: bool = False,
 ) -> str | None:
     """Câu tiếng Việt khi chuyển `current → target` không hợp lệ ở đường thường; None
     khi hợp lệ.
+
+    `undo` (story 4.11, lõi hoàn tác): chỉ đúng các cặp trong `UNDO_ONLY` hợp lệ; mọi
+    cặp khác bị từ chối (`UNDO_PATH_ONLY`).
 
     - Đường chính: `PLANNING → PENDING_APPROVAL | RELEASED`, `PENDING_APPROVAL →
       RELEASED`, `RELEASED → IN_PROGRESS → DONE`.
@@ -238,6 +251,10 @@ def transition_error(
     current = OrderStatus(current)
     target = OrderStatus(target)
     labels = {"current": current.label, "target": target.label}
+    if undo:
+        if (current, target) in UNDO_ONLY:
+            return None
+        return UNDO_PATH_ONLY.format(**labels)
     if (current, target) in UNDO_ONLY:
         return UNDO_ONLY_TRANSITION.format(**labels)
     if target in _NORMAL[current]:
@@ -607,6 +624,87 @@ def complete_kind_error(kind: OrderKind) -> str | None:
         f"{', '.join(labels[:-1])} và {labels[-1]}" if len(labels) > 1 else "".join(labels)
     )
     return COMPLETE_KIND_UNSUPPORTED.format(kind=kind.label, kinds=kinds)
+
+
+# ---------------------------------------------------------------------------
+# Hoàn tác "Hoàn thành" ở cabin (story 4.11 phần A; AD-11, UX-DR36).
+# ---------------------------------------------------------------------------
+
+# Loại lệnh hoàn tác được ở cabin: hoàn thành bằng một lần dời (`MOVE`), không đổi giai
+# đoạn container `[GIẢ ĐỊNH — cần người dùng xác nhận]`. Lệnh `PLACE`/`REMOVE` (hạ bãi,
+# dỡ tàu, lấy ra, xếp tàu) kéo theo giai đoạn, lượt xe, kế hoạch tàu: không hoàn tác
+# ở v1.
+UNDOABLE_KINDS: frozenset[OrderKind] = frozenset(
+    {OrderKind.TRANSFER, OrderKind.RESHUFFLE},
+)
+UNDO_NOT_DONE = (
+    "Lệnh đang ở trạng thái {current}; chỉ hoàn tác được lệnh vừa Hoàn thành."
+)
+UNDO_KIND_REFUSED = "Loại lệnh này không hoàn tác được ở cabin."
+UNDO_NO_ORIGINAL = "Không tìm thấy lần Hoàn thành của lệnh để hoàn tác."
+UNDO_ALREADY_REVERSED = "Lần Hoàn thành này đã được hoàn tác."
+UNDO_NOT_COMPLETER = "Chỉ người đã hoàn thành lệnh mới hoàn tác được."
+UNDO_WINDOW_PASSED = "Đã quá thời gian hoàn tác."
+UNDO_DEPENDENT_STARTED = "Lệnh {code} chờ lệnh này đã bắt đầu; không hoàn tác được."
+UNDO_RTG_BUSY = "{rtg} đang làm lệnh {code}; không hoàn tác được."
+
+
+@dataclass(frozen=True, slots=True)
+class UndoOriginal:
+    """Sự kiện gốc của lần "Hoàn thành" (OperationEvent `MOVE`, `cause = ORDER`): ai
+    bấm (`actor_id`), lúc nào (`occurred_at`, đồng hồ hệ thống), đã bị bù chưa."""
+
+    actor_id: int | None
+    occurred_at: datetime
+    reversed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class UndoDependent:
+    """Một lệnh phụ thuộc lệnh sắp hoàn tác (`OrderDependency.depends_on`)."""
+
+    code: str
+    status: OrderStatus
+    suspended_from: OrderStatus | None
+
+
+def undo_error(  # noqa: PLR0911, PLR0913 (mỗi điều kiện một câu; đủ dữ kiện, gọi bằng tên)
+    current: OrderStatus,
+    kind: OrderKind,
+    *,
+    original: UndoOriginal | None,
+    actor_id: int | None,
+    now: datetime,
+    window_seconds: int,
+    dependents: Iterable[UndoDependent],
+) -> str | None:
+    """Câu 409 `UNDO_NOT_ALLOWED` của điều kiện 1-5 của hoàn tác, kiểm theo thứ tự;
+    None khi đạt (phần "chưa ai chạm" do `yard` kiểm sau khi khóa block):
+    1. lệnh ở `DONE`, loại trong `UNDOABLE_KINDS`;
+    2. có sự kiện gốc và nó chưa bị bù;
+    3. người gọi (`actor_id`) là người đã hoàn thành (tác nhân của sự kiện gốc);
+    4. `now - occurred_at ≤ window_seconds`;
+    5. không lệnh nào phụ thuộc lệnh này đã bắt đầu (`IN_PROGRESS`, `DONE`, hay
+       `SUSPENDED` tạm dừng khi đang làm).
+    """
+    current = OrderStatus(current)
+    if current is not OrderStatus.DONE:
+        return UNDO_NOT_DONE.format(current=current.label)
+    if OrderKind(kind) not in UNDOABLE_KINDS:
+        return UNDO_KIND_REFUSED
+    if original is None:
+        return UNDO_NO_ORIGINAL
+    if original.reversed:
+        return UNDO_ALREADY_REVERSED
+    if actor_id is None or original.actor_id != actor_id:
+        return UNDO_NOT_COMPLETER
+    if (now - original.occurred_at).total_seconds() > window_seconds:
+        return UNDO_WINDOW_PASSED
+    for dependent in dependents:
+        status = OrderStatus(dependent.status)
+        if status is OrderStatus.DONE or started(status, dependent.suspended_from):
+            return UNDO_DEPENDENT_STARTED.format(code=dependent.code)
+    return None
 
 
 def cabin_current_index(

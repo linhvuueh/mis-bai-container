@@ -105,6 +105,13 @@ class MetaOut(Schema):
             "(setting MIS_SUPPORT_CONTACT_ASSUMED)."
         ),
     )
+    cabin_undo_seconds: int = Field(
+        description=(
+            'Nút "Hoàn tác" ở cabin hiện chừng này giây sau khi "Hoàn thành" thành '
+            "công (setting MIS_CABIN_UNDO_SECONDS); luôn nhỏ hơn cửa sổ hoàn tác của "
+            "máy chủ."
+        ),
+    )
 
 
 class WorkerHealthOut(Schema):

@@ -91,6 +91,9 @@ class Meta:
     support_phone: str | None
     support_email: str | None
     support_contact_assumed: bool
+    # Nút "Hoàn tác" ở cabin hiện chừng này giây sau "Hoàn thành" (story 4.11, UX-DR36);
+    # nhỏ hơn cửa sổ hoàn tác của server (MIS_UNDO_WINDOW_SECONDS).
+    cabin_undo_seconds: int
 
 
 def _optional_text(value: str | None) -> str | None:
@@ -120,6 +123,7 @@ def get_meta() -> Meta:
         support_phone=_optional_text(settings.MIS_SUPPORT_PHONE),
         support_email=_optional_text(settings.MIS_SUPPORT_EMAIL),
         support_contact_assumed=bool(settings.MIS_SUPPORT_CONTACT_ASSUMED),
+        cabin_undo_seconds=settings.MIS_CABIN_UNDO_SECONDS,
     )
 
 

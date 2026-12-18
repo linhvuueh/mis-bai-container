@@ -37,7 +37,9 @@ chính lệnh). Story 6.3: `evaluate_unplaced_order_slots`/`evaluate_unplaced_or
 cho lệnh có container chưa vào bãi (dòng dỡ của kế hoạch tàu: không có ô nguồn). Story
 4.9: `reserved_holder_at` (lệnh giữ claim `RESERVED` ở một ô, cho sửa
 tồn bãi). Story 5.6: `buried_state`/`buried_state_now` (ô của container, các claim đè
-lên nó kèm lệnh đang lấy đi, bãi dự kiến của block) cho chuỗi đảo chuyển.
+lên nó kèm lệnh đang lấy đi, bãi dự kiến của block) cho chuỗi đảo chuyển. Story 4.11:
+`undo_move` bù một lần dời (về ô nguồn, sự kiện `cause = UNDO` có `reverses_id`) sau
+khi kiểm "chưa ai chạm" trong khóa block.
 
 Đọc (không cần transaction), cho `reporting`:
 - `occupancy_by_block` (story 2.7) đếm claim `OCCUPIED` theo block và theo bay cho
@@ -289,17 +291,22 @@ class _Yard:
     blocks: dict[int, catalog_services.BlockSnapshot]
 
 
-def _check_cause(cause: EventCause, order: EventOrder | None) -> None:
+def _check_cause(
+    cause: EventCause,
+    order: EventOrder | None,
+    reverses_id: int | None = None,
+) -> None:
     """Lỗi lập trình (ValueError, trước mọi lần ghi): `cause = ORDER` thiếu `order`;
-    `cause = UNDO` (sự kiện UNDO phải có `reverses_id`, mà hoàn tác thuộc epic sau nên
-    `place`/`move`/`remove` không nhận `reverses_id`)."""
+    `cause = UNDO` thiếu `reverses_id` (sự kiện bị hoàn tác), hoặc có `reverses_id` mà
+    `cause` khác UNDO. Chỉ `move` nhận `reverses_id` (story 4.11: hoàn tác qua
+    `undo_move`); `place`/`remove` không truyền nên vẫn từ chối `cause = UNDO`."""
     if cause == EventCause.ORDER and order is None:
         msg = "cause ORDER phải truyền order (order_id, order_kind, equipment_id)."
         raise ValueError(msg)
-    if cause == EventCause.UNDO:
+    if (cause == EventCause.UNDO) != (reverses_id is not None):
         msg = (
-            "cause UNDO cần reverses_id (sự kiện bị hoàn tác); place/move/remove chưa "
-            "nhận hoàn tác (epic sau)."
+            "cause UNDO cần reverses_id (sự kiện bị hoàn tác), và chỉ UNDO có "
+            "reverses_id; place/remove chưa nhận hoàn tác."
         )
         raise ValueError(msg)
 
@@ -645,6 +652,7 @@ def move(  # noqa: PLR0913 (chữ ký của spec 2.5, gọi bằng tên)
     cause: EventCause,
     holder_order_id: int | None = None,
     order: EventOrder | None = None,
+    reverses_id: int | None = None,
 ) -> Placement:
     """Dời container IN_YARD từ ô hiện tại sang ô `target` (hàm lõi; Epic 4).
 
@@ -656,9 +664,12 @@ def move(  # noqa: PLR0913 (chữ ký của spec 2.5, gọi bằng tên)
     OperationEvent MOVE có ô nguồn và ô đích; giai đoạn giữ IN_YARD; đánh dấu mã block
     đích đã dùng; trả các claim `RESERVED` mất chỗ tựa ở ô nguồn (`orphaned`). Bị từ
     chối thì không ghi gì.
+
+    `reverses_id` (story 4.11): sự kiện bị hoàn tác, có khi và chỉ khi `cause = UNDO`
+    (chỉ `undo_move` truyền, sau khi đã kiểm "chưa ai chạm").
     """
     require_transaction()
-    _check_cause(cause, order)
+    _check_cause(cause, order, reverses_id)
     target_block_id = _target_block_id(target, TARGET_FIELD)
     locked = _lock(container_id, target_block_id)
     container, claim = locked.container, locked.claim
@@ -691,6 +702,7 @@ def move(  # noqa: PLR0913 (chữ ký của spec 2.5, gọi bằng tên)
             source=EventSlot(block_id=source_block_id, slot=source),
             target=EventSlot(block_id=target_block_id, slot=target),
             order=order,
+            reverses_id=reverses_id,
         )
         _mark_used(yard, target_block_id)
     return Placement(
@@ -699,6 +711,141 @@ def move(  # noqa: PLR0913 (chữ ký của spec 2.5, gọi bằng tên)
         event_id=event_id,
         orphaned=result.orphaned,
     )
+
+
+# ---------------------------------------------------------------------------
+# Hoàn tác một lần dời (AD-5, AD-10, AD-11; story 4.11 phần A). `operations` gọi (lệnh
+# vừa "Hoàn thành" ở cabin); 5.11 dùng chung đường bù này.
+# ---------------------------------------------------------------------------
+
+UNDO_NOT_A_MOVE = "Thao tác này không phải một lần dời container; không hoàn tác được."
+UNDO_ALREADY = "Thao tác này đã được hoàn tác."
+UNDO_MOVED_AWAY = "Container {number} không còn ở ô {slot}; không hoàn tác được."
+UNDO_TOUCHED = (
+    "Đã có thao tác khác với container {number}, hoặc ở chồng {source} hay {target}, "
+    "sau khi hoàn thành; không hoàn tác được."
+)
+UNDO_CLAIMS_CHANGED = (
+    "Chồng {source} hoặc {target} đã đổi (giữ chỗ, đánh dấu lấy đi) sau khi hoàn "
+    "thành; không hoàn tác được."
+)
+UNDO_ABOVE_TARGET = (
+    "Ô phía trên {slot} đã có container hoặc được giữ chỗ; không hoàn tác được."
+)
+UNDO_SOURCE_TAKEN = "Ô {slot} đã có container hoặc được giữ chỗ; không hoàn tác được."
+UNDO_HC = "Không đưa container {number} về ô {slot} được: {reasons}"
+
+
+def _undo_refused(message: str) -> DomainError:
+    return DomainError(ErrorCode.UNDO_NOT_ALLOWED, message)
+
+
+def _stack_of(slot: Slot) -> str:
+    """Tên chồng của ô (block, bay, row) cho câu tiếng Việt, vd. `F5-12-3`."""
+    return f"{slot.block_code}-{slot.bay}-{slot.row}"
+
+
+def _stack_claims(stacks: Iterable[tuple[int, Slot]]) -> QuerySet[SlotClaim]:
+    """Mọi claim thuộc các chồng (id block, ô bất kỳ của chồng)."""
+    query = Q()
+    for block_id, slot in stacks:
+        query |= Q(
+            block_id=block_id,
+            **{CLAIM_SLOT.bay: slot.bay, CLAIM_SLOT.row: slot.row},
+        )
+    return SlotClaim.objects.filter(query)
+
+
+def undo_move(
+    actor: Actor,
+    *,
+    container_id: int,
+    original_event_id: int,
+    order: EventOrder | None,
+) -> Placement:
+    """Bù một lần dời (sự kiện `MOVE` id `original_event_id`): đưa container từ ô đích
+    của sự kiện về ô nguồn (hàm lõi). Ghi đúng một OperationEvent `MOVE` đích→nguồn,
+    `cause = UNDO`, `reverses_id` = sự kiện gốc, `order` như truyền vào (bên gọi chép
+    từ sự kiện gốc), tác nhân là `actor`. Claim `OCCUPIED` dời về ô nguồn, không còn
+    `leaving_order_id` (bên gọi đánh dấu lại nếu cần).
+
+    Thứ tự: khóa block nguồn và đích (id tăng dần, đã giữ thì không chờ), khóa dòng
+    Container, rồi kiểm trong khóa, sai điều nào cũng 409 `UNDO_NOT_ALLOWED` kèm câu
+    riêng và không ghi gì:
+    1. sự kiện gốc có, là `MOVE` của chính lượt này, chưa bị bù;
+    2. claim `OCCUPIED` của container vẫn ở ô đích của sự kiện gốc;
+    3. không có sự kiện nào sau sự kiện gốc (`id` lớn hơn) chạm container, hay có ô
+       nguồn/đích thuộc chồng nguồn hoặc chồng đích (block, bay, row);
+    4. không có claim nào ở hai chồng ghi sau sự kiện gốc (`changed_at > occurred_at`;
+       cùng transaction với sự kiện gốc thì bằng nhau, không tính);
+    5. không có claim nào (`RESERVED` hay `OCCUPIED`) ở chồng đích, tier cao hơn ô đích;
+    6. ô nguồn trống;
+    7. nhân HC chấp nhận lần dời về ô nguồn (`move`); HC từ chối thì câu kèm lý do HC.
+    """
+    require_transaction()
+    original = audit_services.get_undoable_event(original_event_id)
+    if (
+        original is None
+        or original.kind != EventKind.MOVE
+        or original.container_id != container_id
+        or original.source is None
+        or original.target is None
+    ):
+        raise _undo_refused(UNDO_NOT_A_MOVE)
+    if original.reversed:
+        raise _undo_refused(UNDO_ALREADY)
+    source, target = original.source, original.target
+    lock_blocks([source.block_id, target.block_id])
+    locked = _lock(container_id, source.block_id)
+    container, claim = locked.container, locked.claim
+    if (
+        claim is None
+        or claim.block_id != target.block_id
+        or CLAIM_SLOT.lookup(target.slot)
+        != {column: getattr(claim, column) for column in CLAIM_SLOT.columns}
+    ):
+        raise _undo_refused(
+            UNDO_MOVED_AWAY.format(number=container.number, slot=target.slot),
+        )
+    stacks = [(source.block_id, source.slot), (target.block_id, target.slot)]
+    labels = {"source": _stack_of(source.slot), "target": _stack_of(target.slot)}
+    if audit_services.touched_after(
+        original.id,
+        container_id=container.pk,
+        stacks=[(block_id, slot.bay, slot.row) for block_id, slot in stacks],
+    ):
+        raise _undo_refused(UNDO_TOUCHED.format(number=container.number, **labels))
+    claims = _stack_claims(stacks)
+    if claims.filter(changed_at__gt=original.occurred_at).exists():
+        raise _undo_refused(UNDO_CLAIMS_CHANGED.format(**labels))
+    target_stack = _stack_claims([(target.block_id, target.slot)])
+    if target_stack.filter(**{f"{CLAIM_SLOT.tier}__gt": target.slot.tier}).exists():
+        raise _undo_refused(UNDO_ABOVE_TARGET.format(slot=target.slot))
+    if SlotClaim.objects.filter(
+        block_id=source.block_id,
+        **CLAIM_SLOT.lookup(source.slot),
+    ).exists():
+        raise _undo_refused(UNDO_SOURCE_TAKEN.format(slot=source.slot))
+    try:
+        return move(
+            actor,
+            container_id=container.pk,
+            target=source.slot,
+            cause=EventCause.UNDO,
+            order=order,
+            reverses_id=original.id,
+        )
+    except DomainError as error:
+        if error.code is not ErrorCode.HC_VIOLATION:
+            raise
+        reasons = " ".join(item["message"] for item in error.hc_violations)
+        raise _undo_refused(
+            UNDO_HC.format(
+                number=container.number,
+                slot=source.slot,
+                reasons=reasons or error.message,
+            ),
+        ) from error
 
 
 def remove(

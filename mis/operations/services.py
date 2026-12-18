@@ -54,7 +54,9 @@ theo thứ tự hàng đợi; `start_core` (kiểm lại, không đạt thì t�
 `complete_core` (`yard.move` + OperationEvent + `DONE` trong một transaction) là hai
 đường chuyển tới duy nhất vào `IN_PROGRESS` và `DONE`; gỡ hết lý do tạm dừng
 (`unsuspend_core`, `_release_root`) chỉ trả lệnh về `suspended_from` (có thể là
-`IN_PROGRESS`).
+`IN_PROGRESS`). Story 4.11 phần A: `undo_core` (Hoàn tác ở cabin) là đường duy nhất
+`DONE → IN_PROGRESS`: `yard.undo_move` bù sự kiện gốc, lệnh giữ lại ô đích và đánh dấu
+lấy đi như trước khi hoàn thành.
 
 Báo sự cố và "Cần xử lý" (story 4.7 phần A): `report_incident_core` (Lái RTG, qua
 `suspend_core` với lý do `INCIDENT_*`); `list_attention` (lệnh tạm dừng vì lý do riêng,
@@ -166,6 +168,7 @@ from django.db.models import QuerySet
 
 from mis.audit import services as audit_services
 from mis.audit.rules.events import EventCause
+from mis.audit.rules.events import EventKind
 from mis.audit.rules.events import EventOrder
 from mis.audit.rules.events import YardExit
 from mis.catalog import services as catalog_services
@@ -2379,6 +2382,7 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     action: str,
     reason: str,
     start: bool = False,
+    undo: bool = False,
     extra_after: Mapping[str, object] | None = None,
 ) -> OrderOutcome:
     """Chuyển trạng thái đã khóa và kiểm `version`: luật chuyển (409
@@ -2392,7 +2396,8 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
     (story 4.8). Vào `CANCELLED` thì lệnh không còn job hiện hành (`current_job_id`
     rỗng, story 5.2 phần B): job đang chạy của nó chỉ được đánh dấu `SUPERSEDED_JOB`.
     `extra_after`: các khóa thêm vào `after` của nhật ký (vd. mã lý do khi MIS tự hủy
-    lệnh cổng, story 5.4 phần A).
+    lệnh cổng, story 5.4 phần A). `undo` (lõi hoàn tác, story 4.11): luật chuyển chỉ
+    nhận các cặp "chỉ qua hoàn tác" (`DONE → IN_PROGRESS`).
 
     Lệnh không phải `RESHUFFLE` vào `CANCELLED` thì các lệnh `RESHUFFLE` phục vụ nó mà
     chưa bắt đầu cũng bị hủy (`_cancel_serving_chain`, retro Epic 5 A5): mọi đường hủy
@@ -2408,6 +2413,7 @@ def _apply_transition(  # noqa: PLR0913 (tham số sau `*` gọi bằng tên)
         current,
         to,
         suspended_from=suspended_from,
+        undo=undo,
     ):
         raise DomainError(ErrorCode.INVALID_TRANSITION, error)
     before = _audit_state(order)
@@ -4775,6 +4781,148 @@ def complete_order(
 ) -> CabinActionResult:
     """Vỏ `@entrypoint` của `complete_core`."""
     return complete_core(actor, order_id, guard)
+
+
+# ---------------------------------------------------------------------------
+# Hoàn tác "Hoàn thành" ở cabin (story 4.11 phần A; AD-5, AD-10, AD-11, UX-DR36).
+# ---------------------------------------------------------------------------
+
+ACTION_WORK_ORDER_UNDO = "WORK_ORDER_UNDO"
+# Khóa thêm vào `after` của nhật ký hoàn tác: id sự kiện gốc bị bù.
+UNDO_REVERSES_KEY = "reverses_id"
+
+
+@dataclass(frozen=True, slots=True)
+class CabinUndoResult:
+    """Kết quả 200 của Hoàn tác (`CabinUndoOut`): lệnh sau khi hoàn tác (Đang làm)."""
+
+    order: WorkOrderSummary
+
+
+def _undo_dependents(order: WorkOrder) -> list[order_rules.UndoDependent]:
+    """Các lệnh phụ thuộc `order` (`OrderDependency.depends_on`), theo id. Đọc không
+    khóa: lệnh phụ thuộc chỉ bắt đầu được khi `order` đã `DONE`, và lần bắt đầu đó chờ
+    khóa block mà lõi hoàn tác đang giữ."""
+    rows = (
+        OrderDependency.objects.filter(depends_on=order)
+        .order_by("order_id")
+        .values_list("order__code", "order__status", "order__suspended_from")
+    )
+    return [
+        order_rules.UndoDependent(
+            code=code,
+            status=order_rules.OrderStatus(status),
+            suspended_from=(
+                None
+                if suspended_from is None
+                else order_rules.OrderStatus(suspended_from)
+            ),
+        )
+        for code, status, suspended_from in rows
+    ]
+
+
+def _undo_refused(message: str) -> DomainError:
+    return DomainError(ErrorCode.UNDO_NOT_ALLOWED, message)
+
+
+def undo_core(actor: Actor, order_id: int) -> CabinUndoResult:
+    """Lái RTG bấm "Hoàn tác" ngay sau "Hoàn thành" (hàm lõi; POST
+    /api/work-orders/{id}/undo). Thao tác bù, không xóa lịch sử.
+
+    Thứ tự:
+    1. khóa dòng WorkOrder; không có lệnh: 404. Đọc sự kiện gốc: OperationEvent `MOVE`
+       mới nhất của lệnh có `cause = ORDER` (kèm cờ bị bù); rồi khóa block (gồm block
+       ô nguồn của sự kiện gốc, id tăng dần) và dòng Container (`_lock_order`);
+    2. điều kiện 1-5 (`order_rules.undo_error`): lệnh `DONE` loại `TRANSFER`/
+       `RESHUFFLE`; có sự kiện gốc chưa bị bù; người gọi là tác nhân của sự kiện gốc;
+       còn trong `MIS_UNDO_WINDOW_SECONDS` (`clock.now()` so với `occurred_at`); không
+       lệnh nào phụ thuộc nó đã bắt đầu. Rồi RTG không đang làm lệnh khác
+       (`_busy_with`). Sai: 409 `UNDO_NOT_ALLOWED` kèm câu;
+    3. `yard.undo_move`: kiểm "chưa ai chạm" trong khóa block, rồi đưa container về ô
+       nguồn, ghi OperationEvent `MOVE` `cause = UNDO`, `reverses_id` = sự kiện gốc,
+       cùng lệnh/thiết bị của sự kiện gốc (409 `UNDO_NOT_ALLOWED` khi không đạt);
+    4. `DONE → IN_PROGRESS` qua `_apply_transition(undo=True)`: `version` + 1, claim
+       `RESERVED` ở ô đích cũ tạo lại (`target*`, `target_version` giữ nguyên),
+       `started_by`/`started_at` giữ nguyên, nhật ký `WORK_ORDER_UNDO` kèm
+       `reverses_id`;
+    5. `yard.mark_leaving`: claim nguồn lại mang `leaving_order_id` = lệnh; lệnh giữ
+       chỗ tựa lên ô nguồn (nếu có) bị tạm dừng `HC_2` như lúc tạo lệnh.
+    Tất cả trong transaction của `@entrypoint`: bị từ chối ở bước nào cũng không ghi gì.
+    """
+    require_transaction()
+    locked = (
+        WorkOrder.objects.select_for_update()
+        .filter(pk=order_id)
+        .values_list("pk", flat=True)
+        .first()
+    )
+    if locked is None:
+        raise DomainError(ErrorCode.NOT_FOUND)
+    original = audit_services.latest_order_event(
+        order_id,
+        kind=EventKind.MOVE,
+        cause=EventCause.ORDER,
+    )
+    source = None if original is None else original.source
+    order = _lock_order(order_id, [] if source is None else [source.slot])
+    error = order_rules.undo_error(
+        order_rules.OrderStatus(order.status),
+        order_rules.OrderKind(order.kind),
+        original=(
+            None
+            if original is None
+            else order_rules.UndoOriginal(
+                actor_id=original.actor_id,
+                occurred_at=original.occurred_at,
+                reversed=original.reversed,
+            )
+        ),
+        actor_id=actor.id if actor.kind is ActorKind.USER else None,
+        now=clock.now(),
+        window_seconds=settings.MIS_UNDO_WINDOW_SECONDS,
+        dependents=_undo_dependents(order),
+    )
+    if error is not None:
+        raise _undo_refused(error)
+    assert original is not None  # `undo_error` đã từ chối khi không có sự kiện gốc.
+    if (busy := _busy_with(order)) is not None:
+        # Sau "Hoàn thành" lái RTG đã "Bắt đầu" lệnh khác: một RTG chỉ một lệnh
+        # `IN_PROGRESS` (như `start_core`).
+        rtg = catalog_services.equipment_by_ids([order.rtg_id])[order.rtg_id]
+        raise _undo_refused(
+            order_rules.UNDO_RTG_BUSY.format(rtg=rtg.code, code=busy),
+        )
+    yard_services.undo_move(
+        actor,
+        container_id=order.container_id,
+        original_event_id=original.id,
+        order=original.order,
+    )
+    try:
+        outcome = _apply_transition(
+            actor,
+            order,
+            order_rules.OrderStatus.IN_PROGRESS,
+            action=ACTION_WORK_ORDER_UNDO,
+            reason="",
+            undo=True,
+            extra_after={UNDO_REVERSES_KEY: original.id},
+        )
+    except DomainError as refused:
+        # Ô đích cũ không giữ lại được (HC, ô vừa bị giữ): hoàn tác không đạt.
+        if refused.code not in {ErrorCode.SLOT_TAKEN, ErrorCode.HC_VIOLATION}:
+            raise
+        raise _undo_refused(refused.message) from refused
+    leaving = yard_services.mark_leaving(order.pk, order.container_id)
+    _suspend_orphaned(actor, order, leaving)
+    return CabinUndoResult(order=_summary(outcome.order))
+
+
+@entrypoint
+def undo_order(actor: Actor, order_id: int) -> CabinUndoResult:
+    """Vỏ `@entrypoint` của `undo_core`."""
+    return undo_core(actor, order_id)
 
 
 # ---------------------------------------------------------------------------

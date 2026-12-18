@@ -25,6 +25,9 @@
   `has_simulated_events()` (story 8.6 phần B): mốc cắt theo `id` tại một thời điểm,
   sự kiện vị trí tới một mốc cắt (ảnh chụp tồn bãi), sự kiện theo khoảng `id` (không
   có tác nhân) và dấu có dữ liệu giả lập, cho replay của Unity (`reporting`). Chỉ đọc.
+- `latest_order_event()`, `get_undoable_event()`, `touched_after()` (story 4.11 phần
+  A): sự kiện gốc của một lệnh kèm cờ bị bù, và "đã có sự kiện nào chạm lượt hay chồng
+  sau sự kiện gốc", cho hoàn tác (`operations`, `yard`). Chỉ đọc.
 
 `audit` chỉ import `common` (AD-4).
 """
@@ -966,3 +969,110 @@ def replay_events(*, after_id: int, until_id: int, limit: int) -> list[ReplayEve
 def has_simulated_events() -> bool:
     """Sổ có ít nhất một sự kiện giả lập (`simulated`). Một câu SQL `EXISTS`."""
     return OperationEvent.objects.filter(simulated=True).exists()
+
+
+# ---------------------------------------------------------------------------
+# Hoàn tác (story 4.11 phần A, AD-11): sự kiện gốc của lệnh và "đã có ai chạm sau đó".
+# Chỉ đọc; `operations` và `yard` gọi trong transaction đã khóa.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class UndoableEvent:
+    """Một sự kiện vị trí kèm đủ phần để bù nó: ô nguồn, ô đích (kèm id block), lệnh
+    (`order`, None khi không có), tác nhân (`actor_id`), và đã bị bù chưa
+    (`reversed`)."""
+
+    id: int
+    occurred_at: datetime
+    kind: events.EventKind
+    cause: events.EventCause
+    container_id: int
+    source: events.EventSlot | None
+    target: events.EventSlot | None
+    order: events.EventOrder | None
+    actor_id: int | None
+    reversed: bool
+
+
+def _event_slot(
+    row: OperationEvent,
+    fields: Any,
+    block_id: int | None,
+    code: str,
+) -> events.EventSlot | None:
+    slot = fields.to_slot(row, code)
+    if slot is None or block_id is None:
+        return None
+    return events.EventSlot(block_id=block_id, slot=slot)
+
+
+def _undoable(row: OperationEvent) -> UndoableEvent:
+    order = None
+    if row.order_id is not None:
+        order = events.EventOrder(
+            order_id=row.order_id,
+            order_kind=row.order_kind,
+            equipment_id=row.equipment_id,
+            suggestion_source=row.suggestion_source or None,
+            fallback_version=row.fallback_version or None,
+        )
+    return UndoableEvent(
+        id=row.pk,
+        occurred_at=row.occurred_at,
+        kind=events.EventKind(row.kind),
+        cause=events.EventCause(row.cause),
+        container_id=row.container_id,
+        source=_event_slot(row, SOURCE_SLOT, row.src_block_id, row.src_block_code),
+        target=_event_slot(row, TARGET_SLOT, row.dst_block_id, row.dst_block_code),
+        order=order,
+        actor_id=row.actor_id,
+        reversed=bool(getattr(row, "is_reversed", False)),
+    )
+
+
+def latest_order_event(
+    order_id: int,
+    *,
+    kind: EventKind,
+    cause: EventCause,
+) -> UndoableEvent | None:
+    """Sự kiện mới nhất (`id` lớn nhất) của lệnh `order_id` có `kind`, `cause` này, kèm
+    cờ đã bị bù; None khi không có. Một câu SQL."""
+    row = (
+        OperationEvent.objects.filter(
+            order_id=order_id,
+            kind=kind.value,
+            cause=cause.value,
+        )
+        .annotate(is_reversed=_reversed())
+        .order_by("-id")
+        .first()
+    )
+    return None if row is None else _undoable(row)
+
+
+def get_undoable_event(event_id: int) -> UndoableEvent | None:
+    """Sự kiện `event_id` kèm cờ đã bị bù; None khi không có. Một câu SQL."""
+    row = (
+        OperationEvent.objects.filter(pk=event_id)
+        .annotate(is_reversed=_reversed())
+        .first()
+    )
+    return None if row is None else _undoable(row)
+
+
+def touched_after(
+    event_id: int,
+    *,
+    container_id: int,
+    stacks: Iterable[tuple[int, int, int]],
+) -> bool:
+    """Có sự kiện vị trí nào `id > event_id` chạm lượt `container_id`, hoặc có ô nguồn
+    hay ô đích thuộc một trong các chồng `stacks` (id block, bay, row). Một câu SQL
+    `EXISTS`."""
+    touching = Q(container_id=container_id)
+    for block_id, bay, row in stacks:
+        touching |= Q(src_block_id=block_id, src_bay=bay, src_row=row)
+        touching |= Q(dst_block_id=block_id, dst_bay=bay, dst_row=row)
+    return OperationEvent.objects.filter(touching, pk__gt=event_id).exists()

@@ -31,6 +31,7 @@ from mis.operations.schemas import AttentionListOut
 from mis.operations.schemas import CabinActionIn
 from mis.operations.schemas import CabinActionOut
 from mis.operations.schemas import CabinOrdersOut
+from mis.operations.schemas import CabinUndoOut
 from mis.operations.schemas import CancelIn
 from mis.operations.schemas import EquipmentCreateIn
 from mis.operations.schemas import EquipmentStatusIn
@@ -82,6 +83,7 @@ from mis.operations.schemas import WorkOrderQueueQuery
 if TYPE_CHECKING:
     from mis.catalog.services import EquipmentView
     from mis.operations.services import CabinActionResult
+    from mis.operations.services import CabinUndoResult
     from mis.operations.services import IncidentResult
     from mis.operations.services import InventoryCorrection
     from mis.operations.services import PlanApproval
@@ -708,6 +710,50 @@ def complete_work_order(
         user_actor(request.user),
         order_id,
         CabinGuard(target_version=payload.target_version, rtg_id=payload.rtg_id),
+    )
+    return Status(reply.status, reply.body)
+
+
+def _cabin_undo_body(result: CabinUndoResult) -> dict[str, Any]:
+    """Body JSON của `CabinUndoOut` (lưu được vào CSDL cho lần gửi lại)."""
+    return CabinUndoOut.model_validate(result).model_dump(mode="json", by_alias=True)
+
+
+@router.post(
+    "/work-orders/{order_id}/undo",
+    response=CabinUndoOut,
+    operation_id="undo_work_order",
+    by_alias=True,
+    tags=["cabin"],
+)
+def undo_work_order(
+    request,
+    order_id: WorkOrderIdPath,
+    idempotency_key: IdempotencyKeyHeader,
+):
+    """Lái RTG bấm "Hoàn tác" ngay sau "Hoàn thành" (story 4.11). Không cần body.
+    Trong một transaction: container về ô nguồn bằng một OperationEvent MOVE bù
+    (`cause` UNDO, trỏ sự kiện gốc; lịch sử không bị xóa), lệnh quay lại Đang làm, giữ
+    lại ô đích như trước khi hoàn thành. Trả 200 kèm lệnh.
+
+    Chỉ lệnh Dời container và Đảo chuyển, chỉ người đã bấm Hoàn thành, trong cửa sổ
+    hoàn tác của máy chủ (`MIS_UNDO_WINDOW_SECONDS`), khi chưa lệnh nào chờ lệnh này
+    bắt đầu và chưa có thao tác hay giữ chỗ nào khác chạm container hoặc chồng nguồn,
+    chồng đích sau đó; sai điều nào cũng 409 UNDO_NOT_ALLOWED kèm câu nêu lý do, lệnh
+    giữ Hoàn thành, không ghi gì. Không có lệnh: 404.
+
+    Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận đúng phản hồi lần đầu.
+    """
+    reply = services.undo_order.idempotent(
+        idempotency(
+            request,
+            idempotency_key,
+            None,
+            target=order_id,
+            body=_cabin_undo_body,
+        ),
+        user_actor(request.user),
+        order_id,
     )
     return Status(reply.status, reply.body)
 
