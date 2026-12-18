@@ -389,19 +389,24 @@ def _uptime_module():
     return module
 
 
+PUBLIC_URL = "https://vi-du.trycloudflare.com"
+
+
+def _uptime_line(time: str, internal, public, url: str | None = PUBLIC_URL) -> str:
+    return json.dumps(
+        {
+            "time": time,
+            "internal_status": internal,
+            "public_url": url,
+            "public_status": public,
+        },
+    )
+
+
 def test_uptime_summary_counts_only_the_window_and_skips_broken_lines():
     uptime = _uptime_module()
     now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
-
-    def line(time: str, internal, public) -> str:
-        return json.dumps(
-            {
-                "time": time,
-                "internal_status": internal,
-                "public_url": None,
-                "public_status": public,
-            },
-        )
+    line = _uptime_line
 
     lines = [
         line("2026-12-18T10:59:00+00:00", 200, 200),  # ngoài cửa sổ 1 giờ
@@ -426,6 +431,69 @@ def test_uptime_summary_counts_only_the_window_and_skips_broken_lines():
     }
     assert result["first"] == "2026-12-18T11:01:00+00:00"
     assert result["last"] == "2026-12-18T11:04:00+00:00"
+
+
+def test_uptime_summary_treats_naive_timestamps_as_utc():
+    uptime = _uptime_module()
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    lines = [
+        _uptime_line("2026-12-18T11:30:00", 200, 200),  # trong cửa sổ
+        _uptime_line("2026-12-18T09:00:00", 200, 200),  # ngoài cửa sổ
+    ]
+
+    result = uptime.summarize(lines, 1, now)
+
+    assert result["checks"] == 1
+    assert result["first"] == "2026-12-18T11:30:00+00:00"
+
+
+def test_uptime_summary_excludes_checks_without_a_public_url_from_public_rate():
+    uptime = _uptime_module()
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+    lines = [
+        _uptime_line("2026-12-18T11:01:00+00:00", 200, None, url=None),
+        _uptime_line("2026-12-18T11:02:00+00:00", 200, None, url=None),
+        _uptime_line("2026-12-18T11:03:00+00:00", 200, 200),
+        _uptime_line("2026-12-18T11:04:00+00:00", 200, 530),
+    ]
+
+    result = uptime.summarize(lines, 1, now)
+
+    assert result["checks"] == len(lines)
+    assert result["public_unknown"] == len(lines) - 2
+    assert result["public_known"] == len(lines) - 2
+    assert result["public_ok"] == 1
+    assert result["public_pct"] == 50.0  # noqa: PLR2004
+
+
+@pytest.mark.parametrize("hours", ["0", "-1", "nan", "inf", "abc"])
+def test_uptime_report_rejects_bad_hours(hours, capsys):
+    uptime = _uptime_module()
+
+    assert uptime.main(["report", hours]) == 2  # noqa: PLR2004
+    assert "Dùng:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [(None, 60), ("", 60), ("0", 1), ("-5", 1), ("abc", 60), ("30", 30)],
+)
+def test_uptime_interval_falls_back_on_bad_values(raw, expected):
+    assert _uptime_module()._interval_seconds(raw) == expected  # noqa: SLF001
+
+
+def test_uptime_reads_the_metrics_port_cloudflared_listens_on():
+    uptime = _uptime_module()
+    command = _services()["cloudflared"]["command"]
+    metrics = command[command.index("--metrics") + 1]
+    metrics_port = metrics.rsplit(":", 1)[1]
+
+    match = re.fullmatch(
+        r"http://cloudflared:(\d+)/quicktunnel",
+        uptime.QUICKTUNNEL_URL,
+    )
+    assert match, uptime.QUICKTUNNEL_URL
+    assert match.group(1) == metrics_port
 
 
 def test_uptime_summary_of_an_empty_window_has_no_percentages():

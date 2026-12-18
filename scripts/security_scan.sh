@@ -2,8 +2,10 @@
 # Quét bảo mật cục bộ và kiểm lại cơ chế bảo vệ trên stack production (story 10.3; NFR-15).
 # Xem docs/security/10-3-quet-bao-mat.md (kết quả và quyết định từng phát hiện).
 #
-#   bash scripts/security_scan.sh            quét cả ba công cụ + kiểm lại production
-#   bash scripts/security_scan.sh scan       chỉ ba công cụ
+#   bash scripts/security_scan.sh            quét cả ba công cụ, quét bí mật trong mã nguồn,
+#                                            kiểm lại production
+#   bash scripts/security_scan.sh scan       chỉ ba công cụ + quét bí mật
+#   bash scripts/security_scan.sh secrets    chỉ quét bí mật trong mã nguồn
 #   bash scripts/security_scan.sh prod       chỉ kiểm lại production (qua cửa local)
 #
 # Mọi công cụ chạy trong container (image ghim phiên bản), không cài gì lên máy:
@@ -13,6 +15,9 @@
 #   của dịch vụ frontend dev. Không cài node_modules.
 # - trivy: 5 image của stack mis_prod (HIGH, CRITICAL, bỏ lỗi chưa có bản vá), đọc image qua
 #   Docker socket, cơ sở dữ liệu lỗ hổng cache trong volume mis_security_trivy_cache.
+# - trivy fs --scanners secret: bí mật (khóa, mật khẩu, token) trong cây mã nguồn, bỏ qua
+#   .envs/ (env thật, gitignored), .prod-backups/, .prod-status/, node_modules, .venv, .git,
+#   frontend/dist, docs/security/raw. Báo cáo chỉ ghi luật, file, dòng (không in bí mật).
 # Báo cáo thô (JSON) ghi vào docs/security/raw/ (gitignored); tóm tắt số phát hiện in ra.
 #
 # Kiểm lại trên production qua http://127.0.0.1:${MIS_PROD_LOCAL_PORT:-8090} (cùng Traefik
@@ -20,6 +25,9 @@
 # django, khóa tạm sau 5 lần đăng nhập sai (tên đăng nhập ngẫu nhiên không tồn tại, không
 # khóa ai thật; chỉ ghi bộ đếm lần sai vào bảng cache của CSDL production, hết sau 5 phút),
 # API ngoài với key sai trả 401 không kèm dữ liệu.
+#
+# Chạy lại trong vòng 1 phút có thể chạm giới hạn 10 lần sai/phút theo IP của allauth (cửa
+# local là 127.0.0.1): lần sai đầu đã bị khóa, kiểm khóa tạm báo không đạt giả. Đợi 1 phút.
 #
 # Mã thoát: 0 khi mọi công cụ chạy xong và mọi kiểm lại đạt (có phát hiện vẫn là 0: xem tóm
 # tắt); khác 0 khi công cụ lỗi (mạng…) hoặc một kiểm lại không đạt.
@@ -118,7 +126,9 @@ scan_trivy() {
   local out image name status
   out="$(host_path "$RAW_DIR")"
   step "trivy: ${#PROD_IMAGES[@]} image của stack mis_prod (HIGH, CRITICAL, có bản vá)"
-  docker run --rm "$TRIVY_IMAGE" --version | head -n 1
+  if ! docker run --rm "$TRIVY_IMAGE" --version | head -n 1; then
+    failed "trivy: không chạy được image ${TRIVY_IMAGE} (mạng?)"
+  fi
   for image in "${PROD_IMAGES[@]}"; do
     if ! docker image inspect "$image" >/dev/null 2>&1; then
       failed "trivy: chưa có image ${image} (bật stack trước: bash scripts/prod_tunnel.sh up)"
@@ -141,13 +151,36 @@ scan_trivy() {
   done
 }
 
+SECRETS_REPORT=secrets-trivy.json
+
+scan_secrets() {
+  step "trivy fs: bí mật trong mã nguồn (không gồm .envs/, bản sao lưu, node_modules…)"
+  local src out status=0
+  src="$(host_path .)"
+  out="$(host_path "$RAW_DIR")"
+  docker run --rm \
+    -v "${src}:/src:ro" \
+    -v "${TRIVY_CACHE_VOLUME}:/root/.cache/" \
+    -v "${out}:/out" \
+    "$TRIVY_IMAGE" fs --quiet --scanners secret \
+    --skip-dirs /src/.envs --skip-dirs /src/.prod-backups --skip-dirs /src/.prod-status \
+    --skip-dirs /src/.git --skip-dirs /src/docs/security/raw --skip-dirs /src/frontend/dist \
+    --skip-dirs '**/node_modules' --skip-dirs '**/.venv' \
+    --format json --output "/out/${SECRETS_REPORT}" /src || status=$?
+  if ((status == 0)) && valid_json "$RAW_DIR/${SECRETS_REPORT}" ArtifactName; then
+    echo "Báo cáo: $RAW_DIR/${SECRETS_REPORT}"
+  else
+    failed "trivy fs (bí mật) không chạy xong (mã ${status})"
+  fi
+}
+
 # Đếm phát hiện theo mức từ các báo cáo JSON vừa ghi, in bảng tóm tắt (cũng ghi
 # $RAW_DIR/summary.txt).
 summarize() {
   step "Tóm tắt"
   local raw
   raw="$(host_path "$RAW_DIR")"
-  docker run --rm -i -v "${raw}:/raw:ro" "$PYTHON_IMAGE" python - <<'PY' | tee "$RAW_DIR/summary.txt"
+  if ! docker run --rm -i -v "${raw}:/raw:ro" "$PYTHON_IMAGE" python - <<'PY' | tee "$RAW_DIR/summary.txt"; then
 import json
 from collections import Counter
 from pathlib import Path
@@ -201,7 +234,20 @@ for path in sorted(raw.glob("trivy-*.json")):
     )
     for sev, pkg, installed, fixed, vid, target in sorted(found):
         print(f"  {sev} {vid} {pkg} {installed} -> {fixed} ({target})")
+
+secrets = load("secrets-trivy.json")
+if secrets is not None:
+    found = [
+        (r.get("Target"), s.get("StartLine"), s.get("RuleID"), s.get("Severity"))
+        for r in secrets.get("Results") or []
+        for s in r.get("Secrets") or []
+    ]
+    print(f"trivy fs (bí mật trong mã nguồn): {len(found)} phát hiện")
+    for target, line, rule, sev in sorted(found, key=str):
+        print(f"  {sev} {rule} {target}:{line}")
 PY
+    failed "Tóm tắt không chạy được (image ${PYTHON_IMAGE}?)"
+  fi
 }
 
 # --- Kiểm lại trên production ------------------------------------------------------
@@ -232,11 +278,18 @@ check_headers() {
 }
 
 check_admin() {
-  local spa admin_path path body code
+  local spa admin_path path body code paths=(/admin/)
   spa="$(curl -s --max-time 10 "${BASE_URL}/" || true)"
-  admin_path="$(sed -n 's/^DJANGO_ADMIN_URL=//p' .envs/.production/.django 2>/dev/null | tr -d '\r' || true)"
-  for path in /admin/ "/${admin_path}"; do
-    [[ "$path" != / ]] || continue
+  # Bỏ CR, dấu nháy và "/" đầu (env có thể ghi "admin/" hay '/admin/').
+  admin_path="$(sed -n 's/^DJANGO_ADMIN_URL=//p' .envs/.production/.django 2>/dev/null |
+    tail -n 1 | tr -d '\r"'"'"'' || true)"
+  admin_path="${admin_path#"${admin_path%%[!/]*}"}"
+  if [[ -z "$admin_path" ]]; then
+    failed "Không đọc được DJANGO_ADMIN_URL trong .envs/.production/.django: đường admin thật chưa được kiểm"
+  else
+    paths+=("/${admin_path}")
+  fi
+  for path in "${paths[@]}"; do
     code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${BASE_URL}${path}" || true)"
     body="$(curl -s --max-time 10 "${BASE_URL}${path}" || true)"
     # Không in đường admin thật (bí mật của env production).
@@ -323,23 +376,29 @@ prod_checks() {
 
 mode="${1:-all}"
 case "$mode" in
-  all | scan | prod) ;;
+  all | scan | secrets | prod) ;;
   *)
-    echo "Dùng: bash scripts/security_scan.sh [all|scan|prod]" >&2
+    echo "Dùng: bash scripts/security_scan.sh [all|scan|secrets|prod]" >&2
     exit 2
     ;;
 esac
 
 mkdir -p "$RAW_DIR"
 printf 'Quét lúc %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-if [[ "$mode" != prod ]]; then
-  rm -f "$RAW_DIR"/pip-audit.json "$RAW_DIR"/npm-audit.json "$RAW_DIR"/trivy-*.json
+if [[ "$mode" == secrets ]]; then
+  rm -f "$RAW_DIR/${SECRETS_REPORT}"
+  scan_secrets
+  summarize
+elif [[ "$mode" != prod ]]; then
+  rm -f "$RAW_DIR"/pip-audit.json "$RAW_DIR"/npm-audit.json "$RAW_DIR"/trivy-*.json \
+    "$RAW_DIR/${SECRETS_REPORT}"
   scan_pip_audit
   scan_npm_audit
   scan_trivy
+  scan_secrets
   summarize
 fi
-if [[ "$mode" != scan ]]; then
+if [[ "$mode" == all || "$mode" == prod ]]; then
   prod_checks 2>&1 | tee "$RAW_DIR/prod-checks.txt"
   # FAILURES của subshell tee không về đây: đọc lại từ file.
   while IFS= read -r line; do

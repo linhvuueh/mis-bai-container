@@ -49,8 +49,12 @@ export PGPASSWORD="${POSTGRES_PASSWORD}"
 export PGDATABASE="${POSTGRES_DB}"
 
 # Tên file CSDL của mọi cặp, mới nhất trước (mốc trong tên sắp được theo thứ tự chữ).
+# Chỉ tên đúng dạng backup_YYYY_MM_DDTHH_MM_SS.sql.gz; file khác (đổi tên tay, bản chép
+# có hậu tố) không được tính là bản mới nhất và không bị xóa khi giữ bản.
 list_backups() {
-  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'backup_*.sql.gz' -printf '%f\n' | sort -r
+  find "$BACKUP_DIR" -maxdepth 1 -type f -name 'backup_*.sql.gz' -printf '%f\n' |
+    grep -E '^backup_[0-9]{4}_[0-9]{2}_[0-9]{2}T[0-9]{2}_[0-9]{2}_[0-9]{2}\.sql\.gz$' |
+    sort -r || true
 }
 
 # Tuổi (giây) của bản mới nhất theo giờ sửa file; in rỗng nếu chưa có bản nào.

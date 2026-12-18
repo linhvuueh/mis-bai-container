@@ -8,6 +8,7 @@ và quyết định.
 |---|---|---|
 | pip-audit | 2.10.1 (image `ghcr.io/astral-sh/uv:python3.14-bookworm-slim`) | Thư viện Python production: `uv export --frozen --no-dev` từ `uv.lock`, `--no-deps --disable-pip` |
 | npm audit | npm 11.20.0 (image `node:26-bookworm-slim`) | Thư viện frontend production: `--package-lock-only --omit=dev` |
+| trivy fs `--scanners secret` | 0.77.0 | Bí mật trong cây mã nguồn của repo, bỏ qua `.envs/` (env thật, gitignored), `.prod-backups/`, `.prod-status/`, `.git`, `frontend/dist`, `node_modules`, `.venv`, `docs/security/raw` (`bash scripts/security_scan.sh secrets`) |
 | trivy | 0.77.0 (image `aquasec/trivy:0.77.0`) | 5 image của stack `mis_prod`: `mis_prod_django`, `mis_prod_postgres`, `mis_prod_spa`, `mis_prod_traefik`, `cloudflare/cloudflared:2026.12.2`; chỉ HIGH, CRITICAL, chỉ lỗi đã có bản vá (`--ignore-unfixed`) |
 
 Quy tắc xử lý (spec 10.3): phát hiện HIGH/CRITICAL được sửa nếu sửa rẻ (nâng bản patch/minor,
@@ -24,6 +25,7 @@ không phá test); còn lại ghi lý do chấp nhận.
 | trivy `mis_prod_spa` | 23 HIGH | 0 |
 | trivy `mis_prod_traefik` | 23 HIGH | 0 |
 | trivy `cloudflared:2026.12.2` | 0 | 0 |
+| trivy fs, bí mật trong mã nguồn (19/12/2026) | 0 | 0 (đã thử bộ quét bằng một khóa AWS giả trong thư mục tạm: phát hiện đúng, nên 0 là kết quả thật) |
 
 ## Đã sửa
 
@@ -62,6 +64,23 @@ kiểm lại ở đây không thử lại "sửa mã trên URL" trên production
 tần suất theo API key (AD-16) có test của story 7.1
 (`mis/common/tests/test_ext_api.py::test_exceeding_the_rate_limit_is_429_and_other_keys_are_not_affected`).
 Kiểm lại ở đây không gửi đủ số request để chạm giới hạn tần suất trên production.
+
+## Giới hạn của lần quét và kiểm lại
+
+- **Ngưỡng trivy:** chỉ HIGH và CRITICAL, và `--ignore-unfixed` (bỏ lỗi chưa có bản vá).
+  Phát hiện MEDIUM trở xuống và lỗi chưa có bản vá không được xem xét ở đây.
+- **Kiểm lại trên production không thử:** giới hạn tần suất theo API key (chỉ thử key sai
+  trả 401) và "sửa mã trên URL không lộ dữ liệu doanh nghiệp khác" (chỉ có test tự động sẵn
+  có ở trên). Khôi phục thử chạy trên chính laptop và chính stack `mis_prod`, không phải
+  trên máy mới (README).
+- **Log không chứa dữ liệu cá nhân:** không có kiểm tự động; dựa vào thiết kế (không access
+  log, log JSON một dòng chỉ ghi id và `correlation_id`).
+- **Chạy lại trong vòng 1 phút** có thể chạm giới hạn 10 lần đăng nhập sai/phút theo IP
+  (cửa local luôn là 127.0.0.1), làm kiểm khóa tạm báo không đạt giả. Đợi 1 phút rồi chạy lại.
+- **Bản vá hệ điều hành trong image:** lớp `apt-get upgrade`/`apk upgrade` được Docker cache,
+  nên build lại bình thường không lấy bản vá mới. Trước khi quét lại, build không cache:
+  `docker compose -p mis_prod -f docker-compose.production.yml build --pull --no-cache`, rồi
+  `bash scripts/prod_tunnel.sh up`.
 
 ## Không làm (lệch NFR-15, có chủ đích)
 

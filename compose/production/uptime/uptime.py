@@ -18,7 +18,9 @@ dòng nào: tỷ lệ là "trong lúc máy bật", không phải theo tháng.
 
 from __future__ import annotations
 
+import http.client
 import json
+import math
 import os
 import signal
 import sys
@@ -36,20 +38,38 @@ QUICKTUNNEL_URL = os.environ.get(
     "http://cloudflared:2000/quicktunnel",
 )
 STATUS_FILE = Path(os.environ.get("MIS_UPTIME_FILE", "/status/uptime.jsonl"))
-INTERVAL_SECONDS = int(os.environ.get("MIS_UPTIME_INTERVAL_SECONDS", "60"))
+DEFAULT_INTERVAL_SECONDS = 60
+
+
+def _interval_seconds(raw: str | None) -> int:
+    """MIS_UPTIME_INTERVAL_SECONDS; không phải số nguyên thì 60, nhỏ hơn 1 thì 1."""
+    try:
+        return max(1, int(raw or DEFAULT_INTERVAL_SECONDS))
+    except ValueError:
+        return DEFAULT_INTERVAL_SECONDS
+
+
+INTERVAL_SECONDS = _interval_seconds(os.environ.get("MIS_UPTIME_INTERVAL_SECONDS"))
 TIMEOUT_SECONDS = 10
 HTTP_OK = 200
 
 
 def http_status(url: str, headers: dict[str, str] | None = None) -> int | None:
-    """Mã HTTP của GET `url`; None khi không kết nối được (DNS, từ chối, quá giờ)."""
-    request = urllib.request.Request(url, headers=headers or {})
+    """Mã HTTP của GET `url`; None khi không kết nối được (DNS, từ chối, quá giờ,
+    trả lời hỏng)."""
     try:
+        request = urllib.request.Request(url, headers=headers or {})
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
             return response.status
     except urllib.error.HTTPError as error:
         return error.code
-    except urllib.error.URLError, OSError, TimeoutError:
+    except (
+        urllib.error.URLError,
+        OSError,
+        TimeoutError,
+        http.client.HTTPException,
+        ValueError,
+    ):
         return None
 
 
@@ -58,7 +78,14 @@ def public_url() -> str | None:
     try:
         with urllib.request.urlopen(QUICKTUNNEL_URL, timeout=TIMEOUT_SECONDS) as resp:
             hostname = json.load(resp).get("hostname") or ""
-    except urllib.error.URLError, OSError, TimeoutError, ValueError, AttributeError:
+    except (
+        urllib.error.URLError,
+        OSError,
+        TimeoutError,
+        http.client.HTTPException,
+        ValueError,
+        AttributeError,
+    ):
         return None
     return f"https://{hostname}" if hostname else None
 
@@ -90,30 +117,44 @@ def loop() -> int:
 
 def summarize(lines: list[str], hours: float, now: datetime) -> dict:
     """Số lần kiểm và tỷ lệ % trả 200 (nội bộ, công khai) trong `hours` giờ trước `now`.
-    Dòng hỏng (ghi dở khi container dừng) bị bỏ qua."""
+
+    Dòng hỏng (ghi dở khi container dừng) bị bỏ qua; giờ không có múi giờ coi là UTC.
+    Lần kiểm chưa biết URL công khai (`public_url` null: cloudflared chưa có URL) không
+    tính vào mẫu số của tỷ lệ công khai, đếm riêng ở `public_unknown`."""
     since = now - timedelta(hours=hours)
-    total = internal_ok = public_ok = 0
+    total = internal_ok = public_ok = public_unknown = 0
     first = last = None
     for raw in lines:
         try:
             entry = json.loads(raw)
             at = datetime.fromisoformat(entry["time"])
-        except ValueError, KeyError, TypeError:
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=UTC)
+            outside = at < since or at > now
+        except ValueError, KeyError, TypeError, AttributeError:
             continue
-        if at < since or at > now:
+        if outside:
             continue
         total += 1
         internal_ok += entry.get("internal_status") == HTTP_OK
-        public_ok += entry.get("public_status") == HTTP_OK
+        if not entry.get("public_url"):
+            public_unknown += 1
+        else:
+            public_ok += entry.get("public_status") == HTTP_OK
         first = at if first is None or at < first else first
         last = at if last is None or at > last else last
+    public_known = total - public_unknown
     return {
         "hours": hours,
         "checks": total,
         "internal_ok": internal_ok,
         "public_ok": public_ok,
+        "public_known": public_known,
+        "public_unknown": public_unknown,
         "internal_pct": round(100 * internal_ok / total, 2) if total else None,
-        "public_pct": round(100 * public_ok / total, 2) if total else None,
+        "public_pct": (
+            round(100 * public_ok / public_known, 2) if public_known else None
+        ),
         "first": first.isoformat() if first else None,
         "last": last.isoformat() if last else None,
     }
@@ -141,13 +182,17 @@ def report(hours: float) -> int:
     )
     print(
         "  /api/health qua URL công khai trả 200: "
-        f"{result['public_ok']}/{result['checks']} "
-        f"= {result['public_pct']}%",
+        f"{result['public_ok']}/{result['public_known']} "
+        f"= {result['public_pct']}% "
+        f"(không biết URL: {result['public_unknown']} lần, không tính)",
     )
     print(
         "  (chỉ tính lúc laptop và stack bật; không phải uptime theo tháng của NFR-14)",
     )
     return 0
+
+
+USAGE = "Dùng: python uptime.py [report [giờ]] (giờ: số dương hữu hạn)"
 
 
 def main(argv: list[str]) -> int:
@@ -157,12 +202,10 @@ def main(argv: list[str]) -> int:
         try:
             hours = float(argv[1]) if len(argv) == 2 else 24.0  # noqa: PLR2004
         except ValueError:
-            hours = -1
-        if hours <= 0:
-            print("Số giờ phải là số dương.", file=sys.stderr)
-            return 2
-        return report(hours)
-    print("Dùng: python uptime.py [report [giờ]]", file=sys.stderr)
+            hours = -1.0
+        if math.isfinite(hours) and hours > 0:
+            return report(hours)
+    print(USAGE, file=sys.stderr)
     return 2
 
 

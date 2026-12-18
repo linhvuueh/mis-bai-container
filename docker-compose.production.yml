@@ -200,6 +200,7 @@ services:
     environment:
       MIS_BACKUP_KEEP: ${MIS_BACKUP_KEEP:-7}
       MIS_BACKUP_INTERVAL_HOURS: ${MIS_BACKUP_INTERVAL_HOURS:-24}
+      MIS_BACKUP_CHECK_SECONDS: ${MIS_BACKUP_CHECK_SECONDS:-600}
     restart: unless-stopped
     logging: *logging
     entrypoint: []

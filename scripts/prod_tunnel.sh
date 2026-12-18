@@ -183,18 +183,26 @@ cmd_status() {
   print_backup_age
 }
 
-# Tên và tuổi bản sao lưu mới nhất trong thư mục sao lưu trên máy.
+# Tên và tuổi bản sao lưu mới nhất trong thư mục sao lưu trên máy (chỉ tên đúng dạng
+# backup_YYYY_MM_DDTHH_MM_SS.sql.gz, như backup-loop). Chưa có bản nào, hoặc bản mới nhất
+# cũ hơn MIS_BACKUP_INTERVAL_HOURS + 1 giờ (lịch sao lưu không chạy), thì in CẢNH BÁO.
 print_backup_age() {
-  local newest age
+  local newest age limit_hours="${MIS_BACKUP_INTERVAL_HOURS:-24}"
+  [[ "$limit_hours" =~ ^[1-9][0-9]*$ ]] || limit_hours=24
   newest="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'backup_*.sql.gz' 2>/dev/null |
-    sort -r | head -n 1)"
+    grep -E '/backup_[0-9]{4}_[0-9]{2}_[0-9]{2}T[0-9]{2}_[0-9]{2}_[0-9]{2}\.sql\.gz$' |
+    sort -r | head -n 1 || true)"
   if [[ -z "$newest" ]]; then
-    printf '\nBản sao lưu mới nhất: chưa có (trong %s).\n' "$BACKUP_DIR"
+    printf '\nCẢNH BÁO: chưa có bản sao lưu nào trong %s. Xem: bash scripts/prod_tunnel.sh logs backup\n' "$BACKUP_DIR"
     return 0
   fi
   age=$(($(date +%s) - $(stat -c %Y "$newest")))
   printf '\nBản sao lưu mới nhất: %s, cách đây %d giờ %d phút.\n' \
     "$(basename "$newest")" $((age / 3600)) $((age % 3600 / 60))
+  if ((age > (limit_hours + 1) * 3600)); then
+    printf 'CẢNH BÁO: bản sao lưu mới nhất cũ hơn %d giờ (lịch %d giờ + 1 giờ): dịch vụ backup có chạy không? Xem: bash scripts/prod_tunnel.sh logs backup\n' \
+      $((limit_hours + 1)) "$limit_hours"
+  fi
 }
 
 require_running() {
