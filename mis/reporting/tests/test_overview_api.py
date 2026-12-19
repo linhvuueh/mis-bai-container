@@ -45,7 +45,7 @@ pytestmark = pytest.mark.django_db
 URL = "/api/yard/overview"
 READERS = (Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR)
 POSITIONS = [*(f"F{n}" for n in range(1, 13)), *(f"H{n}" for n in range(1, 13))]
-BLOCK_CAPACITY = 6 * 75 * 4
+BLOCK_CAPACITY = 6 * 38 * 4
 ZONE_CAPACITY = 12 * BLOCK_CAPACITY
 # Số câu SQL tối đa của một lần poll có lọc (`X-MIS-Poll: 1`, không lưu phiên), không
 # phụ thuộc số container: phiên, người dùng; BEGIN, `SET TRANSACTION` mở snapshot; bố
@@ -185,21 +185,21 @@ def test_generated_at_is_server_time():
 
 def test_block_fill_and_zone_totals():
     create_default_blocks()
-    fill("F5", 252)
-    fill("H3", 1)
+    fill("F5", 128)
+    fill("H3", 6)
 
     body = get()
     blocks = by_code(body)
 
     assert blocks["F5"]["capacity"] == BLOCK_CAPACITY
-    assert blocks["F5"]["occupied"] == 252  # noqa: PLR2004
+    assert blocks["F5"]["occupied"] == 128  # noqa: PLR2004
     assert blocks["F5"]["fill_percent"] == 14.0  # noqa: PLR2004
-    # 1/1800 làm tròn xuống.
-    assert blocks["H3"]["occupied"] == 1
-    assert blocks["H3"]["fill_percent"] == 0.0
+    # 6/912 (khoảng 0,66%) làm tròn xuống 0,6, không lên 0,7.
+    assert blocks["H3"]["occupied"] == 6  # noqa: PLR2004
+    assert blocks["H3"]["fill_percent"] == 0.6  # noqa: PLR2004
     assert body["zones"] == {
-        "F": {"capacity": ZONE_CAPACITY, "occupied": 252, "fill_percent": 1.1},
-        "H": {"capacity": ZONE_CAPACITY, "occupied": 1, "fill_percent": 0.0},
+        "F": {"capacity": ZONE_CAPACITY, "occupied": 128, "fill_percent": 1.1},
+        "H": {"capacity": ZONE_CAPACITY, "occupied": 6, "fill_percent": 0.0},
     }
 
 
@@ -207,7 +207,7 @@ def test_peak_bay_tie_takes_the_smaller_bay():
     create_default_blocks()
     fill("F1", 21, bay=30)
     fill("F1", 21, bay=12)
-    fill("F1", 3, bay=50)
+    fill("F1", 3, bay=35)
 
     block = by_code(get())["F1"]
 
@@ -220,7 +220,7 @@ def test_peak_bay_tie_takes_the_smaller_bay():
 def test_reserved_claims_are_not_counted():
     create_default_blocks()
     fill("F2", 2, kind="RF")
-    fill("F2", 5, bay=40, kind="RF", stage="EXPECTED", claim="RESERVED")
+    fill("F2", 5, bay=25, kind="RF", stage="EXPECTED", claim="RESERVED")
 
     block = by_code(get(query="?kind=RF"))["F2"]
 
@@ -237,7 +237,7 @@ def test_tier_limit_lowers_the_capacity():
 
     block = by_code(get())["F3"]
 
-    assert block["capacity"] == 6 * 75 * 3
+    assert block["capacity"] == 6 * 38 * 3
     assert block["max_bay_occupied"] == 18  # noqa: PLR2004
     assert block["max_bay_percent"] == 100.0  # noqa: PLR2004
 

@@ -206,7 +206,7 @@ def test_io_undo_passes_and_restores_the_order_as_before_complete(
     time,
 ):
     client, user = operator
-    order = released(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = released(actor, 1, "F5-31-2-1", "F5-26-1-1")
     assert ok(post(client, order, "start"))["outcome"] == "STARTED"
     started = view(order.id)
     before_complete = row(started)
@@ -219,7 +219,7 @@ def test_io_undo_passes_and_restores_the_order_as_before_complete(
 
     assert set(body) == {"order"}
     assert body["order"]["status"] == "IN_PROGRESS"
-    assert body["order"]["target"]["code"] == "F5-41-1-1"
+    assert body["order"]["target"]["code"] == "F5-26-1-1"
     saved = row(finished)
     assert saved["status"] == "IN_PROGRESS"
     assert saved["version"] == finished.version + 1
@@ -240,7 +240,7 @@ def test_io_undo_passes_and_restores_the_order_as_before_complete(
     assert slot_of(finished) == "F5-31-2-1"
     claim = SlotClaim.objects.get(container_id=order.container_id, kind="OCCUPIED")
     assert claim.leaving_order_id == order.id
-    reserved = reserved_at("F5-41-1-1")
+    reserved = reserved_at("F5-26-1-1")
     assert reserved is not None
     assert reserved.holder_order_id == order.id
     assert (
@@ -269,7 +269,7 @@ def test_io_undo_passes_and_restores_the_order_as_before_complete(
         rtg.pk,
         "MANUAL",
         user.pk,
-        "F5-41-1-1",
+        "F5-26-1-1",
         "F5-31-2-1",
     )
     assert OperationEvent.objects.get(pk=original.pk).cause == "ORDER"
@@ -292,7 +292,7 @@ def test_io_complete_again_with_the_old_target_version_after_undo(
     time,
 ):
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(5)
     ok(post(client, order, "undo"))
     again = view(order.id)
@@ -301,7 +301,7 @@ def test_io_complete_again_with_the_old_target_version_after_undo(
     body = ok(post(client, again, "complete"))
 
     assert body["outcome"] == "DONE"
-    assert slot_of(order) == "F5-41-1-1"
+    assert slot_of(order) == "F5-26-1-1"
     claim = SlotClaim.objects.get(container_id=order.container_id, kind="OCCUPIED")
     assert claim.leaving_order_id is None
 
@@ -312,7 +312,7 @@ def test_io_complete_undo_complete_undo_reverses_the_latest_complete(
     time,
 ):
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(5)
     ok(post(client, order, "undo"))
     time.later(5)
@@ -334,7 +334,7 @@ def test_reshuffle_is_undone_like_a_transfer(operator, actor, time):
     client, _ = operator
     order = done(
         client,
-        released(actor, 1, "F5-31-2-1", "F5-41-1-1", OrderKind.RESHUFFLE),
+        released(actor, 1, "F5-31-2-1", "F5-26-1-1", OrderKind.RESHUFFLE),
     )
     time.later(3)
 
@@ -347,7 +347,7 @@ def test_reshuffle_is_undone_like_a_transfer(operator, actor, time):
 
 def test_io_resent_with_the_same_key_returns_the_first_response(operator, actor, time):
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(10)
     key = str(uuid4())
     first = ok(post(client, order, "undo", key=key))
@@ -363,7 +363,7 @@ def test_io_resent_with_the_same_key_returns_the_first_response(operator, actor,
 def test_undo_body_is_ignored(operator, actor, time):
     """Không cần body; gửi `{}` hay không gửi gì đều như nhau."""
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(1)
 
     response = client.post(
@@ -392,7 +392,7 @@ def assert_refused(client: Client, order: WorkOrderView, message: str) -> None:
 
 def test_io_window_passed(operator, actor, time):
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(WINDOW)
     assert ok(post(client, order, "undo"))["order"]["status"] == "IN_PROGRESS"
 
@@ -405,7 +405,7 @@ def test_io_window_passed(operator, actor, time):
 
 def test_io_another_operator_of_the_same_rtg_is_refused(operator, actor, rtg, time):
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     night, _ = operator_on(rtg, "NIGHT")
     time.later(10)
 
@@ -414,17 +414,17 @@ def test_io_another_operator_of_the_same_rtg_is_refused(operator, actor, rtg, ti
 
 def test_io_target_stack_changed_after(operator, actor, time):
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(5)
     # Lệnh khác hoàn thành vào ô ngay trên ô đích.
-    other = done(client, released(actor, 2, "F5-33-1-1", "F5-41-1-2"))
+    other = done(client, released(actor, 2, "F5-33-1-1", "F5-26-1-2"))
     time.later(5)
 
     assert_refused(
         client,
         order,
         f"Đã có thao tác khác với container {placed_number(order)}, hoặc ở chồng "
-        "F5-31-2 hay F5-41-1, sau khi hoàn thành; không hoàn tác được.",
+        "F5-31-2 hay F5-26-1, sau khi hoàn thành; không hoàn tác được.",
     )
     assert other.status is OrderStatus.DONE
 
@@ -439,9 +439,9 @@ def test_io_source_stack_changed_after(operator, actor, time):
     """Container dưới ô nguồn bị dời khỏi chồng nguồn sau khi hoàn thành."""
     client, _ = operator
     below = placed(2, "F5-31-2-1")
-    order = done(client, released(actor, 1, "F5-31-2-2", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-2", "F5-26-1-1"))
     time.later(5)
-    done(client, move_to(actor, create(actor, below, "F5-45-1-1").order, RELEASED))
+    done(client, move_to(actor, create(actor, below, "F5-30-1-1").order, RELEASED))
     time.later(5)
 
     message = refused(post(client, order, "undo"))
@@ -453,29 +453,29 @@ def test_io_new_order_for_the_container_after(operator, actor, time):
     """Lệnh mới cho container (đánh dấu lấy đi, giữ chỗ ở chồng khác): không sự kiện,
     chỉ claim đổi."""
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(5)
     box = WorkOrder.objects.get(pk=order.id).container
-    create(actor, box, "F5-50-1-1")
+    create(actor, box, "F5-35-1-1")
     time.later(5)
 
     assert_refused(
         client,
         order,
-        "Chồng F5-31-2 hoặc F5-41-1 đã đổi (giữ chỗ, đánh dấu lấy đi) sau khi hoàn "
+        "Chồng F5-31-2 hoặc F5-26-1 đã đổi (giữ chỗ, đánh dấu lấy đi) sau khi hoàn "
         "thành; không hoàn tác được.",
     )
 
 
 def test_io_new_reservation_at_the_source_after(operator, actor, time):
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(5)
     released(actor, 2, "F5-33-1-1", "F5-31-2-1")
     time.later(5)
 
     message = refused(post(client, order, "undo"))
-    assert message.startswith("Chồng F5-31-2 hoặc F5-41-1 đã đổi")
+    assert message.startswith("Chồng F5-31-2 hoặc F5-26-1 đã đổi")
     assert row(order)["status"] == "DONE"
 
 
@@ -483,17 +483,17 @@ def test_io_reservation_resting_on_the_target(operator, actor, time):
     """Lệnh khác giữ ô ngay trên ô đích từ trước khi hoàn thành (cạnh STACK): dời
     container đi sẽ để giữ chỗ đó lơ lửng."""
     client, _ = operator
-    order = released(actor, 1, "F5-31-2-1", "F5-41-1-1")
-    above = released(actor, 2, "F5-33-1-1", "F5-41-1-2")
+    order = released(actor, 1, "F5-31-2-1", "F5-26-1-1")
+    above = released(actor, 2, "F5-33-1-1", "F5-26-1-2")
     order = done(client, order)
     time.later(5)
 
     assert_refused(
         client,
         order,
-        "Ô phía trên F5-41-1-1 đã có container hoặc được giữ chỗ; không hoàn tác được.",
+        "Ô phía trên F5-26-1-1 đã có container hoặc được giữ chỗ; không hoàn tác được.",
     )
-    assert reserved_at("F5-41-1-2").holder_order_id == above.id
+    assert reserved_at("F5-26-1-2").holder_order_id == above.id
 
 
 def test_io_order_waiting_on_it_already_started(operator, actor, time):
@@ -501,9 +501,9 @@ def test_io_order_waiting_on_it_already_started(operator, actor, time):
     client, _ = operator
     reshuffle = done(
         client,
-        released(actor, 1, "F5-31-2-1", "F5-41-1-1", OrderKind.RESHUFFLE),
+        released(actor, 1, "F5-31-2-1", "F5-26-1-1", OrderKind.RESHUFFLE),
     )
-    served = released(actor, 2, "F5-33-1-1", "F5-45-1-1")
+    served = released(actor, 2, "F5-33-1-1", "F5-30-1-1")
     OrderDependency.objects.create(
         order_id=served.id,
         depends_on_id=reshuffle.id,
@@ -522,8 +522,8 @@ def test_io_order_waiting_on_it_already_started(operator, actor, time):
 def test_io_rtg_already_started_another_order(operator, actor, rtg, time):
     """Sau "Hoàn thành" lái RTG đã "Bắt đầu" lệnh khác: một RTG chỉ một lệnh đang làm."""
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
-    other = released(actor, 2, "F5-33-1-1", "F5-45-1-1")
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
+    other = released(actor, 2, "F5-33-1-1", "F5-30-1-1")
     assert ok(post(client, other, "start"))["outcome"] == "STARTED"
     time.later(5)
 
@@ -545,9 +545,9 @@ def test_old_target_not_reserved_again_rolls_back_the_compensating_move(
 ):
     """Giữ lại ô đích cũ không đạt: 409 `UNDO_NOT_ALLOWED`, `MOVE` bù cũng bị bỏ."""
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(5)
-    message = "Ô F5-41-1-1 không giữ được."
+    message = "Ô F5-26-1-1 không giữ được."
 
     def refuse(*_args: object, **_kwargs: object) -> None:
         raise DomainError(code, message)
@@ -555,16 +555,16 @@ def test_old_target_not_reserved_again_rolls_back_the_compensating_move(
     monkeypatch.setattr(yard_services, "reserve", refuse)
 
     assert_refused(client, order, message)
-    assert slot_of(order) == "F5-41-1-1"
+    assert slot_of(order) == "F5-26-1-1"
 
 
 def test_order_waiting_on_it_but_not_started_does_not_block(operator, actor, time):
     client, _ = operator
     reshuffle = done(
         client,
-        released(actor, 1, "F5-31-2-1", "F5-41-1-1", OrderKind.RESHUFFLE),
+        released(actor, 1, "F5-31-2-1", "F5-26-1-1", OrderKind.RESHUFFLE),
     )
-    served = released(actor, 2, "F5-33-1-1", "F5-45-1-1")
+    served = released(actor, 2, "F5-33-1-1", "F5-30-1-1")
     OrderDependency.objects.create(
         order_id=served.id,
         depends_on_id=reshuffle.id,
@@ -594,7 +594,7 @@ def test_io_other_kinds_are_not_undone(operator, actor, time, kind):
     """Lệnh hoàn thành bằng PLACE/REMOVE không hoàn tác ở v1 (loại lệnh kiểm trước sự
     kiện gốc: đổi loại bằng ORM là đủ)."""
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     WorkOrder.objects.filter(pk=order.id).update(kind=kind.value)
     time.later(5)
 
@@ -603,14 +603,14 @@ def test_io_other_kinds_are_not_undone(operator, actor, time, kind):
 
 def test_io_order_not_done_or_already_undone(operator, actor, time):
     client, _ = operator
-    pending = released(actor, 2, "F5-33-1-1", "F5-45-1-1")
+    pending = released(actor, 2, "F5-33-1-1", "F5-30-1-1")
     before = written()
     assert refused(post(client, pending, "undo")) == (
         "Lệnh đang ở trạng thái Đã phát hành; chỉ hoàn tác được lệnh vừa Hoàn thành."
     )
     assert written() == before
 
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(5)
     ok(post(client, order, "undo"))
     after = written()
@@ -632,7 +632,7 @@ def test_missing_order_is_not_found(operator):
 
 def test_missing_idempotency_key_is_422(operator, actor, time):
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     before = written()
 
     response = client.post(f"/api/work-orders/{order.id}/undo")
@@ -648,7 +648,7 @@ def test_missing_idempotency_key_is_422(operator, actor, time):
 )
 def test_io_other_roles_are_denied(operator, actor, time, role):
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     other = login(UserFactory.create(role=role))
     before = written()
 
@@ -666,7 +666,7 @@ def test_matrix_row_is_rtg_operator_only():
 def test_undo_service_refuses_a_system_actor(operator, actor, time):
     """Tác nhân không phải người (SYSTEM) không phải người đã hoàn thành."""
     client, _ = operator
-    order = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(1)
 
     with pytest.raises(DomainError) as caught:
@@ -682,8 +682,8 @@ def test_undo_service_refuses_a_system_actor(operator, actor, time):
 
 def test_kpi_does_not_count_the_undone_pair(operator, actor, time):
     client, _ = operator
-    kept = done(client, released(actor, 2, "F5-33-1-1", "F5-45-1-1"))
-    undone = done(client, released(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    kept = done(client, released(actor, 2, "F5-33-1-1", "F5-30-1-1"))
+    undone = done(client, released(actor, 1, "F5-31-2-1", "F5-26-1-1"))
     time.later(5)
     ok(post(client, undone, "undo"))
     kpi_filter = KpiFilter(start=NOW - timedelta(hours=1), end=NOW + timedelta(hours=1))

@@ -1517,7 +1517,7 @@
         "description": "Một block trên heatmap: loại khu, lấp đầy, bay đầy nhất, số khớp lọc.",
         "properties": {
           "capacity": {
-            "description": "Số ô dùng được: rows x bays x tier_limit (vd. 6 x 75 x 4 = 1800).",
+            "description": "Số ô dùng được: rows x bays x tier_limit (vd. 6 x 38 x 4 = 912).",
             "title": "Capacity",
             "type": "integer"
           },
@@ -11382,7 +11382,7 @@
     },
     "/api/blocks/load-defaults": {
       "post": {
-        "description": "Nạp cấu hình mặc định: 24 block F1-F12, H1-H12, mỗi block 6 row x 75 bay x 4\ntier, loại khu theo bảng mặc định; trả danh sách block như GET /api/blocks.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông nạp lần hai. Bãi đã có block: 409 INVALID_TRANSITION.",
+        "description": "Nạp cấu hình mặc định: 24 block F1-F12, H1-H12, mỗi block 6 row x 38 bay x 4\ntier, loại khu theo bảng mặc định; trả danh sách block như GET /api/blocks.\n\nBắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,\nkhông nạp lần hai. Bãi đã có block: 409 INVALID_TRANSITION.",
         "operationId": "load_default_blocks",
         "parameters": [
           {
@@ -11423,7 +11423,7 @@
     },
     "/api/blocks/{code}": {
       "patch": {
-        "description": "Sửa bố cục một block (kèm `layout_version`); không cần lý do, không sửa được mã.\n\nKhông có block: 404. `layout_version` cũ: 409 STALE_VERSION. Giá trị sai luật: 422\nVALIDATION_ERROR theo trường. Không có gì thay đổi: 200, `layout_version` giữ\nnguyên.\n\nBố cục mới không khớp container (hay ô giữ chỗ) đang có trong block thì không ghi\ngì: thu nhỏ row hay bay xuống dưới một container là 409 INVALID_TRANSITION (vd.\n\"Block F5 còn container ở bay 61–75, không thu nhỏ còn 60 bay được.\"); vi phạm\nràng buộc cứng (giới hạn tier HC-3, hướng hàng HC-4, khu và ổ reefer HC-5, khu DG\nHC-6) là 409 HC_VIOLATION, `message` nêu từng vi phạm và các ô, kèm danh sách\n`hc_violations` (`{code, message}`).",
+        "description": "Sửa bố cục một block (kèm `layout_version`); không cần lý do, không sửa được mã.\n\nKhông có block: 404. `layout_version` cũ: 409 STALE_VERSION. Giá trị sai luật: 422\nVALIDATION_ERROR theo trường. Không có gì thay đổi: 200, `layout_version` giữ\nnguyên.\n\nBố cục mới không khớp container (hay ô giữ chỗ) đang có trong block thì không ghi\ngì: thu nhỏ row hay bay xuống dưới một container là 409 INVALID_TRANSITION (vd.\n\"Block F5 còn container ở bay 31–38, không thu nhỏ còn 30 bay được.\"); vi phạm\nràng buộc cứng (giới hạn tier HC-3, hướng hàng HC-4, khu và ổ reefer HC-5, khu DG\nHC-6) là 409 HC_VIOLATION, `message` nêu từng vi phạm và các ô, kèm danh sách\n`hc_violations` (`{code, message}`).",
         "operationId": "update_block_layout",
         "parameters": [
           {

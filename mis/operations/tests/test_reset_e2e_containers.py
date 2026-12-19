@@ -200,9 +200,9 @@ def _in_yard(number: str, slot: str, direction: str = "IMPORT") -> int:
 def test_lifts_ezy_containers_out_of_the_yard_top_tier_first(settings):
     settings.DEBUG = True
     create_default_blocks()
-    bottom = _in_yard(EZY_1, "H9-75-1-1")
-    top = _in_yard(EZY_2, "H9-75-1-2")
-    other = _in_yard(EZE_1, "F1-75-1-1", "EXPORT")
+    bottom = _in_yard(EZY_1, "H9-35-1-1")
+    top = _in_yard(EZY_2, "H9-35-1-2")
+    other = _in_yard(EZE_1, "F1-35-1-1", "EXPORT")
 
     output = _run()
 
@@ -236,7 +236,7 @@ def test_lifts_ezy_containers_out_of_the_yard_top_tier_first(settings):
 def test_refuses_to_lift_when_debug_is_off(settings):
     settings.DEBUG = False
     create_default_blocks()
-    _in_yard(EZY_1, "H9-75-1-1")
+    _in_yard(EZY_1, "H9-35-1-1")
 
     with pytest.raises(CommandError, match="DEBUG=True"):
         _run()
@@ -248,9 +248,9 @@ def test_a_lift_that_fails_is_reported_and_the_ezi_delete_still_runs(settings):
     settings.DEBUG = True
     create_default_blocks()
     # EZY_1 nằm dưới một container khác (không phải e2e import): nhấc là HC-2.
-    _in_yard(EZY_1, "H9-74-1-1")
-    _in_yard(EZE_1, "H9-74-1-2")
-    _in_yard(EZY_2, "H9-74-2-1")
+    _in_yard(EZY_1, "H9-34-1-1")
+    _in_yard(EZE_1, "H9-34-1-2")
+    _in_yard(EZY_2, "H9-34-2-1")
     create_container(EZI_1)
 
     output = _run()

@@ -214,8 +214,8 @@ def test_single_slot_matches_the_bay():
     ("code", "message"),
     [
         ("X9-1-1-1", "Block X9 không có trong bãi."),
-        ("F6-76-1-1", "Ô F6-76-1-1 nằm ngoài block F6 (block có 75 bay, 6 row)."),
-        ("F6-12-7-1", "Ô F6-12-7-1 nằm ngoài block F6 (block có 75 bay, 6 row)."),
+        ("F6-39-1-1", "Ô F6-39-1-1 nằm ngoài block F6 (block có 38 bay, 6 row)."),
+        ("F6-12-7-1", "Ô F6-12-7-1 nằm ngoài block F6 (block có 38 bay, 6 row)."),
         ("F6-12-1-5", "Ô F6-12-1-5 nằm ngoài block F6 (block có 4 tier)."),
     ],
 )
@@ -256,7 +256,7 @@ def test_container_not_in_the_yard_is_invalid_transition(stage):
     ("block", "bay", "fields"),
     [
         ("X9", 12, {"block": ["Block X9 không có trong bãi."]}),
-        ("F6", 76, {"bay": ["Bay 76 nằm ngoài block F6 (block có 75 bay)."]}),
+        ("F6", 39, {"bay": ["Bay 39 nằm ngoài block F6 (block có 38 bay)."]}),
     ],
 )
 def test_wrong_block_or_bay_is_422_at_the_field(block, bay, fields):

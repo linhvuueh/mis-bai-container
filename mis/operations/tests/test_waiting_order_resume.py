@@ -279,7 +279,7 @@ def test_the_sweep_resumes_a_buried_load_once_nothing_is_above(voyage, actor, dr
     order = load_of(box)
     no_feasible_slot(box)
     assert services.held_load_container_ids() == []
-    moved = create(actor, top, "F5-40-1-1").order
+    moved = create(actor, top, "F5-29-1-1").order
     released = services.release_order(actor, moved.id, moved.version)
     assert complete(start(released.order)).status.value == "DONE"
 
@@ -300,7 +300,7 @@ def test_a_suspended_buried_load_asks_for_one_new_chain_when_its_stack_changes(
     order = load_of(box)
     no_feasible_slot(box)
     old_job = order.current_job_id
-    moved = create(actor, top, "F5-40-1-1").order
+    moved = create(actor, top, "F5-29-1-1").order
     released = services.release_order(actor, moved.id, moved.version)
     complete(start(released.order))
 
@@ -323,7 +323,7 @@ def test_a_suspended_buried_load_asks_for_one_new_chain_when_its_stack_changes(
 def test_the_new_chain_of_a_suspended_load_lets_it_run(voyage, actor, driver):
     box, [middle, top] = buried_load(voyage, actor, driver, height=2)
     no_feasible_slot(box)
-    moved = create(actor, top, "F5-40-1-1").order
+    moved = create(actor, top, "F5-29-1-1").order
     released = services.release_order(actor, moved.id, moved.version)
     complete(start(released.order))
     services.sweep_held_loads()
@@ -357,7 +357,7 @@ def held_in_approved_plan(voyage: VesselVisit, actor: Actor) -> Container:
 def serving_step(actor: Actor, served: WorkOrder) -> int:
     """Một lệnh đã phát hành đang phục vụ `served` rồi bị tạm dừng (gắn `serves` thẳng:
     dựng cả chuỗi đảo chuyển thì container của lệnh phải bị đè)."""
-    step = create(actor, placed(30, "F5-35-1-1"), "F5-41-1-1").order
+    step = create(actor, placed(30, "F5-35-1-1"), "F5-30-1-1").order
     step = services.release_order(actor, step.id, step.version).order
     WorkOrder.objects.filter(pk=step.id).update(serves_id=served.pk)
     WorkOrder.objects.filter(pk=step.id).update(

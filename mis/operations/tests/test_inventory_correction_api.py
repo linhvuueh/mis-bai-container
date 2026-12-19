@@ -250,7 +250,7 @@ def test_io_new_slot_reserved_by_an_order_suspends_it_hc_1(admin, actor, rtg):
 def test_new_slot_reserved_by_the_containers_own_order(admin, actor, rtg):
     """Kể cả lệnh của chính container: lệnh mất ô đích, Tạm dừng HC-1, và vẫn đánh dấu
     lấy container ở ô mới."""
-    order = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-1-1", "F5-34-1-1")
     box = view(order.id).container_id
 
     body = ok(
@@ -258,7 +258,7 @@ def test_new_slot_reserved_by_the_containers_own_order(admin, actor, rtg):
             admin,
             "MOVE",
             container_number(1),
-            slot="F5-41-1-1",
+            slot="F5-34-1-1",
             expected="F5-31-1-1",
         ),
     )
@@ -269,19 +269,19 @@ def test_new_slot_reserved_by_the_containers_own_order(admin, actor, rtg):
     assert after.target is None
     assert reasons_of(order.id) == [("HC_1", order.id)]
     container = Container.objects.get(pk=box)
-    assert slot_of(container) == "F5-41-1-1"
+    assert slot_of(container) == "F5-34-1-1"
     assert leaving_of(container) == order.id
 
 
 def test_released_reservation_orphans_the_order_resting_on_it(admin, actor, rtg):
     """Lệnh A giữ ô sửa X, lệnh B giữ X tier+1 (tựa lên A): A Tạm dừng HC-1 (mất ô
     đích), B Tạm dừng HC-2 (do lệnh A); cả hai trong `suspended`."""
-    first = transfer(actor, 2, "F5-32-1-1", "F5-41-1-1")
-    second = transfer(actor, 3, "F5-33-1-1", "F5-41-1-2")
+    first = transfer(actor, 2, "F5-32-1-1", "F5-34-1-1")
+    second = transfer(actor, 3, "F5-33-1-1", "F5-34-1-2")
     box = placed(1, "F5-31-1-1")
 
     body = ok(
-        correct(admin, "MOVE", box.number, slot="F5-41-1-1", expected="F5-31-1-1"),
+        correct(admin, "MOVE", box.number, slot="F5-34-1-1", expected="F5-31-1-1"),
     )
 
     assert body["suspended"] == [first.code, second.code]
@@ -300,17 +300,17 @@ def test_remark_leaving_orphans_the_reservation_above_the_new_slot(admin, actor,
     Tạm dừng HC-2 và có trong `suspended`. Ở bãi nhất quán, ô giữ chỗ trên X chỉ có thể
     tựa lên claim giữ chỗ ở X, nên B cũng là `orphaned` của bước nhả ô: hai đường cho
     cùng một lý do (cùng mã, cùng gốc)."""
-    own = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    above = transfer(actor, 2, "F5-32-1-1", "F5-41-1-2")
+    own = transfer(actor, 1, "F5-31-1-1", "F5-34-1-1")
+    above = transfer(actor, 2, "F5-32-1-1", "F5-34-1-2")
     box = Container.objects.get(pk=own.container_id)
 
     body = ok(
-        correct(admin, "MOVE", box.number, slot="F5-41-1-1", expected="F5-31-1-1"),
+        correct(admin, "MOVE", box.number, slot="F5-34-1-1", expected="F5-31-1-1"),
     )
 
     assert body["suspended"] == [own.code, above.code]
     assert leaving_of(box) == own.id
-    assert slot_of(box) == "F5-41-1-1"
+    assert slot_of(box) == "F5-34-1-1"
     assert view(above.id).status is SUSPENDED
     assert reasons_of(above.id) == [("HC_2", above.id)]
 
@@ -332,7 +332,7 @@ def test_io_old_slot_supporting_a_reservation_suspends_it_hc_2(admin, actor, rtg
 
 
 def test_io_order_suspended_for_wrong_position_resumes(admin, actor, rtg):
-    order = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-1-1", "F5-34-1-1")
     operator, _ = operator_on(rtg)
     ok(incident(operator, order, "WRONG_POSITION"))
     assert view(order.id).status is SUSPENDED
@@ -349,7 +349,7 @@ def test_io_order_suspended_for_wrong_position_resumes(admin, actor, rtg):
     assert reasons_of(order.id) == []
     assert slot_of(box) == "F5-36-1-1"
     assert leaving_of(box) == order.id
-    assert reserved_at("F5-41-1-1").holder_order_id == order.id
+    assert reserved_at("F5-34-1-1").holder_order_id == order.id
     assert AuditEntry.objects.filter(
         object_id=order.id,
         action="WORK_ORDER_UNSUSPEND",
@@ -357,7 +357,7 @@ def test_io_order_suspended_for_wrong_position_resumes(admin, actor, rtg):
 
 
 def test_move_keeps_the_leaving_mark_of_a_released_order(admin, actor, rtg):
-    order = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-1-1", "F5-34-1-1")
     box = Container.objects.get(pk=order.container_id)
 
     body = ok(
@@ -414,7 +414,7 @@ def test_io_stale_expected_slot_is_409(admin):
 
 
 def test_io_order_in_progress_is_409(admin, actor, rtg):
-    order = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-1-1", "F5-34-1-1")
     operator, _ = operator_on(rtg)
     guard = {"target_version": order.target_version, "rtg_id": order.rtg_id}
     ok(post(operator, f"/api/work-orders/{order.id}/start", guard))
@@ -630,7 +630,7 @@ def test_remove_orphans_the_reservation_above_hc_2(admin, actor, rtg):
 
 
 def test_io_remove_with_a_released_order_is_409(admin, actor, rtg):
-    order = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-1-1", "F5-34-1-1")
     before = written()
 
     body = refused(

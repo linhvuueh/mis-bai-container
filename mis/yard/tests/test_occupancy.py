@@ -268,8 +268,8 @@ def test_an_occupied_slot_is_hc1():
 @pytest.mark.parametrize(
     ("code", "message"),
     [
-        ("F1-99-1-1", "Ô F1-99-1-1 nằm ngoài block F1 (block có 75 bay, 6 row)."),
-        ("F1-1-7-1", "Ô F1-1-7-1 nằm ngoài block F1 (block có 75 bay, 6 row)."),
+        ("F1-99-1-1", "Ô F1-99-1-1 nằm ngoài block F1 (block có 38 bay, 6 row)."),
+        ("F1-1-7-1", "Ô F1-1-7-1 nằm ngoài block F1 (block có 38 bay, 6 row)."),
         ("Z9-1-1-1", "Block Z9 không có trong bãi."),
     ],
 )
@@ -411,7 +411,7 @@ def test_move_of_an_in_yard_container_without_a_claim_is_409():
 @pytest.mark.parametrize(
     ("code", "message"),
     [
-        ("F1-99-1-1", "Ô F1-99-1-1 nằm ngoài block F1 (block có 75 bay, 6 row)."),
+        ("F1-99-1-1", "Ô F1-99-1-1 nằm ngoài block F1 (block có 38 bay, 6 row)."),
         ("F1-1-1-1", "Container đang ở ô F1-1-1-1. Chọn ô khác."),
     ],
 )
@@ -651,7 +651,7 @@ def test_another_unique_hit_is_an_integrity_error_not_slot_taken(monkeypatch):
 
     def check_then_intrude(projection, change, *, max_vgm_kg):
         result = original(projection, change, max_vgm_kg=max_vgm_kg)
-        create_claim(box, "F1-50-1-1")
+        create_claim(box, "F1-35-1-1")
         return result
 
     monkeypatch.setattr(hc, "check", check_then_intrude)
@@ -665,7 +665,7 @@ def test_another_unique_hit_is_an_integrity_error_not_slot_taken(monkeypatch):
 
     attempt()
 
-    assert claims() == {box.pk: ("OCCUPIED", S("F1-50-1-1"))}
+    assert claims() == {box.pk: ("OCCUPIED", S("F1-35-1-1"))}
     assert not OperationEvent.objects.exists()
     assert stage_of(box)[0] == "EXPECTED"
     assert not code_used("F1")

@@ -64,7 +64,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.django_db
 
 KINDS = [OrderKind.DISCHARGE, OrderKind.YARD_IN]
-OLD = "F5-41-1-1"
+OLD = "F5-28-1-1"
 NEW = "F4-5-1-1"
 HELD = Reason(code=ReasonCode.HELD, params={"message": "Container đang bị giữ."})
 IN_PROGRESS_REFUSED = "Lệnh đang ở trạng thái Đang làm; không chuyển RTG được."
@@ -224,7 +224,7 @@ def test_the_old_driver_is_refused_and_can_start_another_order(
     rtg09,
 ):
     order = moved(admin, started(actor, on_07))
-    waiting = transfer(actor, 2, "F5-31-1-1", "F5-45-1-1")
+    waiting = transfer(actor, 2, "F5-31-1-1", "F5-32-1-1")
     ok(reassign(admin, order, rtg09))
     before = written()
 
@@ -287,7 +287,7 @@ def test_rtg_still_covering_the_target_block_keeps_the_order(
     rtg09,
     paused,
 ):
-    order = moved(admin, started(actor, on_07), "F5-45-1-1")
+    order = moved(admin, started(actor, on_07), "F5-32-1-1")
     if paused:
         suspend([order.id], HELD)
         order = view(order.id)
@@ -331,8 +331,8 @@ def test_queue_reports_how_each_order_can_be_reassigned(
 ):
     outside = moved(admin, started(actor, on_07))
     inside = started(actor, on_09, serial=2, target="F4-9-1-1")
-    waiting = transfer(actor, 3, "F5-31-1-1", "F5-45-1-1")
-    planned = create(actor, placed(4, "F5-33-1-1"), "F5-47-1-1").order
+    waiting = transfer(actor, 3, "F5-31-1-1", "F5-32-1-1")
+    planned = create(actor, placed(4, "F5-33-1-1"), "F5-34-1-1").order
 
     assert queue_modes(admin) == {
         outside.id: "RESTART",
@@ -358,7 +358,7 @@ def test_started_orders_add_no_queue_queries(admin, actor, on_07):
         # RTG gán tay không phụ trách block nào: lệnh bắt đầu rồi vẫn chuyển được.
         spare = create_equipment(f"RTG-1{serial}")
         box = create_container(container_number(serial), vgm_kg=20_000)
-        target = f"F5-{41 + 4 * serial}-1-1"
+        target = f"F5-{4 * serial}-1-1"
         order = create(actor, box, target, OrderKind.YARD_IN).order
         order = move_to(actor, order, RELEASED)
         ok(reassign(admin, order, spare))

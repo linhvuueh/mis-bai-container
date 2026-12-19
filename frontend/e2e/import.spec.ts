@@ -135,13 +135,13 @@ const CONTAINER_HEADER = [
 const YARD_HEADER = [CONTAINER_HEADER[0], 'Ô', ...CONTAINER_HEADER.slice(1)]
 /**
  * Vùng ô trống dành riêng cho luồng thật tồn bãi: block H9 (khu nhập thường theo cấu hình mặc định),
- * bay 70–75. `seed_e2e_containers` chỉ đặt ở block xuất (F6, H6, F2, H2, F1, H1, F4, H4), test D9 chỉ
- * sửa F3 và H5, seed demo dồn container từ các bay đầu. Test chọn bay đầu tiên còn trống hẳn trong
- * vùng này (đọc GET /api/yard/blocks/H9); `reset_e2e_containers` nhấc các container `EZYU…` ra trước
- * và sau Playwright, nên vùng trống lại cho lần chạy sau.
+ * bay 33–38. `seed_e2e_containers` chỉ đặt ở block xuất (F6, H6, F2, H2, F1, H1, F4, H4), test D9 chỉ
+ * sửa F3 và H5; seed demo chỉ rải container ở H9 vào bay lẻ, nên bay 34, 36, 38 luôn trống. Test
+ * chọn bay đầu tiên còn trống hẳn trong vùng này (đọc GET /api/yard/blocks/H9); `reset_e2e_containers`
+ * nhấc các container `EZYU…` ra trước và sau Playwright, nên vùng trống lại cho lần chạy sau.
  */
 const YARD_BLOCK = 'H9'
-const YARD_BAYS = [75, 74, 73, 72, 71, 70]
+const YARD_BAYS = [38, 37, 36, 35, 34, 33]
 /** Thời gian chờ worker-tasks thật kiểm hoặc ghi xong một lần import. */
 const WORKER_TIMEOUT = 45_000
 

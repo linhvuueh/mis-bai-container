@@ -345,7 +345,7 @@ def test_failure_of_the_hc_kernel_rolls_everything_back(monkeypatch):
     # Ô tier 4 mà tier 3 bên dưới trống trong bãi cuối: đặt vào đó là HC-2.
     floating = next(
         Slot("F1", bay, 1, 4)
-        for bay in range(1, 76)
+        for bay in range(1, 39)
         if Slot("F1", bay, 1, 3) not in taken and Slot("F1", bay, 1, 4) not in taken
     )
     real = yard_services.place

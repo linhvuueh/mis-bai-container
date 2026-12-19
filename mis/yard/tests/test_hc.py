@@ -1,7 +1,7 @@
 """Nhân kiểm 8 ràng buộc cứng (`yard/rules/hc.py`, story 2.4): Python thuần, không CSDL.
 
 Dùng bố cục mặc định thật (`catalog/default_blocks.json`): F1, F5 xuất; F7 nhập; F10
-xuất + DG; F11 rỗng; H10 nhập + DG; H11 xuất + Reefer (150 ổ). Mỗi block 6 row x 75
+xuất + DG; F11 rỗng; H10 nhập + DG; H11 xuất + Reefer (150 ổ). Mỗi block 6 row x 38
 bay x 4 tier, giới hạn tier 4.
 
 - Mỗi HC có test đạt và test vi phạm; câu tiếng Việt kiểm nguyên văn.
@@ -169,12 +169,12 @@ def codes(result: hc.CheckResult) -> list[HcCode]:
 
 
 def full_h11(*extra: Claim) -> hc.Projection:
-    """H11 với 150 reefer xuất ở tier 1 (bay 1-75, row 1-2): hết ổ. Container 1000 ở
+    """H11 với 150 reefer xuất ở tier 1 (bay 1-25, row 1-6): hết ổ. Container 1000 ở
     H11-1-1-1."""
     claims = [
-        occupied(f"H11-{bay}-{row}-1", reefer(1000 + (bay - 1) * 2 + (row - 1)))
-        for bay in range(1, 76)
-        for row in (1, 2)
+        occupied(f"H11-{bay}-{row}-1", reefer(1000 + (bay - 1) * 6 + (row - 1)))
+        for bay in range(1, 26)
+        for row in range(1, 7)
     ]
     return yard(*claims, *extra)
 
@@ -308,7 +308,7 @@ def test_io_reefer_with_its_own_reservation_is_counted_once():
     # Container 1000 (RF xuất) đã OCCUPIED ở H11-1-1-1, H11 đã dùng hết 150 ổ.
     projection = full_h11()
 
-    result = check(projection, place("H11-40-3-1", reefer(1000), RESERVED, seq=1))
+    result = check(projection, place("H11-30-3-1", reefer(1000), RESERVED, seq=1))
 
     assert result.violations == ()
 
@@ -539,7 +539,7 @@ def test_hc5_reefer_outside_the_reefer_zone_fails():
 
 
 def test_hc5_one_reefer_too_many_for_the_plugs_fails():
-    result = check(full_h11(), place("H11-40-3-1", reefer(1)))
+    result = check(full_h11(), place("H11-30-3-1", reefer(1)))
 
     assert messages(result) == [
         "Vi phạm HC-5: block H11 chỉ có 150 ổ cắm reefer, sau thay đổi cần 151 ổ.",
@@ -552,19 +552,19 @@ def test_hc5_last_free_plug_passes():
         [
             claim
             for claim in full_h11().claims.values()
-            if claim.slot != S("H11-75-2-1")
+            if claim.slot != S("H11-25-6-1")
         ],
     )
 
-    assert check(projection, place("H11-40-3-1", reefer(1))).ok
+    assert check(projection, place("H11-30-3-1", reefer(1))).ok
 
 
 def test_hc5_gp_into_a_full_reefer_block_passes():
-    assert check(full_h11(), place("H11-40-3-1", gp(1))).ok
+    assert check(full_h11(), place("H11-30-3-1", gp(1))).ok
 
 
 def test_hc5_move_inside_the_block_uses_no_extra_plug():
-    result = check(full_h11(), move("H11-1-1-1", "H11-40-3-1"))
+    result = check(full_h11(), move("H11-1-1-1", "H11-30-3-1"))
 
     assert result.violations == ()
     assert result.orphaned == ()
@@ -573,7 +573,7 @@ def test_hc5_move_inside_the_block_uses_no_extra_plug():
 def test_hc5_reefer_moved_in_from_another_block_needs_a_plug():
     projection = full_h11(occupied("H12-1-1-1", reefer(1)))
 
-    result = check(projection, move("H12-1-1-1", "H11-40-3-1"))
+    result = check(projection, move("H12-1-1-1", "H11-30-3-1"))
 
     assert messages(result) == [
         "Vi phạm HC-5: block H11 chỉ có 150 ổ cắm reefer, sau thay đổi cần 151 ổ.",
@@ -583,13 +583,13 @@ def test_hc5_reefer_moved_in_from_another_block_needs_a_plug():
 def test_hc5_plugs_taken_by_reservations_of_other_reefers_fail():
     projection = yard(
         *(
-            reserved(f"H11-{bay}-{row}-1", reefer(1000 + bay * 2 + row), seq=bay)
-            for bay in range(1, 76)
-            for row in (1, 2)
+            reserved(f"H11-{bay}-{row}-1", reefer(1000 + bay * 6 + row), seq=bay)
+            for bay in range(1, 26)
+            for row in range(1, 7)
         ),
     )
 
-    result = check(projection, place("H11-40-3-1", reefer(1)))
+    result = check(projection, place("H11-30-3-1", reefer(1)))
 
     assert messages(result) == [
         "Vi phạm HC-5: block H11 chỉ có 150 ổ cắm reefer, sau thay đổi cần 151 ổ.",
@@ -685,7 +685,7 @@ def test_hc7_does_not_apply_to_a_non_dg_container():
 def test_hc8_applies_to_the_moved_container():
     projection = yard(occupied("F1-31-2-1", gp(1, vgm_kg=31_000)))
 
-    result = check(projection, move("F1-31-2-1", "F1-40-1-1"))
+    result = check(projection, move("F1-31-2-1", "F1-20-1-1"))
 
     assert messages(result) == [
         "Vi phạm HC-8: VGM 31.000 kg vượt mức tối đa 30.480 kg.",
@@ -741,10 +741,10 @@ def test_move_can_report_hc2_at_the_target_and_at_the_source():
         occupied("F1-31-2-2", gp(2)),
     )
 
-    result = check(projection, move("F1-31-2-1", "F1-40-1-2"))
+    result = check(projection, move("F1-31-2-1", "F1-20-1-2"))
 
     assert messages(result) == [
-        "Vi phạm HC-2: ô dưới F1-40-1-1 đang trống, ô F1-40-1-2 sẽ lơ lửng.",
+        "Vi phạm HC-2: ô dưới F1-20-1-1 đang trống, ô F1-20-1-2 sẽ lơ lửng.",
         "Vi phạm HC-2: bỏ trống ô F1-31-2-1 sẽ để container ở ô F1-31-2-2 lơ lửng.",
     ]
 
@@ -809,7 +809,7 @@ def test_move_reports_violations_sorted_by_hc_number():
         occupied("F1-31-2-2", gp(2)),
     )
 
-    result = check(projection, move("F1-31-2-1", "F1-40-1-1"))
+    result = check(projection, move("F1-31-2-1", "F1-20-1-1"))
 
     assert codes(result) == [HcCode.HC_2, HcCode.HC_8]
 
@@ -817,9 +817,9 @@ def test_move_reports_violations_sorted_by_hc_number():
 def test_move_keeps_the_kind_and_seq_of_a_reservation():
     projection = yard(
         reserved("F1-31-2-1", gp(1), seq=3, holder=4),
-        reserved("F1-60-1-1", gp(2), seq=5, holder=6),
+        reserved("F1-30-1-1", gp(2), seq=5, holder=6),
     )
-    change = move("F1-60-1-1", "F1-31-2-2")
+    change = move("F1-30-1-1", "F1-31-2-2")
 
     assert check(projection, change).violations == ()
     moved = hc.apply(projection, change).claims[S("F1-31-2-2")]
@@ -899,14 +899,14 @@ def test_tier_99_has_no_slot_above_or_neighbor_beyond_the_bound():
 
 def test_existing_violations_elsewhere_do_not_fail_an_unrelated_change():
     projection = full_h11(
-        occupied("H11-40-3-1", reefer(1)),  # H11: 151 reefer cho 150 ổ
-        occupied("F1-50-1-3", gp(2)),  # lơ lửng
+        occupied("H11-30-3-1", reefer(1)),  # H11: 151 reefer cho 150 ổ
+        occupied("F1-25-1-3", gp(2)),  # lơ lửng
         occupied("F5-10-1-1", dg(3, "2.1")),  # DG ngoài khu DG
         occupied("F1-31-1-1", gp(4, IMPORT)),  # sai hướng hàng, sát ô đích
     )
 
     assert check(projection, place("F1-31-2-1", gp(5))).ok
-    assert check(projection, place("H11-41-3-1", gp(6))).ok
+    assert check(projection, place("H11-31-3-1", gp(6))).ok
 
 
 # ---------------------------------------------------------------------------
@@ -952,10 +952,10 @@ def test_move_to_its_own_source_is_a_caller_error():
 @pytest.mark.parametrize(
     ("code", "expected"),
     [
-        ("F1-75-6-4", None),
+        ("F1-38-6-4", None),
         ("F1-1-1-9", None),  # tier vượt là HC-3, không phải lỗi ô
-        ("F1-76-1-1", "Ô F1-76-1-1 nằm ngoài block F1 (block có 75 bay, 6 row)."),
-        ("F1-1-7-1", "Ô F1-1-7-1 nằm ngoài block F1 (block có 75 bay, 6 row)."),
+        ("F1-39-1-1", "Ô F1-39-1-1 nằm ngoài block F1 (block có 38 bay, 6 row)."),
+        ("F1-1-7-1", "Ô F1-1-7-1 nằm ngoài block F1 (block có 38 bay, 6 row)."),
         ("Z9-1-1-1", "Block Z9 không có trong bãi."),
     ],
 )
@@ -970,12 +970,12 @@ def test_slot_error_for_a_block_missing_from_the_projection():
 
 
 CALLER_ERRORS = [
-    (place("F1-76-1-1", gp(1)), "Ô F1-76-1-1 nằm ngoài block F1"),
+    (place("F1-39-1-1", gp(1)), "Ô F1-39-1-1 nằm ngoài block F1"),
     (place("F1-1-7-1", gp(1)), "Ô F1-1-7-1 nằm ngoài block F1"),
     (place("Z9-1-1-1", gp(1)), "Block Z9 không có trong bãi."),
     (move("F1-1-1-1", "F1-2-1-1"), "Ô F1-1-1-1 không có claim nào để dời."),
     (move("Z9-1-1-1", "F1-2-1-1"), "Block Z9 không có trong bãi."),
-    (move("F1-31-2-1", "F1-76-1-1"), "Ô F1-76-1-1 nằm ngoài block F1"),
+    (move("F1-31-2-1", "F1-39-1-1"), "Ô F1-39-1-1 nằm ngoài block F1"),
     (Remove(S("F1-1-1-1")), "Ô F1-1-1-1 không có claim nào để nhấc."),
     (Remove(S("Z9-1-1-1")), "Block Z9 không có trong bãi."),
 ]
@@ -1011,8 +1011,8 @@ def test_apply_place_move_and_remove():
     placed = hc.apply(projection, place("F1-31-3-1", gp(2), RESERVED, holder=4, seq=8))
     assert placed == yard(first, reserved("F1-31-3-1", gp(2), seq=8, holder=4))
 
-    moved = hc.apply(projection, move("F1-31-2-1", "F1-40-1-1"))
-    assert moved == yard(occupied("F1-40-1-1", gp(1)))
+    moved = hc.apply(projection, move("F1-31-2-1", "F1-20-1-1"))
+    assert moved == yard(occupied("F1-20-1-1", gp(1)))
 
     removed = hc.apply(projection, Remove(S("F1-31-2-1")))
     assert removed == yard()
@@ -1110,9 +1110,9 @@ def test_check_sequence_of_no_steps_passes_and_leaves_the_input_untouched():
 def test_check_sequence_caller_error_is_a_value_error():
     projection = _stack_of_three()
 
-    with pytest.raises(ValueError, match="F1-40-1-1"):
+    with pytest.raises(ValueError, match="F1-20-1-1"):
         sequence(
             projection,
             move("F1-31-2-3", "F1-31-1-1"),
-            move("F1-40-1-1", "F1-31-3-1"),
+            move("F1-20-1-1", "F1-31-3-1"),
         )

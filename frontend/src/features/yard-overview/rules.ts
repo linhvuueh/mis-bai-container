@@ -57,7 +57,7 @@ export function isDimmed(block: Pick<BlockOverviewOut, 'matching'>): boolean {
   return block.matching === 0
 }
 
-/** Tên đọc của nút block (UX-DR20): "Block F5, lấp đầy 14%, 252/1.800 ô, khu xuất", thêm khu
+/** Tên đọc của nút block (UX-DR20): "Block F5, lấp đầy 14%, 128/912 ô, khu xuất", thêm khu
  *  đặc biệt ("…, khu xuất, Reefer"), có lọc thì thêm "…, 12 container khớp lọc". */
 export function blockLabel(t: TFunction, block: BlockOverviewOut): string {
   let label = t('yardOverview.block.name', {
@@ -76,7 +76,7 @@ export function blockLabel(t: TFunction, block: BlockOverviewOut): string {
   return label
 }
 
-/** Số ô đã dùng trên tổng, ví dụ "252/1.800 ô". */
+/** Số ô đã dùng trên tổng, ví dụ "128/912 ô". */
 export function slotsText(t: TFunction, block: Pick<BlockOverviewOut, 'occupied' | 'capacity'>): string {
   return t('yardOverview.block.slots', {
     occupied: formatInteger(block.occupied),

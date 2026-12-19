@@ -67,11 +67,11 @@ def test_counts_only_the_given_containers():
 
 
 def test_query_count_is_fixed(django_assert_num_queries):
-    for bay in range(1, 40):
+    for bay in range(1, 39):
         place(f"F5-{bay}-1-1")
         place(f"H2-{bay}-1-1")
 
     with django_assert_num_queries(COUNT_QUERIES):
         occupancy = services.occupancy_by_block()
 
-    assert occupancy.blocks == {"F5": 39, "H2": 39}
+    assert occupancy.blocks == {"F5": 38, "H2": 38}

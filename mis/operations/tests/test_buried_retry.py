@@ -270,7 +270,7 @@ def set_customs(order: WorkOrderView, status: str) -> None:
 
 def take_target(actor: Actor, target: str = TARGET) -> WorkOrderView:
     """Lệnh dời khác đã phát hành, giữ `target`."""
-    other = create(actor, placed(60, "F5-40-1-1"), target).order
+    other = create(actor, placed(60, "F5-25-1-1"), target).order
     return move_to(actor, other, RELEASED)
 
 
@@ -341,7 +341,7 @@ def test_io_a_yard_with_no_room_is_retried_until_a_slot_is_free(actor):
         age(job)
         job = assert_one_new_job(order, job.pk)
 
-    Block.objects.filter(code="F5").update(rows=6, bays=75)
+    Block.objects.filter(code="F5").update(rows=6, bays=38)
     expire(job)
     assert apply(order, job).outcome is services.ApplyOutcome.CHAIN_CREATED
     assert view(order.id).status is RELEASED
@@ -677,7 +677,7 @@ def test_an_order_of_an_unapproved_plan_is_not_retried(actor, lost):
 @pytest.mark.parametrize("lost", [False, True], ids=["applied", "lost"])
 def test_io_a_buried_reshuffle_step_is_left_to_the_dispatcher(actor, lost):
     """Bước đảo bị đè (container đặt lên trên sau khi dựng chuỗi): không tự thử lại."""
-    step = held_by_chain(actor, "F5-50-1-1")
+    step = held_by_chain(actor, "F5-35-1-1")
     create_claim(
         create_container(container_number(2), vgm_kg=20_000, stage="IN_YARD"),
         "F5-31-4-3",

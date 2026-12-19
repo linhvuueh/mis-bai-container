@@ -109,8 +109,8 @@ describe('cảnh 3: dữ liệu và check(r, t) như mockup', () => {
 })
 
 describe('cảnh 3: block F5 (seed 7) và bộ đếm', () => {
-  test('450 chồng (75 bay × 6 row), bay 31 theo H, chồng đầu như mockup', () => {
-    assert.equal(STACKS.length, 450)
+  test('228 chồng (38 bay × 6 row), bay 31 theo H, chồng đầu như mockup', () => {
+    assert.equal(STACKS.length, 228)
     assert.deepEqual(
       STACKS.filter((stack) => stack.b === 31).map((stack) => stack.h),
       [...H],
@@ -120,24 +120,24 @@ describe('cảnh 3: block F5 (seed 7) và bộ đếm', () => {
       { b: 1, r: 1, h: 4, reserved: false, color: '#3d6248' },
       { b: 1, r: 2, h: 2, reserved: false, color: '#9a5530' },
     ])
-    assert.equal(STACKS.filter((stack) => stack.reserved).length, 32)
-    assert.equal(STACKS.filter((stack) => stack.h === 4).length, 77)
+    assert.equal(STACKS.filter((stack) => stack.reserved).length, 12)
+    assert.equal(STACKS.filter((stack) => stack.h === 4).length, 52)
     // Lần sinh thứ hai giống hệt (seed cố định).
     assert.deepEqual(buildStacks(), STACKS)
   })
 
-  test('đếm mọi lượt: 1.800 → 691 → 341 → … → 1 ô MIP chọn (hàng khô)', () => {
+  test('đếm mọi lượt: 912 → 318 → 164 → … → 1 ô MIP chọn (hàng khô)', () => {
     const counts = Array.from({ length: FINAL + 1 }, (_, stage) => countFor(stage, 'gp', STACKS))
     assert.deepEqual(counts, [
-      { n: 1800, unit: 'block' },
-      { n: 691, unit: 'free' },
-      { n: 341, unit: 'tops' },
-      { n: 341, unit: 'tops' },
-      { n: 341, unit: 'pass' },
-      { n: 341, unit: 'pass' },
-      { n: 341, unit: 'pass' },
-      { n: 341, unit: 'pass' },
-      { n: 341, unit: 'pass' },
+      { n: 912, unit: 'block' },
+      { n: 318, unit: 'free' },
+      { n: 164, unit: 'tops' },
+      { n: 164, unit: 'tops' },
+      { n: 164, unit: 'pass' },
+      { n: 164, unit: 'pass' },
+      { n: 164, unit: 'pass' },
+      { n: 164, unit: 'pass' },
+      { n: 164, unit: 'pass' },
       { n: 1, unit: 'mip' },
     ])
     assert.equal(formatCount(1800), '1.800')
@@ -146,7 +146,7 @@ describe('cảnh 3: block F5 (seed 7) và bộ đếm', () => {
 
   test('reefer, DG: từ lượt 4 không ô nào đúng loại khu, lượt cuối 0 kèm lý do', () => {
     for (const type of ['rf', 'dg'] as const) {
-      assert.deepEqual(countFor(3, type, STACKS), { n: 341, unit: 'tops' })
+      assert.deepEqual(countFor(3, type, STACKS), { n: 164, unit: 'tops' })
       for (let stage = 4; stage < FINAL; stage++) assert.deepEqual(countFor(stage, type, STACKS), { n: 0, unit: 'zone' })
       assert.deepEqual(countFor(FINAL, type, STACKS), { n: 0, unit: type })
     }

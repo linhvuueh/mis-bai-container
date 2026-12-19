@@ -101,12 +101,12 @@ def blocked_order(actor: Actor, serial: int, source: str, target: str):
 def test_io_three_items_in_group_order_with_actions(admin, actor, rtg, clock):
     # Bị chặn và chưa có RTG tạo trước, lệnh tạm dừng tạo sau cùng: thứ tự nhóm vẫn
     # thắng thứ tự thời gian.
-    no_rtg = transfer(actor, 3, "F6-31-1-1", "F6-41-1-1")
+    no_rtg = transfer(actor, 3, "F6-31-1-1", "F6-24-1-1")
     clock.now += timedelta(minutes=1)
-    blocked = blocked_order(actor, 4, "F5-50-1-1", "F5-52-1-2")
+    blocked = blocked_order(actor, 4, "F5-33-1-1", "F5-35-1-2")
     clock.now += timedelta(minutes=1)
-    first = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    second = transfer(actor, 2, "F5-32-1-1", "F5-41-1-2")
+    first = transfer(actor, 1, "F5-31-1-1", "F5-24-1-1")
+    second = transfer(actor, 2, "F5-32-1-1", "F5-24-1-2")
     client, _ = operator_on(rtg)
     ok(incident(client, first, "SLOT_TAKEN"))
 
@@ -145,9 +145,9 @@ def test_io_three_items_in_group_order_with_actions(admin, actor, rtg, clock):
             "tier": 1,
         },
         "target": {
-            "code": "F5-41-1-1",
+            "code": "F5-24-1-1",
             "block_code": "F5",
-            "bay": 41,
+            "bay": 24,
             "row": 1,
             "tier": 1,
         },
@@ -170,9 +170,9 @@ def test_manager_reads_attention():
 
 
 def test_newer_item_first_within_a_group(admin, actor, clock):
-    older = transfer(actor, 1, "F6-31-1-1", "F6-41-1-1")
+    older = transfer(actor, 1, "F6-31-1-1", "F6-24-1-1")
     clock.now += timedelta(minutes=5)
-    newer = transfer(actor, 2, "F6-32-1-1", "F6-42-1-1")
+    newer = transfer(actor, 2, "F6-32-1-1", "F6-25-1-1")
 
     body = ok(admin.get(ATTENTION))
 
@@ -184,7 +184,7 @@ def test_newer_item_first_within_a_group(admin, actor, clock):
 
 def test_held_and_buried_open_the_map(admin, actor, rtg):
     client, _ = operator_on(rtg)
-    wrong = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    wrong = transfer(actor, 1, "F5-31-1-1", "F5-24-1-1")
     ok(incident(client, wrong, "WRONG_POSITION"))
 
     (item,) = ok(admin.get(ATTENTION))["items"]
@@ -243,10 +243,10 @@ def test_query_count_does_not_grow_with_items(admin, actor, rtg):
     _mix(actor, client, 1)
     assert ok(admin.get(ATTENTION))["count"] == 3  # noqa: PLR2004
     small = _queries(admin)
-    for bay in range(5, 45, 4):
+    for bay in range(5, 37, 4):
         _mix(actor, client, bay)
     body = ok(admin.get(ATTENTION))
-    assert body["count"] == 33  # noqa: PLR2004
+    assert body["count"] == 27  # noqa: PLR2004
     assert {item["kind"] for item in body["items"]} == {
         "SUSPENDED",
         "BLOCKED",

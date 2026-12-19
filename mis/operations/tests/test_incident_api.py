@@ -88,10 +88,10 @@ def operator(rtgs) -> tuple[Client, User]:
 
 @pytest.fixture
 def chain(actor, rtgs):
-    """Lệnh A (F5-31-1-1 → F5-41-1-1) và lệnh B tựa lên ô giữ chỗ của A (F5-32-1-1 →
-    F5-41-1-2, phụ thuộc A), cả hai của RTG-07."""
-    first = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    second = transfer(actor, 2, "F5-32-1-1", "F5-41-1-2")
+    """Lệnh A (F5-31-1-1 → F5-34-1-1) và lệnh B tựa lên ô giữ chỗ của A (F5-32-1-1 →
+    F5-34-1-2, phụ thuộc A), cả hai của RTG-07."""
+    first = transfer(actor, 1, "F5-31-1-1", "F5-34-1-1")
+    second = transfer(actor, 2, "F5-32-1-1", "F5-34-1-2")
     return first, second
 
 
@@ -127,7 +127,7 @@ def test_io_incident_suspends_the_order_and_cascades_to_its_dependent(
         ("CASCADE", first.id),
     ]
     # Claim giữ chỗ giữ nguyên.
-    assert reserved_at("F5-41-1-1") is not None
+    assert reserved_at("F5-34-1-1") is not None
     entry = AuditEntry.objects.get(object_id=first.id, action="WORK_ORDER_SUSPEND")
     assert entry.actor_id == user.pk
     assert entry.after["suspend_reasons"][0]["code"] == "INCIDENT_SLOT_TAKEN"
@@ -291,8 +291,8 @@ def _codes(body) -> tuple[str | None, list[str]]:
 @pytest.fixture
 def two_independent(actor, rtgs):
     """Hai lệnh độc lập của RTG-07, tạo 08:00 và 08:10."""
-    first = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    second = transfer(actor, 2, "F5-32-1-1", "F5-42-1-1")
+    first = transfer(actor, 1, "F5-31-1-1", "F5-34-1-1")
+    second = transfer(actor, 2, "F5-32-1-1", "F5-35-1-1")
     created_at(first, vn(30, 8))
     created_at(second, vn(30, 8, 10))
     return first, second

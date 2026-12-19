@@ -46,7 +46,7 @@ def _block_list_body(blocks: BlockList) -> dict[str, Any]:
     operation_id="load_default_blocks",
 )
 def load_default_blocks(request, idempotency_key: IdempotencyKeyHeader):
-    """Nạp cấu hình mặc định: 24 block F1-F12, H1-H12, mỗi block 6 row x 75 bay x 4
+    """Nạp cấu hình mặc định: 24 block F1-F12, H1-H12, mỗi block 6 row x 38 bay x 4
     tier, loại khu theo bảng mặc định; trả danh sách block như GET /api/blocks.
 
     Bắt buộc header `Idempotency-Key`: gửi lại cùng key thì nhận lại phản hồi đã lưu,
@@ -79,7 +79,7 @@ def update_block_layout(request, code: str, payload: BlockLayoutPatchIn):
 
     Bố cục mới không khớp container (hay ô giữ chỗ) đang có trong block thì không ghi
     gì: thu nhỏ row hay bay xuống dưới một container là 409 INVALID_TRANSITION (vd.
-    "Block F5 còn container ở bay 61–75, không thu nhỏ còn 60 bay được."); vi phạm
+    "Block F5 còn container ở bay 31–38, không thu nhỏ còn 30 bay được."); vi phạm
     ràng buộc cứng (giới hạn tier HC-3, hướng hàng HC-4, khu và ổ reefer HC-5, khu DG
     HC-6) là 409 HC_VIOLATION, `message` nêu từng vi phạm và các ô, kèm danh sách
     `hc_violations` (`{code, message}`).

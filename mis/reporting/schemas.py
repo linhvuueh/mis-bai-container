@@ -184,7 +184,7 @@ class BlockOverviewOut(Schema):
     direction: BlockDirection = Field(description="Hướng hàng: xuất, nhập, rỗng.")
     special_zone: SpecialZone = Field(description="Khu đặc biệt: không, Reefer, DG.")
     capacity: int = Field(
-        description="Số ô dùng được: rows x bays x tier_limit (vd. 6 x 75 x 4 = 1800).",
+        description="Số ô dùng được: rows x bays x tier_limit (vd. 6 x 38 x 4 = 912).",
     )
     occupied: int = Field(description="Số container đang nằm (claim OCCUPIED).")
     fill_percent: float = Field(

@@ -103,14 +103,14 @@ def test_rejections_by_number_reads_violations_and_chain_notes():
         "rejected": [
             {
                 "container_number": "BBBU1234565",
-                "to_slot": "F5-40-1-1",
+                "to_slot": "F5-35-1-1",
                 "seq": 1,
                 "hc_violations": [],
                 "note": "chain_rejected",
             },
             {
                 "container_number": "CCCU1234560",
-                "to_slot": "F5-40-3-2",
+                "to_slot": "F5-35-3-2",
                 "seq": 2,
                 "hc_violations": [
                     {"code": "HC-2", "message": "Vi phạm HC-2: lơ lửng."},

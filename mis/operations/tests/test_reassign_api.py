@@ -85,7 +85,7 @@ def admin() -> Client:
 @pytest.fixture
 def order(actor, rtg07) -> WorkOrderView:
     """Một lệnh dời container đã phát hành của RTG-07 (RTG theo block nguồn F5)."""
-    return transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    return transfer(actor, 1, "F5-31-1-1", "F5-29-1-1")
 
 
 def reassign(  # noqa: PLR0913 (tham số của một lời gọi API, gọi bằng tên)
@@ -164,7 +164,7 @@ def test_reassign_an_unreleased_order_pins_the_rtg_through_release(
     rtg07,
     rtg09,
 ):
-    planned = create(actor, placed(2, "F5-32-1-1"), "F5-42-1-1").order
+    planned = create(actor, placed(2, "F5-32-1-1"), "F5-30-1-1").order
 
     ok(reassign(admin, planned, rtg09))
 
@@ -210,7 +210,7 @@ def test_order_suspended_while_in_progress_is_409(admin, order, rtg07, rtg09):
 
 def test_reassign_clears_an_unacknowledged_target_change(admin, order, rtg09):
     """Lái RTG mới chưa từng biết ô cũ: không hiện "Ô đích đổi" cho họ."""
-    ok(retarget(admin, order, "F5-45-1-1"))
+    ok(retarget(admin, order, "F5-33-1-1"))
     changed = view(order.id)
     assert changed.target_change is not None
 
@@ -219,7 +219,7 @@ def test_reassign_clears_an_unacknowledged_target_change(admin, order, rtg09):
     assert body["target_change"] is None
     assert WorkOrder.objects.get(pk=order.id).target_change is None
     entry = AuditEntry.objects.get(object_id=order.id, action="WORK_ORDER_REASSIGN")
-    assert entry.before["target_change"]["from"] == "F5-41-1-1"
+    assert entry.before["target_change"]["from"] == "F5-29-1-1"
     assert entry.after["target_change"] is None
 
 

@@ -269,7 +269,7 @@ def test_close_keeps_an_expected_container_that_still_has_a_discharge_order():
     assert discharge.status == "PLANNING"
 
 
-def place_in_yard(code: str, slot: str = "F5-40-1-1"):
+def place_in_yard(code: str, slot: str = "F5-35-1-1"):
     """Điều độ ghi nhận container của lượt ở một ô bằng sửa tồn bãi."""
     return client_for(Role.DISPATCHER_ADMIN).post(
         "/api/inventory-corrections",

@@ -795,19 +795,19 @@ def test_io_cancel_helper_follows_ad6(voyage):
     actor = user_actor(UserFactory.create(role=Role.DISPATCHER_ADMIN))
     done = move_to(
         actor,
-        transfer(actor, 15, "F5-35-1-1", "F5-45-1-1"),
+        transfer(actor, 15, "F5-35-1-1", "F5-30-1-1"),
         IN_PROGRESS,
         DONE,
     )
-    released = transfer(actor, 11, "F5-31-1-1", "F5-41-1-1")
-    paused = move_to(actor, transfer(actor, 12, "F5-32-1-1", "F5-42-1-1"), SUSPENDED)
+    released = transfer(actor, 11, "F5-31-1-1", "F5-26-1-1")
+    paused = move_to(actor, transfer(actor, 12, "F5-32-1-1", "F5-27-1-1"), SUSPENDED)
     busy_paused = move_to(
         actor,
-        transfer(actor, 13, "F4-33-1-1", "F4-43-1-1"),
+        transfer(actor, 13, "F4-33-1-1", "F4-28-1-1"),
         IN_PROGRESS,
         SUSPENDED,
     )
-    busy = move_to(actor, transfer(actor, 14, "F6-34-1-1", "F6-44-1-1"), IN_PROGRESS)
+    busy = move_to(actor, transfer(actor, 14, "F6-34-1-1", "F6-29-1-1"), IN_PROGRESS)
     assert (paused.suspended_from, busy_paused.suspended_from) == (
         RELEASED,
         IN_PROGRESS,
@@ -828,10 +828,10 @@ def test_io_cancel_helper_follows_ad6(voyage):
         busy.id: "IN_PROGRESS",
         done.id: "DONE",
     }
-    assert reserved_at("F5-41-1-1") is None
-    assert reserved_at("F5-42-1-1") is None
-    assert reserved_at("F4-43-1-1") is not None
-    assert reserved_at("F6-44-1-1") is not None
+    assert reserved_at("F5-26-1-1") is None
+    assert reserved_at("F5-27-1-1") is None
+    assert reserved_at("F4-28-1-1") is not None
+    assert reserved_at("F6-29-1-1") is not None
 
 
 # ---------------------------------------------------------------------------

@@ -71,7 +71,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.django_db
 
 UNPLACED_KINDS = [OrderKind.DISCHARGE, OrderKind.YARD_IN]
-OLD = "F5-41-1-1"
+OLD = "F5-30-1-1"
 
 
 @pytest.fixture(autouse=True)
@@ -135,7 +135,7 @@ def test_slot_taken_incident_is_resolved_from_picker_to_completion(
     order = released(actor, kind)
     ok(incident(operator, order, "SLOT_TAKEN"))
 
-    body = ok(admin.get(slots_path(order.id, "target-slots?block=f5&bay=41")))
+    body = ok(admin.get(slots_path(order.id, "target-slots?block=f5&bay=30")))
 
     assert body["container"]["id"] == order.container_id
     assert body["container"]["slot"] is None
@@ -144,17 +144,17 @@ def test_slot_taken_incident_is_resolved_from_picker_to_completion(
     assert by_code[OLD]["eligible"] is True
     assert "SOURCE" not in {item["state"] for item in body["slots"]}
     checked = ok(
-        admin.get(slots_path(order.id, "target-slots/check?slot=F5-45-1-1")),
+        admin.get(slots_path(order.id, "target-slots/check?slot=F5-34-1-1")),
     )
     assert checked["eligible"] is True
 
-    saved = ok(retarget(admin, view(order.id), "F5-45-1-1"))
+    saved = ok(retarget(admin, view(order.id), "F5-34-1-1"))
 
     assert saved["status"] == "RELEASED"
     after = view(order.id)
     assert after.suspend_reasons == ()
     assert after.rtg_id == order.rtg_id  # cùng block: giữ RTG
-    claim = reserved_at("F5-45-1-1")
+    claim = reserved_at("F5-34-1-1")
     assert claim is not None
     assert claim.holder_order_id == order.id
     assert reserved_at(OLD) is None
@@ -168,7 +168,7 @@ def test_slot_taken_incident_is_resolved_from_picker_to_completion(
         ok(post(operator, slots_path(order.id, action), guard))
     assert Container.objects.get(pk=order.container_id).stage == "IN_YARD"
     placed_claim = SlotClaim.objects.get(container_id=order.container_id)
-    assert (placed_claim.kind, placed_claim.bay) == ("OCCUPIED", 45)
+    assert (placed_claim.kind, placed_claim.bay) == ("OCCUPIED", 34)
 
 
 def test_picker_still_shows_the_source_when_the_container_is_already_in_the_yard(
@@ -319,7 +319,7 @@ def test_picker_does_not_warn_when_the_rtg_follows_the_block(
 ):
     """Lệnh chưa bắt đầu được chọn lại RTG; lệnh dời làm việc ở block nguồn."""
     waiting = released(actor, OrderKind.YARD_IN)
-    moving = move_to(actor, transfer(actor, 2, "F5-31-1-1", "F5-45-1-1"), IN_PROGRESS)
+    moving = move_to(actor, transfer(actor, 2, "F5-31-1-1", "F5-34-1-1"), IN_PROGRESS)
 
     assert _warnings(admin, waiting.id, "F4") == {None}
     assert _warnings(admin, moving.id, "F4") == {None}
@@ -351,20 +351,20 @@ def test_picker_reports_why_a_slot_is_refused_for_an_unplaced_container(
 ):
     """Ô có container (HC-1), ô lơ lửng (HC-2), ô tựa lên lệnh đang tạm dừng."""
     order = released(actor, OrderKind.DISCHARGE)
-    placed(2, "F5-45-1-1")
-    paused = move_to(actor, transfer(actor, 3, "F5-33-1-1", "F5-45-2-1"), SUSPENDED)
+    placed(2, "F5-34-1-1")
+    paused = move_to(actor, transfer(actor, 3, "F5-33-1-1", "F5-34-2-1"), SUSPENDED)
 
-    body = ok(admin.get(slots_path(order.id, "target-slots?block=F5&bay=45")))
+    body = ok(admin.get(slots_path(order.id, "target-slots?block=F5&bay=34")))
 
     codes = {
         item["slot"]["code"]: [issue["code"] for issue in item["violations"]]
         for item in body["slots"]
     }
-    assert "HC-1" in codes["F5-45-1-1"]
-    assert "HC-2" in codes["F5-45-3-2"]
-    assert codes["F5-45-2-2"] == ["ORDER_BLOCKED"]
+    assert "HC-1" in codes["F5-34-1-1"]
+    assert "HC-2" in codes["F5-34-3-2"]
+    assert codes["F5-34-2-2"] == ["ORDER_BLOCKED"]
     checked = ok(
-        admin.get(slots_path(order.id, "target-slots/check?slot=F5-45-2-2")),
+        admin.get(slots_path(order.id, "target-slots/check?slot=F5-34-2-2")),
     )
     assert checked["eligible"] is False
     assert paused.code in checked["violations"][0]["message"]
@@ -381,7 +381,7 @@ def test_an_unreleased_plan_row_is_edited_in_the_plan_only(admin, actor):
     before = written()
 
     for response in (
-        admin.get(slots_path(row.pk, "target-slots?block=F5&bay=41")),
+        admin.get(slots_path(row.pk, "target-slots?block=F5&bay=30")),
         admin.get(slots_path(row.pk, f"target-slots/check?slot={OLD}")),
         retarget(admin, view(row.pk), OLD),
     ):
@@ -410,7 +410,7 @@ def test_rows_of_an_open_replacement_plan_are_refused(admin, actor):
     before = written()
 
     for response in (
-        admin.get(slots_path(row.pk, "target-slots?block=F5&bay=41")),
+        admin.get(slots_path(row.pk, "target-slots?block=F5&bay=30")),
         admin.get(slots_path(row.pk, f"target-slots/check?slot={OLD}")),
         retarget(admin, view(row.pk), OLD),
     ):

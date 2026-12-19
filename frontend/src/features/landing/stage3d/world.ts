@@ -16,7 +16,8 @@ const DEG = Math.PI / 180
 export const C = { L: 6.058, W: 2.438, H: 2.591 }
 export const BAY = 6.4
 export const ROW = 2.8
-export const BAYS = 75
+/** 38 bay như cấu hình mặc định của bãi (mockup dùng 75); RTG, xe và vùng chi tiết co theo. */
+export const BAYS = 38
 export const ROWS = 6
 export const TIERS = 4
 export const LANE = 4.6
@@ -329,7 +330,7 @@ export function createWorld(scene: THREE.Scene) {
           let h = stackHeight(col, i, bay)
           if (col === HERO.col && i === HERO.i && bay === HERO.bay && row === HERO.row) h = 2
           if (col === HERO.col && i === HERO.i && Math.abs(bay - HERO.bay) <= 1 && row >= 5) h = Math.min(h, 2)
-          const isNear = col === 'F' && i >= 4 && i <= 6 && bay >= 16 && bay <= 46
+          const isNear = col === 'F' && i >= 4 && i <= 6 && bay >= 16
           for (let t = 1; t <= h; t++) {
             const c = pickColor()
             ;(isNear ? near : far).push({ x: bayX(o, bay), y: (t - 1) * C.H, z: rowZ(o, row), c, r: rng() < 0.5 ? 0 : Math.PI })
@@ -624,7 +625,7 @@ export function createWorld(scene: THREE.Scene) {
   for (const col of ['F', 'H'] as const)
     for (let i = 1; i <= 12; i++) {
       const n = 1 + (rng() < 0.35 ? 1 : 0)
-      for (let k = 0; k < n; k++) rtgSpots.push({ col, i, bay: 6 + Math.floor(rng() * 64) })
+      for (let k = 0; k < n; k++) rtgSpots.push({ col, i, bay: 3 + Math.floor(rng() * 33) })
     }
   for (const s of rtgSpots) {
     if (s.col === HERO.col && s.i === HERO.i) continue
@@ -642,7 +643,7 @@ export function createWorld(scene: THREE.Scene) {
     const i = 1 + Math.floor(rng() * 12)
     if (col === 'F' && i === HERO.i) continue
     const o = blockO(col, i)
-    const bay = 4 + Math.floor(rng() * 68)
+    const bay = 2 + Math.floor(rng() * 35)
     const tr = truckProto.clone()
     tr.position.set(bayX(o, bay), 0, laneZ(o))
     statics.add(tr)
@@ -988,8 +989,10 @@ export function createWorld(scene: THREE.Scene) {
     hideScene6,
     blockLabels,
     PORT_C,
-    /** Đích camera cảnh 7 (mockup `PORT_W`). */
-    PORT_W: new THREE.Vector3(-238, 0, 5),
+    /** Đích camera cảnh 7 (mockup `PORT_W`): giữa vệt đường đi theo trục x, từ cổng (x 40) tới
+     *  điểm xa nhất về phía tây (góc block F hoặc STS QC17); với bãi 75 bay công thức cho -237
+     *  (mockup viết -238, chênh 1 đơn vị do làm tròn). */
+    PORT_W: new THREE.Vector3(Math.round((40 + Math.min(F_X0 - 12, STS_X)) / 2), 0, 5),
     GATE_LABEL: new THREE.Vector3(40, 14, Z0 + 11 * STRIP + 80),
     QUAY_LABEL: new THREE.Vector3(-60, 30, QUAY_Z + 10),
   }

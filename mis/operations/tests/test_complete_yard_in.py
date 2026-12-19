@@ -54,7 +54,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.django_db
 
 NOW = vn(29, 10, 0)
-TARGET = "F5-41-1-1"
+TARGET = "F5-35-1-1"
 
 
 @pytest.fixture(autouse=True)

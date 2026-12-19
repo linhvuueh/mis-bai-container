@@ -468,7 +468,7 @@ test('story 9.2: cảnh 3 quét theo cuộn, cuối khối đếm 1 ô F5-31-2-3
   await scrollFlowTo(page, 0.7)
   await expect(scene(page, 3)).not.toHaveAttribute('inert')
   await expect(sweep).toHaveAttribute('data-sweep-stage', '1')
-  await expect(sweep.locator('[data-sweep-count]')).toHaveText('691')
+  await expect(sweep.locator('[data-sweep-count]')).toHaveText('318')
 
   // Cuối khối: lượt cuối, 1 ô MIP chọn, F5-31-2-3.
   await scrollFlowTo(page, 0.99)

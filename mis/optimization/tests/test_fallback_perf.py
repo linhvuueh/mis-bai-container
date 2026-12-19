@@ -3,7 +3,7 @@ lấp khoảng 85% thì service gợi ý dự phòng cho một container xong tr
 
 Thời gian đo gồm cả đọc bãi dự kiến cả bãi (`yard.services.projected_yard()`), dữ kiện
 container, luật dự phòng và ghi PlacementSuggestion. Block đích lấp theo mẫu: chồng có
-`(bay + row) % 7 == 0` để trống, mọi chồng khác đủ 4 tầng (386/450 chồng, khoảng 86%).
+`(bay + row) % 7 == 0` để trống, mọi chồng khác đủ 4 tầng (195/228 chồng, khoảng 86%).
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from mis.yard.models import SlotClaim
 pytestmark = pytest.mark.django_db
 
 BUDGET_SECONDS = 3.0
-ROWS, BAYS, TIERS = 6, 75, 4
+ROWS, BAYS, TIERS = 6, 38, 4
 
 
 def _is_empty_stack(bay: int, row: int) -> bool:
