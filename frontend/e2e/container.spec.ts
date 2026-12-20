@@ -27,7 +27,7 @@ type LabelMap = Record<string, string>
 const common = JSON.parse(readFileSync(new URL('../src/i18n/vi/common.json', import.meta.url), 'utf8')) as {
   form: { required: string }
   login: { username: string; password: string; submit: string }
-  shell: { mainNav: string; screens: LabelMap; search: { label: string; placeholder: string } }
+  shell: { mainNav: string; screens: LabelMap; groups: LabelMap; search: { label: string; placeholder: string } }
   x1: { forbidden: { heading: string } }
   audit: { history: string }
   freshness: { refresh: string }
@@ -1090,11 +1090,13 @@ test('quyền: GATE mở /container và /container/<số> thấy X1 không có q
 
   // Điều độ/Quản trị và Quản lý: mục menu "Container" sau "Tổng quan bãi", "Kế hoạch tàu" (D3, story 6.2
   // phần B; chỉ Điều độ/Quản trị), "Hàng đợi" (D5, story 4.4 phần B) và "Lượt xe" (D6, story 5.10 phần B).
+  // Quản lý: nhóm "Báo cáo" (màn đầu S1) đứng đầu menu, trước "Tổng quan bãi".
   for (const role of ['DISPATCHER_ADMIN', 'MANAGER'] as const) {
     const session = await openAs(browser, role)
     await session.page.goto('/bai')
     const links = session.page.getByRole('navigation', { name: common.shell.mainNav }).getByRole('link')
     const expected = [
+      ...(role === 'MANAGER' ? [common.shell.groups['bao-cao']] : []),
       common.shell.screens.bai,
       ...(role === 'DISPATCHER_ADMIN' ? [common.shell.screens['ke-hoach-tau']] : []),
       common.shell.screens['hang-doi'],
