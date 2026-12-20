@@ -49,7 +49,8 @@ interface Screen {
   laneBound?: true
 }
 
-/** Các màn đã có, theo thứ tự mục menu (mục của nhóm đứng ở vị trí màn đầu tiên của nhóm). */
+/** Các màn đã có, theo thứ tự mục menu (mục của nhóm đứng ở vị trí màn đầu tiên của nhóm); riêng mục
+ *  chứa màn đầu của vai trò được `navItemsFor` đưa lên đầu (vd. nhóm "Báo cáo" của Quản lý). */
 export const SCREENS = {
   // K1 · Giao dịch (story 3.1 phần B): cùng vai trò với dòng `create_gate_transaction` của ma trận
   // quyền (API `list_gate_transactions` còn cho GATE, Điều độ/Quản trị, Quản lý, nhưng màn của họ ở
@@ -351,7 +352,7 @@ export interface NavItem {
  *  (không có mục xám); màn `wideOnly` chỉ có mục khi rộng, màn `laneBound` chỉ khi làn đang chọn
  *  (`lane`) làm được màn đó (`laneAllowsScreen`: G2 chỉ ở làn IN). Các màn của một nhóm gộp thành một
  *  mục nhãn riêng, đặt ở vị trí màn đầu tiên của nhóm; nhóm không có màn nào vai trò xem được thì không
- *  có mục. */
+ *  có mục. Cuối cùng mục chứa màn đầu của vai trò lên đầu menu (`homeFirst`). */
 export function navItemsFor(role: Role, wide: boolean, lane: Pick<LaneOut, 'direction'> | null = null): NavItem[] {
   const items: NavItem[] = []
   for (const path of Object.keys(SCREENS) as ScreenPath[]) {
@@ -368,5 +369,16 @@ export function navItemsFor(role: Role, wide: boolean, lane: Pick<LaneOut, 'dire
     }
     items.push({ key: path, to: path, labelKey: SCREENS[path].titleKey, prefix: screen.nested ? path : undefined })
   }
-  return items
+  return homeFirst(items, role, wide)
+}
+
+/** Đưa mục chứa màn đầu của vai trò (`ROLE_HOMES`) lên đầu menu, các mục khác giữ thứ tự. Bỏ qua
+ *  GATE: thứ tự menu của GATE đã theo làn (`laneBound`, `GATE_LANE_HOMES`). Vd. Quản lý vào S1
+ *  (`/bao-cao`) nên nhóm "Báo cáo" đứng trước "Tổng quan bãi". */
+function homeFirst(items: NavItem[], role: Role, wide: boolean): NavItem[] {
+  if (role === 'GATE') return items
+  const home: string = ROLE_HOMES[role][wide ? 'wide' : 'narrow']
+  const index = items.findIndex((item) => item.to === home || (item.prefix !== undefined && isUnder(home, item.prefix)))
+  if (index <= 0) return items
+  return [items[index], ...items.slice(0, index), ...items.slice(index + 1)]
 }

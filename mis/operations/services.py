@@ -7658,14 +7658,21 @@ def gate_order_slots(order_ids: Iterable[int]) -> dict[int, Slot | None]:
     """Ô xe cần tới theo id lệnh cổng (story 5.8 phần A: block-bay ở K3), đọc theo lô:
     lệnh lấy container khỏi ô (`LEAVING_KINDS`, vd. `YARD_OUT` của xe lấy hàng) là ô
     container đang nằm (claim `OCCUPIED`; đã nhấc lên xe thì None), lệnh khác (vd.
-    `YARD_IN` của xe hạ hàng) là ô đích đang lưu (chưa có thì None). Id không có thì bỏ
-    qua. Số câu SQL không đổi theo số lệnh (lệnh, claim, mã block); không có id nào thì
+    `YARD_IN` của xe hạ hàng) là ô đích đang lưu (chưa có thì None). Lệnh `CANCELLED`
+    luôn là None (không chỉ xe tới ô của lệnh đã hủy). Id không có thì bỏ qua. Số câu
+    SQL không đổi theo số lệnh (lệnh, claim, mã block); không có id nào thì
     không truy vấn. Không khóa: bên gọi cần khớp với các câu khác thì chạy trong một
     transaction REPEATABLE READ."""
     ids = sorted(set(order_ids))
     if not ids:
         return {}
-    orders = list(WorkOrder.objects.filter(pk__in=ids))
+    all_orders = list(WorkOrder.objects.filter(pk__in=ids))
+    cancelled = [
+        order
+        for order in all_orders
+        if order.status == order_rules.OrderStatus.CANCELLED
+    ]
+    orders = [order for order in all_orders if order not in cancelled]
     leaving = {
         order.pk
         for order in orders
@@ -7684,7 +7691,7 @@ def gate_order_slots(order_ids: Iterable[int]) -> dict[int, Slot | None]:
     blocks = (
         catalog_services.block_snapshots(target_block_ids) if target_block_ids else {}
     )
-    slots: dict[int, Slot | None] = {}
+    slots: dict[int, Slot | None] = {order.pk: None for order in cancelled}
     for order in orders:
         if order.pk in leaving:
             slots[order.pk] = occupied.get(order.container_id)

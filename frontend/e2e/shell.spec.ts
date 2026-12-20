@@ -93,7 +93,7 @@ const ROLES: Record<
   GATE: { username: 'e2e-vao-thang', screen: 'vao-cong', label: 'Cổng' },
   RTG_OPERATOR: { username: 'e2e-rtg', screen: 'cabin', label: 'Lái RTG' },
   DISPATCHER_ADMIN: { username: 'e2e-dieu-do', screen: 'bai', label: 'Điều độ/Quản trị' },
-  // Quản lý vào S1 · Dashboard vận hành (story 8.2); mục menu đầu vẫn là "Tổng quan bãi".
+  // Quản lý vào S1 · Dashboard vận hành (story 8.2); nhóm "Báo cáo" là mục menu đầu (màn đầu đứng đầu menu).
   MANAGER: { username: 'e2e-quan-ly', screen: 'bao-cao', label: 'Quản lý' },
 }
 const ROLE_KEYS = Object.keys(ROLES) as RoleKey[]
@@ -131,8 +131,12 @@ const ADMIN_ROLES: readonly RoleKey[] = ['DISPATCHER_ADMIN', 'MANAGER']
 
 /** Nhãn các mục menu của vai trò ở độ rộng cửa sổ `width`, theo thứ tự. */
 function navLabels(role: RoleKey, width: number): string[] {
-  // Mục đầu: màn đầu của vai trò, trừ Quản lý (màn đầu S1 nằm trong nhóm "Báo cáo", mục đầu vẫn là D1).
-  const labels = [common.shell.screens[role === 'MANAGER' ? 'bai' : ROLES[role].screen]]
+  // Mục đầu: màn đầu của vai trò. Quản lý: màn đầu S1 nằm trong nhóm "Báo cáo", nên nhóm này đứng đầu,
+  // rồi tới D1 "Tổng quan bãi" (`navItemsFor` đưa mục của màn đầu lên đầu menu).
+  const labels =
+    role === 'MANAGER'
+      ? [common.shell.groups['bao-cao'], common.shell.screens.bai]
+      : [common.shell.screens[ROLES[role].screen]]
   // Khách hàng: "Giao dịch · Lượt xe" (K3, story 3.3).
   if (role === 'CUSTOMER') labels.push(common.shell.screens['luot-xe'])
   // GATE: "Chờ duyệt · Đã xử lý · Container" (story 3.2 phần D, G5 story 3.4 phần B); "Vào
@@ -153,8 +157,8 @@ function navLabels(role: RoleKey, width: number): string[] {
   if (QUEUE_ROLES.includes(role)) labels.push(common.shell.screens['hang-doi'])
   if (TRUCK_VISIT_MONITOR_ROLES.includes(role)) labels.push(common.shell.screens['luot-xe-cong'])
   if (CONTAINER_ROLES.includes(role)) labels.push(common.shell.screens.container)
-  // Nhóm "Báo cáo" (S1, story 8.2) đứng sau "Container" (thứ tự SCREENS).
-  if (REPORT_ROLES.includes(role)) labels.push(common.shell.groups['bao-cao'])
+  // Nhóm "Báo cáo" (S1, story 8.2) đứng sau "Container" (thứ tự SCREENS); của Quản lý đã ở đầu.
+  if (REPORT_ROLES.includes(role) && role !== 'MANAGER') labels.push(common.shell.groups['bao-cao'])
   if (AUDIT_ROLES.includes(role)) labels.push(common.shell.screens['nhat-ky'])
   if (ADMIN_ROLES.includes(role)) labels.push(common.shell.groups['quan-tri'])
   return labels
@@ -393,15 +397,14 @@ test('top bar ở 1440 px: tên sản phẩm, nhãn demo, nav-pill, Sáng/Tối,
         text === common.shell.screens['cho-duyet'] ? new RegExp(`^${text}( \\(\\d+\\))?$`) : text,
       ),
     )
-    // Mục đang chọn là mục của màn đầu: mục đầu tiên, trừ Quản lý (màn đầu S1 nằm trong nhóm "Báo cáo").
-    const labels = navLabels(role, DESKTOP.width)
-    const currentIndex = role === 'MANAGER' ? labels.indexOf(common.shell.groups['bao-cao']) : 0
-    const current = items.nth(currentIndex)
+    // Mục đang chọn là mục của màn đầu: luôn là mục đầu tiên (Quản lý: nhóm "Báo cáo" chứa S1).
+    const current = items.nth(0)
     await expect(current).toHaveAttribute('aria-current', 'page')
     await expect(current).toHaveCSS('background-color', 'rgb(209, 255, 202)')
     await expect(current).toHaveCSS('font-weight', '600')
-    for (let index = 0; index < labels.length; index += 1) {
-      if (index !== currentIndex) await expect(items.nth(index)).not.toHaveAttribute('aria-current', 'page')
+    const count = navLabels(role, DESKTOP.width).length
+    for (let index = 1; index < count; index += 1) {
+      await expect(items.nth(index)).not.toHaveAttribute('aria-current', 'page')
     }
     // Ô tìm container (story 2.9) chỉ với vai trò mở được D7; không có dòng độ mới ở top bar.
     await expect(banner.getByRole('searchbox', { name: common.shell.search.label })).toHaveCount(

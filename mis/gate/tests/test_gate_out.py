@@ -26,6 +26,7 @@ from django.utils import timezone
 
 from mis.audit.models import AuditEntry
 from mis.audit.models import OperationEvent
+from mis.common.actors import SYSTEM
 from mis.common.errors import ErrorCode
 from mis.common.roles import Role
 from mis.containers.models import Container
@@ -61,10 +62,12 @@ from mis.gate.tests.test_gate_in_pickup import assert_gated_in
 from mis.gate.tests.test_gate_in_pickup import confirmed_pickup
 from mis.gate.tests.test_gate_in_pickup import pickup_code
 from mis.gate.tests.test_truck_visits import approved_code
+from mis.operations import services as operations_services
 from mis.operations.models import WorkOrder
 from mis.operations.tests.orders import assert_claims_match_orders
 from mis.operations.tests.orders import complete
 from mis.operations.tests.orders import placed
+from mis.operations.tests.orders import run
 from mis.operations.tests.orders import start
 from mis.operations.tests.orders import view
 
@@ -822,6 +825,28 @@ def test_io_k3_list_shows_block_bay_and_gate_times():
     assert pickup_box.pk != gone_box.pk
     # Không lộ biển số ra K3.
     assert PLATE_STORED not in str(items)
+
+
+def test_k3_slot_is_null_when_the_drop_off_order_is_cancelled():
+    """K3 không chỉ xe tới ô đích của lệnh hạ bãi đã hủy khi lượt vẫn `GATED_IN` (vd.
+    lệnh dọn e2e hay sửa tồn bãi hủy lệnh cổng của xe đã vào cổng)."""
+    client, _ = customer()
+    drop, drop_order = drop_in(client)
+    assert _items(client)[drop]["visit"]["slot"] == _block_bay(drop_order)
+
+    run(
+        lambda: operations_services.cancel_order_core(
+            SYSTEM,
+            drop_order.pk,
+            view(drop_order.pk).version,
+            "Hủy lệnh cổng",
+            cleanup=True,
+        ),
+    )
+
+    drop_visit = _items(client)[drop]["visit"]
+    assert drop_visit["status"] == "GATED_IN"
+    assert drop_visit["slot"] is None
 
 
 def test_k3_slot_is_null_once_the_container_is_on_the_truck_and_before_gate_in():

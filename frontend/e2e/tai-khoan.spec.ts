@@ -1467,11 +1467,11 @@ test('Điều độ/Quản trị tự đổi vai trò của mình sang Quản l�
   await expect(toast(page, fill(accounts.toast.updated, { username: self.username }))).toBeVisible()
   // Menu của Quản lý: "Quản trị" mở mục đầu D4 · Tàu/chuyến (story 2.3), không có "Tài khoản".
   await expect(mainNav(page).getByRole('link')).toHaveText([
+    common.shell.groups['bao-cao'],
     common.shell.screens.bai,
     common.shell.screens['hang-doi'],
     common.shell.screens['luot-xe-cong'],
     common.shell.screens.container,
-    common.shell.groups['bao-cao'],
     common.shell.screens['nhat-ky'],
     common.shell.groups['quan-tri'],
   ])

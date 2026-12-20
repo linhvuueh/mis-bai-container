@@ -3971,6 +3971,34 @@ def _gate_in_confirmer(visit: TruckVisit) -> int | None:
     )
 
 
+def _unconfirm_gate_in_photos(visit: TruckVisit) -> None:
+    """Bỏ xác nhận các ảnh mà lần "Xác nhận gate-in" đang hoàn tác đã gắn (khóa ngay sau
+    dòng TruckVisit, cùng thứ tự với `_lock_confirmed_photos`). Lần đó là nhật ký
+    `GATE_IN_CONFIRM` mới nhất của lượt (như `_gate_in_confirmer`): ảnh trong
+    `photo_ids` của nhật ký mà `confirmed_at` không sớm hơn thời điểm của nó. Ảnh đã gắn
+    từ lần xác nhận trước (vd. xe lấy hàng `HELD` rồi xác nhận lại) giữ nguyên."""
+    entry = audit_services.latest_entry(
+        object_type=AUDIT_OBJECT_TRUCK_VISIT,
+        object_id=visit.pk,
+        action=ACTION_GATE_IN_CONFIRM,
+    )
+    if entry is None:
+        return
+    wanted = (entry.after or {}).get(gate_in_rules.PHOTO_IDS) or []
+    photo_ids = list(
+        GatePhoto.objects.select_for_update()
+        .filter(
+            truck_visit=visit,
+            pk__in=wanted,
+            confirmed_at__gte=entry.occurred_at,
+        )
+        .order_by("pk")
+        .values_list("pk", flat=True),
+    )
+    if photo_ids:
+        GatePhoto.objects.filter(pk__in=photo_ids).update(confirmed_at=None)
+
+
 def undo_gate_in_core(actor: Actor, code: str) -> TruckVisitView:
     """GATE hoàn tác lần "Xác nhận gate-in" vừa bấm (POST
     /api/truck-visits/{code}/undo). Thao tác bù, không xóa lịch sử.
@@ -3989,8 +4017,11 @@ def undo_gate_in_core(actor: Actor, code: str) -> TruckVisitView:
        lệnh/thiết bị của sự kiện gốc, tác nhân là người hoàn tác;
     5. lượt `GATED_IN → APPROVED` (chuyển "chỉ qua hoàn tác"): `gate_order`,
        `gated_in_at` rỗng; `lane_in`, biển số, tên tài xế, seal nhập về chuỗi trống như
-       trước khi xác nhận. Ảnh đã xác nhận, lần thử ở làn đã đóng, Alert đã xử lý,
-       `Container.stage` giữ nguyên;
+       trước khi xác nhận. Ảnh mà lần xác nhận này gắn bỏ xác nhận
+       (`_unconfirm_gate_in_photos`) để G2 xóa, chụp lại được và lần xác nhận sau gắn
+       lại; như mọi ảnh nháp, worker dọn chúng sau
+       `MIS_GATE_PHOTO_UNCONFIRMED_TTL_HOURS` tính từ lúc tải lên. Lần thử ở làn đã đóng, Alert đã xử lý, `Container.stage` giữ
+       nguyên;
     6. nhật ký `GATE_IN_UNDO` (`gate_in_rules.undo_audit`, không dữ liệu cá nhân).
     Tất cả trong transaction của `@entrypoint`: bị từ chối ở bước nào cũng không ghi
     gì. Trả lượt như GET /api/truck-visits/{code}.
@@ -4021,6 +4052,7 @@ def undo_gate_in_core(actor: Actor, code: str) -> TruckVisitView:
         raise DomainError(ErrorCode.UNDO_NOT_ALLOWED, problem)
     assert original is not None  # `gate_undo_error` đã từ chối khi không có.
     assert visit.gate_order_id is not None  # Có sự kiện gốc của lệnh cổng.
+    _unconfirm_gate_in_photos(visit)
     assert gate_in_rules.truck_visit_transition_allowed(
         status,
         TruckVisitStatus.APPROVED,

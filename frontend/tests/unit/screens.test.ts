@@ -8,7 +8,9 @@ import {
   groupScreensFor,
   homePathFor,
   homeTitle,
+  isUnder,
   navItemsFor,
+  ROLE_HOMES,
   screenForPath,
   type HomePath,
   type ScreenPath,
@@ -86,8 +88,25 @@ describe('navItemsFor', () => {
     }
   })
 
-  test('Quản lý: "Hàng đợi" ngay sau "Tổng quan bãi", rồi "Lượt xe" (D6)', () => {
-    assert.deepEqual(navPaths('MANAGER', true), ['/bai', '/hang-doi', '/luot-xe-cong', '/container', '/bao-cao', '/nhat-ky', '/quan-tri/tau-chuyen'])
+  test('Quản lý: nhóm "Báo cáo" (màn đầu S1) đứng đầu, rồi "Tổng quan bãi", "Hàng đợi", "Lượt xe" (D6)', () => {
+    for (const wide of [true, false]) {
+      assert.deepEqual(
+        navPaths('MANAGER', wide).slice(0, 4),
+        ['/bao-cao', '/bai', '/hang-doi', '/luot-xe-cong'],
+        String(wide),
+      )
+    }
+    assert.deepEqual(navPaths('MANAGER', true), ['/bao-cao', '/bai', '/hang-doi', '/luot-xe-cong', '/container', '/nhat-ky', '/quan-tri/tau-chuyen'])
+  })
+
+  test('mọi vai trò trừ GATE: mục đầu menu chứa màn đầu của vai trò (ROLE_HOMES)', () => {
+    for (const role of ['CUSTOMER', 'RTG_OPERATOR', 'DISPATCHER_ADMIN', 'MANAGER'] as const) {
+      for (const wide of [true, false]) {
+        const first = navItemsFor(role, wide)[0]
+        const home = ROLE_HOMES[role][wide ? 'wide' : 'narrow']
+        assert.ok(first.to === home || (first.prefix !== undefined && isUnder(home, first.prefix)), `${role} ${wide}`)
+      }
+    }
   })
 })
 

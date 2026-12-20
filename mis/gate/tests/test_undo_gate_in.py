@@ -253,9 +253,14 @@ def test_io_drop_off_undo_cancels_the_gate_order_and_reopens_the_visit():
     assert entry.before["gated_in_at"] == gated.gated_in_at.isoformat()
     assert entry.before["lane_in"] == gated.lane_in == "IN-1"
 
-    # Không đổi: giai đoạn container, ảnh đã xác nhận, lần thử ở làn đã đóng.
+    # Không đổi: giai đoạn container, lần thử ở làn đã đóng. Ảnh chỉ bỏ xác nhận
+    # (`confirmed_at` rỗng), mọi trường khác giữ nguyên.
     assert Container.objects.get(pk=container_id).stage == stage
-    assert list(GatePhoto.objects.filter(truck_visit__code=code).values()) == photos
+    assert photos
+    assert all(row["confirmed_at"] is not None for row in photos)
+    assert list(GatePhoto.objects.filter(truck_visit__code=code).values()) == [
+        {**row, "confirmed_at": None} for row in photos
+    ]
     assert list(LaneAttempt.objects.filter(truck_visit__code=code).values()) == attempts
     # G2 coi lượt như chưa từng xác nhận gate-in.
     refused(
@@ -351,6 +356,37 @@ def test_same_key_for_another_visit_is_an_idempotency_mismatch():
 
     assert visit(other).status == "GATED_IN"
     assert written() == before
+
+
+def test_io_after_undo_the_photos_can_be_deleted_and_retaken():
+    """Sau hoàn tác, ảnh của lần xác nhận trở lại là bản nháp: G2 xóa được (không còn
+    409 `PHOTO_CONFIRMED`), và lần xác nhận lại gắn chính thức ảnh còn lại."""
+    code, order = drop_in()
+    ok(undo(code))
+    client = confirmer(code, lane="IN-1")
+    photo_ids = list(
+        GatePhoto.objects.filter(truck_visit__code=code)
+        .order_by("pk")
+        .values_list("pk", flat=True),
+    )
+    assert photo_ids
+    assert not GatePhoto.objects.filter(
+        pk__in=photo_ids,
+        confirmed_at__isnull=False,
+    ).exists()
+
+    removed = photo_ids[0]
+    response = client.delete(f"/api/gate/photos/{removed}")
+    assert response.status_code == HTTPStatus.NO_CONTENT, response.content
+    assert not GatePhoto.objects.filter(pk=removed).exists()
+
+    kept = photo_ids[1:] or [photo(client, code)]
+    number = Container.objects.get(pk=order.container_id).number
+    ok(confirm(client, code, drop_body(kept, container_number=number)))
+    assert not GatePhoto.objects.filter(
+        pk__in=kept,
+        confirmed_at__isnull=True,
+    ).exists()
 
 
 def test_io_pickup_confirming_again_after_undo_creates_a_new_pickup_order():

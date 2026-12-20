@@ -527,11 +527,11 @@ test('Quản lý mở /bai (màn đầu là S1, story 8.2), xem được, không
   await expect(heading(page)).toHaveText(common.shell.screens.bai)
   await expect(heatmap(page).getByRole('button')).toHaveCount(24)
   await expect(mainNav(page).getByRole('link')).toHaveText([
+    common.shell.groups['bao-cao'],
     common.shell.screens.bai,
     common.shell.screens['hang-doi'],
     common.shell.screens['luot-xe-cong'],
     common.shell.screens.container,
-    common.shell.groups['bao-cao'],
     common.shell.screens['nhat-ky'],
     common.shell.groups['quan-tri'],
   ])

@@ -857,11 +857,11 @@ test('Quản lý: có mục "Quản trị", D9 chỉ xem (không nút nạp, kh�
   const { context, page } = await openAs(browser, 'MANAGER')
   await page.goto(SESSIONS.MANAGER.home)
   await expect(mainNav(page).getByRole('link')).toHaveText([
+    common.shell.groups['bao-cao'],
     screens.bai,
     screens['hang-doi'],
     screens['luot-xe-cong'],
     screens.container,
-    common.shell.groups['bao-cao'],
     screens['nhat-ky'],
     common.shell.groups['quan-tri'],
   ])

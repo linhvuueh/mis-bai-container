@@ -1083,10 +1083,12 @@ def touched_after(
 @dataclass(frozen=True, slots=True)
 class LatestEntry:
     """Nhật ký mới nhất của một hành động trên một đối tượng: tài khoản người dùng đã
-    làm (`user_id`, None khi tác nhân không phải người dùng) và `after`."""
+    làm (`user_id`, None khi tác nhân không phải người dùng), `after` và thời điểm ghi
+    (`occurred_at`, đồng hồ `mis_now()`)."""
 
     user_id: int | None
     after: Mapping[str, Any] | None
+    occurred_at: datetime
 
 
 def latest_entry(
@@ -1104,13 +1106,14 @@ def latest_entry(
             action=action,
         )
         .order_by("-id")
-        .values_list("actor_kind", "actor_id", "after")
+        .values_list("actor_kind", "actor_id", "after", "occurred_at")
         .first()
     )
     if row is None:
         return None
-    actor_kind, actor_id, after = row
+    actor_kind, actor_id, after, occurred_at = row
     return LatestEntry(
         user_id=actor_id if actor_kind == ActorKind.USER.value else None,
         after=after,
+        occurred_at=occurred_at,
     )
