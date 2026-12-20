@@ -160,7 +160,7 @@ function listJson<T>(items: readonly T[]) {
   return { items, count: items.length }
 }
 
-/** 24 block như cấu hình mặc định, cùng dạng BlockOut (trang gán block chỉ dùng mã). */
+/** 24 block giả (mã như cấu hình mặc định), cùng dạng BlockOut (trang gán block chỉ dùng mã). */
 function defaultBlocks() {
   return CODES.map((code) => ({
     code,

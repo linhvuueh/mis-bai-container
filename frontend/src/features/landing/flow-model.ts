@@ -90,7 +90,7 @@ export const COLORS: readonly string[] = [
 /** Số ràng buộc cứng (tên ở `scene3.device.constraints`). */
 export const HC_COUNT = 8
 
-export const BAYS = 75
+export const BAYS = 38
 export const ROWS = 6
 export const TIERS = 4
 /** Bay được phóng to. */
@@ -151,7 +151,7 @@ export interface Stack {
   color: string
 }
 
-/** Cả block F5 (75 bay × 6 row) như mockup: số giả ngẫu nhiên seed 7, bay 31 lấy theo `H`. Thứ tự
+/** Cả block F5 (38 bay × 6 row) như mockup: số giả ngẫu nhiên seed 7, bay 31 lấy theo `H`. Thứ tự
  *  gọi `rnd()` giữ y mockup (kể cả nhánh rút gọn của `&&`), nên dải luôn giống mockup. */
 export function buildStacks(): Stack[] {
   let seed = 7

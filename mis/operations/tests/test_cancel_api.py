@@ -1,8 +1,8 @@
 """I/O Matrix story 4.8 phần A: hủy lệnh (`POST /api/work-orders/{id}/cancel`).
 
 Gọi qua `django.test.Client` (chuỗi middleware thật). Bãi có 24 block mặc định; RTG-07
-phụ trách F5. Lệnh A (F5-31-1-1 → F5-41-1-1) có lệnh B tựa lên ô giữ chỗ của nó
-(F5-32-1-1 → F5-41-1-2). Giờ máy chủ đóng băng ở 10:00 ngày 30/11/2026. Bất biến
+phụ trách F5. Lệnh A (F5-31-1-1 → F5-26-1-1) có lệnh B tựa lên ô giữ chỗ của nó
+(F5-32-1-1 → F5-26-1-2). Giờ máy chủ đóng băng ở 10:00 ngày 30/11/2026. Bất biến
 claim-lệnh (AD-6) kiểm sau mọi test.
 """
 
@@ -80,8 +80,8 @@ def admin() -> Client:
 
 @pytest.fixture
 def chain(actor, rtg) -> tuple[WorkOrderView, WorkOrderView]:
-    first = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    second = transfer(actor, 2, "F5-32-1-1", "F5-41-1-2")
+    first = transfer(actor, 1, "F5-31-1-1", "F5-26-1-1")
+    second = transfer(actor, 2, "F5-32-1-1", "F5-26-1-2")
     return first, second
 
 
@@ -118,7 +118,7 @@ def test_io_cancel_releases_the_claim_and_the_leaving_mark(admin, chain):
     assert body["version"] == after.version
     assert body["target_change"] is None
     # Claim RESERVED nhả; đánh dấu lấy đi gỡ (container giữ nguyên chỗ cũ).
-    assert reserved_at("F5-41-1-1") is None
+    assert reserved_at("F5-26-1-1") is None
     assert leaving_of(box) is None
     assert_claims_match_orders()
     # B tựa lên ô giữ chỗ của A: mất chỗ tựa (HC-2).
@@ -136,7 +136,7 @@ def test_io_cancel_releases_the_claim_and_the_leaving_mark(admin, chain):
 
 def test_cancel_lifts_cascade_of_dependents(admin, actor, chain):
     first, _ = chain
-    other = transfer(actor, 3, "F5-33-1-1", "F5-43-1-1")
+    other = transfer(actor, 3, "F5-33-1-1", "F5-28-1-1")
     OrderDependency.objects.create(
         order_id=other.id,
         depends_on_id=first.id,
@@ -153,7 +153,7 @@ def test_cancel_lifts_cascade_of_dependents(admin, actor, chain):
 
 def test_cancel_clears_an_unacknowledged_target_change(admin, chain):
     first, _ = chain
-    ok(retarget(admin, first, "F5-45-1-1"))
+    ok(retarget(admin, first, "F5-30-1-1"))
     changed = view(first.id)
     assert changed.target_change is not None
 
@@ -162,7 +162,7 @@ def test_cancel_clears_an_unacknowledged_target_change(admin, chain):
     assert body["target_change"] is None
     assert view(first.id).target_change is None
     assert WorkOrder.objects.get(pk=first.id).target_change is None
-    assert reserved_at("F5-45-1-1") is None
+    assert reserved_at("F5-30-1-1") is None
 
 
 def test_cancel_an_in_progress_order(admin, chain, rtg):
@@ -174,7 +174,7 @@ def test_cancel_an_in_progress_order(admin, chain, rtg):
     ok(cancel(admin, view(first.id)))
 
     assert view(first.id).status.value == "CANCELLED"
-    assert reserved_at("F5-41-1-1") is None
+    assert reserved_at("F5-26-1-1") is None
 
 
 def test_io_done_order_is_409(admin, chain, rtg):

@@ -1,7 +1,7 @@
 """`yard.rules.hc.layout_violations` (story 2.5): claim đang có theo bố cục mới (D9).
 
 Python thuần, không CSDL. Bố cục mặc định thật: F1 xuất, F10 xuất + DG, H11 xuất +
-Reefer (150 ổ); 6 row x 75 bay x 4 tier, giới hạn tier 4.
+Reefer (150 ổ); 6 row x 38 bay x 4 tier, giới hạn tier 4.
 """
 
 from __future__ import annotations
@@ -39,37 +39,37 @@ def test_no_claims_accept_any_layout():
 def test_claims_that_still_fit_are_ok():
     claims = [occupied("F1-10-1-1", gp(1)), occupied("F1-10-1-2", gp(2))]
 
-    fit = hc.layout_violations("F1", replace(F1, tier_limit=3, bays=60), claims)
+    fit = hc.layout_violations("F1", replace(F1, tier_limit=3, bays=30), claims)
 
     assert fit.ok
 
 
 def test_shrinking_bays_below_a_claim_is_outside():
-    claims = [occupied(f"F1-{bay}-1-1", gp(bay)) for bay in (61, 75, 70)]
+    claims = [occupied(f"F1-{bay}-1-1", gp(bay)) for bay in (31, 38, 35)]
 
-    fit = hc.layout_violations("F1", replace(F1, bays=60), claims)
+    fit = hc.layout_violations("F1", replace(F1, bays=30), claims)
 
     assert not fit.ok
     assert fit.outside == (
-        "Block F1 còn container ở bay 61–75, không thu nhỏ còn 60 bay được."  # noqa: RUF001
+        "Block F1 còn container ở bay 31–38, không thu nhỏ còn 30 bay được."  # noqa: RUF001
     )
 
 
 def test_one_bay_and_rows_are_named_too():
-    claims = [occupied("F1-70-6-1", gp(1))]
+    claims = [occupied("F1-35-6-1", gp(1))]
 
-    fit = hc.layout_violations("F1", replace(F1, rows=5, bays=60), claims)
+    fit = hc.layout_violations("F1", replace(F1, rows=5, bays=30), claims)
 
     assert fit.outside == (
         "Block F1 còn container ở row 6, không thu nhỏ còn 5 row được. "
-        "Block F1 còn container ở bay 70, không thu nhỏ còn 60 bay được."
+        "Block F1 còn container ở bay 35, không thu nhỏ còn 30 bay được."
     )
 
 
 def test_reserved_claims_count_as_well():
-    claims = [reserved("F1-70-1-1", gp(1), seq=1, holder=9)]
+    claims = [reserved("F1-35-1-1", gp(1), seq=1, holder=9)]
 
-    fit = hc.layout_violations("F1", replace(F1, bays=60), claims)
+    fit = hc.layout_violations("F1", replace(F1, bays=30), claims)
 
     assert fit.outside is not None
 

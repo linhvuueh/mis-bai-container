@@ -78,7 +78,7 @@ def approved_load_plan() -> tuple[Container, VesselPlan]:
     phát hành, dòng chưa vào bãi bị giữ `NOT_IN_YARD`)."""
     voyage = open_visit(voyage_no="651N")
     box = create_container(NUMBER, vessel_visit=voyage, vgm_kg=24_000, seal_no="SL-01")
-    anchor = placed(41, "F5-41-1-1", vessel_visit=voyage, customs_status="CLEARED")
+    anchor = placed(41, "F5-35-1-1", vessel_visit=voyage, customs_status="CLEARED")
     plan = make_plan(voyage, [], load=[box, anchor])
     dispatcher = user_actor(UserFactory.create(role=Role.DISPATCHER_ADMIN))
     operations_services.approve_vessel_plan(dispatcher, plan.code)

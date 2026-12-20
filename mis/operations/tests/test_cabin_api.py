@@ -211,12 +211,12 @@ def five(actor, rtgs) -> list[WorkOrderView]:
             actor,
             index + 1,
             f"F5-{31 + index}-1-1",
-            f"F5-{41 + index}-1-1",
+            f"F5-{6 + index}-1-1",
         )
         created_at(order, vn(29, 8, 10 * index))
         orders.append(order)
-    transfer(actor, 10, "F4-31-1-1", "F4-41-1-1")
-    create(actor, placed(11, "F5-60-1-1"), "F5-62-1-1")
+    transfer(actor, 10, "F4-31-1-1", "F4-6-1-1")
+    create(actor, placed(11, "F5-25-1-1"), "F5-27-1-1")
     return orders
 
 
@@ -245,9 +245,9 @@ def test_io_cabin_reads_current_and_three_next_in_queue_order(operator, five):
             "tier": 1,
         },
         "target": {
-            "code": "F5-41-1-1",
+            "code": "F5-6-1-1",
             "block_code": "F5",
-            "bay": 41,
+            "bay": 6,
             "row": 1,
             "tier": 1,
         },
@@ -343,7 +343,7 @@ def test_load_order_carries_its_cut_off_and_suspended_order_stays_listed(
         status="RELEASED",
         rtg_id=rtgs["RTG-07"].pk,
     )
-    paused = transfer(actor, 2, "F5-50-1-1", "F5-52-1-1")
+    paused = transfer(actor, 2, "F5-15-1-1", "F5-17-1-1")
     move_to(actor, paused, OrderStatus.SUSPENDED)
 
     body = ok(client.get(CABIN))
@@ -399,7 +399,7 @@ def test_query_count_does_not_grow_with_orders(operator, actor, rtgs):
     xếp tàu có chuyến (`cut_off`), đã phát hành có ô đích đổi chưa xem
     (`target_change`, story 4.8: tên người đổi lưu sẵn, không truy vấn thêm)."""
     client, _ = operator
-    running = started(client, transfer(actor, 1, "F5-70-1-1", "F5-70-2-1"))
+    running = started(client, transfer(actor, 1, "F5-37-1-1", "F5-37-2-1"))
     _mix(actor, rtgs["RTG-07"], 3, vn(29, 12))
     body = ok(client.get(CABIN))
     statuses = {body["current"]["status"]} | {item["status"] for item in body["next"]}
@@ -427,7 +427,7 @@ def test_query_count_does_not_grow_with_orders(operator, actor, rtgs):
 
 def test_io_start_passes(operator, actor):
     client, user = operator
-    order = transfer(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-2-1", "F5-6-1-1")
 
     body = ok(act(client, order, "start"))
 
@@ -443,7 +443,7 @@ def test_io_start_passes(operator, actor):
     assert saved["started_at"] == NOW
     assert saved["target_version"] == order.target_version
     # Vẫn giữ ô đích, container vẫn đánh dấu lấy đi.
-    assert reserved_at("F5-41-1-1").holder_order_id == order.id
+    assert reserved_at("F5-6-1-1").holder_order_id == order.id
     assert leaving_of(placed_box(order)) == order.id
     entry = AuditEntry.objects.filter(object_id=order.id).latest("pk")
     assert entry.action == "WORK_ORDER_START"
@@ -461,7 +461,7 @@ def placed_box(order: WorkOrderView) -> Container:
 
 def test_io_start_of_a_buried_container_suspends_the_order(operator, actor):
     client, user = operator
-    order = transfer(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-2-1", "F5-6-1-1")
     # Một container vừa được đặt lên trên (ghi thẳng: lần đặt qua `yard` bị HC-2 chặn vì
     # container phía dưới đang chờ rời).
     create_claim(create_container(container_number(2)), "F5-31-2-2")
@@ -477,7 +477,7 @@ def test_io_start_of_a_buried_container_suspends_the_order(operator, actor):
     assert [reason["code"] for reason in saved["suspend_reasons"]] == ["BURIED"]
     assert saved["started_by_id"] is None
     # Tạm dừng vẫn giữ ô đích.
-    assert reserved_at("F5-41-1-1").holder_order_id == order.id
+    assert reserved_at("F5-6-1-1").holder_order_id == order.id
     entry = AuditEntry.objects.filter(object_id=order.id).latest("pk")
     assert entry.action == "WORK_ORDER_SUSPEND"
     assert entry.actor_id == user.pk
@@ -486,8 +486,8 @@ def test_io_start_of_a_buried_container_suspends_the_order(operator, actor):
 
 def test_io_start_waits_for_the_order_it_depends_on(operator, actor):
     client, _ = operator
-    below = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    above = transfer(actor, 2, "F5-32-1-1", "F5-41-1-2")
+    below = transfer(actor, 1, "F5-31-1-1", "F5-6-1-1")
+    above = transfer(actor, 2, "F5-32-1-1", "F5-6-1-2")
     before = written()
 
     body = refused(act(client, above, "start"), ErrorCode.ORDER_WAITING)
@@ -512,7 +512,7 @@ def test_io_changed_target_is_target_changed_and_writes_nothing(
     action,
 ):
     client, _ = operator
-    order = transfer(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-2-1", "F5-6-1-1")
     if action == "complete":
         order = started(client, order)
     stale = guard(order)
@@ -528,8 +528,8 @@ def test_io_changed_target_is_target_changed_and_writes_nothing(
 
 def test_start_while_the_rtg_works_another_order_is_refused(operator, actor):
     client, _ = operator
-    running = started(client, transfer(actor, 1, "F5-31-2-1", "F5-41-1-1"))
-    order = transfer(actor, 2, "F5-32-2-1", "F5-42-1-1")
+    running = started(client, transfer(actor, 1, "F5-31-2-1", "F5-6-1-1"))
+    order = transfer(actor, 2, "F5-32-2-1", "F5-7-1-1")
     before = written()
 
     body = refused(act(client, order, "start"), ErrorCode.INVALID_TRANSITION)
@@ -546,8 +546,8 @@ def test_start_while_the_rtg_works_another_order_is_refused(operator, actor):
 
 def test_cancelled_dependency_no_longer_blocks_start(operator, actor):
     client, _ = operator
-    served = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    order = transfer(actor, 2, "F5-32-1-1", "F5-42-1-1")
+    served = transfer(actor, 1, "F5-31-1-1", "F5-6-1-1")
+    order = transfer(actor, 2, "F5-32-1-1", "F5-7-1-1")
     # Cạnh RESHUFFLE (Epic 5) ghi thẳng: khác cạnh STACK, nó còn lại sau khi hủy.
     OrderDependency.objects.create(
         order_id=order.id,
@@ -564,7 +564,7 @@ def test_cancelled_dependency_no_longer_blocks_start(operator, actor):
 
 def test_start_resent_with_the_same_key_returns_the_first_response(operator, actor):
     client, _ = operator
-    order = transfer(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-2-1", "F5-6-1-1")
     key = str(uuid4())
     first = ok(act(client, order, "start", key=key))
     assert first["outcome"] == "STARTED"
@@ -582,7 +582,7 @@ def test_suspended_start_resent_with_the_same_key_returns_the_first_response(
     actor,
 ):
     client, _ = operator
-    order = transfer(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-2-1", "F5-6-1-1")
     above = create_claim(create_container(container_number(2)), "F5-31-2-2")
     key = str(uuid4())
     first = ok(act(client, order, "start", key=key))
@@ -602,7 +602,7 @@ def test_suspended_start_resent_with_the_same_key_returns_the_first_response(
 @pytest.mark.parametrize("action", ["start", "complete"])
 def test_missing_idempotency_key_is_422(operator, actor, action):
     client, _ = operator
-    order = transfer(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-2-1", "F5-6-1-1")
     if action == "complete":
         order = started(client, order)
     before = written()
@@ -622,7 +622,7 @@ def test_missing_idempotency_key_is_422(operator, actor, action):
 
 def test_start_of_an_order_not_released_is_invalid_transition(operator, actor):
     client, _ = operator
-    order = started(client, transfer(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = started(client, transfer(actor, 1, "F5-31-2-1", "F5-6-1-1"))
     before = written()
 
     body = refused(act(client, order, "start"), ErrorCode.INVALID_TRANSITION)
@@ -646,7 +646,7 @@ def test_missing_order_is_not_found(operator):
 @pytest.mark.parametrize("body", [{}, {"target_version": "1", "rtg_id": 1}])
 def test_bad_body_is_422(operator, actor, body):
     client, _ = operator
-    order = transfer(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-2-1", "F5-6-1-1")
 
     response = act(client, order, "start", body)
 
@@ -661,7 +661,7 @@ def test_bad_body_is_422(operator, actor, body):
 
 def test_io_complete_moves_the_container_and_logs_one_move_event(operator, actor, rtgs):
     client, user = operator
-    order = started(client, transfer(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = started(client, transfer(actor, 1, "F5-31-2-1", "F5-6-1-1"))
     assert_claims_match_orders()
     events = OperationEvent.objects.count()
 
@@ -670,7 +670,7 @@ def test_io_complete_moves_the_container_and_logs_one_move_event(operator, actor
     assert body["outcome"] == "DONE"
     assert body["reason"] is None
     assert body["order"]["status"] == "DONE"
-    assert body["order"]["target"]["code"] == "F5-41-1-1"
+    assert body["order"]["target"]["code"] == "F5-6-1-1"
     saved = row(order)
     assert saved["status"] == "DONE"
     assert saved["version"] == order.version + 1
@@ -678,11 +678,11 @@ def test_io_complete_moves_the_container_and_logs_one_move_event(operator, actor
     # Container ở ô đích, giữ chỗ đã thành chiếm ô.
     claim = SlotClaim.objects.get(container_id=order.container_id)
     assert claim.kind == "OCCUPIED"
-    assert CLAIM_SLOT.to_slot(claim, claim.block.code) == S("F5-41-1-1")
+    assert CLAIM_SLOT.to_slot(claim, claim.block.code) == S("F5-6-1-1")
     assert claim.leaving_order_id is None
     assert not SlotClaim.objects.filter(kind="RESERVED").exists()
     assert yard_services.occupied_slots([order.container_id]) == {
-        order.container_id: S("F5-41-1-1"),
+        order.container_id: S("F5-6-1-1"),
     }
     assert OperationEvent.objects.count() == events + 1
     event = OperationEvent.objects.latest("pk")
@@ -721,7 +721,7 @@ def test_io_complete_resent_with_the_same_key_returns_the_first_response(
     actor,
 ):
     client, _ = operator
-    order = started(client, transfer(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = started(client, transfer(actor, 1, "F5-31-2-1", "F5-6-1-1"))
     key = str(uuid4())
     first = ok(act(client, order, "complete", key=key))
     after = written()
@@ -735,7 +735,7 @@ def test_io_complete_resent_with_the_same_key_returns_the_first_response(
 
 def test_io_failure_after_the_move_writes_nothing(operator, actor, monkeypatch):
     client, _ = operator
-    order = started(client, transfer(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = started(client, transfer(actor, 1, "F5-31-2-1", "F5-6-1-1"))
     before = written()
     real = yard_services.move
 
@@ -753,7 +753,7 @@ def test_io_failure_after_the_move_writes_nothing(operator, actor, monkeypatch):
     # Không còn gì: claim giữ chỗ, container ở ô nguồn đang chờ rời, không sự kiện,
     # trạng thái và nhật ký như cũ, không bản ghi Idempotency-Key.
     assert written() == before
-    assert reserved_at("F5-41-1-1").holder_order_id == order.id
+    assert reserved_at("F5-6-1-1").holder_order_id == order.id
     assert yard_services.occupied_slots([order.container_id]) == {
         order.container_id: S("F5-31-2-1"),
     }
@@ -768,7 +768,7 @@ def test_io_failure_after_the_move_writes_nothing(operator, actor, monkeypatch):
 
 def test_complete_of_an_order_not_in_progress_is_invalid_transition(operator, actor):
     client, _ = operator
-    order = transfer(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-2-1", "F5-6-1-1")
     before = written()
 
     body = refused(act(client, order, "complete"), ErrorCode.INVALID_TRANSITION)
@@ -785,7 +785,7 @@ def test_reshuffle_completes_at_the_cabin_with_a_move_event(operator, actor, rtg
     client, _ = operator
     order = move_to(
         actor,
-        create(actor, placed(1, "F5-31-2-1"), "F5-41-1-1", OrderKind.RESHUFFLE).order,
+        create(actor, placed(1, "F5-31-2-1"), "F5-6-1-1", OrderKind.RESHUFFLE).order,
         RELEASED,
     )
     order = started(client, order)
@@ -795,7 +795,7 @@ def test_reshuffle_completes_at_the_cabin_with_a_move_event(operator, actor, rtg
     assert body["outcome"] == "DONE"
     assert row(order)["status"] == "DONE"
     assert yard_services.occupied_slots([order.container_id]) == {
-        order.container_id: S("F5-41-1-1"),
+        order.container_id: S("F5-6-1-1"),
     }
     event = OperationEvent.objects.latest("pk")
     assert (event.kind, event.cause, event.order_id, event.order_kind) == (
@@ -834,7 +834,7 @@ def test_unsupported_kind_does_not_complete_at_the_cabin(operator, actor, monkey
 def test_io_starter_completes_after_the_shift_changed(actor, rtgs, monkeypatch):
     user = UserFactory.create(role=Role.RTG_OPERATOR)
     make_assignment(rtgs["RTG-07"], user, NOW.date())
-    order = transfer(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-2-1", "F5-6-1-1")
     order = services.start_order(
         user_actor(user),
         order.id,
@@ -862,7 +862,7 @@ def test_current_assignment_holder_completes_an_order_someone_else_started(
     rtgs,
 ):
     day, _ = operator_on(rtgs["RTG-07"])
-    order = started(day, transfer(actor, 1, "F5-31-2-1", "F5-41-1-1"))
+    order = started(day, transfer(actor, 1, "F5-31-2-1", "F5-6-1-1"))
     holder = UserFactory.create(role=Role.RTG_OPERATOR)
     # Bỏ phân công của người bắt đầu, giao RTG-07 cho người khác trong cùng ca.
     ShiftAssignment.objects.filter(rtg=rtgs["RTG-07"]).delete()
@@ -879,7 +879,7 @@ def test_current_assignment_holder_completes_an_order_someone_else_started(
 @pytest.mark.parametrize("action", ["start", "complete"])
 def test_io_operator_of_another_rtg_is_denied(operator, actor, rtgs, action):
     client, _ = operator
-    order = transfer(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-2-1", "F5-6-1-1")
     if action == "complete":
         order = started(client, order)
     other, _ = operator_on(rtgs["RTG-03"])
@@ -899,7 +899,7 @@ def test_io_operator_of_another_rtg_is_denied(operator, actor, rtgs, action):
     ids=str,
 )
 def test_io_other_roles_are_denied(actor, role):
-    order = transfer(actor, 1, "F5-31-2-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-2-1", "F5-6-1-1")
     client = login(UserFactory.create(role=role))
     before = written()
 

@@ -159,8 +159,8 @@ def test_io_maintenance_returns_unstarted_orders_to_the_queue(
 ):
     """L1 `RELEASED` ở F5 mất RTG (version + 1, nhật ký, "Cần xử lý" `NO_RTG`, cabin
     RTG-07 không còn thấy); L2 `IN_PROGRESS` giữ RTG-07 và vẫn ở cabin."""
-    l1 = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    l2 = move_to(actor, transfer(actor, 2, "F5-32-1-1", "F5-42-1-1"), IN_PROGRESS)
+    l1 = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
+    l2 = move_to(actor, transfer(actor, 2, "F5-32-1-1", "F5-26-1-1"), IN_PROGRESS)
     on_07, _ = operator_on(rtg07)
     assert sorted(cabin_codes(on_07)) == sorted([l1.code, l2.code])
 
@@ -194,10 +194,10 @@ def test_io_maintenance_returns_unstarted_orders_to_the_queue(
 
 def test_io_suspended_orders_follow_where_they_were_suspended(actor, admin, rtg07):
     """Lệnh tạm dừng khi chưa làm được tính lại; tạm dừng khi đang làm giữ RTG."""
-    waiting = move_to(actor, transfer(actor, 1, "F5-31-1-1", "F5-41-1-1"), SUSPENDED)
+    waiting = move_to(actor, transfer(actor, 1, "F5-31-1-1", "F5-25-1-1"), SUSPENDED)
     started = move_to(
         actor,
-        transfer(actor, 2, "F5-32-1-1", "F5-42-1-1"),
+        transfer(actor, 2, "F5-32-1-1", "F5-26-1-1"),
         IN_PROGRESS,
         SUSPENDED,
     )
@@ -219,7 +219,7 @@ def test_io_pinned_order_of_the_rtg_is_unpinned_and_recomputed(
 ):
     """L3 `RELEASED`, gán tay RTG-07, block làm việc F6 của RTG-08 `ACTIVE`: bỏ pin và
     sang RTG-08."""
-    l3 = pin(actor, transfer(actor, 3, "F6-31-1-1", "F6-41-1-1"), rtg07)
+    l3 = pin(actor, transfer(actor, 3, "F6-31-1-1", "F6-25-1-1"), rtg07)
     assert (l3.rtg_id, l3.rtg_pinned) == (rtg07.pk, True)
 
     ok(set_status(admin, "RTG-07", "MAINTENANCE"))
@@ -240,7 +240,7 @@ def test_io_pinned_unreleased_order_loses_its_rtg_until_release(
 ):
     """L4 `PLANNING`, gán tay RTG-07: bỏ pin, không có RTG (dù block làm việc F6 có
     RTG-08); lúc phát hành mới chọn RTG."""
-    l4 = pin(actor, create(actor, placed(4, "F6-34-1-1"), "F6-44-1-1").order, rtg07)
+    l4 = pin(actor, create(actor, placed(4, "F6-34-1-1"), "F6-28-1-1").order, rtg07)
     assert (l4.status, l4.rtg_id, l4.rtg_pinned) == (
         OrderStatus.PLANNING,
         rtg07.pk,
@@ -263,8 +263,8 @@ def test_io_pinned_unreleased_order_loses_its_rtg_until_release(
 
 def test_io_maintenance_clears_the_unseen_target_change(actor, admin, rtg07, rtg08):
     """Đổi RTG thì xóa lần đổi ô đích chưa xem (Lái RTG mới chưa từng biết ô cũ)."""
-    l3 = pin(actor, transfer(actor, 3, "F6-31-1-1", "F6-41-1-1"), rtg07)
-    ok(retarget(admin, l3, "F6-41-2-1"))
+    l3 = pin(actor, transfer(actor, 3, "F6-31-1-1", "F6-25-1-1"), rtg07)
+    ok(retarget(admin, l3, "F6-25-2-1"))
     assert view(l3.id).target_change is not None
 
     ok(set_status(admin, "RTG-07", "MAINTENANCE"))
@@ -279,8 +279,8 @@ def test_io_maintenance_rtg_takes_no_new_orders(actor, admin, rtg07):
     của nó cho `rtg_id` rỗng (lệnh hiện ở "Cần xử lý")."""
     ok(set_status(admin, "RTG-07", "MAINTENANCE"))
 
-    created = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    planned = create(actor, placed(2, "F5-32-1-1"), "F5-42-1-1").order
+    created = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
+    planned = create(actor, placed(2, "F5-32-1-1"), "F5-26-1-1").order
     released = move_to(actor, planned, RELEASED)
 
     assert created.rtg_id is None
@@ -305,14 +305,14 @@ def test_io_back_to_active_takes_waiting_orders_of_its_blocks(
     """L1 chưa có RTG ở F5 nhận lại RTG-07, cả lệnh tạm dừng khi chưa làm ở F5 (vẫn tạm
     dừng); lệnh chưa có RTG ở F4 (không ai phụ trách), lệnh của RTG-08 ở F6 và lệnh chưa
     phát hành ở F5 không đổi."""
-    l1 = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    held = move_to(actor, transfer(actor, 5, "F5-35-1-1", "F5-45-1-1"), SUSPENDED)
+    l1 = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
+    held = move_to(actor, transfer(actor, 5, "F5-35-1-1", "F5-29-1-1"), SUSPENDED)
     ok(set_status(admin, "RTG-07", "MAINTENANCE"))
     held = view(held.id)
     assert held.rtg_id is None
-    elsewhere = transfer(actor, 2, "F4-31-1-1", "F4-41-1-1")
-    other = transfer(actor, 3, "F6-31-1-1", "F6-41-1-1")
-    planned = create(actor, placed(4, "F5-34-1-1"), "F5-44-1-1").order
+    elsewhere = transfer(actor, 2, "F4-31-1-1", "F4-25-1-1")
+    other = transfer(actor, 3, "F6-31-1-1", "F6-25-1-1")
+    planned = create(actor, placed(4, "F5-34-1-1"), "F5-28-1-1").order
     before = {order.id: view(order.id) for order in (elsewhere, other, planned)}
     waiting = view(l1.id)
     assert waiting.rtg_id is None
@@ -358,18 +358,18 @@ def test_io_moving_a_block_moves_its_released_orders(
     """F5 chuyển RTG-07 → RTG-08: L1 sang RTG-08 (lần đổi ô đích chưa xem bị xóa), lệnh
     tạm dừng khi chưa làm ở F5 cũng sang RTG-08 và vẫn tạm dừng; L5 gán tay RTG-07 ở F5
     và lệnh `IN_PROGRESS` ở F5 giữ RTG-07."""
-    l1 = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    ok(retarget(admin, l1, "F5-41-2-1"))
+    l1 = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
+    ok(retarget(admin, l1, "F5-25-2-1"))
     l1 = view(l1.id)
     assert l1.target_change is not None
     l5 = move_to(
         actor,
-        pin(actor, create(actor, placed(5, "F5-35-1-1"), "F5-45-1-1").order, rtg07),
+        pin(actor, create(actor, placed(5, "F5-35-1-1"), "F5-29-1-1").order, rtg07),
         RELEASED,
     )
     assert (l5.rtg_id, l5.rtg_pinned) == (rtg07.pk, True)
-    busy = move_to(actor, transfer(actor, 2, "F5-32-1-1", "F5-42-1-1"), IN_PROGRESS)
-    held = move_to(actor, transfer(actor, 3, "F5-33-1-1", "F5-43-1-1"), SUSPENDED)
+    busy = move_to(actor, transfer(actor, 2, "F5-32-1-1", "F5-26-1-1"), IN_PROGRESS)
+    held = move_to(actor, transfer(actor, 3, "F5-33-1-1", "F5-27-1-1"), SUSPENDED)
 
     ok(assign(admin, "RTG-08", ["F5", "F6"]))
 
@@ -398,7 +398,7 @@ def test_io_moving_a_block_moves_its_released_orders(
 def test_io_cross_block_transfer_follows_its_source_block(actor, admin, rtg07, rtg09):
     """Lệnh dời từ F5 sang F6 làm việc ở block nguồn F5: đổi RTG của F6 không đụng tới
     nó, đổi RTG của F5 thì tính lại."""
-    cross = transfer(actor, 6, "F5-36-1-1", "F6-46-1-1")
+    cross = transfer(actor, 6, "F5-36-1-1", "F6-30-1-1")
     assert cross.rtg_id == rtg07.pk
 
     ok(assign(admin, "RTG-09", ["F6"]))
@@ -414,7 +414,7 @@ def test_io_cross_block_transfer_follows_its_source_block(actor, admin, rtg07, r
 
 def test_io_block_without_rtg_leaves_orders_without_rtg(actor, admin, rtg07):
     """Bỏ F5 khỏi RTG-07, không ai nhận: L1 không còn RTG, hiện "Cần xử lý" `NO_RTG`."""
-    l1 = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    l1 = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
 
     ok(assign(admin, "RTG-07", []))
 
@@ -430,7 +430,7 @@ def test_io_block_given_to_a_maintenance_rtg_leaves_orders_without_rtg(
     rtg09,
 ):
     """F5 chuyển sang RTG-09 đang bảo trì: lệnh ở F5 không có RTG."""
-    l1 = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    l1 = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
     ok(set_status(admin, "RTG-09", "MAINTENANCE"))
 
     ok(assign(admin, "RTG-09", ["F5"]))
@@ -440,7 +440,7 @@ def test_io_block_given_to_a_maintenance_rtg_leaves_orders_without_rtg(
 
 def test_io_block_given_to_a_block_without_orders_changes_no_order(actor, admin, rtg07):
     """Gán F7 (không có lệnh) cho RTG-07: lệnh ở F5 giữ nguyên, không nhật ký lệnh."""
-    l1 = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    l1 = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
 
     ok(assign(admin, "RTG-07", ["F5", "F7"]))
 
@@ -456,7 +456,7 @@ def test_io_block_given_to_a_block_without_orders_changes_no_order(actor, admin,
 def test_io_same_status_is_409_and_changes_no_order(actor, admin, rtg07):
     """RTG-07 đang hoạt động, L1 ở F5 chưa có RTG (dữ liệu test): đổi trùng trạng thái
     thì 409 `INVALID_TRANSITION`, không lệnh nào đổi, không nhật ký."""
-    l1 = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    l1 = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
     WorkOrder.objects.filter(pk=l1.id).update(rtg=None)
     before = written()
 
@@ -467,7 +467,7 @@ def test_io_same_status_is_409_and_changes_no_order(actor, admin, rtg07):
 
 
 def test_io_maintenance_twice_is_409_and_changes_no_order(actor, admin, rtg07):
-    transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
     ok(set_status(admin, "RTG-07", "MAINTENANCE"))
     before = written()
 
@@ -479,7 +479,7 @@ def test_io_maintenance_twice_is_409_and_changes_no_order(actor, admin, rtg07):
 
 def test_io_refused_assignment_changes_no_order(actor, admin, rtg07, rtg08):
     """Gán block với `version` cũ: 409 `STALE_VERSION`, không lệnh nào đổi."""
-    transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
     before = written()
 
     refused(assign(admin, "RTG-08", ["F5"], version=99), ErrorCode.STALE_VERSION)
@@ -489,7 +489,7 @@ def test_io_refused_assignment_changes_no_order(actor, admin, rtg07, rtg08):
 
 
 def test_io_sts_status_change_recomputes_nothing(actor, admin, rtg07):
-    l1 = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    l1 = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
     create_equipment("QC15", "STS")
 
     ok(set_status(admin, "QC15", "MAINTENANCE"))
@@ -501,11 +501,11 @@ def test_io_sts_status_change_recomputes_nothing(actor, admin, rtg07):
 def test_io_order_cancelled_or_done_is_not_recomputed(actor, admin, rtg07):
     done = move_to(
         actor,
-        transfer(actor, 1, "F5-31-1-1", "F5-41-1-1"),
+        transfer(actor, 1, "F5-31-1-1", "F5-25-1-1"),
         IN_PROGRESS,
         OrderStatus.DONE,
     )
-    pending = transfer(actor, 2, "F5-32-1-1", "F5-42-1-1")
+    pending = transfer(actor, 2, "F5-32-1-1", "F5-26-1-1")
     cancelled = services.cancel_work_order(actor, pending.id, pending.version, "Hủy")
 
     ok(set_status(admin, "RTG-07", "MAINTENANCE"))
@@ -529,8 +529,8 @@ def _first(sql: list[str], *parts: str) -> int:
 def test_status_change_locks_orders_before_the_equipment(actor, admin, rtg07):
     """Advisory `(RTG_ASSIGNMENT, 0)`, rồi `SELECT … operations_workorder … ORDER BY id
     … FOR UPDATE`, rồi `SELECT … catalog_equipment … FOR UPDATE`."""
-    transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    transfer(actor, 2, "F5-32-1-1", "F5-42-1-1")
+    transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
+    transfer(actor, 2, "F5-32-1-1", "F5-26-1-1")
 
     with CaptureQueriesContext(connection) as queries:
         ok(set_status(admin, "RTG-07", "MAINTENANCE"))
@@ -545,7 +545,7 @@ def test_status_change_locks_orders_before_the_equipment(actor, admin, rtg07):
 
 
 def test_block_assignment_locks_orders_before_the_equipment(actor, admin, rtg07, rtg08):
-    transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
 
     with CaptureQueriesContext(connection) as queries:
         ok(assign(admin, "RTG-08", ["F5", "F6"]))
@@ -567,8 +567,8 @@ def test_order_appearing_after_the_first_pass_is_locked_and_recomputed(
 ):
     """Lệnh nhận RTG-07 sau lượt khóa một (như một lần phát hành vừa commit) được đọc
     lại sau khi ghi `catalog`, khóa NOWAIT và tính lại."""
-    early = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    late = transfer(actor, 2, "F6-31-1-1", "F6-41-1-1")
+    early = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
+    late = transfer(actor, 2, "F6-31-1-1", "F6-25-1-1")
     original = services._lock_recompute_orders  # noqa: SLF001
     first_pass: list[set[int]] = []
 
@@ -604,7 +604,7 @@ def test_order_appearing_after_the_first_pass_is_locked_and_recomputed(
 def test_order_started_before_the_lock_is_skipped(actor, admin, monkeypatch, rtg07):
     """Lệnh đọc được ở lượt một nhưng đã `IN_PROGRESS` khi khóa xong: hook lọc lại theo
     dữ liệu trong khóa, giữ RTG."""
-    l1 = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    l1 = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
     original = services._recompute_candidates  # noqa: SLF001
     calls: list[int] = []
 
@@ -636,8 +636,8 @@ def test_block_assignment_locks_orders_appearing_after_the_first_pass(
     """Gán block: lệnh ở F5 được phát hành cho RTG-07 sau lượt khóa một (như một lần
     phát hành vừa commit) được đọc lại sau khi ghi `catalog`, khóa NOWAIT và sang
     RTG-08."""
-    early = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    late = create(actor, placed(2, "F5-32-1-1"), "F5-42-1-1").order
+    early = transfer(actor, 1, "F5-31-1-1", "F5-25-1-1")
+    late = create(actor, placed(2, "F5-32-1-1"), "F5-26-1-1").order
     original = services._lock_recompute_orders  # noqa: SLF001
     first_pass: list[set[int]] = []
 

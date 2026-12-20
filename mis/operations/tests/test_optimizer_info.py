@@ -386,9 +386,9 @@ def test_reshuffle_chain_rejected_reads_per_step_and_for_the_served_order(
         key,
         claimed,
         moves=[
-            move(1, top, "F5-31-2-3", "F5-40-1-1"),
+            move(1, top, "F5-31-2-3", "F5-35-1-1"),
             # Lơ lửng (HC-2): ô bên dưới trống.
-            move(2, middle, "F5-31-2-2", "F5-40-3-2"),
+            move(2, middle, "F5-31-2-2", "F5-35-3-2"),
         ],
     ).status_code == HTTPStatus.OK
 

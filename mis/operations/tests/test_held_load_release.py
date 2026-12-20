@@ -131,11 +131,18 @@ def dispatcher() -> Actor:
 # ---------------------------------------------------------------------------
 
 
-def in_yard(serial: int, voyage: VesselVisit, **values: Any) -> Container:
-    """Hàng xuất GP của chuyến, VGM 20.000 kg, đặt ở F5 (mặc định chưa thông quan)."""
+def in_yard(
+    serial: int,
+    voyage: VesselVisit,
+    *,
+    bay: int | None = None,
+    **values: Any,
+) -> Container:
+    """Hàng xuất GP của chuyến, VGM 20.000 kg, đặt ở F5 (mặc định chưa thông quan), bay
+    `bay` (mặc định bằng `serial`)."""
     return placed(
         serial,
-        f"F5-{serial}-1-1",
+        f"F5-{bay or serial}-1-1",
         **{"vessel_visit": voyage, "customs_status": "NOT_CLEARED", **values},
     )
 
@@ -156,7 +163,7 @@ def approved_plan(
     """Kế hoạch xếp đã duyệt cho `boxes`. Thêm đầu file một container trong bãi đủ điều
     kiện xếp: lần duyệt phát hành được dòng đó nên kế hoạch sang `APPROVED`; các dòng
     của `boxes` bị giữ ở lại `PENDING_APPROVAL`."""
-    anchor = in_yard(40, voyage, customs_status="CLEARED")
+    anchor = in_yard(40, voyage, bay=21, customs_status="CLEARED")
     plan = make_plan(voyage, [], load=[anchor, *boxes])
     services.approve_vessel_plan(dispatcher, plan.code)
     plan.refresh_from_db()
@@ -205,14 +212,14 @@ def order_audit(order: WorkOrder) -> list[tuple[str, str]]:
 
 
 def yard_in_done(box: Container) -> WorkOrder:
-    """Lệnh hạ bãi (ô đích F5 trống, bay 60) tạo cạnh lệnh `LOAD` chưa phát hành,
+    """Lệnh hạ bãi (ô đích F5 trống, bay 9) tạo cạnh lệnh `LOAD` chưa phát hành,
     phát hành, bắt đầu, hoàn thành qua lõi cabin thật; trả lệnh hạ bãi."""
     order = services.create_order(
         SYSTEM,
         OrderKind.YARD_IN,
         box.pk,
         OrderOrigin.GATE,
-        S("F5-60-1-1"),
+        S("F5-9-1-1"),
         TargetSource.MANUAL,
     ).order
     order = move_to(SYSTEM, order, RELEASED)
@@ -548,12 +555,12 @@ def test_yard_in_completion_suspends_a_reservation_above_the_new_load(
         OrderKind.YARD_IN,
         box.pk,
         OrderOrigin.GATE,
-        S("F5-60-1-1"),
+        S("F5-9-1-1"),
         TargetSource.MANUAL,
     ).order
     yard_in = move_to(SYSTEM, yard_in, RELEASED)
-    other = placed(32, "F5-61-1-1")
-    above = move_to(dispatcher, create(dispatcher, other, "F5-60-1-2").order, RELEASED)
+    other = placed(32, "F5-10-1-1")
+    above = move_to(dispatcher, create(dispatcher, other, "F5-9-1-2").order, RELEASED)
 
     complete(start(yard_in))
 
@@ -733,10 +740,15 @@ def yard_out_of(box: Container) -> WorkOrder:
     return WorkOrder.objects.get(container=box, kind="YARD_OUT")
 
 
-def held_yard_out(dispatcher: Actor, serial: int) -> tuple[Container, WorkOrder]:
-    """Lệnh `YARD_OUT` của Điều độ cho container chưa thông quan ở F5 kèm cảnh báo sai
-    seal đang mở; lần kiểm phát hành của Điều độ bị giữ (`HELD`: hải quan, cảnh báo)."""
-    box = placed(serial, f"F5-{serial}-1-1", customs_status="NOT_CLEARED")
+def held_yard_out(
+    dispatcher: Actor,
+    serial: int,
+    bay: int,
+) -> tuple[Container, WorkOrder]:
+    """Lệnh `YARD_OUT` của Điều độ cho container chưa thông quan ở F5, bay `bay`, kèm
+    cảnh báo sai seal đang mở; lần kiểm phát hành của Điều độ bị giữ (`HELD`: hải quan,
+    cảnh báo)."""
+    box = placed(serial, f"F5-{bay}-1-1", customs_status="NOT_CLEARED")
     box.alerts.create(kind="SEAL_MISMATCH", detail="Lệch seal.", data={})
     created = create(dispatcher, box, None, OrderKind.YARD_OUT).order
     assert not services.release_order(dispatcher, created.id, created.version).released
@@ -752,7 +764,7 @@ def test_io_a_held_yard_out_that_stays_held_only_records_a_changed_reason(
 ):
     """STILL_HELD: thông quan nhưng còn cảnh báo mở: không phát hành, lý do giữ ghi lại
     một lần (nhật ký `SYSTEM`); quét lặp không ghi gì."""
-    box, order = held_yard_out(dispatcher, 41)
+    box, order = held_yard_out(dispatcher, 41, 31)
     version = order.version
 
     clear_customs(dispatcher, box)
@@ -776,7 +788,7 @@ def test_io_the_sweep_catches_up_on_a_held_yard_out(rtg, dispatcher):
     """SWEEP_CATCHES_UP: container đã đủ điều kiện giao mà không qua phản ứng (vd. lần
     đổi dữ kiện bỏ qua vì dòng lệnh bận): quét phát hành lệnh `YARD_OUT`; lần quét sau
     không ghi gì."""
-    box, order = held_yard_out(dispatcher, 42)
+    box, order = held_yard_out(dispatcher, 42, 32)
     Container.objects.filter(pk=box.pk).update(customs_status="CLEARED")
     box.alerts.all().delete()
 
@@ -802,8 +814,8 @@ def test_customs_clearance_on_a_buried_held_yard_out_requests_a_reshuffle(
 ):
     """Hết `HELD` mà container bị đè thật: lý do sang `BURIED` (nhật ký `SYSTEM`), yêu
     cầu chuỗi đảo chuyển, lệnh chưa phát hành."""
-    box = placed(44, "F5-44-1-1", customs_status="NOT_CLEARED")
-    top = placed(45, "F5-44-1-2")
+    box = placed(44, "F5-6-1-1", customs_status="NOT_CLEARED")
+    top = placed(45, "F5-6-1-2")
     created = create(dispatcher, box, None, OrderKind.YARD_OUT).order
     assert not services.release_order(dispatcher, created.id, created.version).released
     order = yard_out_of(box)
@@ -837,14 +849,14 @@ def test_io_a_yard_out_without_a_held_reason_is_never_auto_released(
     """NON_HELD_YARD_OUT: lệnh `YARD_OUT` `PLANNING` lý do rỗng (chờ Điều độ phát hành)
     hay `BURIED` không phải ứng viên: thông quan rồi quét vẫn không phát hành, không
     ghi gì, không vào danh sách quét."""
-    box = placed(43, "F5-43-1-1", customs_status="NOT_CLEARED")
+    box = placed(43, "F5-5-1-1", customs_status="NOT_CLEARED")
     create(dispatcher, box, None, OrderKind.YARD_OUT)
     order = yard_out_of(box)
     assert (order.status, order.blocked_reason) == ("PLANNING", {})
     if buried:
         reason = Reason(
             code=ReasonCode.BURIED,
-            params={"above": ["F5-43-1-2"]},
+            params={"above": ["F5-5-1-2"]},
             root=order.pk,
         ).to_json()
         WorkOrder.objects.filter(pk=order.pk).update(blocked_reason=reason)

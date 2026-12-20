@@ -1289,8 +1289,8 @@ def test_queue_order_of_old_orders_follows_the_new_cutoff(actor, settings):
         **schedule_with_cutoff(NOW + timedelta(hours=4)),
     )
     loads = {}
-    for serial, visit in ((41, early), (42, late)):
-        box = in_yard(serial, visit, customs_status="CLEARED")
+    for serial, bay, visit in ((41, 11, early), (42, 12, late)):
+        box = in_yard(serial, visit, bay=bay, customs_status="CLEARED")
         plan = make_plan(visit, [], load=[box])
         services.approve_vessel_plan(actor, plan.code)
         loads[visit.pk] = WorkOrder.objects.get(vessel_plan=plan).code

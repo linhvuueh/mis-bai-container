@@ -3,7 +3,7 @@ lệnh lấy một container còn bị đè, áp dụng job thành các lệnh `
 `depends_on`, hoàn thành ở cabin, hàng đợi và trường cabin `reshuffle` / `reshuffled`.
 
 Phủ mọi dòng của bảng I/O trong spec (trừ "Dời container bị đè", ở
-`test_transfer_api.py`). Block F5, F6 xuất, 6 row x 75 bay x 4 tier, giới hạn tier 4;
+`test_transfer_api.py`). Block F5, F6 xuất, 6 row x 38 bay x 4 tier, giới hạn tier 4;
 RTG-07 phụ trách F5.
 """
 
@@ -423,15 +423,15 @@ def test_io_mip_chain_is_written_with_source_suggestion(actor, rtg):
     order = buried_transfer(actor)
     _bottom, middle, top = _stack_containers(order)
     job = job_of(order)
-    succeed(job, {top.pk: "F5-40-1-1", middle.pk: "F5-40-1-2"})
+    succeed(job, {top.pk: "F5-15-1-1", middle.pk: "F5-15-1-2"})
 
     result = apply(order, job)
 
     assert result.outcome is services.ApplyOutcome.CHAIN_CREATED
     first, second = chain(order)
     assert [(step.container_id, step.target) for step in (first, second)] == [
-        (top.pk, S("F5-40-1-1")),
-        (middle.pk, S("F5-40-1-2")),
+        (top.pk, S("F5-15-1-1")),
+        (middle.pk, S("F5-15-1-2")),
     ]
     for step in (first, second):
         assert step.target_source.value == "SUGGESTION"
@@ -455,7 +455,7 @@ def test_io_mip_chain_with_one_violating_step_falls_back(actor, rtg):
     order = buried_transfer(actor)
     _bottom, middle, top = _stack_containers(order)
     job = job_of(order)
-    succeed(job, {top.pk: "F5-40-1-1", middle.pk: "F5-40-3-2"})
+    succeed(job, {top.pk: "F5-15-1-1", middle.pk: "F5-15-3-2"})
 
     result = apply(order, job)
 
@@ -468,14 +468,14 @@ def test_io_mip_chain_with_one_violating_step_falls_back(actor, rtg):
     assert {step.target_source.value for step in (first, second)} == {"FALLBACK"}
     applied = assert_applied(job, "CHAIN_CREATED", FALLBACK_ACTION)
     assert applied["fallback_reason"] == "MIP_REJECTED"
-    assert reserved_at("F5-40-1-1") is None
+    assert reserved_at("F5-15-1-1") is None
 
 
 def test_io_mip_chain_missing_a_suggestion_falls_back(actor, rtg):
     order = buried_transfer(actor)
     _bottom, _middle, top = _stack_containers(order)
     job = job_of(order)
-    succeed(job, {top.pk: "F5-40-1-1"})
+    succeed(job, {top.pk: "F5-15-1-1"})
 
     apply(order, job)
 
@@ -702,7 +702,7 @@ def test_io_cabin_shows_the_position_in_the_chain(actor, rtg):
 def test_io_queue_puts_the_two_reshuffles_right_before_the_served_order(actor, rtg):
     other = move_to(
         actor,
-        create(actor, placed(90, "F5-60-1-1"), "F6-30-1-1").order,
+        create(actor, placed(90, "F5-35-1-1"), "F6-30-1-1").order,
         RELEASED,
     )
     order, (first, second) = chained(actor)

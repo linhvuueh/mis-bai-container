@@ -141,7 +141,7 @@ function defaultKind(code: string): Pick<BlockJson, 'direction' | 'special_zone'
   return { direction: number === 11 ? 'EXPORT' : 'IMPORT', special_zone: 'REEFER', reefer_plugs: 150 }
 }
 
-/** 24 block như cấu hình mặc định (6 row × 75 bay × 4 tier), cùng dạng BlockOut. */
+/** 24 block giả 6 row × 75 bay × 4 tier (bố cục trước 19/12/2026, không đọc cấu hình mặc định), cùng dạng BlockOut. */
 function defaultBlocks(patch: Partial<Record<string, Partial<BlockJson>>> = {}): BlockJson[] {
   return CODES.map((code) => ({
     code,

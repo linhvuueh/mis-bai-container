@@ -275,9 +275,10 @@ def default_blocks() -> list[layout_rules.DefaultBlock]:
     vị trí.
 
     Nội dung file và nguồn:
-    - 24 block F1-F12, H1-H12, mỗi block 6 row x 75 bay x 4 tier (43.200 ô cả bãi):
-      PRD FR-02 ("cấu hình mặc định 24 block F1-F12, H1-H12, kích thước 6 x 75 x 4")
-      và mục "Bãi" của bối cảnh Epic 2. Giới hạn tier 4 (bằng số tier).
+    - 24 block F1-F12, H1-H12, mỗi block 6 row x 38 bay x 4 tier (21.888 ô cả bãi):
+      PRD FR-02 ("cấu hình mặc định 24 block F1-F12, H1-H12, kích thước 6 x 38 x 4")
+      và mục "Bãi" của bối cảnh Epic 2. Giới hạn tier 4 (bằng số tier). 38 bay khớp
+      38 vị trí 20 ft mỗi block của TCTT và mô hình Unity (trước 19/12/2026 là 75 bay).
     - Hướng hàng và khu đặc biệt: bảng mặc định của Epic 2 `[GIẢ ĐỊNH, sửa được ở
       D9]`: F1-F6, H1-H6 Xuất; F7-F9, H7-H9 Nhập; F11-F12 Rỗng; F10 Xuất + DG; H10
       Nhập + DG; H11 Xuất + Reefer; H12 Nhập + Reefer (PRD FR-02: khu reefer mặc định

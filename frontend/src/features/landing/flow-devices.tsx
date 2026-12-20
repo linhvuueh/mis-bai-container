@@ -344,8 +344,8 @@ function GateRow({ label, value, mono, tick }: { label: string; value: string; m
 
 const STACKS: readonly Stack[] = buildStacks()
 
-/** Ô của dải: 10 × 20 đơn vị SVG (viewBox 750 × 120). */
-const CW = 10
+/** Ô của dải: 20 × 20 đơn vị SVG (38 bay × 6 row: viewBox 760 × 120). */
+const CW = 20
 const CH = 20
 
 const OK_FILL = 'color-mix(in srgb, var(--c-status-success) 14%, var(--c-panel))'
@@ -477,7 +477,7 @@ export function SweepDevice({ className, on, mode }: DeviceProps & { mode: Sweep
             <span data-sweep-unit>{t(`scene3.device.units.${unit}`)}</span>
           </span>
         </div>
-        <svg ref={strip} data-sweep-strip viewBox="0 0 750 120" className="block h-auto w-full">
+        <svg ref={strip} data-sweep-strip viewBox={`0 0 ${BAYS * CW} ${ROWS * CH}`} className="block h-auto w-full">
           <defs>
             <pattern id={hatchId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
               <rect width="6" height="6" fill="#ececea" />

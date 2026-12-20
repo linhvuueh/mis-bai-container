@@ -82,13 +82,13 @@ def test_structure_of_moves():
         "seq": 1,
         "container_number": A,
         "from_slot": "F5-31-2-3",
-        "to_slot": "F5-40-1-1",
+        "to_slot": "F5-35-1-1",
     }
     other = {
         "seq": 2,
         "container_number": B,
         "from_slot": "F5-31-2-2",
-        "to_slot": "F5-40-1-2",
+        "to_slot": "F5-35-1-2",
     }
     assert errors({"moves": [good, other]}) == {}
     # Phải dời đủ mọi container phía trên.
@@ -167,7 +167,7 @@ def test_placement_without_facts_is_rejected_as_unknown():
 def test_chain_whose_retrieve_container_is_gone_is_rejected_whole():
     evaluation = result.evaluate_moves(
         stack_yard(),
-        moves((1, A, "F5-31-2-3", "F5-40-1-1"), (2, B, "F5-31-2-2", "F5-40-1-2")),
+        moves((1, A, "F5-31-2-3", "F5-35-1-1"), (2, B, "F5-31-2-2", "F5-35-1-2")),
         container_ids=IDS,
         retrieve_slot=None,
         max_vgm_kg=MAX_VGM_KG,
@@ -201,7 +201,7 @@ def moves(*steps):
 def test_chain_is_evaluated_in_seq_order():
     evaluation = result.evaluate_moves(
         stack_yard(),
-        moves((2, B, "F5-31-2-2", "F5-40-1-2"), (1, A, "F5-31-2-3", "F5-40-1-1")),
+        moves((2, B, "F5-31-2-2", "F5-35-1-2"), (1, A, "F5-31-2-3", "F5-35-1-1")),
         container_ids=IDS,
         retrieve_slot=S("F5-31-2-1"),
         max_vgm_kg=MAX_VGM_KG,
@@ -217,7 +217,7 @@ def test_chain_is_evaluated_in_seq_order():
 def test_one_violating_step_rejects_the_whole_chain():
     evaluation = result.evaluate_moves(
         stack_yard(),
-        moves((1, A, "F5-31-2-3", "F5-40-1-1"), (2, B, "F5-31-2-2", "F5-40-3-2")),
+        moves((1, A, "F5-31-2-3", "F5-35-1-1"), (2, B, "F5-31-2-2", "F5-35-3-2")),
         container_ids=IDS,
         retrieve_slot=S("F5-31-2-1"),
         max_vgm_kg=MAX_VGM_KG,
@@ -232,7 +232,7 @@ def test_one_violating_step_rejects_the_whole_chain():
 
 def test_chain_rules_outside_the_kernel():
     retrieve = S("F5-31-2-1")
-    assert result.chain_target_problem(S("F5-40-1-1"), retrieve_slot=retrieve) is None
+    assert result.chain_target_problem(S("F5-35-1-1"), retrieve_slot=retrieve) is None
     assert (
         result.chain_target_problem(S("F5-31-2-4"), retrieve_slot=retrieve).code
         == result.MOVE_INTO_RETRIEVE_STACK
@@ -247,7 +247,7 @@ def test_chain_rules_outside_the_kernel():
     )
     evaluation = result.evaluate_moves(
         stack_yard(),
-        moves((1, A, "F5-31-2-2", "F5-40-1-1")),
+        moves((1, A, "F5-31-2-2", "F5-35-1-1")),
         container_ids=IDS,
         retrieve_slot=retrieve,
         max_vgm_kg=MAX_VGM_KG,

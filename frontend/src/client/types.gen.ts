@@ -1047,7 +1047,7 @@ export type BlockOverviewOut = {
     /**
      * Capacity
      *
-     * Số ô dùng được: rows x bays x tier_limit (vd. 6 x 75 x 4 = 1800).
+     * Số ô dùng được: rows x bays x tier_limit (vd. 6 x 38 x 4 = 912).
      */
     capacity: number;
     /**

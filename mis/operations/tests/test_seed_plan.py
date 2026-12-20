@@ -456,3 +456,27 @@ def test_build_plan_raises_when_replay_finds_a_violation(monkeypatch):
 
     with pytest.raises(ValueError, match="vi phạm HC ở bước 3: Vi phạm HC-2: giả lập"):
         seed_plan.build_plan(42, NOW, 0.01)
+
+
+# ---------------------------------------------------------------------------
+# Bố cục mặc định 6 x 38 x 4 (spec 38 bay, 19/12/2026).
+# ---------------------------------------------------------------------------
+
+DEFAULT_BAYS = 38
+
+
+def test_every_planned_slot_fits_the_38_bay_layout(plan, final):
+    bays = {block.code: block.layout.bays for block in seed_plan.default_blocks()}
+    assert bays == dict.fromkeys(BLOCK_CODES, DEFAULT_BAYS)
+    slots = [step.slot for step in plan.steps if isinstance(step, PlaceVisit)]
+    slots += [step.target for step in plan.steps if isinstance(step, MoveVisit)]
+
+    assert slots
+    assert max(slot.bay for slot in slots) <= DEFAULT_BAYS
+    assert max(slot.bay for slot in final.claims) <= DEFAULT_BAYS
+
+
+@pytest.mark.parametrize("scale", [1.4, 2.0])
+def test_scale_beyond_the_38_bay_capacity_is_refused(scale):
+    with pytest.raises(ValueError, match="không đủ bay cho"):
+        seed_plan.build_plan(42, NOW, scale)

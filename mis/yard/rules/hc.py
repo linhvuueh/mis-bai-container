@@ -708,7 +708,7 @@ class LayoutFit:
     """Kết quả `layout_violations`.
 
     - `outside`: câu 409 INVALID_TRANSITION khi có claim nằm ngoài số row hay bay mới
-      (vd. "Block F5 còn container ở bay 61–75, không thu nhỏ còn 60 bay được."), None
+      (vd. "Block F5 còn container ở bay 31–38, không thu nhỏ còn 30 bay được."), None
       khi mọi claim còn nằm trong block.
     - `violations`: vi phạm HC-3, HC-4, HC-5, HC-6 của claim đang có theo bố cục mới,
       sắp theo số HC, mỗi mã tối đa một mục.
@@ -760,7 +760,7 @@ def _slot_order(claim: Claim) -> tuple[int, int, int]:
 
 
 def _listed_slots(claims: list[Claim]) -> str:
-    """Ô được nêu: `ô F1-70-1-1` hoặc `các ô F1-70-1-1, F1-71-1-1 và 3 ô khác`."""
+    """Ô được nêu: `ô F1-30-1-1` hoặc `các ô F1-30-1-1, F1-31-1-1 và 3 ô khác`."""
     shown = ", ".join(str(claim.slot) for claim in claims[:LISTED_SLOTS])
     if len(claims) == 1:
         return f"ô {shown}"

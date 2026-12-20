@@ -9,7 +9,7 @@ bộ lọc, từ các con số đếm sẵn (Python thuần).
 - `zone_fills`: tổng khu F và H (luôn đủ hai khu, kể cả khi chưa có block).
 - `normalize_filters`: bộ lọc tàu/POD/loại hàng đã chuẩn hóa mà máy chủ áp dụng.
 
-Sức chứa là số ô dùng được: row x bay x giới hạn tier (vd. 6 x 75 x 4 = 1.800 ô).
+Sức chứa là số ô dùng được: row x bay x giới hạn tier (vd. 6 x 38 x 4 = 912 ô).
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ _TENTHS = 10
 def fill_percent(part: int, whole: int) -> float:
     """`part / whole x 100`, làm tròn xuống một chữ số thập phân, không quá 100.
 
-    Tính bằng số nguyên (không sai số dấu phẩy động): 1/1800 là 0.0, 252/1800 là 14.0,
+    Tính bằng số nguyên (không sai số dấu phẩy động): 6/912 là 0.6, 128/912 là 14.0,
     21/24 là 87.5. `whole` không dương thì 0.0.
     """
     if whole <= 0 or part <= 0:

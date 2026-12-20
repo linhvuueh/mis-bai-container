@@ -207,7 +207,7 @@ def test_io_slot_above_the_source_is_hc2(admin):
 
 
 def test_io_resting_on_a_suspended_order_is_not_eligible(admin, actor):
-    below = create(actor, placed(1, "F5-40-1-1"), "F6-12-1-1").order
+    below = create(actor, placed(1, "F5-34-1-1"), "F6-12-1-1").order
     below = move_to(actor, below, RELEASED)
     moving = placed(2, "F5-31-2-1")
 
@@ -235,7 +235,7 @@ def test_io_resting_on_a_suspended_order_is_not_eligible(admin, actor):
         ("X9", 12, "block"),
         ("", 12, "block"),
         ("  ", 12, "block"),
-        ("F6", 76, "bay"),
+        ("F6", 39, "bay"),
         ("F6", 0, "bay"),
         ("F6", "a", "bay"),
     ],
@@ -295,7 +295,7 @@ def test_check_one_slot_is_the_same_as_its_cell_of_the_bay(admin):
         ("F6-12", "Mã ô phải có dạng block-bay-row-tier, ví dụ F5-31-2-3."),
         ("F6-012-1-1", "Mã ô phải có dạng block-bay-row-tier, ví dụ F5-31-2-3."),
         ("X9-1-1-1", "Block X9 không có trong bãi."),
-        ("F6-76-1-1", "Ô F6-76-1-1 nằm ngoài block F6 (block có 75 bay, 6 row)."),
+        ("F6-39-1-1", "Ô F6-39-1-1 nằm ngoài block F6 (block có 38 bay, 6 row)."),
         ("F6-12-1-5", "Ô F6-12-1-5 nằm ngoài block F6 (block có 4 tier)."),
     ],
 )
@@ -383,7 +383,7 @@ def test_create_without_an_rtg_for_the_source_block(admin):
 
 
 def test_io_slot_just_taken_is_slot_taken_and_writes_nothing(admin, actor):
-    holder = create(actor, placed(1, "F5-40-1-1"), "F6-12-3-1").order
+    holder = create(actor, placed(1, "F5-34-1-1"), "F6-12-3-1").order
     move_to(actor, holder, RELEASED)
     moving = placed(2, "F5-31-2-1")
     before = written()
@@ -478,7 +478,7 @@ def test_resting_on_a_suspended_order_is_order_blocked_and_writes_nothing(
     admin,
     actor,
 ):
-    below = create(actor, placed(1, "F5-40-1-1"), "F6-12-1-1").order
+    below = create(actor, placed(1, "F5-34-1-1"), "F6-12-1-1").order
     below = move_to(actor, below, RELEASED)
     suspend([below.id], HELD_REASON)
     moving = placed(2, "F5-31-2-1")
@@ -496,9 +496,9 @@ def test_resting_on_a_suspended_order_is_order_blocked_and_writes_nothing(
 def test_resting_on_an_order_blocked_by_cascade_names_the_root(admin, actor):
     """Ô dưới giữ chỗ cho lệnh PENDING_APPROVAL bị chặn CASCADE từ lệnh R đang tạm
     dừng: bộ chọn ô và lúc ghi cùng nêu mã R."""
-    root = create(actor, placed(1, "F5-40-1-1"), "F6-12-1-1").order
+    root = create(actor, placed(1, "F5-34-1-1"), "F6-12-1-1").order
     root = move_to(actor, root, RELEASED)
-    pending = create(actor, placed(2, "F5-41-1-1"), "F6-12-1-2").order
+    pending = create(actor, placed(2, "F5-35-1-1"), "F6-12-1-2").order
     pending = move_to(actor, pending, OrderStatus.PENDING_APPROVAL)
     suspend([root.id], HELD_REASON)
     blocked = WorkOrder.objects.get(pk=pending.id)
@@ -559,8 +559,8 @@ def test_container_outside_the_yard_or_missing(admin):
     [
         ("F6-12", "Mã ô phải có dạng block-bay-row-tier, ví dụ F5-31-2-3."),
         ("X9-1-1-1", "Block X9 không có trong bãi."),
-        ("F6-76-1-1", "Ô F6-76-1-1 nằm ngoài block F6 (block có 75 bay, 6 row)."),
-        ("F6-12-7-1", "Ô F6-12-7-1 nằm ngoài block F6 (block có 75 bay, 6 row)."),
+        ("F6-39-1-1", "Ô F6-39-1-1 nằm ngoài block F6 (block có 38 bay, 6 row)."),
+        ("F6-12-7-1", "Ô F6-12-7-1 nằm ngoài block F6 (block có 38 bay, 6 row)."),
         # Tier vượt số tier của block: 422 như bộ chọn ô, không phải 409 HC-3.
         ("F6-12-1-5", "Ô F6-12-1-5 nằm ngoài block F6 (block có 4 tier)."),
     ],
@@ -628,9 +628,9 @@ def test_every_slot_judged_eligible_is_accepted_at_write_time(actor):
     moving = placed(1, "F5-31-2-1")
     placed(2, "F5-31-1-1")
     placed(3, "F5-31-1-2")
-    running = create(actor, placed(4, "F5-40-1-1"), "F5-31-3-1").order
+    running = create(actor, placed(4, "F5-34-1-1"), "F5-31-3-1").order
     move_to(actor, running, RELEASED)
-    paused = create(actor, placed(5, "F5-41-1-1"), "F5-31-4-1").order
+    paused = create(actor, placed(5, "F5-35-1-1"), "F5-31-4-1").order
     paused = move_to(actor, paused, RELEASED)
     suspend([paused.id], HELD_REASON)
     placed(6, "F6-12-1-1")

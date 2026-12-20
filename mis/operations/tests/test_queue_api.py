@@ -164,12 +164,12 @@ def three(actor, rtgs) -> dict[str, Any]:
     )
     done = move_to(
         actor,
-        create(actor, placed(4, "F5-40-1-1"), "F5-42-1-1").order,
+        create(actor, placed(4, "F5-7-1-1"), "F5-9-1-1").order,
         RELEASED,
         OrderStatus.IN_PROGRESS,
         OrderStatus.DONE,
     )
-    to_cancel = transfer(actor, 5, "F5-44-1-1", "F5-46-1-1", vn(29, 7))
+    to_cancel = transfer(actor, 5, "F5-11-1-1", "F5-13-1-1", vn(29, 7))
     cancelled = services.cancel_order(
         actor,
         to_cancel.id,
@@ -325,8 +325,8 @@ def test_held_order_shows_held_reasons(admin, actor, rtgs):
 
 def test_reshuffle_goes_before_the_order_it_serves(admin, actor, rtgs):
     served = transfer(actor, 1, "F5-31-1-1", "F5-33-1-1", vn(29, 9))
-    other = transfer(actor, 2, "F5-50-1-1", "F5-52-1-1", vn(29, 8))
-    reshuffle = create(actor, placed(3, "F5-60-1-1"), "F5-62-1-1", OrderKind.RESHUFFLE)
+    other = transfer(actor, 2, "F5-17-1-1", "F5-19-1-1", vn(29, 8))
+    reshuffle = create(actor, placed(3, "F5-27-1-1"), "F5-29-1-1", OrderKind.RESHUFFLE)
     WorkOrder.objects.filter(pk=reshuffle.order.id).update(
         serves_id=served.id,
         created_at=vn(29, 9, 30),
@@ -399,7 +399,7 @@ def test_gate_order_with_a_gated_in_truck_ranks_before_an_older_transfer(
         OrderKind.YARD_IN,
         box.pk,
         OrderOrigin.GATE,
-        S("F5-41-1-1"),
+        S("F5-8-1-1"),
         TargetSource.MANUAL,
     ).order
     assert services.release_order(SYSTEM, gate.id, gate.version).released
@@ -421,10 +421,10 @@ def test_reshuffle_keeps_its_group_when_the_served_order_is_filtered_out(
 ):
     # Lệnh được phục vụ thuộc RTG-03 (F4), lệnh đảo chuyển thuộc RTG-07 (F5).
     served = transfer(actor, 1, "F4-31-1-1", "F4-33-1-1", vn(29, 9))
-    other = transfer(actor, 2, "F5-50-1-1", "F5-52-1-1", vn(29, 8))
+    other = transfer(actor, 2, "F5-17-1-1", "F5-19-1-1", vn(29, 8))
     reshuffle = move_to(
         actor,
-        create(actor, placed(3, "F5-60-1-1"), "F5-62-1-1", OrderKind.RESHUFFLE).order,
+        create(actor, placed(3, "F5-27-1-1"), "F5-29-1-1", OrderKind.RESHUFFLE).order,
         RELEASED,
     )
     WorkOrder.objects.filter(pk=reshuffle.id).update(

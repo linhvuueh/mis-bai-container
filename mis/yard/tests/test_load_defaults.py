@@ -95,7 +95,7 @@ def test_load_creates_the_24_default_blocks(admin):
     for item in body["items"]:
         assert (item["rows"], item["bays"], item["tiers"], item["tier_limit"]) == (
             6,
-            75,
+            38,
             4,
             4,
         )
@@ -135,7 +135,7 @@ def test_load_writes_one_block_create_per_block_by_the_caller(admin, dispatcher)
 
 def test_load_then_get_matches_the_acceptance_criteria(admin):
     """Tiêu chí chấp nhận: 24 block, H11/H12 khu Reefer 150 ổ, F10/H10 khu DG, tổng
-    số ô 43.200."""
+    số ô 21.888."""
     load(admin)
 
     manager = Client()
@@ -149,7 +149,7 @@ def test_load_then_get_matches_the_acceptance_criteria(admin):
             150,
         )
     assert items["F10"]["special_zone"] == items["H10"]["special_zone"] == "DG"
-    assert sum(i["rows"] * i["bays"] * i["tiers"] for i in items.values()) == 43_200  # noqa: PLR2004
+    assert sum(i["rows"] * i["bays"] * i["tiers"] for i in items.values()) == 21_888  # noqa: PLR2004
     reefer_blocks = {code for code, i in items.items() if i["reefer_plugs"]}
     assert reefer_blocks == {"H11", "H12"}
 

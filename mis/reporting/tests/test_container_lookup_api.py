@@ -800,7 +800,7 @@ def test_query_count_does_not_depend_on_visit_or_event_count(
             cause=EventCause.SEED,
         ),
     )
-    for bay in range(40, 46):
+    for bay in range(32, 38):
         run(
             lambda bay=bay: yard_services.move(
                 SYSTEM,

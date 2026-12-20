@@ -81,7 +81,7 @@ def test_payload_of_a_single_job():
                 {
                     "code": "H11",
                     "rows": 6,
-                    "bays": 75,
+                    "bays": 38,
                     "tiers": 4,
                     "tier_limit": 4,
                     "zone": "EXPORT",

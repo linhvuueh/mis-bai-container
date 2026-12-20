@@ -67,7 +67,7 @@ def test_each_item_has_the_layout_fields_and_an_unlocked_code():
     assert items["H11"] == {
         "code": "H11",
         "rows": 6,
-        "bays": 75,
+        "bays": 38,
         "tiers": 4,
         "tier_limit": 4,
         "direction": "EXPORT",

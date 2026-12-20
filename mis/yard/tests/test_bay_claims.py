@@ -47,16 +47,16 @@ def test_counts_occupied_and_reserved_per_bay_of_one_block(blocks):
     claim("F5-31-1-2")
     claim("F5-31-2-1", "RESERVED")
     claim("F5-2-1-1", "RESERVED", seq=2, holder_order_id=9)
-    claim("F5-75-6-1")
+    claim("F5-38-6-1")
     # Block khác: không tính.
     claim("F6-31-1-1")
 
     assert services.bay_counts(blocks["F5"]) == {
         2: BayCount(occupied=0, reserved=1),
         31: BayCount(occupied=2, reserved=1),
-        75: BayCount(occupied=1, reserved=0),
+        38: BayCount(occupied=1, reserved=0),
     }
-    assert list(services.bay_counts(blocks["F5"])) == [2, 31, 75]
+    assert list(services.bay_counts(blocks["F5"])) == [2, 31, 38]
 
 
 def test_bay_claims_sorted_by_row_then_tier(blocks):

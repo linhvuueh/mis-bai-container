@@ -103,10 +103,10 @@ def ack(
 
 @pytest.fixture
 def changed(actor, admin, operator, rtgs) -> WorkOrderView:
-    """Lệnh đang làm của RTG-07, ô đích vừa đổi F5-41-1-1 → F5-45-1-1 (chưa xem)."""
-    order = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    """Lệnh đang làm của RTG-07, ô đích vừa đổi F5-24-1-1 → F5-28-1-1 (chưa xem)."""
+    order = transfer(actor, 1, "F5-31-1-1", "F5-24-1-1")
     ok(post(operator, f"/api/work-orders/{order.id}/start", guard(order)))
-    ok(retarget(admin, view(order.id), "F5-45-1-1"))
+    ok(retarget(admin, view(order.id), "F5-28-1-1"))
     return view(order.id)
 
 
@@ -139,11 +139,11 @@ def test_io_ack_clears_the_change_then_complete_passes(operator, changed):
     key = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
     cabin = ok(operator.get("/api/cabin/orders"))
     assert cabin["current"]["target_change"] == {
-        "from": "F5-41-1-1",
+        "from": "F5-24-1-1",
         "by": "Misu",
         "at": cabin["current"]["target_change"]["at"],
     }
-    assert cabin["current"]["target"]["code"] == "F5-45-1-1"
+    assert cabin["current"]["target"]["code"] == "F5-28-1-1"
 
     body = ok(ack(operator, changed, key=key))
 
@@ -154,7 +154,7 @@ def test_io_ack_clears_the_change_then_complete_passes(operator, changed):
         object_id=changed.id,
         action="WORK_ORDER_TARGET_ACK",
     )
-    assert entry.before["target_change"]["from"] == "F5-41-1-1"
+    assert entry.before["target_change"]["from"] == "F5-24-1-1"
     assert entry.after["target_change"] is None
     assert ok(operator.get("/api/cabin/orders"))["current"]["target_change"] is None
     # Gửi lại cùng key: đúng phản hồi lần đầu, không ghi lần hai.
@@ -168,11 +168,11 @@ def test_io_ack_clears_the_change_then_complete_passes(operator, changed):
 
     assert done["outcome"] == "DONE"
     assert OperationEvent.objects.filter(order_id=changed.id).count() == 1
-    assert reserved_at("F5-45-1-1") is None
+    assert reserved_at("F5-28-1-1") is None
 
 
 def test_io_stale_target_version_is_409_target_changed(admin, operator, changed):
-    ok(retarget(admin, changed, "F5-47-1-1"))
+    ok(retarget(admin, changed, "F5-30-1-1"))
     before = written()
 
     refused(ack(operator, changed), ErrorCode.TARGET_CHANGED)
@@ -180,13 +180,13 @@ def test_io_stale_target_version_is_409_target_changed(admin, operator, changed)
     assert written() == before
     # `from` vẫn là ô Lái RTG đã biết; xem với `target_version` mới thì được.
     again = view(changed.id)
-    assert again.target_change.from_slot == "F5-41-1-1"
+    assert again.target_change.from_slot == "F5-24-1-1"
     ok(ack(operator, again))
     assert view(changed.id).target_change is None
 
 
 def test_ack_without_a_change_is_200_and_writes_nothing(actor, operator, rtgs):
-    order = transfer(actor, 2, "F5-32-1-1", "F5-42-1-1")
+    order = transfer(actor, 2, "F5-32-1-1", "F5-25-1-1")
     before = written()
 
     body = ok(ack(operator, order))
@@ -199,9 +199,9 @@ def test_starter_acks_after_the_shift_changed(admin, actor, rtgs):
     """Như "Hoàn thành": người đã bấm Bắt đầu vẫn bấm "Đã xem" được khi hết phân
     công."""
     client, user = operator_on(rtgs["RTG-07"])
-    order = transfer(actor, 3, "F5-33-1-1", "F5-43-1-1")
+    order = transfer(actor, 3, "F5-33-1-1", "F5-26-1-1")
     ok(post(client, f"/api/work-orders/{order.id}/start", guard(order)))
-    ok(retarget(admin, view(order.id), "F5-45-1-1"))
+    ok(retarget(admin, view(order.id), "F5-28-1-1"))
     ShiftAssignment.objects.filter(user=user).delete()
 
     ok(ack(login(user), view(order.id)))
@@ -240,14 +240,14 @@ def test_missing_order_is_404(operator):
 
 
 def test_start_response_carries_target_change_from(actor, admin, operator, rtgs):
-    order = transfer(actor, 4, "F5-34-1-1", "F5-44-1-1")
-    ok(retarget(admin, order, "F5-46-1-1"))
+    order = transfer(actor, 4, "F5-34-1-1", "F5-27-1-1")
+    ok(retarget(admin, order, "F5-29-1-1"))
     changed = view(order.id)
 
     body = ok(post(operator, f"/api/work-orders/{order.id}/start", guard(changed)))
 
     assert body["outcome"] == "STARTED"
-    assert body["order"]["target_change"]["from"] == "F5-44-1-1"
+    assert body["order"]["target_change"]["from"] == "F5-27-1-1"
     assert body["order"]["target_change"]["by"] == "Misu"
 
 
@@ -261,4 +261,4 @@ def test_incident_response_carries_target_change_from(operator, changed):
     )
 
     assert body["order"]["status"] == "SUSPENDED"
-    assert body["order"]["target_change"]["from"] == "F5-41-1-1"
+    assert body["order"]["target_change"]["from"] == "F5-24-1-1"

@@ -137,8 +137,8 @@ def test_resume_a_load_after_the_other_incident(admin, actor, cabin, rtg):
 
 def test_resume_returns_to_in_progress_and_frees_dependents(admin, actor, cabin, rtg):
     """Sự cố lúc đang làm: về Đang làm, ô đích còn giữ, lệnh dừng theo chạy tiếp."""
-    order = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    other = transfer(actor, 2, "F5-33-1-1", "F5-43-1-1")
+    order = transfer(actor, 1, "F5-31-1-1", "F5-32-1-1")
+    other = transfer(actor, 2, "F5-33-1-1", "F5-34-1-1")
     OrderDependency.objects.create(
         order_id=other.id,
         depends_on_id=order.id,
@@ -153,7 +153,7 @@ def test_resume_returns_to_in_progress_and_frees_dependents(admin, actor, cabin,
 
     assert view(order.id).status.value == "IN_PROGRESS"
     assert view(other.id).status.value == "RELEASED"
-    assert reserved_at("F5-41-1-1") is not None
+    assert reserved_at("F5-32-1-1") is not None
 
 
 def test_resume_keeps_the_order_suspended_for_another_reason(admin, actor, cabin, rtg):
@@ -172,7 +172,7 @@ def test_resume_keeps_the_order_suspended_for_another_reason(admin, actor, cabin
 def test_only_the_other_incident_can_be_resumed(admin, actor, cabin, rtg, case):
     """Lệnh không tạm dừng, tạm dừng vì bị giữ, hay vì ô đích có container: có cách gỡ
     riêng, nút này từ chối."""
-    order = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
+    order = transfer(actor, 1, "F5-31-1-1", "F5-32-1-1")
     if case == "held":
         suspend([order.id], HELD_REASON)
     if case == "slot_taken":

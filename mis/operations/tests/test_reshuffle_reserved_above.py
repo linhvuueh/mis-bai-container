@@ -143,7 +143,7 @@ def held_by_discharge(actor: Actor) -> WorkOrderView:
 
 
 def held_by_transfer(actor: Actor) -> WorkOrderView:
-    box = placed(61, "F5-40-1-1")
+    box = placed(61, "F5-25-1-1")
     return move_to(actor, create(actor, box, HELD_SLOT).order, RELEASED)
 
 
@@ -324,7 +324,7 @@ def test_io_the_released_slot_is_not_part_of_the_new_chain(actor, how):
         services.retarget_order(
             actor,
             holder.id,
-            "F5-50-1-1",
+            "F5-35-1-1",
             holder.version,
             REASON,
         )
@@ -383,7 +383,7 @@ def test_the_lowest_reservation_is_a_discharge(actor):
     như vậy): chờ bước đảo là chờ tàu, nên không chờ."""
     bottom, above = stack()
     held_by_discharge(actor)
-    step = held_by_chain(actor, "F5-50-1-1")
+    step = held_by_chain(actor, "F5-35-1-1")
     services.retarget_order(actor, step.id, TOP_SLOT, step.version, REASON)
     assert reserved_at(TOP_SLOT).holder_order_id == step.id
     order = pickup(actor, bottom)

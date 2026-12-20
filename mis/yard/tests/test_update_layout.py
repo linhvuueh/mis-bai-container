@@ -54,8 +54,8 @@ DIMENSION_RANGE = "Nhập số nguyên từ 1 đến 99."
 NOT_REEFER = (
     "Chỉ block khu Reefer có ổ cắm reefer. Nhập 0, hoặc đổi khu đặc biệt sang Reefer."
 )
-REEFER_BOUND_1800 = (
-    "Số ổ cắm reefer phải từ 0 đến 1.800 (số row nhân số bay nhân giới hạn tier)."
+REEFER_BOUND_912 = (
+    "Số ổ cắm reefer phải từ 0 đến 912 (số row nhân số bay nhân giới hạn tier)."
 )
 NEGATIVE_PLUGS = "Số ổ cắm reefer không được âm."
 LAYOUT_FIELDS = (
@@ -112,7 +112,7 @@ def all_layouts() -> list[dict[str, Any]]:
         (
             "F1",
             {"rows": 8, "bays": 60, "tiers": 5},
-            {"rows": 6, "bays": 75, "tiers": 4},
+            {"rows": 6, "bays": 38, "tiers": 4},
         ),
         ("H11", {"reefer_plugs": 200}, {"reefer_plugs": 150}),
         (
@@ -138,7 +138,7 @@ def all_layouts() -> list[dict[str, Any]]:
             },
             {
                 "rows": 6,
-                "bays": 75,
+                "bays": 38,
                 "tiers": 4,
                 "tier_limit": 4,
                 "direction": "EXPORT",
@@ -247,7 +247,7 @@ def test_only_code_in_the_body_changes_nothing(admin):
     [
         {
             "rows": 6,
-            "bays": 75,
+            "bays": 38,
             "tiers": 4,
             "tier_limit": 4,
             "direction": "EXPORT",
@@ -330,8 +330,8 @@ def test_version_is_checked_before_the_values(admin):
         ("H11", {"special_zone": "NONE"}, {"reefer_plugs": [NOT_REEFER]}),
         (
             "H11",
-            {"reefer_plugs": 1801},
-            {"reefer_plugs": [REEFER_BOUND_1800]},
+            {"reefer_plugs": 913},
+            {"reefer_plugs": [REEFER_BOUND_912]},
         ),
         (
             "H11",
@@ -623,15 +623,15 @@ def test_lowering_the_tier_limit_below_a_container_is_409_hc3(admin):
 
 
 def test_shrinking_below_a_container_is_409_invalid_transition(admin):
-    put("F1-70-1-1")
+    put("F1-35-1-1")
     before = layout_of("F1")
 
-    response = patch(admin, "F1", {"layout_version": 1, "bays": 60})
+    response = patch(admin, "F1", {"layout_version": 1, "bays": 30})
 
     assert response.status_code == HTTPStatus.CONFLICT
     assert response.json() == {
         "code": "INVALID_TRANSITION",
-        "message": "Block F1 còn container ở bay 70, không thu nhỏ còn 60 bay được.",
+        "message": "Block F1 còn container ở bay 35, không thu nhỏ còn 30 bay được.",
         "fields": {},
     }
     assert_unchanged("F1", before)
@@ -677,15 +677,15 @@ def test_the_message_lists_every_rule_and_at_most_five_slots_each(admin):
 
 def test_shrinking_below_a_reservation_only_is_409(admin):
     box = create_container(container_number(1))
-    create_claim(box, "F1-70-1-1", "RESERVED", seq=1, holder_order_id=4)
+    create_claim(box, "F1-35-1-1", "RESERVED", seq=1, holder_order_id=4)
     before = layout_of("F1")
 
-    response = patch(admin, "F1", {"layout_version": 1, "bays": 60})
+    response = patch(admin, "F1", {"layout_version": 1, "bays": 30})
 
     assert response.status_code == HTTPStatus.CONFLICT
     assert response.json() == {
         "code": "INVALID_TRANSITION",
-        "message": "Block F1 còn container ở bay 70, không thu nhỏ còn 60 bay được.",
+        "message": "Block F1 còn container ở bay 35, không thu nhỏ còn 30 bay được.",
         "fields": {},
     }
     assert_unchanged("F1", before)

@@ -12,8 +12,8 @@ import { ACQUIRE_TIMEOUT_MS, acquireLock, E2E_CONTAINERS_LOCK } from './locks.ts
 //
 // - Số liệu bãi của CSDL dev và CI khác nhau, nên các trạng thái kiểm bằng
 //   GET /api/yard/blocks/{code} và GET /api/yard/blocks/{code}/bays/{bay} giả (page.route) với dữ
-//   liệu cố định, hình dạng như bãi mẫu (block 6 row × 75 bay × 4 tier, số container đúng chữ số
-//   kiểm tra, mã chủ sở hữu giả lập).
+//   liệu cố định, bãi giả 6 row × 75 bay × 4 tier (bố cục trước 19/12/2026, không đọc cấu hình
+//   mặc định; số container đúng chữ số kiểm tra, mã chủ sở hữu giả lập).
 // - Một test đi tới API thật, không giả: dải bay và mặt cắt của bay có container e2e cố định
 //   (`manage.py seed_e2e_containers`) khớp số liệu máy chủ trả, kể cả ô có container.
 //

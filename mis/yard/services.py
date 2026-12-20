@@ -169,7 +169,7 @@ def check_claims_fit_layout(block_id: int, layout: layout_rules.BlockLayout) -> 
     (advisory rồi khóa dòng), đã kiểm version và luật bố cục, trước khi ghi `catalog`.
     Xét mọi claim `OCCUPIED`/`RESERVED` của block bằng `rules.hc.layout_violations`:
     - claim nằm ngoài số row hay bay mới: 409 `INVALID_TRANSITION`, vd. "Block F5 còn
-      container ở bay 61–75, không thu nhỏ còn 60 bay được.";
+      container ở bay 31–38, không thu nhỏ còn 30 bay được.";
     - claim vi phạm HC-3, HC-4, HC-5, HC-6 theo bố cục mới: 409 `HC_VIOLATION`,
       `message` là "Bố cục mới không khớp container đang có trong block F5." nối tiếp
       câu của từng vi phạm (mỗi câu nêu tối đa 5 ô, kèm "và n ô khác"; màn D9 chỉ hiện

@@ -250,7 +250,7 @@ def test_keeps_visits_that_moved_on_or_are_still_in_use(
         dst_tier=1,
     )
     with_claim = _empty(EZG_3)
-    create_claim(with_claim, "H9-75-1-1")
+    create_claim(with_claim, "H9-35-1-1")
     shared = _empty(EZG_4)
     for container in (gated_in, with_event, with_claim, shared):
         _transaction(e2e_customer, container)

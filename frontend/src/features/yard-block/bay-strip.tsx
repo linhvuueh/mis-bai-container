@@ -175,7 +175,7 @@ export function BayStrip({ code, bays, search, busy = false, plan }: BayStripPro
 }
 
 /** Skeleton đúng hình dải cho lần tải đầu. */
-export function BayStripSkeleton({ bays = 75 }: { bays?: number }) {
+export function BayStripSkeleton({ bays = 38 }: { bays?: number }) {
   return (
     <div aria-hidden="true" className="max-w-full overflow-x-auto rounded-xl bg-panel" data-slot="bay-strip-skeleton">
       <div className="min-w-max p-3 sm:p-4">

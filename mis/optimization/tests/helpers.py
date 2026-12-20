@@ -3,7 +3,7 @@ dữ kiện container.
 
 Bố cục mặc định (`catalog/default_blocks.json`): F1-F6, H1-H6 xuất; F7-F9, H7-H9 nhập;
 F10 xuất + DG; H10 nhập + DG; F11-F12 rỗng; H11 xuất + Reefer (150 ổ); H12 nhập +
-Reefer. Mỗi block 6 row x 75 bay x 4 tier, giới hạn tier 4.
+Reefer. Mỗi block 6 row x 38 bay x 4 tier, giới hạn tier 4.
 """
 
 from __future__ import annotations

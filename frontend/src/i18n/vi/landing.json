@@ -29,9 +29,9 @@
       "blocksLabel": "Số lượng block",
       "blocksValue": "24 (F1–F12, H1–H12)",
       "slotsPerBlockLabel": "Cấu trúc mỗi block",
-      "slotsPerBlockValue": "6 hàng × 75 bay × 4 tầng",
+      "slotsPerBlockValue": "6 hàng × 38 bay × 4 tầng",
       "slotsLabel": "Tổng số vị trí lưu bãi",
-      "slotsValue": "43.200 (giả định)",
+      "slotsValue": "21.888 (giả định)",
       "stsLabel": "Số lượng cẩu bờ (STS)",
       "stsValue": "7 cẩu / 2 bến",
       "note": "Ghi chú: Số lượng block và cẩu bờ được tham chiếu từ sơ đồ bố trí bãi TCTT. Kích thước block và tổng số vị trí lưu bãi là các thông số giả định trong phạm vi đồ án, chưa được xác minh bằng dữ liệu chính thức từ cảng."
@@ -148,7 +148,7 @@
     "title": "Ô nào cũng phải qua tám ràng buộc",
     "body": "Trước khi gợi ý một ô, hệ thống kiểm đủ tám ràng buộc cứng. Reefer (container lạnh) cần ổ cắm điện, DG (hàng nguy hiểm) chỉ vào khu DG, không ô nào nhận container lơ lửng. Ô nào trượt một ràng buộc thì bị loại, kèm mã lý do.",
     "device": {
-      "caption": "Mô phỏng bộ lọc ô: cả block F5 (75 bay × 6 row, nhìn từ trên) lần lượt qua tám ràng buộc cứng, số ô còn lại giảm từ 1.800 xuống 1 ô MIP chọn. Mặt cắt bay 31 cho thấy ô nào đã có container, ô nào đặt được, và kết quả từng ràng buộc của ô đang xem. Chọn loại container để xem ô nào đặt được.",
+      "caption": "Mô phỏng bộ lọc ô: cả block F5 (38 bay × 6 row, nhìn từ trên) lần lượt qua tám ràng buộc cứng, số ô còn lại giảm từ 912 xuống 1 ô MIP chọn. Mặt cắt bay 31 cho thấy ô nào đã có container, ô nào đặt được, và kết quả từng ràng buộc của ô đang xem. Chọn loại container để xem ô nào đặt được.",
       "block": "F5 · khu hàng xuất",
       "units": {
         "block": "ô trong block",
@@ -163,7 +163,7 @@
       "axis": {
         "first": "bay 1",
         "focus": "bay 31",
-        "last": "bay 75"
+        "last": "bay 38"
       },
       "zoom": "Bay 31 · nhìn từ làn xe",
       "legend": {

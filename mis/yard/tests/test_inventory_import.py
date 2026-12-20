@@ -434,17 +434,17 @@ def test_other_open_visit_is_a_visit_conflict_like_container_import(admin):
 
 
 def test_slot_taken_between_the_two_phases_skips_only_that_row(admin, system_place):
-    checked = validated(admin, [row(A, "F2-40-1-1"), row(B, "F2-41-1-1")])
-    system_place(C, "F2-40-1-1")
+    checked = validated(admin, [row(A, "F2-24-1-1"), row(B, "F2-25-1-1")])
+    system_place(C, "F2-24-1-1")
 
     body = committed(admin, checked["id"])
 
     assert body["phase"] == "COMMITTED"
     assert statuses(body["commit_rows"]) == [(2, "ERROR", None), (3, "VALID", "CREATE")]
     assert errors(body["commit_rows"][0]) == [
-        ("slot", "HC-1", "Vi phạm HC-1: ô F2-40-1-1 đã có container."),
+        ("slot", "HC-1", "Vi phạm HC-1: ô F2-24-1-1 đã có container."),
     ]
-    assert slot_of(B) == Slot.parse("F2-41-1-1")
+    assert slot_of(B) == Slot.parse("F2-25-1-1")
     assert not Container.objects.filter(number=A).exists()
 
 
@@ -453,9 +453,9 @@ def test_place_is_the_last_guard_and_keeps_every_hc_code(
     system_place,
     monkeypatch,
 ):
-    checked = validated(admin, [row(A, "F2-40-1-1"), row(B, "F2-41-1-1")])
+    checked = validated(admin, [row(A, "F2-24-1-1"), row(B, "F2-25-1-1")])
     stale = services.projected_yard()
-    system_place(C, "F2-40-1-1")
+    system_place(C, "F2-24-1-1")
     # Kiểm lại vẫn thấy bãi cũ: chỉ `place` bắt được ô đã có container.
     monkeypatch.setattr(services, "projected_yard", lambda: stale)
 
@@ -463,7 +463,7 @@ def test_place_is_the_last_guard_and_keeps_every_hc_code(
 
     assert statuses(body["commit_rows"]) == [(2, "ERROR", None), (3, "VALID", "CREATE")]
     assert errors(body["commit_rows"][0]) == [
-        ("slot", "HC-1", "Vi phạm HC-1: ô F2-40-1-1 đã có container."),
+        ("slot", "HC-1", "Vi phạm HC-1: ô F2-24-1-1 đã có container."),
     ]
     # Savepoint của dòng rollback cả lượt vừa tạo.
     assert not Container.objects.filter(number=A).exists()
@@ -472,20 +472,20 @@ def test_place_is_the_last_guard_and_keeps_every_hc_code(
 
 def test_stack_split_across_two_batches_places_both_tiers(admin, settings):
     settings.MIS_IMPORT_COMMIT_BATCH = 1
-    checked = validated(admin, [row(A, "F2-50-1-2"), row(B, "F2-50-1-1")])
+    checked = validated(admin, [row(A, "F2-34-1-2"), row(B, "F2-34-1-1")])
 
     body = committed(admin, checked["id"])
 
     assert body["commit"]["create"] == 2  # noqa: PLR2004
     assert ImportCommitBatch.objects.filter(import_task_id=checked["id"]).count() == 2  # noqa: PLR2004
-    assert slot_of(B) == Slot.parse("F2-50-1-1")
-    assert slot_of(A) == Slot.parse("F2-50-1-2")
+    assert slot_of(B) == Slot.parse("F2-34-1-1")
+    assert slot_of(A) == Slot.parse("F2-34-1-2")
     assert occupancy(logged_events()) == occupied()
 
 
 def test_tier_one_refused_at_commit_leaves_tier_two_floating_hc2(admin, settings):
     settings.MIS_IMPORT_COMMIT_BATCH = 1
-    checked = validated(admin, [row(A, "F2-51-1-2"), row(B, "F2-51-1-1")])
+    checked = validated(admin, [row(A, "F2-35-1-2"), row(B, "F2-35-1-1")])
     # Giữa hai pha, số của dòng tier 1 có lượt mở khác hướng: lô 1 bỏ dòng đó
     # (VISIT_CONFLICT), ô tier 1 vẫn trống.
     create_container(B, direction="IMPORT")
@@ -498,7 +498,7 @@ def test_tier_one_refused_at_commit_leaves_tier_two_floating_hc2(admin, settings
         (
             "slot",
             "HC-2",
-            "Vi phạm HC-2: ô dưới F2-51-1-1 đang trống, ô F2-51-1-2 sẽ lơ lửng.",
+            "Vi phạm HC-2: ô dưới F2-35-1-1 đang trống, ô F2-35-1-2 sẽ lơ lửng.",
         ),
     ]
     assert body["commit"]["skipped"] == 2  # noqa: PLR2004
@@ -507,11 +507,11 @@ def test_tier_one_refused_at_commit_leaves_tier_two_floating_hc2(admin, settings
 
 
 def rows_in(count: int, blocks: tuple[str, ...] = EXPORT_BLOCKS) -> list[list[Any]]:
-    """`count` dòng hợp lệ ở tier 1 các block xuất (6 row x 75 bay mỗi block)."""
+    """`count` dòng hợp lệ ở tier 1 các block xuất (6 row x 38 bay mỗi block)."""
     slots = (
         f"{code}-{bay}-{position}-1"
         for code in blocks
-        for bay in range(1, 76)
+        for bay in range(1, 39)
         for position in range(1, 7)
     )
     return [
@@ -570,7 +570,7 @@ def test_unexpected_error_in_batch_two_then_retry_places_everything_once(
 
 
 def test_io_commit_is_refused_when_a_block_of_the_file_has_a_reservation(admin):
-    checked = validated(admin, [row(A, "F5-40-1-1"), row(B, "F2-41-1-1")])
+    checked = validated(admin, [row(A, "F5-24-1-1"), row(B, "F2-25-1-1")])
     held = create_container(container_number(9), vgm_kg=20_000)
     create_claim(held, "F5-10-1-1", "RESERVED", seq=1, holder_order_id=77)
 
@@ -595,7 +595,7 @@ def test_leaving_container_makes_its_block_busy_and_codes_follow_the_map(
     admin,
     system_place,
 ):
-    checked = validated(admin, [row(A, "F5-40-1-1"), row(B, "F2-41-1-1")])
+    checked = validated(admin, [row(A, "F5-24-1-1"), row(B, "F2-25-1-1")])
     leaving = system_place(C, "F2-10-1-1")
     SlotClaim.objects.filter(container=leaving).update(leaving_order_id=55)
     held = create_container(container_number(9), vgm_kg=20_000)
@@ -608,7 +608,7 @@ def test_leaving_container_makes_its_block_busy_and_codes_follow_the_map(
 
 
 def test_block_busy_when_the_batch_locks_fails_the_commit_and_writes_nothing(admin):
-    checked = validated(admin, [row(A, "F5-40-1-1"), row(B, "F2-41-1-1")])
+    checked = validated(admin, [row(A, "F5-24-1-1"), row(B, "F2-25-1-1")])
     response = commit(admin, checked["id"])
     assert response.status_code == HTTPStatus.ACCEPTED, response.json()
     # Lệnh giữ ô ở F5 sau lúc bấm ghi, trước khi worker chạy lô.

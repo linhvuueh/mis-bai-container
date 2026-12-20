@@ -46,14 +46,14 @@ def test_default_blocks_follow_the_epic_2_table():
         layout = block.layout
         assert (layout.rows, layout.bays, layout.tiers, layout.tier_limit) == (
             6,
-            75,
+            38,
             4,
             4,
         ), block.code
         assert (layout.direction, layout.special_zone) == EXPECTED_ZONES[block.code]
         expected_plugs = 150 if block.code in {"H11", "H12"} else 0
         assert layout.reefer_plugs == expected_plugs, block.code
-    assert sum(rules.slot_count(block.layout) for block in blocks) == 43_200  # noqa: PLR2004
+    assert sum(rules.slot_count(block.layout) for block in blocks) == 21_888  # noqa: PLR2004
 
 
 def test_a_broken_default_file_is_a_configuration_error(tmp_path, monkeypatch):

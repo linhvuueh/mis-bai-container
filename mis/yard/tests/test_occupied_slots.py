@@ -43,19 +43,19 @@ def test_only_occupied_claims_of_the_asked_visits(django_assert_num_queries):
     first = visit(stage="IN_YARD")
     create_claim(first, "F5-31-2-1")
     second = visit(stage="IN_YARD")
-    create_claim(second, "H12-75-6-4")
+    create_claim(second, "H12-38-6-4")
     # Lượt có claim RESERVED và lượt không hỏi tới: không có khóa.
     reserved = visit()
     create_claim(reserved, "F5-31-3-1", "RESERVED")
     other = visit(stage="IN_YARD")
     create_claim(other, "F6-1-1-1")
     # Lượt nằm ở một ô và giữ chỗ ở ô khác: chỉ ô OCCUPIED.
-    create_claim(first, "F5-40-1-1", "RESERVED")
+    create_claim(first, "F5-20-1-1", "RESERVED")
 
     with django_assert_num_queries(2):
         slots = services.occupied_slots([first.pk, second.pk, reserved.pk, first.pk])
 
     assert slots == {
         first.pk: Slot.parse("F5-31-2-1"),
-        second.pk: Slot.parse("H12-75-6-4"),
+        second.pk: Slot.parse("H12-38-6-4"),
     }

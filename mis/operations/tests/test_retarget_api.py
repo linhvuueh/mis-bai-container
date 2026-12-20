@@ -3,8 +3,8 @@ bộ chọn ô cho lệnh có sẵn (`GET /api/work-orders/{id}/target-slots`, `
 4.8 phần A mở rộng thành "Sửa ô đích" cho mọi lệnh chưa xong, kèm `target_change`.
 
 Gọi qua `django.test.Client` (chuỗi middleware thật). Bãi có 24 block mặc định; RTG-07
-phụ trách F5. Lệnh A (F5-31-1-1 → F5-41-1-1) có lệnh B tựa lên ô giữ chỗ của nó
-(F5-32-1-1 → F5-41-1-2). Giờ máy chủ đóng băng ở 10:00 ngày 30/11/2026. Bất biến
+phụ trách F5. Lệnh A (F5-31-1-1 → F5-24-1-1) có lệnh B tựa lên ô giữ chỗ của nó
+(F5-32-1-1 → F5-24-1-2). Giờ máy chủ đóng băng ở 10:00 ngày 30/11/2026. Bất biến
 claim-lệnh (AD-6) kiểm sau mọi test.
 """
 
@@ -112,8 +112,8 @@ def operator(rtg) -> Client:
 
 @pytest.fixture
 def chain(actor, rtg) -> tuple[WorkOrderView, WorkOrderView]:
-    first = transfer(actor, 1, "F5-31-1-1", "F5-41-1-1")
-    second = transfer(actor, 2, "F5-32-1-1", "F5-41-1-2")
+    first = transfer(actor, 1, "F5-31-1-1", "F5-24-1-1")
+    second = transfer(actor, 2, "F5-32-1-1", "F5-24-1-2")
     return first, second
 
 
@@ -149,7 +149,7 @@ def test_io_retarget_moves_the_claim_and_resumes_the_order(admin, operator, chai
     response = retarget(
         admin,
         paused,
-        " f5-45-1-1 ",
+        " f5-28-1-1 ",
         reason="Ô cũ có container lạ",
         key=key,
     )
@@ -157,7 +157,7 @@ def test_io_retarget_moves_the_claim_and_resumes_the_order(admin, operator, chai
     body = ok(response)
     assert body["id"] == first.id
     assert body["status"] == "RELEASED"
-    assert body["target"]["code"] == "F5-45-1-1"
+    assert body["target"]["code"] == "F5-28-1-1"
     assert body["target_source"] == "MANUAL"
     after = view(first.id)
     assert after.status is RELEASED
@@ -166,18 +166,18 @@ def test_io_retarget_moves_the_claim_and_resumes_the_order(admin, operator, chai
     assert after.target_version == paused.target_version + 1
     assert body["version"] == after.version
     # Claim chuyển sang ô mới; ô cũ nhả.
-    claim = reserved_at("F5-45-1-1")
+    claim = reserved_at("F5-28-1-1")
     assert claim is not None
     assert claim.holder_order_id == first.id
-    assert reserved_at("F5-41-1-1") is None
+    assert reserved_at("F5-24-1-1") is None
     assert_claims_match_orders()
     # B tựa lên ô cũ của A: mất chỗ tựa (HC-2), CASCADE{A} đã gỡ.
     assert reasons_of(second.id) == [("HC_2", second.id)]
     assert not OrderDependency.objects.filter(order_id=second.id).exists()
     entry = AuditEntry.objects.get(object_id=first.id, action="WORK_ORDER_RETARGET")
     assert entry.reason == "Ô cũ có container lạ"
-    assert entry.before["target"] == "F5-41-1-1"
-    assert entry.after["target"] == "F5-45-1-1"
+    assert entry.before["target"] == "F5-24-1-1"
+    assert entry.after["target"] == "F5-28-1-1"
     assert entry.after["status"] == "RELEASED"
     assert entry.after["lifted_reasons"] == ["INCIDENT_SLOT_TAKEN"]
     assert AuditEntry.objects.filter(
@@ -190,7 +190,7 @@ def test_io_retarget_moves_the_claim_and_resumes_the_order(admin, operator, chai
     again = retarget(
         admin,
         paused,
-        " f5-45-1-1 ",
+        " f5-28-1-1 ",
         reason="Ô cũ có container lạ",
         key=key,
     )
@@ -205,7 +205,7 @@ def test_cascade_dependent_not_resting_on_the_slot_resumes(
     chain,
 ):
     first, _ = chain
-    other = transfer(actor, 3, "F5-33-1-1", "F5-43-1-1")
+    other = transfer(actor, 3, "F5-33-1-1", "F5-26-1-1")
     OrderDependency.objects.create(
         order_id=other.id,
         depends_on_id=first.id,
@@ -214,7 +214,7 @@ def test_cascade_dependent_not_resting_on_the_slot_resumes(
     paused = reported(operator, first)
     assert reasons_of(other.id) == [("CASCADE", first.id)]
 
-    ok(retarget(admin, paused, "F5-45-1-1"))
+    ok(retarget(admin, paused, "F5-28-1-1"))
 
     assert view(other.id).status is RELEASED
     assert reasons_of(other.id) == []
@@ -230,7 +230,7 @@ def test_order_suspended_while_in_progress_goes_back_to_in_progress(
     ok(post(operator, f"/api/work-orders/{first.id}/start", guard))
     paused = reported(operator, view(first.id), "OTHER", note="Cẩu kẹt")
 
-    ok(retarget(admin, paused, "F5-45-1-1"))
+    ok(retarget(admin, paused, "F5-28-1-1"))
 
     assert view(first.id).status.value == "IN_PROGRESS"
 
@@ -239,7 +239,7 @@ def test_choosing_the_same_slot_again_resumes_without_moving(admin, operator, ch
     first, second = chain
     paused = reported(operator, first)
 
-    ok(retarget(admin, paused, "F5-41-1-1"))
+    ok(retarget(admin, paused, "F5-24-1-1"))
 
     after = view(first.id)
     assert after.status is RELEASED
@@ -257,7 +257,7 @@ def test_other_reasons_stay_and_wrong_position_is_never_lifted(admin, operator, 
     suspend([first.id], incident_reason(IncidentKind.OTHER, "x"))
     paused = view(first.id)
 
-    ok(retarget(admin, paused, "F5-45-1-1"))
+    ok(retarget(admin, paused, "F5-28-1-1"))
 
     after = view(first.id)
     assert after.status is SUSPENDED
@@ -266,7 +266,7 @@ def test_other_reasons_stay_and_wrong_position_is_never_lifted(admin, operator, 
         ("HELD", first.id),
     ]
     assert after.target is not None
-    assert str(after.target) == "F5-45-1-1"
+    assert str(after.target) == "F5-28-1-1"
 
 
 def test_io_missing_reason_is_422_reason_required(admin, operator, chain):
@@ -275,7 +275,7 @@ def test_io_missing_reason_is_422_reason_required(admin, operator, chain):
     before = written()
 
     refused(
-        retarget(admin, paused, "F5-45-1-1", reason="  "),
+        retarget(admin, paused, "F5-28-1-1", reason="  "),
         ErrorCode.REASON_REQUIRED,
     )
 
@@ -287,7 +287,7 @@ def test_io_slot_violating_hc_is_409_and_writes_nothing(admin, operator, chain):
     paused = reported(operator, first)
     before = written()
 
-    body = refused(retarget(admin, paused, "F5-46-1-2"), ErrorCode.HC_VIOLATION)
+    body = refused(retarget(admin, paused, "F5-29-1-2"), ErrorCode.HC_VIOLATION)
 
     assert [item["code"] for item in body["hc_violations"]] == ["HC-2"]
     assert written() == before
@@ -295,11 +295,11 @@ def test_io_slot_violating_hc_is_409_and_writes_nothing(admin, operator, chain):
 
 def test_io_slot_held_by_another_order_is_409_slot_taken(admin, operator, actor, chain):
     first, _ = chain
-    transfer(actor, 3, "F5-33-1-1", "F5-47-1-1")
+    transfer(actor, 3, "F5-33-1-1", "F5-30-1-1")
     paused = reported(operator, first)
     before = written()
 
-    refused(retarget(admin, paused, "F5-47-1-1"), ErrorCode.SLOT_TAKEN)
+    refused(retarget(admin, paused, "F5-30-1-1"), ErrorCode.SLOT_TAKEN)
 
     assert written() == before
 
@@ -311,11 +311,11 @@ def test_slot_resting_on_a_paused_order_is_409_order_blocked(
     chain,
 ):
     first, _ = chain
-    held = move_to(actor, transfer(actor, 3, "F5-33-1-1", "F5-47-1-1"), SUSPENDED)
+    held = move_to(actor, transfer(actor, 3, "F5-33-1-1", "F5-30-1-1"), SUSPENDED)
     paused = reported(operator, first)
     before = written()
 
-    body = refused(retarget(admin, paused, "F5-47-1-2"), ErrorCode.ORDER_BLOCKED)
+    body = refused(retarget(admin, paused, "F5-30-1-2"), ErrorCode.ORDER_BLOCKED)
 
     assert held.code in body["message"]
     assert written() == before
@@ -328,21 +328,21 @@ def test_io_order_suspended_only_for_held_changes_slot_and_stays_suspended(
 ):
     """Story 4.8 thay luật 4.7 ("chỉ vì HELD thì 409"): ô đổi, lệnh vẫn Tạm dừng vì
     HELD."""
-    order = move_to(actor, transfer(actor, 1, "F5-31-1-1", "F5-41-1-1"), SUSPENDED)
+    order = move_to(actor, transfer(actor, 1, "F5-31-1-1", "F5-24-1-1"), SUSPENDED)
     # Bộ chọn ô dùng cùng luật với lúc ghi.
-    ok(admin.get(f"/api/work-orders/{order.id}/target-slots?block=F5&bay=45"))
-    ok(admin.get(f"/api/work-orders/{order.id}/target-slots/check?slot=F5-45-1-1"))
+    ok(admin.get(f"/api/work-orders/{order.id}/target-slots?block=F5&bay=28"))
+    ok(admin.get(f"/api/work-orders/{order.id}/target-slots/check?slot=F5-28-1-1"))
 
-    body = ok(retarget(admin, order, "F5-45-1-1"))
+    body = ok(retarget(admin, order, "F5-28-1-1"))
 
     after = view(order.id)
     assert after.status is SUSPENDED
     assert reasons_of(order.id) == [("HELD", order.id)]
-    assert str(after.target) == "F5-45-1-1"
-    assert reserved_at("F5-45-1-1").holder_order_id == order.id
-    assert reserved_at("F5-41-1-1") is None
+    assert str(after.target) == "F5-28-1-1"
+    assert reserved_at("F5-28-1-1").holder_order_id == order.id
+    assert reserved_at("F5-24-1-1") is None
     assert body["status"] == "SUSPENDED"
-    assert body["target_change"]["from"] == "F5-41-1-1"
+    assert body["target_change"]["from"] == "F5-24-1-1"
     entry = AuditEntry.objects.get(object_id=order.id, action="WORK_ORDER_RETARGET")
     assert entry.after["lifted_reasons"] == []
 
@@ -355,13 +355,13 @@ def test_wrong_position_only_order_changes_slot_and_stays_suspended(
     first, _ = chain
     paused = reported(operator, first, "WRONG_POSITION")
 
-    ok(admin.get(f"/api/work-orders/{paused.id}/target-slots?block=F5&bay=45"))
-    ok(retarget(admin, paused, "F5-45-1-1"))
+    ok(admin.get(f"/api/work-orders/{paused.id}/target-slots?block=F5&bay=28"))
+    ok(retarget(admin, paused, "F5-28-1-1"))
 
     after = view(first.id)
     assert after.status is SUSPENDED
     assert reasons_of(first.id) == [("INCIDENT_WRONG_POSITION", first.id)]
-    assert str(after.target) == "F5-45-1-1"
+    assert str(after.target) == "F5-28-1-1"
 
 
 def test_unrelated_paused_upstream_does_not_block_the_new_slot(
@@ -374,7 +374,7 @@ def test_unrelated_paused_upstream_does_not_block_the_new_slot(
     CASCADE{X}. Chọn ô mới vẫn được: chỉ gỡ lý do sự cố, A ở lại Tạm dừng theo X."""
     first, _ = chain
     reported(operator, first)
-    upstream = transfer(actor, 3, "F5-33-1-1", "F5-43-1-1")
+    upstream = transfer(actor, 3, "F5-33-1-1", "F5-26-1-1")
     OrderDependency.objects.create(
         order_id=first.id,
         depends_on_id=upstream.id,
@@ -384,12 +384,12 @@ def test_unrelated_paused_upstream_does_not_block_the_new_slot(
     paused = view(first.id)
     assert ("CASCADE", upstream.id) in reasons_of(first.id)
 
-    ok(retarget(admin, paused, "F5-45-1-1"))
+    ok(retarget(admin, paused, "F5-28-1-1"))
 
     after = view(first.id)
     assert after.status is SUSPENDED
     assert reasons_of(first.id) == [("CASCADE", upstream.id)]
-    assert str(after.target) == "F5-45-1-1"
+    assert str(after.target) == "F5-28-1-1"
 
 
 def test_same_slot_still_violating_hc_is_409_and_writes_nothing(admin):
@@ -431,7 +431,7 @@ def test_io_retarget_a_released_order(admin, actor, chain):
     first, second = chain
     key = "9a4c1f3e-7d2b-4e5a-8c6f-0b1d2e3f4a5b"
 
-    body = ok(retarget(admin, first, "F5-45-1-1", reason="Đổi kế hoạch", key=key))
+    body = ok(retarget(admin, first, "F5-28-1-1", reason="Đổi kế hoạch", key=key))
 
     after = view(first.id)
     assert after.status is RELEASED
@@ -439,23 +439,23 @@ def test_io_retarget_a_released_order(admin, actor, chain):
     assert after.target_source is TargetSource.MANUAL
     assert after.version == first.version + 1
     assert body["version"] == after.version
-    assert body["target"]["code"] == "F5-45-1-1"
+    assert body["target"]["code"] == "F5-28-1-1"
     assert body["target_source"] == "MANUAL"
     # Claim chuyển sang ô mới; ô cũ nhả.
-    assert reserved_at("F5-45-1-1").holder_order_id == first.id
-    assert reserved_at("F5-41-1-1") is None
+    assert reserved_at("F5-28-1-1").holder_order_id == first.id
+    assert reserved_at("F5-24-1-1") is None
     assert_claims_match_orders()
     # `target_change`: ô Lái RTG đã biết, người đổi (tên hiển thị), lúc đổi.
     assert body["target_change"] == {
-        "from": "F5-41-1-1",
+        "from": "F5-24-1-1",
         "by": "Điều độ Một",
         "at": body["target_change"]["at"],
     }
     assert after.target_change is not None
-    assert after.target_change.from_slot == "F5-41-1-1"
+    assert after.target_change.from_slot == "F5-24-1-1"
     assert after.target_change.at == NOW
     assert row_change(first.id) == {
-        "from": "F5-41-1-1",
+        "from": "F5-24-1-1",
         "by_id": actor.id,
         "by_name": "Điều độ Một",
         "at": NOW.isoformat(),
@@ -464,17 +464,17 @@ def test_io_retarget_a_released_order(admin, actor, chain):
     assert reasons_of(second.id) == [("HC_2", second.id)]
     entry = AuditEntry.objects.get(object_id=first.id, action="WORK_ORDER_RETARGET")
     assert entry.reason == "Đổi kế hoạch"
-    assert entry.before["target"] == "F5-41-1-1"
+    assert entry.before["target"] == "F5-24-1-1"
     assert entry.before["target_change"] is None
-    assert entry.after["target"] == "F5-45-1-1"
+    assert entry.after["target"] == "F5-28-1-1"
     assert entry.after["target_change"] == {
-        "from": "F5-41-1-1",
+        "from": "F5-24-1-1",
         "by_id": actor.id,
         "at": NOW.isoformat(),
     }
     # Gửi lại cùng key: đúng phản hồi lần đầu (gồm `target_change.from`).
     before = written()
-    again = retarget(admin, first, "F5-45-1-1", reason="Đổi kế hoạch", key=key)
+    again = retarget(admin, first, "F5-28-1-1", reason="Đổi kế hoạch", key=key)
     assert again.json() == body
     assert written() == before
 
@@ -485,32 +485,32 @@ def test_io_retarget_an_in_progress_order(admin, operator, chain):
     ok(post(operator, f"/api/work-orders/{first.id}/start", guard))
     running = view(first.id)
 
-    body = ok(retarget(admin, running, "F5-45-1-1"))
+    body = ok(retarget(admin, running, "F5-28-1-1"))
 
     after = view(first.id)
     assert after.status.value == "IN_PROGRESS"
-    assert str(after.target) == "F5-45-1-1"
-    assert body["target_change"]["from"] == "F5-41-1-1"
-    assert reserved_at("F5-45-1-1").holder_order_id == first.id
+    assert str(after.target) == "F5-28-1-1"
+    assert body["target_change"]["from"] == "F5-24-1-1"
+    assert reserved_at("F5-28-1-1").holder_order_id == first.id
 
 
 def test_io_retarget_twice_keeps_the_first_slot_as_from(admin, chain, monkeypatch):
     first, _ = chain
-    ok(retarget(admin, first, "F5-45-1-1"))
+    ok(retarget(admin, first, "F5-28-1-1"))
     later = NOW + timedelta(minutes=5)
     freeze(monkeypatch, later)
     other = client_of(Role.DISPATCHER_ADMIN, name="Điều độ Hai")
 
-    body = ok(retarget(other, view(first.id), "F5-47-1-1"))
+    body = ok(retarget(other, view(first.id), "F5-30-1-1"))
 
     after = view(first.id)
-    assert str(after.target) == "F5-47-1-1"
+    assert str(after.target) == "F5-30-1-1"
     assert after.target_version == first.target_version + 2
-    assert body["target_change"]["from"] == "F5-41-1-1"
+    assert body["target_change"]["from"] == "F5-24-1-1"
     assert body["target_change"]["by"] == "Điều độ Hai"
     assert after.target_change.at == later
-    assert reserved_at("F5-45-1-1") is None
-    assert reserved_at("F5-47-1-1").holder_order_id == first.id
+    assert reserved_at("F5-28-1-1") is None
+    assert reserved_at("F5-30-1-1").holder_order_id == first.id
 
 
 def test_retarget_back_to_the_known_slot_clears_target_change(
@@ -521,16 +521,16 @@ def test_retarget_back_to_the_known_slot_clears_target_change(
     """A → B rồi về A trước khi Lái RTG bấm "Đã xem": không còn gì đổi, cabin không
     hiện "A → A" và "Hoàn thành" không bị chặn."""
     first, _ = chain
-    ok(retarget(admin, first, "F5-45-1-1"))
+    ok(retarget(admin, first, "F5-28-1-1"))
 
-    body = ok(retarget(admin, view(first.id), "F5-41-1-1"))
+    body = ok(retarget(admin, view(first.id), "F5-24-1-1"))
 
     after = view(first.id)
-    assert str(after.target) == "F5-41-1-1"
+    assert str(after.target) == "F5-24-1-1"
     assert after.target_version == first.target_version + 2
     assert body["target_change"] is None
     assert row_change(first.id) is None
-    assert reserved_at("F5-41-1-1").holder_order_id == first.id
+    assert reserved_at("F5-24-1-1").holder_order_id == first.id
     # Hoàn thành được ngay, không cần "Đã xem".
     guard = {"target_version": after.target_version, "rtg_id": after.rtg_id}
     ok(post(operator, f"/api/work-orders/{first.id}/start", guard))
@@ -543,7 +543,7 @@ def test_retarget_back_to_the_known_slot_clears_target_change(
 def test_choosing_the_same_slot_records_no_target_change(admin, chain):
     first, _ = chain
 
-    body = ok(retarget(admin, first, "F5-41-1-1"))
+    body = ok(retarget(admin, first, "F5-24-1-1"))
 
     assert body["target_change"] is None
     assert view(first.id).target_version == first.target_version
@@ -556,25 +556,25 @@ def test_retarget_an_unreleased_order_only_writes_the_slot(admin, actor):
         OrderKind.TRANSFER,
         placed(31, "F5-36-1-1").pk,
         OrderOrigin.DISPATCHER,
-        Slot.parse("F5-41-1-1"),
+        Slot.parse("F5-24-1-1"),
         TargetSource.MANUAL,
     ).order
 
-    body = ok(retarget(admin, planned, "F5-45-1-1"))
+    body = ok(retarget(admin, planned, "F5-28-1-1"))
 
     after = view(planned.id)
     assert after.status.value == "PLANNING"
-    assert str(after.target) == "F5-45-1-1"
+    assert str(after.target) == "F5-28-1-1"
     assert body["target_change"] is None
-    assert reserved_at("F5-45-1-1") is None
+    assert reserved_at("F5-28-1-1") is None
 
 
 def test_io_slot_just_held_on_a_released_order_is_409_slot_taken(admin, actor, chain):
     first, _ = chain
-    transfer(actor, 3, "F5-33-1-1", "F5-47-1-1")
+    transfer(actor, 3, "F5-33-1-1", "F5-30-1-1")
     before = written()
 
-    refused(retarget(admin, first, "F5-47-1-1"), ErrorCode.SLOT_TAKEN)
+    refused(retarget(admin, first, "F5-30-1-1"), ErrorCode.SLOT_TAKEN)
 
     assert written() == before
 
@@ -584,7 +584,7 @@ def test_io_stale_version_on_a_released_order_is_409(admin, chain):
     before = written()
 
     refused(
-        retarget(admin, first, "F5-45-1-1", version=first.version - 1),
+        retarget(admin, first, "F5-28-1-1", version=first.version - 1),
         ErrorCode.STALE_VERSION,
     )
 
@@ -603,15 +603,15 @@ def test_ended_order_is_409_on_write_and_picker(admin, actor, operator, chain, e
     order = view(first.id)
     before = written()
 
-    refused(retarget(admin, order, "F5-45-1-1"), ErrorCode.INVALID_TRANSITION)
+    refused(retarget(admin, order, "F5-28-1-1"), ErrorCode.INVALID_TRANSITION)
 
     assert written() == before
     refused(
-        admin.get(f"/api/work-orders/{order.id}/target-slots?block=F5&bay=45"),
+        admin.get(f"/api/work-orders/{order.id}/target-slots?block=F5&bay=28"),
         ErrorCode.INVALID_TRANSITION,
     )
     refused(
-        admin.get(f"/api/work-orders/{order.id}/target-slots/check?slot=F5-45-1-1"),
+        admin.get(f"/api/work-orders/{order.id}/target-slots/check?slot=F5-28-1-1"),
         ErrorCode.INVALID_TRANSITION,
     )
 
@@ -621,7 +621,7 @@ def test_stale_version_is_409(admin, operator, chain):
     paused = reported(operator, first)
 
     refused(
-        retarget(admin, paused, "F5-45-1-1", version=paused.version - 1),
+        retarget(admin, paused, "F5-28-1-1", version=paused.version - 1),
         ErrorCode.STALE_VERSION,
     )
 
@@ -640,10 +640,10 @@ def test_manager_and_operator_cannot_retarget(operator, chain):
     paused = reported(operator, first)
 
     refused(
-        retarget(client_of(Role.MANAGER), paused, "F5-45-1-1"),
+        retarget(client_of(Role.MANAGER), paused, "F5-28-1-1"),
         ErrorCode.PERMISSION_DENIED,
     )
-    refused(retarget(operator, paused, "F5-45-1-1"), ErrorCode.PERMISSION_DENIED)
+    refused(retarget(operator, paused, "F5-28-1-1"), ErrorCode.PERMISSION_DENIED)
 
 
 # ---------------------------------------------------------------------------
@@ -659,15 +659,15 @@ def test_io_own_old_target_shows_empty_and_eligible(admin, operator, chain):
     first, _ = chain
     paused = reported(operator, first)
 
-    body = ok(admin.get(f"/api/work-orders/{paused.id}/target-slots?block=f5&bay=41"))
+    body = ok(admin.get(f"/api/work-orders/{paused.id}/target-slots?block=f5&bay=24"))
 
     assert body["container"]["slot"]["code"] == "F5-31-1-1"
-    old = _slot(body, "F5-41-1-1")
+    old = _slot(body, "F5-24-1-1")
     assert old["state"] == "EMPTY"
     assert old["eligible"] is True
     assert old["violations"] == []
     checked = ok(
-        admin.get(f"/api/work-orders/{paused.id}/target-slots/check?slot=F5-41-1-1"),
+        admin.get(f"/api/work-orders/{paused.id}/target-slots/check?slot=F5-24-1-1"),
     )
     assert checked["state"] == "EMPTY"
     assert checked["eligible"] is True
@@ -681,11 +681,11 @@ def test_io_own_old_target_shows_empty_and_eligible(admin, operator, chain):
 
 def test_slot_above_a_paused_order_is_flagged(admin, operator, actor, chain):
     first, _ = chain
-    held = move_to(actor, transfer(actor, 3, "F5-33-1-1", "F5-47-1-1"), SUSPENDED)
+    held = move_to(actor, transfer(actor, 3, "F5-33-1-1", "F5-30-1-1"), SUSPENDED)
     paused = reported(operator, first)
 
     checked = ok(
-        admin.get(f"/api/work-orders/{paused.id}/target-slots/check?slot=F5-47-1-2"),
+        admin.get(f"/api/work-orders/{paused.id}/target-slots/check?slot=F5-30-1-2"),
     )
 
     assert checked["eligible"] is False
@@ -704,11 +704,11 @@ def test_slot_above_a_dependent_paused_only_by_this_order_is_not_flagged(
     paused = reported(operator, first)
 
     cell = _slot(
-        ok(admin.get(f"/api/work-orders/{paused.id}/target-slots?block=F5&bay=41")),
-        "F5-41-1-3",
+        ok(admin.get(f"/api/work-orders/{paused.id}/target-slots?block=F5&bay=24")),
+        "F5-24-1-3",
     )
     checked = ok(
-        admin.get(f"/api/work-orders/{paused.id}/target-slots/check?slot=F5-41-1-3"),
+        admin.get(f"/api/work-orders/{paused.id}/target-slots/check?slot=F5-24-1-3"),
     )
 
     for evaluation in (cell, checked):
@@ -723,11 +723,11 @@ def test_target_slots_of_a_released_order_show_its_own_slot_as_empty(admin, chai
     first, _ = chain
 
     old = _slot(
-        ok(admin.get(f"/api/work-orders/{first.id}/target-slots?block=F5&bay=41")),
-        "F5-41-1-1",
+        ok(admin.get(f"/api/work-orders/{first.id}/target-slots?block=F5&bay=24")),
+        "F5-24-1-1",
     )
     checked = ok(
-        admin.get(f"/api/work-orders/{first.id}/target-slots/check?slot=F5-41-1-1"),
+        admin.get(f"/api/work-orders/{first.id}/target-slots/check?slot=F5-24-1-1"),
     )
 
     for evaluation in (old, checked):
@@ -745,6 +745,6 @@ def test_target_slots_checks_block_and_bay(admin, operator, chain):
     )
     assert list(body["fields"]) == ["block"]
     refused(
-        admin.get("/api/work-orders/999999999/target-slots?block=F5&bay=41"),
+        admin.get("/api/work-orders/999999999/target-slots?block=F5&bay=24"),
         ErrorCode.NOT_FOUND,
     )

@@ -639,8 +639,8 @@ def test_io_reshuffle_chain_follows_seq(yard, key, dispatcher, rtg):
     claimed = claim(key, ["RESHUFFLE"])
     moves = [
         # Gửi khác thứ tự: MIS đánh giá theo seq.
-        move(2, middle, "F5-31-2-2", "F5-40-1-2"),
-        move(1, top, "F5-31-2-3", "F5-40-1-1"),
+        move(2, middle, "F5-31-2-2", "F5-35-1-2"),
+        move(1, top, "F5-31-2-3", "F5-35-1-1"),
     ]
 
     payload = ok(submit(key, claimed, moves=moves))
@@ -648,8 +648,8 @@ def test_io_reshuffle_chain_follows_seq(yard, key, dispatcher, rtg):
     assert payload == {
         "status": "SUCCEEDED",
         "accepted": [
-            {"container_number": top.number, "to_slot": "F5-40-1-1", "seq": 1},
-            {"container_number": middle.number, "to_slot": "F5-40-1-2", "seq": 2},
+            {"container_number": top.number, "to_slot": "F5-35-1-1", "seq": 1},
+            {"container_number": middle.number, "to_slot": "F5-35-1-2", "seq": 2},
         ],
         "rejected": [],
     }
@@ -663,8 +663,8 @@ def test_io_reshuffle_chain_follows_seq(yard, key, dispatcher, rtg):
     assert result.outcome is operations_services.ApplyOutcome.CHAIN_CREATED
     assert result.source.value == "MIP"
     assert chain_targets(order_id) == [
-        (top.pk, "F5-40-1-1", "SUGGESTION"),
-        (middle.pk, "F5-40-1-2", "SUGGESTION"),
+        (top.pk, "F5-35-1-1", "SUGGESTION"),
+        (middle.pk, "F5-35-1-2", "SUGGESTION"),
     ]
 
 
@@ -682,9 +682,9 @@ def test_io_reshuffle_with_one_violating_step_rejects_the_whole_chain(
             key,
             claimed,
             moves=[
-                move(1, top, "F5-31-2-3", "F5-40-1-1"),
+                move(1, top, "F5-31-2-3", "F5-35-1-1"),
                 # Lơ lửng (HC-2): ô bên dưới trống.
-                move(2, middle, "F5-31-2-2", "F5-40-3-2"),
+                move(2, middle, "F5-31-2-2", "F5-35-3-2"),
             ],
         ),
     )
@@ -693,7 +693,7 @@ def test_io_reshuffle_with_one_violating_step_rejects_the_whole_chain(
     first, second = payload["rejected"]
     assert first == {
         "container_number": top.number,
-        "to_slot": "F5-40-1-1",
+        "to_slot": "F5-35-1-1",
         "seq": 1,
         "hc_violations": [],
         "note": "chain_rejected",
@@ -719,17 +719,17 @@ def test_io_reshuffle_with_one_violating_step_rejects_the_whole_chain(
     [
         # Ô nguồn không phải vị trí hiện tại của container.
         (
-            [("top", "F5-31-2-2", "F5-40-1-1"), ("middle", "F5-31-2-3", "F5-40-1-2")],
+            [("top", "F5-31-2-2", "F5-35-1-1"), ("middle", "F5-31-2-3", "F5-35-1-2")],
             "MOVE_SOURCE_MISMATCH",
         ),
         # Đặt lại lên chồng của container cần lấy.
         (
-            [("top", "F5-31-2-3", "F5-40-1-1"), ("middle", "F5-31-2-2", "F5-31-2-4")],
+            [("top", "F5-31-2-3", "F5-35-1-1"), ("middle", "F5-31-2-2", "F5-31-2-4")],
             "MOVE_INTO_RETRIEVE_STACK",
         ),
         # Ô đích của lệnh được phục vụ.
         (
-            [("top", "F5-31-2-3", TARGET), ("middle", "F5-31-2-2", "F5-40-1-1")],
+            [("top", "F5-31-2-3", TARGET), ("middle", "F5-31-2-2", "F5-35-1-1")],
             "MOVE_INTO_SERVED_TARGET",
         ),
     ],
@@ -775,7 +775,7 @@ def test_io_reshuffle_without_moves_is_422_and_the_job_stays_claimed(
     claimed = claim(key, ["RESHUFFLE"])
 
     payload = refused(
-        submit(key, claimed, placements=[placement(top, "F5-40-1-1")]),
+        submit(key, claimed, placements=[placement(top, "F5-35-1-1")]),
         HTTPStatus.UNPROCESSABLE_ENTITY,
         "VALIDATION_ERROR",
     )
@@ -790,7 +790,7 @@ def test_reshuffle_chain_missing_a_container_above_is_422(yard, key, dispatcher)
     claimed = claim(key, ["RESHUFFLE"])
 
     payload = refused(
-        submit(key, claimed, moves=[move(1, top, "F5-31-2-3", "F5-40-1-1")]),
+        submit(key, claimed, moves=[move(1, top, "F5-31-2-3", "F5-35-1-1")]),
         HTTPStatus.UNPROCESSABLE_ENTITY,
         "VALIDATION_ERROR",
     )
@@ -816,8 +816,8 @@ def test_reshuffle_whose_retrieve_container_left_the_yard_is_rejected(
             key,
             claimed,
             moves=[
-                move(1, top, "F5-31-2-3", "F5-40-1-1"),
-                move(2, middle, "F5-31-2-2", "F5-40-1-2"),
+                move(1, top, "F5-31-2-3", "F5-35-1-1"),
+                move(2, middle, "F5-31-2-2", "F5-35-1-2"),
             ],
         ),
     )

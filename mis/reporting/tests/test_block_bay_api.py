@@ -63,7 +63,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.django_db
 
 READERS = (Role.DISPATCHER_ADMIN, Role.MANAGER, Role.GATE, Role.RTG_OPERATOR)
-BLOCK_CAPACITY = 6 * 75 * 4
+BLOCK_CAPACITY = 6 * 38 * 4
 BAY_CAPACITY = 6 * 4
 # Số câu SQL tối đa của một lần poll (`X-MIS-Poll: 1`, không lưu phiên), không phụ
 # thuộc số container. Dải bay: phiên, người dùng; BEGIN, `SET TRANSACTION`; id block,
@@ -141,7 +141,7 @@ def cells_by_code(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
 # ------------------------------------------------------------------------------------
 
 
-def test_empty_block_has_75_empty_bays():
+def test_empty_block_has_38_empty_bays():
     create_default_blocks()
 
     body = get("F1")
@@ -153,13 +153,13 @@ def test_empty_block_has_75_empty_bays():
         "direction": "EXPORT",
         "special_zone": "NONE",
         "rows": 6,
-        "bays": 75,
+        "bays": 38,
         "tier_limit": 4,
         "capacity": BLOCK_CAPACITY,
         "occupied": 0,
         "fill_percent": 0.0,
     }
-    assert [bay["bay"] for bay in body["bays"]] == list(range(1, 76))
+    assert [bay["bay"] for bay in body["bays"]] == list(range(1, 39))
     assert all(
         bay
         == {
@@ -177,7 +177,7 @@ def test_bay_with_occupied_and_reserved_claims():
     create_default_blocks()
     fill("F5", 22, bay=31)
     fill("F5", 2, bay=31, stage="EXPECTED", claim="RESERVED")
-    fill("F5", 3, bay=40)
+    fill("F5", 4, bay=20)
 
     body = get("F5")
 
@@ -188,11 +188,12 @@ def test_bay_with_occupied_and_reserved_claims():
         "reserved": 2,
         "fill_percent": 91.6,
     }
-    assert body["bays"][39]["occupied"] == 3  # noqa: PLR2004
-    assert body["bays"][39]["fill_percent"] == 12.5  # noqa: PLR2004
-    # Block: chỉ tính OCCUPIED, cùng luật làm tròn xuống với tổng quan (25/1800).
-    assert body["block"]["occupied"] == 25  # noqa: PLR2004
-    assert body["block"]["fill_percent"] == 1.3  # noqa: PLR2004
+    assert body["bays"][19]["occupied"] == 4  # noqa: PLR2004
+    assert body["bays"][19]["fill_percent"] == 16.6  # noqa: PLR2004
+    # Block: chỉ tính OCCUPIED, cùng luật làm tròn xuống với tổng quan
+    # (26/912 = 2,85%, ra 2,8 chứ không 2,9).
+    assert body["block"]["occupied"] == 26  # noqa: PLR2004
+    assert body["block"]["fill_percent"] == 2.8  # noqa: PLR2004
 
 
 def test_lowercase_code_is_the_same_block():
@@ -213,7 +214,7 @@ def test_tier_limit_lowers_the_bay_capacity():
 
     body = get("F3")
 
-    assert body["block"]["capacity"] == 6 * 75 * 3
+    assert body["block"]["capacity"] == 6 * 38 * 3
     assert body["bays"][1]["capacity"] == 18  # noqa: PLR2004
     assert body["bays"][1]["fill_percent"] == 100.0  # noqa: PLR2004
 
@@ -227,7 +228,7 @@ def test_tier_limit_lowers_the_bay_capacity():
         "%C4%B1",
         "Z9/bays/1",
         "F5/bays/0",
-        "F5/bays/76",
+        "F5/bays/39",
         "F5/bays/-1",
         "F5/bays/99999999999999999999",
     ],
@@ -238,7 +239,7 @@ def test_tier_limit_lowers_the_bay_capacity():
         "unicode",
         "bay-block-la",
         "bay-0",
-        "bay-76",
+        "bay-39",
         "bay-am",
         "bay-rat-lon",
     ],
@@ -284,7 +285,7 @@ def test_generated_at_is_server_time():
 def test_empty_bay_has_layout_and_no_cells():
     create_default_blocks()
 
-    body = get("F1/bays/75")
+    body = get("F1/bays/38")
 
     assert set(body) == {
         "block",
@@ -295,7 +296,7 @@ def test_empty_bay_has_layout_and_no_cells():
         "cells",
         "generated_at",
     }
-    assert body["bay"] == 75  # noqa: PLR2004
+    assert body["bay"] == 38  # noqa: PLR2004
     assert (body["rows"], body["tier_limit"], body["tiers"]) == (6, 4, 4)
     assert body["cells"] == []
     assert body["block"] == get("F1")["block"]
@@ -584,7 +585,7 @@ def test_query_count_does_not_depend_on_container_count(
     for container in filled:
         create_alert(container, "SEAL_MISMATCH")
     fill("F5", 2, bay=31, stage="EXPECTED", claim="RESERVED")
-    fill("F5", 200, bay=40)
+    fill("F5", 200, bay=10)
     with django_assert_max_num_queries(MAX_BLOCK_QUERIES) as large_block:
         block = get("F5", client, **POLL)
     with django_assert_max_num_queries(MAX_BAY_QUERIES) as large_bay:

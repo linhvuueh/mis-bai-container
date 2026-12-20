@@ -208,7 +208,7 @@ def test_a_changed_stack_is_retried_after_no_feasible_slot(voyage, actor, admin)
     ok(approve(admin, make_plan(voyage, [], load=[low])))
     no_feasible_slot(low)
     old_job = load_of(low).current_job_id
-    moved = create(actor, top, "F5-40-1-1").order
+    moved = create(actor, top, "F5-35-1-1").order
     released = services.release_order(actor, moved.id, moved.version)
     assert services.held_load_container_ids() == []
 
@@ -286,7 +286,7 @@ def test_a_job_without_a_feasible_slot_is_not_retried_while_still_buried(
     assert services.held_load_container_ids() == []
     assert services.sweep_held_loads() == 0
 
-    moved = create(actor, top, "F5-40-1-1").order
+    moved = create(actor, top, "F5-35-1-1").order
     released = services.release_order(actor, moved.id, moved.version)
     assert complete(start(released.order)).status.value == "DONE"
 
